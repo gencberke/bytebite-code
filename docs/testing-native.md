@@ -134,6 +134,11 @@ restart. It captures the offer and countdown against the fixtures in both
 themes. `--ui-parity --case queue-recovery` covers durable paused work and its
 separate Resume action.
 
+The focused Codex case `C1-send-retry` drops an accepted follow-up Send's
+reply at the native command boundary. It checks that Enter in the unchanged
+composer resolves the original command and that typing a new message while
+the Turn runs puts it in the queue.
+
 ## Local error log
 
 `pnpm test:native --built --ui-parity --case local-error-log` opens the empty

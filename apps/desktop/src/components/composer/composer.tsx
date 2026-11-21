@@ -48,7 +48,7 @@ type ComposerProps = {
   leadingControls?: ReactNode
   /** Toolbar controls before Send: provider, model and options, context usage. */
   trailingControls?: ReactNode
-  onSend: (mode: SendMode) => void
+  onSend: (mode: SendMode, modifiedEnter?: boolean) => void
   onStop: () => void
   autoFocus?: boolean
   className?: string
@@ -163,7 +163,8 @@ export function Composer({
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       if (!canSend) return
-      onSend(hasModKey(event) && alternateMode ? alternateMode : sendMode)
+      const modified = hasModKey(event)
+      onSend(modified && alternateMode ? alternateMode : sendMode, modified)
       return
     }
 

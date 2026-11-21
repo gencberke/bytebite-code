@@ -4,6 +4,7 @@ import { copyFile, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileDiffRows, copyFileDiff } from './file-diff.mjs'
 import { CodexApp, until, exists, jsonLines, alive } from './codex-app.mjs'
+import { composerRetry } from './composer-retry.mjs'
 import { closeProviders, openProviders, providerRow } from './provider-profiles.mjs'
 import { passiveStartup } from './durable-history.mjs'
 
@@ -18,6 +19,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
   const results = [
     'C1',
     'C1-stream',
+    'C1-send-retry',
     'C2-command',
     'C2-file',
     'C2-permission',
@@ -170,6 +172,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       'Three streamed deltas shown while working; after the completed Item the visible text holds each chunk exactly once; one provider process launched for the Turn'
     )
   })
+  await scenario('C1-send-retry', 'ordinary', composerRetry)
   for (const type of ['command', 'file', 'permission'])
     await scenario(`C2-${type}`, `approval-${type}`, async (app) => {
       await app.setup()

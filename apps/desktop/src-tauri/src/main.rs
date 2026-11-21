@@ -55,14 +55,21 @@ async fn dispatch(
 ) -> Result<CommandReceipt, String> {
     #[cfg(feature = "measure")]
     sphyrna_engine::measurement::command_received(&command);
+    #[cfg(feature = "acceptance")]
+    let send_message = matches!(command, Command::SendMessage { .. });
     let engine = engine.inner().clone();
-    background_worker::run("Command worker failed", move || engine.dispatch(command))
+    let result = background_worker::run("Command worker failed", move || engine.dispatch(command))
         .await
         .inspect_err(|_| {
             if let Some(log) = errors.inner() {
                 log.record(LocalError::HostOperation);
             }
-        })
+        });
+    #[cfg(feature = "acceptance")]
+    if send_message && result.as_ref().is_ok_and(|receipt| receipt.accepted) {
+        acceptance::send_reply()?;
+    }
+    result
 }
 
 #[tauri::command]

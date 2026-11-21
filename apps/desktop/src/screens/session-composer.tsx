@@ -76,6 +76,7 @@ export function ComposerPane({
   )
   const workingTurn = turn?.status === 'working' || turn?.status === 'stopping'
   const queueMode = !!control && (workingTurn || control.queue.length > 0)
+  const sendMode = queueMode ? 'queue' : 'send'
   const block = shownBlock(view.block, !!control)
   const selection = control?.next.selection ?? (selected ? session?.latestModelSelection : setup?.selection)
   const catalog = controller.source.providers ? (instance?.models ?? []) : (setup?.availability?.models ?? [])
@@ -111,7 +112,7 @@ export function ComposerPane({
       }
       onDraftChange={setDraft}
       turn={composerTurn(storageError ? undefined : turn)}
-      sendMode={queueMode ? 'queue' : 'send'}
+      sendMode={sendMode}
       alternateMode={!attached.length && workSource?.steer && canSteerTurn(control, turn) ? 'steer' : undefined}
       disabledReason={
         configuring
@@ -199,7 +200,13 @@ export function ComposerPane({
           </>
         ) : undefined
       }
-      onSend={(mode) => void send(mode, turn?.id)}
+      onSend={(mode, modifiedEnter) => {
+        // A pending Steer can temporarily remove the alternate action while the same Turn submits it.
+        if (modifiedEnter && turn?.status === 'working' && controller.composer.canRetrySteer(turn.id))
+          return void send('steer', turn.id)
+        // A receipt can be missing even as the accepted command changes the live Send/Queue mode.
+        void send(mode === sendMode ? (controller.composer.retryPrimaryMode() ?? mode) : mode, turn?.id)
+      }}
       onStop={() => void stop()}
       autoFocus
     />

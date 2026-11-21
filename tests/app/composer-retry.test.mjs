@@ -244,6 +244,48 @@ test('choosing another action after an unconfirmed steer sends that action, neve
   }
 })
 
+test('a refused Queue keeps the unresolved Steer receipt for the same draft and Turn', async () => {
+  const engine = startEngine({ sessions: [session] })
+  engine.loseReply = (command, attempt) => command.kind === 'steerTurn' && attempt === 1
+  engine.refuse = (command) => (command.kind === 'queueMessage' ? 'Queue is unavailable.' : undefined)
+  const { flow, close } = await composerFor(engine, () => ({ target, turnId: 't1', block: { kind: 'turn-working' } }))
+  try {
+    flow.setDraft('Check the failing test')
+    await flow.send('steer', 't1')
+    await flow.send('queue')
+    assert.equal(flow.status().error, 'Queue is unavailable.')
+
+    await flow.send('steer', 't1')
+    assert.deepEqual(engine.dispatched[2], engine.dispatched[0])
+    assert.equal(engine.messages.length, 1)
+    assert.equal(flow.readDraft(), '')
+  } finally {
+    close()
+  }
+})
+
+test('the latest unresolved primary action stays first across live mode changes', async () => {
+  const engine = startEngine({ sessions: [session] })
+  engine.loseReply = (_command, attempt) => attempt === 1
+  const { flow, close } = await composerFor(engine, () => ({ target }))
+  try {
+    flow.setDraft('Resolve the latest receipt')
+    await flow.send('send')
+    await flow.send('queue')
+    assert.deepEqual(
+      engine.messages.map((message) => message.kind),
+      ['sendMessage', 'queueMessage']
+    )
+    assert.equal(flow.retryPrimaryMode(), 'queue')
+
+    await flow.send(flow.retryPrimaryMode())
+    assert.deepEqual(engine.dispatched[2], engine.dispatched[1])
+    assert.equal(engine.messages.length, 2)
+  } finally {
+    close()
+  }
+})
+
 test('an attached message whose reply was lost keeps its attachments until the resend is accepted', async () => {
   const engine = startEngine({ sessions: [session] })
   engine.loseReply = (command, attempt) => attempt === 1

@@ -85,6 +85,18 @@ mod enabled {
         std::env::var_os("SPHYRNA_CONTROL_DIR").map(PathBuf::from)
     }
 
+    /// Consume a one-shot test marker after the engine committed an accepted Send.
+    pub(crate) fn send_reply() -> Result<(), String> {
+        if let Some(dir) = control_dir() {
+            match std::fs::remove_file(dir.join("drop-send-reply")) {
+                Ok(()) => return Err("The Send reply was lost.".into()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn install_panic_hook() {
         if let Some(dir) = control_dir() {
             let default_hook = std::panic::take_hook();

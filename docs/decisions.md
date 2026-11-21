@@ -1116,6 +1116,10 @@ Owner, 2026-11-20, looking at the first fixture/app pairs of the redesign
    button's place even when a draft is written, as the fixture shows; Enter
    still queues or steers the draft. There is no separate Stop above the
    composer.
+   On 2026-11-21 the owner confirmed that a lost Send or Queue response keeps
+   the usual controls. Enter on the unchanged draft retries the original
+   command. The toolbar continues to show its usual Send or Stop action
+   ([GEN-183](https://linear.app/gencberke/issue/GEN-183)).
 4. **A working line, with the ring.** A working Turn ends with a line again,
    which D-43 had removed as a duplicate: the ring that marks an agent at work
    in the sidebar, then "Working". No hourglass; with reduced motion the ring

@@ -11,6 +11,7 @@ import type { SendBlock } from './send-block'
 import type { AttachedMessageTarget, Command, CommandReceipt } from '../generated/contracts'
 
 export type ComposerSendMode = 'send' | 'queue' | 'steer'
+type PrimarySendMode = Exclude<ComposerSendMode, 'steer'>
 /** Transient composer state of one draft or Session, keyed like its draft. */
 export type ComposerTargetStatus = { sending?: boolean; error?: string; dragging?: boolean }
 export type ComposerFlowState = {
@@ -56,7 +57,7 @@ export class ComposerFlow {
   private readonly listeners = new Set<() => void>()
   private readonly stopAttachments?: () => void
   private readonly dragOwners = new Set<() => void>()
-  private readonly unconfirmed = new Map<string, UnconfirmedSend>()
+  private readonly unconfirmed = new Map<string, Map<ComposerSendMode, UnconfirmedSend>>()
   private readonly source: ComposerSource
   private readonly context: () => ComposerContext
 
@@ -117,6 +118,8 @@ export class ComposerFlow {
 
   setDraft = (value: string) => {
     const key = attachmentTargetKey(this.target)
+    if ((this.state.drafts[key]?.text ?? '') === value) return
+    this.unconfirmed.delete(key)
     this.update({ drafts: { ...this.state.drafts, [key]: { text: value } } })
   }
 
@@ -227,6 +230,22 @@ export class ComposerFlow {
     })
   }
 
+  /** Enter keeps resolving the latest uncertain primary action after the live mode changes. */
+  retryPrimaryMode(): PrimarySendMode | undefined {
+    const target = this.target
+    const attempts = this.unconfirmed.get(attachmentTargetKey(target))
+    let mode: PrimarySendMode | undefined
+    if (attempts)
+      for (const pending of attempts.values()) {
+        if (pending.mode !== 'steer' && this.unchanged(target, pending)) mode = pending.mode
+      }
+    return mode
+  }
+
+  canRetrySteer(turnId: string) {
+    return this.retryOf(this.target, 'steer', turnId) !== undefined
+  }
+
   send = async (mode: ComposerSendMode = 'send', expectedTurnId?: string) => {
     const context = this.context()
     const { target, turnId, block, canSubmitDraft, beforeSend, draftRevision = null } = context
@@ -234,19 +253,17 @@ export class ComposerFlow {
     // One send at a time per target; other drafts and Sessions stay usable.
     if (this.closed || this.status(target).sending) return
     const fail = (error: string | undefined) => this.patch(key, { error })
-    const unconfirmed = this.unconfirmed.get(key)
-    if (unconfirmed && unconfirmed.mode === mode && this.unchanged(target, unconfirmed))
-      return this.resend(unconfirmed, context)
-    // An edited draft, or another action on the same draft, is a new message with its own
-    // command id; the unconfirmed command is never sent in its place.
-    this.unconfirmed.delete(key)
+    const steerTurnId = expectedTurnId ?? turnId
+    const unconfirmed = this.retryOf(target, mode, steerTurnId)
+    if (unconfirmed) return this.resend(unconfirmed, context)
+    // Another action gets a new id. Keep this draft's earlier retry information if the
+    // new action is refused, so it still resolves to the original command when repeated.
     const selected = target.kind === 'session' ? target.id : undefined
     const work = this.source.workControl
     if (mode !== 'send' && (!selected || !work)) {
       fail('Work control is unavailable for this Session.')
       return
     }
-    const steerTurnId = expectedTurnId ?? turnId
     if (mode === 'steer' && (!work?.steer || !steerTurnId)) {
       fail('Steering is unavailable for this Session.')
       return
@@ -316,19 +333,36 @@ export class ComposerFlow {
       }
       this.settle(receipt, context, capturedText, consumeIds)
     } catch (error) {
-      if (error instanceof UnconfirmedCommand)
-        this.unconfirmed.set(key, {
+      if (!(key in this.state.targets)) return
+      if (error instanceof UnconfirmedCommand && this.state.drafts[key] === capturedText) {
+        this.rememberUnconfirmed(key, {
           command: error.command,
           mode,
           text,
           attachmentIds: attachments.map((item) => item.id),
           consumeIds
         })
+      }
       fail(sendErrorText(error))
     } finally {
       // A Session removed meanwhile keeps no state.
       if (key in this.state.targets) this.patch(key, { sending: false })
     }
+  }
+
+  private rememberUnconfirmed(key: string, pending: UnconfirmedSend) {
+    const attempts = this.unconfirmed.get(key) ?? new Map<ComposerSendMode, UnconfirmedSend>()
+    // Keep at most one attempt per mode in order of the user's actions.
+    attempts.delete(pending.mode)
+    attempts.set(pending.mode, pending)
+    this.unconfirmed.set(key, attempts)
+  }
+
+  private retryOf(target: AttachmentTarget, mode: ComposerSendMode, steerTurnId?: string) {
+    const pending = this.unconfirmed.get(attachmentTargetKey(target))?.get(mode)
+    if (!pending || !this.unchanged(target, pending)) return undefined
+    if (pending.command.kind === 'steerTurn' && pending.command.expectedTurnId !== steerTurnId) return undefined
+    return pending
   }
 
   private unchanged(target: AttachmentTarget, unconfirmed: UnconfirmedSend) {
@@ -348,10 +382,12 @@ export class ComposerFlow {
     this.patch(key, { sending: true, error: undefined })
     try {
       const receipt = await this.source.submit(unconfirmed.command)
-      if (this.unconfirmed.get(key) === unconfirmed) this.unconfirmed.delete(key)
+      this.unconfirmed.get(key)?.delete(unconfirmed.mode)
       this.settle(receipt, context, capturedText, unconfirmed.consumeIds)
     } catch (error) {
-      this.patch(key, { error: sendErrorText(error) })
+      if (error instanceof UnconfirmedCommand && this.unconfirmed.get(key)?.get(unconfirmed.mode) === unconfirmed)
+        this.rememberUnconfirmed(key, unconfirmed)
+      if (key in this.state.targets) this.patch(key, { error: sendErrorText(error) })
     } finally {
       // A Session removed meanwhile keeps no state.
       if (key in this.state.targets) this.patch(key, { sending: false })
@@ -365,13 +401,17 @@ export class ComposerFlow {
     consumeIds: string[] | undefined
   ) {
     const key = attachmentTargetKey(target)
+    if (!(key in this.state.targets)) return
     if (!receipt.accepted) {
       this.patch(key, { error: receipt.error ?? 'Message was rejected' })
       return
     }
     if (consumeIds) this.native?.consume(target, consumeIds)
     const current = this.state.drafts
-    if (capturedText && current[key] === capturedText) this.update({ drafts: { ...current, [key]: { text: '' } } })
+    if (current[key] === capturedText) {
+      this.unconfirmed.delete(key)
+      if (capturedText) this.update({ drafts: { ...current, [key]: { text: '' } } })
+    }
     if (!this.closed && target.kind !== 'session' && receipt.sessionId) firstMessageAccepted(receipt.sessionId)
   }
 
