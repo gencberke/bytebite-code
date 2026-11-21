@@ -65,6 +65,9 @@ pub enum SignalOutcome {
 #[cfg(target_os = "macos")]
 #[derive(Serialize, Deserialize)]
 struct Bootstrap {
+    // Older launchers require "executable" and start it immediately. Keep the
+    // two wire formats incompatible so only a gated launcher can use this frame.
+    #[serde(rename = "gated_executable")]
     executable: Vec<u8>,
     arguments: Vec<Vec<u8>>,
     environment: Vec<(Vec<u8>, Vec<u8>)>,
@@ -954,6 +957,17 @@ mod mac {
                 request_input: false,
             };
             let frame = serde_json::to_vec(&bootstrap).unwrap();
+            #[derive(Deserialize)]
+            struct LegacyBootstrap {
+                #[serde(rename = "executable")]
+                _executable: Vec<u8>,
+            }
+            assert!(serde_json::from_slice::<LegacyBootstrap>(&frame).is_err());
+            let mut legacy_frame = serde_json::to_value(&bootstrap).unwrap();
+            let fields = legacy_frame.as_object_mut().unwrap();
+            let executable = fields.remove("gated_executable").unwrap();
+            fields.insert("executable".into(), executable);
+            assert!(serde_json::from_value::<Bootstrap>(legacy_frame).is_err());
             host.write_all(&(frame.len() as u32).to_be_bytes()).unwrap();
             host.write_all(&frame).unwrap();
             drop(host);

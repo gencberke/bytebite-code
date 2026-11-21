@@ -225,7 +225,10 @@ executes a provider. It receives its environment and prepares the child first.
 Once the launcher signals readiness, the host grants execution with one
 nonblocking socket write under the engine state lock. Quit or a storage fault
 that wins this ordering prevents a new grant. `sphyrna-runtime` supplies this
-boundary to both Codex and Claude for setup probes, inspection and Turn runtimes. The shared
+boundary to both Codex and Claude for setup probes, inspection and Turn runtimes.
+The gated launcher and the older launcher require different executable fields in
+their bootstrap messages. A mixed host and launcher pair rejects the message
+before starting the child. The shared
 `sphyrna-runtime-launcher` preserves the existing recovery-token format.
 Cleanup removes a record only after confirmed coalition/job cleanup; failure
 keeps it and blocks new work. A failed async cleanup retries on a blocking

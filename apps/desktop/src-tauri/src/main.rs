@@ -452,11 +452,11 @@ fn main() {
             api.prevent_exit();
             if !shutting_down.swap(true, Ordering::SeqCst) {
                 let app = app.clone();
-                let engine = app.state::<Engine>().inner().clone();
+                let shutdown = app.state::<Engine>().shutdown_within(SHUTDOWN_LIMIT);
                 let reaped = reaped.clone();
                 let errors = app.state::<Option<ErrorLog>>().inner().clone();
                 tauri::async_runtime::spawn(async move {
-                    if !engine.shutdown_within(SHUTDOWN_LIMIT).await
+                    if !shutdown.await
                         && let Some(log) = &errors
                     {
                         log.record(LocalError::HostOperation);

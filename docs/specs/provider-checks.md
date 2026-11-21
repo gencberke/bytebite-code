@@ -213,7 +213,7 @@ responses available. A profile's installation cannot change or be removed
 while that provider is updating. One installer runs at a time. Quit waits
 for an installer that has started; an accepted update whose installer has
 not started does not start after Quit and is reported as Failed because the
-app was closing. The same ordering covers each new process used to discover
+app was closing. The desktop closes admission when it handles Quit, before scheduling cleanup. The same ordering covers each new process used to discover
 and verify the installation. The private launcher waits for the engine's grant
 before executing a child. A storage fault or Quit prevents any later grant,
 and a granted installer remains owned through its exit and cleanup. An update that stops unexpectedly is reported as Failed

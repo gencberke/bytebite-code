@@ -2919,15 +2919,26 @@ impl Engine {
     /// Shut down, but stop waiting once `limit` passes with no accepted
     /// installer work running: Quit waits for that work (provider-checks spec),
     /// and anything else left is reaped by startup recovery, as after a crash.
-    /// Returns whether shutdown finished.
-    pub async fn shutdown_within(&self, limit: std::time::Duration) -> bool {
-        let shutdown = self.shutdown();
-        tokio::pin!(shutdown);
-        loop {
-            match tokio::time::timeout(limit, &mut shutdown).await {
-                Ok(()) => return true,
-                Err(_) if self.installer_running() => {}
-                Err(_) => return false,
+    /// Closes admission in the caller. The returned future waits for cleanup.
+    pub fn shutdown_within(
+        &self,
+        limit: std::time::Duration,
+    ) -> impl Future<Output = bool> + use<> {
+        self.0
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .closing = true;
+        let engine = self.clone();
+        async move {
+            let shutdown = engine.shutdown();
+            tokio::pin!(shutdown);
+            loop {
+                match tokio::time::timeout(limit, &mut shutdown).await {
+                    Ok(()) => return true,
+                    Err(_) if engine.installer_running() => {}
+                    Err(_) => return false,
+                }
             }
         }
     }

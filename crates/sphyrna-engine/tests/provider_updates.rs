@@ -10,13 +10,11 @@ use sphyrna_provider::{
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
-    future::{Future, poll_fn},
     path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering::SeqCst},
     },
-    task::Poll,
 };
 use tokio::{
     sync::{Notify, mpsc},
@@ -958,19 +956,16 @@ async fn quit_after_the_installer_records_its_identity_refuses_authorization() {
     assert_eq!(owned_runtimes(&store), [INSTALLER_JOB]);
     assert_eq!(codex.installed.calls.load(SeqCst), 0);
 
-    // Quit takes the state lock and marks closing on its first poll. Its
-    // waiter is pending until the held installer completes or is refused.
-    let quit = engine.shutdown();
-    tokio::pin!(quit);
-    assert!(
-        poll_fn(|cx| Poll::Ready(quit.as_mut().poll(cx)))
-            .await
-            .is_pending()
-    );
+    // The host has accepted Quit, but its asynchronous cleanup has not been polled.
+    let quit = engine.shutdown_within(Duration::from_secs(5));
     codex.installed.authorization_gate.notify_one();
-    timeout(Duration::from_secs(5), quit).await.unwrap();
-
+    wait(|| {
+        let denied = entry(&engine, "codex")?.state == ProviderUpdateState::Failed;
+        (denied || codex.installed.calls.load(SeqCst) > 0).then_some(())
+    })
+    .await;
     assert_eq!(codex.installed.calls.load(SeqCst), 0);
+    assert!(quit.await);
     assert!(owned_runtimes(&store).is_empty());
     let failed = entry(&engine, "codex").unwrap();
     assert_eq!(failed.state, ProviderUpdateState::Failed);
