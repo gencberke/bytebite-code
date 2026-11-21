@@ -22,7 +22,8 @@ const FRAGMENT_WAIT_MS = 100
  * subscription; the collection rendered it from `row`, the value it last saw.
  *
  * Streamed fragments render the row at most once per animation frame, showing the latest
- * value, or after `FRAGMENT_WAIT_MS` when no frame comes. Any other change (a completed
+ * value, or after `FRAGMENT_WAIT_MS` when no frame comes. A hidden window draws no frames and
+ * slows its timers, so there each fragment renders at once. Any other change (a completed
  * message, a replaced value) advances the page version and renders at once, taking any
  * waiting fragments with it.
  */
@@ -43,7 +44,7 @@ export function useHistoryRow<T extends { id: string; position: number }>(page: 
       }
       const unsubscribe = page.subscribeRow(row.id, () => {
         const current = page.version()
-        if (current === version && typeof requestAnimationFrame === 'function') {
+        if (current === version && typeof requestAnimationFrame === 'function' && !document.hidden) {
           frame ??= requestAnimationFrame(render)
           timer ??= setTimeout(render, FRAGMENT_WAIT_MS)
           return

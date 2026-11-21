@@ -46,7 +46,7 @@ const PERFORMED_WORK = 1
 const FUNCTION_TAGS = new Set([0, 11, 14, 15])
 
 test('streaming into one message renders that message and nothing around it', async () => {
-  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const window = dom.window
   class ResizeObserverStub {
     observe() {}
@@ -237,17 +237,27 @@ test('streaming into one message renders that message and nothing around it', as
     await React.act(async () => runFrame())
     assert.equal(own(), 0, 'the frame requested with it was dropped')
 
+    // A hidden window renders each fragment at once: it draws no frames and slows its timers.
+    renders = []
+    Object.defineProperty(window.document, 'hidden', { configurable: true, value: true })
+    await React.act(async () => {
+      append(fragments * 2 + 1, ' hidden')
+    })
+    Reflect.deleteProperty(window.document, 'hidden')
+    assert.equal(own(), 1, 'a hidden window renders the fragment without waiting')
+    assert.ok(row().endsWith(' hidden'), `the hidden window shows the latest text: ${row()}`)
+
     // A fragment still waiting for its frame does not delay the completed message.
     renders = []
     await React.act(async () => {
-      append(fragments * 2 + 1, ' last')
-      history.event(10 + fragments * 2 + 2, {
+      append(fragments * 2 + 2, ' last')
+      history.event(10 + fragments * 2 + 3, {
         kind: 'itemChanged',
         sessionId: 'session',
         item: {
           ...item(ROWS - 1),
           completed: true,
-          text: text(`${target}:text`, streamed, String(fragments * 2 + 2))
+          text: text(`${target}:text`, streamed, String(fragments * 2 + 3))
         }
       })
     })
