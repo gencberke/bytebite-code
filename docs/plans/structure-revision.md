@@ -690,11 +690,28 @@ and release performance still need their own evidence.
   module (`cc00e42`, In Review for its texts). Contracts and documents are
   settled ([GEN-174](https://linear.app/gencberke/issue/GEN-174):
   `a6bf7a9`, `77aa00f`). Old stage codes left the live documents
-  ([GEN-53](https://linear.app/gencberke/issue/GEN-53)). Still to come: the
-  recorded baseline, the rest of UI state
-  ([GEN-175](https://linear.app/gencberke/issue/GEN-175): one settings
-  store, narrow stores, the Session screen extractions, copy and lint), the
-  measured speed items, then round close.
+  ([GEN-53](https://linear.app/gencberke/issue/GEN-53)). The baseline is
+  recorded ([GEN-62](https://linear.app/gencberke/issue/GEN-62), release
+  build of `0ccbb85`, `artifacts/measure/2026-11-21T00-46-49.020Z`):
+  streaming and web-content memory after a large output are over budget;
+  startup, a send's own share, controls and the engine lock are within it,
+  so their speed items close as "no change needed". GEN-106's ten-run
+  series passed; its Codex shutdown race is
+  [GEN-177](https://linear.app/gencberke/issue/GEN-177). UI state is done
+  in code under [GEN-175](https://linear.app/gencberke/issue/GEN-175)
+  (`da4b117` to `8836a63`): one settings store, narrow controller views,
+  the Session screen split into screen modules, copy in wording modules
+  and lint for copy, state and effects in screens. Streaming is
+  [GEN-176](https://linear.app/gencberke/issue/GEN-176): block-wise
+  Markdown and rows paced by frames (`ea006b7`), and a hidden window that
+  shows streamed text at once (`b6efa23`, `32ea8b5`, `f17e11c`).
+  [GEN-97](https://linear.app/gencberke/issue/GEN-97), live file diffs, is
+  in progress. Still to come: GEN-176's paired measurement and the native
+  cases that need animation frames, both on an unlocked screen; GEN-97;
+  [GEN-36](https://linear.app/gencberke/issue/GEN-36),
+  [GEN-89](https://linear.app/gencberke/issue/GEN-89),
+  [GEN-102](https://linear.app/gencberke/issue/GEN-102) and GEN-177 before
+  the closing native run; then round close.
 - **Last review:** the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:
   [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
