@@ -1127,18 +1127,21 @@ impl HistoryStore {
         sequence: u32,
         window: HistoryWindow,
     ) -> Result<HistoryPage<HistoryFileChange>, HistoryReadError> {
-        self.read_files_with(session, item, sequence, window, Ok)
+        self.read_files_with(session, item, sequence, window, None, Ok)
     }
+    /// `live` is the unfinished Item's file revision. Its diffs are not saved, so
+    /// the stored list revision alone cannot fence a diff-only replacement.
     pub(super) fn read_files_with(
         &self,
         session: &str,
         item: &str,
         sequence: u32,
         window: HistoryWindow,
+        live: Option<&str>,
         overlay: impl FnMut(HistoryFileChange) -> Result<HistoryFileChange, HistoryReadError>,
     ) -> Result<HistoryPage<HistoryFileChange>, HistoryReadError> {
         self.require_parent(session, "paging_items", item)?;
-        let revision: Option<String> = self
+        let stored: Option<String> = self
             .connection
             .query_row(
                 "SELECT changes_revision FROM paging_items WHERE session_id=?1 AND id=?2",
@@ -1148,6 +1151,10 @@ impl HistoryStore {
             .map_err(|error| {
                 Self::sql_read_error(error, Self::storage_error(session, Some(item)))
             })?;
+        let revision = match (stored, live) {
+            (Some(stored), Some(live)) => Some(format!("{stored}:{live}")),
+            (stored, _) => stored,
+        };
         self.projected_page_map(
             session,
             sequence,

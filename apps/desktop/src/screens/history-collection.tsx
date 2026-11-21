@@ -79,7 +79,10 @@ export function HistoryCollection<T extends { id: string; position: number }>({
   const rows = page.entries()
   // A gap is read where no loading row can stand; its rows simply appear in place.
   const [pending, setPending] = useState<'before' | 'after' | 'initial' | 'gap'>()
-  const [failure, setFailure] = useState<{ window: HistoryWindow; message: string }>()
+  const [failed, setFailure] = useState<{ window: HistoryWindow; message: string }>()
+  // A refresh that replaced the revision expires a failed edge's cursor: its error and
+  // Retry go, and the current edges are read as they come into view (GEN-97).
+  const failure = failed && page.admits(failed.window) ? failed : undefined
   // The loading/error row changes height independently of the page version.
   // Settle its removal before paint too, rather than waiting for ResizeObserver.
   const layoutRevision = useMemo(() => ({ version, pending, failure }), [version, pending, failure])

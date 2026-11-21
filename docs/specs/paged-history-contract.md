@@ -166,7 +166,10 @@ only from content that is actually loaded; unloaded content is never "no changes
 File descriptors use their original array order, preserved by migration. A
 replacement/reorder of the provider's file list changes its collection revision;
 old file-page cursors/part references return `staleContent` and the UI reloads
-that list. Never join a new file list onto old index-based entries.
+that list. Never join a new file list onto old index-based entries. An unfinished
+Item's diffs are not saved, so its revision also follows its live changes: a
+diff-only replacement at unchanged paths, kinds and count changes it, and a live
+update that leaves the changes as they were keeps it (GEN-97).
 
 Current receipt placement stays within its Turn, after work/notices as the
 existing composites prescribe. Missing `itemId` is valid. Request order preserves
@@ -246,7 +249,11 @@ releases its charge; a still-open output keeps it without a reread.
 Retirement must not publish an empty intermediate collection or unmount its
 open details. Changed-file refresh retains the accepted rows while
 reading around the visible file; a superseded response cannot replace a newer
-revision or the reader's newer position.
+revision or the reader's newer position. A read superseded by a refresh,
+eviction or reset is discarded whether it succeeds or fails. Edge reads
+continue only a resident edge: once a refresh replaces the revision, a failed
+edge read whose cursor it expired shows no error or Retry, and the current
+edges load as they come into view, keeping the visible anchor (GEN-97).
 
 ### Confirmed top-edge interaction
 

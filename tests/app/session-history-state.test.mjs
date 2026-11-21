@@ -4,7 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import { SessionHistoryState } from '../../apps/desktop/src/app/session-history-state.ts'
 import { HistoryCacheBudget, HistoryReadPool } from '../../apps/desktop/src/app/history-cache-budget.ts'
 import { partialWire } from './wire-fixture.ts'
-import { historyItem, workItem } from './scripted-engine-connection.ts'
+import { historyItem, readError, workItem } from './scripted-engine-connection.ts'
 import { historyRequest, questionAnswer, ScriptedHistoryReader } from './scripted-history-reader.ts'
 /** @import { HistoryReader } from '../../apps/desktop/src/app-source/history-reader.ts' */
 /** @import { HistoryItem, HistoryPage, ItemKind, HistoryRequest, HistoryTextChunk, HistoryTextValue, TurnOverview } from '../../apps/desktop/src/generated/contracts.ts' */
@@ -509,6 +509,75 @@ test('file refresh retains its page, fences a delayed revision and removes delet
   stopFailing()
   assert.equal(await page.retryRefresh(), true)
   assert.equal(page.entries()[0].diff.preview, '+three')
+  off()
+  view.close()
+})
+
+test('a live diff-only replacement refreshes two resident file ranges and keeps edges current (GEN-97)', async () => {
+  const reader = new ScriptedHistoryReader()
+  const session = { id: 'session' }
+  const turnId = reader.addSession(session.id, { status: 'working' }).at(-1).id
+  const item = workItem(session.id, turnId, 'edit', 1)
+  reader.history.items.set(turnId, [item])
+  /** @param {Record<number, string>} diffs */
+  const files = (diffs = {}) =>
+    Array.from({ length: 250 }, (_, position) => ({
+      path: `src/${position}.rs`,
+      change: 'modify',
+      diff: diffs[position] ?? `+${position}`
+    }))
+  reader.setChanges(item.id, files())
+  const view = new SessionHistoryState(
+    reader,
+    reader.epoch,
+    session.id,
+    new HistoryCacheBudget(),
+    new HistoryReadPool(),
+    () => {},
+    () => {},
+    () => {}
+  )
+  const off = reader.listen((sequence, update) => view.event(sequence, update))
+  const page = view.changes(turnId, item.id)
+  // Two resident ranges: the reader sees the first, the second is its retained neighbor.
+  assert.equal(await page.request({ kind: 'first' }), true)
+  assert.equal(await page.request({ kind: 'after', cursor: '99' }), true)
+  assert.equal(page.windows().length, 2)
+  page.setVisibleAnchor('file-10')
+  const nextEdge = /** @type {const} */ ({ kind: 'after', cursor: '199' })
+
+  // The next edge is in flight when the diffs change; the engine refuses its superseded cursor.
+  const edgeMatch = (call) =>
+    call.method === 'changes' && call.args[2].kind === 'after' && call.args[2].cursor === '199'
+  const edgeHeld = reader.hold(edgeMatch)
+  const stopFailing = reader.fail(
+    edgeMatch,
+    readError('staleContent', 'History content has changed', session.id, item.id)
+  )
+  const edge = page.request(nextEdge)
+  await setImmediate()
+  // Only diffs change; paths, kinds and the count stay as they were.
+  reader.setChanges(item.id, files({ 10: '+anchor new', 150: '+neighbor new' }))
+  reader.emit({ kind: 'itemChanged', sessionId: session.id, item: reader.item(item.id) })
+  for (let i = 0; i < 30 && page.refreshing().pending; i++) await setImmediate()
+  assert.equal(page.refreshing().error, undefined)
+  edgeHeld.release()
+  assert.equal(await edge, false, 'a superseded edge read is discarded, not reported as a failure')
+  stopFailing()
+
+  assert.equal(page.visibleAnchorId(), 'file-10')
+  assert.deepEqual(reader.callsOf('changes').at(-1)?.args[2], { kind: 'around', anchorId: 'file-10' })
+  assert.equal(page.entry('file-10').diff.preview, '+anchor new')
+  assert.equal(page.entry('file-150'), undefined, 'the neighbor range cannot keep the superseded patch')
+  assert.equal(page.windows().length, 1)
+  assert.equal(page.admits(nextEdge), false, 'Retry cannot reuse the expired edge')
+  const current = page.windows()[0]
+  assert.equal(current.hasNewer, true)
+  const fresh = /** @type {const} */ ({ kind: 'after', cursor: current.afterCursor })
+  assert.equal(page.admits(fresh), true)
+  assert.equal(await page.request(fresh), true)
+  assert.equal(page.entry('file-150').diff.preview, '+neighbor new')
+  assert.equal(page.visibleAnchorId(), 'file-10')
   off()
   view.close()
 })

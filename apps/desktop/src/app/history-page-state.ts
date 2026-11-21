@@ -261,6 +261,16 @@ export class HistoryPageState<T extends Row> {
   refreshing() {
     return this.refreshState
   }
+  /**
+   * Whether a read of `window` still belongs to the resident revision: a cursor read
+   * must continue a resident edge. A refresh that replaces the revision expires the
+   * old edges, so a failed edge read is retried from the current edges instead.
+   */
+  admits(window: HistoryWindow) {
+    if (window.kind === 'before') return [...this.edges.values()].some((edge) => edge.beforeCursor === window.cursor)
+    if (window.kind === 'after') return [...this.edges.values()].some((edge) => edge.afterCursor === window.cursor)
+    return true
+  }
   visibleAnchorId() {
     return this.visibleAnchor
   }
@@ -462,31 +472,28 @@ export class HistoryPageState<T extends Row> {
     const controller = new AbortController()
     this.waiting.add(controller)
     let ticket: Ticket | undefined
+    // A refresh, eviction or reset since the read began supersedes it, whatever it returns.
+    const superseded = () =>
+      !ticket ||
+      this.closed ||
+      lifetime !== this.lifetime ||
+      refreshGeneration !== this.refreshGeneration ||
+      !this.scope.valid(ticket)
     const promise = this.scope
       .wait(controller)
       .then((acquired) => {
         this.waiting.delete(controller)
         ticket = acquired
-        if (
-          !ticket ||
-          this.closed ||
-          lifetime !== this.lifetime ||
-          refreshGeneration !== this.refreshGeneration ||
-          !this.scope.valid(ticket)
-        )
-          return undefined
-        return this.readPage(window)
+        if (superseded()) return undefined
+        // A superseded read's failure is discarded too: its cursor may belong to a
+        // replaced revision, and reporting it would leave Retry on an expired edge.
+        return this.readPage(window).catch((error: unknown) => {
+          if (superseded()) return undefined
+          throw error
+        })
       })
       .then((page) => {
-        if (
-          !page ||
-          !ticket ||
-          this.closed ||
-          lifetime !== this.lifetime ||
-          refreshGeneration !== this.refreshGeneration ||
-          !this.scope.valid(ticket)
-        )
-          return false
+        if (!page || !ticket || superseded()) return false
         if (
           page.epoch !== this.scope.epoch ||
           page.sessionId !== this.scope.sessionId ||

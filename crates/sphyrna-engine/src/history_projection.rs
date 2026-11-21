@@ -302,7 +302,21 @@ pub(super) fn prepare(
                     .map_err(|error| error.message)?;
                 let key = (session_id.clone(), item.id.clone());
                 if !item.completed {
-                    let revisions = LiveRevisions::new();
+                    let mut revisions = LiveRevisions::new();
+                    // The live file revision also fences the file list, so it
+                    // changes only with the changes themselves.
+                    if let Some(session) = state.sessions.get(session_id)
+                        && let Some(previous) = session
+                            .items
+                            .get(&item.id)
+                            .and_then(|index| session.detail.items.get(*index))
+                        && !previous.completed
+                        && previous.work.as_ref().map(|work| &work.changes)
+                            == item.work.as_ref().map(|work| &work.changes)
+                        && let Some(current) = session.live_revisions.get(&item.id)
+                    {
+                        revisions.files = current.files.clone();
+                    }
                     let header =
                         history_live::project_live_item(item, &revisions, header, &state.epoch)
                             .map_err(|error| error.message)?;

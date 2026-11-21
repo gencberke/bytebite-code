@@ -211,35 +211,50 @@ impl Engine {
         window: HistoryWindow,
     ) -> Result<HistoryPage<HistoryFileChange>, HistoryReadError> {
         self.history_read(session_id, |state, store| {
-            store.read_files_with(session_id, item_id, state.sequence, window, |mut file| {
-                if let Some(session) = state.sessions.get(session_id)
-                    && let Some(item) = session
+            let live = state
+                .sessions
+                .get(session_id)
+                .and_then(|session| {
+                    session
                         .items
                         .get(item_id)
                         .and_then(|index| session.detail.items.get(*index))
-                    && !item.completed
-                {
-                    let work = item
-                        .work
-                        .as_ref()
-                        .ok_or_else(|| HistoryStore::storage_error(session_id, Some(item_id)))?;
+                        .map(|item| (session, item))
+                })
+                .filter(|(_, item)| !item.completed)
+                .map(|(session, item)| {
                     let version = session
                         .live_revisions
                         .get(item_id)
                         .ok_or_else(|| HistoryStore::storage_error(session_id, Some(item_id)))?;
-                    let change = work
-                        .changes
-                        .get(file.position as usize)
-                        .ok_or_else(|| HistoryStore::storage_error(session_id, Some(&file.id)))?;
-                    file.diff = live_value(
-                        &file.diff,
-                        &change.diff,
-                        &state.epoch,
-                        &format!("{}:{}", version.files, file.id),
-                    );
-                }
-                Ok(file)
-            })
+                    Ok((item.work.as_ref(), version.files.as_str()))
+                })
+                .transpose()?;
+            store.read_files_with(
+                session_id,
+                item_id,
+                state.sequence,
+                window,
+                live.map(|(_, files)| files),
+                |mut file| {
+                    if let Some((work, files)) = live {
+                        let change = work
+                            .ok_or_else(|| HistoryStore::storage_error(session_id, Some(item_id)))?
+                            .changes
+                            .get(file.position as usize)
+                            .ok_or_else(|| {
+                                HistoryStore::storage_error(session_id, Some(&file.id))
+                            })?;
+                        file.diff = live_value(
+                            &file.diff,
+                            &change.diff,
+                            &state.epoch,
+                            &format!("{files}:{}", file.id),
+                        );
+                    }
+                    Ok(file)
+                },
+            )
         })
     }
     pub fn read_history_text(

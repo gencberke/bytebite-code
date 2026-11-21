@@ -3861,6 +3861,120 @@ fn b2_live_file_diffs_are_revision_fenced_without_durable_fragments() {
     assert_eq!(stored, 0, "unfinished diffs must not be durable");
 }
 
+/// GEN-97: a live diff replacement keeps the saved paths, kinds and count, so
+/// the stored file list alone cannot fence it. Retained pages and their cursors
+/// must still be refused, while a metadata-only update keeps them usable.
+#[test]
+fn live_diff_only_replacement_fences_the_file_list_revision() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let make_work = |status: WorkStatus, second: &str| WorkItem {
+        title: "Edit".into(),
+        status,
+        output: String::new(),
+        output_dropped_bytes: 0,
+        changes: vec![
+            FileChange {
+                path: "src/a.rs".into(),
+                change: "edit".into(),
+                diff: "a diff".into(),
+            },
+            FileChange {
+                path: "src/b.rs".into(),
+                change: "edit".into(),
+                diff: second.into(),
+            },
+        ],
+    };
+    let update = |work: WorkItem| {
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::ItemUpdated {
+                completed: false,
+                reference: "file-ref".into(),
+                item_kind: ItemKind::FileChange,
+                text: String::new(),
+                work: Some(work),
+            },
+        )
+    };
+    update(make_work(WorkStatus::Running, "old b diff"));
+    let item_id = engine
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::Latest,
+        )
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|item| item.kind == ItemKind::FileChange)
+        .unwrap()
+        .id;
+    let first = engine
+        .read_item_changes(&session, &item_id, HistoryWindow::First)
+        .unwrap();
+    let cursor = first.after_cursor.clone().unwrap();
+
+    // Only the second diff changes; paths, kinds and the count stay the same.
+    update(make_work(WorkStatus::Running, "new b diff"));
+    let replaced = engine
+        .read_item_changes(&session, &item_id, HistoryWindow::First)
+        .unwrap();
+    let parts = |page: &HistoryPage<HistoryFileChange>| {
+        page.entries
+            .iter()
+            .map(|file| (file.id.clone(), file.path.text_ref.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        parts(&replaced),
+        parts(&first),
+        "the stored file list is unchanged"
+    );
+    assert_ne!(
+        replaced.collection_revision, first.collection_revision,
+        "a live diff-only replacement must change the file-list revision"
+    );
+    assert_eq!(
+        engine
+            .read_item_changes(&session, &item_id, HistoryWindow::Before { cursor })
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent,
+        "a cursor of the superseded file list must be refused"
+    );
+    assert_eq!(
+        engine
+            .read_history_text(
+                &session,
+                replaced.entries[1].diff.text_ref.clone(),
+                HistoryTextWindow::Head
+            )
+            .unwrap()
+            .text,
+        "new b diff"
+    );
+
+    // A status-only live update leaves every diff, and so the list, as it was.
+    let cursor = replaced.after_cursor.clone().unwrap();
+    update(make_work(WorkStatus::Succeeded, "new b diff"));
+    let unchanged = engine
+        .read_item_changes(&session, &item_id, HistoryWindow::First)
+        .unwrap();
+    assert_eq!(unchanged.collection_revision, replaced.collection_revision);
+    assert_eq!(
+        unchanged.entries[1].diff.text_ref,
+        replaced.entries[1].diff.text_ref
+    );
+    assert!(
+        engine
+            .read_item_changes(&session, &item_id, HistoryWindow::Before { cursor })
+            .is_ok()
+    );
+}
+
 #[test]
 fn b2_live_page_budget_counts_escaped_overlay_previews() {
     let (_dir, engine, session, turn_id) = live_engine_fixture();
