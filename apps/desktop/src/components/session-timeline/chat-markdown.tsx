@@ -1,4 +1,14 @@
-import { createContext, memo, useContext, useMemo, useRef, type ComponentProps, type ReactNode } from 'react'
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode
+} from 'react'
 import Markdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/class-names'
@@ -16,7 +26,7 @@ import {
   MARKDOWN_BLOCK_GROUP,
   type MarkdownBlocks
 } from './markdown-blocks'
-import { rehypeWordSpans } from './rehype-word-spans'
+import { rehypeWordSpans, type ArrivedRuns } from './rehype-word-spans'
 
 // Headings stay inside the chat type scale (STYLEGUIDE, Chat surface): weight and
 // spacing set them apart, not size.
@@ -124,9 +134,11 @@ function FileLink({ reference, children }: { reference: FileReference; children:
   )
 }
 
-// New words fade in over 300ms; words already on screen do not replay.
+// Newly arrived text fades in over 300ms; text already on screen does not replay.
 const wordFade =
   'motion-safe:[&_[data-word]]:transition-opacity motion-safe:[&_[data-word]]:duration-300 motion-safe:[&_[data-word]]:ease-out motion-safe:[&_[data-word]]:starting:opacity-0'
+/** How long a block keeps its fade spans after its text last changed: the 300 ms fade above, and a margin. */
+export const WORD_SPANS_KEPT_MS = 400
 
 type ChatMarkdownProps = {
   text: string
@@ -136,21 +148,22 @@ type ChatMarkdownProps = {
 }
 
 const remarkPlugins = [remarkGfm]
-const fadePlugins = [rehypeWordSpans]
-const noPlugins: typeof fadePlugins = []
+/** A whole document arrives at once: all of its text is one run. */
+const wholeRun: ArrivedRuns = { starts: [0] }
 
-function MarkdownSource({ text, fadeWords }: { text: string; fadeWords?: boolean }) {
+/** Parses only when its text or its fading runs change. */
+const MarkdownSource = memo(function MarkdownSource({ text, runs }: { text: string; runs?: ArrivedRuns }) {
   return (
     <Markdown
       remarkPlugins={remarkPlugins}
-      rehypePlugins={fadeWords ? fadePlugins : noPlugins}
+      rehypePlugins={runs ? [[rehypeWordSpans, runs]] : []}
       components={components}
       urlTransform={chatUrlTransform}
     >
       {text}
     </Markdown>
   )
-}
+})
 
 /**
  * The whole text rendered as one document. Settled messages render this way, and so does
@@ -159,14 +172,41 @@ function MarkdownSource({ text, fadeWords }: { text: string; fadeWords?: boolean
 export function ChatMarkdownDocument({ text, className, fadeWords }: ChatMarkdownProps) {
   return (
     <div data-slot="chat-markdown" className={cn('min-w-0 break-words', fadeWords && wordFade, className)}>
-      <MarkdownSource text={text} fadeWords={fadeWords} />
+      <MarkdownSource text={text} runs={fadeWords ? wholeRun : undefined} />
     </div>
   )
 }
 
 /**
- * One top-level block, rendered again only when its own text changes. The newline before
- * it is the one a whole-document render puts between top-level blocks, so both give the same DOM.
+ * The runs of a streamed block's text that are still fading in: one run per update that
+ * extended it. Once its text has not changed for the length of the fade, the block renders as
+ * plain Markdown and later text starts a new run, so fade spans cover only recent text and
+ * stay few however fast or long the reply is.
+ */
+function useArrivedRuns(text: string, fadeWords: boolean | undefined): ArrivedRuns | undefined {
+  const [faded, setFaded] = useState<string>()
+  useEffect(() => {
+    if (!fadeWords) return
+    const timer = setTimeout(() => setFaded(text), WORD_SPANS_KEPT_MS)
+    return () => clearTimeout(timer)
+  }, [text, fadeWords])
+  // Derived from the previous state and this text only, so a render React discards changes nothing.
+  const state = useRef<{ text: string; runs: ArrivedRuns }>({ text: '', runs: { starts: [] } })
+  const previous = state.current
+  if (text !== previous.text)
+    state.current = {
+      text,
+      runs: { starts: text.startsWith(previous.text) ? [...previous.runs.starts, previous.text.length] : [0] }
+    }
+  else if (faded === text && previous.runs.starts.length) state.current = { text, runs: { starts: [] } }
+  const { runs } = state.current
+  return fadeWords && runs.starts.length ? runs : undefined
+}
+
+/**
+ * One top-level block, rendered again only when its own text changes or its words finish
+ * fading. The newline before it is the one a whole-document render puts between top-level
+ * blocks, so both give the same DOM.
  */
 const MarkdownBlock = memo(function MarkdownBlock({
   text,
@@ -177,10 +217,11 @@ const MarkdownBlock = memo(function MarkdownBlock({
   fadeWords?: boolean
   separated: boolean
 }) {
+  const runs = useArrivedRuns(text, fadeWords)
   return (
     <>
       {separated && '\n'}
-      <MarkdownSource text={text} fadeWords={fadeWords} />
+      <MarkdownSource text={text} runs={runs} />
     </>
   )
 })

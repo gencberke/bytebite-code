@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { mock } from 'node:test'
 import type { ComponentType } from 'react'
 import { JSDOM } from 'jsdom'
 import { advanceMarkdownBlocks, type MarkdownBlocks } from '../src/components/session-timeline/markdown-blocks'
 
 /**
  * Streaming into a long message costs the same per fragment as streaming into a short one
- * (GEN-176). Markdown work is read from React's commits through the DevTools hook: every
- * render of react-markdown's `Markdown` parses the text it is given.
+ * (GEN-176), and so do the word spans it leaves on the page and the render that finishes it
+ * (GEN-178). Markdown work is read from React's commits through the DevTools hook: every
+ * render of react-markdown's `Markdown` parses the text it is given. The clock is mocked, so
+ * word spans are dropped only where a test advances it.
  */
 type Fiber = {
   tag: number
@@ -42,36 +44,39 @@ const scannedPerFragment = (paragraphs: number) => {
   return scanned / FRAGMENTS
 }
 
-test('per-fragment Markdown work does not grow with the message length', async () => {
+let parsed = 0
+let previous = new Set<Fiber>()
+/** Counts the characters each newly performed `Markdown` render was given. */
+const hook = {
+  supportsFiber: true,
+  isDisabled: false,
+  renderers: new Map(),
+  inject: () => 1,
+  checkDCE() {},
+  onScheduleFiberRoot() {},
+  onCommitFiberUnmount() {},
+  onPostCommitFiberRoot() {},
+  onCommitFiberRoot(_id: number, root: { current: Fiber }) {
+    const seen = new Set<Fiber>()
+    const stack: Fiber[] = root.current.child ? [root.current.child] : []
+    while (stack.length) {
+      const fiber = stack.pop()!
+      if (fiber.sibling) stack.push(fiber.sibling)
+      if (fiber.child) stack.push(fiber.child)
+      if (!FUNCTION_TAGS.has(fiber.tag)) continue
+      seen.add(fiber)
+      if (previous.has(fiber) || !(fiber.flags & PERFORMED_WORK)) continue
+      if ((fiber.type as { name?: string } | undefined)?.name !== 'Markdown') continue
+      parsed += String(fiber.memoizedProps?.children ?? '').length
+    }
+    previous = seen
+  }
+}
+
+/** A JSDOM page with React and the chat Markdown loaded, the DevTools hook installed and the clock mocked. */
+async function chatMarkdownPage() {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
-  let previous = new Set<Fiber>()
-  let parsed = 0
-  const hook = {
-    supportsFiber: true,
-    isDisabled: false,
-    renderers: new Map(),
-    inject: () => 1,
-    checkDCE() {},
-    onScheduleFiberRoot() {},
-    onCommitFiberUnmount() {},
-    onPostCommitFiberRoot() {},
-    onCommitFiberRoot(_id: number, root: { current: Fiber }) {
-      const seen = new Set<Fiber>()
-      const stack: Fiber[] = root.current.child ? [root.current.child] : []
-      while (stack.length) {
-        const fiber = stack.pop()!
-        if (fiber.sibling) stack.push(fiber.sibling)
-        if (fiber.child) stack.push(fiber.child)
-        if (!FUNCTION_TAGS.has(fiber.tag)) continue
-        seen.add(fiber)
-        if (previous.has(fiber) || !(fiber.flags & PERFORMED_WORK)) continue
-        if ((fiber.type as { name?: string } | undefined)?.name !== 'Markdown') continue
-        parsed += String(fiber.memoizedProps?.children ?? '').length
-      }
-      previous = seen
-    }
-  }
   const globals = new Map<string, unknown>([
     ['window', window],
     ['document', window.document],
@@ -85,16 +90,32 @@ test('per-fragment Markdown work does not grow with the message length', async (
     saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   }
+  mock.timers.enable({ apis: ['setTimeout'] })
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
-  const { ChatMarkdown, ChatMarkdownDocument } = await import('../src/components/session-timeline/chat-markdown')
-  const container = window.document.getElementById('root')!
+  const markdown = await import('../src/components/session-timeline/chat-markdown')
+  const close = () => {
+    mock.timers.reset()
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+    window.close()
+  }
+  return { React, createRoot, markdown, container: window.document.getElementById('root')!, close }
+}
+
+test('per-fragment Markdown work does not grow with the message length', async () => {
+  const { React, createRoot, markdown, container, close } = await chatMarkdownPage()
+  const { ChatMarkdown, ChatMarkdownDocument, WORD_SPANS_KEPT_MS } = markdown
 
   type Props = { text: string; fadeWords?: boolean }
   const renderedPerFragment = async (Component: ComponentType<Props>, paragraphs: number) => {
     const root = createRoot(container)
     let text = prefix(paragraphs)
     await React.act(async () => root.render(<Component text={text} fadeWords />))
+    // The prefix's words have faded in before the measured fragments arrive.
+    await React.act(async () => mock.timers.tick(WORD_SPANS_KEPT_MS))
     parsed = 0
     for (let index = 0; index < FRAGMENTS; index++) {
       text += fragment(index)
@@ -127,10 +148,53 @@ test('per-fragment Markdown work does not grow with the message length', async (
     assert.ok(same(scanned.short, scanned.long), `scanned characters per fragment (${scanned.short} → ${scanned.long})`)
     assert.ok(blocks.long < 200, `a fragment renders only the open block (${blocks.long} characters)`)
   } finally {
-    for (const [name, descriptor] of saved) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
-      else Reflect.deleteProperty(globalThis, name)
+    close()
+  }
+})
+
+test('word spans on the page and the finishing render do not grow with the message length', async () => {
+  const { React, createRoot, markdown, container, close } = await chatMarkdownPage()
+  const { ChatMarkdown, WORD_SPANS_KEPT_MS } = markdown
+  // Fragments arrive 50 ms apart, so blocks that closed early in the stream have faded in by its end.
+  const streamed = async (paragraphs: number) => {
+    const root = createRoot(container)
+    let text = prefix(paragraphs)
+    await React.act(async () => root.render(<ChatMarkdown text={text} fadeWords />))
+    for (let index = 0; index < FRAGMENTS; index++) {
+      text += fragment(index)
+      await React.act(async () => {
+        mock.timers.tick(50)
+        root.render(<ChatMarkdown text={text} fadeWords />)
+      })
     }
-    window.close()
+    const spans = container.querySelectorAll('[data-word]').length
+    parsed = 0
+    await React.act(async () => root.render(<ChatMarkdown text={text} />))
+    const finishing = parsed
+    await React.act(async () => mock.timers.tick(WORD_SPANS_KEPT_MS))
+    await React.act(async () => root.unmount())
+    return { spans, finishing }
+  }
+  try {
+    const short = await streamed(20),
+      long = await streamed(400)
+    console.log(JSON.stringify({ test: 'word spans and finishing render', short, long }))
+    // Only the blocks that changed within the fade keep word spans; the old renderer kept every word's span.
+    assert.equal(long.spans, short.spans, `word spans on the page (${short.spans} → ${long.spans})`)
+    assert.ok(long.spans < 40, `only recently changed blocks wrap their words (${long.spans} spans)`)
+    // Text that arrived in one update fades as one run: one span, not one per word.
+    const root = createRoot(container)
+    await React.act(async () => root.render(<ChatMarkdown text={'Start.'} fadeWords />))
+    await React.act(async () => mock.timers.tick(WORD_SPANS_KEPT_MS))
+    const burst = 'Start.' + Array.from({ length: 50 }, (_, index) => ` word${index}`).join('')
+    await React.act(async () => root.render(<ChatMarkdown text={burst} fadeWords />))
+    const runSpans = [...container.querySelectorAll('[data-word]')].map((span) => span.textContent)
+    await React.act(async () => root.unmount())
+    assert.deepEqual(runSpans, [burst.slice('Start.'.length)], 'fifty words that arrived together fade as one span')
+    // Finishing re-renders only blocks still fading, not every block of the message.
+    assert.ok(Math.abs(long.finishing - short.finishing) <= 8, `finishing render (${short.finishing} → ${long.finishing})`)
+    assert.ok(long.finishing < 200, `finishing parses only the blocks still fading (${long.finishing} characters)`)
+  } finally {
+    close()
   }
 })

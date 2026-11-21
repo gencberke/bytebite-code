@@ -1,25 +1,51 @@
-import type { Element, ElementContent, Root, RootContent } from 'hast'
+import type { Element, ElementContent, Root, RootContent, Text } from 'hast'
 
 const skipped = new Set(['code', 'pre'])
 
-function wrapWords(value: string): ElementContent[] {
-  return value
-    .split(/(\s+)/)
-    .filter((part) => part.length > 0)
+/**
+ * Where each run of newly arrived text starts, as offsets into the Markdown source. Text before
+ * the first start has finished fading and stays plain; each later run gets its own spans.
+ */
+export type ArrivedRuns = { starts: readonly number[] }
+
+const fadingSpan = (value: string): ElementContent => ({
+  type: 'element',
+  tagName: 'span',
+  properties: { dataWord: '' },
+  children: [{ type: 'text', value }]
+})
+
+/** Splits a text node where runs start; whitespace-only parts stay plain text. */
+function wrapRuns(node: Text, starts: readonly number[]): ElementContent[] {
+  const start = node.position?.start.offset
+  const end = node.position?.end.offset
+  const value = node.value
+  // Escapes and entities make source and text lengths differ: such a node fades as one part.
+  const exact = start !== undefined && end !== undefined && end - start === value.length
+  const parts: { value: string; from: number }[] = []
+  if (exact) {
+    let from = 0
+    for (const cut of starts) {
+      if (cut <= start || cut >= end) continue
+      parts.push({ value: value.slice(from, cut - start), from: start + from })
+      from = cut - start
+    }
+    parts.push({ value: value.slice(from), from: start + from })
+  } else parts.push({ value, from: start ?? Number.MAX_SAFE_INTEGER })
+  return parts
+    .filter((part) => part.value.length > 0)
     .map((part): ElementContent =>
-      /^\s+$/.test(part)
-        ? { type: 'text', value: part }
-        : { type: 'element', tagName: 'span', properties: { dataWord: '' }, children: [{ type: 'text', value: part }] }
+      part.from < starts[0]! || /^\s+$/.test(part.value) ? { type: 'text', value: part.value } : fadingSpan(part.value)
     )
 }
 
-function visit(node: Root | Element) {
+function visit(node: Root | Element, starts: readonly number[]) {
   const children: (RootContent | ElementContent)[] = []
   for (const child of node.children) {
     if (child.type === 'text') {
-      children.push(...wrapWords(child.value))
+      children.push(...wrapRuns(child, starts))
     } else {
-      if (child.type === 'element' && !skipped.has(child.tagName)) visit(child)
+      if (child.type === 'element' && !skipped.has(child.tagName)) visit(child, starts)
       children.push(child)
     }
   }
@@ -27,9 +53,13 @@ function visit(node: Root | Element) {
 }
 
 /**
- * Wraps each word outside code in `<span data-word>`, so words that arrive while a reply
- * streams can fade in on their own. Spans already on screen keep their place and do not replay.
+ * Wraps each run of streamed text that arrived together, outside code, in `<span data-word>`,
+ * so it fades in on its own. Text that arrived in one update starts fading at the same moment,
+ * so one span per run looks the same as one per word while animating far fewer elements.
+ * Spans already on screen keep their place and do not replay.
  */
-export function rehypeWordSpans() {
-  return (tree: Root) => visit(tree)
+export function rehypeWordSpans(runs: ArrivedRuns) {
+  return (tree: Root) => {
+    if (runs.starts.length) visit(tree, runs.starts)
+  }
 }
