@@ -359,8 +359,10 @@ export class HistoryTextState {
     if (this.suspended) return Promise.reject(new Error('History text requires resynchronization'))
     const body = this.bodies.get(textRef.id)
     if (!body || !sameRef(body.value.textRef, textRef)) return Promise.resolve(false)
+    // A pending read keeps only the fence, so an evicted body's ranges can be reclaimed.
+    const { lifetime, retentionRevision } = body
     const generation = this.generation
-    const key = JSON.stringify([generation, body.lifetime, textRef, window])
+    const key = JSON.stringify([generation, lifetime, textRef, window])
     const existing = this.pending.get(key)
     if (existing) return existing
     const controller = new AbortController()
@@ -379,7 +381,7 @@ export class HistoryTextState {
           this.suspended ||
           generation !== this.generation ||
           !current ||
-          current.lifetime !== body.lifetime ||
+          current.lifetime !== lifetime ||
           !sameRef(current.value.textRef, textRef)
         )
           return undefined
@@ -391,13 +393,13 @@ export class HistoryTextState {
           !chunk ||
           generation !== this.generation ||
           !current ||
-          current.lifetime !== body.lifetime ||
+          current.lifetime !== lifetime ||
           !sameRef(current.value.textRef, textRef)
         )
           return false
         const { bytes, start, end } = this.validateChunk(chunk, current, textRef, epoch, sessionId)
         if (
-          current.retentionRevision !== body.retentionRevision &&
+          current.retentionRevision !== retentionRevision &&
           current.retained &&
           !current.retained.some((range) =>
             bytes
@@ -439,11 +441,15 @@ export class HistoryTextState {
       throw new Error('Invalid history text chunk')
     return { bytes, start, end }
   }
+  private bodyLifetime(textRef: HistoryTextRef) {
+    const body = this.bodies.get(textRef.id)
+    if (body && sameRef(body.value.textRef, textRef)) return body.lifetime
+  }
   /** A bounded construction read shares admission and revision fences, but does not retain the chunk. */
   async readTransient(textRef: HistoryTextRef, window: HistoryTextWindow): Promise<HistoryTextChunk | undefined> {
     if (this.suspended) throw new Error('History text requires resynchronization')
-    const body = this.bodies.get(textRef.id)
-    if (!body || !sameRef(body.value.textRef, textRef)) return undefined
+    const lifetime = this.bodyLifetime(textRef)
+    if (lifetime === undefined) return undefined
     const generation = this.generation,
       epoch = this.epoch,
       sessionId = this.sessionId,
@@ -459,7 +465,7 @@ export class HistoryTextState {
         return !this.suspended &&
           generation === this.generation &&
           current &&
-          current.lifetime === body.lifetime &&
+          current.lifetime === lifetime &&
           sameRef(current.value.textRef, textRef)
           ? current
           : undefined

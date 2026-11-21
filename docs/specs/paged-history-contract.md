@@ -214,9 +214,10 @@ previews already charged to a descriptor page do not allocate another lease.
 Chunk validation reuses a bounded UTF-8 buffer. Cache admission uses validated byte
 lengths and exact JSON escape charges without allocating a second serialized body.
 Matching appends and UTF-8 trims update the ready body from the bounded fragment
-without retaining a fragment backlog or rereading an unchanged body. An append
-without a trim validates its length and preview against the admitted body and
-charges the additional JSON bytes without re-encoding the existing text.
+without retaining a fragment backlog or rereading an unchanged body. They
+validate length, preview and trim boundaries against the admitted body. For a
+decoded body, charge only the added and removed JSON bytes and leave the
+surviving text unencoded.
 A streamed fragment re-renders only its own row: the collection around it renders
 again only when its rows, windows or refresh state change, or a row's other values
 (such as its status) change, and the page's charged cost moves by that row's size
@@ -241,8 +242,9 @@ If replacement admission fails, retain the last validated body and its matching
 dropped-byte notice, show local Retry and withhold Copy until the current body is
 ready. Retry may construct one replacement of at most 16 MiB across all views
 sharing the budget, using the same pooled, identity/revision-fenced 64 KiB reads.
-Its bounded cancellable queue holds no body data; an in-flight cancelled read
-keeps admission until it settles. Final admission atomically replaces the old
+Its bounded cancellable queue holds no body data. An in-flight cancelled read
+keeps admission until it settles, while evicted ranges and cancelled construction
+buffers can already be released. Final admission atomically replaces the old
 charge. The retained 16 MiB/1,000-entry limits do not increase. Temporary byte,
 decoder/JSON and DOM/parser allocations are measured separately from this cache;
 the accounting does not promise an exact heap or peak process size.

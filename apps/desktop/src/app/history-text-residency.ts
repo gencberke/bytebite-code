@@ -1,10 +1,5 @@
 import type { HistoryTextValue } from '../generated/contracts'
-import {
-  HISTORY_CACHE_BYTES,
-  HistoryCacheBudget,
-  historyEncodedBytes,
-  historyEncodedTextBytes
-} from './history-cache-budget.ts'
+import { HISTORY_CACHE_BYTES, HistoryCacheBudget, historyEncodedTextBytes } from './history-cache-budget.ts'
 import type { HistoryTextState } from './history-text-state.ts'
 
 export type OrdinaryTextSnapshot = {
@@ -96,6 +91,19 @@ const encoder = new TextEncoder()
 const loading: OrdinaryTextSnapshot = { pending: true }
 // A 512-byte UTF-8 descriptor preview occupies at most 512 UTF-16 code units.
 const MAX_PREVIEW_CODE_UNITS = 512
+
+/** Find a scalar boundary in the removed prefix of an already decoded body. */
+function utf16IndexAtByteOffset(text: string, offset: number) {
+  let index = 0
+  let bytes = 0
+  while (bytes < offset && index < text.length) {
+    const code = text.codePointAt(index)!
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+    index += code < 0x10000 ? 1 : 2
+  }
+  if (bytes !== offset) throw new Error('Invalid history text trim')
+  return index
+}
 
 /** Mounted ordinary messages share one bounded body and one materialized string. */
 export class HistoryTextResidency {
@@ -395,15 +403,23 @@ export class HistoryTextResidency {
       throw new Error('This message exceeds the available history memory.')
     if (!this.text.descriptor(value, entry.sequence)) throw new Error('This message changed. Reload it to continue.')
     if (construction && !value.complete) {
-      const release = await this.budget.construction.wait(construction.signal)
+      const { signal } = construction
+      const release = await this.budget.construction.wait(signal)
       if (!release) return
+      let buffer: Uint8Array | undefined
+      const clearBuffer = () => {
+        buffer = undefined
+      }
       try {
-        if (generation !== entry.generation || this.closed || construction.signal.aborted) return
+        if (generation !== entry.generation || this.closed || signal.aborted) return
         // Retire unneeded cached ranges before constructing a replacement. Any
         // separately retained raw ranges stay charged and remain available.
         this.text.discardChunks(ref)
+        if (signal.aborted) return
         const total = Number(BigInt(value.byteLength))
-        const buffer = new Uint8Array(total)
+        buffer = new Uint8Array(total)
+        // A cancelled transport keeps its admission until it settles. The scratch buffer can go sooner.
+        signal.addEventListener('abort', clearBuffer, { once: true })
         const preview = encoder.encode(value.preview)
         buffer.set(preview)
         let covered = preview.byteLength
@@ -412,7 +428,7 @@ export class HistoryTextResidency {
             ref,
             covered ? { kind: 'around', byteOffset: String(covered) } : { kind: 'head' }
           )
-          if (generation !== entry.generation || this.closed || construction.signal.aborted || !chunk) return
+          if (generation !== entry.generation || this.closed || !buffer || !chunk) return
           const start = Number(BigInt(chunk.startByte)),
             end = Number(BigInt(chunk.endByte))
           if (start > covered || end <= covered) throw new Error('The message could not be read completely.')
@@ -423,6 +439,7 @@ export class HistoryTextResidency {
         entry.materialized = this.chargeMaterialized(entry, value, text)
         this.notify(entry, { text, pending: false, revision: ref.revision, lineage: entry.lineage })
       } finally {
+        signal.removeEventListener('abort', clearBuffer)
         release()
       }
       return
@@ -486,18 +503,32 @@ export class HistoryTextResidency {
     const previousText = entry.snapshot.text!
     const added = encoder.encode(fragment)
     let text: string
-    if (trimStartBytes === 0 && !materialized.needsNormalization) {
-      const addition = decoder.decode(added)
-      // Read the actual prefix from bounded text without flattening the full body.
-      const prefix = materialized.prefix + addition.slice(0, MAX_PREVIEW_CODE_UNITS - materialized.prefix.length)
+    if (!materialized.needsNormalization) {
+      const previousBytes = Number(materialized.byteLength)
+      const trimmedPrevious = Math.min(trimStartBytes, previousBytes)
+      const trimmedAll = trimmedPrevious === previousBytes
+      const keptAddition = added.subarray(trimStartBytes - trimmedPrevious)
+      const addition = decoder.decode(keptAddition)
+      const keptFrom = trimmedAll ? previousText.length : utf16IndexAtByteOffset(previousText, trimmedPrevious)
+      const keptPrefix = trimmedAll
+        ? ''
+        : keptFrom
+          ? previousText.slice(keptFrom, keptFrom + MAX_PREVIEW_CODE_UNITS)
+          : materialized.prefix
+      const prefix = keptPrefix + addition.slice(0, MAX_PREVIEW_CODE_UNITS - keptPrefix.length)
       if (
-        materialized.byteLength + BigInt(added.byteLength) !== BigInt(value.byteLength) ||
+        materialized.byteLength + BigInt(added.byteLength - trimStartBytes) !== BigInt(value.byteLength) ||
         !prefix.startsWith(value.preview)
       )
         throw new Error('Invalid history text append')
-      text = previousText + addition
-      // The body already pays for its surrounding JSON quotes.
-      const encodedBytes = materialized.encodedBytes + historyEncodedBytes(addition) - 2
+      const kept = trimmedAll ? '' : keptFrom ? previousText.slice(keptFrom) : previousText
+      text = kept + addition
+      // Keep the body's JSON quotes and charge only the bytes removed and added.
+      let removed = 2
+      if (trimmedAll) removed = materialized.encodedBytes
+      else if (keptFrom) removed = historyEncodedTextBytes(previousText.slice(0, keptFrom), trimmedPrevious)
+      const encodedBytes =
+        materialized.encodedBytes - removed + historyEncodedTextBytes(addition, keptAddition.byteLength)
       entry.materialized = this.chargeMaterialized(entry, value, text, encodedBytes, prefix)
     } else {
       const previous = encoder.encode(previousText)

@@ -547,33 +547,54 @@ test('matching append read failure preserves validated text through retry and fe
   f.view.close()
 })
 
-test('completed near-budget append and replacement fit alongside another resident body', async () => {
-  const f = await fixture('😀' + 'a'.repeat(6 * 1024 * 1024 - 4))
+test('completed near-budget trim and replacement fit alongside another resident body', async (t) => {
+  const residentBytes = 6 * 1024 * 1024
+  const removed = '😀\t"\\\u0000'
+  const kept = 'a'.repeat(residentBytes - Buffer.byteLength(removed))
+  const f = await fixture(removed + kept)
   const blocker = {}
-  f.budget.replace(blocker, { bytes: 6 * 1024 * 1024, entries: 1 })
+  f.budget.replace(blocker, { bytes: residentBytes, entries: 1 })
   let value = await f.descriptor()
   const lease = f.view.ordinaryText.acquire(value, 1, true)
   assert.equal((await settled(lease)).text, f.item.text)
   const initialReads = f.textReads()
   const previousRevision = value.textRef.revision
-  f.item.text = f.item.text.slice(2) + 'z'
+  const fragment = '\uFEFF\nz'
+  f.item.text = kept + fragment
   value = await f.descriptor()
-  f.view.event(2, {
-    kind: 'contentAppended',
-    sessionId: f.item.sessionId,
-    itemId: f.item.id,
-    field: 'text',
-    previousRevision,
-    value,
-    fragment: 'z',
-    trimStartBytes: 4,
-    outputDroppedBytes: null
+  let largestEncoding = 0
+  const encoder = new TextEncoder()
+  const encode = encoder.encode.bind(encoder)
+  const conversions = t.mock.method(TextEncoder.prototype, 'encode', (source) => {
+    const bytes = encode(source)
+    largestEncoding = Math.max(largestEncoding, bytes.byteLength)
+    return bytes
   })
+  try {
+    f.view.event(2, {
+      kind: 'contentAppended',
+      sessionId: f.item.sessionId,
+      itemId: f.item.id,
+      field: 'text',
+      previousRevision,
+      value,
+      fragment,
+      trimStartBytes: Buffer.byteLength(removed),
+      outputDroppedBytes: null
+    })
+  } finally {
+    conversions.mock.restore()
+  }
   for (let i = 0; i < 300 && !lease.read().error && lease.read().text !== f.item.text; i++) await setImmediate()
   assert.equal(lease.read().error, undefined)
   assert.ok(lease.read().text === f.item.text)
   assert.equal(f.textReads(), initialReads)
-  f.item.text = 'b'.repeat(6 * 1024 * 1024)
+  assert.ok(largestEncoding <= 64 * 1024, 'the update encodes at most one wire chunk at a time')
+  assert.equal(
+    f.budget.usage().bytes - f.view.text.usage().bytes - residentBytes,
+    kept.length + Buffer.byteLength(JSON.stringify(fragment))
+  )
+  f.item.text = 'b'.repeat(residentBytes)
   lease.reconcile(await f.descriptor(), 3)
   const result = await settled(lease)
   assert.equal(result.error, undefined)
