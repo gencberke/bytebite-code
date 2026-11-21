@@ -145,6 +145,8 @@ Session is saved.
 3. Sessions without a Project, newest first, in a Recents section below the groups.
 
 A group is collapsed or expanded by clicking its header; that is view state and is not stored.
+Ordering, membership and Project colors are derived when the list data changes.
+Elapsed-time labels refresh independently, and folded groups defer their Session rows.
 
 ## Commands and events
 

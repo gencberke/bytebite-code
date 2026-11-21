@@ -6,7 +6,7 @@ import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
 import type { ModelLabel } from './model-labels'
 import { SessionSidebar } from './session-sidebar'
-import { orderedProjects, orderedSessions, sessionTabs } from './session-list-mapping'
+import { orderedSessions, sessionTabs } from './session-list-mapping'
 
 /** The sidebar's Session list; it renders when the listed Sessions or projects change. */
 export function SidebarPane({
@@ -26,8 +26,8 @@ export function SidebarPane({
   const { sessions, projects } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
   return (
     <SessionSidebar
-      projects={orderedProjects(projects)}
-      sessions={orderedSessions(sessions)}
+      projects={projects}
+      sessions={sessions}
       selected={props.selected}
       renaming={props.renaming}
       onRenameDone={props.onRenameDone}
