@@ -748,8 +748,8 @@ and release performance still need their own evidence.
   `attachments`, `provider-updates` and `version-broken` passed, so their
   WebDriver timeouts in the long run were intermittent. Two fail every time,
   also on a build without GEN-178's commits:
-  T5, where a message sent after recovery from a lost host clears the
-  composer and starts no Turn ([GEN-181](https://linear.app/gencberke/issue/GEN-181)),
+  T5, where a Turn started after recovery from a lost host runs and
+  completes but never appears in the open Session ([GEN-181](https://linear.app/gencberke/issue/GEN-181)),
   and `claude-progress`, which still expects a three-Turn first page that
   GEN-159 no longer produces ([GEN-182](https://linear.app/gencberke/issue/GEN-182)).
   WM-Codex and WM-Claude could not raise their hidden test window and stay
