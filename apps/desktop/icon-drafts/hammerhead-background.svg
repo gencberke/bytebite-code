@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Sphyrna icon background (draft): near-black with a soft light from the top left. -->
+  <defs>
+    <radialGradient id="sheen" cx="30%" cy="10%" r="95%">
+      <stop offset="0%" stop-color="#3a3a3a"/>
+      <stop offset="100%" stop-color="#161616"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#sheen)"/>
+</svg>
