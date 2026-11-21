@@ -4,15 +4,16 @@ import { RealSettings } from './settings-source.ts'
 import { RealSidePanels, sidePanelsKey } from './side-panel-source.ts'
 
 /**
- * The engine's settings store as the window sees it: one read on load and on resync, and each
- * settings event applied once. Appearance, side panels and the settings form are views over it; each
- * view keeps its own drafts and saves, so a refused write to one key never holds back another.
+ * The engine's settings store as the window sees it: a startup read, reconciliation at subscription,
+ * and each settings event applied once. Appearance, side panels and the settings form each
+ * keep their own drafts and saves, so a refused write to one key never holds back another.
  */
 export class SettingsStore {
   readonly appearance: RealAppearance
   readonly sidePanels: RealSidePanels
   readonly settings: RealSettings
   private generation = 0
+  private latestRead?: Promise<number | undefined>
   private readonly readSettings: () => Promise<SettingsSnapshot>
 
   constructor(
@@ -27,8 +28,21 @@ export class SettingsStore {
   }
 
   /** Reads every setting. Startup awaits this so the first paint already has the saved theme. */
-  async load() {
-    const generation = ++this.generation
+  load() {
+    this.latestRead = this.read(++this.generation)
+    return this.latestRead
+  }
+
+  /** Close the gap between a settings read and the first snapshot of each subscription. */
+  async synchronize(sequence: number) {
+    const read = this.latestRead
+    // A startup read requested after subscription already covers the gap.
+    if (!read) return
+    const readSequence = await read
+    if (this.latestRead === read && (readSequence === undefined || readSequence < sequence)) await this.load()
+  }
+
+  private async read(generation: number) {
     this.settings.loading()
     let snapshot: SettingsSnapshot
     try {
@@ -42,6 +56,7 @@ export class SettingsStore {
     this.appearance.snapshot(snapshot)
     this.sidePanels.snapshot(snapshot)
     if (generation === this.generation) this.settings.loaded(snapshot)
+    return snapshot.sequence
   }
 
   event(event: EngineEvent) {
@@ -55,6 +70,7 @@ export class SettingsStore {
   }
 
   close() {
+    this.latestRead = undefined
     this.settings.close()
   }
 }

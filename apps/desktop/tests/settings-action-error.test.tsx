@@ -4,12 +4,23 @@ import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import type { SessionController } from '../src/app/session-controller'
-import type { Command } from '../src/generated/contracts'
+import type { SettingsPageId } from '../src/components/settings/settings-view'
+import type { Command, Snapshot } from '../src/generated/contracts'
 
 // The real source over a scripted engine (tests/app); typed here only as far as this test uses it.
+type Engine = {
+  decide: (command: Command) => string | undefined
+  handlers: Map<string, () => unknown>
+  snapshot: Snapshot
+}
 type Harness = {
-  ScriptedEngine: new () => { decide: (command: Command) => string | undefined }
-  openRealController(engine: unknown): Promise<{ controller: SessionController; close(): void }>
+  ScriptedEngine: new () => Engine
+  gate(): { promise: Promise<void>; release(): void }
+  openRealController(engine: Engine): Promise<{
+    controller: SessionController
+    source: { settingsStore: { load(): Promise<unknown> } }
+    close(): void
+  }>
 }
 const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
 
@@ -21,7 +32,17 @@ registerHooks({
   }
 })
 
-test('the open Settings screen shows a refusal when it arrives', async () => {
+async function withSettings(
+  page: SettingsPageId,
+  setup: (engine: Engine, gate: Harness['gate']) => void,
+  verify: (screen: {
+    container: HTMLElement
+    controller: SessionController
+    click(button: HTMLButtonElement): Promise<void>
+    flush(): Promise<void>
+  }) => Promise<void>,
+  loadOnStartup = false
+) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const window = dom.window
   window.HTMLElement.prototype.scrollTo = function () {}
@@ -82,10 +103,9 @@ test('the open Settings screen shows a refusal when it arrives', async () => {
   const { ProviderUpdateRequests } = await import('../src/app/provider-update-requests')
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
 
-  const { ScriptedEngine, openRealController } = (await import(harnessUrl)) as Harness
+  const { ScriptedEngine, openRealController, gate } = (await import(harnessUrl)) as Harness
   const engine = new ScriptedEngine()
-  engine.decide = (command) =>
-    command.kind === 'setProviderUpdateChecks' ? 'Update checks could not be changed.' : undefined
+  setup(engine, gate)
   const app = await openRealController(engine)
   const { controller } = app
   const updateRequests = new ProviderUpdateRequests(controller.action, controller.commandId, () =>
@@ -97,12 +117,13 @@ test('the open Settings screen shows a refusal when it arrives', async () => {
     for (let round = 0; round < 20; round++) await React.act(() => setImmediate())
   }
   try {
+    if (loadOnStartup) await app.source.settingsStore.load()
     await React.act(async () => {
       root.render(
         <TooltipProvider>
           <SettingsScreen
             controller={controller}
-            page="providers"
+            page={page}
             onPageChange={() => undefined}
             onClose={() => undefined}
             updateRequests={updateRequests}
@@ -111,14 +132,7 @@ test('the open Settings screen shows a refusal when it arrives', async () => {
       )
     })
     await flush()
-    assert.doesNotMatch(container.textContent ?? '', /Could not complete the action/)
-    const toggle = container.querySelector<HTMLButtonElement>('[aria-label="Check for provider updates"]')
-    assert.ok(toggle, 'the update-checks switch is shown')
-    await React.act(async () => toggle.click())
-    await flush()
-    assert.equal(controller.actionError, 'Update checks could not be changed.', 'the refusal reached the controller')
-    assert.match(container.textContent ?? '', /Could not complete the action/)
-    assert.match(container.textContent ?? '', /Update checks could not be changed\./)
+    await verify({ container, controller, click: async (button) => React.act(async () => button.click()), flush })
   } finally {
     await React.act(async () => root.unmount())
     app.close()
@@ -128,4 +142,78 @@ test('the open Settings screen shows a refusal when it arrives', async () => {
     }
     window.close()
   }
+}
+
+test('the open Settings screen shows a refusal when it arrives', async () => {
+  await withSettings(
+    'providers',
+    (engine) => {
+      engine.decide = (command) =>
+        command.kind === 'setProviderUpdateChecks' ? 'Update checks could not be changed.' : undefined
+    },
+    async ({ container, controller, click, flush }) => {
+      assert.doesNotMatch(container.textContent ?? '', /Could not complete the action/)
+      const toggle = container.querySelector<HTMLButtonElement>('[aria-label="Check for provider updates"]')
+      assert.ok(toggle, 'the update-checks switch is shown')
+      await click(toggle)
+      await flush()
+      assert.equal(controller.actionError, 'Update checks could not be changed.', 'the refusal reached the controller')
+      assert.match(container.textContent ?? '', /Could not complete the action/)
+      assert.match(container.textContent ?? '', /Update checks could not be changed\./)
+    }
+  )
+})
+
+test('the first subscription reconciles an appearance save made after the startup read', async () => {
+  let connect!: () => void
+  let persisted = { mode: 'dark' }
+  await withSettings(
+    'appearance',
+    (engine, gate) => {
+      const subscription = gate()
+      connect = subscription.release
+      // Neither the first snapshot nor the subscription exists on the host until this opens.
+      engine.handlers.set('connect', async () => {
+        await subscription.promise
+        return engine.snapshot
+      })
+      engine.handlers.set('read_settings', () => ({
+        sequence: engine.snapshot.sequence,
+        settings: [{ key: 'appearance', value: persisted }]
+      }))
+      engine.decide = (command) => {
+        if (command.kind !== 'saveSetting') return
+        if (command.setting.value && typeof command.setting.value === 'object' && 'mode' in command.setting.value) {
+          if (command.setting.value.mode === 'light') {
+            persisted = { mode: 'light' }
+            engine.snapshot = { ...engine.snapshot, sequence: engine.snapshot.sequence + 1 }
+            return
+          }
+        }
+        return 'Appearance could not be changed.'
+      }
+    },
+    async ({ container, controller, click, flush }) => {
+      const modes = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Theme"] button')]
+      const [system, light, dark] = modes
+      assert.ok(system && light && dark)
+      try {
+        assert.equal(dark.getAttribute('data-state'), 'on', 'the startup read sets the initial theme')
+        assert.equal(Boolean(controller.read().snapshot), false, 'the first subscription is still pending')
+        await click(light)
+        await flush()
+        assert.equal(persisted.mode, 'light', 'the host accepted the new theme before subscribing')
+        connect()
+        await flush()
+        assert.equal(Boolean(controller.read().snapshot), true)
+        await click(system)
+        await flush()
+        assert.match(container.textContent ?? '', /Appearance could not be changed/)
+        assert.equal(light.getAttribute('data-state'), 'on', 'the UI returns to the theme that was saved')
+      } finally {
+        connect()
+      }
+    },
+    true
+  )
 })
