@@ -647,7 +647,7 @@ and release performance still need their own evidence.
   The measurement build (`98cae9d`) and the baseline harness
   (`b16b6cf`..`af27e49`, `pnpm native:measure`) landed; the recorded
   baseline is next. GEN-106's native settled waits and port check landed
-  (`861a320`); its ten-run series is running now that
+  (`861a320`); its ten-run series runs after the baseline, now that
   [GEN-160](https://linear.app/gencberke/issue/GEN-160), the middle of a
   long tool run that never loaded, is fixed (`6377233`, `746e69e`). It was
   found with [GEN-159](https://linear.app/gencberke/issue/GEN-159) (older
@@ -661,8 +661,8 @@ and release performance still need their own evidence.
   (`a9e11ba`), is In Review for its two new texts. One rule, one place is
   [GEN-162](https://linear.app/gencberke/issue/GEN-162): the merged rules
   (`28d7dd0`) and the module map, explicit imports and grouped `State`
-  (`00fc02f`) landed; a Session's live resources with one owner is under
-  way. Decisions as functions landed: [GEN-163](https://linear.app/gencberke/issue/GEN-163)
+  (`00fc02f`) and a Session's live resources with one owner (`d1a00cd`)
+  landed. Decisions as functions landed: [GEN-163](https://linear.app/gencberke/issue/GEN-163)
   (the first Turn, `69e0186`), [GEN-158](https://linear.app/gencberke/issue/GEN-158)
   (one admission check, `5b8acca`, In Review for its texts) and
   [GEN-164](https://linear.app/gencberke/issue/GEN-164) (Stop, answer and
@@ -673,18 +673,28 @@ and release performance still need their own evidence.
   [GEN-156](https://linear.app/gencberke/issue/GEN-156) (`26636ec`) fixed
   defects found on the way, and a streamed fragment now re-renders only its
   row ([GEN-170](https://linear.app/gencberke/issue/GEN-170), `4b83945`).
-  The mock world is removed
-  ([GEN-173](https://linear.app/gencberke/issue/GEN-173)).
-  Adapters and host: [GEN-167](https://linear.app/gencberke/issue/GEN-167)
-  moved the encoders to their adapters (`07fd68d`), shares the executable
-  search and setup probe (`9b77ea7`) and states the per-protocol rule once
-  (`aee2df2`); the JSONL transport and async cleanup are next, then
-  [GEN-168](https://linear.app/gencberke/issue/GEN-168) and
-  [GEN-169](https://linear.app/gencberke/issue/GEN-169). Old stage codes
-  left the live documents ([GEN-53](https://linear.app/gencberke/issue/GEN-53)).
-  Still to come: the rest of UI state (narrow stores, the Session screen
-  extractions), the contracts items, the
-  recorded baseline and the measured speed items, then round close.
+  The mock world is removed in six slices
+  ([GEN-173](https://linear.app/gencberke/issue/GEN-173), `a7c2c10` to
+  `23bf5b6`): its useful tests run on the real source over a scripted
+  connection. A write fault now says saving stopped
+  ([GEN-154](https://linear.app/gencberke/issue/GEN-154), `32b7a9e`, In
+  Review for its wording). Adapters and host are done:
+  [GEN-167](https://linear.app/gencberke/issue/GEN-167) moved the encoders
+  to their adapters (`07fd68d`), shares the executable search and setup
+  probe (`9b77ea7`), the JSONL transport and async job cleanup (`db16bed`)
+  and states the per-protocol rule once (`aee2df2`);
+  [GEN-168](https://linear.app/gencberke/issue/GEN-168) split the Codex run
+  function and request handler (`e0fdf75`);
+  [GEN-169](https://linear.app/gencberke/issue/GEN-169) maps every host
+  worker failure to fixed text and moves the acceptance wiring into one
+  module (`cc00e42`, In Review for its texts). Contracts and documents are
+  settled ([GEN-174](https://linear.app/gencberke/issue/GEN-174):
+  `a6bf7a9`, `77aa00f`). Old stage codes left the live documents
+  ([GEN-53](https://linear.app/gencberke/issue/GEN-53)). Still to come: the
+  recorded baseline, the rest of UI state
+  ([GEN-175](https://linear.app/gencberke/issue/GEN-175): one settings
+  store, narrow stores, the Session screen extractions, copy and lint), the
+  measured speed items, then round close.
 - **Last review:** the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:
   [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
@@ -693,8 +703,7 @@ and release performance still need their own evidence.
   (`b2b4ecb`, `3c4465c`) and [GEN-153](https://linear.app/gencberke/issue/GEN-153)
   (`e0d41d4`). Quick check and the affected native cases passed; each issue's
   result names them.
-- **Open findings:** the write-fault banner still says history is
-  unavailable ([GEN-154](https://linear.app/gencberke/issue/GEN-154)). The
-  native runner's refusal of unknown arguments
-  ([GEN-155](https://linear.app/gencberke/issue/GEN-155)) landed in
-  `e21b2c1`.
+- **Open findings:** none open from the last review; the write-fault
+  wording ([GEN-154](https://linear.app/gencberke/issue/GEN-154)) landed in
+  `32b7a9e` and the native runner's refusal of unknown arguments
+  ([GEN-155](https://linear.app/gencberke/issue/GEN-155)) in `e21b2c1`.
