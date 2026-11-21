@@ -752,6 +752,12 @@ and release performance still need their own evidence.
   completes but never appears in the open Session ([GEN-181](https://linear.app/gencberke/issue/GEN-181)),
   and `claude-progress`, which still expects a three-Turn first page that
   GEN-159 no longer produces ([GEN-182](https://linear.app/gencberke/issue/GEN-182)).
+  Both are fixed. GEN-181 was the reopened Session keeping the reader's place:
+  newer pages load only while following, so the user's own Turn stayed
+  unloaded. As in T3 Code, the user's send now returns the view to the latest
+  Turn (`aa04361`). GEN-182's case now tolerates the in-view loading, and every
+  fixture capture waits for the requested fixture's own document (`4462b88`).
+  The continuation and paged-history suites and both progress cases passed.
   WM-Codex and WM-Claude could not raise their hidden test window and stay
   unverified, as before. Release measurements, five runs of every workload
   on the same code (`artifacts/measure/2026-11-21T10-51-31.495Z`): usable
