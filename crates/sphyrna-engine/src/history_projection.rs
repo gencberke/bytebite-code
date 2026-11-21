@@ -213,12 +213,66 @@ fn append_piece(
     ))
 }
 
+/// Items in this batch that complete with exactly the text their published live revision
+/// holds, keyed to that live text revision. Each gets one extra event: an empty append from
+/// the live revision to the completed one, so a client holding the live body keeps it
+/// instead of reading it again. The caller reserves one sequence for each.
+pub(super) fn continued_live_texts(
+    state: &State,
+    changes: &[EntityUpdate],
+) -> HashMap<ItemKey, String> {
+    let mut seen: HashMap<ItemKey, usize> = HashMap::new();
+    let mut appended = HashSet::new();
+    for change in changes {
+        match change {
+            EntityUpdate::ItemChanged { session_id, item } => {
+                *seen
+                    .entry((session_id.clone(), item.id.clone()))
+                    .or_default() += 1
+            }
+            EntityUpdate::ContentAppended {
+                session_id,
+                item_id,
+                ..
+            } => {
+                appended.insert((session_id.clone(), item_id.clone()));
+            }
+            _ => {}
+        }
+    }
+    changes
+        .iter()
+        .filter_map(|change| {
+            let EntityUpdate::ItemChanged { session_id, item } = change else {
+                return None;
+            };
+            let key = (session_id.clone(), item.id.clone());
+            // Another change to the same Item in this batch moves its live revision first.
+            if !item.completed || item.text.is_empty() || seen[&key] != 1 || appended.contains(&key)
+            {
+                return None;
+            }
+            let session = state.sessions.get(session_id)?;
+            let previous = session
+                .items
+                .get(&item.id)
+                .and_then(|index| session.detail.items.get(*index))?;
+            if previous.completed || previous.text != item.text {
+                return None;
+            }
+            let live = session.live_headers.get(&item.id)?;
+            Some((key, live.text.text_ref.revision.clone()))
+        })
+        .collect()
+}
+
 pub(super) fn prepare(
     state: &State,
     store: &HistoryStore,
     changes: Vec<EntityUpdate>,
     overviews: &[(String, String)],
 ) -> Result<Vec<PreparedEvent>, String> {
+    let mut continued = continued_live_texts(state, &changes);
     let appended: HashSet<ItemKey> = changes
         .iter()
         .filter_map(|change| match change {
@@ -348,7 +402,23 @@ pub(super) fn prepare(
                     continue;
                 }
                 if appended.contains(&key) {
-                    pending.insert(key, None);
+                    pending.insert(key.clone(), None);
+                }
+                if let Some(previous_revision) = continued.remove(&key) {
+                    events.push(PreparedEvent {
+                        change: None,
+                        update: EngineUpdate::ContentAppended {
+                            session_id: session_id.clone(),
+                            item_id: item.id.clone(),
+                            field: ContentField::Text,
+                            previous_revision,
+                            value: header.text.clone(),
+                            fragment: String::new(),
+                            trim_start_bytes: 0,
+                            output_dropped_bytes: None,
+                        },
+                        live: None,
+                    });
                 }
                 EngineUpdate::ItemChanged {
                     session_id: session_id.clone(),

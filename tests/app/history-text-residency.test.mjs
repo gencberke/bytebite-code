@@ -330,6 +330,51 @@ test('Item page observers see the ready appended text before the new descriptor'
   f.view.close()
 })
 
+test('a completion that continues the live body keeps the shown text without reading it again', async () => {
+  const f = await fixture('streamed reply 😀 '.repeat(400))
+  const live = await f.descriptor()
+  const page = f.view.items(f.item.turnId, 'all')
+  await page.request({ kind: 'first' })
+  const lease = f.view.ordinaryText.acquire(live, 1)
+  const ready = await settled(lease)
+  const reads = f.textReads()
+  const snapshots = []
+  const stop = lease.subscribe(() => snapshots.push(lease.read()))
+  // The engine saves the same bytes under a completed revision and links it to the live one.
+  f.item.text = ready.text
+  const completed = await f.descriptor()
+  assert.notEqual(completed.textRef.revision, live.textRef.revision)
+  f.view.event(2, {
+    kind: 'contentAppended',
+    sessionId: f.item.sessionId,
+    itemId: f.item.id,
+    field: 'text',
+    previousRevision: live.textRef.revision,
+    value: completed,
+    fragment: '',
+    trimStartBytes: 0,
+    outputDroppedBytes: null
+  })
+  f.view.event(3, {
+    kind: 'itemChanged',
+    sessionId: f.item.sessionId,
+    item: { ...page.entry(f.item.id), completed: true, text: completed }
+  })
+  lease.reconcile(completed, 3)
+  lease.markCompleted()
+  assert.ok(snapshots.length > 0)
+  assert.ok(
+    snapshots.every((snapshot) => !snapshot.pending && snapshot.text === ready.text),
+    'the text never leaves the screen'
+  )
+  assert.equal(lease.read().revision, completed.textRef.revision)
+  assert.equal(lease.read().lineage, ready.lineage)
+  assert.equal(f.textReads(), reads, 'the completed body is not read again')
+  stop()
+  lease.close()
+  f.view.close()
+})
+
 test('lease failures remain visible and prior-view observations cannot leak through matching identities', async () => {
   const original = await fixture('original text '.repeat(200))
   const descriptor = await original.descriptor()

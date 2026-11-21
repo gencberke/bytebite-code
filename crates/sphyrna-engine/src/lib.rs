@@ -1326,7 +1326,13 @@ impl Engine {
                 return false;
             }
         }
-        let event_count = u32::try_from(overviews.len())
+        // Only a committed batch is prepared, and only preparation adds these events.
+        let continued = if durable || receipt.is_some() {
+            history_projection::continued_live_texts(state, &changes).len()
+        } else {
+            0
+        };
+        let event_count = u32::try_from(overviews.len() + continued)
             .map_err(|_| "History sequence exhausted")
             .and_then(|initial| {
                 changes.iter().try_fold(initial, |count, update| {

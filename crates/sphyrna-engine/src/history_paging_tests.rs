@@ -5265,6 +5265,96 @@ fn b2_assistant_text_fragments_are_bounded_and_complete_with_new_revision() {
     );
 }
 
+/// Completing with exactly the streamed text links the completed revision to the live one, so
+/// a client holding the live body keeps it (GEN-178); different text stays a replacement.
+#[test]
+fn completion_with_the_streamed_text_continues_the_live_body() {
+    for (completed_text, continues) in [("streamed reply", true), ("corrected reply", false)] {
+        let (_dir, engine, session, turn_id) = live_engine_fixture();
+        let mut events = engine.subscribe().events;
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::Text {
+                text: "streamed reply".into(),
+            },
+        );
+        let mut live_revision = None;
+        while let Ok(event) = events.try_recv() {
+            if let EngineUpdate::ContentAppended { value, .. } = event.update {
+                live_revision = Some(value.text_ref.revision);
+            }
+        }
+        let live_revision = live_revision.expect("the streamed text is a live append");
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::TextCompleted {
+                text: completed_text.into(),
+            },
+        );
+        let published: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        let changed = published
+            .iter()
+            .position(|event| {
+                matches!(&event.update, EngineUpdate::ItemChanged { item, .. }
+                    if item.kind == ItemKind::AssistantMessage && item.completed)
+            })
+            .expect("completion publishes the completed Item");
+        let EngineUpdate::ItemChanged { item, .. } = &published[changed].update else {
+            unreachable!()
+        };
+        let links: Vec<_> = published
+            .iter()
+            .enumerate()
+            .filter_map(|(index, event)| match &event.update {
+                EngineUpdate::ContentAppended {
+                    previous_revision,
+                    value,
+                    fragment,
+                    trim_start_bytes,
+                    ..
+                } => Some((index, previous_revision, value, fragment, *trim_start_bytes)),
+                _ => None,
+            })
+            .collect();
+        if continues {
+            let [(index, previous_revision, value, fragment, trim)] = links[..] else {
+                panic!("expected one link before the completed Item: {links:?}")
+            };
+            assert_eq!(
+                index + 1,
+                changed,
+                "the link comes right before the completed Item"
+            );
+            assert_eq!(previous_revision, &live_revision);
+            assert_eq!(value, &item.text, "the link names the completed revision");
+            assert_ne!(value.text_ref.revision, live_revision);
+            assert_eq!((fragment.as_str(), trim), ("", 0));
+        } else {
+            assert!(
+                links.is_empty(),
+                "changed text stays a replacement: {links:?}"
+            );
+        }
+        // Every published event has its own sequence, and reads are fenced at the last one.
+        let sequences: Vec<_> = published.iter().map(|event| event.sequence).collect();
+        assert!(
+            sequences.windows(2).all(|pair| pair[1] == pair[0] + 1),
+            "{sequences:?}"
+        );
+        let page = engine
+            .read_turn_items(
+                &session,
+                &turn_id,
+                HistoryItemCollection::All,
+                HistoryWindow::Latest,
+            )
+            .unwrap();
+        assert_eq!(page.sequence, *sequences.last().unwrap());
+    }
+}
+
 #[test]
 fn b2_around_inside_final_scalar_makes_progress_for_live_and_durable_text() {
     let (_dir, engine, session, turn_id) = live_engine_fixture();
