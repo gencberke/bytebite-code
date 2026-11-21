@@ -34,7 +34,7 @@ const traffic = async (app) =>
     .map((r) => r.message.method)
 
 const workspaceBusy = (app) =>
-  app.browser.execute(() => /already active in|active or cleaning up in this workspace/.test(document.body.innerText))
+  app.browser.execute(() => /active or cleaning up in this workspace/.test(document.body.innerText))
 
 /**
  * One active Turn per workspace, cleanup included (D-30): a new Session's first message in

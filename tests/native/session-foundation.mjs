@@ -257,8 +257,12 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
     const before = await starts(app)
     await app.browser.$('textarea[aria-label="Message"]').setValue('Busy workspace must be rejected')
     await app.browser.$('button[aria-label="Send"]').click()
+    // The direct-send refusal names the obstacle in the same sentence as a paused queue head (GEN-158).
     await until(
-      async () => (await app.browser.$('[role="alert"]').getText()).includes(workspaceA),
+      async () =>
+        (await app.browser.$('[role="alert"]').getText()).includes(
+          'Another Turn is active or cleaning up in this workspace.'
+        ),
       'visible busy folder rejection'
     )
     assert.equal(inspect(app).history.sessions.length, 1)
