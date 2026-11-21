@@ -255,40 +255,94 @@ fn retire_field(
     Ok(())
 }
 
-fn retire_files(tx: &Transaction<'_>, item: &str, position: i64) -> Result<(), String> {
-    tx.execute("INSERT OR IGNORE INTO paging_text_tombstones SELECT id,session_id FROM paging_texts WHERE owner_id IN (SELECT id FROM paging_files WHERE item_id=?1 AND position>=?2)",params![item,position]).map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM paging_texts WHERE owner_id IN (SELECT id FROM paging_files WHERE item_id=?1 AND position>=?2)",params![item,position]).map_err(|e| e.to_string())?;
+fn retire_files(
+    tx: &Transaction<'_>,
+    session: &str,
+    item: &str,
+    position: i64,
+) -> Result<(), String> {
     tx.execute(
-        "DELETE FROM paging_files WHERE item_id=?1 AND position>=?2",
-        params![item, position],
+        "INSERT OR IGNORE INTO paging_text_tombstones
+         SELECT id,session_id FROM paging_texts WHERE session_id=?1 AND owner_id IN
+             (SELECT id FROM paging_files WHERE session_id=?1 AND item_id=?2 AND position>=?3)",
+        params![session, item, position],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM paging_texts WHERE session_id=?1 AND owner_id IN
+             (SELECT id FROM paging_files WHERE session_id=?1 AND item_id=?2 AND position>=?3)",
+        params![session, item, position],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM paging_files WHERE session_id=?1 AND item_id=?2 AND position>=?3",
+        params![session, item, position],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-fn retire_selections(tx: &Transaction<'_>, question: &str, position: i64) -> Result<(), String> {
-    tx.execute("INSERT OR IGNORE INTO paging_text_tombstones SELECT id,session_id FROM paging_texts WHERE owner_id IN (SELECT id FROM paging_selections WHERE question_id=?1 AND position>=?2)",params![question,position]).map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM paging_texts WHERE owner_id IN (SELECT id FROM paging_selections WHERE question_id=?1 AND position>=?2)",params![question,position]).map_err(|e| e.to_string())?;
+fn retire_selections(
+    tx: &Transaction<'_>,
+    session: &str,
+    question: &str,
+    position: i64,
+) -> Result<(), String> {
     tx.execute(
-        "DELETE FROM paging_selections WHERE question_id=?1 AND position>=?2",
-        params![question, position],
+        "INSERT OR IGNORE INTO paging_text_tombstones
+         SELECT id,session_id FROM paging_texts WHERE session_id=?1 AND owner_id IN
+             (SELECT id FROM paging_selections WHERE session_id=?1 AND question_id=?2 AND position>=?3)",
+        params![session, question, position],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM paging_texts WHERE session_id=?1 AND owner_id IN
+             (SELECT id FROM paging_selections WHERE session_id=?1 AND question_id=?2 AND position>=?3)",
+        params![session, question, position],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM paging_selections WHERE session_id=?1 AND question_id=?2 AND position>=?3",
+        params![session, question, position],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
 }
 
-fn retire_questions(tx: &Transaction<'_>, request: &str, position: i64) -> Result<(), String> {
-    let parents = "SELECT id FROM paging_questions WHERE request_id=?1 AND position>=?2";
-    tx.execute(&format!("INSERT OR IGNORE INTO paging_text_tombstones SELECT id,session_id FROM paging_texts WHERE owner_id IN (SELECT id FROM paging_selections WHERE question_id IN ({parents})) OR owner_id IN ({parents})"),params![request,position]).map_err(|e| e.to_string())?;
-    tx.execute(&format!("DELETE FROM paging_texts WHERE owner_id IN (SELECT id FROM paging_selections WHERE question_id IN ({parents})) OR owner_id IN ({parents})"),params![request,position]).map_err(|e| e.to_string())?;
+fn retire_questions(
+    tx: &Transaction<'_>,
+    session: &str,
+    request: &str,
+    position: i64,
+) -> Result<(), String> {
+    let parents =
+        "SELECT id FROM paging_questions WHERE session_id=?1 AND request_id=?2 AND position>=?3";
+    let selections = format!(
+        "SELECT id FROM paging_selections WHERE session_id=?1 AND question_id IN ({parents})"
+    );
+    // One owner set lets SQLite seek by both session and owner for each text.
+    let owners = format!("{parents} UNION ALL {selections}");
     tx.execute(
-        &format!("DELETE FROM paging_selections WHERE question_id IN ({parents})"),
-        params![request, position],
+        &format!("INSERT OR IGNORE INTO paging_text_tombstones
+                  SELECT id,session_id FROM paging_texts WHERE session_id=?1 AND owner_id IN ({owners})"),
+        params![session, request, position],
     )
     .map_err(|e| e.to_string())?;
     tx.execute(
-        "DELETE FROM paging_questions WHERE request_id=?1 AND position>=?2",
-        params![request, position],
+        &format!("DELETE FROM paging_texts WHERE session_id=?1 AND owner_id IN ({owners})"),
+        params![session, request, position],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        &format!(
+            "DELETE FROM paging_selections WHERE session_id=?1 AND question_id IN ({parents})"
+        ),
+        params![session, request, position],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute(
+        "DELETE FROM paging_questions WHERE session_id=?1 AND request_id=?2 AND position>=?3",
+        params![session, request, position],
     )
     .map_err(|e| e.to_string())?;
     Ok(())
@@ -541,7 +595,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
                 tx.execute("INSERT INTO paging_files VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET header=excluded.header", params![part,session,owner,position,json(&file)?]).map_err(|e| e.to_string())?;
             }
         }
-        retire_files(tx, owner, work.changes.len() as i64)?;
+        retire_files(tx, session, owner, i64::from(change_count))?;
         let revision = if changes_changed {
             Some(identity())
         } else {
@@ -558,7 +612,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
             revision,
         )
     } else {
-        retire_files(tx, owner, 0)?;
+        retire_files(tx, session, owner, 0)?;
         retire_field(tx, session, owner, "title")?;
         retire_field(tx, session, owner, "output")?;
         (None, None)
@@ -683,7 +737,7 @@ fn index_request(
                 };
                 tx.execute("INSERT INTO paging_selections VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET header=excluded.header WHERE paging_selections.header<>excluded.header", params![selected,session,part,selection_position,json(&header)?]).map_err(|e| e.to_string())?;
             }
-            retire_selections(tx, &part, selections.len() as i64)?;
+            retire_selections(tx, session, &part, selections.len() as i64)?;
             if q.header.is_none() {
                 retire_field(tx, session, &part, "header")?;
             }
@@ -710,6 +764,7 @@ fn index_request(
     }
     retire_questions(
         tx,
+        session,
         &request.id,
         receipt_questions.map_or(0, |q| q.questions.len()) as i64,
     )?;
