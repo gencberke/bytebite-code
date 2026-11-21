@@ -690,12 +690,13 @@ mod mac {
             let mut job = std::mem::replace(self, Self::released());
             let (job, result) = tokio::task::spawn_blocking(move || {
                 let result = job.cleanup();
+                // The caller can be canceled after this task completes, before taking the Job.
+                job.retry_off_worker = result.is_err();
                 (job, result)
             })
             .await
             .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
             *self = job;
-            self.retry_off_worker = result.is_err();
             result
         }
         /// An already cleaned job that owns nothing; it stands in while the
@@ -964,45 +965,85 @@ mod mac {
             assert!(unrelated.0.try_wait().unwrap().is_none());
         }
 
-        /// Refuses every removal, so cleanup fails after its owned work is gone.
+        /// The first registry write fails after the owned work is gone. A retry can finish.
         #[derive(Default)]
-        struct RefusingRegistry {
+        struct FailsFirstRemoval {
             removals: std::sync::Mutex<Vec<std::thread::ThreadId>>,
+            retried: tokio::sync::Notify,
         }
-        impl RuntimeRegistry for RefusingRegistry {
+        impl RuntimeRegistry for FailsFirstRemoval {
             fn store(&self, _: &str, _: &str) -> Result<(), String> {
                 Ok(())
             }
             fn remove(&self, _: &str) -> Result<(), String> {
-                self.removals
-                    .lock()
-                    .unwrap()
-                    .push(std::thread::current().id());
-                Err("fixture removal failure".into())
+                let mut removals = self.removals.lock().unwrap();
+                removals.push(std::thread::current().id());
+                if removals.len() == 1 {
+                    return Err("fixture removal failure".into());
+                }
+                self.retried.notify_one();
+                Ok(())
             }
         }
 
-        #[tokio::test]
-        async fn a_failed_async_cleanup_is_not_retried_on_the_async_worker() {
-            let registry = Arc::new(RefusingRegistry::default());
+        fn job_with_failing_cleanup() -> (Job, Arc<FailsFirstRemoval>) {
+            let registry = Arc::new(FailsFirstRemoval::default());
             let mut job = Job::released();
             job.cleaned = false;
             job.target = "dev.sphyrna.runtime.fixture".into();
             job.registry = Some(registry.clone());
-            assert!(job.cleanup_async().await.is_err());
-            // The current-thread test runtime's only worker is this thread.
+            (job, registry)
+        }
+
+        async fn assert_cleanup_retried_off_worker(registry: &FailsFirstRemoval) {
+            time::timeout(Duration::from_secs(5), registry.retried.notified())
+                .await
+                .expect("the owned runtime was removed on retry");
             let worker = std::thread::current().id();
-            drop(job);
-            time::timeout(Duration::from_secs(5), async {
-                while registry.removals.lock().unwrap().len() < 2 {
-                    time::sleep(Duration::from_millis(5)).await;
-                }
-            })
-            .await
-            .expect("the dropped job retried its cleanup");
             let removals = registry.removals.lock().unwrap();
-            assert_ne!(removals[0], worker);
-            assert_ne!(removals[1], worker);
+            assert_eq!(removals.len(), 2);
+            assert!(removals.iter().all(|thread| *thread != worker));
+        }
+
+        #[tokio::test]
+        async fn a_failed_async_cleanup_is_not_retried_on_the_async_worker() {
+            let (mut job, registry) = job_with_failing_cleanup();
+            assert!(job.cleanup_async().await.is_err());
+            drop(job);
+            assert_cleanup_retried_off_worker(&registry).await;
+        }
+
+        #[tokio::test]
+        async fn canceling_cleanup_with_a_ready_error_retries_off_the_async_worker() {
+            use std::task::{Context, Wake, Waker};
+
+            struct CleanupReady(tokio::sync::Notify);
+            impl Wake for CleanupReady {
+                fn wake(self: Arc<Self>) {
+                    self.0.notify_one();
+                }
+            }
+
+            let (mut job, registry) = job_with_failing_cleanup();
+            let mut cleanup = Box::pin(job.cleanup_async());
+            let ready = Arc::new(CleanupReady(tokio::sync::Notify::new()));
+            let waker = Waker::from(ready.clone());
+            {
+                // Hold the first removal until the caller is waiting for the blocking task.
+                let _hold = registry.removals.lock().unwrap();
+                assert!(
+                    cleanup
+                        .as_mut()
+                        .poll(&mut Context::from_waker(&waker))
+                        .is_pending()
+                );
+            }
+            time::timeout(Duration::from_secs(5), ready.0.notified())
+                .await
+                .expect("the blocking task returned its failed cleanup");
+            // Cancel on the async worker without taking the ready Job from its JoinHandle.
+            drop(cleanup);
+            assert_cleanup_retried_off_worker(&registry).await;
         }
     }
 }
