@@ -224,8 +224,8 @@ only when the installed version is verified at or above the target. A
 remaining old or unverified version is Outdated. When verification fails, the
 notice carries a null current version. The status bar and Settings show
 “version unverified” and retain any installer cleanup note. A later successful
-check can report the installed version or clear the notice when it reaches the
-target. An installer failure shows
+manual check reports the installed version or clears the notice when it reaches the
+target, including when automatic update checks are off or the installer cannot be identified. An installer failure shows
 its bounded output. A failed cleanup of the installer's processes is added
 to that result and never replaces it: a failure keeps its output, and a
 successful installer is still verified as Updated or Outdated. Failed and

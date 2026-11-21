@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use sphyrna_contracts::{
-    Command, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities, ProviderDriver,
-    ProviderProfileConfig, ProviderUpdate, ProviderUpdateState, TurnStatus,
+    Command, EngineUpdate, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities,
+    ProviderDriver, ProviderProfileConfig, ProviderUpdate, ProviderUpdateState, TurnStatus,
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider::{
@@ -13,7 +13,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
     },
 };
 use tokio::{
@@ -27,6 +27,7 @@ struct Installed {
     mode: AtomicU32,
     calls: AtomicU32,
     discoveries: AtomicU32,
+    unowned: AtomicBool,
     offline: AtomicU32,
     failing_checks: AtomicU32,
     held_checks: AtomicU32,
@@ -185,7 +186,7 @@ impl Provider for Peer {
         _: Arc<dyn RuntimeRegistry>,
     ) -> Option<Arc<dyn ProviderInstallation>> {
         self.installed.discoveries.fetch_add(1, SeqCst);
-        Some(Arc::new(self.clone()))
+        (!self.installed.unowned.load(SeqCst)).then(|| Arc::new(self.clone()) as _)
     }
 
     async fn inspect(
@@ -709,6 +710,97 @@ async fn a_later_good_check_clears_an_outdated_result_and_updated_can_be_dismiss
     state(&engine, "codex", ProviderUpdateState::Updated).await;
     let dismissed = dismiss(&engine, "dismiss-updated", "codex");
     assert!(dismissed.accepted, "{:?}", dismissed.error);
+    assert!(entry(&engine, "codex").is_none());
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn manual_recheck_reconciles_an_outdated_result_with_update_checks_disabled() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "update", None).accepted);
+    wait(|| (codex.installed.calls.load(SeqCst) == 1).then_some(())).await;
+    codex.installed.failing_checks.store(1, SeqCst);
+    codex.installed.hold.notify_one();
+    let outdated = state(&engine, "codex", ProviderUpdateState::Outdated).await;
+    assert!(outdated.current_version.is_none());
+    assert!(
+        engine
+            .dispatch(Command::SetProviderUpdateChecks {
+                command_id: "disable-automatic-checks".into(),
+                enabled: false,
+            })
+            .accepted
+    );
+    let discoveries = codex.installed.discoveries.load(SeqCst);
+    let mut events = engine.subscribe().events;
+
+    codex.installed.version.store(1, SeqCst);
+    recheck(&engine, "manual-old", "codex");
+    wait(|| {
+        check(&engine, "codex")
+            .availability
+            .filter(|check| check.version == "1.0.1")
+    })
+    .await;
+    let outdated = entry(&engine, "codex").unwrap();
+    assert_eq!(outdated.state, ProviderUpdateState::Outdated);
+    assert_eq!(outdated.current_version.as_deref(), Some("1.0.1"));
+    assert!(outdated.output.is_none());
+
+    codex.installed.version.store(2, SeqCst);
+    recheck(&engine, "manual-target", "codex");
+    wait(|| {
+        check(&engine, "codex")
+            .availability
+            .filter(|check| check.version == "1.0.2")
+    })
+    .await;
+    assert!(entry(&engine, "codex").is_none());
+    let published: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event.update {
+            EngineUpdate::ProviderUpdatesChanged { updates } => Some(updates.entries),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(published, [vec![outdated], vec![]]);
+    assert_eq!(codex.installed.discoveries.load(SeqCst), discoveries);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn manual_recheck_clears_a_failed_result_without_installer_ownership() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.mode.store(1, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    codex.installed.failing_checks.store(1, SeqCst);
+    assert!(update(&engine, "fails", None).accepted);
+    let failed = state(&engine, "codex", ProviderUpdateState::Failed).await;
+    assert!(failed.current_version.is_none());
+
+    codex.installed.unowned.store(true, SeqCst);
+    let discoveries = codex.installed.discoveries.load(SeqCst);
+    recheck(&engine, "manual-old", "codex");
+    wait(|| (codex.installed.discoveries.load(SeqCst) > discoveries).then_some(())).await;
+    let still_failed = entry(&engine, "codex").unwrap();
+    assert_eq!(still_failed.state, ProviderUpdateState::Failed);
+    assert_eq!(still_failed.current_version.as_deref(), Some("1.0.1"));
+    assert_eq!(still_failed.output, failed.output);
+
+    codex.installed.version.store(2, SeqCst);
+    let discoveries = codex.installed.discoveries.load(SeqCst);
+    recheck(&engine, "manual-target", "codex");
+    wait(|| (codex.installed.discoveries.load(SeqCst) > discoveries).then_some(())).await;
+    assert_eq!(
+        check(&engine, "codex").availability.unwrap().version,
+        "1.0.2"
+    );
     assert!(entry(&engine, "codex").is_none());
     engine.shutdown().await;
 }

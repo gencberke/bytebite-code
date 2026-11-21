@@ -310,8 +310,21 @@ export async function providerUpdateOutdated(app, capture) {
   const card = await row(app).getText()
   assert.match(card, /Codex version unverified/)
   assert.doesNotMatch(card, /still needs an update/)
+  await checks(app).click()
+  await checkState(app, false)
+  await rm(join(modes.get(app), 'version-unavailable'))
+  await app.browser.$('section[aria-label="Providers"] header').$('button*=Check').click()
+  await until(async () => {
+    const text = await row(app).getText()
+    return (
+      text.includes('Codex still needs an update') && text.includes('0.167.0') && !text.includes('version unverified')
+    )
+  }, 'the ordinary provider check replaces the unverified version with the installed version')
+  await closeSettings(app)
+  await openUpdate(app, 'Codex still needs an update')
+  assert.match(await popover(app).getText(), /Codex still reports 0\.167\.0 after updating/)
   app.result.assertions.push(
-    'A verified old version keeps its retry, dismissal and installer command. When the next installer succeeds and its version check fails, both the status bar and Settings identify the version as unverified.'
+    'A verified old version keeps its retry, dismissal and installer command. Settings and the status bar show an unverified version after a failed check and the verified version after a manual check with automatic update checks off.'
   )
 }
 

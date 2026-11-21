@@ -438,6 +438,9 @@ impl Engine {
                 }
             }
             engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
+            if let Ok(availability) = &result {
+                engine.reconcile_update_notice(&mut state, &job_instance, &availability.version);
+            }
             engine.probe_installation(&mut state, &job_instance);
             if draft_generation.is_some_and(|expected| state.draft_generation == expected)
                 && let Some(mut draft) = state

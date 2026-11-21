@@ -343,6 +343,40 @@ impl Engine {
         }
     }
 
+    /// The completed provider check verifies the installed version even when
+    /// installer ownership or a release lookup is unavailable. An active update
+    /// publishes its own result after all of its verification checks settle.
+    pub(super) fn reconcile_update_notice(&self, state: &mut State, instance: &str, version: &str) {
+        if state.provider_is_updating(instance) {
+            return;
+        }
+        let Some(current) = release(version) else {
+            return;
+        };
+        let Some(notice) = state
+            .maintenance
+            .notices
+            .get_mut(instance)
+            .filter(|notice| {
+                matches!(
+                    notice.state,
+                    ProviderUpdateState::Failed | ProviderUpdateState::Outdated
+                )
+            })
+        else {
+            return;
+        };
+        if let Some(installation) = state.maintenance.installations.get_mut(instance) {
+            installation.current = version.to_owned();
+        }
+        if release(&notice.latest_version).is_some_and(|latest| current >= latest) {
+            state.maintenance.notices.remove(instance);
+        } else {
+            notice.current_version = Some(display_version(version));
+        }
+        self.publish_provider_updates(state);
+    }
+
     pub(super) fn probe_installation(&self, state: &mut State, instance: &str) {
         if state.closing
             || Self::storage_failed(state)
@@ -421,12 +455,6 @@ impl Engine {
                 .probes
                 .insert(key.clone(), ProbeStamp::new(checked, found));
             if let Some(installation) = installed {
-                if let Some(notice) = state.maintenance.notices.get_mut(&key)
-                    && notice.state == ProviderUpdateState::Outdated
-                    && release(&version).is_some()
-                {
-                    notice.current_version = Some(display_version(&version));
-                }
                 state
                     .maintenance
                     .installations
