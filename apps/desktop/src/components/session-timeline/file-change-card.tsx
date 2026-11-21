@@ -54,7 +54,7 @@ export function FileChangeCard({
         </DisclosureRow>
         {hasPatch && (
           <CopyButton
-            text={diffText(file.hunks)}
+            text={() => diffText(file.hunks)}
             label="Copy diff"
             disabled={copyDisabled}
             className="can-hover:opacity-0 can-hover:group-hover/file:opacity-100 can-hover:group-focus-within/file:opacity-100"

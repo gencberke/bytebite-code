@@ -22,6 +22,8 @@ export function providerFileChange(change: FileChange): FileChangeView {
   const lines = change.diff ? change.diff.replace(/\n$/, '').split('\n') : []
   // Codex add/delete payloads contain the file body; updates contain a patch.
   const bodyKind = change.change === 'add' ? 'added' : change.change === 'delete' ? 'removed' : undefined
+  let additions = bodyKind === 'added' ? lines.length : 0
+  let deletions = bodyKind === 'removed' ? lines.length : 0
   const hunks: DiffLineView[][] = []
   let hunk: DiffLineView[] = []
   let oldNumber = 1
@@ -50,9 +52,11 @@ export function providerFileChange(change: FileChange): FileChangeView {
       // "+++ " and "--- " are source content and consume a line.
     } else if (text.startsWith('+') && newRemaining > 0) {
       hunk.push({ kind: 'added', text: text.slice(1), newNumber: newNumber++ })
+      additions++
       newRemaining--
     } else if (text.startsWith('-') && oldRemaining > 0) {
       hunk.push({ kind: 'removed', text: text.slice(1), oldNumber: oldNumber++ })
+      deletions++
       oldRemaining--
     } else if (text.startsWith(' ') && oldRemaining > 0 && newRemaining > 0) {
       hunk.push({ kind: 'context', text: text.slice(1), oldNumber: oldNumber++, newNumber: newNumber++ })
@@ -64,8 +68,8 @@ export function providerFileChange(change: FileChange): FileChangeView {
   return {
     path: change.path,
     change: change.change === 'add' ? 'added' : change.change === 'delete' ? 'deleted' : 'modified',
-    additions: hunks.flat().filter((line) => line.kind === 'added').length,
-    deletions: hunks.flat().filter((line) => line.kind === 'removed').length,
+    additions,
+    deletions,
     hunks,
     diffUnavailable: change.change === 'update' && lines.length > 0 && hunks.length === 0
   }

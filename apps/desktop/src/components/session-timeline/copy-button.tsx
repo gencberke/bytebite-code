@@ -13,7 +13,8 @@ export function CopyButton({
   className,
   disabled
 }: {
-  text: string
+  /** A reader can defer preparing a large value until the clipboard click. */
+  text: string | (() => string)
   label: string
   className?: string
   disabled?: boolean
@@ -36,7 +37,10 @@ export function CopyButton({
       tooltipOpen={copied || hinted}
       onTooltipOpenChange={setHinted}
       disabled={disabled}
-      onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
+      onClick={() => {
+        const value = typeof text === 'function' ? text() : text
+        void navigator.clipboard.writeText(value).then(() => setCopied(true))
+      }}
       className={cn('text-chat-foreground-faint hover:text-chat-foreground', className)}
     >
       {copied ? <Check className="text-status-success" /> : <Copy />}
