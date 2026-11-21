@@ -1198,6 +1198,7 @@ pub fn typescript() -> String {
         TitleModelSelection::decl(&config),
         AppearanceMode::decl(&config),
         ColorTheme::decl(&config),
+        Contrast::decl(&config),
         Translucency::decl(&config),
         MotionPreference::decl(&config),
         InterfaceFont::decl(&config),

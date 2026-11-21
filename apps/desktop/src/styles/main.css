@@ -563,6 +563,73 @@
   --tint-text: 0.012;
 }
 
+/*
+ * D-59 themes. Midnight and Forest reuse the tinted lightness steps above with a stronger hue and
+ * carry one restrained accent: the focus ring and links. Graphite is Neutral at its extremes:
+ * black and white, a deeper chrome and firmer dividers.
+ */
+:root[data-palette='midnight'] {
+  --tint-hue: 255;
+  --tint-surface: 0.012;
+  --tint-text: 0.02;
+  --ring: oklch(55% 0.16 258);
+  --text-link: oklch(50% 0.17 258);
+}
+:root.dark[data-palette='midnight'] {
+  --tint-hue: 262;
+  --tint-surface: 0.03;
+  --tint-text: 0.016;
+  --ring: oklch(70% 0.13 258);
+  --text-link: oklch(76% 0.11 258);
+}
+:root[data-palette='forest'] {
+  --tint-hue: 152;
+  --tint-surface: 0.01;
+  --tint-text: 0.016;
+  --ring: oklch(52% 0.11 155);
+  --text-link: oklch(46% 0.1 155);
+}
+:root.dark[data-palette='forest'] {
+  --tint-hue: 158;
+  --tint-surface: 0.02;
+  --tint-text: 0.012;
+  --ring: oklch(70% 0.1 155);
+  --text-link: oklch(78% 0.09 155);
+}
+:root[data-palette='graphite'] {
+  --tint-hue: 0;
+  --tint-surface: 0;
+  --tint-text: 0;
+}
+:root[data-palette='graphite']:not(.dark) {
+  --background: #fff;
+  --foreground: #000;
+  --sidebar: oklch(95% 0 0);
+  --border: oklch(88% 0 0);
+}
+:root.dark[data-palette='graphite'] {
+  --background: #000;
+  --foreground: #fff;
+  --sidebar: #000;
+  --card: oklch(22% 0 0);
+  --popover: oklch(23% 0 0);
+  --secondary: oklch(21% 0 0);
+  --border: rgb(255 255 255 / 0.1);
+}
+
+/*
+ * High contrast (D-59): reading text at full strength, secondary text and dividers a step
+ * stronger, in every theme. It comes after the themes so it wins over their values.
+ */
+:root[data-contrast='high']:not(.dark),
+:root.dark[data-contrast='high'] {
+  --chat-foreground-mix: 100%;
+  --chat-faint-mix: 100%;
+  --muted-foreground: color-mix(in oklab, var(--foreground) 78%, var(--background));
+  --sidebar-secondary-foreground: color-mix(in srgb, var(--sidebar-foreground) 90%, var(--sidebar));
+  --border: color-mix(in oklab, var(--foreground) 20%, var(--background));
+}
+
 :root,
 .dark {
   --chat-source-background: var(--background);

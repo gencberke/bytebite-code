@@ -19,6 +19,7 @@ export interface AppearanceSource {
 export const defaultAppearance: AppearancePreferences = {
   mode: 'system',
   colorTheme: 'neutral',
+  contrast: 'standard',
   translucency: 'off',
   motion: 'full',
   font: 'system',
@@ -32,7 +33,8 @@ export const codeFontSizes = [12, 13, 14] as const
 
 const choices = {
   mode: ['system', 'light', 'dark'],
-  colorTheme: ['neutral', 'warm', 'cool'],
+  colorTheme: ['neutral', 'warm', 'cool', 'midnight', 'forest', 'graphite'],
+  contrast: ['standard', 'high'],
   translucency: ['off', 'translucent', 'liquidGlass'],
   motion: ['system', 'full', 'reduced'],
   font: ['system', 'geist'],
@@ -48,7 +50,16 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
   const result = { ...defaultAppearance }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return result
   const stored = value as Record<string, unknown>
-  for (const key of ['mode', 'colorTheme', 'translucency', 'motion', 'font', 'uiFontSize', 'codeFontSize'] as const) {
+  for (const key of [
+    'mode',
+    'colorTheme',
+    'contrast',
+    'translucency',
+    'motion',
+    'font',
+    'uiFontSize',
+    'codeFontSize'
+  ] as const) {
     const field = stored[key]
     if ((choices[key] as readonly unknown[]).includes(field)) Object.assign(result, { [key]: field })
   }

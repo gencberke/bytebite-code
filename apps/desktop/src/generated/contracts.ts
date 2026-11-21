@@ -27,7 +27,9 @@ export type TitleModelSelection = { providerInstance: string, model: string, eff
 
 export type AppearanceMode = "system" | "light" | "dark";
 
-export type ColorTheme = "neutral" | "warm" | "cool";
+export type ColorTheme = "neutral" | "warm" | "cool" | "midnight" | "forest" | "graphite";
+
+export type Contrast = "standard" | "high";
 
 export type Translucency = "off" | "translucent" | "liquidGlass";
 
@@ -35,7 +37,7 @@ export type MotionPreference = "system" | "full" | "reduced";
 
 export type InterfaceFont = "system" | "geist";
 
-export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, translucency: Translucency, motion: MotionPreference, font: InterfaceFont, 
+export type AppearancePreferences = { mode: AppearanceMode, colorTheme: ColorTheme, contrast: Contrast, translucency: Translucency, motion: MotionPreference, font: InterfaceFont, 
 /**
  * One of [`UI_FONT_SIZES`].
  */

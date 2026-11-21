@@ -33,6 +33,7 @@ export function SettingsDemo({
   const [appearance, setAppearance] = useState<AppearanceSettingsValue>({
     theme: 'system',
     palette: 'neutral',
+    contrast: 'standard',
     motion: 'system',
     translucency: 'off',
     font: 'system',

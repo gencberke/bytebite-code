@@ -169,10 +169,12 @@ expand the implementation scope above.
   the matching choice. The window has no native title bar: the traffic lights sit
   on the window bar's line, in the inset the shell reserves, and the bars drag the
   window. Over a busy desktop, secondary text on a translucent surface moves toward
-  the foreground so it keeps 4.5:1. Neutral/Warm/Cool are the agreed token themes,
-  not permission to introduce arbitrary palette values: Warm and Cool keep
-  Neutral's lightness steps and add one quiet tint per mode. Appearance (System/
-  Light/Dark, color theme, Motion, the Text group of D-59 and Transparency) is
+  the foreground so it keeps 4.5:1. Neutral, Warm, Cool, Midnight, Forest and Graphite
+  are the agreed token themes (D-59), with a Standard/High contrast choice; they
+  are not permission to introduce arbitrary palette values: the tinted themes keep
+  Neutral's lightness steps and add one tint per mode, Midnight and Forest one
+  accent for the focus ring and links. Appearance (System/
+  Light/Dark, color theme, contrast, Motion, the Text group of D-59 and Transparency) is
   saved and applied by the real app.
 - The UI system pass's bolder moves (GEN-63), approved in their fixtures on
   2026-11-16: an empty surface has one 20px title (New session gave its title up for

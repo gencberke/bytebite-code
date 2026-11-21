@@ -14,7 +14,7 @@ pub enum AppearanceMode {
     Dark,
 }
 
-/// The token theme that tints the neutral surfaces, in light and in dark.
+/// The theme: background tone, text and a restrained accent, in light and in dark (D-59).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum ColorTheme {
@@ -22,6 +22,18 @@ pub enum ColorTheme {
     Neutral,
     Warm,
     Cool,
+    Midnight,
+    Forest,
+    Graphite,
+}
+
+/// How strongly text and dividers stand out from their surface (D-59).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Contrast {
+    #[default]
+    Standard,
+    High,
 }
 
 /// How the window lets the desktop through (D-59): one choice for the sidebar, the conversation,
@@ -72,6 +84,7 @@ const DEFAULT_CODE_FONT_SIZE: u8 = 12;
 pub struct AppearancePreferences {
     pub mode: AppearanceMode,
     pub color_theme: ColorTheme,
+    pub contrast: Contrast,
     pub translucency: Translucency,
     pub motion: MotionPreference,
     pub font: InterfaceFont,
@@ -86,6 +99,7 @@ impl Default for AppearancePreferences {
         Self {
             mode: AppearanceMode::default(),
             color_theme: ColorTheme::default(),
+            contrast: Contrast::default(),
             translucency: Translucency::default(),
             motion: MotionPreference::default(),
             font: InterfaceFont::default(),
@@ -108,6 +122,9 @@ impl AppearancePreferences {
         }
         if let Some(Ok(theme)) = field("colorTheme").map(serde_json::from_value) {
             preferences.color_theme = theme;
+        }
+        if let Some(Ok(contrast)) = field("contrast").map(serde_json::from_value) {
+            preferences.contrast = contrast;
         }
         preferences.translucency = match field("translucency").map(serde_json::from_value) {
             Some(Ok(translucency)) => translucency,
@@ -165,11 +182,12 @@ mod tests {
 
     #[test]
     fn unreadable_fields_keep_their_defaults_and_the_rest_is_used() {
-        let stored = json!({"mode": "dark", "colorTheme": "sepia", "translucency": "liquidGlass", "motion": "reduced"});
+        let stored = json!({"mode": "dark", "colorTheme": "sepia", "contrast": "high", "translucency": "liquidGlass", "motion": "reduced"});
         assert_eq!(
             AppearancePreferences::from_setting(&stored),
             AppearancePreferences {
                 mode: AppearanceMode::Dark,
+                contrast: Contrast::High,
                 translucency: Translucency::LiquidGlass,
                 motion: MotionPreference::Reduced,
                 ..AppearancePreferences::default()

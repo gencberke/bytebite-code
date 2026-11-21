@@ -106,12 +106,14 @@ const motionChoices: ChoiceView<MotionSetting>[] = [
   { value: 'reduced', label: 'Reduced' }
 ]
 
-/** The color theme: Neutral, or a quiet Warm or Cool tint (main.css, D-46). */
-export type PaletteSetting = 'neutral' | 'warm' | 'cool'
+/** The theme: background tone, text and a restrained accent (main.css, D-46, D-59). */
+export type PaletteSetting = 'neutral' | 'warm' | 'cool' | 'midnight' | 'forest' | 'graphite'
+export type ContrastSetting = 'standard' | 'high'
 
 export type AppearanceSettingsValue = {
   theme: ThemeSetting
   palette: PaletteSetting
+  contrast: ContrastSetting
   /** System follows the system's reduced-motion setting (GEN-47). */
   motion: MotionSetting
   /** One choice for the whole window: the desktop shows through every surface (D-59). */
@@ -145,7 +147,14 @@ const translucencyChoices: ChoiceView<TranslucencySetting>[] = [
 const paletteChoices: ChoiceView<PaletteSetting>[] = [
   { value: 'neutral', label: 'Neutral' },
   { value: 'warm', label: 'Warm' },
-  { value: 'cool', label: 'Cool' }
+  { value: 'cool', label: 'Cool' },
+  { value: 'midnight', label: 'Midnight' },
+  { value: 'forest', label: 'Forest' },
+  { value: 'graphite', label: 'Graphite' }
+]
+const contrastChoices: ChoiceView<ContrastSetting>[] = [
+  { value: 'standard', label: 'Standard' },
+  { value: 'high', label: 'High' }
 ]
 
 /** Theme, color theme, motion and transparency (orca-screens.md, answer 18). */
@@ -167,12 +176,20 @@ export function AppearanceSettings({
             onValueChange={(theme) => onValueChange({ ...value, theme })}
           />
         </SettingsRow>
-        <SettingsRow label="Color theme" description="Tints the neutral surfaces, in light and in dark.">
+        <SettingsRow label="Color theme" description="Background tone, text and accent, in light and in dark.">
           <SettingsChoice
             label="Color theme"
             value={value.palette}
             choices={paletteChoices}
             onValueChange={(palette) => onValueChange({ ...value, palette })}
+          />
+        </SettingsRow>
+        <SettingsRow label="Contrast" description="High makes text and dividers stand out more from the background.">
+          <SettingsChoice
+            label="Contrast"
+            value={value.contrast}
+            choices={contrastChoices}
+            onValueChange={(contrast) => onValueChange({ ...value, contrast })}
           />
         </SettingsRow>
         <SettingsRow

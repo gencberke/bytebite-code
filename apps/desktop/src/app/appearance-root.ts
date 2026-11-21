@@ -15,6 +15,8 @@ export function applyAppearance(root: HTMLElement, value: AppearancePreferences,
   root.classList.toggle('dark', value.mode === 'dark' || (value.mode === 'system' && prefersDark))
   if (value.colorTheme === 'neutral') delete root.dataset.palette
   else root.dataset.palette = value.colorTheme
+  if (value.contrast === 'standard') delete root.dataset.contrast
+  else root.dataset.contrast = value.contrast
   // Translucent surfaces need an unpainted page behind them (main.css, window material). Every
   // surface reads it from the root, so Settings follows it as the shell does (D-59).
   if (value.translucency === 'off') delete root.dataset.windowMaterial

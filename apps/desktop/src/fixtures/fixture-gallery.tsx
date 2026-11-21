@@ -14,9 +14,11 @@ type Motion = 'system' | 'full' | 'reduced'
 const nextMotion: Record<Motion, Motion> = { system: 'full', full: 'reduced', reduced: 'system' }
 
 /** The color theme (main.css, Color themes). Neutral sets no attribute. */
-type Palette = 'neutral' | 'warm' | 'cool'
+const palettes = ['neutral', 'warm', 'cool', 'midnight', 'forest', 'graphite'] as const
+type Palette = (typeof palettes)[number]
 
-const nextPalette: Record<Palette, Palette> = { neutral: 'warm', warm: 'cool', cool: 'neutral' }
+const nextPalette = (palette: Palette): Palette =>
+  palettes[(palettes.indexOf(palette) + 1) % palettes.length] ?? 'neutral'
 
 type GalleryLocation = {
   fileId: string | null
@@ -38,10 +40,7 @@ function readLocation(): GalleryLocation {
       params.get('motion') === 'full' || params.get('motion') === 'reduced'
         ? (params.get('motion') as Motion)
         : 'system',
-    palette:
-      params.get('palette') === 'warm' || params.get('palette') === 'cool'
-        ? (params.get('palette') as Palette)
-        : 'neutral',
+    palette: palettes.find((palette) => palette === params.get('palette')) ?? 'neutral',
     bare: params.get('bare') === '1'
   }
 }
@@ -136,7 +135,7 @@ export function FixtureGallery() {
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setLocation((current) => ({ ...current, palette: nextPalette[current.palette] }))}
+              onClick={() => setLocation((current) => ({ ...current, palette: nextPalette(current.palette) }))}
               aria-label="Switch color theme"
               className="text-muted-foreground"
             >
