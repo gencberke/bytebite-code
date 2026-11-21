@@ -66,7 +66,7 @@ export function PillComposer({ turn = 'idle', draft: initialDraft = '', placehol
         <SendCircle turn={turn} hasDraft={draft.trim().length > 0} onSend={() => setDraft('')} />
       </div>
       <div className="flex items-center justify-between gap-2 px-1.5">
-        <Capsule className="[&_button]:min-w-0 [&_button]:shrink">{leading}</Capsule>
+        <Capsule className="shrink! [&_button]:min-w-0 [&_button]:shrink!">{leading}</Capsule>
         <Capsule className="shrink-0">{trailing}</Capsule>
       </div>
     </div>

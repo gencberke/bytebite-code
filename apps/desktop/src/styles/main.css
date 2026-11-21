@@ -1112,8 +1112,8 @@
 
 /* Settings as a window over the app (D-59): large enough for its pages, inset from the window. */
 @utility settings-window {
+  --settings-window-width: min(60rem, calc(100vw - 4rem));
   display: flex;
-  width: min(60rem, calc(100vw - 4rem));
   height: min(42rem, calc(100vh - 4rem));
 }
 

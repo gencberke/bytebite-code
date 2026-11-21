@@ -13,7 +13,8 @@ export function SettingsWindow({ onClose, children }: { onClose: () => void; chi
         showCloseButton={false}
         aria-describedby={undefined}
         onOpenAutoFocus={(event) => event.preventDefault()}
-        className="settings-window max-w-none gap-0 overflow-hidden bg-transparent p-0 sm:max-w-none"
+        // The width replaces the dialog's full width, which would otherwise win over the utility.
+        className="settings-window w-(--settings-window-width) max-w-none gap-0 overflow-hidden bg-transparent p-0 sm:max-w-none"
       >
         <DialogTitle className="sr-only">Settings</DialogTitle>
         {children}

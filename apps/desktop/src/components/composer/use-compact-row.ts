@@ -17,10 +17,11 @@ export function useCompactRow(row: RefObject<HTMLElement | null>, layoutKey: str
     const element = row.current
     if (!element || typeof ResizeObserver === 'undefined') return
     const check = () => {
-      const shown = element.dataset.compact !== undefined
-      if (shown) delete element.dataset.compact
+      // Measure without the compact layout, then put React's attribute back exactly as it was.
+      const shown = element.getAttribute('data-compact')
+      if (shown !== null) element.removeAttribute('data-compact')
       const overflows = element.scrollWidth > element.clientWidth + 1
-      if (shown) element.dataset.compact = ''
+      if (shown !== null) element.setAttribute('data-compact', shown)
       setCompact(overflows)
     }
     // The tracks change size when a label changes; the row when the window or a panel does. A
