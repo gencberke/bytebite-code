@@ -11,6 +11,7 @@ import type { SidePanelSource } from './side-panel-source'
 import type { DiagnosticsSource } from './diagnostics-source'
 import type { NativeAttachmentSource } from './attachment-source'
 import type { EditorSource } from './editor-source'
+import type { FirstRunSource } from './first-run-source'
 
 export type AttachedDraftDispatch = (
   command: Extract<Command, { kind: 'submitAttachedMessage' }>,
@@ -57,6 +58,7 @@ export interface SessionSource {
   readonly settings?: SettingsSource
   readonly appearance?: AppearanceSource
   readonly sidePanels?: SidePanelSource
+  readonly firstRun?: FirstRunSource
   readonly diagnostics?: DiagnosticsSource
   readonly attachments?: NativeAttachmentSource
   readonly editor?: EditorSource

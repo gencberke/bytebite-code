@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { until } from './codex-app.mjs'
+
+/**
+ * The first run on the real app, engine and an empty store; only the provider is scripted.
+ * Acceptance builds skip the first run unless a case opts in, so this case opts in, walks the
+ * three steps, and checks that a relaunch opens the app instead.
+ */
+export async function firstRun(app) {
+  let { browser } = app
+  const origin = await browser.getUrl()
+  const optIn = async () => {
+    await browser.execute(() => localStorage.setItem('__SPHYRNA_FIRST_RUN__', '1'))
+    await browser.url(origin)
+  }
+  const shot = async (name) => {
+    // Occluded WebKit can pause finite transitions at their previous visual state.
+    await browser.execute(() => {
+      for (const animation of document.getAnimations())
+        if (animation.effect?.getTiming().iterations !== Infinity) {
+          try {
+            animation.finish()
+          } catch {
+            // Detached animations do not affect the capture.
+          }
+        }
+    })
+    await browser.saveScreenshot(join(app.output, `${name}.png`))
+  }
+
+  try {
+    await optIn()
+    const onboarding = browser.$('[data-slot="onboarding"]')
+    await onboarding.waitForDisplayed({ timeout: 15000 })
+    assert.equal(await browser.$('[data-engine-ready]').isExisting(), false, 'the app waits behind the first run')
+    await browser.$('h1=ByteBite Code').waitForDisplayed()
+    await shot('first-run-welcome')
+    await browser.$('button*=Get started').click()
+
+    // The scripted Codex check runs on the engine's startup checks; its row turns Ready.
+    const agents = browser.$('section[aria-label="Agents"]')
+    await agents.waitForDisplayed()
+    await until(async () => (await agents.$$('li*=Ready').length) > 0, 'an agent is ready')
+    const rows = await agents.$$('li').map((row) => row.getText())
+    app.result.firstRunAgents = rows
+    assert.ok(
+      rows.some((row) => row.includes('Codex')),
+      `the Codex row is listed: ${rows.join(' | ')}`
+    )
+    const continueButton = browser.$('button=Continue')
+    await until(() => continueButton.isEnabled(), 'Continue enabled')
+    await shot('first-run-agents')
+    await continueButton.click()
+
+    await browser.$('h1=Make it yours').waitForDisplayed()
+    await browser.$('[aria-label="Theme"]').$('button=Dark').click()
+    await until(() => browser.execute(() => document.documentElement.classList.contains('dark')), 'dark theme applied')
+    const cursor = browser.$('[aria-label="Preferred editor"]').$('button=Cursor')
+    await cursor.click()
+    await until(async () => (await cursor.getAttribute('data-state')) === 'on', 'Cursor selected')
+    await shot('first-run-basics')
+    await browser.$('button*=Start using ByteBite Code').click()
+
+    await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
+    assert.equal(await onboarding.isExisting(), false)
+
+    // A relaunch opens the app; the finished first run and its choices stay saved.
+    await app.close()
+    await app.open()
+    browser = app.browser
+    await optIn()
+    await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
+    assert.equal(await browser.$('[data-slot="onboarding"]').isExisting(), false, 'no first run after finishing')
+    assert.equal(await browser.execute(() => document.documentElement.classList.contains('dark')), true)
+    await browser.$('button[aria-label="Settings"]').click()
+    await browser.$('[data-slot="settings-page"]').waitForDisplayed()
+    await browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
+    const editor = browser.$('[aria-label="Preferred editor"]')
+    await editor.waitForDisplayed()
+    assert.equal(await editor.$('button=Cursor').getAttribute('data-state'), 'on')
+    await browser.$('button[aria-label="Close settings"]').click()
+  } finally {
+    await app.browser?.execute(() => localStorage.removeItem('__SPHYRNA_FIRST_RUN__')).catch(() => undefined)
+  }
+  app.result.assertions.push(
+    'An empty store opens the first run before the app. The scripted Codex shows Ready, Dark and Cursor save from the basics, and finishing opens the app. After a relaunch the app opens directly with Dark and Cursor kept.'
+  )
+}

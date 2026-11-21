@@ -115,6 +115,7 @@ export function createRealSessionSource(): SessionSource & {
     diagnostics,
     editor,
     settings: settingsStore.settings,
+    firstRun: settingsStore.firstRun,
     settingsStore,
     sidePanels: settingsStore.sidePanels,
     historyReader: realHistoryReader,

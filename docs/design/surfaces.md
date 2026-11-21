@@ -27,6 +27,22 @@ A Session row has title, state and relative activity time on the first line. The
 
 Activity view is planned, not connected: a setting chooses Projects or Activity and the Activity order; ⌘1/⌘2 switch views. Last activity groups by date with working Sessions separately; attention groups into Needs you, Working and Recent, with errors ahead of pending approvals. Remaining priorities and some child/worktree details need design. Activity cards have three lines: Project with state and time; the title; the latest turn (or why the Session needs the user) with the child count, a worktree mark, the model and mark at its end. Child Requests surface on the parent. See `components/session-list/` fixtures and [Orca mapping](../reference/orca-screens.md).
 
+## First run
+
+An empty store opens the first run before the app, on the app's own chrome and
+inset panel with the launch glow, so moving into the app changes the content
+and not the window. Three steps, with dots for where it stands and Back on the
+later two: a welcome with the hammerhead and Get started; the agents on this
+Mac, each with its check (Ready, Not installed, Not signed in, Needs an update,
+Check failed), its version or reason and, when it cannot start, the terminal
+command to install, sign in or update with a Copy button, plus Check again;
+then Theme, Color theme and the preferred editor. One ready agent enables
+Continue; with none, the step offers Continue without an agent. Every choice
+saves at once and stays in Settings. Finishing records the first run in the
+settings store and opens the New session canvas; it never shows again. The
+owner approved the design on 2026-11-21
+([GEN-82](https://linear.app/gencberke/issue/GEN-82)).
+
 ## Conversation and Requests
 
 For supported Codex and Claude Code MCP approvals the shared card displays
@@ -201,6 +217,7 @@ The parity pass records named exports, reference version and owner approval.
   [Session tabs](../../apps/desktop/src/components/session-tabs/session-tab-strip.fixture.tsx)
   and [side panel](../../apps/desktop/src/components/side-panel/panel-tools.fixture.tsx)
 - [Settings](../../apps/desktop/src/components/settings/settings.fixture.tsx)
+- [First run](../../apps/desktop/src/components/onboarding/onboarding.fixture.tsx)
 
 Legacy source comments referring to the numbered answers in `orca-screens.md`
 point to the preserved [answer record](../archive/ui-design-answers-2026-11-13.md).

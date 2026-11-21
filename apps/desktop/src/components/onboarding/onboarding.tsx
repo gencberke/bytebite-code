@@ -1,5 +1,5 @@
 import { ArrowRight, CircleAlert, CircleCheck, CircleDashed, CircleX, RotateCw } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { WindowControlsInset } from '@/components/app-shell/window-controls-inset'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { ProviderMark } from '@/components/session-list/provider-mark'
@@ -16,10 +16,10 @@ export type EditorSetting = 'system' | 'vscode' | 'cursor'
 export type OnboardingBasicsValue = { theme: ThemeSetting; palette: PaletteSetting; editor: EditorSetting }
 
 type OnboardingProps = {
-  step: OnboardingStep
+  /** The step it opens on; the first run then moves through its steps itself. */
+  initialStep?: OnboardingStep
   agents: OnboardingAgentView[]
   basics: OnboardingBasicsValue
-  onStepChange: (step: OnboardingStep) => void
   onCheckAgain: () => void
   onBasicsChange: (value: OnboardingBasicsValue) => void
   /** Leaves the first run for the app, on its New session canvas. */
@@ -32,17 +32,17 @@ type OnboardingProps = {
  * Settings keeps every choice made here.
  */
 export function Onboarding({
-  step,
+  initialStep = 'welcome',
   agents,
   basics,
-  onStepChange,
   onCheckAgain,
   onBasicsChange,
   onFinish
 }: OnboardingProps) {
+  const [step, setStep] = useState(initialStep)
   const index = onboardingSteps.indexOf(step)
-  const back = () => onStepChange(onboardingSteps[index - 1] ?? 'welcome')
-  const next = () => onStepChange(onboardingSteps[index + 1] ?? 'basics')
+  const back = () => setStep(onboardingSteps[index - 1] ?? 'welcome')
+  const next = () => setStep(onboardingSteps[index + 1] ?? 'basics')
   return (
     <div data-slot="onboarding" className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
       <header data-tauri-drag-region className="flex h-bar shrink-0 items-center px-2">

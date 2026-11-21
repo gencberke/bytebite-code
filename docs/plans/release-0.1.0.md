@@ -170,7 +170,10 @@ Settled on 2026-11-21:
    checkpoints are kept as a bundle in
    `artifacts/recovery/2026-11-21-remote-branches/`.
 7. A first-run onboarding (welcome, provider setup, a few basic settings)
-   is designed, approved and connected before the package is built.
+   is designed, approved and connected before the package is built. The
+   owner approved the design on 2026-11-21; it is connected and covered by
+   the native `first-run` case
+   ([GEN-82](https://linear.app/gencberke/issue/GEN-82)).
 
 ## Implementation review
 

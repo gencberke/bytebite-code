@@ -1,5 +1,5 @@
-// Pending design (GEN-82): the first run before the app opens. Fixed data; the screen layer
-// wires the real provider checks and settings.
+// Approved design (GEN-82, 2026-11-21): the first run before the app opens. Fixed data; the
+// screen layer wires the real provider checks and settings.
 import { useState } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { Onboarding, type OnboardingBasicsValue } from './onboarding'
@@ -22,22 +22,23 @@ function OnboardingFixture({
   agents?: OnboardingAgentView[]
   basics?: OnboardingBasicsValue
 }) {
-  const [step, setStep] = useState(initialStep)
+  // Finishing starts the walk over, as a fresh first run.
+  const [run, setRun] = useState(0)
   const [agents, setAgents] = useState(initialAgents)
   const [basics, setBasics] = useState(initialBasics)
   return (
     <div className="h-170 overflow-hidden rounded-md border">
       <Onboarding
-        step={step}
+        key={run}
+        initialStep={run === 0 ? initialStep : 'welcome'}
         agents={agents}
         basics={basics}
-        onStepChange={setStep}
         onCheckAgain={() => {
           setAgents(agentsChecking)
           setTimeout(() => setAgents(agentsReady), 1200)
         }}
         onBasicsChange={setBasics}
-        onFinish={() => setStep('welcome')}
+        onFinish={() => setRun(run + 1)}
       />
     </div>
   )

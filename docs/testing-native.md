@@ -157,6 +157,14 @@ opens an editor window. It captures failure and successful position-limitation
 notices against pending fixtures in light and dark. Existing host tests verify
 exact line and column launch arguments for named editors.
 
+## First run
+
+`pnpm test:native --ui-parity --case first-run` opts into the first run, which
+acceptance builds otherwise skip because every case starts on an empty store.
+It walks the welcome, waits for the scripted Codex to show Ready, chooses Dark
+and Cursor, finishes, and checks that the app opens. After a relaunch the app
+opens directly with Dark and Cursor kept. It captures the three steps.
+
 ## Session titles
 
 `pnpm test:native --built --ui-parity --case titles` drives General settings and
@@ -417,7 +425,7 @@ menu and rejects unavailable catalog values before submitting model work.
 ## M1 closeout
 
 The default `pnpm test:native` runs these M1 cases together, with results
-under `closeout/`: `application-settings`, `titles`, `editor-links`,
+under `closeout/`: `first-run`, `application-settings`, `titles`, `editor-links`,
 `restart-continuation`, `local-error-log`, `provider-profiles`,
 `provider-checks`, `attachments` (Codex and Claude), `question-lifecycle`,
 `mcp-approval`, `mcp-decline`, `provider-updates` (offline, update and retry,

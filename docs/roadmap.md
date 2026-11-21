@@ -63,13 +63,16 @@ starts when the owner asks for it. Its behavior then follows T3 Code unless a
 spec says otherwise (D-50), and its design follows the approved composites. Exact Revert
 and Session-to-Project move retain D-41's unscheduled status.
 
+The first-run onboarding ([GEN-82](https://linear.app/gencberke/issue/GEN-82)) moved
+from M3 into release 0.1.0 at the owner's request on 2026-11-21.
+
 | Result | Issues |
 | --- | --- |
 | M2: fork/result transfer, provider subagents, delegated children and independent Session messaging | [GEN-67](https://linear.app/gencberke/issue/GEN-67), [GEN-68](https://linear.app/gencberke/issue/GEN-68), [GEN-69](https://linear.app/gencberke/issue/GEN-69), [GEN-70](https://linear.app/gencberke/issue/GEN-70) |
 | M2: background work, usage-limit continuation, idle compaction and Git worktrees | [GEN-71](https://linear.app/gencberke/issue/GEN-71), [GEN-72](https://linear.app/gencberke/issue/GEN-72), [GEN-73](https://linear.app/gencberke/issue/GEN-73), [GEN-74](https://linear.app/gencberke/issue/GEN-74) |
 | M2: provider Skills, window-close behavior, Activity view and durable drafts | [GEN-75](https://linear.app/gencberke/issue/GEN-75), [GEN-76](https://linear.app/gencberke/issue/GEN-76), [GEN-77](https://linear.app/gencberke/issue/GEN-77), [GEN-78](https://linear.app/gencberke/issue/GEN-78) |
 | M2: notifications, resource use/Keep awake, archiving and app slash commands | [GEN-41](https://linear.app/gencberke/issue/GEN-41), [GEN-44](https://linear.app/gencberke/issue/GEN-44), [GEN-45](https://linear.app/gencberke/issue/GEN-45), [GEN-46](https://linear.app/gencberke/issue/GEN-46) |
-| M3: external Session import, communication logs and onboarding | [GEN-79](https://linear.app/gencberke/issue/GEN-79), [GEN-81](https://linear.app/gencberke/issue/GEN-81), [GEN-82](https://linear.app/gencberke/issue/GEN-82) |
+| M3: external Session import and communication logs | [GEN-79](https://linear.app/gencberke/issue/GEN-79), [GEN-81](https://linear.app/gencberke/issue/GEN-81) |
 | M3: window capture, usage dashboard, Project file tree and Session-created files | [GEN-83](https://linear.app/gencberke/issue/GEN-83), [GEN-84](https://linear.app/gencberke/issue/GEN-84), [GEN-85](https://linear.app/gencberke/issue/GEN-85), [GEN-86](https://linear.app/gencberke/issue/GEN-86) |
 | M3: file mentions, search/find and diff line comments | [GEN-48](https://linear.app/gencberke/issue/GEN-48), [GEN-49](https://linear.app/gencberke/issue/GEN-49), [GEN-50](https://linear.app/gencberke/issue/GEN-50) |
 

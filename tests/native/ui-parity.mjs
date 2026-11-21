@@ -69,6 +69,7 @@ import {
 import { externalToolActivity } from './tool-activity.mjs'
 import { readFixturePair, renderFixturePair } from './fixture-pair.mjs'
 import { composerDesign } from './composer-design.mjs'
+import { firstRun } from './first-run.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
 const settingsNarrow = { width: 800, height: 700 }
@@ -116,6 +117,7 @@ export async function runControlsAcceptance({ service, binary, run }) {
 }
 
 const closeoutCases = [
+  'first-run',
   'application-settings',
   'titles',
   'editor-links',
@@ -1201,6 +1203,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'composer-design')
     })
   }
+  if (only === 'first-run') await scenario('first-run', 'ordinary', firstRun)
   if (only === 'local-error-log') {
     await scenario('local-error-log', 'ordinary', async (app) => {
       await localErrorLog(app, (name) => shot(app, name))

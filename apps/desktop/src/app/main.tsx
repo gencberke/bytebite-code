@@ -5,6 +5,7 @@ import '@/styles/app.css'
 import { TooltipProvider } from '@/components/ui/tooltip'
 
 import { SessionScreen } from '@/screens/session-screen'
+import { FirstRunGate } from '@/screens/onboarding-screen'
 import { SessionController } from './session-controller'
 import { createRealSessionSource } from '@/real-source/session-source'
 import { realPlatform } from '@/real-source/platform-source'
@@ -30,7 +31,9 @@ void source.settingsStore.load().then(() =>
     <StrictMode>
       <TooltipProvider>
         <PresentationClock.Provider value={clock}>
-          <SessionScreen controller={controller} />
+          <FirstRunGate controller={controller}>
+            <SessionScreen controller={controller} />
+          </FirstRunGate>
         </PresentationClock.Provider>
       </TooltipProvider>
     </StrictMode>

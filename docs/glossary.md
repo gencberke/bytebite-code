@@ -31,6 +31,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Window bar | The bar across the top of the window: the traffic lights, the sidebar toggle, the Session tabs and the Session's actions. The window has no native title bar. | Older docs say "titlebar". |
 | Inset panel | The one edgeless panel with rounded corners that holds the work: the conversation, the side panel, the settings pages. | `surface-panel` in the [style guide](design/STYLEGUIDE.md#surfaces). |
 | Status bar | The sidebar's foot: a row of icons, each naming its state in its tooltip. | Shows only what the app can back. |
+| First run | The steps an empty store shows before the app opens: a welcome, the agents on this Mac and a few basics. Finishing it is saved; it shows once. | Code says onboarding (`components/onboarding/`); T3 Code's welcome page ([surfaces](design/surfaces.md#first-run)). |
 
 ## Providers
 
