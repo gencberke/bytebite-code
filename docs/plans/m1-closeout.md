@@ -138,6 +138,10 @@ owns the order after the assembled feature review.
 - The [desktop Vite build](../../apps/desktop/vite.config.ts) includes the app and
   fixture gallery. GEN-173 removed the mock entry.
 
+The [release plan](release-0.1.0.md) now owns the package contents, the rename
+to ByteBite Code and the order to version 0.1.0
+([D-58](../decisions.md#d-58-the-app-ships-as-bytebite-code-first-release-010)).
+
 On 2026-11-21 the owner chose their own stable signing identity and deferred
 installation to a later task. The app name and bundle identifier remain open
 for that task ([GEN-124](https://linear.app/gencberke/issue/GEN-124)); a later

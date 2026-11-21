@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-11-20. A short starting point. Tasks, their state and what waits
+Updated: 2026-11-21. A short starting point. Tasks, their state and what waits
 for the owner are in Linear ([tracking](workflows/tracking.md)); do not repeat
 issue states here.
 
@@ -59,8 +59,14 @@ Two things shape every remaining feature:
 - **Code structure:** the structure changes from the architecture plan are tracked
   under [GEN-55](https://linear.app/gencberke/issue/GEN-55). Each one is the first step of the feature it blocks
   ([architecture](architecture.md#planned-structure-changes)). The
-  [hardening plan](plans/structure-revision.md) sets the agreed order from
-  the assembled M1 review through packaging and installed-app acceptance.
+  hardening round after the M1 review is done in code; its
+  [plan](plans/structure-revision.md#implementation-review) records the
+  reviews and what is still open: the full native run on the acceptance
+  revision, installed-app acceptance and two missed budgets.
+- **First release:** the app ships as ByteBite Code, version 0.1.0
+  ([D-58](decisions.md#d-58-the-app-ships-as-bytebite-code-first-release-010)).
+  The [release plan](plans/release-0.1.0.md) says what the package contains
+  and the order to it ([GEN-28](https://linear.app/gencberke/issue/GEN-28)).
 
 ## Before you work
 
@@ -69,7 +75,8 @@ Two things shape every remaining feature:
   Branch and commit rules are in the [working agreement](working-agreement.md#git). Do not
   stash, reset or switch another session's work.
 - **Worktrees:** use `git worktree list` for the current inventory and create
-  one only for substantial parallel work. Retired checkouts can be restored from
+  one only for substantial parallel work. On 2026-11-21 every extra worktree
+  and local branch was retired. Retired checkouts can be restored from
   `artifacts/recovery/` (manifests per date); the
   [disposition record](archive/architecture-recovery-2026-11-15.md#one-checkout-and-worktree-disposition)
   explains the 2026-11-15 retirement.

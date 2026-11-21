@@ -11,6 +11,7 @@ holds the technical detail an issue links to. Historical package assignments are
 | [Workspace Changes read boundary](changes-read-boundary.md) | active | Workspace binding, Git configuration isolation, per-file patches and partial results for large status listings (GEN-93, GEN-95, GEN-96, GEN-99). |
 | [Paged history](paged-history-brief.md) | draft | Technical scope and acceptance matrix for the built paging ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). |
 | [Hardening the assembled M1 app before M2](structure-revision.md) | active | Fix retry, reconnect and storage recovery first, measure the release build, and consolidate engine and UI ownership before packaging ([GEN-66](https://linear.app/gencberke/issue/GEN-66)). |
+| [Release 0.1.0 as ByteBite Code](release-0.1.0.md) | draft | The cleanup record, what the package contains item by item, the reach of the rename and the order to the first installed release ([GEN-28](https://linear.app/gencberke/issue/GEN-28), [GEN-124](https://linear.app/gencberke/issue/GEN-124)). Awaits the owner's choices. |
 
 Archived plans (engine checks, Claude engine, M1 investigations, UI system
 acceptance, session work controls, Orca reference captures) are listed in the

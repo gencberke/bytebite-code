@@ -1190,3 +1190,26 @@ keyboard actions remain available. An unanswered send uses the same controls
 and command identity when the unchanged draft is submitted again. The
 [checkpoint](design/ui-implementation-checkpoint.md) pins the references for
 comparison with the running app.
+
+## D-58: The app ships as ByteBite Code; first release 0.1.0
+
+Status: accepted
+
+Owner, 2026-11-21, after the hardening round and before packaging
+([GEN-124](https://linear.app/gencberke/issue/GEN-124),
+[GEN-28](https://linear.app/gencberke/issue/GEN-28)).
+
+1. **Name.** The product is called ByteBite Code, written that way. The
+   hammerhead mark and app icon stay.
+2. **First release.** The first installable package is version 0.1.0. It is
+   built from a clean, pushed `main` and signed with the owner's own stable
+   identity.
+3. **A clean start.** Leftover worktrees, local branches, scratch files and
+   unused tracked files go before packaging, and what the package contains is
+   planned item by item in the [release plan](plans/release-0.1.0.md).
+
+Not decided here: the bundle identifier, and how far the rename reaches beyond
+what a person sees (crate and binary names, the repository, the documents).
+
+Why: a rename after the first install would move the user's store, so the name
+is settled before anything is installed.
