@@ -1506,9 +1506,12 @@ impl HistoryStore {
                 if offset != expected || length <= 0 || length > CHUNK_BYTES as i64 {
                     return Err(Self::storage_error(session, Some(&text_ref.id)));
                 }
-                let content: String = row.get(2).map_err(|error| {
+                let content = row.get_ref(2).map_err(|error| {
                     Self::sql_read_error(error, Self::storage_error(session, Some(&text_ref.id)))
                 })?;
+                let content = content
+                    .as_str()
+                    .map_err(|_| Self::storage_error(session, Some(&text_ref.id)))?;
                 #[cfg(test)]
                 READ_WORK.with(|work| {
                     let mut value = work.get();
@@ -1520,7 +1523,7 @@ impl HistoryStore {
                     return Err(Self::storage_error(session, Some(&text_ref.id)));
                 }
                 expected = expected.saturating_add(content.len() as u64);
-                assembled.push_str(&content);
+                assembled.push_str(content);
             }
             if expected < end {
                 return Err(Self::storage_error(session, Some(&text_ref.id)));
@@ -1544,7 +1547,11 @@ impl HistoryStore {
             }
             start = first_offset + local_start as u64;
             end = first_offset + local_end as u64;
-            text = assembled[local_start..local_end].to_string();
+            text = if local_start == 0 && local_end == assembled.len() {
+                assembled
+            } else {
+                assembled[local_start..local_end].to_owned()
+            };
         }
         let (before_cursor, after_cursor) = if text.is_empty() {
             (None, None)

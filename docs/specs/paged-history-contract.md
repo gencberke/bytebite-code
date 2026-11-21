@@ -201,6 +201,9 @@ make progress. Required headers are themselves bounded: unbounded source text
 is represented by a preview/reference, never admitted as one oversized entry.
 The engine must select headers/content ranges before decoding complete bodies.
 Do not read a giant JSON Item and clip it only when returning the response.
+Saved reads borrow SQLite text rows while assembling a bounded chunk. A range
+that covers the whole assembled buffer returns that buffer directly. Writing
+the parts of one saved body reuses its INSERT statement.
 
 The UI starts with a 16 MiB encoded-content cache budget and 1,000 historical
 entry limit, whichever is reached first. Evict complete offscreen ranges and

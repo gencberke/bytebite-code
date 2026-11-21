@@ -183,17 +183,20 @@ fn put_text_changed(
     ).map_err(|e| e.to_string())?;
     tx.execute("DELETE FROM paging_text_parts WHERE text_id=?1", [&id])
         .map_err(|e| e.to_string())?;
-    let mut start = 0;
-    let mut position = 0_i64;
-    while start < value.len() {
-        let end = start + prefix_end(&value[start..], PART_BYTES);
-        tx.execute(
-            "INSERT INTO paging_text_parts VALUES (?1,?2,?3,?4)",
-            params![id, position, start as i64, &value[start..end]],
-        )
-        .map_err(|e| e.to_string())?;
-        start = end;
-        position += 1;
+    if !value.is_empty() {
+        let mut insert = tx
+            .prepare("INSERT INTO paging_text_parts VALUES (?1,?2,?3,?4)")
+            .map_err(|e| e.to_string())?;
+        let mut start = 0;
+        let mut position = 0_i64;
+        while start < value.len() {
+            let end = start + prefix_end(&value[start..], PART_BYTES);
+            insert
+                .execute(params![id, position, start as i64, &value[start..end]])
+                .map_err(|e| e.to_string())?;
+            start = end;
+            position += 1;
+        }
     }
     Ok((
         HistoryTextValue {
@@ -221,7 +224,11 @@ pub(super) fn text_matches(db: &Connection, id: &str, expected: &str) -> Result<
         {
             return Err("Invalid saved text parts".into());
         }
-        let part: String = row.get(3).map_err(|e| e.to_string())?;
+        let part = row
+            .get_ref(3)
+            .map_err(|e| e.to_string())?
+            .as_str()
+            .map_err(|e| e.to_string())?;
         if part.len() as i64 != length {
             return Err("Invalid saved text part length".into());
         }
