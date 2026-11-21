@@ -1151,3 +1151,9 @@ assembled M1 review through hardening, packaging and installed-app acceptance.
 Why: the owner wants M1 hardened and its code settled before M2, with no
 technical option excluded in advance, and the mock world no longer serves the
 real-application-first method.
+
+Note, 2026-11-21: choice 1 is carried out. The mock world, its browser entry,
+its native suite, its source ports and the mock-only branches of the controller
+and Session screen were removed under
+[GEN-173](https://linear.app/gencberke/issue/GEN-173). Fixtures remain the
+design previews.

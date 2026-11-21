@@ -188,8 +188,6 @@ const walk = (directory) =>
 
 const files = walk(root)
   .filter((path) => /\.tsx?$/.test(path) && !path.includes('/generated/'))
-  // The mock world's own panel is a development tool, not product UI.
-  .filter((path) => !path.includes('/mock/'))
   .filter((path) => only.length === 0 || only.some((prefix) => path.startsWith(prefix)))
   .sort()
 

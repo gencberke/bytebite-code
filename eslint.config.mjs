@@ -1,7 +1,7 @@
 import tseslint from 'typescript-eslint'
 
 // Import boundaries (docs/architecture.md, "UI and engine seam"; docs/design/STYLEGUIDE.md, "Layers").
-// The patterns are regular expressions on the import text, so `@/mock/x` and `../mock/x` both match.
+// The patterns are regular expressions on the import text, so `@/app/x` and `../app/x` both match.
 const src = 'apps/desktop/src'
 const segment = (name) => `(^|/)${name}(/|$)`
 // no-restricted-imports does not see `import('...')`, so the same patterns also guard dynamic imports.
@@ -15,15 +15,6 @@ const restrict = (...patterns) => ({
     }))
   ]
 })
-const mockCode = {
-  regex: segment('mock'),
-  message: 'The real app must not import mock code.'
-}
-const realSource = {
-  regex: segment('real-source'),
-  message: 'Mock code must not import the real source (Tauri connection and platform calls).'
-}
-
 export default tseslint.config(
   { ignores: ['**/node_modules/**', '**/dist/**', '**/target/**', '**/gen/**', '**/generated/**', 'artifacts/**'] },
   ...tseslint.configs.recommended,
@@ -44,28 +35,8 @@ export default tseslint.config(
       { regex: segment('app'), message: 'Components do not import stores or controllers. Screens hold the wiring.' },
       { regex: segment('app-source'), message: 'Components do not import source ports. Screens hold the wiring.' },
       { regex: segment('real-source'), message: 'Components do not import the real source.' },
-      { regex: segment('screens'), message: 'A lower layer never imports a higher one.' },
-      mockCode
+      { regex: segment('screens'), message: 'A lower layer never imports a higher one.' }
     )
-  },
-  {
-    // Real application code.
-    files: [
-      `${src}/app/**/*.ts`,
-      `${src}/app/**/*.tsx`,
-      `${src}/app-source/**/*.ts`,
-      `${src}/real-source/**/*.ts`,
-      `${src}/screens/**/*.ts`,
-      `${src}/screens/**/*.tsx`,
-      `${src}/lib/**/*.ts`,
-      `${src}/lib/**/*.tsx`
-    ],
-    rules: restrict(mockCode)
-  },
-  {
-    // Mock code never reaches the real source.
-    files: [`${src}/mock/**/*.ts`, `${src}/mock/**/*.tsx`],
-    rules: restrict(realSource)
   },
   {
     files: ['scripts/**/*.mjs', 'tests/**/*.mjs', '*.mjs'],

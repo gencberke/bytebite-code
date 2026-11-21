@@ -1,7 +1,7 @@
 import type { TurnContextUsage, TurnTasks, TurnUsage } from '@/generated/contracts'
 import type { ContextUsageView } from '@/components/composer/composer-view'
 import type { TaskListView, TaskStatus } from '@/components/session-timeline/timeline-view'
-import type { QuestionRequest, WorkProgress } from '@/app-source/conversation-source'
+import type { QuestionRequest } from '@/app-source/conversation-source'
 import type { RequestReceiptView } from '@/components/session-requests/request-view'
 
 export function questionReceipt(request: QuestionRequest): RequestReceiptView {
@@ -20,18 +20,6 @@ export function questionReceipt(request: QuestionRequest): RequestReceiptView {
         : [],
     status: request.status === 'pending' ? 'expired' : request.status,
     deliveryUncertain: request.uncertain
-  }
-}
-
-export function conversationArtifacts(progress: WorkProgress, active: boolean) {
-  return {
-    plan: progress.plan,
-    tasks: active ? undefined : { tasks: progress.tasks },
-    usageLabel: active
-      ? undefined
-      : progress.usage
-        ? `${(progress.usage.inputTokens + progress.usage.outputTokens).toLocaleString()} tokens reported`
-        : 'Usage not reported'
   }
 }
 
@@ -58,11 +46,9 @@ export function turnTokensLabel(usage: TurnUsage | null | undefined): string {
   return 'Usage not reported'
 }
 
-export function contextUsageView(
-  context: TurnContextUsage | WorkProgress['context'] | null
-): ContextUsageView | undefined {
+export function contextUsageView(context: TurnContextUsage | null | undefined): ContextUsageView | undefined {
   if (!context) return
-  const windowTokens = 'maxTokens' in context ? context.maxTokens : context.windowTokens
+  const windowTokens = context.maxTokens
   const usedLabel = context.usedTokens.toLocaleString()
   return windowTokens
     ? { usedLabel, windowLabel: windowTokens.toLocaleString(), fraction: context.usedTokens / windowTokens }

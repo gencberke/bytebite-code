@@ -57,7 +57,7 @@ export function attachmentPreview(content: MessageAttachmentContent): Attachment
 
 /** The renderer tracks per-draft intent; the host owns original bytes and every attachment claim. */
 export class RealAttachments implements NativeAttachmentSource {
-  private state: AttachmentState = { drafts: {}, saved: [] }
+  private state: AttachmentState = { drafts: {} }
   private readonly records = new Map<string, IntakeRecord>()
   private readonly listeners = new Set<() => void>()
   private closed = false

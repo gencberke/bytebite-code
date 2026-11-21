@@ -15,20 +15,11 @@ import type { PlatformSource } from '../app-source/platform-source'
 import type { SessionConnection, SessionSource } from '../app-source/session-source'
 import type { ComposerBlock } from '../components/composer/composer-availability'
 import type { ConversationState, QuestionAnswer, QuestionRequest } from '../app-source/conversation-source'
-import type { MockWorkspaceState } from '../app-source/workspace-source'
 import type { WorkControlState, WorkOptions } from '../app-source/work-control-source'
 import type { CommandReceipt } from '../generated/contracts'
-import type { ChangesSourceState } from '../app-source/changes-source'
 import type { WorkspaceChangesState } from '../app-source/workspace-changes-source'
-import type { HistoryState } from '../app-source/history-source'
 import type { EditorTarget } from '../app-source/editor-source'
-import type { RevertState } from '../app-source/revert-source'
-import type {
-  AttachmentDestination,
-  AttachmentInput,
-  AttachmentOrigin,
-  AttachmentTarget
-} from '../app-source/attachment-source'
+import type { AttachmentTarget } from '../app-source/attachment-source'
 
 export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
 
@@ -47,12 +38,8 @@ export type SessionControllerState = {
   /** Errors of failed actions, keyed like composer drafts; each shows only with the Session or draft it ran for. */
   actionErrors: Record<string, string>
   conversation?: ConversationState
-  mockWorkspaces?: MockWorkspaceState
   workControl?: WorkControlState
-  changes?: ChangesSourceState
   workspaceChanges?: WorkspaceChangesState
-  history?: HistoryState
-  revert?: RevertState
   questionDrafts: Record<string, QuestionDraft>
 }
 
@@ -72,7 +59,7 @@ function missingEntity(error: unknown, sessionId: string, entityId: string) {
   )
 }
 
-/** Application-lifetime ordering and drafts, shared by real and mock sources. */
+/** Application-lifetime ordering and drafts over the Session source. */
 export class SessionController {
   readonly composer: ComposerFlow
   private state: SessionControllerState = {
@@ -98,12 +85,8 @@ export class SessionController {
   /** The Session of each question draft, so deletion can discard drafts of unselected Sessions. */
   private questionDraftSessions = new Map<string, string>()
   private stopConversation?: () => void
-  private stopWorkspaces?: () => void
   private stopWorkControl?: () => void
-  private stopChanges?: () => void
   private stopWorkspaceChanges?: () => void
-  private stopHistory?: () => void
-  private stopRevert?: () => void
   private currentHistory?: SessionHistoryState
   private historyAnchor?: string
   private historyItemAnchor?: string
@@ -135,11 +118,7 @@ export class SessionController {
         this.update({
           snapshot,
           ...this.conversationUpdate(snapshot),
-          mockWorkspaces: this.source.mockWorkspaces?.read(),
           workControl: this.source.workControl?.read(),
-          history: this.source.history?.read(),
-          revert: this.source.revert?.read(),
-          changes: this.source.changes?.read(),
           workspaceChanges: this.source.workspaceChanges?.read(),
           ...(removed ? { draftProjectId: null } : {}),
           ...(snapshot.draft && this.state.workspaceDraft.checked
@@ -171,16 +150,10 @@ export class SessionController {
     this.stopConversation = source.conversation?.subscribe(() => {
       this.update(this.conversationUpdate())
     })
-    this.stopWorkspaces = source.mockWorkspaces?.subscribe(() =>
-      this.update({ mockWorkspaces: source.mockWorkspaces?.read() })
-    )
     this.stopWorkControl = source.workControl?.subscribe(() => this.update({ workControl: source.workControl?.read() }))
-    this.stopChanges = source.changes?.subscribe(() => this.update({ changes: source.changes?.read() }))
     this.stopWorkspaceChanges = source.workspaceChanges?.subscribe(() =>
       this.update({ workspaceChanges: source.workspaceChanges?.read() })
     )
-    this.stopHistory = source.history?.subscribe(() => this.update({ history: source.history?.read() }))
-    this.stopRevert = source.revert?.subscribe(() => this.update({ revert: source.revert?.read() }))
     // A renderer start selects the draft; navigating/remounting a screen never reconnects.
     void this.select()
   }
@@ -577,14 +550,8 @@ export class SessionController {
   get attachmentBlockReason() {
     return this.composer.attachmentBlockReason
   }
-  get attachmentQueueReason() {
-    return this.composer.attachmentQueueReason
-  }
-  intakeAttachments = (origin: AttachmentOrigin, inputs: AttachmentInput[], target?: AttachmentTarget) =>
-    this.composer.intake(origin, inputs, target)
   removeAttachment = (id: string) => this.composer.removeAttachment(id)
   retryAttachment = (id: string) => this.composer.retryAttachment(id)
-  savedAttachments = (destination: AttachmentDestination) => this.composer.savedAttachments(destination)
   openEditor = (target: EditorTarget) => {
     const { selected, selectionPending } = this.state
     if (!this.closed && !selectionPending && selected) this.source.editor?.open(selected, target)
@@ -617,7 +584,6 @@ export class SessionController {
 
   select = (id?: string): Promise<void> => {
     if (this.closed) return Promise.resolve()
-    if (id !== this.state.selected) this.source.revert?.cancel()
     this.desiredSelection = id
     this.update({ selectionPending: true })
     const generation = ++this.selectionGeneration
@@ -674,45 +640,26 @@ export class SessionController {
       return false
     }
   }
-  previewRevert = (turnId: string) => {
-    if (!this.closed && !this.state.selectionPending && !this.composerStatus.sending && this.state.selected)
-      this.source.revert?.preview(this.state.selected, turnId)
-  }
-  cancelRevert = () => {
-    if (!this.closed) this.source.revert?.cancel()
-  }
-  confirmRevert = () => {
-    if (!this.closed && !this.state.selectionPending && !this.composerStatus.sending) this.source.revert?.confirm()
-  }
-  dismissRevert = () => {
-    if (!this.closed) this.source.revert?.dismiss()
-  }
 
   get restartContinuation(): RestartContinuation | undefined {
-    const { selected, selectionPending, snapshot, control, history } = this.state
+    const { selected, selectionPending, snapshot, control } = this.state
     if (!selected || selectionPending || !snapshot || snapshot.storage?.error || snapshot.runtimeRecoveryError)
       return undefined
-    if (control?.sessionId === selected && control.restartContinuation) {
-      const offer = control.restartContinuation
-      return control.latestTurn?.id === offer.turnId &&
-        control.latestTurn.status === 'interrupted' &&
-        !control.runtimePresent
-        ? offer
-        : undefined
-    }
-    const simulated = history?.sessions[selected]?.recovery
-    return simulated ? { ...simulated, sessionId: selected, autoContinueAt: simulated.autoContinueAt } : undefined
+    if (control?.sessionId !== selected || !control.restartContinuation) return undefined
+    const offer = control.restartContinuation
+    return control.latestTurn?.id === offer.turnId &&
+      control.latestTurn.status === 'interrupted' &&
+      !control.runtimePresent
+      ? offer
+      : undefined
   }
 
   continueRestart = (sessionId: string, turnId: string) => {
     const offer = this.restartContinuation
     if (this.closed || offer?.sessionId !== sessionId || offer.turnId !== turnId || !offer.canContinue || this.block)
       return
-    const history = this.source.history
     return this.once(`continue:${sessionId}`, () =>
-      history
-        ? this.workAction(() => history.continue(sessionId, this.commandId()), sessionTarget(sessionId))
-        : this.action({ kind: 'continueInterruptedTurn', commandId: this.commandId(), sessionId, turnId })
+      this.action({ kind: 'continueInterruptedTurn', commandId: this.commandId(), sessionId, turnId })
     )
   }
 
@@ -733,11 +680,8 @@ export class SessionController {
     const offer = this.restartContinuation
     if (this.closed || offer?.sessionId !== sessionId || offer.turnId !== turnId || offer.autoContinueAt === undefined)
       return
-    const history = this.source.history
     return this.once(`cancel-continue:${sessionId}`, () =>
-      history
-        ? this.workAction(() => history.cancelContinuation(sessionId, this.commandId()), sessionTarget(sessionId))
-        : this.action({ kind: 'cancelRestartContinuation', commandId: this.commandId(), sessionId, turnId })
+      this.action({ kind: 'cancelRestartContinuation', commandId: this.commandId(), sessionId, turnId })
     )
   }
 
@@ -761,10 +705,6 @@ export class SessionController {
     if (configurePending) return { kind: 'updating-target' }
     if (this.composerStatus.sending) return { kind: 'sending' }
     if (selected && !control) return { kind: 'loading-session' }
-    const workspaceReason = !selected
-      ? this.source.mockWorkspaces?.workspaceUnavailableReason(workspaceDraft.value)
-      : undefined
-    if (workspaceReason) return { kind: 'engine', reason: workspaceReason, continuable: true }
     if (selected && reason) return { kind: 'engine', reason, continuable: false }
     if (
       providers?.updates?.entries.some((entry) => entry.providerInstance === instanceId && entry.state === 'updating')
@@ -796,14 +736,14 @@ export class SessionController {
       kind: 'draft',
       id: draftProjectId
         ? `project:${draftProjectId}`
-        : !this.source.workspaces || this.source.mockWorkspaces || !workspaceDraft.value
+        : !this.source.workspaces || !workspaceDraft.value
           ? 'new'
           : `workspace:${workspaceDraft.value}`
     }
   }
 
   private composerContext = () => {
-    const { selected, draftProjectId, workspaceDraft, control } = this.state
+    const { selected, control } = this.state
     const selectionGeneration = this.selectionGeneration
     const configureGeneration = this.configureGeneration
     const target = this.composerTarget()
@@ -815,14 +755,10 @@ export class SessionController {
       target,
       isCurrent: currentTarget,
       canSubmitDraft: () => currentTarget() && configureGeneration === this.configureGeneration,
-      draft: selected ? undefined : { workspace: workspaceDraft.value, projectId: draftProjectId },
       draftRevision: selected ? undefined : (this.state.snapshot?.draft?.workModeRevision ?? null),
       turnId: control?.latestTurn?.id,
       block: this.block,
       beforeSend: () => {
-        if (this.state.revert?.operation?.phase === 'inspect') this.source.revert?.cancel()
-        if (this.state.revert?.operation?.phase === 'backing-up' || this.state.revert?.operation?.phase === 'restoring')
-          return 'Simulated Revert is in progress.'
         // Sending acts on the errors in view; they stay with no other target.
         this.setActionError(target)
         if (this.state.error) this.setError()
@@ -962,14 +898,9 @@ export class SessionController {
     // Teardown releases history and sources without publishing to listeners.
     this.closed = true
     this.clearHistory()
-    this.source.revert?.cancel()
-    this.stopRevert?.()
     this.composer.close()
-    this.stopChanges?.()
     this.stopWorkspaceChanges?.()
-    this.stopHistory?.()
     this.stopWorkControl?.()
-    this.stopWorkspaces?.()
     this.stopConversation?.()
     this.selectionGeneration++
     this.configureGeneration++

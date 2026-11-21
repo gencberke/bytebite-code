@@ -7,7 +7,7 @@ export type WorkspaceChangesState = {
   error?: string
 }
 
-/** Current workspace reads; independent of mock checkpoint/TurnCapture state. */
+/** Current workspace reads of the selected Session's workspace. */
 export interface WorkspaceChangesSource {
   read(): WorkspaceChangesState
   subscribe(listener: () => void): () => void

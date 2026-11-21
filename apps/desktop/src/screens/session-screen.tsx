@@ -1,20 +1,15 @@
 import { HistoryTurn } from './history-turn'
 import { useSessionPaging } from './use-session-paging'
-import { RevertFlow } from '@/components/changes-panel/revert-flow'
-import { revertView } from './revert-mapping'
 import { attachmentTargetKey } from '@/app-source/attachment-source'
-import type { AttachmentPreviewTarget, AttachmentTarget } from '@/app-source/attachment-source'
+import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import { AttachmentIntake } from '@/components/attachments/attachment-intake'
-import { AttachmentPicker } from '@/components/attachments/attachment-picker'
-import { AttachmentFeedback, AttachmentPreview, SavedAttachments } from '@/components/attachments/attachment-details'
-import { attachmentChip, attachmentChoice, attachmentDetail, durableAttachmentDetail } from './attachment-mapping'
+import { AttachmentFeedback, SavedAttachments } from '@/components/attachments/attachment-details'
+import { attachmentChip, attachmentDetail, durableAttachmentDetail } from './attachment-mapping'
 import { NativeAttachmentPreview } from './native-attachment-preview'
 import { SessionEditorNotice } from './session-editor-notice'
 import { OpenFileContext } from '@/components/session-timeline/file-reference'
 import { workspaceChangesView } from './workspace-changes-mapping'
 import { ChangesPanel } from '@/components/changes-panel/changes-panel'
-import { ChangesBoundary } from '@/components/changes-panel/changes-boundary'
-import { changesView, changesScopes, changesBoundary, canRetryCapture, captureFailureView } from './changes-mapping'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { usePresentationTime } from '@/lib/presentation-clock'
@@ -35,7 +30,6 @@ import { LaunchConnectionNotice } from '@/components/new-session/launch-connecti
 import { NewSessionLaunch } from '@/components/new-session/new-session-launch'
 import { ProjectPicker } from '@/components/new-session/project-picker'
 import { ProviderInstancePicker } from '@/components/new-session/provider-instance-picker'
-import { ProjectAdoptionDialog } from '@/components/session-list/project-adoption-dialog'
 import { WorkspaceSessionNotice } from '@/components/session-list/workspace-session-notice'
 import { DeleteSessionDialog } from '@/components/session-list/delete-session-dialog'
 import type { SessionMenuActions } from '@/components/session-list/session-menu'
@@ -73,7 +67,7 @@ import {
   recentFolders,
   sessionTabs
 } from './session-list-mapping'
-import { contextUsageView, conversationArtifacts, turnTaskList, turnTokensLabel } from './conversation-mapping'
+import { contextUsageView, turnTaskList, turnTokensLabel } from './conversation-mapping'
 import { SettingsScreen } from './settings-screen'
 import { ComposerDropOwner } from './composer-drop-owner'
 import { useAppearance } from './use-appearance'
@@ -92,7 +86,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const providers = useProviders(controller.source.providers)
   const appearance = useAppearance(controller.source.appearance)?.draft
   const { snapshot, selected, draftProjectId, workspaceDraft } = state
-  const composerState = useSyncExternalStore(controller.composer.subscribe, controller.composer.read)
+  useSyncExternalStore(controller.composer.subscribe, controller.composer.read)
   const updateRequests = useMemo(
     () =>
       new ProviderUpdateRequests(controller.action, controller.commandId, () => controller.source.providers?.read()),
@@ -107,12 +101,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const { select, action, configure, openDraft, chooseTarget, addProject, answer, send, stop, setDraft } = controller
   const [renaming, setRenaming] = useState<string>()
   const [deleting, setDeleting] = useState<SessionSummary>()
-  const [adopting, setAdopting] = useState<SessionSummary>()
   const [collapsed, setCollapsed] = useState(false)
   const [dismissedVersionWarnings, setDismissedVersionWarnings] = useState<ReadonlySet<string>>(() => new Set())
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [attachmentPickerTarget, setAttachmentPickerTarget] = useState<AttachmentTarget>()
-  const [inspectingAttachment, setInspectingAttachment] = useState<string>()
   const [nativeInspection, setNativeInspection] = useState<AttachmentPreviewTarget>()
   const [settingsPage, setSettingsPage] = useState<SettingsPageId>('general')
   const focusReturn = useRef('button[aria-label="Settings"]')
@@ -162,8 +153,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
     instance?.version ?? setup?.availability?.version
   ])
   const turn = state.control?.latestTurn ?? undefined
-  const changes = selected ? state.changes?.sessions[selected] : undefined
-  const boundary = changes ? changesBoundary(changes) : undefined
   const workspaceChanges = controller.source.workspaceChanges
   const sessionIds = useRef(new Set<string>())
   const panelSource = controller.source.sidePanels
@@ -177,16 +166,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
     workspaceChanges?.open(sidePanel.open ? selected : undefined)
     return () => workspaceChanges?.open()
   }, [workspaceChanges, sidePanel.open, selected])
-  useEffect(() => {
-    if (selected && !changes) controller.source.changes?.selectScope(selected, 'all')
-  }, [controller, selected, changes])
   const restartContinuation = controller.restartContinuation
   const paging = useSessionPaging(state.timeline, controller)
   const conversation = state.conversation
   const questions = conversation?.questions.filter((request) => request.sessionId === selected) ?? []
   const activeProgress = turn ? conversation?.progress[turn.id] : undefined
-  const activeTasks =
-    activeProgress && 'phase' in activeProgress ? { tasks: activeProgress.tasks } : turnTaskList(activeProgress?.tasks)
+  const activeTasks = turnTaskList(activeProgress?.tasks)
   const contextUsage = contextUsageView(activeProgress?.context)
   const control = selected ? state.workControl?.sessions[selected] : undefined
   const configuring = isConfiguring(state.workControl, selected)
@@ -241,15 +226,14 @@ export function SessionScreen({ controller }: { controller: SessionController })
         controlModes?.runtimeMode && controlModes.interactionMode && modeCatalog?.supportsPlan !== false && !configuring
           ? () => configureModes({ interactionMode: controlModes.interactionMode === 'plan' ? 'default' : 'plan' })
           : undefined,
-      'toggle-changes':
-        selected && (controller.source.changes || workspaceChanges) ? () => sidePanel.toggleTool('changes') : undefined,
+      'toggle-changes': selected && workspaceChanges ? () => sidePanel.toggleTool('changes') : undefined,
       'new-session': () => {
         void openDraft()
       },
       'previous-session': () => changeSelection(-1),
       'next-session': () => changeSelection(1)
     },
-    !settingsOpen && !attachmentPickerTarget && !inspectingAttachment && !nativeInspection && !state.revert?.operation
+    !settingsOpen && !nativeInspection
   )
 
   const sessionActions = (row: SessionSummary): SessionMenuActions => ({
@@ -263,13 +247,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
     onToggleUnread: () => {
       void action({ kind: 'markSession', commandId: controller.commandId(), sessionId: row.id, unread: !row.unread })
     },
-    onMove: !row.projectId && controller.source.mockWorkspaces ? () => setAdopting(row) : undefined,
-    onPromote:
-      row.projectId || controller.source.mockWorkspaces
-        ? undefined
-        : () => {
-            void action({ kind: 'promoteFolder', commandId: controller.commandId(), folder: row.workspace })
-          },
+    onPromote: row.projectId
+      ? undefined
+      : () => {
+          void action({ kind: 'promoteFolder', commandId: controller.commandId(), folder: row.workspace })
+        },
     onDelete: () => setDeleting(row)
   })
   const currentProject = allProjects.find((project) => project.id === draftProjectId)
@@ -327,18 +309,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
     ) : null
   const attachmentSource = controller.source.attachments
   const native = controller.composer.native
-  const mockAttachments = attachmentSource && 'selectionChoices' in attachmentSource ? attachmentSource : undefined
   const attachmentTarget = controller.attachmentTarget
   const attachmentKey = attachmentTargetKey(attachmentTarget)
   useEffect(() => {
     setNativeInspection(undefined)
   }, [attachmentKey, settingsOpen])
   const attached = controller.draftAttachments
-  const attachmentReason =
-    controller.attachmentBlockReason ?? (queueMode ? controller.attachmentQueueReason : undefined)
-  const inspectedAttachment = [...attached, ...(composerState.attachments?.saved ?? [])].find(
-    (item) => item.id === inspectingAttachment
-  )
+  const attachmentReason = controller.attachmentBlockReason
   const inspectedDraft =
     nativeInspection?.kind === 'draft' && attachmentTargetKey(nativeInspection.target) === attachmentKey
       ? attached.find((item) => item.id === nativeInspection.attachmentId)
@@ -382,41 +359,25 @@ export function SessionScreen({ controller }: { controller: SessionController })
           : null}
       </>
     ) : (
-      <SavedAttachments
-        items={controller
-          .savedAttachments({
-            sessionId: message.sessionId,
-            turnId: message.turnId,
-            messageId: message.id
-          })
-          .map((item) => attachmentDetail(item))}
-        onInspect={setInspectingAttachment}
-      />
+      // An element, though empty: UserMessage hides an empty text bubble only when it is given attachments.
+      <></>
     )
   const composerContent = (
     <Composer
       draft={draft}
       attachments={attached.map(attachmentChip)}
       allowPendingAttachments={!!native}
-      onAttach={
-        native
-          ? () => void controller.composer.pick()
-          : mockAttachments
-            ? () => setAttachmentPickerTarget(attachmentTarget)
-            : undefined
-      }
+      onAttach={native ? () => void controller.composer.pick() : undefined}
       onRemoveAttachment={attachmentSource && !composerStatus.sending ? controller.removeAttachment : undefined}
       onInspectAttachment={
         native
           ? (attachmentId) => setNativeInspection({ kind: 'draft', target: attachmentTarget, attachmentId })
-          : mockAttachments
-            ? setInspectingAttachment
-            : undefined
+          : undefined
       }
       attachmentFeedback={
         attachmentSource ? (
           <AttachmentFeedback
-            items={attached.map((item) => attachmentDetail(item, !native))}
+            items={attached.map(attachmentDetail)}
             reason={attachmentReason}
             onRetry={controller.retryAttachment}
           />
@@ -521,14 +482,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     <AttachmentIntake
       nativeDragging={composerStatus.dragging}
       onTextPaste={native ? controller.composer.pasteText : undefined}
-      onFiles={(origin, files) => {
-        if (native) controller.composer.files(origin, files)
-        else
-          controller.intakeAttachments(
-            origin,
-            files.map(({ name, type, size }) => ({ name, type, size }))
-          )
-      }}
+      onFiles={controller.composer.files}
     >
       {composerContent}
     </AttachmentIntake>
@@ -543,7 +497,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
     intake
   )
   const workspaceSource = controller.source.workspaces
-  const mockWorkspaces = controller.source.mockWorkspaces
   const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
   const managedDraft = managed && !currentProject && workspace === workspaceSource.managedWorkspace
   const location = currentProject
@@ -553,7 +506,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
         path: workspace,
         managed: managedDraft
       }
-  const adoption = state.mockWorkspaces?.move
 
   if (settingsOpen && controller.source.providers)
     return (
@@ -620,14 +572,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
           titlebarActions={
             <SessionActions
               sidePanelOpen={sidePanel.open}
-              onSidePanelOpenChange={
-                selected && (controller.source.changes || workspaceChanges) ? sidePanel.toggle : undefined
-              }
+              onSidePanelOpenChange={selected && workspaceChanges ? sidePanel.toggle : undefined}
             />
           }
           rightPanel={
-            !sidePanel.open || !selected || !(workspaceChanges || changes) ? undefined : sidePanel.tool === 'changes' &&
-              workspaceChanges ? (
+            !sidePanel.open || !selected || !workspaceChanges ? undefined : sidePanel.tool === 'changes' ? (
               <ChangesPanel
                 key={`workspace:${selected}`}
                 workspace
@@ -640,31 +589,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 onRefresh={workspaceChanges.refresh}
                 onRetry={workspaceChanges.refresh}
               />
-            ) : sidePanel.tool === 'changes' && changes ? (
-              <ChangesPanel
-                key={selected}
-                state={changesView(changes)}
-                scopes={changesScopes(changes)}
-                scopeId={changes.selectedScope}
-                notice={boundary ? <ChangesBoundary view={boundary} /> : undefined}
-                onBack={sidePanel.showTools}
-                onClose={sidePanel.close}
-                onScopeChange={(scope) => controller.source.changes!.selectScope(selected, scope)}
-                onInitializeGit={() => controller.source.changes!.initializeGit(selected)}
-                onRetry={canRetryCapture(changes) ? () => controller.source.changes!.retry(selected) : undefined}
-                onLoadDiff={(path) => controller.source.changes!.loadLargeFile(selected, path)}
-                onInspectRevert={controller.source.revert ? controller.previewRevert : undefined}
-              />
             ) : (
               <PanelTools
                 tools={[
                   changesTool(
-                    workspaceChanges
-                      ? workspaceChangesView(
-                          state.workspaceChanges?.sessionId === selected ? state.workspaceChanges : undefined
-                        )
-                      : changes && changesView(changes),
-                    !!workspaceChanges
+                    workspaceChangesView(
+                      state.workspaceChanges?.sessionId === selected ? state.workspaceChanges : undefined
+                    )
                   )
                 ]}
                 onOpen={sidePanel.showTool}
@@ -693,72 +624,15 @@ export function SessionScreen({ controller }: { controller: SessionController })
           }
         >
           <>
-            {state.revert?.operation ? (
-              <RevertFlow
-                view={revertView(state.revert.operation)}
-                onCancel={controller.cancelRevert}
-                onConfirm={controller.confirmRevert}
-                onClose={controller.dismissRevert}
-              />
-            ) : null}
-            {attachmentPickerTarget && mockAttachments ? (
-              <AttachmentPicker
-                choices={mockAttachments.selectionChoices.map(attachmentChoice)}
-                notice={mockAttachments.selectionNotice}
-                onClose={() => setAttachmentPickerTarget(undefined)}
-                onSelect={(ids) => {
-                  controller.intakeAttachments(
-                    'select',
-                    mockAttachments.selectionChoices.filter((_, index) => ids.includes(String(index))),
-                    attachmentPickerTarget
-                  )
-                  setAttachmentPickerTarget(undefined)
-                }}
-              />
-            ) : null}
-            {inspectedAttachment ? (
-              <AttachmentPreview
-                view={attachmentDetail(inspectedAttachment)}
-                onClose={() => setInspectingAttachment(undefined)}
-                onRetry={
-                  inspectedAttachment.status === 'error'
-                    ? () => controller.retryAttachment(inspectedAttachment.id)
-                    : undefined
-                }
-              />
-            ) : null}
             {native && nativeInspection && (inspectedDraft || inspectedQueue) ? (
               <NativeAttachmentPreview
                 source={native}
                 target={nativeInspection}
                 detail={
-                  inspectedDraft
-                    ? attachmentDetail(inspectedDraft, false)
-                    : durableAttachmentDetail(inspectedQueue!, 'queue')
+                  inspectedDraft ? attachmentDetail(inspectedDraft) : durableAttachmentDetail(inspectedQueue!, 'queue')
                 }
                 onClose={closeNativeInspection}
                 onRetry={inspectedDraft ? () => controller.retryAttachment(inspectedDraft.id) : undefined}
-              />
-            ) : null}
-            {adopting && mockWorkspaces ? (
-              <ProjectAdoptionDialog
-                view={{
-                  title: allSessions.find((row) => row.id === adopting.id)?.title ?? adopting.title,
-                  source: adoption?.source ?? adopting.workspace,
-                  projects: allProjects,
-                  preview: adoption
-                }}
-                onClose={() => {
-                  mockWorkspaces.dismiss()
-                  setAdopting(undefined)
-                }}
-                onPreview={(target) => {
-                  void mockWorkspaces.preview(adopting.id, target).catch((error) => controller.setError(String(error)))
-                }}
-                onResolve={(path, choice) => mockWorkspaces.resolve(path, choice)}
-                onConfirm={() => {
-                  void mockWorkspaces.confirm().catch((error) => controller.setError(String(error)))
-                }}
               />
             ) : null}
             <DeleteSessionDialog
@@ -790,7 +664,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                         const project = allProjects.find((candidate) => candidate.id === id)
                         if (project) void chooseTarget(project.root, id)
                       }}
-                      recentFolders={!managed || mockWorkspaces ? recentFolders(allSessions) : undefined}
+                      recentFolders={!managed ? recentFolders(allSessions) : undefined}
                       onRecentFolder={(path) => {
                         void chooseTarget(path, null)
                       }}
@@ -832,7 +706,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
                       onRefresh={() =>
                         controller.source.providers &&
                         providers &&
-                        (mockWorkspaces || (workspaceDraft.checked && workspace === setup.workspace))
+                        workspaceDraft.checked &&
+                        workspace === setup.workspace
                           ? void controller.workAction(() =>
                               controller.source.providers!.recheck(providers.selectedId, controller.commandId())
                             )
@@ -851,11 +726,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 timeline={
                   <>
                     {notices}
-                    {session && (state.mockWorkspaces || (managed && !session.projectId)) ? (
-                      <WorkspaceSessionNotice
-                        workspace={session.workspace}
-                        titleState={state.mockWorkspaces?.titles[session.id]}
-                      />
+                    {session && managed && !session.projectId ? (
+                      <WorkspaceSessionNotice workspace={session.workspace} />
                     ) : null}
                     {state.timeline?.turns.entries().map((row) => {
                       const active = row.status === 'working' || row.status === 'stopping'
@@ -866,11 +738,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                       const pendingQuestions = questions.filter(
                         (request) => request.turnId === row.id && request.status === 'pending'
                       )
-                      const liveProgress = conversation?.progress[row.id]
-                      const simulated = liveProgress && 'phase' in liveProgress ? liveProgress : undefined
-                      const artifacts = simulated
-                        ? conversationArtifacts(simulated, active)
-                        : { tasks: active ? undefined : turnTaskList(row.progress?.tasks) }
+                      const artifacts = { tasks: active ? undefined : turnTaskList(row.progress?.tasks) }
                       const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
                       return (
                         <HistoryTurn
@@ -879,7 +747,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                           turn={row}
                           now={now}
                           modelLabel={modelLabel}
-                          tokensLabel={simulated ? undefined : turnTokensLabel(row.progress?.usage)}
+                          tokensLabel={turnTokensLabel(row.progress?.usage)}
                           attachments={savedMessageAttachments(row.userMessage)}
                           workFooter={
                             <>
@@ -894,10 +762,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
                                 />
                               ))}
                               {active && !pending.length && !pendingQuestions.length ? (
-                                row.status === 'stopping' || simulated?.phase === 'finalizing' ? (
-                                  <TurnActivityLine
-                                    label={row.status === 'stopping' ? 'Stopping…' : 'Finalizing changes…'}
-                                  />
+                                row.status === 'stopping' ? (
+                                  <TurnActivityLine label="Stopping…" />
                                 ) : row.status === 'working' ? (
                                   <TurnWorkingLine />
                                 ) : null
@@ -907,17 +773,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
                           artifacts={<ConversationArtifacts {...artifacts} />}
                           kept={
                             <>
-                              {changes?.turns.some(
-                                (capture) => capture.turnId === row.id && capture.status === 'failed'
-                              ) ? (
-                                <ChangesBoundary
-                                  view={captureFailureView}
-                                  onReview={() => {
-                                    controller.source.changes!.selectScope(row.sessionId, row.id)
-                                    sidePanel.showTool('changes')
-                                  }}
-                                />
-                              ) : null}
                               {recovery ? (
                                 <RecoveryNotice
                                   view={{

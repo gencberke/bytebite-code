@@ -12,15 +12,8 @@ export type QuestionRequest = {
   uncertain: boolean
   canCancel: boolean
 }
-export type WorkProgress = {
-  phase: 'working' | 'finalizing' | 'settled' | 'unconfirmed'
-  plan?: { text: string }
-  tasks: { id: string; text: string; status: 'pending' | 'in-progress' | 'done' }[]
-  usage: { inputTokens: number; outputTokens: number } | null
-  context?: { usedTokens: number; windowTokens: number }
-}
 export type ConversationState = {
-  progress: Record<string, TurnProgress | WorkProgress>
+  progress: Record<string, TurnProgress>
   questions: QuestionRequest[]
 }
 export interface ConversationSource {

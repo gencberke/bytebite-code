@@ -4,7 +4,7 @@ import type { WorkControlView } from '@/components/composer/work-control-view'
 import type { Turn, WorkModeCatalog } from '@/generated/contracts'
 import { queuedAttachmentChip } from './attachment-mapping'
 
-// Provisional native-mode set for the simulated source; real capabilities remain absent.
+// The runtime modes shown when no provider work-mode catalog is available.
 export const workModes: RuntimeModeView[] = [
   {
     id: 'read-only',

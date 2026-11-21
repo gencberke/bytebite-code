@@ -1,15 +1,12 @@
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import type {
-  AttachmentDestination,
   AttachmentDragEvent,
   AttachmentIntakeResult,
-  AttachmentInput,
-  AttachmentOrigin,
   AttachmentState,
   AttachmentTarget,
   NativeAttachmentSource
 } from '../app-source/attachment-source'
-import { UnconfirmedCommand, type AttachmentDraftContext, type SessionSource } from '../app-source/session-source.ts'
+import { UnconfirmedCommand, type SessionSource } from '../app-source/session-source.ts'
 import type { ComposerBlock } from '../components/composer/composer-availability'
 import type { AttachedMessageTarget, Command, CommandReceipt } from '../generated/contracts'
 
@@ -26,14 +23,14 @@ const idle: ComposerTargetStatus = Object.freeze({})
 
 type ComposerContext = {
   target: AttachmentTarget
-  draft?: AttachmentDraftContext
   /** The engine's draft revision a first message is written against. */
   draftRevision?: string | null
   turnId?: string
   block?: ComposerBlock
   isCurrent?: () => boolean
   canSubmitDraft?: () => boolean
-  beforeSend(): string | undefined
+  /** Runs as a send starts. */
+  beforeSend(): void
   firstMessageAccepted(sessionId: string): void
 }
 
@@ -47,7 +44,7 @@ type UnconfirmedSend = {
 
 type ComposerSource = Pick<
   SessionSource,
-  'attachments' | 'captureAttachedDraft' | 'commandId' | 'submit' | 'submitWithAttachments' | 'workControl'
+  'attachments' | 'captureAttachedDraft' | 'commandId' | 'submit' | 'workControl'
 >
 
 /** Owns the renderer's transient message drafts, attachment projection, and send lifecycle. */
@@ -96,8 +93,7 @@ export class ComposerFlow {
   }
 
   get native(): NativeAttachmentSource | undefined {
-    const source = this.source.attachments
-    return source && 'pick' in source ? source : undefined
+    return this.source.attachments
   }
 
   get target() {
@@ -113,13 +109,6 @@ export class ComposerFlow {
     if (!blocked.length) return undefined
     if (blocked.some((item) => item.status === 'error'))
       return 'Retry or remove attachments that could not be prepared.'
-    if (!this.native) return 'Wait for attachments to finish preparing.'
-  }
-
-  get attachmentQueueReason(): string | undefined {
-    return !this.native && this.draftAttachments.length
-      ? 'Attachments cannot be queued or sent as steering in the mock. Send them after the current work finishes, or remove them.'
-      : undefined
   }
 
   readDraft = (target = this.target) => this.state.drafts[attachmentTargetKey(target)]?.text
@@ -139,16 +128,6 @@ export class ComposerFlow {
     delete drafts[key]
     delete targets[key]
     this.update({ drafts, targets })
-  }
-
-  intake = (origin: AttachmentOrigin, inputs: AttachmentInput[], target = this.target) => {
-    if (this.closed) return []
-    if (attachmentTargetKey(target) !== attachmentTargetKey(this.target)) {
-      this.patch(attachmentTargetKey(this.target), { error: 'Attachment target changed. Choose files again.' })
-      return []
-    }
-    const source = this.source.attachments
-    return source && 'intake' in source ? source.intake(target, origin, inputs) : []
   }
 
   private showIntake(target: AttachmentTarget, { reason }: AttachmentIntakeResult) {
@@ -241,22 +220,14 @@ export class ComposerFlow {
   retryAttachment = (id: string) => {
     if (this.closed) return
     const { target, isCurrent = () => true } = this.context()
-    const source = this.source.attachments
-    if (source && 'pick' in source)
-      void source.retry(target, id, isCurrent).catch((error: unknown) => {
-        if (isCurrent()) this.patch(attachmentTargetKey(target), { error: String(error) })
-      })
-    else source?.retry(target, id)
-  }
-
-  savedAttachments = (destination: AttachmentDestination) => {
-    const source = this.source.attachments
-    return source && 'savedForMessage' in source ? source.savedForMessage(destination) : []
+    void this.source.attachments?.retry(target, id, isCurrent).catch((error: unknown) => {
+      if (isCurrent()) this.patch(attachmentTargetKey(target), { error: String(error) })
+    })
   }
 
   send = async (mode: ComposerSendMode = 'send', expectedTurnId?: string) => {
     const context = this.context()
-    const { target, draft, turnId, block, canSubmitDraft, beforeSend, draftRevision = null } = context
+    const { target, turnId, block, canSubmitDraft, beforeSend, draftRevision = null } = context
     const key = attachmentTargetKey(target)
     // One send at a time per target; other drafts and Sessions stay usable.
     if (this.closed || this.status(target).sending) return
@@ -279,33 +250,14 @@ export class ComposerFlow {
     if (block && !(block.kind === 'turn-working' && mode !== 'send' && work)) return
     const capturedText = this.state.drafts[key]
     const text = capturedText?.text ?? ''
-    const attachmentSource = this.source.attachments
-    const attachments = attachmentSource?.draft(target) ?? []
     const native = this.native
-    if (attachments.length && (mode === 'steer' || (mode === 'queue' && !native))) {
-      fail(native ? 'Messages with attachments can be queued but cannot steer a Turn.' : this.attachmentQueueReason)
+    const attachments = native?.draft(target) ?? []
+    if (attachments.length && mode === 'steer') {
+      fail('Messages with attachments can be queued but cannot steer a Turn.')
       return
     }
     if (!text.trim() && !attachments.length) return
-    const crossFeatureBlock = beforeSend()
-    if (crossFeatureBlock) {
-      fail(crossFeatureBlock)
-      return
-    }
-    let snapshotId: string | undefined
-    const mock = attachmentSource && 'admit' in attachmentSource ? attachmentSource : undefined
-    if (!native && attachments.length) {
-      if (!this.source.submitWithAttachments || !mock) {
-        fail('Attachments are unavailable for this Session.')
-        return
-      }
-      const admission = mock.admit(target)
-      if (!admission.ready) {
-        fail(admission.reason)
-        return
-      }
-      snapshotId = admission.snapshot.id
-    }
+    beforeSend()
     this.patch(key, { sending: true, error: undefined })
     let consumeIds: string[] | undefined
     try {
@@ -356,14 +308,10 @@ export class ComposerFlow {
         const message = selected
           ? ({ kind: 'sendMessage', commandId, sessionId: selected, text } as const)
           : ({ kind: 'startSession', commandId, text, expectedDraftRevision: draftRevision } as const)
-        receipt = snapshotId
-          ? await this.source.submitWithAttachments!(message, snapshotId, draft)
-          : await this.source.submit(message)
+        receipt = await this.source.submit(message)
       }
-      if (!receipt.accepted && snapshotId) mock?.settleSend(snapshotId, { accepted: false })
       this.settle(receipt, context, capturedText, consumeIds)
     } catch (error) {
-      if (snapshotId) mock?.settleSend(snapshotId, { accepted: false })
       if (error instanceof UnconfirmedCommand)
         this.unconfirmed.set(key, {
           command: error.command,
@@ -390,11 +338,7 @@ export class ComposerFlow {
   /** Resolve an unconfirmed send with its original command id, content and target. */
   private async resend(unconfirmed: UnconfirmedSend, context: ComposerContext) {
     const key = attachmentTargetKey(context.target)
-    const crossFeatureBlock = context.beforeSend()
-    if (crossFeatureBlock) {
-      this.patch(key, { error: crossFeatureBlock })
-      return
-    }
+    context.beforeSend()
     const capturedText = this.state.drafts[key]
     this.patch(key, { sending: true, error: undefined })
     try {

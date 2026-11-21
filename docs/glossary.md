@@ -101,10 +101,10 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Term | Meaning |
 | --- | --- |
 | Journey | A connected product flow with states, transitions and cross-surface consequences; the unit of development and acceptance. |
-| Mock mode | Legacy visibly marked development entry using a simulated world and the shared product UI; never opens real stores or providers. Product simulation expansion is frozen. |
+| Mock mode | Retired by D-56 and removed under GEN-173. The former development entry that ran the shared product UI on the mock world. Appears only in historical records. |
 | Real mode | Product operation backed by the engine, storage and actual providers; exposes only supported capabilities. |
-| Source | Domain data/action boundary consumed by application controllers; existing real and mock implementations remain during recovery. |
-| Mock world | One authoritative in-memory set of related simulated entities, owned outside React screens. |
+| Source | Domain data/action boundary consumed by application controllers; `real-source` implements it, and app tests drive it over a scripted connection. |
+| Mock world | Retired by D-56 and removed under GEN-173. The former in-memory set of simulated entities behind mock mode, a second implementation of product behavior. Appears only in historical records. |
 | Scenario | A reproducible starting world, capability profile and scheduled external behavior. |
 | Capability profile | The operations and availability represented by a scenario or source. |
 | Dossier | A journey's evidence-qualified research, proportional to the choices and implementation ahead. |

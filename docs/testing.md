@@ -76,8 +76,8 @@ such as the question card's keyboard handling.
 App tests drive the real sources and controller. Where a test needs the engine
 to answer in a chosen order, hold a reply or fail, it scripts the connection with
 `tests/app/scripted-engine-connection.ts` (connect, dispatch and history reads)
-or `tests/app/scripted-history-reader.ts` (paged history and text ranges); no
-app test builds the mock world (D-56). In native runs, A2 and A5 run on the
+or `tests/app/scripted-history-reader.ts` (paged history and text ranges). The
+mock world is gone (D-56, GEN-173). In native runs, A2 and A5 run on the
 test-support fake provider, and the runner prints them as test-adapter evidence,
 separate from the real-adapter suites.
 
@@ -119,8 +119,8 @@ support, but not replace, visible assertions. Fixture inspection proves appearan
 not integration; headless real-process tests can protect ordering and failures that
 UI actions cannot reliably schedule. Static checks do not prove runtime behavior.
 
-The browser mock entry and its native cases are retired (D-56); their useful
-cases moved to the real source. Retain narrow test doubles and source ports
+The mock world, its browser entry and its native cases are retired (D-56,
+removed under GEN-173); their useful cases moved to the real source. Retain narrow test doubles and source ports
 where needed. Record historical mock behavior, real behavior, visual
 comparison and owner acceptance as separate evidence classes. Fixture inspection
 and historical mock comparisons do not establish protocol, persistence or process

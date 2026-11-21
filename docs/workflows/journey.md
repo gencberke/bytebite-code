@@ -22,9 +22,8 @@ do not quietly weaken the reference. A future-milestone fixture does not bring
 that capability forward. Small fixes with settled behavior need focused checks,
 not a new plan.
 
-The browser mock entry and its native suite are retired (D-56); the remaining
-`MockWorld` code goes with the controller's mock-only branches. Add no product
-simulation. Preserve source ports, narrow test doubles and recorded evidence.
+The mock world, its browser entry and its native suite are retired (D-56,
+removed under GEN-173). Add no product simulation. Preserve source ports, narrow test doubles and recorded evidence.
 Historical mock acceptance is not a
 mandatory gate for real integration.
 

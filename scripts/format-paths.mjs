@@ -9,7 +9,7 @@ export const formatPaths = [
   'apps/desktop/package.json',
   'apps/desktop/src-tauri/*.json',
   'apps/desktop/src-tauri/capabilities/*.json',
-  'apps/desktop/src/{app,app-source,real-source,mock}/**/*.{ts,tsx}',
+  'apps/desktop/src/{app,app-source,real-source}/**/*.{ts,tsx}',
   'apps/desktop/src/lib/{clock,presentation-clock}.{ts,tsx}',
   'apps/desktop/src/screens/**/*.{ts,tsx}',
   'apps/desktop/src/fixtures/fixture-gallery.tsx',

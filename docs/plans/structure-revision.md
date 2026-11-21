@@ -110,7 +110,7 @@ still present. The installer ran zero times.
 | App-wide single slots: two error slots, `sending`, `configuring`, the Changes panel's Session, the revert operation | `app/composer-flow.ts:17-23`, `real-source/work-control-source.ts:84` |
 | Three readers each call `read_settings` and fence their own sequence | `real-source/session-source.ts:76-90` |
 | `session-screen.tsx` is 1,035 lines and holds derivation, command construction, effects and copy next to composition | `screens/session-screen.tsx` |
-| Every feature is written twice: 17 port files, and a 1,276-line mock world that simulates engine rules; the controller and screen branch on mock-only capabilities | `app-source/`, `mock/mock-world.ts` |
+| Every feature is written twice: 17 port files, and a 1,276-line mock world that simulates engine rules; the controller and screen branch on mock-only capabilities. Done under [GEN-173](https://linear.app/gencberke/issue/GEN-173): the mock world, its ports and the mock-only branches are gone | `app-source/`, `mock/mock-world.ts` (removed) |
 | Lint enforces import boundaries but not copy, state or effects in `screens/`, nor `app/` importing `components/` | `eslint.config.mjs` |
 
 ### Tests and evidence
@@ -412,7 +412,8 @@ large.
   [GEN-107](https://linear.app/gencberke/issue/GEN-107)).
 - The mock world retires as a second implementation (D-56): its tests move to
   the real source over a scripted connection, the mock-only branches leave the
-  controller and screen, and fixtures stay as the design previews.
+  controller and screen, and fixtures stay as the design previews. Done under
+  [GEN-173](https://linear.app/gencberke/issue/GEN-173).
 
 Large; medium risk. Any visible difference goes to the owner In Review.
 
@@ -672,6 +673,8 @@ and release performance still need their own evidence.
   [GEN-156](https://linear.app/gencberke/issue/GEN-156) (`26636ec`) fixed
   defects found on the way, and a streamed fragment now re-renders only its
   row ([GEN-170](https://linear.app/gencberke/issue/GEN-170), `4b83945`).
+  The mock world is removed
+  ([GEN-173](https://linear.app/gencberke/issue/GEN-173)).
   Adapters and host: [GEN-167](https://linear.app/gencberke/issue/GEN-167)
   moved the encoders to their adapters (`07fd68d`), shares the executable
   search and setup probe (`9b77ea7`) and states the per-protocol rule once
@@ -680,7 +683,7 @@ and release performance still need their own evidence.
   [GEN-169](https://linear.app/gencberke/issue/GEN-169). Old stage codes
   left the live documents ([GEN-53](https://linear.app/gencberke/issue/GEN-53)).
   Still to come: the rest of UI state (narrow stores, the Session screen
-  extractions, the mock world's retirement), the contracts items, the
+  extractions), the contracts items, the
   recorded baseline and the measured speed items, then round close.
 - **Last review:** the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:

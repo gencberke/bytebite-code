@@ -15,7 +15,7 @@ export type ProviderInput = {
   provider: ProviderDriver
   name: string
   command: string
-  /** Legacy mock input; the real adapter requires a named profile directory. */
+  /** The named profile directory the adapter reads. */
   configDirectory: string
 }
 export type ProfileRevision = Pick<ProviderProfile, 'id' | 'revision'>

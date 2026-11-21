@@ -24,9 +24,11 @@ the native UI, host, engine and SQLite, with only the external provider scripted
 when deterministic behavior is needed. Fixture previews establish presentation,
 not connected behavior.
 
-`index.html` and `fixtures.html` are separate Vite entries. The browser mock
-entry and its native suite are retired (D-56); the remaining `MockWorld` code and
-the controller's mock-only branches are being removed with it. No per-capability
+`index.html` and `fixtures.html` are separate Vite entries. The mock world is
+retired (D-56): the browser mock entry, its native suite, `src/mock` and the
+controller's and screen's mock-only branches were removed under
+[GEN-173](https://linear.app/gencberke/issue/GEN-173). Source ports in
+`app-source/` describe only what the real source implements. No per-capability
 simulation fallback enters the real app. Historical mock evidence never proves
 real persistence, connection races or process cleanup.
 
@@ -145,7 +147,7 @@ and the remaining work. Current state and order are tracked under
 
 | Change | Today | Issue | Do it before |
 | --- | --- | --- | --- |
-| Check import boundaries in lint | Done. `eslint.config.mjs` rejects the UI import boundaries (components, mock and real source); Rust dependency boundaries are checked separately by `pnpm check:rust-boundaries` | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
+| Check import boundaries in lint | Done. `eslint.config.mjs` rejects the UI import boundaries (components reach neither Tauri, contracts, stores, source ports, the real source nor screens); Rust dependency boundaries are checked separately by `pnpm check:rust-boundaries` | [GEN-56](https://linear.app/gencberke/issue/GEN-56) | Any time; cheapest first |
 | Settings and providers own their state | Done. Settings and diagnostics subscribe through their own sources. The timeline follows committed display choices. Provider presentation subscribes directly and admission reads the provider source synchronously. Installer progress publishes through the provider source. | [GEN-57](https://linear.app/gencberke/issue/GEN-57) | Provider management, General settings |
 | Composer owns draft, send and attachments | Done. The composer flow (`app/composer-flow.ts`) owns drafts, send feedback and attachment intake. Selection and the ordering of first-message receipts remain in the controller until GEN-175. | [GEN-58](https://linear.app/gencberke/issue/GEN-58) | Attachments |
 | Provider interface without test providers | Done. `sphyrna-provider` holds only the interface; the fake provider and the scripted Claude peer live in `sphyrna-provider-test-support`, the scripted Codex peer is a binary of `sphyrna-codex`; Codex and Claude use `sphyrna-runtime` for owned processes | [GEN-59](https://linear.app/gencberke/issue/GEN-59) | Claude Code |
@@ -492,7 +494,7 @@ the model or chat organization does not change the architecture below.
 - **One mapping per feature.** When a screen is wired to the engine, one module per feature maps contracts to view types. Composites never import contract types or engine stores; screens hold the wiring ([STYLEGUIDE.md](design/STYLEGUIDE.md), "Layers").
 - **States must agree.** A state a view type shows, such as a Request being expired or a message failing to send, must come from a glossary term or a spec. Until the spec exists, the state is a placeholder, tracked as an issue (for example, the runtime mode set before the D-7 spec: [GEN-19](https://linear.app/gencberke/issue/GEN-19)). When a spec fixes the states, the views follow in the same change or get an issue.
 - **Samples are not contracts.** Fixture samples show what the UI can display. They are not evidence of engine behavior.
-- **Current workspace reads are independent.** `read_workspace_changes` resolves the folder from Session identity, performs bounded Git I/O outside the engine lock and verifies the binding again. The real feature cache fences stale selections/epochs and refreshes on open, manual request and terminal Turn updates; it does not reuse mock TurnCapture or history paging. See [workspace Changes](specs/workspace-changes.md).
+- **Current workspace reads are independent.** `read_workspace_changes` resolves the folder from Session identity, performs bounded Git I/O outside the engine lock and verifies the binding again. The real feature cache fences stale selections/epochs and refreshes on open, manual request and terminal Turn updates; it has no per-Turn capture. See [workspace Changes](specs/workspace-changes.md).
 - **What the UI needs** from the engine, surface by surface, is listed in [engine-needs.md](design/engine-needs.md). Check a spec or contract against it.
 
 ## Simplifications against T3 Code
