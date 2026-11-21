@@ -15,6 +15,17 @@ const requests = async (app) =>
 const userMessages = async (app) =>
   (await app.records()).filter((r) => r.direction === 'out' && r.message.type === 'user')
 
+const answersTo = async (app, requestId) =>
+  (await app.records()).filter((r) => r.direction === 'out' && r.message.response?.request_id === requestId)
+
+async function stopAndWaitForInterrupt(app) {
+  await app.browser.$('button[aria-label="Stop the agent"]').click()
+  await until(
+    async () => (await app.records()).some((r) => r.direction === 'out' && r.message.request?.subtype === 'interrupt'),
+    'interrupt sent'
+  )
+}
+
 async function nativeInterrupt(app) {
   const wire = await app.records()
   const sent = wire.findIndex((r) => r.direction === 'out' && r.message.request?.subtype === 'interrupt')
@@ -70,7 +81,10 @@ const scripted = {
   CS3: 'approval',
   CS4: 'question',
   CS5: 'interrupt',
-  CS6: 'mcp-approval'
+  CS6: 'mcp-approval',
+  CS7: 'approval',
+  CS8: 'descendant',
+  CS9: 'approval-cancel'
 }
 
 export async function runClaudeAcceptance({ service, binary, run, only, live }) {
@@ -321,6 +335,87 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.doesNotMatch(JSON.stringify(saved.items), /late output/)
           app.result.assertions.push(
             'Stop interrupted a busy scripted Turn over the native protocol; late output ignored; processes gone; composer usable; interrupted Turn saved'
+          )
+        } else if (id === 'CS7') {
+          // Stop while the scripted Write approval is pending; the peer holds its
+          // interruption result until the `terminal` gate.
+          await app.send('Write approved.txt in this workspace.')
+          await app.approval()
+          const request = (await requests(app)).at(-1).message
+          assert.equal(request.request.subtype, 'can_use_tool')
+          await stopAndWaitForInterrupt(app)
+          await until(async () => (await app.state()) === 'stopping', 'Stopping while the interruption result is held')
+          assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
+          const receipt = app.browser.$('[data-slot="request-receipt"]')
+          await receipt.waitForDisplayed({ timeout: 15000 })
+          assert.match(await receipt.getText(), /Cancelled/)
+          assert.match(await app.browser.$('[data-slot="turn-bar"]').getText(), /^Stopping/)
+          await app.capture('stopping')
+          await app.gate('terminal')
+          await app.terminal('interrupted')
+          await nativeInterrupt(app)
+          assert.deepEqual(await answersTo(app, request.request_id), [], 'no answer sent for the revoked approval')
+          assert.equal(await exists(join(app.workspace, 'approved.txt')), false, 'the tool did not run')
+          const saved = inspect(app).history.sessions[0]
+          assert.equal(saved.turns.at(-1).status, 'interrupted')
+          assert.equal(saved.requests[0].status, 'cancelled')
+          app.result.receipt = await receipt.getText()
+          app.result.assertions.push(
+            'Stop with a pending approval removed the card, showed a Cancelled receipt and Stopping, sent no answer, wrote no file and saved an interrupted Turn'
+          )
+        } else if (id === 'CS8') {
+          // The scripted peer starts `sleep 60` as its own child and records its pid.
+          const recorded = join(app.control, 'descendant-pid')
+          await app.send('Run a long command.')
+          await until(
+            async () =>
+              (await exists(recorded)) && (await app.text()).includes('Hello,') && (await app.state()) === 'working',
+            'command child recorded while the Turn works'
+          )
+          const pid = Number((await readFile(recorded, 'utf8')).trim())
+          assert.ok(pid > 1 && alive(pid), `descendant ${pid} alive before Stop`)
+          await app.capture('before-stop')
+          await stopAndWaitForInterrupt(app)
+          await app.gate('terminal')
+          await app.terminal('interrupted')
+          await nativeInterrupt(app)
+          await until(() => !alive(pid), `descendant ${pid} gone`, 10000)
+          assert.equal(inspect(app).history.sessions[0].turns.at(-1).status, 'interrupted')
+          app.result.descendantPids = [pid]
+          app.result.assertions.push(
+            'Stop during work with a child process interrupted the Turn; the recorded child and the provider processes are gone'
+          )
+        } else if (id === 'CS9') {
+          // The peer withdraws its pending approval on `withdraw` and ends the Turn on `complete`.
+          await app.send('Write approved.txt in this workspace.')
+          await app.approval()
+          const request = (await requests(app)).at(-1).message
+          await app.gate('withdraw')
+          await until(
+            async () =>
+              (await app.records()).some((r) => r.direction === 'in' && r.message.type === 'control_cancel_request'),
+            'provider withdrew the request'
+          )
+          const receipt = app.browser.$('[data-slot="request-receipt"]')
+          await until(
+            async () =>
+              !(await app.browser.$('[aria-label="Approval request"]').isExisting()) && (await receipt.isDisplayed()),
+            'withdrawn approval replaced by its receipt'
+          )
+          assert.match(await receipt.getText(), /Cancelled/)
+          assert.equal(await app.state(), 'working', 'the Turn keeps working after the withdrawal')
+          await app.capture('withdrawn')
+          await app.gate('complete')
+          await app.terminal('completed')
+          assert.deepEqual(await answersTo(app, request.request_id), [], 'no answer sent for the withdrawn request')
+          assert.equal(await exists(join(app.control, 'late-answer-received')), false)
+          assert.equal(await exists(join(app.workspace, 'approved.txt')), false)
+          const saved = inspect(app).history.sessions[0]
+          assert.equal(saved.turns.at(-1).status, 'completed')
+          assert.equal(saved.requests[0].status, 'cancelled')
+          app.result.receipt = await receipt.getText()
+          app.result.assertions.push(
+            'A provider-withdrawn approval left the live controls with a Cancelled receipt, nothing was answered, and the Turn completed'
           )
         } else if (id === 'CL1') {
           await app.send(

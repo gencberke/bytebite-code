@@ -647,6 +647,23 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     await app.send('Active Session')
     const active = (await app.identity()).session
     await app.partial()
+    // The visible path: Delete… and its confirmation stay offered, and the engine's refusal is shown.
+    await sessionAction(app, active, 'Active Session', 'Delete…')
+    await app.browser.$('[role="dialog"]').$('button=Delete').click()
+    const refusal = 'Stop the active Turn and wait for cleanup before deleting this Session'
+    await until(
+      async () =>
+        (await app.browser.$$('[data-slot="toned-notice"]').map((notice) => notice.getText())).some(
+          (text) => text.includes('Could not complete the action') && text.includes(refusal)
+        ),
+      'active deletion refusal shown'
+    )
+    assert.ok(
+      sessions(app).some((s) => s.id === active),
+      'refused Session kept'
+    )
+    assert.equal(await app.state(), 'working')
+    await app.capture('active-deletion-refused')
     const rejected = await dispatch(app, { kind: 'deleteSession', commandId: randomUUID(), sessionId: active })
     assert.equal(rejected.accepted, false)
     await app.gate('continue')
@@ -677,7 +694,7 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     await detail(app, survivor, old)
     assert.deepEqual(await app.records(), checked)
     app.result.assertions.push(
-      'Active deletion is refused; confirmed deletion and removal preserve workspace and surviving history without provider traffic'
+      'Delete… on an active Session shows the refusal and keeps it, and the direct command is refused; confirmed deletion and removal preserve workspace and surviving history without provider traffic'
     )
     if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
   })

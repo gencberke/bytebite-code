@@ -212,6 +212,12 @@ the run needs physical input, such as the macOS folder chooser in Projects
 or the native attachment picker. The check names the affected cases. It
 counts them as unverified and returns success if every automated check passed.
 
+Some daily flows have no automatic check at all. Each such flow is named, with
+what a person does, in one list in `scripts/manual-flows.mjs`; every `pnpm check`
+run, quick or full, prints it after the summary and records it as `manualFlows`
+in `results.json`. A flow leaves that list only when a case in a default run
+covers it; a new uncovered flow is added there, not to this page.
+
 Use `pnpm test:codex:native` for scripted Codex
 and `pnpm test:codex:live` only for explicit live evidence. The
 [command catalog and prerequisites](testing-native.md#commands-and-prerequisites)

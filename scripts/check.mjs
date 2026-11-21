@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { NATIVE_STEP, overallStatus, stepStatus, summaryLine } from './check-outcome.mjs'
+import { MANUAL_FLOWS } from './manual-flows.mjs'
 import { sourceChanged, sourceIdentity } from './source-identity.mjs'
 
 // Every step runs even after an earlier one fails, so one broken check never
@@ -52,6 +53,7 @@ const record = (finished) => {
     sourceChangedDuringRun: sourceChanged(source, after),
     steps: results,
     notRun: selected.slice(results.length).map(([name]) => name),
+    manualFlows: MANUAL_FLOWS,
     evidence: output
   }
   writeFileSync(resolve(output, 'results.json'), JSON.stringify(summary, null, 2))
@@ -98,6 +100,8 @@ for (const result of results)
   console.log(`  ${result.status.padEnd(14)} ${String(result.seconds).padStart(4)}s  ${result.name}`)
 console.log(`\n${summaryLine(results, quick)}`)
 for (const reason of results.flatMap((result) => result.needsPerson ?? [])) console.log(`Needs a person: ${reason}`)
+console.log('\nNo automatic check covers these; a person does:')
+for (const flow of MANUAL_FLOWS) console.log(`  - ${flow}`)
 if (summary.sourceChangedDuringRun)
   console.log('Warning: files changed while the checks ran; this result does not describe one exact tree.')
 console.log(`Evidence: ${output}`)

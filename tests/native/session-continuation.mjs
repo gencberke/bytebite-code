@@ -75,6 +75,14 @@ async function first(app) {
   assert.ok(await app.browser.$('[data-slot="composer"]').$('button[aria-label="Stop the agent"]').isEnabled())
   await message.clearValue()
   if (app.id === 'T1') {
+    // Visibly, Enter during a running Turn queues the draft instead of starting a Turn.
+    await message.setValue('Queued, not sent')
+    await app.browser.keys('Enter')
+    const queue = app.browser.$('[data-slot="queued-messages"]')
+    await queue.waitForDisplayed()
+    assert.equal((await app.browser.$$('[data-turn-status]')).length, 1, 'Enter started no second Turn')
+    await queue.$('button[aria-label="Delete queued message"]').click()
+    await until(async () => !(await queue.isExisting()), 'queued message removed')
     const id = (await app.identity()).session
     const receipt = await dispatch(app, {
       kind: 'sendMessage',
