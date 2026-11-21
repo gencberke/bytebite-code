@@ -12,7 +12,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicU8, Ordering},
     },
 };
 use tokio::sync::mpsc;
@@ -34,19 +34,42 @@ pub trait RuntimeRegistry: Send + Sync {
     fn remove(&self, id: &str) -> Result<(), String>;
 }
 
-#[derive(Clone, Debug)]
-pub struct ResponsePermit(Arc<AtomicBool>);
-impl Default for ResponsePermit {
-    fn default() -> Self {
-        Self(Arc::new(AtomicBool::new(true)))
-    }
-}
+/// Admits one approval or question answer write. The adapter claims it with
+/// `try_submit` at the exact point its write begins, so Stop either revokes
+/// the permit before the claim (no write) or finds the write already begun.
+#[derive(Clone, Debug, Default)]
+pub struct ResponsePermit(Arc<AtomicU8>);
 impl ResponsePermit {
-    pub fn revoke(&self) {
-        self.0.store(false, Ordering::SeqCst);
+    const LIVE: u8 = 0;
+    const SUBMITTING: u8 = 1;
+    const REVOKED: u8 = 2;
+
+    /// Claims the write; false once the permit was revoked or already claimed.
+    pub fn try_submit(&self) -> bool {
+        self.0
+            .compare_exchange(
+                Self::LIVE,
+                Self::SUBMITTING,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .is_ok()
     }
+
+    /// Stops a write that has not begun. A claimed write is left alone: it
+    /// began before Stop was recorded and its result stays uncertain.
+    pub fn revoke(&self) {
+        let _ = self.0.compare_exchange(
+            Self::LIVE,
+            Self::REVOKED,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+    }
+
+    /// An early check only; a write must claim the permit with `try_submit`.
     pub fn is_live(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.load(Ordering::SeqCst) == Self::LIVE
     }
 }
 
@@ -187,4 +210,27 @@ pub trait Provider: Send + Sync + 'static {
         controls: mpsc::UnboundedReceiver<ProviderControl>,
         events: mpsc::UnboundedSender<protocol::ProviderEvent>,
     ) -> Result<(), String>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ResponsePermit;
+
+    #[test]
+    fn a_response_permit_revoked_before_its_claim_admits_no_write() {
+        let permit = ResponsePermit::default();
+        permit.revoke();
+        assert!(!permit.try_submit());
+        assert!(!permit.is_live());
+    }
+
+    #[test]
+    fn revoking_a_claimed_response_permit_leaves_the_write_begun() {
+        let permit = ResponsePermit::default();
+        assert!(permit.try_submit());
+        permit.revoke();
+        // The claim stands; a second claim of the same permit is refused.
+        assert!(!permit.try_submit());
+        assert!(!permit.is_live());
+    }
 }

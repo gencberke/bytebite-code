@@ -145,7 +145,8 @@ impl Provider for ProcessProvider {
                         Some(ProviderControl::Steer { .. }) => return Err("Fake provider does not support steering".into()),
                         Some(ProviderControl::Answer { .. }) => return Err("Fake provider does not support approvals".into()),
                         Some(ProviderControl::AnswerQuestion { reference, answers, permit }) => {
-                            if interrupt_deadline.is_none() && permit.is_live() {
+                            // Claim the permit where the write begins.
+                            if interrupt_deadline.is_none() && permit.try_submit() {
                                 let answer = serde_json::to_vec(&PeerCommand::AnswerQuestion { reference, answers }).unwrap();
                                 time::timeout(Duration::from_secs(1), async {
                                     input.write_all(&answer).await?;

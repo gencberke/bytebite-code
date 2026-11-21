@@ -15,7 +15,10 @@ use sphyrna_provider::{
 };
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
 };
 use tempfile::TempDir;
 use tokio::{
@@ -29,10 +32,14 @@ struct Controls {
     reads: Semaphore,
     /// Whether each steer control could still be submitted.
     steers: Mutex<Vec<bool>>,
-    /// Whether each answer control's response permit was still live.
+    /// Whether each answer control could still claim its write.
     answers: Mutex<Vec<bool>>,
     /// A live answer stays mid-write until the test lets it finish.
     finish_write: Notify,
+    /// Pause an answer after its last permit read and before its write.
+    pause_before_write: AtomicBool,
+    read_permit: Notify,
+    resume_write: Notify,
 }
 
 impl Default for Controls {
@@ -42,6 +49,9 @@ impl Default for Controls {
             steers: Mutex::default(),
             answers: Mutex::default(),
             finish_write: Notify::new(),
+            pause_before_write: AtomicBool::new(false),
+            read_permit: Notify::new(),
+            resume_write: Notify::new(),
         }
     }
 }
@@ -121,9 +131,16 @@ impl Provider for Peer {
                 Some(ProviderControl::AnswerQuestion {
                     reference, permit, ..
                 }) => {
+                    // Like the adapters: a last read of the permit, then a
+                    // claim exactly where the write begins.
                     let live = permit.is_live();
-                    self.0.answers.lock().unwrap().push(live);
-                    if live {
+                    if live && self.0.pause_before_write.load(SeqCst) {
+                        self.0.read_permit.notify_one();
+                        self.0.resume_write.notified().await;
+                    }
+                    let claimed = live && permit.try_submit();
+                    self.0.answers.lock().unwrap().push(claimed);
+                    if claimed {
                         self.0.finish_write.notified().await;
                         let _ = events.send(ProviderEvent::ResponseSubmitted {
                             reference: reference.clone(),
@@ -372,5 +389,29 @@ async fn an_answer_mid_write_when_stop_lands_keeps_an_uncertain_cancellation() {
     fx.peer.0.reads.add_permits(1);
     fx.interrupted().await;
     assert_eq!(fx.request(), cancelled);
+    fx.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_between_the_last_permit_read_and_the_write_prevents_the_write() {
+    let fx = Fixture::working("question").await;
+    fx.peer.0.pause_before_write.store(true, SeqCst);
+    fx.accepted(fx.answer("answer"));
+    fx.peer.0.reads.add_permits(1);
+    // The provider has read a live permit and is about to write.
+    timeout(Duration::from_secs(5), fx.peer.0.read_permit.notified())
+        .await
+        .expect("provider read the permit");
+    fx.stop();
+    fx.peer.0.resume_write.notify_one();
+    // Lets a write that wrongly began finish, so the assertion below reports it.
+    fx.peer.0.finish_write.notify_one();
+    fx.peer.0.reads.add_permits(1);
+    fx.interrupted().await;
+    // The claim at the write point lost to the accepted Stop: nothing written.
+    assert_eq!(*fx.peer.0.answers.lock().unwrap(), [false]);
+    let request = fx.request();
+    assert_eq!(request.status, RequestStatus::Cancelled);
+    assert!(request.uncertain && !request.response_submitted);
     fx.engine.shutdown().await;
 }

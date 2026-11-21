@@ -463,7 +463,7 @@ impl TurnLoop<'_> {
             }) => {
                 if !self.stopping
                     && permit.is_live()
-                    && let Some(approval) = self.state.approvals.remove(&reference)
+                    && let Some(approval) = self.state.approvals.get(&reference)
                 {
                     let response = approval
                         .choices
@@ -472,20 +472,25 @@ impl TurnLoop<'_> {
                         .ok_or("Invalid Codex approval choice")?
                         .1
                         .clone();
-                    self.runtime
-                        .write(&json!({"id": approval.id, "result": response}))
-                        .await?;
-                    let _ = self.events.send(ProviderEvent::ResponseSubmitted {
-                        reference: reference.clone(),
-                    });
-                    // Keep correlation until serverRequest/resolved, never re-send.
-                    self.state.approvals.insert(
-                        reference,
-                        crate::approval::Approval {
-                            id: approval.id,
-                            choices: vec![],
-                        },
-                    );
+                    let id = approval.id.clone();
+                    // Claim where the write begins: a Stop recorded first leaves
+                    // the approval untouched and nothing is written.
+                    if permit.try_submit() {
+                        self.runtime
+                            .write(&json!({"id": id, "result": response}))
+                            .await?;
+                        let _ = self.events.send(ProviderEvent::ResponseSubmitted {
+                            reference: reference.clone(),
+                        });
+                        // Keep correlation until serverRequest/resolved, never re-send.
+                        self.state.approvals.insert(
+                            reference,
+                            crate::approval::Approval {
+                                id,
+                                choices: vec![],
+                            },
+                        );
+                    }
                 }
             }
             Some(ProviderControl::AnswerQuestion {
@@ -499,9 +504,10 @@ impl TurnLoop<'_> {
                     && !question.submitted
                 {
                     let response = question.answer(&answers)?;
-                    // The permit may be revoked while the control is queued. Once
-                    // writing starts it cannot be recalled; failure is uncertain.
-                    if permit.is_live() {
+                    // The permit may be revoked while the control is queued. The
+                    // claim marks where writing starts; after it the write cannot
+                    // be recalled and a failure is uncertain.
+                    if permit.try_submit() {
                         self.runtime
                             .write(&json!({"id": question.id, "result": response}))
                             .await?;

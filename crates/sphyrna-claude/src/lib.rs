@@ -783,7 +783,9 @@ async fn run_turn(
                         && let Some(p) = pending.get(&reference)
                     {
                         let answer = p.approval(&option_id)?;
-                        if permit.is_live() {
+                        // Claim where the write begins; a Stop recorded first
+                        // keeps the request pending and nothing is written.
+                        if permit.try_submit() {
                             rt.write(&request::response(&reference, answer)).await?;
                             let tool_id = p.tool_id().map(str::to_owned);
                             pending.remove(&reference);
@@ -807,7 +809,7 @@ async fn run_turn(
                         && let Some(p) = pending.get(&reference)
                     {
                         let answer = p.question(&answers)?;
-                        if permit.is_live() {
+                        if permit.try_submit() {
                             rt.write(&request::response(&reference, answer)).await?;
                             let tool_id = p.tool_id().map(str::to_owned);
                             pending.remove(&reference);
