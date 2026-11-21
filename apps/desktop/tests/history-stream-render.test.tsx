@@ -224,25 +224,41 @@ test('streaming into one message renders that message and nothing around it', as
     assert.equal(own(), 1, 'fragments within one frame render the message once')
     assert.ok(row().endsWith(` burst ${fragments * 2 - 1}`), `the frame shows the latest text: ${row()}`)
 
+    // A window that draws no frames (hidden or covered) still shows streamed text, a little later.
+    renders = []
+    await React.act(async () => {
+      append(fragments * 2, ' unseen')
+    })
+    assert.equal(own(), 0, 'a fragment first waits for a frame')
+    await React.act(() => new Promise((resolve) => setTimeout(resolve, 150)))
+    assert.equal(own(), 1, 'without frames the fragment renders after a short wait')
+    assert.ok(row().endsWith(' unseen'), `the wait shows the latest text: ${row()}`)
+    renders = []
+    await React.act(async () => runFrame())
+    assert.equal(own(), 0, 'the frame requested with it was dropped')
+
     // A fragment still waiting for its frame does not delay the completed message.
     renders = []
     await React.act(async () => {
-      append(fragments * 2, ' last')
-      history.event(10 + fragments * 2 + 1, {
+      append(fragments * 2 + 1, ' last')
+      history.event(10 + fragments * 2 + 2, {
         kind: 'itemChanged',
         sessionId: 'session',
         item: {
           ...item(ROWS - 1),
           completed: true,
-          text: text(`${target}:text`, streamed, String(fragments * 2 + 1))
+          text: text(`${target}:text`, streamed, String(fragments * 2 + 2))
         }
       })
     })
     assert.ok(own() >= 1, 'the completed message renders without waiting for a frame')
     assert.ok(row().endsWith(' last'), `the completed message shows its final text: ${row()}`)
     renders = []
-    await React.act(async () => runFrame())
-    assert.equal(own(), 0, 'the waiting frame was dropped with the completed render')
+    await React.act(async () => {
+      runFrame()
+      await new Promise((resolve) => setTimeout(resolve, 150))
+    })
+    assert.equal(own(), 0, 'the waiting frame and wait were dropped with the completed render')
   } finally {
     await React.act(async () => root.unmount())
     history.close()

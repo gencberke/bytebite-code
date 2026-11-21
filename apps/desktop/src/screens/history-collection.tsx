@@ -12,35 +12,48 @@ import { HistoryContent, HistoryContinuation, HistoryRange } from '@/components/
 import { historyEntryBounds, traceHistoryLayout, useHistoryLayout } from '@/components/session-view/history-layout'
 
 /**
+ * How long a streamed fragment waits when the window draws no frames: a hidden or covered
+ * WebKit window runs no animation frames (GEN-89), and its text still has to arrive.
+ */
+const FRAGMENT_WAIT_MS = 100
+
+/**
  * A row's current value and sequence. Streamed content reaches the row through its own
  * subscription; the collection rendered it from `row`, the value it last saw.
  *
  * Streamed fragments render the row at most once per animation frame, showing the latest
- * value. Any other change (a completed message, a replaced value) advances the page version
- * and renders at once, taking any waiting fragments with it.
+ * value, or after `FRAGMENT_WAIT_MS` when no frame comes. Any other change (a completed
+ * message, a replaced value) advances the page version and renders at once, taking any
+ * waiting fragments with it.
  */
 export function useHistoryRow<T extends { id: string; position: number }>(page: HistoryPageState<T>, row: T) {
   const subscribe = useCallback(
     (listener: () => void) => {
       let frame: number | undefined
+      let timer: ReturnType<typeof setTimeout> | undefined
       let version = page.version()
+      const cancel = () => {
+        if (frame !== undefined) cancelAnimationFrame(frame)
+        if (timer !== undefined) clearTimeout(timer)
+        frame = timer = undefined
+      }
+      const render = () => {
+        cancel()
+        listener()
+      }
       const unsubscribe = page.subscribeRow(row.id, () => {
         const current = page.version()
         if (current === version && typeof requestAnimationFrame === 'function') {
-          frame ??= requestAnimationFrame(() => {
-            frame = undefined
-            listener()
-          })
+          frame ??= requestAnimationFrame(render)
+          timer ??= setTimeout(render, FRAGMENT_WAIT_MS)
           return
         }
         version = current
-        if (frame !== undefined) cancelAnimationFrame(frame)
-        frame = undefined
-        listener()
+        render()
       })
       return () => {
         unsubscribe()
-        if (frame !== undefined) cancelAnimationFrame(frame)
+        cancel()
       }
     },
     [page, row.id]
