@@ -637,7 +637,10 @@ and release performance still need their own evidence.
 
 ## Implementation review
 
-- **State:** the first workstream, starting state and known defects, is
+- **State:** review required for the follow-up fixes to lost Send and Steer replies,
+  provider launch, cleanup on cancellation, first-subscription settings and
+  feedback after a write or version-check failure.
+- The first workstream, starting state and known defects, is
   done and reviewed by the lead on 2026-11-20. Measurement and safety net
   is under way: the release route and the rule-pinning tests landed under
   [GEN-62](https://linear.app/gencberke/issue/GEN-62) (`e21b2c1`,
@@ -764,8 +767,8 @@ and release performance still need their own evidence.
   window 532–795 ms median on the large stores (one first-run outlier of
   1,982 ms), Sphyrna's share of a send about 45 ms, answer and Stop reflected
   in the DOM within 5–7 ms (the measure reads the DOM update; the next
-  animation frame came 8–20 ms after the click, and no per-action frame time
-  is recorded, so the 100 ms budget holds but "shown" means the DOM),
+  animation frame was recorded 8–20 ms after the click for 14 of 15 actions.
+  The 100 ms budget holds for the DOM update. Physical display time was not measured),
   streaming median frame 17 ms with only the GEN-179 settle over budget (one
   frame of 319–332 ms in nine runs; in the fifth small-fragment run it came as
   two consecutive frames of 84 and 243 ms at the same point, which the record
@@ -807,7 +810,7 @@ and release performance still need their own evidence.
   `question-lifecycle` and C1–C6 passed (`artifacts/native/2026-11-21T12-45-33.890Z`
   to `12-46-34.415Z`). GEN-187 and
   GEN-148's full native evidence remain open.
-- **Last review:** the four defects closed on the assembled tree at
+- The earlier review of the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:
   [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
   message now carries its draft revision), [GEN-151](https://linear.app/gencberke/issue/GEN-151)
@@ -815,7 +818,26 @@ and release performance still need their own evidence.
   (`b2b4ecb`, `3c4465c`) and [GEN-153](https://linear.app/gencberke/issue/GEN-153)
   (`e0d41d4`). Quick check and the affected native cases passed; each issue's
   result names them.
-- **Open findings:** none open from the last review; the write-fault
+- That review also covered the write-fault
   wording ([GEN-154](https://linear.app/gencberke/issue/GEN-154)) landed in
   `32b7a9e` and the native runner's refusal of unknown arguments
   ([GEN-155](https://linear.app/gencberke/issue/GEN-155)) in `e21b2c1`.
+- **Last independent review (2026-11-21, GPT-6 / Codex, `9af9a72..b0b1cb0`):**
+  findings open on that revision. Repeating Enter could enqueue an accepted Send twice,
+  and a Steer targeted at another Turn could reuse the first Turn's receipt (GEN-183).
+  A new release probe could start after a write fault, and Quit could win after
+  registration but before the launcher received its start instruction (GEN-184).
+  The review also reproduced blocking cleanup after cancellation (GEN-186), an initial
+  settings subscription gap (GEN-175), live waiting and elapsed time after a runtime
+  ended unsaved (GEN-154), and a cached version shown as verified (GEN-146 / GEN-149).
+  The atomic response-permit claim met GEN-185's ordering.
+- The follow-up implementation preserves the same command across repeated Enter
+  after a lost Send or Queue reply, and scopes an explicit Steer to the visible
+  Turn. Quit and a write fault now guard the launcher's final start permission.
+  A canceled cleanup still retries off the async worker. Settings reconcile
+  their first subscription, saved history drops live controls when its runtime
+  ends, and an unverified installed version is reported as such. On the same
+  debug build, native `C1-send-retry`, `application-settings` and
+  `provider-update-outdated` passed on 2026-11-21. The linked issue results
+  identify the implementation and its checks. The next independent review and
+  the full native evidence for GEN-148 are separate obligations.
