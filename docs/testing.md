@@ -74,12 +74,13 @@ It runs the UI typecheck as its own step, so a type error is reported without th
 native build, and `pnpm --dir apps/desktop test`, the rendered-component tests
 such as the question card's keyboard handling.
 
-Two kinds of results are reported apart from real-app evidence. The legacy
-mock-world app tests live in `tests/app/mock-world/` and run as their own
-`mock-world-tests` step (`pnpm test:app:mock-world`); no new test goes there,
-and useful ones move to the real source over a scripted connection (D-56). In
-native runs, A2 and A5 run on the test-support fake provider, and the runner
-prints them as test-adapter evidence, separate from the real-adapter suites.
+App tests drive the real sources and controller. Where a test needs the engine
+to answer in a chosen order, hold a reply or fail, it scripts the connection with
+`tests/app/scripted-engine-connection.ts` (connect, dispatch and history reads)
+or `tests/app/scripted-history-reader.ts` (paged history and text ranges); no
+app test builds the mock world (D-56). In native runs, A2 and A5 run on the
+test-support fake provider, and the runner prints them as test-adapter evidence,
+separate from the real-adapter suites.
 
 The UI typecheck also covers the component tests, the Cosmos fixtures and
 `tests/app`, whose `.mjs` files are checked against the generated contracts
@@ -99,7 +100,7 @@ impact table, not an automatic claim that paths determine all risks.
 | Engine queue/admission/lifecycle | `pnpm test:engine --suite sphyrna-engine::<affected target>`, including queue/Stop/answer/retry/rollback and registry dependencies where affected; native queue/recovery or the changed journey. |
 | Store/index/history projection | Selected engine history/migration/recovery tests plus affected native paging/restart/Retry; do not use compile alone. |
 | Adapter or runtime | Selected adapter/runtime suite, affected engine admission/registry/order tests and deterministic native provider flow. Installed-provider evidence only when authorized and required by compatibility risk. |
-| UI source/controller/history | Affected `node --test tests/app/<file>.test.mjs`, desktop typecheck, selected assembled native flow; visible changes also use UI parity and `pnpm check:ui`. |
+| UI source/controller/history | Affected `node --test tests/app/<file>.test.mjs` (on the scripted connection or history reader where ordering matters), desktop typecheck, selected assembled native flow; visible changes also use UI parity and `pnpm check:ui`. |
 | Native test setup/diagnostics | Syntax/lint/format and the affected native case; a diagnostic assertion never substitutes for its visible outcome. |
 | Dependency manifests/boundaries | `pnpm check:rust-boundaries`, `pnpm test:tooling`, affected compile/contract consumers; use a deliberate forbidden-edge probe for a checker change. |
 | Engine runner/selection | `pnpm test:tooling`, actual selected suite/test and invalid/empty selection with cleanup evidence. Check the unselected command once when default routing changes. |

@@ -126,7 +126,7 @@ still present. The installer ran zero times.
   ([GEN-104](https://linear.app/gencberke/issue/GEN-104)). Three simultaneous
   streams are a separate workload.
 - No engine-level test runs two Sessions at once. `detail-stream-cost`
-  measures a mock-world data path, not the engine.
+  measures the app's history path over a scripted reader, not the engine.
 - Four in-crate test modules reach private engine state
   (`history_paging_tests.rs` locks state 33 times and runs 141 SQL calls).
   Eight of the twelve public-interface test files also open SQLite directly.
@@ -638,7 +638,9 @@ and release performance still need their own evidence.
   [GEN-105](https://linear.app/gencberke/issue/GEN-105) (`be6b3a2`), the
   evidence split under [GEN-103](https://linear.app/gencberke/issue/GEN-103)
   (`c4da435`, `612e197`: scripted Codex cases replaced A1, A3, A4 and A6;
-  mock-world app tests report on their own line) and the Rust parts of
+  mock-world app tests reported on their own line until
+  [GEN-173](https://linear.app/gencberke/issue/GEN-173) deleted them) and
+  the Rust parts of
   [GEN-101](https://linear.app/gencberke/issue/GEN-101) and
   [GEN-106](https://linear.app/gencberke/issue/GEN-106) (`7af47fd`).
   The measurement build (`98cae9d`) and the baseline harness

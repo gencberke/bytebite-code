@@ -43,7 +43,6 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm check:rust-boundaries` | Reject forbidden Rust normal/build dependency paths. |
 | `pnpm test:tooling` | Check boundary and engine-selector behavior. |
 | `pnpm test:app` | Check controller, history and source ordering and reset behavior on the real source. |
-| `pnpm test:app:mock-world` | Legacy mock-world app tests, reported apart from real-app evidence (D-56). |
 | `pnpm --dir apps/desktop test` | Run the rendered-component tests (`apps/desktop/tests/*.test.tsx`). |
 | `pnpm test:native --mock` | Replay retained legacy mock cases in isolated native WebKit; not a new-feature delivery gate. |
 | `pnpm dev` | Build the runtime launcher and run the ordinary native app (`tauri dev`); providers are detected at runtime. |

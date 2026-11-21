@@ -6,7 +6,6 @@
   "scripts": {
     "dev:mock": "pnpm --dir apps/desktop exec vite --host 127.0.0.1 --port 5177 --strictPort --open /mock.html",
     "test:app": "node --test tests/app/*.test.mjs",
-    "test:app:mock-world": "node --test tests/app/mock-world/*.test.mjs",
     "native:build": "node scripts/native-build.mjs",
     "native:measure": "node scripts/native-measure.mjs",
     "test:native": "node scripts/native-acceptance.mjs",
