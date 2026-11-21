@@ -40,7 +40,7 @@ import { SquarePen } from 'lucide-react'
 import desktopBackdrop from '@/fixtures/assets/desktop-backdrop.svg'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { useShortcuts } from '@/lib/use-shortcuts'
-import { AppShell, type TransparencyLevel } from './app-shell'
+import { AppShell } from './app-shell'
 import { SidebarContent } from './sidebar-content'
 import { SidebarNavButton } from './sidebar-nav-button'
 import { SidebarSearchButton } from './sidebar-search-button'
@@ -58,11 +58,8 @@ type ScreenProps = {
   sidePanel?: 'tools' | 'changes'
   /** Bind ⌘B and ⌘⇧D on this screen. Only one screen on the page takes the keys. */
   shortcuts?: boolean
-  /** Both transparency settings on. In the browser the gallery page shows through, not the desktop. */
-  translucent?: 'sidebar' | 'both'
-  transparency?: TransparencyLevel
-  /** The Glass composer setting: the transcript shows through the composer. */
-  glassComposer?: boolean
+  /** The window's transparency (D-59). In the browser a blurred desktop picture stands in for the material. */
+  translucent?: boolean
 } & (
   | { timeline: ReactNode; dock?: ReactNode; composer: ComposerDemoProps; center?: never }
   | { center: ReactNode; timeline?: never; dock?: never; composer?: never }
@@ -79,9 +76,7 @@ function SessionScreen({
   newSessionOpen = false,
   sidePanel: initialPanel,
   shortcuts = false,
-  translucent,
-  transparency,
-  glassComposer = false
+  translucent = false
 }: ScreenProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsed)
   const [view, setView] = useState(initialView)
@@ -113,10 +108,7 @@ function SessionScreen({
         className="relative"
         sidebarCollapsed={sidebarCollapsed}
         onSidebarCollapsedChange={setSidebarCollapsed}
-        translucentSidebar={translucent !== undefined}
-        translucentConversation={translucent === 'both'}
-        transparency={transparency}
-        translucentComposer={glassComposer}
+        translucent={translucent}
         sidebarActions={
           <>
             <SidebarViewToggle view={view} onViewChange={setView} />
@@ -282,47 +274,7 @@ export const sidePanelTools = defineFixture({
 })
 
 /** The Glass composer setting on, at the default amount. */
-export const glassComposer = defineFixture({
+export const translucent = defineFixture({
   width: 1280,
-  render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} glassComposer />
-})
-
-export const translucentSidebar = defineFixture({
-  width: 1280,
-  render: () => (
-    <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent="sidebar" />
-  )
-})
-
-export const translucentSidebarAndConversation = defineFixture({
-  width: 1280,
-  render: () => (
-    <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent="both" />
-  )
-})
-
-export const translucentLow = defineFixture({
-  width: 1280,
-  render: () => (
-    <SessionScreen
-      sidebar={<ProjectViewSample />}
-      timeline={settledTurns}
-      composer={{}}
-      translucent="both"
-      transparency="low"
-    />
-  )
-})
-
-export const translucentHigh = defineFixture({
-  width: 1280,
-  render: () => (
-    <SessionScreen
-      sidebar={<ProjectViewSample />}
-      timeline={settledTurns}
-      composer={{}}
-      translucent="both"
-      transparency="high"
-    />
-  )
+  render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent />
 })

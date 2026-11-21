@@ -467,24 +467,13 @@
 }
 
 /*
- * Transparency presets: how opaque the translucent surfaces stay over the window material.
- * The conversation stays more opaque than the sidebar so its text keeps its contrast.
- * Set by AppShell's data-transparency; the labels name the sidebar's transparency.
+ * How opaque the translucent surfaces stay over the window material (D-59: one value, tuned
+ * once). The conversation stays more opaque than the chrome so its text keeps its contrast.
  */
-[data-transparency='low'] {
-  --translucent-sidebar: 80%;
-  --translucent-conversation: 88%;
-  --translucent-composer: 84%;
-}
-[data-transparency='medium'] {
+:root {
   --translucent-sidebar: 60%;
   --translucent-conversation: 75%;
   --translucent-composer: 66%;
-}
-[data-transparency='high'] {
-  --translucent-sidebar: 40%;
-  --translucent-conversation: 60%;
-  --translucent-composer: 50%;
 }
 /*
  * Over the window material a translucent surface reads lighter or darker than its token, so its
@@ -1052,6 +1041,13 @@
   [data-compact] & > button > .lucide-chevron-down {
     display: none;
   }
+}
+
+/* Settings as a window over the app (D-59): large enough for its pages, inset from the window. */
+@utility settings-window {
+  display: flex;
+  width: min(60rem, calc(100vw - 4rem));
+  height: min(42rem, calc(100vh - 4rem));
 }
 
 /* Content fades out along its foot instead of being cut: the transcript under the composer, a folded plan. */

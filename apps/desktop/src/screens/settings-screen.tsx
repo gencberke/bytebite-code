@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { SettingsPage } from '@/components/settings/settings-page'
+import { SettingsWindow } from '@/components/settings/settings-window'
 import { ProviderManagement } from '@/components/settings/provider-management'
 import { providerRemoveFailed, providerSaveFailed } from '@/components/settings/provider-management-wording'
 import { ApplicationSettings, SettingsSaveStatus } from '@/components/settings/application-settings'
@@ -75,106 +76,108 @@ export function SettingsScreen({
   const shown = pages.includes(page) ? page : 'providers'
   const savedSettingsPage = shown === 'general' || shown === 'session-view'
   return (
-    <SettingsPage
-      className="h-dvh"
-      pageId={shown}
-      pages={pages}
-      onPageChange={onPageChange}
-      onClose={onClose}
-      focusOnMount
-      responsive
-    >
-      {settings && view && savedSettingsPage ? (
-        <SettingsSaveStatus view={view.save} onRetry={() => settings.retry()} />
-      ) : null}
-      {appearanceSource && appearance && shown === 'appearance' ? (
-        <>
-          <SettingsSaveStatus
-            view={{ status: appearance.status, error: appearance.error ?? undefined }}
-            onRetry={() => appearanceSource.retry()}
-          />
-          <AppearanceSettings
-            value={appearanceSettingsValue(appearance.draft)}
-            onValueChange={(value) => appearanceSource.update(appearanceFromSettings(value))}
-          />
-        </>
-      ) : null}
-      {settings && settingsState && !settingsState.load && view && shown === 'general' ? (
-        <ApplicationSettings
-          view={view}
-          onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
-          onAutoContinue={(autoContinue) => settings.update({ autoContinue })}
-          onEditor={(editor) => settings.update({ editor })}
-          onTitleModel={(id) => {
-            if (!id) {
-              settings.update({ titleModel: null })
-              return
+    <SettingsWindow onClose={onClose}>
+      <SettingsPage
+        pageId={shown}
+        pages={pages}
+        translucent={appearance ? appearance.draft.translucency !== 'off' : false}
+        onPageChange={onPageChange}
+        onClose={onClose}
+        focusOnMount
+        responsive
+      >
+        {settings && view && savedSettingsPage ? (
+          <SettingsSaveStatus view={view.save} onRetry={() => settings.retry()} />
+        ) : null}
+        {appearanceSource && appearance && shown === 'appearance' ? (
+          <>
+            <SettingsSaveStatus
+              view={{ status: appearance.status, error: appearance.error ?? undefined }}
+              onRetry={() => appearanceSource.retry()}
+            />
+            <AppearanceSettings
+              value={appearanceSettingsValue(appearance.draft)}
+              onValueChange={(value) => appearanceSource.update(appearanceFromSettings(value))}
+            />
+          </>
+        ) : null}
+        {settings && settingsState && !settingsState.load && view && shown === 'general' ? (
+          <ApplicationSettings
+            view={view}
+            onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
+            onAutoContinue={(autoContinue) => settings.update({ autoContinue })}
+            onEditor={(editor) => settings.update({ editor })}
+            onTitleModel={(id) => {
+              if (!id) {
+                settings.update({ titleModel: null })
+                return
+              }
+              for (const instance of providers?.instances ?? []) {
+                const model = instance.models.find(
+                  (entry) => titleChoiceId({ providerInstance: instance.id, model: entry.id }) === id
+                )
+                if (model)
+                  settings.update({
+                    titleModel: { providerInstance: instance.id, model: model.id, effort: model.defaultEffort }
+                  })
+              }
+            }}
+            onTitleEffort={
+              selectedTitle ? (effort) => settings.update({ titleModel: { ...selectedTitle, effort } }) : undefined
             }
-            for (const instance of providers?.instances ?? []) {
-              const model = instance.models.find(
-                (entry) => titleChoiceId({ providerInstance: instance.id, model: entry.id }) === id
-              )
-              if (model)
-                settings.update({
-                  titleModel: { providerInstance: instance.id, model: model.id, effort: model.defaultEffort }
-                })
+          />
+        ) : null}
+        {shown === 'general' && diagnostics ? <SettingsDiagnostics source={diagnostics} /> : null}
+        {settings && settingsState && !settingsState.load && shown === 'session-view' ? (
+          <SessionViewSettings
+            detail={settingsState.draft.detail}
+            onDetailChange={(detail) => settings.update({ detail })}
+          />
+        ) : null}
+        {shown === 'providers' ? (
+          <ProviderManagement
+            namedProfiles={source.namedProfiles}
+            instances={(providers?.instances ?? []).map((instance) =>
+              providerEntry(instance, sessions, updates, updateRequests.updatePending(instance.id))
+            )}
+            onSave={
+              source.create && source.edit
+                ? async (instance, value) => {
+                    const receipt = instance
+                      ? await source.edit!(instance.id, value, controller.commandId(), instance.profile)
+                      : await source.create!(value, controller.commandId())
+                    return receipt.accepted ? undefined : (receipt.error ?? providerSaveFailed)
+                  }
+                : undefined
             }
-          }}
-          onTitleEffort={
-            selectedTitle ? (effort) => settings.update({ titleModel: { ...selectedTitle, effort } }) : undefined
-          }
-        />
-      ) : null}
-      {shown === 'general' && diagnostics ? <SettingsDiagnostics source={diagnostics} /> : null}
-      {settings && settingsState && !settingsState.load && shown === 'session-view' ? (
-        <SessionViewSettings
-          detail={settingsState.draft.detail}
-          onDetailChange={(detail) => settings.update({ detail })}
-        />
-      ) : null}
-      {shown === 'providers' ? (
-        <ProviderManagement
-          namedProfiles={source.namedProfiles}
-          instances={(providers?.instances ?? []).map((instance) =>
-            providerEntry(instance, sessions, updates, updateRequests.updatePending(instance.id))
-          )}
-          onSave={
-            source.create && source.edit
-              ? async (instance, value) => {
-                  const receipt = instance
-                    ? await source.edit!(instance.id, value, controller.commandId(), instance.profile)
-                    : await source.create!(value, controller.commandId())
-                  return receipt.accepted ? undefined : (receipt.error ?? providerSaveFailed)
-                }
-              : undefined
-          }
-          onRemove={
-            source.remove
-              ? async (instance) => {
-                  const receipt = await source.remove!(instance.id, controller.commandId(), instance.profile)
-                  return receipt.accepted ? undefined : (receipt.error ?? providerRemoveFailed)
-                }
-              : undefined
-          }
-          onCheck={checkProvider}
-          onRetryCheck={source.namedProfiles ? checkProvider : undefined}
-          onUpdate={updates ? (id) => void updateRequests.update(id) : undefined}
-          updateChecks={
-            updates
-              ? {
-                  enabled: updates.checksEnabled,
-                  onChange: (enabled) =>
-                    void controller.action({
-                      kind: 'setProviderUpdateChecks',
-                      commandId: controller.commandId(),
-                      enabled
-                    })
-                }
-              : undefined
-          }
-        />
-      ) : null}
-      {actionError ? <ActionErrorNotice error={actionError} /> : null}
-    </SettingsPage>
+            onRemove={
+              source.remove
+                ? async (instance) => {
+                    const receipt = await source.remove!(instance.id, controller.commandId(), instance.profile)
+                    return receipt.accepted ? undefined : (receipt.error ?? providerRemoveFailed)
+                  }
+                : undefined
+            }
+            onCheck={checkProvider}
+            onRetryCheck={source.namedProfiles ? checkProvider : undefined}
+            onUpdate={updates ? (id) => void updateRequests.update(id) : undefined}
+            updateChecks={
+              updates
+                ? {
+                    enabled: updates.checksEnabled,
+                    onChange: (enabled) =>
+                      void controller.action({
+                        kind: 'setProviderUpdateChecks',
+                        commandId: controller.commandId(),
+                        enabled
+                      })
+                  }
+                : undefined
+            }
+          />
+        ) : null}
+        {actionError ? <ActionErrorNotice error={actionError} /> : null}
+      </SettingsPage>
+    </SettingsWindow>
   )
 }

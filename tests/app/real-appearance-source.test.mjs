@@ -5,11 +5,7 @@ import { SettingsStore } from '../../apps/desktop/src/real-source/settings-store
 const saved = {
   mode: 'dark',
   colorTheme: 'warm',
-  translucentSidebar: true,
-  translucentConversation: false,
-  translucentComposer: true,
-  transparency: 'high',
-  material: 'liquidGlass',
+  translucency: 'liquidGlass',
   motion: 'reduced',
   font: 'geist',
   uiFontSize: 15,
@@ -44,8 +40,7 @@ test('a saved value from another version keeps the fields it can read and defaul
       snapshot(4, {
         ...saved,
         colorTheme: 'sepia',
-        transparency: 7,
-        material: 'mica',
+        translucency: 'mica',
         motion: 'slow',
         uiFontSize: 30,
         codeFontSize: '13',
@@ -57,13 +52,28 @@ test('a saved value from another version keeps the fields it can read and defaul
   assert.deepEqual(source.read().committed, {
     ...saved,
     colorTheme: 'neutral',
-    transparency: 'medium',
-    material: 'frosted',
+    translucency: 'off',
     motion: 'full',
     uiFontSize: 14,
     codeFontSize: 12
   })
   assert.deepEqual(source.read().draft, source.read().committed)
+})
+
+test('per-surface switches saved before D-59 become one transparency choice', async () => {
+  const load = async (/** @type {Record<string, unknown>} */ value) => {
+    const source = appearanceSource(
+      async (command) => receipt(command),
+      async () => snapshot(1, value),
+      commandId
+    )
+    await source.load()
+    return source.read().committed.translucency
+  }
+  assert.equal(await load({ translucentSidebar: false, material: 'liquidGlass' }), 'off')
+  assert.equal(await load({ translucentComposer: true, transparency: 'high' }), 'translucent')
+  assert.equal(await load({ translucentConversation: true, material: 'liquidGlass' }), 'liquidGlass')
+  assert.equal(await load({ translucency: 'off', translucentSidebar: true }), 'off')
 })
 
 test('a failed save returns the window to the saved appearance and Retry stores the attempted value', async () => {

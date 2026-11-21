@@ -15,9 +15,10 @@ export function applyAppearance(root: HTMLElement, value: AppearancePreferences,
   root.classList.toggle('dark', value.mode === 'dark' || (value.mode === 'system' && prefersDark))
   if (value.colorTheme === 'neutral') delete root.dataset.palette
   else root.dataset.palette = value.colorTheme
-  // Translucent surfaces need an unpainted page behind the shell (main.css, window material).
-  if (value.translucentSidebar || value.translucentConversation) root.dataset.windowMaterial = ''
-  else delete root.dataset.windowMaterial
+  // Translucent surfaces need an unpainted page behind them (main.css, window material). Every
+  // surface reads it from the root, so Settings follows it as the shell does (D-59).
+  if (value.translucency === 'off') delete root.dataset.windowMaterial
+  else root.dataset.windowMaterial = value.translucency
   if (value.motion === 'system') delete root.dataset.motion
   else root.dataset.motion = value.motion
   // Every text size derives from these two (main.css, Typography; D-59).

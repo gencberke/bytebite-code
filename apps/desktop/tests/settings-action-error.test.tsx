@@ -132,7 +132,13 @@ async function withSettings(
       )
     })
     await flush()
-    await verify({ container, controller, click: async (button) => React.act(async () => button.click()), flush })
+    // Settings opens as a dialog over the app (D-59), so its content is portalled to the body.
+    await verify({
+      container: window.document.body,
+      controller,
+      click: async (button) => React.act(async () => button.click()),
+      flush
+    })
   } finally {
     await React.act(async () => root.unmount())
     app.close()

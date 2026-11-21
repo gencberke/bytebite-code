@@ -34,11 +34,7 @@ export function SettingsDemo({
     theme: 'system',
     palette: 'neutral',
     motion: 'system',
-    translucentSidebar: false,
-    translucentConversation: false,
-    translucentComposer: false,
-    transparency: 'medium',
-    material: 'frosted',
+    translucency: 'off',
     font: 'system',
     uiFontSize: 14,
     codeFontSize: 12

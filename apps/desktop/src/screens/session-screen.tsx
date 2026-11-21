@@ -150,17 +150,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const workspaceSource = controller.source.workspaces
   const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
 
-  if (settingsOpen && controller.source.providers)
-    return (
-      <SettingsScreen
-        controller={controller}
-        page={settingsPage}
-        onPageChange={setSettingsPage}
-        onClose={closeSettings}
-        updateRequests={updateRequests}
-      />
-    )
-
   return (
     <TimelineDetailSettings source={controller.source.settings}>
       <OpenFileContext.Provider
@@ -168,10 +157,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
       >
         <AppShell
           className="h-dvh"
-          translucentSidebar={appearance?.translucentSidebar}
-          translucentConversation={appearance?.translucentConversation}
-          translucentComposer={appearance?.translucentComposer}
-          transparency={appearance?.transparency}
+          translucent={appearance ? appearance.translucency !== 'off' : false}
           sidebarCollapsed={collapsed}
           onSidebarCollapsedChange={setCollapsed}
           sidebarActions={<SidebarViewToggle view="projects" />}
@@ -227,6 +213,15 @@ export function SessionScreen({ controller }: { controller: SessionController })
           }
         >
           <>
+            {settingsOpen && controller.source.providers ? (
+              <SettingsScreen
+                controller={controller}
+                page={settingsPage}
+                onPageChange={setSettingsPage}
+                onClose={closeSettings}
+                updateRequests={updateRequests}
+              />
+            ) : null}
             {native && inspection.target ? (
               <InspectedAttachment
                 controller={controller}

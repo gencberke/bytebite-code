@@ -7,8 +7,5 @@ export default galleryFixtures(fixtures, [
   'sidebarCollapsed',
   'newSession',
   'changesOpen',
-  'translucentSidebar',
-  'translucentSidebarAndConversation',
-  'translucentLow',
-  'translucentHigh'
+  'translucent'
 ])

@@ -35,20 +35,14 @@ type AppShellProps = {
   sidebarCollapsed: boolean
   onSidebarCollapsedChange: (collapsed: boolean) => void
   /**
-   * Answer 18: let the window's native material show through. The shell only stops painting
-   * an opaque surface; the material itself comes from the Tauri window (U2). The sidebar setting
-   * covers the whole chrome: sidebar, window bar and the margin around the panel.
+   * Let the window's native material show through every surface (D-59): the chrome (sidebar,
+   * window bar and the margin around the panel), the conversation panel and the composer, which
+   * turns to glass over the transcript. The shell only stops painting opaque surfaces; the
+   * material itself comes from the Tauri window.
    */
-  translucentSidebar?: boolean
-  translucentConversation?: boolean
-  /** The composer as liquid glass over the transcript (main.css, `surface-glass`). */
-  translucentComposer?: boolean
-  /** How much shows through the translucent surfaces (main.css, Transparency presets). */
-  transparency?: TransparencyLevel
+  translucent?: boolean
   className?: string
 }
-
-export type TransparencyLevel = 'low' | 'medium' | 'high'
 
 /**
  * The window, after Capy: everything sits on the chrome (the sidebar surface) except one inset
@@ -67,10 +61,7 @@ export function AppShell({
   statusBar,
   sidebarCollapsed,
   onSidebarCollapsedChange,
-  translucentSidebar = false,
-  translucentConversation = false,
-  translucentComposer = false,
-  transparency = 'medium',
+  translucent = false,
   className
 }: AppShellProps) {
   const body = useRef<HTMLDivElement>(null)
@@ -102,21 +93,17 @@ export function AppShell({
   return (
     <div
       data-slot="app-shell"
-      data-translucent-sidebar={translucentSidebar || undefined}
-      data-translucent-conversation={translucentConversation || undefined}
-      data-composer-glass={translucentComposer || undefined}
-      data-transparency={
-        translucentSidebar || translucentConversation || translucentComposer ? transparency : undefined
-      }
+      data-translucent-sidebar={translucent || undefined}
+      data-composer-glass={translucent || undefined}
       className={cn(
         'flex h-full min-h-0 flex-col text-sidebar-foreground',
-        translucentSidebar ? 'bg-sidebar/(--translucent-sidebar)' : 'bg-sidebar',
+        translucent ? 'bg-sidebar/(--translucent-sidebar)' : 'bg-sidebar',
         className
       )}
     >
       <header
         data-tauri-drag-region
-        data-translucent={translucentSidebar || undefined}
+        data-translucent={translucent || undefined}
         className="flex h-bar shrink-0 items-center"
       >
         <div
@@ -146,7 +133,7 @@ export function AppShell({
         {sidebarCollapsed ? null : (
           <aside
             aria-label="Sessions"
-            data-translucent={translucentSidebar || undefined}
+            data-translucent={translucent || undefined}
             style={{ width: sidebarWidth }}
             className="relative flex shrink-0 flex-col"
           >
@@ -166,7 +153,7 @@ export function AppShell({
         <div className={cn('flex min-w-0 flex-1 pr-2 pb-2', sidebarCollapsed && 'pl-2')}>
           <div
             data-slot="app-panel"
-            data-translucent={translucentConversation || undefined}
+            data-translucent={translucent || undefined}
             className="surface-panel flex min-w-0 flex-1 overflow-hidden text-foreground"
           >
             <main className="flex min-w-0 flex-1 flex-col">{children}</main>

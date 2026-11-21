@@ -1,13 +1,12 @@
 import { CircleAlert, CircleCheck, CircleDashed, RefreshCw } from 'lucide-react'
 import type { DetailLevel, TimelineDetail } from '@/components/session-timeline/timeline-detail'
-import type { TransparencyLevel } from '@/components/app-shell/app-shell'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/class-names'
 import { shortcutLabel } from '@/lib/shortcuts'
-import { SettingsChoice, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
+import { SettingsChoice, SettingsGroup, SettingsRow } from './settings-rows'
 import type { ChoiceView, ProviderStatusView } from './settings-view'
 
 export type SidebarViewSetting = 'projects' | 'activity'
@@ -115,13 +114,8 @@ export type AppearanceSettingsValue = {
   palette: PaletteSetting
   /** System follows the system's reduced-motion setting (GEN-47). */
   motion: MotionSetting
-  /** Answer 18: the window's native macOS material shows through (GEN-47). */
-  translucentSidebar: boolean
-  translucentConversation: boolean
-  /** The composer as liquid glass over the transcript (owner choice 2026-11-20). */
-  translucentComposer: boolean
-  transparency: TransparencyLevel
-  material: WindowMaterialSetting
+  /** One choice for the whole window: the desktop shows through every surface (D-59). */
+  translucency: TranslucencySetting
   /** The sans face, interface size and code size; every text size follows them (D-59). */
   font: FontSetting
   uiFontSize: number
@@ -139,18 +133,13 @@ const sizeChoices = (sizes: readonly number[]): ChoiceView<string>[] =>
 const uiSizeChoices = sizeChoices([13, 14, 15, 16])
 const codeSizeChoices = sizeChoices([12, 13, 14])
 
-/** The native material behind translucent surfaces (GEN-47). */
-export type WindowMaterialSetting = 'frosted' | 'liquidGlass'
+/** How the window lets the desktop through: off, the system's sidebar material, or Liquid Glass. */
+export type TranslucencySetting = 'off' | 'translucent' | 'liquidGlass'
 
-const materialChoices: ChoiceView<WindowMaterialSetting>[] = [
-  { value: 'frosted', label: 'Frosted' },
+const translucencyChoices: ChoiceView<TranslucencySetting>[] = [
+  { value: 'off', label: 'Off' },
+  { value: 'translucent', label: 'Translucent' },
   { value: 'liquidGlass', label: 'Liquid Glass' }
-]
-
-const transparencyChoices: ChoiceView<TransparencyLevel>[] = [
-  { value: 'low', label: 'Low 20%' },
-  { value: 'medium', label: 'Medium 40%' },
-  { value: 'high', label: 'High 60%' }
 ]
 
 const paletteChoices: ChoiceView<PaletteSetting>[] = [
@@ -167,8 +156,6 @@ export function AppearanceSettings({
   value: AppearanceSettingsValue
   onValueChange: (value: AppearanceSettingsValue) => void
 }) {
-  const window = value.translucentSidebar || value.translucentConversation
-  const any = window || value.translucentComposer
   return (
     <>
       <SettingsGroup title="Appearance">
@@ -230,66 +217,17 @@ export function AppearanceSettings({
         </SettingsRow>
       </SettingsGroup>
       <SettingsGroup title="Transparency">
-        <SettingsRow label="Translucent sidebar" description="The desktop shows through the sidebar, blurred.">
-          <Switch
-            aria-label="Translucent sidebar"
-            checked={value.translucentSidebar}
-            onCheckedChange={(translucentSidebar) => onValueChange({ ...value, translucentSidebar })}
-          />
-        </SettingsRow>
         <SettingsRow
-          label="Translucent conversation"
-          description="The desktop shows through behind the conversation, blurred."
-        >
-          <Switch
-            aria-label="Translucent conversation"
-            checked={value.translucentConversation}
-            onCheckedChange={(translucentConversation) => onValueChange({ ...value, translucentConversation })}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Glass composer"
-          description="The conversation shows through the composer, blurred, as it scrolls beneath."
-        >
-          <Switch
-            aria-label="Glass composer"
-            checked={value.translucentComposer}
-            onCheckedChange={(translucentComposer) => onValueChange({ ...value, translucentComposer })}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Amount"
-          description="How much shows through. The conversation and the composer stay a little more opaque than the sidebar, so their text stays readable."
-          disabled={!any}
+          label="Transparency"
+          description="The desktop shows through the sidebar, the conversation, the composer and Settings, blurred. Translucent keeps text easiest to read; Liquid Glass shows more of the desktop and looks lighter in dark mode."
         >
           <SettingsChoice
-            label="Transparency amount"
-            value={value.transparency}
-            choices={transparencyChoices}
-            disabled={!any}
-            onValueChange={(transparency) => onValueChange({ ...value, transparency })}
+            label="Transparency"
+            value={value.translucency}
+            choices={translucencyChoices}
+            onValueChange={(translucency) => onValueChange({ ...value, translucency })}
           />
         </SettingsRow>
-        <SettingsRow
-          label="Material"
-          description="The desktop's material behind the sidebar and the conversation. Frosted keeps text easiest to read. Liquid Glass shows more of the desktop and looks lighter in dark mode."
-          disabled={!window}
-        >
-          <SettingsChoice
-            label="Material"
-            value={value.material}
-            choices={materialChoices}
-            disabled={!window}
-            onValueChange={(material) => onValueChange({ ...value, material })}
-          />
-        </SettingsRow>
-        {!any ? (
-          <SettingsNote>
-            Amount applies once a surface is translucent; Material once the sidebar or the conversation is.
-          </SettingsNote>
-        ) : !window ? (
-          <SettingsNote>Material applies once the sidebar or the conversation is translucent.</SettingsNote>
-        ) : null}
       </SettingsGroup>
     </>
   )

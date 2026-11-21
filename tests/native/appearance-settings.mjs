@@ -46,16 +46,24 @@ export async function appearanceSettings(app) {
   await openAppearance()
   assert.equal(await browser.$('[aria-label="Motion"]').$('button=Full').getAttribute('data-state'), 'on')
   assert.equal(await browser.execute(() => document.documentElement.dataset.motion), 'full')
-  const note = browser.$(
-    'p=Amount applies once a surface is translucent; Material once the sidebar or the conversation is.'
-  )
-  assert.equal(await note.isDisplayed(), true)
-  const amount = browser.$('[aria-label="Transparency amount"]').$('button=Low 20%')
-  assert.equal(await amount.isEnabled(), false)
-  await browser.$('button[aria-label="Translucent sidebar"]').click()
-  await until(() => amount.isEnabled(), 'transparency amount enabled')
-  assert.equal(await note.isExisting(), false)
-  await browser.$('button[aria-label="Translucent sidebar"]').click()
+  // Settings opens over the app, which stays mounted behind it, so a change shows on both at once (D-59).
+  assert.equal(await browser.$('[data-slot="app-shell"]').isExisting(), true)
+  const transparency = (label) => browser.$('[aria-label="Transparency"]').$(`button=${label}`)
+  const translucency = () =>
+    browser.execute(() => ({
+      root: document.documentElement.dataset.windowMaterial ?? null,
+      shell: document.querySelector('[data-slot="app-shell"]')?.hasAttribute('data-translucent-sidebar') ?? false,
+      settings: document.querySelector('[data-slot="settings-page"]')?.hasAttribute('data-translucent') ?? false
+    }))
+  assert.equal(await transparency('Off').getAttribute('data-state'), 'on')
+  await transparency('Liquid Glass').click()
+  await saved()
+  await until(async () => (await translucency()).root === 'liquidGlass', 'Liquid Glass applied')
+  assert.deepEqual(await translucency(), { root: 'liquidGlass', shell: true, settings: true })
+  await transparency('Off').click()
+  await saved()
+  await until(async () => (await translucency()).root === null, 'transparency off')
+  assert.deepEqual(await translucency(), { root: null, shell: false, settings: false })
   await chooseMotion('Reduced', 'reduced')
   await closeSettings()
 
@@ -118,6 +126,6 @@ export async function appearanceSettings(app) {
   await browser.url(origin)
   await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
   app.result.assertions.push(
-    'Full is the default. System follows the webview media query, Full and Reduced override it on the working indicator, and Reduced persists across restart. Transparency controls match in light and dark.'
+    'Full is the default. System follows the webview media query, Full and Reduced override it on the working indicator, and Reduced persists across restart. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
   )
 }

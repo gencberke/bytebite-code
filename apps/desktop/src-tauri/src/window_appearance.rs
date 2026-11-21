@@ -3,7 +3,7 @@
 //! host owns only what the webview cannot draw.
 
 use sphyrna_contracts::{
-    APPEARANCE_SETTING_KEY, AppearanceMode, AppearancePreferences, EngineUpdate, WindowMaterial,
+    APPEARANCE_SETTING_KEY, AppearanceMode, AppearancePreferences, EngineUpdate, Translucency,
 };
 use sphyrna_engine::Engine;
 use tauri::utils::config::WindowEffectsConfig;
@@ -33,14 +33,16 @@ pub fn apply(window: &WebviewWindow, preferences: &AppearancePreferences) {
         AppearanceMode::Dark => Some(Theme::Dark),
     };
     let _ = window.set_theme(theme);
-    let effects = preferences.translucent().then(|| WindowEffectsConfig {
-        // Frosted is the system's sidebar material: text over a busy desktop keeps its contrast
-        // in light and dark. Liquid Glass lets more of the desktop through and reads lighter in
-        // dark mode; macOS before Liquid Glass falls back to the sidebar material (GEN-47).
-        effects: vec![match preferences.material {
-            WindowMaterial::Frosted => Effect::Sidebar,
-            WindowMaterial::LiquidGlass => Effect::LiquidGlassRegular,
-        }],
+    let material = match preferences.translucency {
+        Translucency::Off => None,
+        // The system's sidebar material: text over a busy desktop keeps its contrast in light and
+        // dark. Liquid Glass lets more of the desktop through and reads lighter in dark mode;
+        // macOS before Liquid Glass falls back to the sidebar material (GEN-47, D-59).
+        Translucency::Translucent => Some(Effect::Sidebar),
+        Translucency::LiquidGlass => Some(Effect::LiquidGlassRegular),
+    };
+    let effects = material.map(|effect| WindowEffectsConfig {
+        effects: vec![effect],
         // Keep the material when the window is in the background, so text contrast stays put.
         state: Some(EffectState::Active),
         radius: None,

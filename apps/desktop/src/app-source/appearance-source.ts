@@ -19,11 +19,7 @@ export interface AppearanceSource {
 export const defaultAppearance: AppearancePreferences = {
   mode: 'system',
   colorTheme: 'neutral',
-  translucentSidebar: false,
-  translucentConversation: false,
-  translucentComposer: false,
-  transparency: 'medium',
-  material: 'frosted',
+  translucency: 'off',
   motion: 'full',
   font: 'system',
   uiFontSize: 14,
@@ -37,8 +33,7 @@ export const codeFontSizes = [12, 13, 14] as const
 const choices = {
   mode: ['system', 'light', 'dark'],
   colorTheme: ['neutral', 'warm', 'cool'],
-  transparency: ['low', 'medium', 'high'],
-  material: ['frosted', 'liquidGlass'],
+  translucency: ['off', 'translucent', 'liquidGlass'],
   motion: ['system', 'full', 'reduced'],
   font: ['system', 'geist'],
   uiFontSize: uiFontSizes,
@@ -53,21 +48,16 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
   const result = { ...defaultAppearance }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return result
   const stored = value as Record<string, unknown>
-  for (const key of [
-    'mode',
-    'colorTheme',
-    'transparency',
-    'material',
-    'motion',
-    'font',
-    'uiFontSize',
-    'codeFontSize'
-  ] as const) {
+  for (const key of ['mode', 'colorTheme', 'translucency', 'motion', 'font', 'uiFontSize', 'codeFontSize'] as const) {
     const field = stored[key]
     if ((choices[key] as readonly unknown[]).includes(field)) Object.assign(result, { [key]: field })
   }
-  for (const key of ['translucentSidebar', 'translucentConversation', 'translucentComposer'] as const) {
-    if (typeof stored[key] === 'boolean') result[key] = stored[key]
+  // Before D-59 each surface had its own switch and the material was separate.
+  if (!choices.translucency.includes(stored.translucency as never)) {
+    const on = ['translucentSidebar', 'translucentConversation', 'translucentComposer'].some(
+      (key) => stored[key] === true
+    )
+    result.translucency = !on ? 'off' : stored.material === 'liquidGlass' ? 'liquidGlass' : 'translucent'
   }
   return result
 }

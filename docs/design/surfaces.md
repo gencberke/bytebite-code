@@ -142,9 +142,11 @@ expand the implementation scope above.
   description and skill scope. Arrows navigate, Enter/Tab chooses, Escape dismisses
   for that draft; Backspace at the start removes the last selected skill pill.
   Sphyrna commands (R8) are designed with Skills in M2; samples are not the final command set.
-- Settings is a full page in the shell's frame: General, Appearance, Session view,
-  Notifications and Providers navigation on the chrome, the page in the inset panel,
-  the breadcrumb and close action on the window bar, and Escape dismissal.
+- Settings opens as a window over the app (D-59), which stays visible behind a
+  blurred overlay so every appearance change shows at once: General, Appearance,
+  Session view, Notifications and Providers navigation on the chrome, the page in
+  the inset panel, the breadcrumb and close action on its bar, and Escape or the
+  overlay to dismiss it, with focus kept inside while it is open.
   For M1 the owner chose (2026-11-20, [GEN-130](https://linear.app/gencberke/issue/GEN-130))
   `settings/application-settings` as the General reference and the compact
   `settings:providers` list as the Providers reference; `settings:general` stays the
@@ -159,22 +161,19 @@ expand the implementation scope above.
   Folded/Open. Notifications has a master switch plus Work completes/Input is
   needed, disabled while the master is off. Provider rows show each instance's
   mark, command, readiness/version or missing/sign-in hint, and Check again.
-- Transparency has Low 20%, Medium 40%, High 60% presets for how much shows through
-  the sidebar; the conversation remains more opaque. A Material choice picks what the
-  window shows behind translucent surfaces: Frosted (the system's sidebar material, the
-  default) or Liquid Glass, which shows more of the desktop and reads lighter in dark
-  mode (GEN-47). The window has no native title bar: the traffic lights sit on the
-  window bar's line, in the inset the shell reserves, and the bars drag the
-  window. Over a busy desktop, secondary text on a translucent
-  surface moves toward the foreground so it keeps 4.5:1 at High. Neutral/Warm/Cool are
-  the agreed token themes, not permission to introduce arbitrary palette values:
-  Warm and Cool keep Neutral's lightness steps and add one quiet tint per mode.
-  Appearance (System/Light/Dark, color theme, Motion System/Full/Reduced, the
-  sidebar, conversation and Glass composer switches, the amount and the material) is
-  saved and applied by the real app; Motion joined M1 in D-47. The amount applies to
-  every translucent surface, the material only to the sidebar and the conversation;
-  a note says which applies while the switches are off (accepted 2026-11-20,
-  GEN-47).
+- Transparency is one choice for the whole window (D-59): Off, Translucent (the
+  system's sidebar material, easiest to read) or Liquid Glass, which shows more of
+  the desktop and reads lighter in dark mode. It applies to the sidebar, the
+  conversation, the composer (glass over the transcript) and Settings together, at
+  one tuned opacity. A value saved with the earlier per-surface switches becomes
+  the matching choice. The window has no native title bar: the traffic lights sit
+  on the window bar's line, in the inset the shell reserves, and the bars drag the
+  window. Over a busy desktop, secondary text on a translucent surface moves toward
+  the foreground so it keeps 4.5:1. Neutral/Warm/Cool are the agreed token themes,
+  not permission to introduce arbitrary palette values: Warm and Cool keep
+  Neutral's lightness steps and add one quiet tint per mode. Appearance (System/
+  Light/Dark, color theme, Motion, the Text group of D-59 and Transparency) is
+  saved and applied by the real app.
 - The UI system pass's bolder moves (GEN-63), approved in their fixtures on
   2026-11-16: an empty surface has one 20px title (New session gave its title up for
   the hammerhead in the Capy revision, and the landing that carried the other one

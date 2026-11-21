@@ -24,23 +24,16 @@ pub enum ColorTheme {
     Cool,
 }
 
-/// How much of the desktop shows through a translucent surface.
+/// How the window lets the desktop through (D-59): one choice for the sidebar, the conversation,
+/// the composer and Settings together. `Translucent` draws the system's sidebar material, which
+/// keeps text easiest to read; `LiquidGlass` lets more of the desktop through and reads lighter in
+/// dark mode (macOS before Liquid Glass falls back to the sidebar material).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub enum TransparencyLevel {
-    Low,
+pub enum Translucency {
     #[default]
-    Medium,
-    High,
-}
-
-/// The native material behind translucent surfaces. `Frosted` is the system sidebar material;
-/// `LiquidGlass` lets more of the desktop through and reads lighter in dark mode (GEN-47).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-pub enum WindowMaterial {
-    #[default]
-    Frosted,
+    Off,
+    Translucent,
     LiquidGlass,
 }
 
@@ -79,13 +72,7 @@ const DEFAULT_CODE_FONT_SIZE: u8 = 12;
 pub struct AppearancePreferences {
     pub mode: AppearanceMode,
     pub color_theme: ColorTheme,
-    pub translucent_sidebar: bool,
-    pub translucent_conversation: bool,
-    /// The composer as liquid glass over the transcript. It needs no window material: the
-    /// webview blurs the conversation beneath it, by the same transparency amount.
-    pub translucent_composer: bool,
-    pub transparency: TransparencyLevel,
-    pub material: WindowMaterial,
+    pub translucency: Translucency,
     pub motion: MotionPreference,
     pub font: InterfaceFont,
     /// One of [`UI_FONT_SIZES`].
@@ -99,11 +86,7 @@ impl Default for AppearancePreferences {
         Self {
             mode: AppearanceMode::default(),
             color_theme: ColorTheme::default(),
-            translucent_sidebar: false,
-            translucent_conversation: false,
-            translucent_composer: false,
-            transparency: TransparencyLevel::default(),
-            material: WindowMaterial::default(),
+            translucency: Translucency::default(),
             motion: MotionPreference::default(),
             font: InterfaceFont::default(),
             ui_font_size: DEFAULT_UI_FONT_SIZE,
@@ -126,21 +109,28 @@ impl AppearancePreferences {
         if let Some(Ok(theme)) = field("colorTheme").map(serde_json::from_value) {
             preferences.color_theme = theme;
         }
-        if let Some(Ok(on)) = field("translucentSidebar").map(serde_json::from_value) {
-            preferences.translucent_sidebar = on;
-        }
-        if let Some(Ok(on)) = field("translucentConversation").map(serde_json::from_value) {
-            preferences.translucent_conversation = on;
-        }
-        if let Some(Ok(on)) = field("translucentComposer").map(serde_json::from_value) {
-            preferences.translucent_composer = on;
-        }
-        if let Some(Ok(level)) = field("transparency").map(serde_json::from_value) {
-            preferences.transparency = level;
-        }
-        if let Some(Ok(material)) = field("material").map(serde_json::from_value) {
-            preferences.material = material;
-        }
+        preferences.translucency = match field("translucency").map(serde_json::from_value) {
+            Some(Ok(translucency)) => translucency,
+            // Before D-59 each surface had its own switch and the material was separate: any
+            // translucent surface keeps the app translucent, in the material that was chosen.
+            _ => {
+                let on = |name: &str| field(name) == Some(serde_json::Value::Bool(true));
+                if !(on("translucentSidebar")
+                    || on("translucentConversation")
+                    || on("translucentComposer"))
+                {
+                    Translucency::Off
+                } else if field("material")
+                    .and_then(|v| v.as_str().map(String::from))
+                    .as_deref()
+                    == Some("liquidGlass")
+                {
+                    Translucency::LiquidGlass
+                } else {
+                    Translucency::Translucent
+                }
+            }
+        };
         if let Some(Ok(motion)) = field("motion").map(serde_json::from_value) {
             preferences.motion = motion;
         }
@@ -162,10 +152,9 @@ impl AppearancePreferences {
         preferences
     }
 
-    /// Whether any surface lets the window material show through. The composer's glass shows
-    /// the conversation, not the desktop, so it does not count.
+    /// Whether the window lets the desktop through.
     pub fn translucent(&self) -> bool {
-        self.translucent_sidebar || self.translucent_conversation
+        self.translucency != Translucency::Off
     }
 }
 
@@ -176,14 +165,12 @@ mod tests {
 
     #[test]
     fn unreadable_fields_keep_their_defaults_and_the_rest_is_used() {
-        let stored = json!({"mode": "dark", "colorTheme": "sepia", "translucentSidebar": true, "translucentComposer": true, "transparency": 7, "material": "liquidGlass", "motion": "reduced"});
+        let stored = json!({"mode": "dark", "colorTheme": "sepia", "translucency": "liquidGlass", "motion": "reduced"});
         assert_eq!(
             AppearancePreferences::from_setting(&stored),
             AppearancePreferences {
                 mode: AppearanceMode::Dark,
-                translucent_sidebar: true,
-                translucent_composer: true,
-                material: WindowMaterial::LiquidGlass,
+                translucency: Translucency::LiquidGlass,
                 motion: MotionPreference::Reduced,
                 ..AppearancePreferences::default()
             }
@@ -195,6 +182,28 @@ mod tests {
         assert_eq!(
             AppearancePreferences::from_setting(&json!("dark")),
             AppearancePreferences::default()
+        );
+    }
+
+    #[test]
+    fn per_surface_switches_saved_before_d59_become_one_translucency() {
+        let read = |value| AppearancePreferences::from_setting(&value).translucency;
+        assert_eq!(
+            read(json!({"translucentSidebar": false, "material": "liquidGlass"})),
+            Translucency::Off
+        );
+        assert_eq!(
+            read(json!({"translucentComposer": true, "transparency": "high"})),
+            Translucency::Translucent
+        );
+        assert_eq!(
+            read(json!({"translucentConversation": true, "material": "liquidGlass"})),
+            Translucency::LiquidGlass
+        );
+        assert_eq!(
+            read(json!({"translucency": "off", "translucentSidebar": true})),
+            Translucency::Off,
+            "a value saved after D-59 wins over leftover switches"
         );
     }
 
