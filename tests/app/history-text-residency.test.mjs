@@ -653,6 +653,66 @@ test('an active 8 MiB body and 300 appends fit without rereading old text', asyn
   f.view.close()
 })
 
+test('zero-trim appends validate growing previews and charge the exact escaped body', async () => {
+  let text = '\uFFFD' + 'a'.repeat(490)
+  const f = await fixture(text)
+  let value = { ...(await f.descriptor()), preview: '\ud800', complete: false }
+  const lease = f.view.ordinaryText.acquire(value, 1)
+  assert.equal((await settled(lease)).text, value.preview + text.slice(1))
+  const reads = f.textReads()
+
+  for (const { sequence, fragment, actualFragment } of [
+    { sequence: 2, fragment: 'b', actualFragment: 'b' },
+    { sequence: 3, fragment: '\uFEFF😀\t"\\\n\u0000\udc00', actualFragment: '\uFEFF😀\t"\\\n\u0000\uFFFD' }
+  ]) {
+    const previousRevision = value.textRef.revision
+    text += actualFragment
+    value = {
+      ...value,
+      preview: sequence === 2 ? text.slice(0, 1) : text,
+      byteLength: String(Buffer.byteLength(text)),
+      textRef: { ...value.textRef, revision: `live-${sequence}` }
+    }
+    f.view.event(sequence, {
+      kind: 'contentAppended',
+      sessionId: f.item.sessionId,
+      itemId: f.item.id,
+      field: 'text',
+      previousRevision,
+      value,
+      fragment,
+      trimStartBytes: 0,
+      outputDroppedBytes: null
+    })
+    assert.equal(lease.read().error, undefined)
+    assert.equal(lease.read().text, text)
+    assert.equal(f.budget.usage().bytes - f.view.text.usage().bytes, Buffer.byteLength(JSON.stringify(text)))
+  }
+  f.view.event(4, {
+    kind: 'contentAppended',
+    sessionId: f.item.sessionId,
+    itemId: f.item.id,
+    field: 'text',
+    previousRevision: value.textRef.revision,
+    value: {
+      ...value,
+      preview: text.slice(0, 100) + 'wrong',
+      byteLength: String(Buffer.byteLength(text) + 1),
+      textRef: { ...value.textRef, revision: 'live-4' }
+    },
+    fragment: 'z',
+    trimStartBytes: 0,
+    outputDroppedBytes: null
+  })
+  assert.match(lease.read().error, /Invalid history text append/)
+  assert.equal(lease.read().text, text)
+  assert.equal(f.budget.usage().bytes - f.view.text.usage().bytes, Buffer.byteLength(JSON.stringify(text)))
+  assert.equal(f.textReads(), reads)
+  lease.close()
+  assert.equal(f.budget.usage().bytes, 0)
+  f.view.close()
+})
+
 test('a frozen ready body transfers into a replacement view without rereading or duplicate charges', async () => {
   const f = await fixture('😀 content\n'.repeat(20000))
   const value = await f.descriptor()

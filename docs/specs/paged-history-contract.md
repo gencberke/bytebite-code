@@ -211,8 +211,10 @@ The history foundation's ordinary-content path hands complete messages and comma
 read chunks to one materialized lease owner, including while work is active.
 Redundant chunks retire without removing the descriptor/revision fence; complete
 previews already charged to a descriptor page do not allocate another lease.
-Matching appends/UTF-8 trims update the ready body from the bounded fragment,
-without retaining a fragment backlog or rereading an unchanged body.
+Matching appends and UTF-8 trims update the ready body from the bounded fragment
+without retaining a fragment backlog or rereading an unchanged body. An append
+without a trim validates its length and preview against the admitted body and
+charges the additional JSON bytes without re-encoding the existing text.
 A streamed fragment re-renders only its own row: the collection around it renders
 again only when its rows, windows or refresh state change, or a row's other values
 (such as its status) change, and the page's charged cost moves by that row's size
