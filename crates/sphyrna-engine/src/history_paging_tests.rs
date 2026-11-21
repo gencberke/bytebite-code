@@ -5371,6 +5371,150 @@ fn completion_with_the_streamed_text_continues_the_live_body() {
 }
 
 #[test]
+fn completion_continues_live_output_only_when_body_and_drop_notice_match() {
+    let live_output = "🦀 output\n".repeat(100);
+    for (output, dropped, continues) in [
+        (live_output.as_str(), 9, true),
+        ("replacement output", 9, false),
+        (live_output.as_str(), 10, false),
+    ] {
+        let (_dir, engine, session, turn_id) = live_engine_fixture();
+        let update = |completed, output: &str, output_dropped_bytes| ProviderEvent::ItemUpdated {
+            completed,
+            reference: "output-command".into(),
+            item_kind: ItemKind::CommandExecution,
+            text: "command description".into(),
+            work: Some(WorkItem {
+                title: "Command".into(),
+                status: if completed {
+                    WorkStatus::Succeeded
+                } else {
+                    WorkStatus::Running
+                },
+                output: output.into(),
+                output_dropped_bytes,
+                changes: vec![],
+            }),
+        };
+        engine.ingest(&session, &turn_id, update(false, &live_output, 9));
+        let read_items = || {
+            engine
+                .read_turn_items(
+                    &session,
+                    &turn_id,
+                    HistoryItemCollection::All,
+                    HistoryWindow::Latest,
+                )
+                .unwrap()
+        };
+        let before = read_items();
+        let item = before
+            .entries
+            .iter()
+            .find(|item| item.work.is_some())
+            .unwrap();
+        let live_ref = &item.work.as_ref().unwrap().output.text_ref;
+        let read_output = |text_ref: &HistoryTextRef| {
+            engine.read_history_text(&session, text_ref.clone(), HistoryTextWindow::Head)
+        };
+        assert_eq!(read_output(live_ref).unwrap().text, live_output);
+
+        let mut events = engine.subscribe().events;
+        engine.ingest(&session, &turn_id, update(true, output, dropped));
+        let updates: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        assert!(updates.iter().enumerate().all(|(index, event)| {
+            event.sequence == before.sequence + u32::try_from(index).unwrap() + 1
+        }));
+        let saved = read_items();
+        let completed = saved
+            .entries
+            .iter()
+            .find(|saved| saved.id == item.id)
+            .unwrap();
+        assert!(completed.completed);
+        let work = completed.work.as_ref().unwrap();
+        assert_eq!(work.output_dropped_bytes, dropped);
+        assert_eq!(read_output(&work.output.text_ref).unwrap().text, output);
+        assert_eq!(
+            read_output(live_ref).unwrap_err().code,
+            HistoryReadErrorCode::StaleContent
+        );
+
+        let mut expected = vec![(ContentField::Text, &item.text, &completed.text, None)];
+        if continues {
+            expected.push((
+                ContentField::Output,
+                &item.work.as_ref().unwrap().output,
+                &work.output,
+                Some(dropped),
+            ));
+        }
+        let links: Vec<_> = updates
+            .iter()
+            .enumerate()
+            .filter_map(|(index, event)| match &event.update {
+                EngineUpdate::ContentAppended {
+                    item_id,
+                    field,
+                    previous_revision,
+                    value,
+                    fragment,
+                    trim_start_bytes,
+                    output_dropped_bytes,
+                    ..
+                } => {
+                    assert_eq!(item_id, &item.id);
+                    assert!(fragment.is_empty());
+                    assert_eq!(*trim_start_bytes, 0);
+                    Some((
+                        index,
+                        *field,
+                        previous_revision,
+                        value,
+                        *output_dropped_bytes,
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(links.len(), expected.len(), "unexpected links: {links:?}");
+        let committed_index = updates
+            .iter()
+            .position(|event| {
+                matches!(&event.update, EngineUpdate::ItemChanged { item, .. } if item.id == completed.id)
+            })
+            .unwrap();
+        let first_link = committed_index - links.len();
+        for (offset, (actual, expected)) in links.iter().zip(expected).enumerate() {
+            let (field, old, new, dropped) = expected;
+            assert_eq!(
+                *actual,
+                (
+                    first_link + offset,
+                    field,
+                    &old.text_ref.revision,
+                    new,
+                    dropped
+                )
+            );
+        }
+        assert_eq!(saved.sequence, updates.last().unwrap().sequence);
+        let stored_sequence: u32 = engine
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .store
+            .as_ref()
+            .unwrap()
+            .connection
+            .query_row("SELECT sequence FROM metadata", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored_sequence, saved.sequence);
+    }
+}
+
+#[test]
 fn b2_around_inside_final_scalar_makes_progress_for_live_and_durable_text() {
     let (_dir, engine, session, turn_id) = live_engine_fixture();
     engine.ingest(

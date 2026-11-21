@@ -1371,11 +1371,15 @@ impl Engine {
         }
         // Only a committed batch is prepared, and only preparation adds these events.
         let continued = if durable || receipt.is_some() {
-            history_projection::continued_live_texts(state, &changes).len()
+            history_projection::continued_live_bodies(state, &changes)
         } else {
-            0
+            HashMap::new()
         };
-        let event_count = u32::try_from(overviews.len() + continued)
+        let continued_events = continued
+            .values()
+            .map(|link| link.event_count())
+            .sum::<usize>();
+        let event_count = u32::try_from(overviews.len() + continued_events)
             .map_err(|_| "History sequence exhausted")
             .and_then(|initial| {
                 changes.iter().try_fold(initial, |count, update| {
@@ -1405,7 +1409,7 @@ impl Engine {
         if durable || receipt.is_some() {
             let result = match state.store.as_ref() {
                 Some(store) => store.commit_with(sequence, changes, receipt, |store, changes| {
-                    history_projection::prepare(state, store, changes, &overviews)
+                    history_projection::prepare(state, store, changes, &overviews, continued)
                 }),
                 None => Err(history_store::CommitError::Write(
                     "History is unavailable".into(),

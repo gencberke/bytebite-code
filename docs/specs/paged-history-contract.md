@@ -326,11 +326,11 @@ The wire projection changes together with generated contracts:
   same event states enough resulting descriptor information to invalidate a
   partial loaded range without fetching a complete Item. A non-append replacement
   or file-list change invalidates affected descriptors/chunks through ItemChanged.
-- An Item that completes with exactly the text its last live revision holds gets
-  one extra `ContentAppended` right before its completing `ItemChanged`: an empty
-  fragment from that live revision to the completed revision. A client holding the
-  live body keeps it under the new revision instead of reading it again; changed
-  text stays a replacement. Its sequence is reserved with the batch.
+- At Item completion, each nonempty body that matches its live revision gets an
+  empty `ContentAppended` before `ItemChanged`. Work output must also match the
+  live dropped-byte count. The client can keep a matching body under the saved
+  revision. Changed values use the replacement path. The batch reserves every
+  sequence, with text before output when both match.
 
 The content update fields are `sessionId`, `itemId`, `field` (`text` or `output`),
 `previousRevision`, `value` (the resulting `HistoryTextValue`, including its new
