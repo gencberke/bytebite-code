@@ -706,12 +706,22 @@ and release performance still need their own evidence.
   Markdown and rows paced by frames (`ea006b7`), and a hidden window that
   shows streamed text at once (`b6efa23`, `32ea8b5`, `f17e11c`).
   [GEN-97](https://linear.app/gencberke/issue/GEN-97), live file diffs, is
-  in progress. Still to come: GEN-176's paired measurement and the native
-  cases that need animation frames, both on an unlocked screen; GEN-97;
-  [GEN-36](https://linear.app/gencberke/issue/GEN-36),
-  [GEN-89](https://linear.app/gencberke/issue/GEN-89),
-  [GEN-102](https://linear.app/gencberke/issue/GEN-102) and GEN-177 before
-  the closing native run; then round close.
+  done in code (`c3c17ee`). Before the closing native run:
+  [GEN-102](https://linear.app/gencberke/issue/GEN-102) builds the
+  paged-history store from a tracked fixture (`9dc0c5d`);
+  [GEN-36](https://linear.app/gencberke/issue/GEN-36) and GEN-177 are done
+  (`9936811`, `a696b4e`: one liveness rule for test processes, a
+  late-output check that can see late output);
+  [GEN-89](https://linear.app/gencberke/issue/GEN-89) restores each test
+  window by its host PID (`5964640`); GEN-101's native and remaining Rust
+  items (`6ead703`, `a696b4e`) and
+  [GEN-104](https://linear.app/gencberke/issue/GEN-104)'s three Claude Stop
+  cases and named list of flows that need a person (`8176af1`) landed.
+  Still to come, all on an unlocked screen: the native cases that need
+  animation frames (GEN-97's, GEN-101's C1 and F2, GEN-104's CS7–CS9 and
+  PJ5, GEN-89's N7, the paged-history suite without the old evidence
+  folder, GEN-176's chat cases), GEN-176's paired measurement, then round
+  close.
 - **Last review:** the four defects closed on the assembled tree at
   `3c4465c`, each with a regression test that failed before its fix:
   [GEN-150](https://linear.app/gencberke/issue/GEN-150) (`e92f766`; a first
