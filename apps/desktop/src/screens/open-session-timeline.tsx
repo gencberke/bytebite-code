@@ -1,0 +1,108 @@
+import type { ReactNode } from 'react'
+import type { SelectedSessionView, SessionController } from '@/app/session-controller'
+import { WorkspaceSessionNotice } from '@/components/session-list/workspace-session-notice'
+import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
+import { ConversationArtifacts } from '@/components/session-timeline/conversation-artifacts'
+import { RecoveryNotice } from '@/components/session-timeline/recovery-notice'
+import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
+import { TurnActivityLine, TurnWorkingLine } from '@/components/session-timeline/turn-activity-line'
+import type { HistoryItem } from '@/generated/contracts'
+import { turnTaskList, turnTokensLabel } from './conversation-mapping'
+import { HistoryTurn } from './history-turn'
+import type { ModelLabel } from './model-labels'
+import { awaitingTitle } from './request-mapping'
+import type { shownBlock } from './session-composer'
+
+/** The open Session's questions to the reader. */
+export type SessionQuestions = NonNullable<SelectedSessionView['conversation']>['questions']
+
+/** The open Session's timeline: its notices and its Turns, each with what waits on the reader. */
+export function OpenSessionTimeline({
+  controller,
+  view,
+  notices,
+  managed,
+  now,
+  modelLabel,
+  questions,
+  block,
+  savedMessageAttachments
+}: {
+  controller: SessionController
+  view: SelectedSessionView
+  notices: ReactNode
+  managed: boolean
+  now: number
+  modelLabel: ModelLabel
+  questions: SessionQuestions
+  block: ReturnType<typeof shownBlock>
+  savedMessageAttachments: (message: HistoryItem) => ReactNode
+}) {
+  const { restartContinuation, error } = view
+  const session = view.control?.summary
+  return (
+    <>
+      {notices}
+      {session && managed && !session.projectId ? <WorkspaceSessionNotice workspace={session.workspace} /> : null}
+      {view.timeline?.turns.entries().map((row) => {
+        const active = row.status === 'working' || row.status === 'stopping'
+        const pending =
+          view.control?.pendingRequests.filter((request) => request.turnId === row.id && !request.question) ?? []
+        const pendingQuestions = questions.filter(
+          (request) => request.turnId === row.id && request.status === 'pending'
+        )
+        const artifacts = { tasks: active ? undefined : turnTaskList(row.progress?.tasks) }
+        const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
+        return (
+          <HistoryTurn
+            key={row.id}
+            history={view.timeline!}
+            turn={row}
+            now={now}
+            modelLabel={modelLabel}
+            tokensLabel={turnTokensLabel(row.progress?.usage)}
+            attachments={savedMessageAttachments(row.userMessage)}
+            workFooter={
+              <>
+                {pending.map((request) => (
+                  <AwaitingRequestRow key={request.id} kind="approval" title={awaitingTitle(request)} />
+                ))}
+                {pendingQuestions.map((request) => (
+                  <AwaitingRequestRow
+                    key={request.id}
+                    kind="question"
+                    title={request.questions[0]?.prompt ?? 'Question from the agent'}
+                  />
+                ))}
+                {active && !pending.length && !pendingQuestions.length ? (
+                  row.status === 'stopping' ? (
+                    <TurnActivityLine label="Stopping…" />
+                  ) : row.status === 'working' ? (
+                    <TurnWorkingLine />
+                  ) : null
+                ) : null}
+              </>
+            }
+            artifacts={<ConversationArtifacts {...artifacts} />}
+            kept={
+              <>
+                {recovery ? (
+                  <RecoveryNotice
+                    view={{
+                      ...recovery,
+                      canContinue: recovery.canContinue && !block,
+                      reason: block?.kind === 'engine' ? block.reason : recovery.reason
+                    }}
+                    onContinue={() => void controller.continueRestart(row.sessionId, row.id)}
+                    onCancel={() => void controller.cancelRestart(row.sessionId, row.id)}
+                  />
+                ) : null}
+              </>
+            }
+          />
+        )
+      })}
+      {error ? <ActionErrorNotice error={error} /> : null}
+    </>
+  )
+}

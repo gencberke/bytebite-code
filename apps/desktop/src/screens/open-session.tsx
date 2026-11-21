@@ -1,0 +1,82 @@
+import { useSyncExternalStore, type ReactNode } from 'react'
+import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
+import type { ProviderState } from '@/app-source/provider-source'
+import type { SessionController } from '@/app/session-controller'
+import { SessionView } from '@/components/session-view/session-view'
+import type { DraftState, HistoryItem } from '@/generated/contracts'
+import { usePresentationTime } from '@/lib/presentation-clock'
+import type { ModelLabel } from './model-labels'
+import { OpenSessionDock } from './open-session-dock'
+import { OpenSessionTimeline } from './open-session-timeline'
+import { providerTarget, versionNoticeOf, type VersionWarnings } from './provider-target'
+import { shownBlock } from './session-composer'
+import { useSessionPaging } from './use-session-paging'
+
+/** The selected Session's timeline and docks; it renders when that Session's live record changes. */
+export function OpenSession({
+  controller,
+  providers,
+  setup,
+  storageError,
+  managed,
+  notices,
+  modelLabelFor,
+  savedMessageAttachments,
+  onInspect,
+  versionWarnings,
+  composer
+}: {
+  controller: SessionController
+  providers: ProviderState | undefined
+  setup: DraftState | null | undefined
+  storageError: string | null | undefined
+  managed: boolean
+  notices: ReactNode
+  modelLabelFor: (defaultInstance?: string) => ModelLabel
+  savedMessageAttachments: (message: HistoryItem) => ReactNode
+  onInspect: (target: AttachmentPreviewTarget) => void
+  versionWarnings: VersionWarnings
+  composer: ReactNode
+}) {
+  const view = useSyncExternalStore(controller.selectedSession.subscribe, controller.selectedSession.read)
+  const { selected, conversation, work: control } = view
+  const now = usePresentationTime()
+  const session = view.control?.summary
+  const target = providerTarget(controller, providers, selected, session, setup)
+  const versionNotice = versionNoticeOf(controller, target, versionWarnings)
+  const modelLabel = modelLabelFor(target.instanceId)
+  const paging = useSessionPaging(view.timeline, controller)
+  const questions = conversation?.questions.filter((request) => request.sessionId === selected) ?? []
+  const block = shownBlock(view.block, !!control)
+  return (
+    <SessionView
+      key={selected}
+      history={paging}
+      timeline={
+        <OpenSessionTimeline
+          controller={controller}
+          view={view}
+          notices={notices}
+          managed={managed}
+          now={now}
+          modelLabel={modelLabel}
+          questions={questions}
+          block={block}
+          savedMessageAttachments={savedMessageAttachments}
+        />
+      }
+      dock={
+        <OpenSessionDock
+          controller={controller}
+          view={view}
+          storageError={storageError}
+          modelLabel={modelLabel}
+          questions={questions}
+          versionNotice={versionNotice}
+          onInspect={onInspect}
+        />
+      }
+      composer={composer}
+    />
+  )
+}

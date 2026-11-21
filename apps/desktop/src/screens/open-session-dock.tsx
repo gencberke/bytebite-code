@@ -1,0 +1,111 @@
+import type { ReactNode } from 'react'
+import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
+import type { SelectedSessionView, SessionController } from '@/app/session-controller'
+import { WorkControlDock } from '@/components/composer/work-control-dock'
+import { ApprovalCard } from '@/components/session-requests/approval-card'
+import { QuestionCard } from '@/components/session-requests/question-card'
+import { DockedTaskList } from '@/components/session-timeline/docked-task-list'
+import { HistoryContent } from '@/components/session-timeline/history-content'
+import { turnTaskList } from './conversation-mapping'
+import type { ModelLabel } from './model-labels'
+import type { SessionQuestions } from './open-session-timeline'
+import { approvalView } from './request-mapping'
+import { SessionEditorNotice } from './session-editor-notice'
+import { workControlView } from './work-control-mapping'
+
+/** The open Session's dock: history reads, work control, approvals, questions and its task list. */
+export function OpenSessionDock({
+  controller,
+  view,
+  storageError,
+  modelLabel,
+  questions,
+  versionNotice,
+  onInspect
+}: {
+  controller: SessionController
+  view: SelectedSessionView
+  storageError: string | null | undefined
+  modelLabel: ModelLabel
+  questions: SessionQuestions
+  versionNotice: ReactNode
+  onInspect: (target: AttachmentPreviewTarget) => void
+}) {
+  const { selected, conversation, work: control } = view
+  const { answer } = controller
+  const turn = view.control?.latestTurn ?? undefined
+  const activeProgress = turn ? conversation?.progress[turn.id] : undefined
+  const activeTasks = turnTaskList(activeProgress?.tasks)
+  const native = controller.composer.native
+  return (
+    <>
+      {view.historyRead ? <HistoryContent view={view.historyRead} onRetry={controller.reloadHistory} /> : null}
+      {controller.source.editor && selected && !view.selectionPending ? (
+        <SessionEditorNotice source={controller.source.editor} sessionId={selected} onRetry={controller.retryEditor} />
+      ) : null}
+      {control && selected && !storageError ? (
+        <WorkControlDock
+          view={workControlView(control, turn, modelLabel)}
+          onResume={() =>
+            void controller.workAction(() => controller.source.workControl!.resume(selected, controller.commandId()))
+          }
+          onDelete={(id) =>
+            void controller.workAction(() =>
+              controller.source.workControl!.remove(selected, id, controller.commandId())
+            )
+          }
+          onInspectAttachment={
+            native
+              ? (queuedMessageId, attachmentId) =>
+                  onInspect({
+                    kind: 'queue',
+                    sessionId: selected,
+                    queuedMessageId,
+                    attachmentId
+                  })
+              : undefined
+          }
+          onSteer={(id) => {
+            if (turn) void controller.steerQueued(selected, id, turn.id)
+          }}
+        />
+      ) : null}
+      {!storageError &&
+      view.control?.pendingRequests.some((request) => !request.question && request.status === 'pending')
+        ? view.control.pendingRequests
+            .filter((request) => !request.question && request.status === 'pending')
+            .map((request) => (
+              <div key={request.id} data-request-id={request.id} data-response-submitted={request.responseSubmitted}>
+                <ApprovalCard
+                  request={approvalView(request)}
+                  submittingOptionId={request.selectedOption ?? undefined}
+                  onChoose={(optionId) => void answer(request.id, optionId)}
+                />
+              </div>
+            ))
+        : undefined}
+      {!storageError
+        ? questions
+            .filter((request) => request.status === 'pending')
+            .map((request) => (
+              <div key={request.id} data-question-request={request.id} data-response-submitted={request.submitting}>
+                <QuestionCard
+                  questions={request.questions}
+                  submitting={request.submitting}
+                  draft={controller.questionDraft(request)}
+                  onDraftChange={(draft) => controller.setQuestionDraft(request.id, draft)}
+                  onSubmit={() => void controller.answerQuestion(request)}
+                  onCancel={request.canCancel ? () => void controller.cancelQuestion(request.id) : undefined}
+                />
+              </div>
+            ))
+        : null}
+      {activeTasks &&
+      (turn?.status === 'working' || turn?.status === 'stopping') &&
+      !questions.some((q) => q.status === 'pending') ? (
+        <DockedTaskList key={turn.id} list={activeTasks} />
+      ) : null}
+      {versionNotice}
+    </>
+  )
+}
