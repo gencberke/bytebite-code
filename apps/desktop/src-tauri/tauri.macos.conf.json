@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "icon": ["icons/AppIcon.icns", "icons/icon.png"],
+    "resources": {
+      "icons/Assets.car": "Assets.car"
+    },
+    "macOS": {
+      "infoPlist": "icons/AppIcon.plist"
+    }
+  }
+}

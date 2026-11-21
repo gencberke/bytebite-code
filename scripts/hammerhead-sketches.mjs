@@ -23,7 +23,10 @@ function catmullRom(points, samples) {
         [0, 1].map(
           (d) =>
             0.5 *
-            (2 * p1[d] + (-p0[d] + p2[d]) * t + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t2 + (-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * t3)
+            (2 * p1[d] +
+              (-p0[d] + p2[d]) * t +
+              (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t2 +
+              (-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * t3)
         )
       )
     }
@@ -109,7 +112,10 @@ function silhouette({ span = 0.19, chordScale = 1, bodyScale = 1, eyeR = 0.011 }
     ...bezier([0.71, 0.06], [0.665, 0.14], [0.54, 0.185]),
     ...bezier([0.54, 0.185], [0.585, 0.12], [0.6, 0.065]).slice(1)
   ]
-  const pelvic = [...bezier([0.41, 0.04], [0.37, 0.08], [0.31, 0.088]), ...bezier([0.31, 0.088], [0.335, 0.06], [0.35, 0.035]).slice(1)]
+  const pelvic = [
+    ...bezier([0.41, 0.04], [0.37, 0.08], [0.31, 0.088]),
+    ...bezier([0.31, 0.088], [0.335, 0.06], [0.35, 0.035]).slice(1)
+  ]
   const tail = [
     ...bezier([0.15, 0.011], [0.07, 0.05], [-0.025, 0.082]),
     ...bezier([-0.025, 0.082], [0.04, 0.03], [0.09, 0.002]).slice(1),
@@ -182,8 +188,7 @@ function ascii(posed, { box, cols }) {
     const row = []
     for (let c = 0; c < cols; c++) {
       let hits = 0
-      for (const u of sub)
-        for (const v of sub) if (insideAny(posed, x0 + (c + u) * cw, y1 - (r + v) * ch)) hits++
+      for (const u of sub) for (const v of sub) if (insideAny(posed, x0 + (c + u) * cw, y1 - (r + v) * ch)) hits++
       row.push(hits / 9)
     }
     coverage.push(row)
@@ -255,7 +260,8 @@ function layerPaths(posed) {
   const point = ([x, y]) => `${x.toFixed(1)} ${(S - y).toFixed(1)}`
   const circle = ({ x, y, r }) => {
     const points = []
-    for (let k = 0; k < 32; k++) points.push([x + r * Math.cos((2 * Math.PI * k) / 32), y + r * Math.sin((2 * Math.PI * k) / 32)])
+    for (let k = 0; k < 32; k++)
+      points.push([x + r * Math.cos((2 * Math.PI * k) / 32), y + r * Math.sin((2 * Math.PI * k) / 32)])
     return `M${points.map(point).join('L')}Z`
   }
   const paths = posed.polygons.map((polygon) => `M${polygon.map(point).join('L')}Z`)
@@ -309,4 +315,3 @@ export const hammerheadLayers = ${JSON.stringify(layers, null, 2)} as const
 `
 )
 console.log(turn)
-
