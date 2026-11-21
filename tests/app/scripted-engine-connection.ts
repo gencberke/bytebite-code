@@ -392,7 +392,10 @@ export class ScriptedEngine implements EngineTransport {
       sessions: [],
       storage: null,
       runtimeRecoveryError: null,
-      setup: {
+      providerUpdates: { checksEnabled: true, entries: [], manualCommands: [] },
+      providerProfiles: [],
+      restartContinuations: [],
+      draft: {
         workModeRevision: 'r1',
         workModes: null,
         providerInstance: 'default',

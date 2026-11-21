@@ -235,7 +235,7 @@ async fn manual_recovery_is_offered_with_automation_off_and_resumes_the_original
     drop(engine);
     let engine = f.open();
     let mut subscription = engine.subscribe();
-    assert!(subscription.snapshot.restart_continuations.is_none());
+    assert!(subscription.snapshot.restart_continuations.is_empty());
     engine.start_provider_checks();
     let event = subscription.events.try_recv().unwrap();
     assert!(matches!(

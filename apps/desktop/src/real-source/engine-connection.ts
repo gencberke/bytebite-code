@@ -56,7 +56,7 @@ export function connectEngine(
         const active = new Set(update.profiles.map((profile) => profile.providerInstance))
         const retired = new Set(
           snapshot.providerProfiles
-            ?.filter((profile) => !active.has(profile.providerInstance))
+            .filter((profile) => !active.has(profile.providerInstance))
             .map((profile) => profile.providerInstance)
         )
         snapshot.providerProfiles = update.profiles
@@ -74,11 +74,11 @@ export function connectEngine(
       } else if (update.kind === 'providerUpdatesChanged') {
         snapshot.providerUpdates = update.updates
         summaryChanged = false
-      } else if (update.kind === 'draftChanged') snapshot.setup = update.setup
+      } else if (update.kind === 'draftChanged') snapshot.draft = update.draft
       else if (update.kind === 'storageChanged') snapshot.storage = update.storage
       else if (update.kind === 'runtimeRecoveryChanged') snapshot.runtimeRecoveryError = update.error
       else if (update.kind === 'restartContinuationChanged') {
-        const remaining = snapshot.restartContinuations?.filter((offer) => offer.sessionId !== update.sessionId) ?? []
+        const remaining = snapshot.restartContinuations.filter((offer) => offer.sessionId !== update.sessionId)
         snapshot.restartContinuations = update.continuation ? [...remaining, update.continuation] : remaining
         // Selected-Session control publishes this event directly.
         summaryChanged = false

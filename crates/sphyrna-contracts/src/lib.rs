@@ -349,13 +349,6 @@ pub struct Project {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct SessionDetail {
-    pub sequence: u32,
-    pub session: Session,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
 pub struct StorageState {
     pub path: String,
     pub error: Option<String>,
@@ -442,15 +435,11 @@ pub struct RestartContinuation {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub provider_updates: Option<ProviderUpdates>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub provider_profiles: Option<Vec<ProviderProfile>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub restart_continuations: Option<Vec<RestartContinuation>>,
+    pub provider_updates: ProviderUpdates,
+    #[serde(default)]
+    pub provider_profiles: Vec<ProviderProfile>,
+    #[serde(default)]
+    pub restart_continuations: Vec<RestartContinuation>,
     pub epoch: String,
     #[serde(default)]
     pub provider_checks: Vec<ProviderCheck>,
@@ -460,7 +449,7 @@ pub struct Snapshot {
     // u32 is represented exactly by both JSON and JavaScript. No u64/bigint seam.
     pub sequence: u32,
     pub sessions: Vec<SessionSummary>,
-    pub setup: Option<SetupState>,
+    pub draft: Option<DraftState>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -526,7 +515,7 @@ pub enum EntityUpdate {
         trim_start_bytes: u32,
     },
     DraftChanged {
-        setup: Option<SetupState>,
+        draft: Option<DraftState>,
     },
     StorageChanged {
         storage: StorageState,
@@ -606,7 +595,7 @@ pub enum EngineUpdate {
         runtime_present: bool,
     },
     DraftChanged {
-        setup: Option<SetupState>,
+        draft: Option<DraftState>,
     },
     StorageChanged {
         storage: StorageState,
@@ -1037,9 +1026,8 @@ pub struct ProviderManualUpdate {
 pub struct ProviderUpdates {
     pub checks_enabled: bool,
     pub entries: Vec<ProviderUpdate>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub manual_commands: Option<Vec<ProviderManualUpdate>>,
+    #[serde(default)]
+    pub manual_commands: Vec<ProviderManualUpdate>,
 }
 
 /// Catalog from the most recent successful check, not proof of current availability.
@@ -1070,7 +1058,7 @@ pub struct ProviderCheck {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct SetupState {
+pub struct DraftState {
     pub work_mode_revision: String,
     #[serde(default)]
     pub work_modes: Option<WorkModes>,
@@ -1232,7 +1220,7 @@ pub fn typescript() -> String {
         ProviderUpdate::decl(&config),
         ProviderManualUpdate::decl(&config),
         ProviderUpdates::decl(&config),
-        SetupState::decl(&config),
+        DraftState::decl(&config),
         FileChange::decl(&config),
         WorkStatus::decl(&config),
         WorkItem::decl(&config),
@@ -1275,8 +1263,6 @@ pub fn typescript() -> String {
         Command::decl(&config),
         CommandReceipt::decl(&config),
         SessionSummary::decl(&config),
-        SessionDetail::decl(&config),
-        EntityUpdate::decl(&config),
         EngineUpdate::decl(&config),
         ContentField::decl(&config),
         HistoryWindow::decl(&config),

@@ -271,18 +271,18 @@ impl Engine {
                 {
                     Self::cancel_queued_admissions(state, &session.summary.id, None);
                 }
-                if let Some(mut setup) = state
-                    .setup
+                if let Some(mut draft) = state
+                    .draft
                     .clone()
-                    .filter(|setup| setup.provider_instance == *previous)
+                    .filter(|draft| draft.provider_instance == *previous)
                 {
-                    state.setup_generation += 1;
-                    setup.work_mode_revision = id();
-                    setup.checking = false;
-                    setup.availability = None;
-                    setup.selection = None;
-                    setup.error = Some("Choose a provider for the draft".into());
-                    self.publish(state, EntityUpdate::DraftChanged { setup: Some(setup) });
+                    state.draft_generation += 1;
+                    draft.work_mode_revision = id();
+                    draft.checking = false;
+                    draft.availability = None;
+                    draft.selection = None;
+                    draft.error = Some("Choose a provider for the draft".into());
+                    self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
                 }
             }
         }

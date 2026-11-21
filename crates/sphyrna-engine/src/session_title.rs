@@ -1,5 +1,5 @@
 use super::local_errors::{ErrorProvider, LocalError};
-use super::{Engine, State, StoreRuntimeRegistry, id, setup};
+use super::{Engine, State, StoreRuntimeRegistry, draft, id};
 use sphyrna_contracts::{
     EntityUpdate, ModelSelection, ProviderAvailability, Setting, TITLE_MODEL_SETTING_KEY,
     TitleModelSelection,
@@ -60,7 +60,7 @@ fn title_choice(
     if let Some(reason) = &availability.title_unavailable_reason {
         return Err(reason.clone());
     }
-    let selection = setup::select(
+    let selection = draft::select(
         availability,
         &check.provider,
         Some(selection.model),

@@ -80,7 +80,9 @@ async function fixture() {
     sessions: summaries,
     storage: null,
     runtimeRecoveryError: null,
-    setup: { workspace: '/workspace' },
+    providerProfiles: [],
+    restartContinuations: [],
+    draft: { workspace: '/workspace' },
     providerChecks: [
       {
         providerInstance: 'default',

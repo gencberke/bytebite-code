@@ -469,7 +469,7 @@ async fn startup_checks_without_workspace_and_failure_can_be_retried() {
     let failed = check(&engine, "default");
     assert!(failed.error.unwrap().contains("not signed in"));
     assert!(failed.availability.is_none());
-    assert_eq!(engine.snapshot().setup.unwrap().workspace, "");
+    assert_eq!(engine.snapshot().draft.unwrap().workspace, "");
     assert_passive(&control);
     std::fs::write(control.join("auth-ready"), "yes").unwrap();
     let retry = Command::RecheckProvider {
@@ -483,7 +483,7 @@ async fn startup_checks_without_workspace_and_failure_can_be_retried() {
     let ready = check(&engine, "default");
     assert!(!ready.checking && ready.error.is_none());
     assert_eq!(ready.availability.unwrap().models[0].id, "scripted-model");
-    let setup = engine.snapshot().setup.unwrap();
+    let setup = engine.snapshot().draft.unwrap();
     assert_eq!(setup.selection.unwrap().model, "scripted-model");
     assert_eq!(setup.workspace, "");
     engine.start_provider_checks();
@@ -553,7 +553,7 @@ async fn workspace_change_and_instance_recheck_fence_old_and_other_results() {
     wait(|| check(&engine, "alpha-id").availability.is_some()).await;
     assert_eq!(check(&engine, "beta-id"), beta);
     assert_eq!(
-        engine.snapshot().setup.unwrap().selection.unwrap().model,
+        engine.snapshot().draft.unwrap().selection.unwrap().model,
         "scripted-model"
     );
     assert!(
@@ -608,7 +608,7 @@ async fn recheck_does_not_interrupt_a_bound_active_turn() {
     wait(|| {
         engine
             .snapshot()
-            .setup
+            .draft
             .as_ref()
             .is_some_and(|setup| setup.selection.is_some())
     })
@@ -658,7 +658,7 @@ async fn older_version_accepts_work_and_refreshes_the_catalog() {
     wait(|| {
         engine
             .snapshot()
-            .setup
+            .draft
             .is_some_and(|setup| setup.selection.is_some())
     })
     .await;
@@ -681,7 +681,7 @@ async fn older_version_accepts_work_and_refreshes_the_catalog() {
             })
             && engine
                 .snapshot()
-                .setup
+                .draft
                 .is_some_and(|setup| setup.selection.is_some())
     })
     .await;

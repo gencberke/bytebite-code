@@ -136,7 +136,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const now = usePresentationTime()
   const workspace = workspaceDraft.value
   const storageError = snapshot?.storage?.error
-  const setup = snapshot?.setup
+  const setup = snapshot?.draft
   const recoveryError = snapshot?.runtimeRecoveryError
   const draft = controller.composer.readDraft() ?? ''
   const session = state.control?.summary

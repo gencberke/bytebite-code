@@ -1,8 +1,8 @@
 use super::local_errors::{ErrorProvider, LocalError};
-use super::{Effect, Engine, RuntimeRecovery, State, StoreRuntimeRegistry, id, setup};
+use super::{Effect, Engine, RuntimeRecovery, State, StoreRuntimeRegistry, draft, id};
 use sphyrna_contracts::{
-    CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, ProviderAvailability, ProviderCatalog,
-    SessionSummary, SetupState,
+    CommandReceipt, DraftState, EngineEvent, EngineUpdate, EntityUpdate, ProviderAvailability,
+    ProviderCatalog, SessionSummary,
 };
 use sphyrna_provider::RuntimeRegistry;
 use std::path::PathBuf;
@@ -28,11 +28,11 @@ impl Drop for CheckDirectory {
     }
 }
 
-fn target(setup: &SetupState) -> Option<PathBuf> {
-    if setup.workspace.is_empty() {
+fn target(draft: &DraftState) -> Option<PathBuf> {
+    if draft.workspace.is_empty() {
         return None;
     }
-    std::fs::canonicalize(&setup.workspace)
+    std::fs::canonicalize(&draft.workspace)
         .ok()
         .filter(|path| path.is_dir())
 }
@@ -185,12 +185,12 @@ impl Engine {
             check.error = Some(error.into());
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }
-        if let Some(mut setup) = state.setup.clone() {
-            setup.checking = false;
-            setup.availability = None;
-            setup.selection = None;
-            setup.error = Some(error.into());
-            self.publish(state, EntityUpdate::DraftChanged { setup: Some(setup) });
+        if let Some(mut draft) = state.draft.clone() {
+            draft.checking = false;
+            draft.availability = None;
+            draft.selection = None;
+            draft.error = Some(error.into());
+            self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
         }
     }
 
@@ -214,37 +214,37 @@ impl Engine {
 
     pub(super) fn start_unchecked_instance(&self, state: &mut State, instance: String) {
         if state
-            .setup
+            .draft
             .as_ref()
-            .is_some_and(|setup| setup.provider_instance == instance)
+            .is_some_and(|draft| draft.provider_instance == instance)
         {
-            let Some(mut setup) = state.setup.clone() else {
+            let Some(mut draft) = state.draft.clone() else {
                 return;
             };
-            state.setup_generation += 1;
-            let generation = state.setup_generation;
-            let workspace = target(&setup);
-            if workspace.is_none() && !setup.workspace.is_empty() {
-                setup.checking = false;
-                setup.availability = None;
-                setup.selection = None;
-                setup.error = Some("Choose an existing workspace directory".into());
-                self.publish(state, EntityUpdate::DraftChanged { setup: Some(setup) });
+            state.draft_generation += 1;
+            let generation = state.draft_generation;
+            let workspace = target(&draft);
+            if workspace.is_none() && !draft.workspace.is_empty() {
+                draft.checking = false;
+                draft.availability = None;
+                draft.selection = None;
+                draft.error = Some("Choose an existing workspace directory".into());
+                self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
                 self.inspect_instance(state, instance, None, None, None, None);
                 return;
             }
-            setup.checking = true;
-            setup.availability = None;
-            setup.selection = None;
-            setup.error = None;
-            self.publish(state, EntityUpdate::DraftChanged { setup: Some(setup) });
+            draft.checking = true;
+            draft.availability = None;
+            draft.selection = None;
+            draft.error = None;
+            self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
             self.inspect_instance(
                 state,
                 instance,
                 Some(generation),
                 workspace,
-                state.setup_model.clone(),
-                state.setup_effort.clone(),
+                state.draft_model.clone(),
+                state.draft_effort.clone(),
             );
         } else {
             self.inspect_instance(state, instance, None, None, None, None);
@@ -275,32 +275,32 @@ impl Engine {
             return None;
         }
         receipt.accepted = true;
-        let Some(mut setup) = state
-            .setup
+        let Some(mut draft) = state
+            .draft
             .clone()
-            .filter(|setup| setup.provider_instance == instance)
+            .filter(|draft| draft.provider_instance == instance)
         else {
             return Some(Effect::RecheckSecondary {
                 provider_instance: instance,
             });
         };
-        let workspace = target(&setup);
-        if workspace.is_none() && !setup.workspace.is_empty() {
+        let workspace = target(&draft);
+        if workspace.is_none() && !draft.workspace.is_empty() {
             return Some(Effect::RecheckSecondary {
                 provider_instance: instance,
             });
         }
-        state.setup_generation += 1;
-        setup.checking = true;
-        setup.availability = None;
-        setup.selection = None;
-        setup.error = None;
-        changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+        state.draft_generation += 1;
+        draft.checking = true;
+        draft.availability = None;
+        draft.selection = None;
+        draft.error = None;
+        changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
         Some(Effect::Inspect {
-            generation: state.setup_generation,
+            generation: state.draft_generation,
             workspace,
-            model: state.setup_model.clone(),
-            effort: state.setup_effort.clone(),
+            model: state.draft_model.clone(),
+            effort: state.draft_effort.clone(),
         })
     }
 
@@ -313,9 +313,9 @@ impl Engine {
         effort: Option<String>,
     ) {
         let Some(instance) = state
-            .setup
+            .draft
             .as_ref()
-            .map(|setup| setup.provider_instance.clone())
+            .map(|draft| draft.provider_instance.clone())
         else {
             return;
         };
@@ -326,7 +326,7 @@ impl Engine {
         &self,
         state: &mut State,
         instance: String,
-        setup_generation: Option<u64>,
+        draft_generation: Option<u64>,
         workspace: Option<PathBuf>,
         model: Option<String>,
         effort: Option<String>,
@@ -358,17 +358,17 @@ impl Engine {
                 check.error = Some(error.into());
                 self.publish(state, EntityUpdate::ProviderCheckChanged { check });
             }
-            if setup_generation.is_some_and(|generation| generation == state.setup_generation)
-                && let Some(mut setup) = state
-                    .setup
+            if draft_generation.is_some_and(|generation| generation == state.draft_generation)
+                && let Some(mut draft) = state
+                    .draft
                     .clone()
                     .filter(|s| s.provider_instance == instance)
             {
-                setup.checking = false;
-                setup.availability = None;
-                setup.selection = None;
-                setup.error = Some(error.into());
-                self.publish(state, EntityUpdate::DraftChanged { setup: Some(setup) });
+                draft.checking = false;
+                draft.availability = None;
+                draft.selection = None;
+                draft.error = Some(error.into());
+                self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
             }
             return;
         };
@@ -439,32 +439,32 @@ impl Engine {
             }
             engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
             engine.probe_installation(&mut state, &job_instance);
-            if setup_generation.is_some_and(|expected| state.setup_generation == expected)
-                && let Some(mut setup) = state
-                    .setup
+            if draft_generation.is_some_and(|expected| state.draft_generation == expected)
+                && let Some(mut draft) = state
+                    .draft
                     .clone()
-                    .filter(|setup| setup.provider_instance == job_instance)
+                    .filter(|draft| draft.provider_instance == job_instance)
             {
-                setup.checking = false;
+                draft.checking = false;
                 match result {
                     Ok(availability) => {
-                        match setup::select(&availability, &setup.provider, model, effort) {
+                        match draft::select(&availability, &draft.provider, model, effort) {
                             Ok(selection) => {
-                                state.setup_model = Some(selection.model.clone());
-                                state.setup_effort = selection.effort.clone();
-                                setup.selection = Some(selection);
+                                state.draft_model = Some(selection.model.clone());
+                                state.draft_effort = selection.effort.clone();
+                                draft.selection = Some(selection);
                             }
-                            Err(error) => setup.error = Some(error),
+                            Err(error) => draft.error = Some(error),
                         }
-                        setup.availability = Some(availability);
+                        draft.availability = Some(availability);
                     }
                     Err(error) => {
-                        setup.error = Some(error);
+                        draft.error = Some(error);
                     }
                 }
                 engine.publish(
                     &mut state,
-                    EntityUpdate::DraftChanged { setup: Some(setup) },
+                    EntityUpdate::DraftChanged { draft: Some(draft) },
                 );
             }
         });

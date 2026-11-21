@@ -72,13 +72,13 @@ impl Engine {
                 .map(|(availability, _)| availability.models.as_slice())
         } else {
             state
-                .setup
+                .draft
                 .as_ref()
-                .filter(|setup| {
-                    setup.provider_instance == session.detail.provider_instance
-                        && setup.provider == session.detail.provider
+                .filter(|draft| {
+                    draft.provider_instance == session.detail.provider_instance
+                        && draft.provider == session.detail.provider
                 })
-                .and_then(|setup| setup.availability.as_ref())
+                .and_then(|draft| draft.availability.as_ref())
                 .map(|availability| availability.models.as_slice())
         };
         let enqueue = matches!(&command, sphyrna_queue::Command::Enqueue { .. });

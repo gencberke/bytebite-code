@@ -23,9 +23,9 @@ test('a draft provider refusal cannot block a saved Session on another ready ins
     engine.emit({ kind: 'providerCheckChanged', check: broken })
     engine.emit({
       kind: 'draftChanged',
-      setup: { ...engine.snapshot.setup, providerInstance: 'claude-default', provider: 'Claude', error: reason }
+      draft: { ...engine.snapshot.draft, providerInstance: 'claude-default', provider: 'Claude', error: reason }
     })
-    assert.match(f.controller.read().snapshot.setup.error, /incompatible/i)
+    assert.match(f.controller.read().snapshot.draft.error, /incompatible/i)
     assert.equal(f.controller.block, undefined)
     f.controller.setDraft('Continue the original Codex Session')
     await f.controller.send()
@@ -58,7 +58,10 @@ test('an updating provider refuses new text without replacing a running Turn or 
     /** @type {ProviderUpdates} */
     const updating = {
       checksEnabled: true,
-      entries: [{ providerInstance: 'default', state: 'updating', currentVersion: '0.167.0', latestVersion: '0.170.0' }]
+      entries: [
+        { providerInstance: 'default', state: 'updating', currentVersion: '0.167.0', latestVersion: '0.170.0' }
+      ],
+      manualCommands: []
     }
     engine.emit({ kind: 'providerUpdatesChanged', updates: updating })
     assert.deepEqual(f.controller.block, { kind: 'provider-updating', provider: 'Codex' })

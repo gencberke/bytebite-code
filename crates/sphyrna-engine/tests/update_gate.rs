@@ -200,7 +200,9 @@ fn update_state(engine: &Engine) -> Option<(ProviderUpdateState, Option<String>)
         .subscribe()
         .snapshot
         .provider_updates
-        .and_then(|updates| updates.entries.into_iter().next())
+        .entries
+        .into_iter()
+        .next()
         .map(|entry| (entry.state, entry.output))
 }
 
@@ -245,8 +247,8 @@ async fn every_guarded_command_waits_for_the_update_and_stop_does_not() {
         engine
             .subscribe()
             .snapshot
-            .setup
-            .is_some_and(|setup| setup.selection.is_some() && !setup.checking)
+            .draft
+            .is_some_and(|draft| draft.selection.is_some() && !draft.checking)
     })
     .await;
 
@@ -422,8 +424,8 @@ async fn continuing_an_interrupted_turn_waits_for_the_update() {
         engine
             .subscribe()
             .snapshot
-            .setup
-            .is_some_and(|setup| setup.selection.is_some() && !setup.checking)
+            .draft
+            .is_some_and(|draft| draft.selection.is_some() && !draft.checking)
     })
     .await;
     let start = engine.dispatch(Command::StartSession {

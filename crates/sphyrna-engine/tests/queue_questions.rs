@@ -816,9 +816,9 @@ async fn version_fixture() -> (TempDir, Arc<VersionGate>, Arc<VersionPeer>, Engi
     timeout(Duration::from_secs(5), async {
         while engine
             .snapshot()
-            .setup
+            .draft
             .as_ref()
-            .is_none_or(|setup| setup.selection.is_none())
+            .is_none_or(|draft| draft.selection.is_none())
         {
             sleep(Duration::from_millis(10)).await;
         }

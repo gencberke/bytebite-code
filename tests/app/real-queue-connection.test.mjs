@@ -34,7 +34,9 @@ test('connection publishes each queue with its corresponding Session snapshot an
     sessions: [summary],
     storage: null,
     runtimeRecoveryError: null,
-    setup: { workspace: '/workspace' },
+    providerProfiles: [],
+    restartContinuations: [],
+    draft: { workspace: '/workspace' },
     providerChecks: [
       {
         providerInstance: 'default',

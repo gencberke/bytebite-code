@@ -217,8 +217,8 @@ impl Fixture {
                 .engine
                 .subscribe()
                 .snapshot
-                .setup
-                .is_some_and(|setup| setup.selection.is_some() && !setup.checking)
+                .draft
+                .is_some_and(|draft| draft.selection.is_some() && !draft.checking)
         })
         .await;
         fixture
@@ -400,16 +400,19 @@ async fn an_updating_provider_refuses_the_direct_send_and_holds_the_queue_head_u
             .subscribe()
             .snapshot
             .provider_updates
-            .and_then(|updates| updates.entries.into_iter().next())
+            .entries
+            .into_iter()
+            .next()
             .filter(|entry| entry.output.as_deref() == Some("Installer started"))
             .map(|entry| entry.state)
     };
     wait(|| {
-        fx.engine
+        !fx.engine
             .subscribe()
             .snapshot
             .provider_updates
-            .is_some_and(|updates| !updates.entries.is_empty())
+            .entries
+            .is_empty()
     })
     .await;
     fx.dispatch_accepted(Command::UpdateProviders {

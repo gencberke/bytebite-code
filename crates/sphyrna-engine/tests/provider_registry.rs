@@ -530,8 +530,8 @@ async fn broken_provider_rejects_first_send_and_saved_followup_without_a_turn() 
     wait(|| {
         engine
             .snapshot()
-            .setup
-            .is_some_and(|setup| setup.selection.is_some())
+            .draft
+            .is_some_and(|draft| draft.selection.is_some())
     })
     .await;
     let first_refused = start(&engine, "refuse-new");
@@ -570,8 +570,8 @@ async fn configure_ready(engine: &Engine, workspace: &std::path::Path, instance:
         engine
             .subscribe()
             .snapshot
-            .setup
-            .is_some_and(|setup| !setup.checking && setup.selection.is_some())
+            .draft
+            .is_some_and(|draft| !draft.checking && draft.selection.is_some())
     })
     .await;
 }
@@ -621,13 +621,13 @@ async fn selected_provider_owns_draft_and_sessions_without_changing_saved_contin
     configure_ready(&engine, workspace.path(), "alpha-id").await;
     let alpha_session = start(&engine, "start-alpha").session_id.unwrap();
     settled(&engine, &alpha_session, 1).await;
-    let before = engine.subscribe().snapshot.setup.unwrap();
+    let before = engine.subscribe().snapshot.draft.unwrap();
     let invalid = engine.dispatch(Command::SelectProvider {
         command_id: "invalid".into(),
         provider_instance: "missing".into(),
     });
     assert!(!invalid.accepted);
-    assert_eq!(engine.subscribe().snapshot.setup.unwrap(), before);
+    assert_eq!(engine.subscribe().snapshot.draft.unwrap(), before);
     assert!(
         engine
             .dispatch(Command::SelectProvider {
@@ -640,16 +640,16 @@ async fn selected_provider_owns_draft_and_sessions_without_changing_saved_contin
         engine
             .subscribe()
             .snapshot
-            .setup
+            .draft
             .is_some_and(|s| !s.checking && s.selection.is_some())
     })
     .await;
     let snapshot = engine.subscribe().snapshot;
-    let setup = snapshot.setup.unwrap();
-    assert_eq!(setup.provider_instance, "beta-id");
-    assert_eq!(setup.workspace, before.workspace);
-    assert_eq!(setup.project_id, before.project_id);
-    assert_eq!(setup.selection.unwrap().provider, "beta");
+    let draft = snapshot.draft.unwrap();
+    assert_eq!(draft.provider_instance, "beta-id");
+    assert_eq!(draft.workspace, before.workspace);
+    assert_eq!(draft.project_id, before.project_id);
+    assert_eq!(draft.selection.unwrap().provider, "beta");
     let beta_session = start(&engine, "start-beta").session_id.unwrap();
     settled(&engine, &beta_session, 1).await;
     assert_eq!(
@@ -717,7 +717,7 @@ async fn switching_during_check_cannot_overwrite_selected_draft() {
         engine
             .subscribe()
             .snapshot
-            .setup
+            .draft
             .is_some_and(|s| s.checking)
     })
     .await;
@@ -733,7 +733,7 @@ async fn switching_during_check_cannot_overwrite_selected_draft() {
         engine
             .subscribe()
             .snapshot
-            .setup
+            .draft
             .is_some_and(|s| !s.checking && s.selection.is_some())
     })
     .await;
@@ -750,19 +750,15 @@ async fn switching_during_check_cannot_overwrite_selected_draft() {
             .any(|check| check.provider_instance == "alpha-id" && check.availability.is_some())
     })
     .await;
-    let setup = engine.subscribe().snapshot.setup.unwrap();
-    assert_eq!(setup.provider_instance, "beta-id");
-    assert_eq!(setup.selection.unwrap().provider, "beta");
-    assert_eq!(setup.availability.unwrap().executable, "beta");
+    let draft = engine.subscribe().snapshot.draft.unwrap();
+    assert_eq!(draft.provider_instance, "beta-id");
+    assert_eq!(draft.selection.unwrap().provider, "beta");
+    assert_eq!(draft.availability.unwrap().executable, "beta");
     engine.shutdown().await;
 }
 
 fn active_profiles(engine: &Engine) -> Vec<ProviderProfile> {
-    engine
-        .subscribe()
-        .snapshot
-        .provider_profiles
-        .unwrap_or_default()
+    engine.subscribe().snapshot.provider_profiles
 }
 
 fn profile_config(name: &str, home: &std::path::Path) -> ProviderProfileConfig {
@@ -971,8 +967,8 @@ async fn named_profile_rebind_keeps_saved_conversations_and_reaping_on_the_origi
         engine
             .subscribe()
             .snapshot
-            .setup
-            .is_some_and(|setup| setup.selection.is_some())
+            .draft
+            .is_some_and(|draft| draft.selection.is_some())
     })
     .await;
     let created = start(&engine, "named-start");
@@ -1157,8 +1153,8 @@ async fn named_profile_edit_fences_stale_checks_and_admission_and_rejects_a_subs
         engine
             .subscribe()
             .snapshot
-            .setup
-            .is_some_and(|setup| setup.selection.is_some())
+            .draft
+            .is_some_and(|draft| draft.selection.is_some())
     })
     .await;
     let session = start(&engine, "start").session_id.unwrap();

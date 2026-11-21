@@ -1,7 +1,7 @@
 use serde_json::json;
 use sphyrna_contracts::{
-    AttachedMessageTarget, Command, ConnectionEvent, ProviderCapabilities, SettingsSnapshot,
-    Snapshot,
+    AttachedMessageTarget, Command, ConnectionEvent, ProviderCapabilities, ProviderUpdates,
+    SettingsSnapshot, Snapshot,
 };
 
 #[test]
@@ -60,9 +60,13 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
     );
     assert_eq!(
         serde_json::to_value(Snapshot {
-            provider_updates: None,
-            provider_profiles: None,
-            restart_continuations: None,
+            provider_updates: ProviderUpdates {
+                checks_enabled: true,
+                entries: vec![],
+                manual_commands: vec![],
+            },
+            provider_profiles: vec![],
+            restart_continuations: vec![],
             epoch: "run-1".into(),
             provider_checks: vec![],
             projects: vec![],
@@ -70,10 +74,10 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
             runtime_recovery_error: None,
             sequence: u32::MAX,
             sessions: vec![],
-            setup: None
+            draft: None
         })
         .unwrap(),
-        json!({"epoch":"run-1","providerChecks":[],"projects":[],"runtimeRecoveryError":null,"storage":null, "sequence": 4294967295_u32, "sessions": [], "setup":null})
+        json!({"providerUpdates":{"checksEnabled":true,"entries":[],"manualCommands":[]},"providerProfiles":[],"restartContinuations":[],"epoch":"run-1","providerChecks":[],"projects":[],"runtimeRecoveryError":null,"storage":null, "sequence": 4294967295_u32, "sessions": [], "draft":null})
     );
 }
 
@@ -125,7 +129,7 @@ fn entity_updates_keep_their_discriminators_and_fragment_boundary() {
         json!({"kind":"requestChanged","sessionId":"s","request":{"id":"r2","turnId":"t","providerReference":"native-question","itemId":null,"title":"Question","subject":"","isCommand":false,"reason":"","scope":"","details":"","options":[],"status":"pending","selectedOption":null,"responseSubmitted":false,"uncertain":false,"question":{"questions":[{"id":"q","header":"Header","prompt":"Pick","options":[{"id":"o1","label":"One","description":"Detail"},{"id":"o2","label":"Two"}],"multiSelect":true,"allowFreeText":true,"optional":false}],"answers":null}}}),
         json!({"kind":"contentAppended","sessionId":"s","itemId":"i","field":"text","fragment":"next","trimStartBytes":0}),
         json!({"kind":"contentAppended","sessionId":"s","itemId":"i","field":"output","fragment":"next output","trimStartBytes":6}),
-        json!({"kind":"draftChanged","setup":null}),
+        json!({"kind":"draftChanged","draft":null}),
         json!({"kind":"runtimeRecoveryChanged","error":"Recovering owned runtimes"}),
         json!({"kind":"storageChanged","storage":{"path":"/history.sqlite3","error":"write failed","fault":"writeFailed"}}),
     ];

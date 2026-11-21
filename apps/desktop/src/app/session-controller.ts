@@ -142,8 +142,8 @@ export class SessionController {
           changes: this.source.changes?.read(),
           workspaceChanges: this.source.workspaceChanges?.read(),
           ...(removed ? { draftProjectId: null } : {}),
-          ...(snapshot.setup && this.state.workspaceDraft.checked
-            ? { workspaceDraft: { value: snapshot.setup.workspace, checked: true } }
+          ...(snapshot.draft && this.state.workspaceDraft.checked
+            ? { workspaceDraft: { value: snapshot.draft.workspace, checked: true } }
             : {})
         })
         if (replaceHistory) {
@@ -743,7 +743,7 @@ export class SessionController {
 
   get block(): ComposerBlock | undefined {
     const { snapshot, control, selected, selectionPending, configurePending, workspaceDraft } = this.state
-    const setup = snapshot?.setup
+    const setup = snapshot?.draft
     const providers = this.source.providers?.read()
     const instanceId = selected ? control?.summary.providerInstance : providers?.selectedId
     const instance = providers?.instances.find((entry) => entry.id === instanceId)
@@ -816,7 +816,7 @@ export class SessionController {
       isCurrent: currentTarget,
       canSubmitDraft: () => currentTarget() && configureGeneration === this.configureGeneration,
       draft: selected ? undefined : { workspace: workspaceDraft.value, projectId: draftProjectId },
-      draftRevision: selected ? undefined : (this.state.snapshot?.setup?.workModeRevision ?? null),
+      draftRevision: selected ? undefined : (this.state.snapshot?.draft?.workModeRevision ?? null),
       turnId: control?.latestTurn?.id,
       block: this.block,
       beforeSend: () => {
@@ -913,7 +913,7 @@ export class SessionController {
         !workspaceDraft.checked ||
         workspaceDraft.value !== workspace ||
         configurePending ||
-        snapshot?.setup?.error
+        snapshot?.draft?.error
       )
         await this.chooseTarget(workspace, null)
     }

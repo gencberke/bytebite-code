@@ -121,7 +121,7 @@ async fn measured_codex_send_records_probe_spawn_output_and_answer() {
             .accepted
     );
     wait(&engine, |s| {
-        s.setup.as_ref().is_some_and(|x| x.selection.is_some())
+        s.draft.as_ref().is_some_and(|x| x.selection.is_some())
     })
     .await;
     let send = engine.dispatch(Command::StartSession {

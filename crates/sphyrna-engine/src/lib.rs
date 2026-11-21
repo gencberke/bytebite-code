@@ -3,6 +3,7 @@ mod attachment_content;
 mod attachments;
 mod continuation;
 mod directory_identity;
+mod draft;
 mod editor;
 mod history_canonical;
 mod history_index;
@@ -30,7 +31,6 @@ mod session_live;
 mod session_preview;
 mod session_state;
 mod session_title;
-mod setup;
 mod steering;
 mod turn_start;
 mod workspace_changes;
@@ -71,8 +71,15 @@ pub struct Subscription {
 pub struct HistorySnapshot {
     pub sequence: u32,
     pub sessions: Vec<Session>,
-    pub setup: Option<SetupState>,
+    pub draft: Option<DraftState>,
     pub storage: Option<StorageState>,
+}
+/// One Session's full diagnostic state at a sequence; integration tests only.
+#[cfg(any(test, feature = "diagnostics"))]
+#[derive(Clone, Debug, PartialEq)]
+pub struct SessionDetail {
+    pub sequence: u32,
+    pub session: Session,
 }
 struct Runtime {
     controls: mpsc::UnboundedSender<ProviderControl>,
@@ -130,9 +137,9 @@ struct State {
     providers: ProviderRegistry,
     provider_checks: BTreeMap<String, ProviderCheck>,
     maintenance: provider_maintenance::Maintenance,
-    setup: Option<SetupState>,
-    setup_model: Option<String>,
-    setup_effort: Option<String>,
+    draft: Option<DraftState>,
+    draft_model: Option<String>,
+    draft_effort: Option<String>,
     selected_session: Option<String>,
     runtime_recovery_error: Option<RuntimeRecovery>,
     startup_checks_started: bool,
@@ -158,7 +165,7 @@ struct State {
     startup_check_waiter: Option<JoinHandle<()>>,
 
     // Fences: counters that let work started earlier see that its inputs changed.
-    setup_generation: u64,
+    draft_generation: u64,
     provider_check_generations: HashMap<String, u64>,
     provider_observed_versions: HashMap<String, (u64, String)>,
     provider_check_attempted: HashSet<String>,
@@ -198,19 +205,16 @@ impl State {
                 })
     }
     fn snapshot(&self) -> Snapshot {
-        let restart_continuations: Vec<_> = self
-            .order
-            .iter()
-            .filter_map(|id| self.restart_view(id))
-            .collect();
         Snapshot {
-            provider_updates: Some(self.provider_updates()),
-            restart_continuations: (!restart_continuations.is_empty())
-                .then_some(restart_continuations),
+            provider_updates: self.provider_updates(),
+            restart_continuations: self
+                .order
+                .iter()
+                .filter_map(|id| self.restart_view(id))
+                .collect(),
             epoch: self.epoch.clone(),
             provider_checks: self.provider_checks.values().cloned().collect(),
-            provider_profiles: (!self.providers.active_profiles.is_empty())
-                .then(|| self.providers.active_profiles.clone()),
+            provider_profiles: self.providers.active_profiles.clone(),
             projects: self.ordered_projects(),
             runtime_recovery_error: self
                 .runtime_recovery_error
@@ -222,7 +226,7 @@ impl State {
                 .iter()
                 .filter_map(|id| self.sessions.get(id).map(SessionState::visible_summary))
                 .collect(),
-            setup: self.setup.clone(),
+            draft: self.draft.clone(),
             storage: self.storage.clone(),
         }
     }
@@ -353,7 +357,7 @@ impl State {
                     }
                 }
             }
-            EntityUpdate::DraftChanged { setup } => self.setup = setup.clone(),
+            EntityUpdate::DraftChanged { draft } => self.draft = draft.clone(),
             EntityUpdate::StorageChanged { storage } => self.storage = Some(storage.clone()),
             EntityUpdate::RuntimeRecoveryChanged { error } => {
                 self.runtime_recovery_error = error.as_deref().map(RuntimeRecovery::from)
@@ -435,7 +439,7 @@ type AdmissionWorker = std::thread::JoinHandle<AdmissionResult>;
 /// The race fences admission captures before the provider version probe and
 /// checks after it, once the lock is held again.
 struct AdmissionFences {
-    setup_generation: u64,
+    draft_generation: u64,
     binding_revision: Option<String>,
     check_generation: u64,
     update_revision: u64,
@@ -443,7 +447,7 @@ struct AdmissionFences {
 impl AdmissionFences {
     fn capture(state: &State, provider_instance: &str) -> Self {
         Self {
-            setup_generation: state.setup_generation,
+            draft_generation: state.draft_generation,
             binding_revision: state
                 .providers
                 .binding_revision(provider_instance)
@@ -456,8 +460,8 @@ impl AdmissionFences {
             update_revision: state.update_revision(provider_instance),
         }
     }
-    fn setup_changed(&self, state: &State) -> bool {
-        self.setup_generation != state.setup_generation
+    fn draft_changed(&self, state: &State) -> bool {
+        self.draft_generation != state.draft_generation
     }
     fn binding_changed(&self, state: &State, provider_instance: &str) -> bool {
         self.binding_revision.as_deref() != state.providers.binding_revision(provider_instance)
@@ -680,7 +684,7 @@ impl Engine {
     ) -> Self {
         let descriptor = providers.primary().descriptor();
         let provider_checks = providers.checks().collect();
-        let setup = descriptor.requires_setup.then(|| SetupState {
+        let draft = descriptor.requires_setup.then(|| DraftState {
             work_mode_revision: id(),
             work_modes: providers
                 .primary()
@@ -728,9 +732,9 @@ impl Engine {
             selected_session: None,
             order: vec![],
             active_workspaces: HashMap::new(),
-            setup,
-            setup_model: None,
-            setup_effort: None,
+            draft,
+            draft_model: None,
+            draft_effort: None,
             storage: path.as_ref().map(|p| StorageState {
                 path: p.clone(),
                 error: None,
@@ -740,7 +744,7 @@ impl Engine {
             finishing_runtimes: vec![],
             finishing_sessions: HashSet::new(),
             closing: false,
-            setup_generation: 0,
+            draft_generation: 0,
             runtime_recovery_error: None,
             restart_ready: false,
         };
@@ -923,7 +927,7 @@ impl Engine {
         HistorySnapshot {
             sequence: s.sequence,
             sessions,
-            setup: s.setup.clone(),
+            draft: s.draft.clone(),
             storage,
         }
     }
@@ -1189,7 +1193,7 @@ impl Engine {
                         output_dropped_bytes,
                     }
                 }
-                EntityUpdate::DraftChanged { setup } => EngineUpdate::DraftChanged { setup },
+                EntityUpdate::DraftChanged { draft } => EngineUpdate::DraftChanged { draft },
                 EntityUpdate::StorageChanged { storage } => {
                     EngineUpdate::StorageChanged { storage }
                 }
@@ -1809,15 +1813,15 @@ impl Engine {
                             .sessions
                             .get(id)
                             .map(|s| s.detail.provider_instance.clone()),
-                        None => state.setup.as_ref().map(|s| s.provider_instance.clone()),
+                        None => state.draft.as_ref().map(|s| s.provider_instance.clone()),
                     };
                     let target_matches = instance.as_deref()
                         == Some(expected_provider_instance.as_str())
                         && match &session_id {
                             Some(_) => expected_draft_revision.is_none(),
-                            None => state.setup.as_ref().is_some_and(|setup| {
+                            None => state.draft.as_ref().is_some_and(|draft| {
                                 expected_draft_revision.as_deref()
-                                    == Some(setup.work_mode_revision.as_str())
+                                    == Some(draft.work_mode_revision.as_str())
                             }),
                         };
                     let catalog = instance
@@ -1842,11 +1846,11 @@ impl Engine {
                                 receipt.error = Some("Session not found".into());
                             }
                         } else if let Some(label) = catalog.label(&modes) {
-                            if let Some(mut setup) = state.setup.clone() {
-                                setup.runtime_mode = label;
-                                setup.work_mode_revision = id();
-                                setup.work_modes = Some(modes);
-                                changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+                            if let Some(mut draft) = state.draft.clone() {
+                                draft.runtime_mode = label;
+                                draft.work_mode_revision = id();
+                                draft.work_modes = Some(modes);
+                                changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
                             }
                             receipt.accepted = true;
                         } else {
@@ -1870,7 +1874,7 @@ impl Engine {
                             &mut state,
                             &mut receipt,
                             &mut changes,
-                            setup::DraftTarget {
+                            draft::DraftTarget {
                                 workspace,
                                 project_id,
                             },
@@ -1917,18 +1921,18 @@ impl Engine {
                 Command::RemoveProject { project_id, .. } => {
                     self.remove_project(&state, &mut receipt, &mut changes, project_id.clone());
                     if receipt.accepted
-                        && let Some(mut setup) = state.setup.clone()
-                        && setup.project_id.as_ref() == Some(&project_id)
+                        && let Some(mut draft) = state.draft.clone()
+                        && draft.project_id.as_ref() == Some(&project_id)
                     {
-                        setup.project_id = None;
+                        draft.project_id = None;
                         if self.0.managed_workspace_root.is_some() {
-                            setup.workspace.clear();
+                            draft.workspace.clear();
                         }
-                        setup.checking = false;
-                        setup.selection = None;
-                        setup.availability = None;
-                        setup.error = Some("Project removed; choose a new target".into());
-                        changes.push(EntityUpdate::DraftChanged { setup: Some(setup) });
+                        draft.checking = false;
+                        draft.selection = None;
+                        draft.availability = None;
+                        draft.error = Some("Project removed; choose a new target".into());
+                        changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
                         effect = Some(Effect::InvalidateTarget);
                     }
                 }
@@ -2151,17 +2155,17 @@ impl Engine {
                     expected_draft_revision,
                     ..
                 } => {
-                    let provider_instance = state.setup.as_ref().map_or_else(
+                    let provider_instance = state.draft.as_ref().map_or_else(
                         || state.providers.primary_id(),
-                        |setup| setup.provider_instance.as_str(),
+                        |draft| draft.provider_instance.as_str(),
                     );
                     // A retried first message must not start in a target or provider the
                     // renderer never saw; the saved receipt above still answers repeats.
                     if expected_draft_revision.as_deref().is_some_and(|expected| {
                         state
-                            .setup
+                            .draft
                             .as_ref()
-                            .is_none_or(|setup| setup.work_mode_revision != expected)
+                            .is_none_or(|draft| draft.work_mode_revision != expected)
                     }) {
                         receipt.error = Some(
                             "The draft changed before this message was sent. Send it again from the current draft."
@@ -2191,7 +2195,7 @@ impl Engine {
                         };
                         if let Some(workspace) = workspace {
                             let provider_instance = state
-                                .setup
+                                .draft
                                 .as_ref()
                                 .map(|s| s.provider_instance.clone())
                                 .unwrap_or_else(|| state.providers.primary_id().to_string());
@@ -2203,7 +2207,7 @@ impl Engine {
                                 return receipt;
                             };
                             let selection = state
-                                .setup
+                                .draft
                                 .as_ref()
                                 .and_then(|s| s.selection.clone())
                                 .unwrap_or(ModelSelection {
@@ -2237,7 +2241,7 @@ impl Engine {
                                     item_position: 0,
                                     model_selection: selection.clone(),
                                     work_modes: state
-                                        .setup
+                                        .draft
                                         .as_ref()
                                         .and_then(|s| s.work_modes.clone()),
                                     runtime_mode: RuntimeModeLabel::FromWorkModes {
@@ -2268,7 +2272,7 @@ impl Engine {
                                 latest_steer: None,
                                 next_work_modes: turn.work_modes.clone(),
                                 queue: MessageQueue::default(),
-                                project_id: state.setup.as_ref().and_then(|s| s.project_id.clone()),
+                                project_id: state.draft.as_ref().and_then(|s| s.project_id.clone()),
                                 pinned: false,
                                 unread: false,
                                 id: session_id.clone(),
@@ -2676,9 +2680,9 @@ impl Engine {
                 self.refresh_provider_profile(state, previous, current);
             }
             Effect::InvalidateTarget => {
-                state.setup_generation += 1;
+                state.draft_generation += 1;
                 let id = state
-                    .setup
+                    .draft
                     .as_ref()
                     .map(|s| s.provider_instance.clone())
                     .unwrap_or_else(|| state.providers.primary_id().to_string());

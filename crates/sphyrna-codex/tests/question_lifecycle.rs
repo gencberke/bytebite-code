@@ -70,7 +70,7 @@ impl Harness {
                 .accepted
         );
         self.wait(|s| {
-            s.setup
+            s.draft
                 .as_ref()
                 .is_some_and(|setup| setup.selection.is_some())
         })

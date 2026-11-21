@@ -246,12 +246,7 @@ impl Fixture {
             config: profile_config("Named", home),
         });
         assert!(add.accepted, "{add:?}");
-        let profile = engine
-            .subscribe()
-            .snapshot
-            .provider_profiles
-            .unwrap()
-            .remove(0);
+        let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
         let select = engine.dispatch(Command::SelectProvider {
             command_id: "select-profile".into(),
             provider_instance: profile.provider_instance.clone(),
@@ -264,7 +259,7 @@ impl Fixture {
                 .engine
                 .subscribe()
                 .snapshot
-                .setup
+                .draft
                 .unwrap()
                 .provider_instance,
             profile.provider_instance
@@ -277,8 +272,8 @@ impl Fixture {
             self.engine
                 .subscribe()
                 .snapshot
-                .setup
-                .is_some_and(|setup| setup.selection.is_some() && !setup.checking)
+                .draft
+                .is_some_and(|draft| draft.selection.is_some() && !draft.checking)
         })
         .await;
     }
@@ -384,7 +379,9 @@ async fn provider_update_during_the_check_refuses_the_first_message() {
             .subscribe()
             .snapshot
             .provider_updates
-            .and_then(|updates| updates.entries.into_iter().next())
+            .entries
+            .into_iter()
+            .next()
             .map(|entry| entry.state)
     };
     wait(|| update_state() == Some(ProviderUpdateState::Available)).await;
@@ -417,7 +414,7 @@ async fn work_mode_change_during_the_check_refuses_the_first_message() {
         .engine
         .subscribe()
         .snapshot
-        .setup
+        .draft
         .unwrap()
         .work_mode_revision;
     let change = fx.engine.dispatch(Command::ConfigureWorkModes {

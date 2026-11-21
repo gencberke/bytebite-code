@@ -2,16 +2,16 @@ import type {
   ApprovalRequest,
   Command,
   CommandReceipt,
+  ContentField,
+  DraftState,
   EngineEvent,
   EngineUpdate,
-  EntityUpdate,
   Item,
   ModelInfo,
   ModelSelection,
   Project,
   Session,
   SessionSummary,
-  SetupState,
   Snapshot,
   Turn
 } from '../generated/contracts'
@@ -35,6 +35,21 @@ import { mockAttachmentChoices } from './attachment-samples.ts'
 import type { AttachmentDraftContext, SessionMessageCommand } from '../app-source/session-source'
 import type { TitleModelSelection } from '../app-source/settings-source'
 import type { WorkOptions } from '../app-source/work-control-source'
+
+/** The mock world's write input: whole Turns, Items and requests, projected before publishing. */
+type MockWrite =
+  | Exclude<EngineUpdate, { kind: 'turnChanged' | 'itemChanged' | 'requestChanged' | 'contentAppended' }>
+  | { kind: 'turnChanged'; sessionId: string; turn: Turn }
+  | { kind: 'itemChanged'; sessionId: string; item: Item }
+  | { kind: 'requestChanged'; sessionId: string; request: ApprovalRequest }
+  | {
+      kind: 'contentAppended'
+      sessionId: string
+      itemId: string
+      field: ContentField
+      fragment: string
+      trimStartBytes: number
+    }
 
 export type PilotStage = 'launch' | 'working' | 'approval' | 'question' | 'finalizing' | 'settled'
 export type MockProfile = 'ready' | 'unavailable' | 'failure'
@@ -72,7 +87,7 @@ export class MockWorld {
   private nextId = 0
   private selected?: string
   private receipts = new Map<string, CommandReceipt>()
-  setup: SetupState
+  setup: DraftState
   stage: PilotStage = 'launch'
 
   readonly runId: number
@@ -169,7 +184,7 @@ export class MockWorld {
               const session = this.sessions.get(id)
               return session ? [this.changed(session)] : []
             }),
-            { kind: 'draftChanged', setup: this.setup }
+            { kind: 'draftChanged', draft: this.setup }
           ])
       })
     if (scenario === 'm1')
@@ -308,7 +323,7 @@ export class MockWorld {
       effort: selection.effort
     })
   }
-  private providerSetup(setup: SetupState, resetSelection = false): SetupState {
+  private providerSetup(setup: DraftState, resetSelection = false): DraftState {
     if (!this.providers) return setup
     const { selectedId, instances } = this.providers.read()
     const instance = instances.find((entry) => entry.id === selectedId)
@@ -356,7 +371,7 @@ export class MockWorld {
     const setup = this.providerSetup(this.setup, changed)
     this.workControl?.refreshCapabilities()
     this.publish([
-      { kind: 'draftChanged', setup },
+      { kind: 'draftChanged', draft: setup },
       ...[...this.sessions.values()].map((session) => this.changed(session))
     ])
   }
@@ -436,7 +451,10 @@ export class MockWorld {
       sequence: this.sequence,
       projects: [...this.projects.values()],
       sessions: [...this.sessions.values()].map((s) => this.summary(s)),
-      setup: this.setup,
+      providerUpdates: { checksEnabled: false, entries: [], manualCommands: [] },
+      providerProfiles: [],
+      restartContinuations: [],
+      draft: this.setup,
       storage:
         this.recoveryProfile === 'storage-failure'
           ? {
@@ -455,7 +473,7 @@ export class MockWorld {
     const session = this.sessions.get(id)
     return session ? structuredClone({ sequence: this.sequence, session }) : undefined
   }
-  private publish(updates: EntityUpdate[]) {
+  private publish(updates: MockWrite[]) {
     // First commit the complete transition, then publish it: every reader sees one world.
     for (const update of updates) {
       if (update.kind === 'projectChanged') this.projects.set(update.project.id, update.project)
@@ -464,7 +482,7 @@ export class MockWorld {
         this.sessions.delete(update.sessionId)
         if (this.selected === update.sessionId) this.revert?.navigationChanged(undefined)
         this.attachments?.removeSession(update.sessionId)
-      } else if (update.kind === 'draftChanged' && update.setup) this.setup = update.setup
+      } else if (update.kind === 'draftChanged' && update.draft) this.setup = update.draft
       else if ('sessionId' in update) {
         const session = this.sessions.get(update.sessionId)
         if (!session) continue
@@ -560,7 +578,7 @@ export class MockWorld {
     const events: EngineEvent[] = projected.map((update) => ({ sequence: ++this.sequence, update }))
     if (events.length) for (const listener of this.listeners) listener(events)
   }
-  private changed(session: Session): EntityUpdate {
+  private changed(session: Session): MockWrite {
     return { kind: 'sessionChanged', session: this.summary(session) }
   }
   private restoreTurn(sessionId: string, turnId: string) {
@@ -776,7 +794,7 @@ export class MockWorld {
     this.publish([
       ...session.requests
         .filter((request) => request.turnId === turn.id && request.status === 'pending')
-        .map((request): EntityUpdate => ({
+        .map((request): MockWrite => ({
           kind: 'requestChanged',
           sessionId: session.id,
           request: { ...request, status: 'cancelled', responseSubmitted: false }
@@ -802,7 +820,7 @@ export class MockWorld {
     session.turns = session.turns.map((t) => (t.id === turnId ? settled : t))
     session.unread = this.selected !== id
     session.lastActivityAtMs = this.clock.now()
-    const updates: EntityUpdate[] = []
+    const updates: MockWrite[] = []
     if (status === 'completed')
       updates.push({
         kind: 'itemChanged',
@@ -953,14 +971,14 @@ export class MockWorld {
             this.publish([
               {
                 kind: 'draftChanged',
-                setup: this.providerSetup({ ...this.setup, workspace: command.workspace, projectId: command.projectId })
+                draft: this.providerSetup({ ...this.setup, workspace: command.workspace, projectId: command.projectId })
               }
             ])
             this.clock.schedule(400, () => {
               if (generation !== this.setupGeneration) return
               this.setupPending = false
               const setup = modelChange && choice ? { ...this.setup, selection: choice } : this.setup
-              this.publish([{ kind: 'draftChanged', setup: this.providerSetup(setup) }])
+              this.publish([{ kind: 'draftChanged', draft: this.providerSetup(setup) }])
             })
             break
           }
@@ -968,7 +986,7 @@ export class MockWorld {
           this.publish([
             {
               kind: 'draftChanged',
-              setup: {
+              draft: {
                 ...this.setup,
                 workspace: command.workspace,
                 projectId: command.projectId,
@@ -982,7 +1000,7 @@ export class MockWorld {
             this.publish([
               {
                 kind: 'draftChanged',
-                setup: {
+                draft: {
                   ...this.setup,
                   checking: false,
                   selection: {
@@ -1125,7 +1143,7 @@ export class MockWorld {
             position: this.projects.size
           }
           receipt.projectId = project.id
-          const updates: EntityUpdate[] = [{ kind: 'projectChanged', project }]
+          const updates: MockWrite[] = [{ kind: 'projectChanged', project }]
           if (command.kind === 'promoteFolder')
             for (const s of this.sessions.values())
               if (s.workspace === command.folder) {
@@ -1145,7 +1163,7 @@ export class MockWorld {
             break
           }
           if (command.kind === 'removeProject') {
-            const updates: EntityUpdate[] = [{ kind: 'projectRemoved', projectId: project.id }]
+            const updates: MockWrite[] = [{ kind: 'projectRemoved', projectId: project.id }]
             for (const s of this.sessions.values())
               if (s.projectId === project.id) {
                 s.projectId = null
@@ -1188,7 +1206,7 @@ export class MockWorld {
     this.recoveryProfile = profile
     for (const id of this.sessions.keys()) this.workControl?.started(id)
     this.publish([
-      { kind: 'draftChanged', setup: this.setup },
+      { kind: 'draftChanged', draft: this.setup },
       ...[...this.sessions.values()].map((session) => this.changed(session))
     ])
   }
@@ -1237,7 +1255,7 @@ export class MockWorld {
       this.publish([
         ...session.requests
           .filter((request) => expiredRequests.includes(request.id))
-          .map((request): EntityUpdate => ({
+          .map((request): MockWrite => ({
             kind: 'requestChanged',
             sessionId: session.id,
             request

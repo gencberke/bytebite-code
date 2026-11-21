@@ -304,7 +304,7 @@ test('mode commands capture the draft identity and receipts never replace a newe
     planRuntimeLabel: null
   }
   data.providerChecks[0].workModeCatalog = catalog
-  data.setup = partialWire({
+  data.draft = partialWire({
     providerInstance: 'codex',
     workModeRevision: 'draft-one',
     workModes: catalog.defaultModes
@@ -325,7 +325,7 @@ test('mode commands capture the draft identity and receipts never replace a newe
   assert.equal((await source.configureDraft({ interactionMode: 'plan' }, 'mode-two')).accepted, false)
   const changed = snapshot()
   changed.providerChecks[0] = { ...data.providerChecks[0], providerInstance: 'other' }
-  changed.setup = partialWire({
+  changed.draft = partialWire({
     providerInstance: 'other',
     workModeRevision: 'draft-two',
     workModes: catalog.defaultModes

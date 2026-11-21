@@ -602,11 +602,11 @@ async fn attached_first_message_is_refused_after_its_draft_moves() {
         ..Peer::default()
     });
     let engine = open(folder.path(), peer.clone());
-    let setup = || engine.subscribe().snapshot.setup.unwrap();
+    let draft = || engine.subscribe().snapshot.draft.unwrap();
     engine.start_provider_checks();
-    wait(|| setup().selection.is_some()).await;
+    wait(|| draft().selection.is_some()).await;
     let attachment = attach(&engine, None, "note.txt", b"draft attachment");
-    let read = setup().work_mode_revision;
+    let read = draft().work_mode_revision;
     let moved = engine.dispatch(Command::Configure {
         command_id: "elsewhere".into(),
         workspace: other.path().to_string_lossy().into(),
@@ -615,8 +615,8 @@ async fn attached_first_message_is_refused_after_its_draft_moves() {
         effort: None,
     });
     assert!(moved.accepted, "{moved:?}");
-    wait(|| setup().selection.is_some()).await;
-    assert_ne!(setup().work_mode_revision, read);
+    wait(|| draft().selection.is_some()).await;
+    assert_ne!(draft().work_mode_revision, read);
     let send = |command_id: &str, revision: String| {
         engine.dispatch(attached(
             command_id,
@@ -639,7 +639,7 @@ async fn attached_first_message_is_refused_after_its_draft_moves() {
     assert!(peer.requests.lock().unwrap().is_empty());
     assert!(engine.read_draft_attachment(None, &attachment.id).is_ok());
 
-    let current = send("current", setup().work_mode_revision);
+    let current = send("current", draft().work_mode_revision);
     assert!(current.accepted, "{current:?}");
     wait(|| peer.requests.lock().unwrap().len() == 1).await;
     engine.shutdown().await;

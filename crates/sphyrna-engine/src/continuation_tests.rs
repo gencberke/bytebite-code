@@ -280,7 +280,7 @@ async fn stale_turn_version_does_not_replace_newer_setup() {
     wait_for(|| {
         engine
             .snapshot()
-            .setup
+            .draft
             .as_ref()
             .and_then(|s| s.availability.as_ref())
             .is_some_and(|a| a.version == "A")
@@ -292,7 +292,7 @@ async fn stale_turn_version_does_not_replace_newer_setup() {
     wait_for(|| {
         engine
             .snapshot()
-            .setup
+            .draft
             .as_ref()
             .and_then(|s| s.availability.as_ref())
             .is_some_and(|a| a.version == "B")
@@ -300,9 +300,9 @@ async fn stale_turn_version_does_not_replace_newer_setup() {
     .await;
     provider.release.notify_one();
     settled(&engine, &session).await;
-    let setup = engine.snapshot().setup.unwrap();
-    assert_eq!(setup.availability.as_ref().unwrap().version, "B");
-    assert!(setup.selection.is_some());
+    let draft = engine.snapshot().draft.unwrap();
+    assert_eq!(draft.availability.as_ref().unwrap().version, "B");
+    assert!(draft.selection.is_some());
 
     let check = engine
         .subscribe()
@@ -313,8 +313,8 @@ async fn stale_turn_version_does_not_replace_newer_setup() {
         .unwrap();
     assert_eq!(check.availability.unwrap().version, "B");
     assert!(check.error.is_none());
-    let before = setup.clone();
-    let generation = engine.0.state.lock().unwrap().setup_generation;
+    let before = draft.clone();
+    let generation = engine.0.state.lock().unwrap().draft_generation;
     let rejected = engine.dispatch(Command::Configure {
         command_id: "missing-project".into(),
         workspace: workspace.path().to_string_lossy().into(),
@@ -324,11 +324,11 @@ async fn stale_turn_version_does_not_replace_newer_setup() {
     });
     assert!(!rejected.accepted);
     assert_eq!(
-        engine.snapshot().setup.unwrap(),
+        engine.snapshot().draft.unwrap(),
         before,
         "missing Project must not change the existing draft"
     );
-    assert_eq!(engine.0.state.lock().unwrap().setup_generation, generation);
+    assert_eq!(engine.0.state.lock().unwrap().draft_generation, generation);
     assert!(
         engine.detail(&session).unwrap().session.turns[0]
             .error
@@ -435,7 +435,7 @@ async fn preflight_fixture() -> (tempfile::TempDir, Arc<GatedPreflight>, Engine,
     wait_for(|| {
         engine
             .snapshot()
-            .setup
+            .draft
             .as_ref()
             .and_then(|s| s.availability.as_ref())
             .is_some_and(|a| a.version == "A")
@@ -507,18 +507,18 @@ async fn changed_setup_during_preflight_refuses_stale_send() {
     wait_for(|| {
         engine
             .snapshot()
-            .setup
+            .draft
             .as_ref()
             .and_then(|s| s.availability.as_ref())
             .is_some_and(|a| a.version == "B")
     })
     .await;
-    let before = engine.snapshot().setup.unwrap();
+    let before = engine.snapshot().draft.unwrap();
     provider.release();
     let receipt = pending.await.unwrap();
     assert!(!receipt.accepted);
     assert!(receipt.error.unwrap().contains("setup changed"));
-    assert_eq!(engine.snapshot().setup.unwrap(), before);
+    assert_eq!(engine.snapshot().draft.unwrap(), before);
     assert_eq!(engine.detail(&session).unwrap().session.turns.len(), 1);
     assert_eq!(provider.inner.calls.load(Ordering::SeqCst), 1);
     engine.shutdown().await;
@@ -737,7 +737,7 @@ async fn draft_modes_reach_first_provider_turn() {
     wait_for(|| {
         engine
             .snapshot()
-            .setup
+            .draft
             .as_ref()
             .is_some_and(|s| s.selection.is_some())
     })
@@ -752,12 +752,12 @@ async fn draft_modes_reach_first_provider_turn() {
                 command_id: "draft".into(),
                 session_id: None,
                 expected_provider_instance: "default".into(),
-                expected_draft_revision: Some(engine.snapshot().setup.unwrap().work_mode_revision),
+                expected_draft_revision: Some(engine.snapshot().draft.unwrap().work_mode_revision),
                 modes: modes.clone()
             })
             .accepted
     );
-    assert_eq!(engine.snapshot().setup.unwrap().runtime_mode, "full · Plan");
+    assert_eq!(engine.snapshot().draft.unwrap().runtime_mode, "full · Plan");
     let receipt = start(&engine);
     assert!(receipt.accepted, "{:?}", receipt.error);
     settled(&engine, &receipt.session_id.unwrap()).await;
@@ -948,7 +948,7 @@ async fn delayed_draft_modes_cannot_cross_provider_or_aba_revision() {
     let mut registry = ProviderRegistry::new("claude", provider.clone()).unwrap();
     registry.register("codex", provider).unwrap();
     let engine = Engine::new_with_registry(workspace.path().into(), registry);
-    let initial = engine.snapshot().setup.unwrap();
+    let initial = engine.snapshot().draft.unwrap();
     let stale = |command_id: &str| Command::ConfigureWorkModes {
         command_id: command_id.into(),
         session_id: None,
@@ -971,7 +971,7 @@ async fn delayed_draft_modes_cannot_cross_provider_or_aba_revision() {
     assert_eq!(
         engine
             .snapshot()
-            .setup
+            .draft
             .as_ref()
             .unwrap()
             .work_modes
@@ -989,7 +989,7 @@ async fn delayed_draft_modes_cannot_cross_provider_or_aba_revision() {
             .accepted
     );
     assert!(!engine.dispatch(stale("stale-aba")).accepted);
-    let current = engine.snapshot().setup.unwrap();
+    let current = engine.snapshot().draft.unwrap();
     assert_ne!(current.work_mode_revision, initial.work_mode_revision);
     assert!(
         engine

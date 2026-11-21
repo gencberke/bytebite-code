@@ -68,7 +68,7 @@ async fn process_stderr_stays_with_failed_turn_and_owned_children_are_reaped() {
         wait(|| {
             engine
                 .snapshot()
-                .setup
+                .draft
                 .is_some_and(|setup| !setup.checking && setup.selection.is_some())
         })
         .await;

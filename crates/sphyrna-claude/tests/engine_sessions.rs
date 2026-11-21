@@ -102,8 +102,8 @@ async fn wait(mut condition: impl FnMut() -> bool) {
 
 async fn ready(engine: &Engine, workspace: &Path) {
     engine.start_provider_checks();
-    wait(|| engine.snapshot().setup.is_some_and(|setup| !setup.checking)).await;
-    let setup = engine.snapshot().setup.unwrap();
+    wait(|| engine.snapshot().draft.is_some_and(|setup| !setup.checking)).await;
+    let setup = engine.snapshot().draft.unwrap();
     assert!(setup.selection.is_some(), "setup failed: {setup:?}");
     let receipt = engine.dispatch(Command::Configure {
         command_id: "select-haiku".into(),
@@ -196,7 +196,7 @@ async fn a_moved_newer_install_runs_the_next_turn_and_refreshes_the_catalog() {
     wait(|| {
         engine
             .snapshot()
-            .setup
+            .draft
             .and_then(|setup| setup.availability)
             .is_some_and(|availability| {
                 availability.executable == moved && availability.version == "2.1.312 (Claude Code)"
@@ -677,7 +677,7 @@ async fn claude_root_usage_and_tasks_survive_resume_without_counting_cumulative_
     wait(|| {
         engine
             .snapshot()
-            .setup
+            .draft
             .is_some_and(|setup| !setup.checking && setup.selection.is_some())
     })
     .await;
@@ -801,7 +801,6 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
         .subscribe()
         .snapshot
         .provider_profiles
-        .unwrap()
         .into_iter()
         .find(|profile| Some(&profile.id) == added.provider_profile_id.as_ref())
         .unwrap()
@@ -809,7 +808,7 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     wait(|| {
         let snapshot = engine.subscribe().snapshot;
         snapshot
-            .setup
+            .draft
             .is_some_and(|setup| !setup.checking && setup.selection.is_some())
             && snapshot.provider_checks.iter().any(|check| {
                 check.provider_instance == binding

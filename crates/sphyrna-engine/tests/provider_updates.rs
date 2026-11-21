@@ -246,7 +246,6 @@ fn entry(engine: &Engine, id: &str) -> Option<ProviderUpdate> {
         .subscribe()
         .snapshot
         .provider_updates
-        .unwrap()
         .entries
         .into_iter()
         .find(|entry| entry.provider_instance == id)
@@ -513,12 +512,7 @@ async fn an_accepted_update_keeps_its_profile_installation_until_settlement() {
         config: config(old_executable.clone()),
     });
     assert!(add.accepted, "{:?}", add.error);
-    let profile = engine
-        .subscribe()
-        .snapshot
-        .provider_profiles
-        .unwrap()
-        .remove(0);
+    let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
     state(&engine, "codex", ProviderUpdateState::Available).await;
     assert!(
         state(
@@ -549,12 +543,7 @@ async fn an_accepted_update_keeps_its_profile_installation_until_settlement() {
         expected_revision: profile.revision.clone(),
     });
     assert!(!removal.accepted);
-    let still_saved = engine
-        .subscribe()
-        .snapshot
-        .provider_profiles
-        .unwrap()
-        .remove(0);
+    let still_saved = engine.subscribe().snapshot.provider_profiles.remove(0);
     assert_eq!(
         still_saved.executable_path.as_deref(),
         Some(old_executable.as_str())
@@ -571,12 +560,7 @@ async fn an_accepted_update_keeps_its_profile_installation_until_settlement() {
     assert_eq!(replacement.installed.calls.load(SeqCst), 0);
     let saved = edit("edit-after-update");
     assert!(saved.accepted, "{:?}", saved.error);
-    let retargeted = engine
-        .subscribe()
-        .snapshot
-        .provider_profiles
-        .unwrap()
-        .remove(0);
+    let retargeted = engine.subscribe().snapshot.provider_profiles.remove(0);
     assert_eq!(
         retargeted.executable_path.as_deref(),
         Some(new_executable.as_str())
@@ -745,7 +729,6 @@ async fn a_second_request_during_an_update_is_covered_by_it() {
         .subscribe()
         .snapshot
         .provider_profiles
-        .unwrap()
         .remove(0)
         .provider_instance;
     state(&engine, "codex", ProviderUpdateState::Available).await;

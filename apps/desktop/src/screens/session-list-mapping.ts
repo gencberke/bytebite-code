@@ -1,4 +1,4 @@
-import type { Project, SessionSummary, SetupState } from '@/generated/contracts'
+import type { Project, SessionSummary, DraftState } from '@/generated/contracts'
 import type { ProjectColor, ProjectView, SessionRowView } from '@/components/session-list/session-list-view'
 import { draftTab } from '@/components/session-tabs/session-tabs'
 import type { SessionTabView } from '@/components/session-tabs/session-tab-strip'
@@ -98,7 +98,7 @@ export function recentFolders(sessions: SessionSummary[]) {
 }
 
 /** The provider catalog names a model for display; an id the catalog no longer lists shows as itself. */
-export function modelLabeller(setup: SetupState | null | undefined) {
+export function modelLabeller(setup: DraftState | null | undefined) {
   const models = setup?.availability?.models ?? []
   return (model: string) => models.find((candidate) => candidate.id === model)?.label ?? model
 }

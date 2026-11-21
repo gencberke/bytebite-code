@@ -14,7 +14,7 @@ const { createRealSessionSource, SessionController, ComposerFlow } = await impor
 const { partialWire } = await import('./wire-fixture.ts')
 /** @import { AttachmentTarget } from '../../apps/desktop/src/app-source/attachment-source.ts' */
 /** @import { ComposerSendMode } from '../../apps/desktop/src/app/composer-flow.ts' */
-/** @import { Command, CommandReceipt, EngineUpdate, MessageAttachment, ModelInfo, ModelSelection, ProviderCheck, SessionSummary, SetupState, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
+/** @import { Command, CommandReceipt, EngineUpdate, MessageAttachment, ModelInfo, ModelSelection, ProviderCheck, SessionSummary, DraftState, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
 /** @type {ModelSelection} */
 const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
@@ -44,7 +44,7 @@ const session = partialWire({
   steerableTurnId: 't1',
   queue: { entries: [], paused: false, pauseReason: null }
 })
-/** @type {(workspace: string, revision: string, providerInstance?: string) => SetupState} */
+/** @type {(workspace: string, revision: string, providerInstance?: string) => DraftState} */
 const setup = (workspace, revision, providerInstance = 'default') => ({
   workModeRevision: revision,
   workModes: null,
@@ -59,7 +59,7 @@ const setup = (workspace, revision, providerInstance = 'default') => ({
   runtimeMode: 'Default'
 })
 
-/** @param {{ sessions?: SessionSummary[]; draft?: SetupState }} [options] */
+/** @param {{ sessions?: SessionSummary[]; draft?: DraftState }} [options] */
 function startEngine({ sessions = [], draft } = {}) {
   const receipts = new Map()
   const attempts = new Map()
@@ -73,7 +73,9 @@ function startEngine({ sessions = [], draft } = {}) {
       sessions,
       storage: null,
       runtimeRecoveryError: null,
-      setup: draft,
+      providerProfiles: [],
+      restartContinuations: [],
+      draft: draft,
       providerChecks: [check('default', 'Codex'), check('other', 'Claude')]
     }),
     /** Every dispatch the host received, including repeats. */
@@ -91,10 +93,10 @@ function startEngine({ sessions = [], draft } = {}) {
       engine.snapshot = { ...engine.snapshot, sequence: engine.snapshot.sequence + 1 }
       engine.channel({ kind: 'update', event: { sequence: engine.snapshot.sequence, update } })
     },
-    /** @param {Partial<SetupState>} patch */
+    /** @param {Partial<DraftState>} patch */
     changeDraft(patch) {
-      engine.snapshot.setup = { ...engine.snapshot.setup, ...patch, workModeRevision: `changed-${++revisions}` }
-      engine.emit({ kind: 'draftChanged', setup: engine.snapshot.setup })
+      engine.snapshot.draft = { ...engine.snapshot.draft, ...patch, workModeRevision: `changed-${++revisions}` }
+      engine.emit({ kind: 'draftChanged', draft: engine.snapshot.draft })
     },
     /** @returns {CommandReceipt} */
     decide(command) {
@@ -110,7 +112,7 @@ function startEngine({ sessions = [], draft } = {}) {
       if (command.kind === 'configure') engine.changeDraft({ workspace: command.workspace, projectId: null })
       else if (command.kind === 'selectProvider') engine.changeDraft({ providerInstance: command.providerInstance })
       else if (command.kind === 'startSession') {
-        const current = engine.snapshot.setup
+        const current = engine.snapshot.draft
         if (command.expectedDraftRevision !== current.workModeRevision)
           return { ...receipt, accepted: false, error: 'The draft changed before this message was sent.' }
         const sessionId = `started-${engine.messages.length + 1}`

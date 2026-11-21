@@ -42,7 +42,7 @@ export function providerEntry(
       update && update.state !== 'updated'
         ? { ...updateDetails(update), state: update.state, pending: updatePending }
         : undefined,
-    manualUpdateCommand: updates?.manualCommands?.find((entry) => entry.providerInstance === instance.id)?.command,
+    manualUpdateCommand: updates?.manualCommands.find((entry) => entry.providerInstance === instance.id)?.command,
     capabilities: [
       instance.capabilities.questions ? 'Questions' : 'Questions unavailable',
       instance.capabilities.plan ? 'Plan' : 'Plan unavailable',

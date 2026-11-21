@@ -5,7 +5,7 @@ import { applicationSettingsView } from '../../apps/desktop/src/screens/settings
 import { RealProviders } from '../../apps/desktop/src/real-source/provider-source.ts'
 import { partialWire } from './wire-fixture.ts'
 /** @import { SettingsValues } from '../../apps/desktop/src/app-source/settings-source.ts' */
-/** @import { ModelInfo, ProviderAvailability, ProviderCheck, ProviderCompatibility, ProviderProfile, ProviderUpdate, SetupState, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
+/** @import { ModelInfo, ProviderAvailability, ProviderCheck, ProviderCompatibility, ProviderProfile, ProviderUpdate, DraftState, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
 /** @type {ModelInfo} */
 const model = { id: 'luna', label: 'Luna', efforts: ['medium'], defaultEffort: 'medium', isDefault: true }
@@ -28,8 +28,9 @@ const check = {
   capabilities: partialWire({ questions: false, steering: false }),
   workModeCatalog: null
 }
-/** @type {(patch?: Partial<ProviderCheck>, setup?: Partial<SetupState>) => Snapshot} */
-const snapshot = (patch = {}, setup = {}) => partialWire({ providerChecks: [{ ...check, ...patch }], setup })
+/** @type {(patch?: Partial<ProviderCheck>, draft?: Partial<DraftState>) => Snapshot} */
+const snapshot = (patch = {}, draft = {}) =>
+  partialWire({ providerChecks: [{ ...check, ...patch }], providerProfiles: [], restartContinuations: [], draft })
 
 test('registered providers select through the engine and only snapshots change the selected draft', async () => {
   const sent = []
@@ -40,14 +41,16 @@ test('registered providers select through the engine and only snapshots change t
   /** @type {Snapshot} */
   const data = partialWire({
     providerChecks: [check, { ...check, providerInstance: 'claude', provider: 'Claude' }],
-    setup: { providerInstance: 'default' }
+    providerProfiles: [],
+    restartContinuations: [],
+    draft: { providerInstance: 'default' }
   })
   source.update(data)
   assert.equal(source.read().instances.length, 2)
   await source.select('claude', 'choose')
   assert.deepEqual(sent, [{ kind: 'selectProvider', providerInstance: 'claude', commandId: 'choose' }])
   assert.equal(source.read().selectedId, 'default')
-  source.update({ ...data, setup: partialWire({ providerInstance: 'claude' }) })
+  source.update({ ...data, draft: partialWire({ providerInstance: 'claude' }) })
   assert.equal(source.read().selectedId, 'claude')
   assert.equal(source.defaultSelection('claude').provider, 'Claude')
   assert.equal((await source.select('missing', 'unknown')).accepted, false)
@@ -73,7 +76,9 @@ test('older releases can work and a broken version is scoped to its provider', (
           availability: { ...availability, models: [], compatibility: broken }
         }
       ],
-      setup: { providerInstance: 'default', error: 'Invalid workspace' }
+      providerProfiles: [],
+      restartContinuations: [],
+      draft: { providerInstance: 'default', error: 'Invalid workspace' }
     })
   )
   assert.equal(source.read().instances[0].status, 'unsupported')
@@ -170,12 +175,12 @@ test('update notices follow the latest engine snapshot without changing the prov
     currentVersion: '0.167.0',
     latestVersion: '0.170.0'
   }
-  source.update({ ...data, providerUpdates: { checksEnabled: true, entries: [update] } })
+  source.update({ ...data, providerUpdates: { checksEnabled: true, entries: [update], manualCommands: [] } })
   assert.deepEqual(source.read().updates.entries, [update])
   assert.equal(source.read().selectedId, selected.providerInstance)
   assert.equal(source.defaultSelection('default').model, model.id)
-  source.update({ ...data, providerUpdates: { checksEnabled: false, entries: [] } })
-  assert.deepEqual(source.read().updates, { checksEnabled: false, entries: [] })
+  source.update({ ...data, providerUpdates: { checksEnabled: false, entries: [], manualCommands: [] } })
+  assert.deepEqual(source.read().updates, { checksEnabled: false, entries: [], manualCommands: [] })
 })
 
 test('provider projection keeps its own subscription stable through unrelated summaries', () => {
@@ -190,7 +195,7 @@ test('provider projection keeps its own subscription stable through unrelated su
   source.update({ ...initial, sequence: 2, sessions: [] })
   assert.equal(source.read(), ready)
   assert.equal(changes, 0)
-  const updates = { checksEnabled: true, entries: [] }
+  const updates = { checksEnabled: true, entries: [], manualCommands: [] }
   source.updateMaintenance(updates)
   assert.equal(source.read().instances, ready.instances)
   assert.equal(source.read().updates, updates)
@@ -258,6 +263,7 @@ test('known auth and executable failures retain the stale catalog and retry only
   const auth = 'Claude Code is not signed in; sign in using the CLI and retry'
   source.update(
     partialWire({
+      providerProfiles: [],
       providerChecks: [
         { ...check, availability: null, error: 'Codex is not available in PATH or supported install locations.' },
         { ...check, provider: 'Claude', providerInstance: 'claude', availability: null, error: auth }
@@ -279,6 +285,7 @@ test('Claude Code missing from its search or its configured path shows as missin
   const source = new RealProviders(async () => partialWire({ accepted: true }))
   source.update(
     partialWire({
+      providerProfiles: [],
       providerChecks: [
         {
           ...check,

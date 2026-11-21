@@ -395,8 +395,8 @@ pub(super) fn prepare(
                 }
                 continue;
             }
-            EntityUpdate::DraftChanged { setup } => EngineUpdate::DraftChanged {
-                setup: setup.clone(),
+            EntityUpdate::DraftChanged { draft } => EngineUpdate::DraftChanged {
+                draft: draft.clone(),
             },
             EntityUpdate::StorageChanged { storage } => EngineUpdate::StorageChanged {
                 storage: storage.clone(),

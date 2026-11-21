@@ -433,9 +433,9 @@ impl Engine {
                 None,
                 Some(
                     state
-                        .setup
+                        .draft
                         .as_ref()
-                        .map(|setup| setup.provider_instance.as_str())
+                        .map(|draft| draft.provider_instance.as_str())
                         .unwrap_or_else(|| state.providers.primary_id()),
                 ),
             ),

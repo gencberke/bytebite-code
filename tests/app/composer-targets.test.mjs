@@ -73,7 +73,9 @@ function startEngine(specs) {
       sessions: specs.map(summary),
       storage: null,
       runtimeRecoveryError: null,
-      setup: null,
+      providerProfiles: [],
+      restartContinuations: [],
+      draft: null,
       providerChecks: [check]
     }),
     /** Every command the host received. */

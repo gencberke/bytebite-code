@@ -149,7 +149,7 @@ export function createRealSessionSource(): SessionSource & { appearance: RealApp
             void settings.load()
           }
           fixtureFolder ??= Boolean(
-            import.meta.env?.VITE_SPHYRNA_ACCEPTANCE === '1' && snapshot.setup?.workspace && !snapshot.setup.projectId
+            import.meta.env?.VITE_SPHYRNA_ACCEPTANCE === '1' && snapshot.draft?.workspace && !snapshot.draft.projectId
           )
           providers.update(snapshot)
           // Publish only after the observer has adopted the corresponding Session snapshot.

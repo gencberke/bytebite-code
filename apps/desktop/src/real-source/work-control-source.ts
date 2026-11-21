@@ -67,9 +67,9 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
       }
     }
     const draftCatalog =
-      snapshot.providerChecks.find((check) => check.providerInstance === snapshot.setup?.providerInstance)
+      snapshot.providerChecks.find((check) => check.providerInstance === snapshot.draft?.providerInstance)
         ?.workModeCatalog ?? undefined
-    const draft = snapshot.setup?.workModes ?? draftCatalog?.defaultModes
+    const draft = snapshot.draft?.workModes ?? draftCatalog?.defaultModes
     state = { sessions, draft, draftCatalog, configuring: state.configuring }
     if (notify) publish()
   }
@@ -151,8 +151,8 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
         kind: 'configureWorkModes',
         commandId,
         sessionId: null,
-        expectedProviderInstance: snapshotTarget!.setup!.providerInstance,
-        expectedDraftRevision: snapshotTarget!.setup!.workModeRevision,
+        expectedProviderInstance: snapshotTarget!.draft!.providerInstance,
+        expectedDraftRevision: snapshotTarget!.draft!.workModeRevision,
         modes: { ...state.draft, ...patch }
       })
     },

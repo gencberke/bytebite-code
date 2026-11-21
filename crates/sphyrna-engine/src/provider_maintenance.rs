@@ -235,7 +235,7 @@ impl State {
         ProviderUpdates {
             checks_enabled,
             entries,
-            manual_commands: (!manual_commands.is_empty()).then_some(manual_commands),
+            manual_commands,
         }
     }
 
@@ -612,13 +612,13 @@ impl Engine {
             check.checking = false;
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }
-        if let Some(mut setup) = state
-            .setup
+        if let Some(mut draft) = state
+            .draft
             .clone()
-            .filter(|setup| setup.provider_instance == instance && setup.checking)
+            .filter(|draft| draft.provider_instance == instance && draft.checking)
         {
-            setup.checking = false;
-            self.publish(state, EntityUpdate::DraftChanged { setup: Some(setup) });
+            draft.checking = false;
+            self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
         }
     }
 

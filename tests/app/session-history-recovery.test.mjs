@@ -178,7 +178,9 @@ async function fixture() {
     sessions: [partialWire({ id: sessionId, queue: { entries: [], paused: false, pauseReason: null } })],
     storage: null,
     runtimeRecoveryError: null,
-    setup: { workspace: '/workspace' },
+    providerProfiles: [],
+    restartContinuations: [],
+    draft: { workspace: '/workspace' },
     providerChecks: []
   })
   let observer

@@ -127,10 +127,10 @@ impl Engine {
         text: &str,
         managed: &mut Option<ManagedWorkspace>,
     ) -> Result<String, String> {
-        let setup = state.setup.as_ref();
-        let project_id = setup.and_then(|setup| setup.project_id.as_ref());
-        let workspace = setup
-            .map(|setup| Path::new(&setup.workspace))
+        let draft = state.draft.as_ref();
+        let project_id = draft.and_then(|draft| draft.project_id.as_ref());
+        let workspace = draft
+            .map(|draft| Path::new(&draft.workspace))
             .unwrap_or(&self.0.fixture_workspace);
         if project_id.is_none()
             && workspace.as_os_str().is_empty()
@@ -173,24 +173,24 @@ impl Engine {
     }
 
     fn validate_launch_setup(&self, state: &State) -> Result<(), String> {
-        let Some(setup) = state.setup.as_ref() else {
+        let Some(draft) = state.draft.as_ref() else {
             return Ok(());
         };
-        if state.providers.get(&setup.provider_instance).is_none() {
+        if state.providers.get(&draft.provider_instance).is_none() {
             return Err("The selected provider instance is unavailable".into());
         }
-        if !Self::valid_work_modes(state, &setup.provider_instance, setup.work_modes.as_ref()) {
+        if !Self::valid_work_modes(state, &draft.provider_instance, draft.work_modes.as_ref()) {
             return Err("The selected work mode is no longer supported".into());
         }
         let requires_setup = state
             .providers
-            .descriptor(&setup.provider_instance)
+            .descriptor(&draft.provider_instance)
             .is_some_and(|descriptor| descriptor.requires_setup);
         if requires_setup
-            && (setup.checking
-                || setup.availability.is_none()
-                || setup.selection.is_none()
-                || setup.error.is_some())
+            && (draft.checking
+                || draft.availability.is_none()
+                || draft.selection.is_none()
+                || draft.error.is_some())
         {
             return Err("Complete provider setup before sending a message".into());
         }

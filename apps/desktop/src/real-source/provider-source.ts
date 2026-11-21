@@ -104,8 +104,7 @@ export class RealProviders implements ProviderSource {
   }
   update(snapshot: Snapshot) {
     if (this.closed) return
-    const setup = snapshot.setup
-    const selectedId = setup?.providerInstance ?? 'default'
+    const selectedId = snapshot.draft?.providerInstance ?? 'default'
     if (
       selectedId === this.state.selectedId &&
       snapshot.providerChecks === this.checks &&
@@ -115,15 +114,13 @@ export class RealProviders implements ProviderSource {
       return
     this.checks = snapshot.providerChecks
     this.profiles = snapshot.providerProfiles
-    const profiles = new Map((this.profiles ?? []).map((profile) => [profile.providerInstance, profile]))
+    const profiles = new Map(this.profiles.map((profile) => [profile.providerInstance, profile]))
     const checks = new Map(this.checks.map((check) => [check.providerInstance, check]))
     const instances = [...new Set([...checks.keys(), ...profiles.keys()])].flatMap((id) => {
       const row = instance(id, checks.get(id), profiles.get(id))
       return row ? [row] : []
     })
-    this.state = snapshot.providerUpdates
-      ? { selectedId, instances, updates: snapshot.providerUpdates }
-      : { selectedId, instances }
+    this.state = { selectedId, instances, updates: snapshot.providerUpdates }
     this.publish()
   }
   updateMaintenance(updates: ProviderUpdates) {

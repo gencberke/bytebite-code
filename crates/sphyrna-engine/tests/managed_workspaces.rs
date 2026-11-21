@@ -306,12 +306,12 @@ async fn managed_draft_checks_neutrally_and_starts_with_the_selected_model() {
         refuse_admission: Arc::default(),
     });
     let engine = open_managed(&store, peer.clone());
-    let setup = || engine.subscribe().snapshot.setup.unwrap();
-    assert!(setup().workspace.is_empty());
+    let draft = || engine.subscribe().snapshot.draft.unwrap();
+    assert!(draft().workspace.is_empty());
     engine.start_provider_checks();
-    wait(|| setup().selection.is_some()).await;
+    wait(|| draft().selection.is_some()).await;
     assert!(!scratch.exists());
-    assert_eq!(setup().selection.unwrap().model, "default");
+    assert_eq!(draft().selection.unwrap().model, "default");
 
     let project = engine.dispatch(Command::AddProject {
         command_id: "add project".into(),
@@ -323,8 +323,8 @@ async fn managed_draft_checks_neutrally_and_starts_with_the_selected_model() {
             .dispatch(configure("project", "", project.project_id, false))
             .accepted
     );
-    wait(|| setup().selection.is_some()).await;
-    assert_eq!(Path::new(&setup().workspace), project_dir);
+    wait(|| draft().selection.is_some()).await;
+    assert_eq!(Path::new(&draft().workspace), project_dir);
 
     let missing = root.join("missing folder");
     let refusal = engine.dispatch(configure("missing", missing.to_str().unwrap(), None, false));
@@ -335,11 +335,11 @@ async fn managed_draft_checks_neutrally_and_starts_with_the_selected_model() {
             .dispatch(configure("managed", "", None, false))
             .accepted
     );
-    wait(|| setup().selection.is_some()).await;
-    assert!(setup().workspace.is_empty());
-    assert!(setup().project_id.is_none());
+    wait(|| draft().selection.is_some()).await;
+    assert!(draft().workspace.is_empty());
+    assert!(draft().project_id.is_none());
     assert!(engine.dispatch(configure("model", "", None, true)).accepted);
-    let selection = setup().selection.unwrap();
+    let selection = draft().selection.unwrap();
     assert_eq!(selection.model, "chosen");
     assert_eq!(selection.effort.as_deref(), Some("high"));
     assert!(!scratch.exists());
@@ -408,17 +408,17 @@ async fn first_message_is_refused_after_its_draft_moves_but_a_saved_receipt_stil
         refuse_admission: Arc::default(),
     });
     let engine = open_managed(&store, peer.clone());
-    let setup = || engine.subscribe().snapshot.setup.unwrap();
+    let draft = || engine.subscribe().snapshot.draft.unwrap();
     engine.start_provider_checks();
-    wait(|| setup().selection.is_some()).await;
+    wait(|| draft().selection.is_some()).await;
     let project = engine.dispatch(Command::AddProject {
         command_id: "add project".into(),
         folder: project_dir.to_string_lossy().into(),
     });
     let in_project = |id: &str| configure(id, "", project.project_id.clone(), false);
     assert!(engine.dispatch(in_project("project")).accepted);
-    wait(|| setup().selection.is_some()).await;
-    let project_revision = setup().work_mode_revision;
+    wait(|| draft().selection.is_some()).await;
+    let project_revision = draft().work_mode_revision;
 
     // The renderer read the Project draft; the draft then moved to a managed workspace.
     assert!(
@@ -426,8 +426,8 @@ async fn first_message_is_refused_after_its_draft_moves_but_a_saved_receipt_stil
             .dispatch(configure("managed", "", None, false))
             .accepted
     );
-    wait(|| setup().selection.is_some()).await;
-    let managed_revision = setup().work_mode_revision;
+    wait(|| draft().selection.is_some()).await;
+    let managed_revision = draft().work_mode_revision;
     assert_ne!(managed_revision, project_revision);
     let message = |command_id: &str, revision: &str| Command::StartSession {
         command_id: command_id.into(),
@@ -454,8 +454,8 @@ async fn first_message_is_refused_after_its_draft_moves_but_a_saved_receipt_stil
 
     // A lost reply retried after the draft moved again still gets its saved receipt.
     assert!(engine.dispatch(in_project("project again")).accepted);
-    wait(|| setup().selection.is_some()).await;
-    assert_ne!(setup().work_mode_revision, managed_revision);
+    wait(|| draft().selection.is_some()).await;
+    assert_ne!(draft().work_mode_revision, managed_revision);
     assert_eq!(engine.dispatch(current), accepted);
     let sessions = engine.subscribe().snapshot.sessions;
     assert_eq!(sessions.len(), 1);

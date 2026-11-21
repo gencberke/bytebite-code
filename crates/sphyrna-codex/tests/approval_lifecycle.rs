@@ -71,7 +71,7 @@ impl Harness {
                 })
                 .accepted
         );
-        self.wait(|s| s.setup.as_ref().is_some_and(|x| x.selection.is_some()))
+        self.wait(|s| s.draft.as_ref().is_some_and(|x| x.selection.is_some()))
             .await;
         assert!(
             self.engine

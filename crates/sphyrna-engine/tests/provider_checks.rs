@@ -270,13 +270,13 @@ async fn invalid_workspace_remains_invalid_during_successful_provider_checks() {
     });
     assert!(!invalid.accepted);
     let invalid_setup = || {
-        let setup = engine.snapshot().setup.unwrap();
-        assert_eq!(setup.workspace, invalid_workspace);
-        assert_eq!(setup.error.as_deref(), invalid.error.as_deref());
-        assert!(!setup.checking);
-        assert!(setup.availability.is_none());
-        assert!(setup.selection.is_none());
-        setup
+        let draft = engine.snapshot().draft.unwrap();
+        assert_eq!(draft.workspace, invalid_workspace);
+        assert_eq!(draft.error.as_deref(), invalid.error.as_deref());
+        assert!(!draft.checking);
+        assert!(draft.availability.is_none());
+        assert!(draft.selection.is_none());
+        draft
     };
     invalid_setup();
 
@@ -417,9 +417,9 @@ async fn delayed_preflight_cannot_replace_a_newer_check() {
     assert!(retry.accepted);
     newer.expect("newer check did not finish");
     assert!(followup.accepted, "{followup:?}");
-    let setup = engine.snapshot().setup.unwrap();
-    assert!(setup.availability.is_none());
-    assert!(setup.selection.is_none());
+    let draft = engine.snapshot().draft.unwrap();
+    assert!(draft.availability.is_none());
+    assert!(draft.selection.is_none());
     assert_eq!(check(&engine, "default").availability.unwrap().version, "B");
     engine.shutdown().await;
 }
@@ -565,7 +565,7 @@ async fn last_successful_catalog_is_display_only_and_scoped_to_the_current_run()
             })
             .accepted
     );
-    assert!(engine.snapshot().setup.unwrap().selection.is_none());
+    assert!(engine.snapshot().draft.unwrap().selection.is_none());
 
     peer.release.notify_one();
     wait(|| check(&engine, "alpha").error.is_some()).await;
@@ -584,7 +584,7 @@ async fn last_successful_catalog_is_display_only_and_scoped_to_the_current_run()
             })
             .accepted
     );
-    assert!(engine.snapshot().setup.unwrap().selection.is_none());
+    assert!(engine.snapshot().draft.unwrap().selection.is_none());
 
     assert!(
         engine
@@ -600,7 +600,7 @@ async fn last_successful_catalog_is_display_only_and_scoped_to_the_current_run()
     assert_eq!(catalog.version, "v2");
     assert_eq!(catalog.models[0].id, "new-model");
     assert_eq!(refreshed.availability.unwrap().version, "v2");
-    assert!(engine.snapshot().setup.unwrap().selection.is_none());
+    assert!(engine.snapshot().draft.unwrap().selection.is_none());
     assert!(
         engine
             .dispatch(Command::RecheckProvider {
@@ -644,7 +644,7 @@ async fn last_successful_catalog_is_display_only_and_scoped_to_the_current_run()
     fresh.shutdown().await;
 }
 
-fn setup(gate: Arc<Gate>, workspace: PathBuf) -> (Engine, Arc<Peer>) {
+fn draft(gate: Arc<Gate>, workspace: PathBuf) -> (Engine, Arc<Peer>) {
     let alpha = Arc::new(Peer {
         name: "alpha",
         gate: Some(gate),
@@ -666,7 +666,7 @@ fn setup(gate: Arc<Gate>, workspace: PathBuf) -> (Engine, Arc<Peer>) {
 async fn late_noncooperative_check_cannot_replace_newer_or_other_instance_result() {
     let workspace = tempfile::tempdir().unwrap();
     let gate = Arc::new(Gate::default());
-    let (engine, alpha) = setup(gate.clone(), workspace.path().into());
+    let (engine, alpha) = draft(gate.clone(), workspace.path().into());
     engine.start_provider_checks();
     wait(|| {
         gate.entered.load(Ordering::SeqCst) && model(&engine, "beta").as_deref() == Some("beta")
@@ -700,7 +700,7 @@ async fn late_noncooperative_check_cannot_replace_newer_or_other_instance_result
         "beta"
     );
     assert_eq!(
-        engine.snapshot().setup.unwrap().selection.unwrap().model,
+        engine.snapshot().draft.unwrap().selection.unwrap().model,
         "new"
     );
     engine.shutdown().await;
@@ -710,7 +710,7 @@ async fn late_noncooperative_check_cannot_replace_newer_or_other_instance_result
 async fn shutdown_waits_for_cancelled_checks_to_finish_releasing_resources() {
     let workspace = tempfile::tempdir().unwrap();
     let gate = Arc::new(Gate::default());
-    let (engine, _alpha) = setup(gate.clone(), workspace.path().into());
+    let (engine, _alpha) = draft(gate.clone(), workspace.path().into());
     engine.start_provider_checks();
     wait(|| gate.entered.load(Ordering::SeqCst)).await;
     assert!(
@@ -1017,7 +1017,7 @@ async fn late_check_cannot_replace_a_version_observed_by_a_concurrent_turn() {
             .unwrap()
             .contains("changed during the check")
     );
-    assert!(engine.snapshot().setup.unwrap().selection.is_none());
+    assert!(engine.snapshot().draft.unwrap().selection.is_none());
     engine.shutdown().await;
 }
 
@@ -1198,8 +1198,8 @@ async fn version_change_automatically_refreshes_the_catalog() {
             .is_some_and(|available| available.version == "new")
             && engine
                 .snapshot()
-                .setup
-                .is_some_and(|setup| setup.selection.is_some())
+                .draft
+                .is_some_and(|draft| draft.selection.is_some())
     })
     .await;
     let changed = check(&engine, "default");

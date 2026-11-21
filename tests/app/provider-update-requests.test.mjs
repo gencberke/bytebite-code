@@ -48,9 +48,11 @@ function startEngine(entries) {
       sessions: [],
       storage: null,
       runtimeRecoveryError: null,
-      setup: null,
+      providerProfiles: [],
+      restartContinuations: [],
+      draft: null,
       providerChecks: [check('codex-a', 'Codex'), check('codex-b', 'Codex'), check('claude', 'Claude')],
-      providerUpdates: { checksEnabled: true, entries }
+      providerUpdates: { checksEnabled: true, entries, manualCommands: [] }
     }),
     /** @type {Command[]} */
     dispatched: [],
@@ -62,7 +64,7 @@ function startEngine(entries) {
       engine.snapshot = {
         ...engine.snapshot,
         sequence: engine.snapshot.sequence + 1,
-        providerUpdates: { checksEnabled: true, entries: next }
+        providerUpdates: { checksEnabled: true, entries: next, manualCommands: [] }
       }
       engine.channel({
         kind: 'update',
@@ -83,7 +85,7 @@ function startEngine(entries) {
         projectId: null,
         error: null
       }
-      const current = engine.snapshot.providerUpdates?.entries ?? []
+      const current = engine.snapshot.providerUpdates.entries
       if (command.kind === 'dismissProviderUpdate') {
         const found = current.find((entry) => entry.providerInstance === command.providerInstance)
         if (!found || !['updated', 'failed', 'outdated'].includes(found.state))

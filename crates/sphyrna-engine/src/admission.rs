@@ -187,10 +187,10 @@ impl State {
         if checked_instance != provider_instance
             || ((*path == AdmissionPath::FirstMessage
                 || self
-                    .setup
+                    .draft
                     .as_ref()
-                    .is_some_and(|setup| setup.provider_instance == *provider_instance))
-                && fences.setup_changed(self))
+                    .is_some_and(|draft| draft.provider_instance == *provider_instance))
+                && fences.draft_changed(self))
         {
             return Some(Obstacle::SetupChanged);
         }

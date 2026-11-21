@@ -125,8 +125,8 @@ async fn prepared_session() -> (TempDir, Probe, Engine, String) {
     wait(|| {
         engine
             .snapshot()
-            .setup
-            .is_some_and(|setup| setup.selection.is_some())
+            .draft
+            .is_some_and(|draft| draft.selection.is_some())
     })
     .await;
     let start = engine.dispatch(Command::StartSession {

@@ -111,7 +111,10 @@ const snapshot = (sequence, sessions) => ({
   providerChecks: [],
   storage: null,
   runtimeRecoveryError: null,
-  setup: null
+  providerUpdates: { checksEnabled: true, entries: [], manualCommands: [] },
+  providerProfiles: [],
+  restartContinuations: [],
+  draft: null
 })
 /** @type {(sessionId: string, sequence: number) => HistoryPage<TurnOverview>} */
 const emptyTurns = (sessionId, sequence) => ({

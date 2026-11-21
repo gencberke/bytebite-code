@@ -94,7 +94,7 @@ async fn ready(engine: &Engine) {
     wait(|| {
         engine
             .snapshot()
-            .setup
+            .draft
             .is_some_and(|setup| !setup.checking && setup.selection.is_some())
     })
     .await;
@@ -1199,7 +1199,7 @@ async fn codex_ignores_late_steer_response_and_plan_has_no_steering_path() {
     })
     .await;
     std::fs::remove_file(control.join("continue")).unwrap();
-    let setup = engine.subscribe().snapshot.setup.unwrap();
+    let setup = engine.subscribe().snapshot.draft.unwrap();
     let changed = engine.dispatch(Command::ConfigureWorkModes {
         command_id: "plan".into(),
         session_id: None,
@@ -1533,11 +1533,11 @@ async fn title_setting_rejects_isolation_failures_without_disabling_codex_work()
         wait(|| {
             engine
                 .snapshot()
-                .setup
+                .draft
                 .is_some_and(|setup| !setup.checking && setup.selection.is_some())
         })
         .await;
-        let availability = engine.snapshot().setup.unwrap().availability.unwrap();
+        let availability = engine.snapshot().draft.unwrap().availability.unwrap();
         let effort = matches!(id, "hidden-system-server" | "managed-disable").then_some("low");
         let receipt = save(id, effort);
         if let Some(cause) = cause {
