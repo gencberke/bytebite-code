@@ -2,6 +2,7 @@
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::{Command, RequestStatus, TurnStatus};
 use sphyrna_engine::{Engine, HistorySnapshot as Snapshot};
+use sphyrna_provider_test_support::liveness::{process_alive, process_state};
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -333,16 +334,13 @@ async fn shutdown_releases_a_silent_passive_setup_before_returning_to_the_host()
     // an abort that shutdown should already have awaited.
     let deadline = Instant::now() + Duration::from_secs(1);
     loop {
-        let ps = std::process::Command::new("ps")
-            .args(["-p", &pid.to_string(), "-o", "stat="])
-            .output()
-            .unwrap();
-        if ps.stdout.is_empty() || String::from_utf8_lossy(&ps.stdout).trim().starts_with('Z') {
+        if !process_alive(pid as u32) {
             break;
         }
         assert!(
             Instant::now() < deadline,
-            "setup runtime is still alive after shutdown returned"
+            "setup runtime is still alive after shutdown returned: {:?}",
+            process_state(pid as u32)
         );
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -477,14 +475,9 @@ async fn closed_input_completion_is_drained_before_a_racing_stop_fails() {
             .iter()
             .find(|v| v["stage"] == "turn-started")
             .and_then(|v| v["pid"].as_u64())
+            && !process_alive(pid as u32)
         {
-            let ps = std::process::Command::new("ps")
-                .args(["-p", &pid.to_string(), "-o", "stat="])
-                .output()
-                .unwrap();
-            if ps.stdout.is_empty() || String::from_utf8_lossy(&ps.stdout).trim().starts_with('Z') {
-                break;
-            }
+            break;
         }
         assert!(
             Instant::now() < deadline,

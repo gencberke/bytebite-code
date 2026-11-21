@@ -3,6 +3,7 @@
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::{Command, ModelSelection, TurnStatus};
 use sphyrna_engine::{Engine, ErrorLog, ProviderRegistry};
+use sphyrna_provider_test_support::liveness::{process_alive as alive, process_state};
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -104,26 +105,6 @@ fn owned_count(root: &Path) -> u32 {
     let db = rusqlite::Connection::open(root.join("store/history.sqlite3")).unwrap();
     db.query_row("SELECT count(*) FROM owned_runtimes", [], |row| row.get(0))
         .unwrap()
-}
-
-/// The `ps` state of `pid`, empty once the process table no longer lists it.
-fn process_state(pid: u32) -> String {
-    let output = ProcessCommand::new("/bin/ps")
-        .args(["-p", &pid.to_string(), "-o", "stat="])
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
-
-/// Whether `pid` can still run code. Owned-work cleanup returns once no owned
-/// process is a live member of the job's coalition. A process it killed can
-/// then still be in the kernel's exit path, which `ps` marks with the `E` flag
-/// (for example `?E` while a large address space is torn down) before it turns
-/// into a zombie. Neither an exiting process nor a zombie runs code again, so
-/// both count as gone (GEN-177).
-fn alive(pid: u32) -> bool {
-    let state = process_state(pid);
-    !state.is_empty() && !state.starts_with('Z') && !state.contains('E')
 }
 
 fn birth(pid: u32) -> Vec<u8> {

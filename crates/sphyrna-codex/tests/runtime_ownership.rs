@@ -2,6 +2,7 @@
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::ModelSelection;
 use sphyrna_provider::{Provider, ProviderControl, StartRequest, protocol::ProviderEvent};
+use sphyrna_provider_test_support::liveness::{process_alive as alive, process_state};
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
@@ -10,21 +11,6 @@ use std::{
 use tempfile::TempDir;
 use tokio::{sync::mpsc, time::timeout};
 
-fn state(pid: u32) -> String {
-    String::from_utf8_lossy(
-        &Command::new("/bin/ps")
-            .args(["-p", &pid.to_string(), "-o", "stat="])
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .trim()
-    .into()
-}
-fn alive(pid: u32) -> bool {
-    let state = state(pid);
-    !state.is_empty() && !state.starts_with('Z')
-}
 struct Sentinel(Child);
 impl Drop for Sentinel {
     fn drop(&mut self) {
@@ -162,7 +148,7 @@ async fn detached_work_is_owned_across_reparenting_for_terminal_stop_and_quit() 
         {
             std::thread::sleep(Duration::from_millis(5));
         }
-        let entry = serde_json::json!({"ending":ending,"pid":pid,"providerResult":result,"cleanupMs":elapsed.as_millis(),"ownedAlive":alive(pid),"delayedEffect":dir.path().join("after-cleanup.txt").exists(),"sentinelAlive":alive(sentinel.0.id())});
+        let entry = serde_json::json!({"ending":ending,"pid":pid,"providerResult":result,"cleanupMs":elapsed.as_millis(),"ownedAlive":alive(pid),"ownedState":process_state(pid),"delayedEffect":dir.path().join("after-cleanup.txt").exists(),"sentinelAlive":alive(sentinel.0.id())});
         println!("{entry}");
         let passed = result.is_ok()
             && !alive(pid)

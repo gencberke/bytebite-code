@@ -2,6 +2,7 @@
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::ModelSelection;
 use sphyrna_provider::{Provider, StartRequest};
+use sphyrna_provider_test_support::liveness::process_alive as alive;
 use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
@@ -73,9 +74,6 @@ fn records(path: &Path) -> Vec<serde_json::Value> {
         .filter(|line| line.ends_with('\n'))
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
-}
-fn alive(pid: u32) -> bool {
-    unsafe { libc::kill(pid as i32, 0) == 0 }
 }
 
 struct InspectionTask(

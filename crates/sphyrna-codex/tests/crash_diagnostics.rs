@@ -5,7 +5,8 @@ use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::{Command, TurnStatus};
 use sphyrna_engine::{Engine, ErrorLog, ProviderRegistry};
 use sphyrna_provider::Provider;
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, process, sync::Arc, time::Duration};
+use sphyrna_provider_test_support::liveness::{process_alive, process_state};
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, sync::Arc, time::Duration};
 
 const EXCERPT: &str = "Error: permission denied while loading fixture 私";
 
@@ -106,15 +107,15 @@ async fn process_stderr_stays_with_failed_turn_and_owned_children_are_reaped() {
             "{name}: {turn}"
         );
         if crash {
-            let pid = fs::read_to_string(root.path().join("stderr-child-pid")).unwrap();
-            let output = process::Command::new("/bin/ps")
-                .args(["-p", &pid, "-o", "stat="])
-                .output()
+            let pid: u32 = fs::read_to_string(root.path().join("stderr-child-pid"))
+                .unwrap()
+                .trim()
+                .parse()
                 .unwrap();
-            let status = String::from_utf8_lossy(&output.stdout);
             assert!(
-                status.trim().is_empty() || status.trim_start().starts_with('Z'),
-                "{name}: child {pid} still alive"
+                !process_alive(pid),
+                "{name}: child {pid} still alive: {:?}",
+                process_state(pid)
             );
         }
         engine.shutdown().await;

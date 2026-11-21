@@ -440,10 +440,15 @@ fn inherited_git_environment_cannot_redirect_capture() {
             String::from_utf8_lossy(&output.stderr)
         );
         assert_eq!(output.stdout, b"target\n");
+        // Proves to the parent that this child ran the fixture to its end.
+        let completed = std::env::var_os("SPHYRNA_CHECKPOINT_TEST_COMPLETED").unwrap();
+        fs::write(completed, "yes").unwrap();
         return;
     }
     let target = Repo::new();
     let other = Repo::new();
+    let proof = tempfile::tempdir().unwrap();
+    let completed = proof.path().join("fixture-completed");
     target.write("target.txt", "target\n");
     other.write("other.txt", "other\n");
     let output = Command::new(std::env::current_exe().unwrap())
@@ -453,6 +458,7 @@ fn inherited_git_environment_cannot_redirect_capture() {
             "--nocapture",
         ])
         .env("SPHYRNA_CHECKPOINT_TEST_ROOT", target.path())
+        .env("SPHYRNA_CHECKPOINT_TEST_COMPLETED", &completed)
         .env("GIT_DIR", other.path().join(".git"))
         .env("GIT_WORK_TREE", other.path())
         .env("GIT_INDEX_FILE", other.path().join(".git/index"))
@@ -467,6 +473,10 @@ fn inherited_git_environment_cannot_redirect_capture() {
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        completed.exists(),
+        "the child process did not run the inherited-environment fixture"
     );
     assert!(!other.path().join(".git/refs/sphyrna").exists());
 }
@@ -554,10 +564,13 @@ fn nested_repositories_and_symlinked_tracked_parents_do_not_expose_other_files()
 #[test]
 fn unreadable_untracked_directory_is_reported_as_incomplete() {
     use std::os::unix::fs::PermissionsExt;
-    if unsafe { libc::geteuid() } == 0 {
-        // Root can still read mode-000 directories, so it cannot exercise this case.
-        return;
-    }
+    // Root can still read mode-000 directories, so it cannot exercise this
+    // case. Fail visibly instead of reporting a pass that checked nothing.
+    assert_ne!(
+        unsafe { libc::geteuid() },
+        0,
+        "run this test as a non-root user: root reads mode-000 directories"
+    );
     let repo = Repo::new();
     let restricted = repo.path().join("restricted");
     fs::create_dir(&restricted).unwrap();
@@ -959,6 +972,8 @@ fn capture_with_git_directory_swap(test_name: &str, swap_stage: &str, namespace:
             result.is_err(),
             "capture unexpectedly succeeded: {result:?}"
         );
+        // Proves to the parent that this child ran the fixture to its end.
+        fs::write(std::env::var_os("SPHYRNA_SWAP_COMPLETED").unwrap(), "yes").unwrap();
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -996,6 +1011,10 @@ fn capture_with_git_directory_swap(test_name: &str, swap_stage: &str, namespace:
         .env("SPHYRNA_SWAP_NEW", new)
         .env("SPHYRNA_SWAP_DONE", dir.path().join("swap-done"))
         .env("SPHYRNA_REAL_GIT", real_git)
+        .env(
+            "SPHYRNA_SWAP_COMPLETED",
+            dir.path().join("fixture-completed"),
+        )
         .output()
         .unwrap();
     assert!(
@@ -1003,6 +1022,10 @@ fn capture_with_git_directory_swap(test_name: &str, swap_stage: &str, namespace:
         "child failed: {}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        dir.path().join("fixture-completed").exists(),
+        "the child process did not run the {test_name} fixture"
     );
     assert_no_checkpoint_in(&b, "private.txt");
     // Check the selected blob explicitly: the foreign object database must not

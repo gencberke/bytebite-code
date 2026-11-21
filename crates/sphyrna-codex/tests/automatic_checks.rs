@@ -3,6 +3,7 @@
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::{Command, ProviderCheck, TurnStatus};
 use sphyrna_engine::{Engine, ProviderRegistry};
+use sphyrna_provider_test_support::liveness::{process_alive as alive, process_state};
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -107,15 +108,6 @@ fn hanging_version(root: &Path) -> Arc<CodexProvider> {
     Arc::new(CodexProvider::new(executable))
 }
 
-fn alive(pid: u32) -> bool {
-    let output = ProcessCommand::new("/bin/ps")
-        .args(["-p", &pid.to_string(), "-o", "stat="])
-        .output()
-        .unwrap();
-    let state = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    !state.is_empty() && !state.starts_with('Z')
-}
-
 fn birth(pid: u32) -> Vec<u8> {
     ProcessCommand::new("/bin/ps")
         .args(["-p", &pid.to_string(), "-o", "lstart="])
@@ -198,8 +190,16 @@ async fn shutdown_reaps_a_version_probe_and_its_child_without_touching_unrelated
     timeout(Duration::from_secs(5), engine.shutdown())
         .await
         .expect("shutdown did not finish");
-    assert!(!alive(child_pid), "version probe child survived shutdown");
-    assert!(!alive(parent_pid), "version probe parent survived shutdown");
+    assert!(
+        !alive(child_pid),
+        "version probe child survived shutdown: {:?}",
+        process_state(child_pid)
+    );
+    assert!(
+        !alive(parent_pid),
+        "version probe parent survived shutdown: {:?}",
+        process_state(parent_pid)
+    );
     assert!(alive(sentinel.0.id()), "unrelated process was terminated");
     let db = rusqlite::Connection::open(root.path().join("store/history.sqlite3")).unwrap();
     let owned: u32 = db
@@ -287,7 +287,11 @@ async fn version_timeout_reaps_the_detached_child_before_reporting_failure() {
             .unwrap()
             .contains("timed out")
     );
-    assert!(!alive(child_pid), "version probe child survived timeout");
+    assert!(
+        !alive(child_pid),
+        "version probe child survived timeout: {:?}",
+        process_state(child_pid)
+    );
     assert!(alive(sentinel.0.id()), "unrelated process was terminated");
     engine.shutdown().await;
     let db = rusqlite::Connection::open(root.path().join("store/history.sqlite3")).unwrap();
@@ -363,7 +367,11 @@ fn crashed_host_recovers_the_owned_version_probe() {
             root.path().join("store"),
         );
         wait(|| engine.subscribe().snapshot.runtime_recovery_error.is_none()).await;
-        assert!(!alive(child_pid), "recovery left the version child alive");
+        assert!(
+            !alive(child_pid),
+            "recovery left the version child alive: {:?}",
+            process_state(child_pid)
+        );
         assert!(alive(sentinel.0.id()), "recovery terminated unrelated work");
         let db = rusqlite::Connection::open(root.path().join("store/history.sqlite3")).unwrap();
         let count: u32 = db
