@@ -1,6 +1,9 @@
 use super::admission::Obstacle;
 use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
-use super::{Effect, Engine, State, attachments, directory_identity, draft, now, provider_checks};
+use super::{
+    Effect, Engine, State, attachments, directory_identity, draft, model_memory, now,
+    provider_checks,
+};
 use sphyrna_contracts::{CommandReceipt, EntityUpdate, ModelSelection, TurnStatus};
 use std::path::PathBuf;
 
@@ -33,12 +36,15 @@ impl Engine {
         if revision != expected_catalog_revision {
             return Err("The provider model catalog changed; choose the model again".into());
         }
-        let selection = draft::select(
+        let (model, effort) = model_memory::recall(
+            state,
+            expected_provider_instance,
             availability,
-            &session.summary.provider,
             Some(selection.model),
             selection.effort,
-        )?;
+        );
+        let selection = draft::select(availability, &session.summary.provider, model, effort)?;
+        model_memory::remember(state, changes, expected_provider_instance, &selection);
         if session.summary.next_model_selection.as_ref() != Some(&selection) {
             let mut summary = session.summary.clone();
             summary.next_model_selection = Some(selection);

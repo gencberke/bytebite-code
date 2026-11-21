@@ -1,5 +1,7 @@
 use super::local_errors::{ErrorProvider, LocalError};
-use super::{Effect, Engine, RuntimeRecovery, State, StoreRuntimeRegistry, draft, id};
+use super::{
+    Effect, Engine, RuntimeRecovery, State, StoreRuntimeRegistry, draft, id, model_memory,
+};
 use sphyrna_contracts::{
     CommandReceipt, DraftState, EngineEvent, EngineUpdate, EntityUpdate, ProviderAvailability,
     ProviderCatalog, SessionSummary,
@@ -451,6 +453,13 @@ impl Engine {
                 draft.checking = false;
                 match result {
                     Ok(availability) => {
+                        let (model, effort) = model_memory::recall(
+                            &state,
+                            &job_instance,
+                            &availability,
+                            model,
+                            effort,
+                        );
                         match draft::select(&availability, &draft.provider, model, effort) {
                             Ok(selection) => {
                                 state.draft_model = Some(selection.model.clone());

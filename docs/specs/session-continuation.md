@@ -100,12 +100,14 @@ A saved Session can set its next model and reasoning effort on its original
 provider instance. The command carries the revision of that instance's current
 successful catalog. A different provider instance, missing or stale catalog,
 or unsupported model or effort rejects the change. Omitting effort selects the
-model's catalog default. The accepted setting is durable and ships in Session
+last effort used with that model on the instance, else the model's catalog
+default ([model memory](settings-storage.md#defined-keys)). The accepted setting is durable and ships in Session
 updates. A saved Session without the setting uses the latest Turn's selection
 for direct sends.
 
 The saved Session's model picker shows the next-message choice. Picking a
-different model uses its catalog default effort. The picker and composer show
+different model restores the last effort used with it, else its catalog
+default. The picker and composer show
 the accepted setting when the engine publishes it. A rejected change shows the
 reason and keeps the last accepted setting. Model and work mode changes are
 separate commands. If one combined action saves a model and fails to confirm a

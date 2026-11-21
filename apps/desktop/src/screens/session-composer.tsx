@@ -198,11 +198,8 @@ export function ComposerPane({
                 onModelChange={(model) =>
                   control && workSource?.configure && workSource.canConfigureSelection !== false
                     ? controller.configureWork({
-                        selection: {
-                          ...control.next.selection,
-                          model,
-                          effort: catalog.find((choice) => choice.id === model)?.defaultEffort ?? null
-                        }
+                        // No effort: the engine restores the last one used with this model.
+                        selection: { ...control.next.selection, model, effort: null }
                       })
                     : configure(model)
                 }

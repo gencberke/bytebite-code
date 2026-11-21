@@ -761,6 +761,16 @@ async fn claude_root_usage_and_tasks_survive_resume_without_counting_cumulative_
     assert!(restored.entries[2].progress.is_none());
 }
 
+/// The saved title binding, among the other settings the engine keeps (such as its model memory).
+fn title_setting(snapshot: sphyrna_contracts::SettingsSnapshot) -> serde_json::Value {
+    snapshot
+        .settings
+        .into_iter()
+        .find(|setting| setting.key == sphyrna_contracts::TITLE_MODEL_SETTING_KEY)
+        .map(|setting| setting.value)
+        .unwrap_or_default()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() {
     let fixture = Fixture::new();
@@ -955,7 +965,7 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     );
     assert_eq!(recovered.dispatch(setting), saved);
     assert_eq!(
-        recovered.read_settings().unwrap().settings[0].value["providerInstance"],
+        title_setting(recovered.read_settings().unwrap())["providerInstance"],
         binding
     );
     assert_eq!(
@@ -1006,7 +1016,7 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
         "Fallback from the first message"
     );
     assert_eq!(
-        without_title_provider.read_settings().unwrap().settings[0].value["providerInstance"],
+        title_setting(without_title_provider.read_settings().unwrap())["providerInstance"],
         binding
     );
     assert!(!fixture.control.join("title-call").exists());

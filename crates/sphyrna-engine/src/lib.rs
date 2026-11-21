@@ -18,6 +18,7 @@ mod managed_workspace;
 pub mod measurement;
 #[cfg(feature = "measure")]
 mod measurement_store;
+mod model_memory;
 mod organization;
 mod provider_checks;
 mod provider_ingest;

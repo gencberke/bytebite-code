@@ -11,7 +11,8 @@ duplicate ids. Built-in entries keep their original ids. Existing single-provide
 constructors register the current provider under `default`, preserving the
 existing host path. The ordinary host registers `default` as Codex and `claude`
 as Claude. `SelectProvider` changes the new-Session draft, preserves its target
-and resets model/effort before a fresh check. Setup carries the selected instance
+and clears model/effort before a fresh check; the check then restores that
+instance's remembered model and effort ([model memory](settings-storage.md#defined-keys)). Setup carries the selected instance
 explicitly; late checks cannot overwrite another selection. A new Session
 records the selected instance; a follow-up uses
 the instance recorded with that Session and never silently substitutes another.

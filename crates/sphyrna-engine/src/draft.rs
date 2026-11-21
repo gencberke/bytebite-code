@@ -1,4 +1,4 @@
-use super::{Effect, Engine, State, id};
+use super::{Effect, Engine, State, id, model_memory};
 use sphyrna_contracts::{CommandReceipt, DraftState, EntityUpdate, ModelSelection};
 pub(super) struct DraftTarget {
     pub workspace: String,
@@ -142,9 +142,12 @@ impl Engine {
             && !draft.checking
             && let Some(availability) = draft.availability.as_ref()
         {
+            let (model, effort) =
+                model_memory::recall(state, &draft.provider_instance, availability, model, effort);
             let selected = select(availability, &draft.provider, model, effort);
             match selected {
                 Ok(selection) => {
+                    model_memory::remember(state, changes, &draft.provider_instance, &selection);
                     state.draft_model = Some(selection.model.clone());
                     state.draft_effort = selection.effort.clone();
                     draft.selection = Some(selection);
