@@ -29,14 +29,16 @@ type ComposerContext = {
   block?: SendBlock
   isCurrent?: () => boolean
   canSubmitDraft?: () => boolean
-  /** Runs as a send starts. */
-  beforeSend(): void
+  /** Runs as an accepted action starts; `mode` says which action the user chose. */
+  beforeSend(mode: ComposerSendMode): void
   firstMessageAccepted(sessionId: string): void
 }
 
 /** A send whose receipt never arrived. Sending the same draft again resends this exact command. */
 type UnconfirmedSend = {
   command: Command
+  /** The action the user chose; only the same action resends this command. */
+  mode: ComposerSendMode
   text: string
   attachmentIds: string[]
   consumeIds?: string[]
@@ -233,8 +235,10 @@ export class ComposerFlow {
     if (this.closed || this.status(target).sending) return
     const fail = (error: string | undefined) => this.patch(key, { error })
     const unconfirmed = this.unconfirmed.get(key)
-    if (unconfirmed && this.unchanged(target, unconfirmed)) return this.resend(unconfirmed, context)
-    // An edited draft is a new message with its own command id.
+    if (unconfirmed && unconfirmed.mode === mode && this.unchanged(target, unconfirmed))
+      return this.resend(unconfirmed, context)
+    // An edited draft, or another action on the same draft, is a new message with its own
+    // command id; the unconfirmed command is never sent in its place.
     this.unconfirmed.delete(key)
     const selected = target.kind === 'session' ? target.id : undefined
     const work = this.source.workControl
@@ -257,7 +261,7 @@ export class ComposerFlow {
       return
     }
     if (!text.trim() && !attachments.length) return
-    beforeSend()
+    beforeSend(mode)
     this.patch(key, { sending: true, error: undefined })
     let consumeIds: string[] | undefined
     try {
@@ -315,6 +319,7 @@ export class ComposerFlow {
       if (error instanceof UnconfirmedCommand)
         this.unconfirmed.set(key, {
           command: error.command,
+          mode,
           text,
           attachmentIds: attachments.map((item) => item.id),
           consumeIds
@@ -338,7 +343,7 @@ export class ComposerFlow {
   /** Resolve an unconfirmed send with its original command id, content and target. */
   private async resend(unconfirmed: UnconfirmedSend, context: ComposerContext) {
     const key = attachmentTargetKey(context.target)
-    context.beforeSend()
+    context.beforeSend(unconfirmed.mode)
     const capturedText = this.state.drafts[key]
     this.patch(key, { sending: true, error: undefined })
     try {

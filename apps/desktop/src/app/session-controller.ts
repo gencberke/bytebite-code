@@ -892,13 +892,14 @@ export class SessionController {
       draftRevision: selected ? undefined : (this.state.snapshot?.draft?.workModeRevision ?? null),
       turnId: control?.latestTurn?.id,
       block: this.block,
-      beforeSend: () => {
+      beforeSend: (mode: ComposerSendMode) => {
         // Sending acts on the errors in view; they stay with no other target.
         this.setActionError(target)
         if (this.state.error) this.setError()
-        // The user sees their own message: the open Session returns to its latest Turn,
-        // wherever its reader was, as in T3 Code.
-        if (selected && currentTarget()) {
+        // The user sees their own message: a send or steer returns the open Session to its
+        // latest Turn, wherever its reader was. A queued message starts no Turn yet, so the
+        // reader keeps their place, as in T3 Code.
+        if (selected && mode !== 'queue' && currentTarget()) {
           this.latestRequest++
           this.publish()
         }

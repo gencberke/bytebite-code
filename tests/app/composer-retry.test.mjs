@@ -208,6 +208,42 @@ for (const mode of /** @type {ComposerSendMode[]} */ (['send', 'queue', 'steer']
   })
 }
 
+test('choosing another action after an unconfirmed steer sends that action, never the old steer', async () => {
+  const engine = startEngine({ sessions: [session] })
+  engine.unreachable = (command, attempt) => command.kind === 'steerTurn' && attempt === 1
+  /** @type {ComposerSendMode[]} */
+  const started = []
+  const { flow, close } = await composerFor(engine, () => ({
+    target,
+    turnId: 't1',
+    block: { kind: 'turn-working' },
+    beforeSend: (/** @type {ComposerSendMode} */ mode) => started.push(mode)
+  }))
+  try {
+    flow.setDraft('Run the slow tests too')
+    await flow.send('steer')
+    assert.match(flow.status().error, /may not have been sent/)
+    assert.equal(engine.messages.length, 0)
+
+    // The same words, but the user now chooses Queue: a new queued message with its own id.
+    await flow.send('queue')
+    assert.deepEqual(
+      engine.dispatched.map((command) => command.kind),
+      ['steerTurn', 'queueMessage']
+    )
+    assert.notEqual(engine.dispatched[1].commandId, engine.dispatched[0].commandId)
+    assert.deepEqual(
+      engine.messages.map((command) => command.kind),
+      ['queueMessage']
+    )
+    assert.equal(flow.readDraft(), '')
+    // The controller learns which action started, so only a send or steer moves the view.
+    assert.deepEqual(started, ['steer', 'queue'])
+  } finally {
+    close()
+  }
+})
+
 test('an attached message whose reply was lost keeps its attachments until the resend is accepted', async () => {
   const engine = startEngine({ sessions: [session] })
   engine.loseReply = (command, attempt) => attempt === 1
