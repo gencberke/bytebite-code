@@ -116,7 +116,9 @@ export class RealProviders implements ProviderSource {
     this.profiles = snapshot.providerProfiles
     const profiles = new Map(this.profiles.map((profile) => [profile.providerInstance, profile]))
     const checks = new Map(this.checks.map((check) => [check.providerInstance, check]))
-    const instances = [...new Set([...checks.keys(), ...profiles.keys()])].flatMap((id) => {
+    // Match the engine snapshot order regardless of the order in which checks arrive.
+    const ids = [...new Set([...checks.keys(), ...profiles.keys()])].sort()
+    const instances = ids.flatMap((id) => {
       const row = instance(id, checks.get(id), profiles.get(id))
       return row ? [row] : []
     })

@@ -81,11 +81,13 @@ test('older releases can work and a broken version is scoped to its provider', (
       draft: { providerInstance: 'default', error: 'Invalid workspace' }
     })
   )
-  assert.equal(source.read().instances[0].status, 'unsupported')
-  assert.equal(source.read().instances[0].reason, older.message)
+  const codex = source.read().instances.find(({ id }) => id === 'default')
+  const claude = source.read().instances.find(({ id }) => id === 'claude')
+  assert.equal(codex.status, 'unsupported')
+  assert.equal(codex.reason, older.message)
   assert.equal(source.unavailableReason('default'), undefined)
   assert.equal(source.defaultSelection('default').model, model.id)
-  assert.equal(source.read().instances[1].status, 'incompatible')
+  assert.equal(claude.status, 'incompatible')
   assert.equal(source.unavailableReason('claude'), broken.message)
   assert.equal(source.defaultSelection('claude'), undefined)
 })
@@ -203,6 +205,24 @@ test('provider projection keeps its own subscription stable through unrelated su
   assert.equal(changes, 1)
 })
 
+test('provider rows stay in the same order when checks complete in different orders', () => {
+  const source = new RealProviders(() => {
+    throw new Error('Unexpected dispatch')
+  })
+  /** @type {ProviderCheck} */
+  const claude = { ...check, providerInstance: 'claude', provider: 'Claude' }
+  const initial = { ...snapshot(), providerChecks: [claude, check] }
+  source.update(initial)
+  const orderedIds = source.read().instances.map(({ id }) => id)
+
+  source.update({ ...initial, providerChecks: [check, { ...claude, checking: true }] })
+  assert.deepEqual(
+    source.read().instances.map(({ id }) => id),
+    orderedIds
+  )
+  assert.equal(source.read().instances.find(({ id }) => id === 'claude').status, 'checking')
+})
+
 test('named profile edits use the dialog revision and never save the discovered path as an override', async () => {
   const commands = []
   const source = new RealProviders(async (command) => {
@@ -270,7 +290,8 @@ test('known auth and executable failures retain the stale catalog and retry only
       ]
     })
   )
-  const [codex, claude] = source.read().instances
+  const codex = source.read().instances.find(({ id }) => id === 'default')
+  const claude = source.read().instances.find(({ id }) => id === 'claude')
   assert.equal(codex.status, 'missing')
   assert.equal(claude.status, 'signed-out')
   assert.equal(claude.reason, auth)
