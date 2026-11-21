@@ -33,6 +33,8 @@ struct Installed {
     check_gate: Notify,
     held_latest: AtomicU32,
     latest_gate: Notify,
+    held_spawns: AtomicU32,
+    spawn_gate: Notify,
     hold: Notify,
     release_turn: Notify,
     runs: Mutex<Vec<u32>>,
@@ -86,21 +88,45 @@ impl ProviderInstallation for Peer {
 
     async fn update(
         &self,
-        _: Arc<dyn RuntimeRegistry>,
+        registry: Arc<dyn RuntimeRegistry>,
         progress: &mut (dyn FnMut(String) + Send),
     ) -> Result<Option<String>, String> {
+        // The gap between the engine's start decision and the spawn.
+        if take_one(&self.installed.held_spawns) {
+            self.installed.spawn_gate.notified().await;
+        }
+        // Like the real installer, record the owned runtime before it starts;
+        // a refused record means nothing started.
+        registry.store(INSTALLER_JOB, "fake-installer")?;
         self.installed.calls.fetch_add(1, SeqCst);
         progress("Installer started".into());
-        match self.installed.mode.load(SeqCst) {
-            1 => return Err("Installer could not write the package".into()),
-            2 => return Ok(None),
-            3 => panic!("the scripted installer panicked"),
-            _ => {}
-        }
-        self.installed.hold.notified().await;
-        self.installed.version.store(2, SeqCst);
-        Ok(None)
+        let result = match self.installed.mode.load(SeqCst) {
+            1 => Err("Installer could not write the package".into()),
+            2 => Ok(None),
+            3 => {
+                registry.remove(INSTALLER_JOB)?;
+                panic!("the scripted installer panicked")
+            }
+            _ => {
+                self.installed.hold.notified().await;
+                self.installed.version.store(2, SeqCst);
+                Ok(None)
+            }
+        };
+        registry.remove(INSTALLER_JOB)?;
+        result
     }
+}
+
+const INSTALLER_JOB: &str = "fake-installer-job";
+
+fn owned_runtimes(store: &tempfile::TempDir) -> Vec<String> {
+    let db = rusqlite::Connection::open(store.path().join("history.sqlite3")).unwrap();
+    let mut rows = db.prepare("SELECT id FROM owned_runtimes").unwrap();
+    rows.query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
 }
 
 #[async_trait]
@@ -807,6 +833,74 @@ async fn quit_after_acceptance_starts_no_installer_that_has_not_started() {
     let failed = entry(&engine, "codex").unwrap();
     assert_eq!(failed.state, ProviderUpdateState::Failed);
     assert_eq!(failed.output.as_deref(), Some(CLOSING));
+}
+
+#[tokio::test]
+async fn quit_just_before_the_installer_records_its_runtime_starts_nothing() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.mode.store(2, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    // Hold the installer after the engine's last Quit check, before its record.
+    codex.installed.held_spawns.store(1, SeqCst);
+    assert!(update(&engine, "update", Some("codex")).accepted);
+    wait(|| (codex.installed.held_spawns.load(SeqCst) == 0).then_some(())).await;
+    let mut quit = tokio::spawn({
+        let engine = engine.clone();
+        async move { engine.shutdown().await }
+    });
+    assert!(timeout(Duration::from_millis(80), &mut quit).await.is_err());
+    codex.installed.spawn_gate.notify_one();
+    timeout(Duration::from_secs(5), quit)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(codex.installed.calls.load(SeqCst), 0);
+    assert!(owned_runtimes(&store).is_empty());
+    let failed = entry(&engine, "codex").unwrap();
+    assert_eq!(failed.state, ProviderUpdateState::Failed);
+    assert_eq!(failed.output.as_deref(), Some(CLOSING));
+}
+
+#[tokio::test]
+async fn a_refused_write_during_an_accepted_update_starts_no_installer() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.mode.store(2, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    // Hold the accepted update in its revalidation, then refuse a write.
+    codex.installed.held_latest.store(1, SeqCst);
+    assert!(update(&engine, "update", Some("codex")).accepted);
+    wait(|| (codex.installed.held_latest.load(SeqCst) == 0).then_some(())).await;
+    let db = rusqlite::Connection::open(store.path().join("history.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER fail_receipt BEFORE INSERT ON receipts
+         BEGIN SELECT RAISE(ABORT,'fixture receipt write failure'); END;",
+    )
+    .unwrap();
+    let fault = engine.dispatch(Command::SaveSetting {
+        command_id: "fault".into(),
+        setting: sphyrna_contracts::Setting {
+            key: "fixture".into(),
+            value: serde_json::json!(true),
+        },
+    });
+    assert!(!fault.accepted);
+    codex.installed.latest_gate.notify_one();
+    let failed = state(&engine, "codex", ProviderUpdateState::Failed).await;
+    assert_eq!(
+        failed.output.as_deref(),
+        Some("Saving stopped, so the update did not start.")
+    );
+    assert_eq!(codex.installed.calls.load(SeqCst), 0);
+    assert!(owned_runtimes(&store).is_empty());
+    timeout(Duration::from_secs(5), engine.shutdown())
+        .await
+        .expect("owned work still finishes after the write fault");
 }
 
 #[tokio::test]

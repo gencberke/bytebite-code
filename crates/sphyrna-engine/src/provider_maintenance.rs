@@ -251,6 +251,7 @@ impl State {
 }
 
 const CLOSING_MESSAGE: &str = "The app is closing, so the update did not start.";
+const STORAGE_MESSAGE: &str = "Saving stopped, so the update did not start.";
 const STOPPED_MESSAGE: &str = "The update stopped unexpectedly. Check again and retry.";
 
 const UPDATE_WAIT_MESSAGE: &str =
@@ -633,6 +634,10 @@ impl Engine {
             weak.clone(),
             target.instance.clone(),
         ));
+        let installer: Arc<dyn RuntimeRegistry> = Arc::new(StoreRuntimeRegistry::installer(
+            weak.clone(),
+            target.instance.clone(),
+        ));
         let kind = target.kind.clone();
         let reported_instances = target.instances.clone();
         let mut report = |output: String| {
@@ -679,7 +684,7 @@ impl Engine {
             // Quit after acceptance stops an install that has not started (GEN-149).
             install_may_start(&weak)?;
             report(format!("Running {}…", current.command()));
-            current.update(registry, &mut report).await
+            current.update(installer, &mut report).await
         }.await;
 
         let Some(inner) = weak.upgrade() else { return };
@@ -694,7 +699,8 @@ impl Engine {
                 .same_provider_instances(&target.kind)
                 .map(str::to_owned)
                 .collect();
-            if !state.closing {
+            // A check cannot land after a storage failure, so none is awaited.
+            if !state.closing && !Engine::storage_failed(&state) {
                 for instance in &instances {
                     if let Some(adapter) = state.providers.adapter(instance) {
                         adapter.refresh_installation();
@@ -712,6 +718,7 @@ impl Engine {
                         break;
                     };
                     if state.closing
+                        || Engine::storage_failed(&state)
                         || verification_instances.iter().all(|instance| {
                             state
                                 .provider_checks
@@ -866,13 +873,26 @@ impl Engine {
     }
 }
 
-/// Refuses to begin installer work once the app is closing (GEN-149).
+/// Why installer work may no longer begin: the app is closing (GEN-149), or
+/// a refused write means its owned runtime could not be recorded safely.
+pub(super) fn installer_refusal(state: &State) -> Option<&'static str> {
+    if state.closing {
+        Some(CLOSING_MESSAGE)
+    } else if Engine::storage_failed(state) {
+        Some(STORAGE_MESSAGE)
+    } else {
+        None
+    }
+}
+
+/// An early exit before installer work; the installer's own registry makes
+/// the final decision when it records its runtime.
 fn install_may_start(weak: &Weak<Inner>) -> Result<(), String> {
     let inner = weak.upgrade().ok_or(CLOSING_MESSAGE)?;
-    if inner.lock_state()?.closing {
-        return Err(CLOSING_MESSAGE.into());
+    match installer_refusal(&*inner.lock_state()?) {
+        Some(refusal) => Err(refusal.into()),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 async fn timeout_launches(weak: &Weak<Inner>, kind: &str) -> Result<(), String> {

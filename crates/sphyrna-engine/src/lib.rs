@@ -482,6 +482,8 @@ struct StoreRuntimeRegistry {
     inner: Weak<Inner>,
     provider_instance: String,
     pending: Mutex<HashSet<String>>,
+    /// An installer's records also decide whether it may still start.
+    installer: bool,
 }
 impl StoreRuntimeRegistry {
     fn new(inner: Weak<Inner>, provider_instance: String) -> Self {
@@ -489,12 +491,24 @@ impl StoreRuntimeRegistry {
             inner,
             provider_instance,
             pending: Mutex::new(HashSet::new()),
+            installer: false,
         }
+    }
+    /// The registry for a provider update's installer: each record refuses,
+    /// under the same lock as the write, once Quit or a storage failure has
+    /// landed, so the start decision holds until the installer runs (GEN-149).
+    /// Removal is never refused, so a refused start is still cleaned up.
+    fn installer(inner: Weak<Inner>, provider_instance: String) -> Self {
+        let mut registry = Self::new(inner, provider_instance);
+        registry.installer = true;
+        registry
     }
 }
 impl RuntimeRegistry for StoreRuntimeRegistry {
     fn store(&self, id: &str, token: &str) -> Result<(), String> {
-        self.update(|store| store.store_runtime(id, token, &self.provider_instance))?;
+        self.update(self.installer, |store| {
+            store.store_runtime(id, token, &self.provider_instance)
+        })?;
         self.pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -502,7 +516,9 @@ impl RuntimeRegistry for StoreRuntimeRegistry {
         Ok(())
     }
     fn remove(&self, id: &str) -> Result<(), String> {
-        self.update(|store| store.remove_runtime(id, &self.provider_instance))?;
+        self.update(false, |store| {
+            store.remove_runtime(id, &self.provider_instance)
+        })?;
         self.pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -513,6 +529,7 @@ impl RuntimeRegistry for StoreRuntimeRegistry {
 impl StoreRuntimeRegistry {
     fn update(
         &self,
+        gated: bool,
         operation: impl FnOnce(&mut HistoryStore) -> Result<(), String>,
     ) -> Result<(), String> {
         let inner = self
@@ -520,6 +537,9 @@ impl StoreRuntimeRegistry {
             .upgrade()
             .ok_or("Application is no longer available")?;
         let mut state = inner.lock_state()?;
+        if gated && let Some(refusal) = provider_maintenance::installer_refusal(&state) {
+            return Err(refusal.into());
+        }
         let result = state
             .store
             .as_mut()
