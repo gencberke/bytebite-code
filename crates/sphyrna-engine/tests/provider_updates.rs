@@ -10,11 +10,13 @@ use sphyrna_provider::{
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
+    future::{Future, poll_fn},
     path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering::SeqCst},
     },
+    task::Poll,
 };
 use tokio::{
     sync::{Notify, mpsc},
@@ -33,8 +35,11 @@ struct Installed {
     check_gate: Notify,
     held_latest: AtomicU32,
     latest_gate: Notify,
+    fresh_probes: AtomicU32,
     held_spawns: AtomicU32,
     spawn_gate: Notify,
+    held_authorizations: AtomicU32,
+    authorization_gate: Notify,
     hold: Notify,
     release_turn: Notify,
     runs: Mutex<Vec<u32>>,
@@ -78,10 +83,20 @@ impl ProviderInstallation for Peer {
         !self.manual
     }
 
-    async fn latest(&self, fresh: bool, _: Arc<dyn RuntimeRegistry>) -> Option<String> {
-        // Only the revalidation after an accepted update asks for a fresh answer.
-        if fresh && take_one(&self.installed.held_latest) {
-            self.installed.latest_gate.notified().await;
+    async fn latest(&self, fresh: bool, registry: Arc<dyn RuntimeRegistry>) -> Option<String> {
+        if fresh {
+            // Hold inside the provider after the engine has asked for a probe,
+            // so a refusal depends on the runtime's launch boundary.
+            if take_one(&self.installed.held_latest) {
+                self.installed.latest_gate.notified().await;
+            }
+            registry.store("release-probe", "fixture").ok()?;
+            let started = registry.authorize_start(&mut || {
+                self.installed.fresh_probes.fetch_add(1, SeqCst);
+                Ok(())
+            });
+            registry.remove("release-probe").ok()?;
+            started.ok()?;
         }
         (self.installed.offline.load(SeqCst) == 0).then(|| "1.0.2".into())
     }
@@ -98,7 +113,17 @@ impl ProviderInstallation for Peer {
         // Like the real installer, record the owned runtime before it starts;
         // a refused record means nothing started.
         registry.store(INSTALLER_JOB, "fake-installer")?;
-        self.installed.calls.fetch_add(1, SeqCst);
+        registry.store(INSTALLER_JOB, "fake-installer-with-identity")?;
+        if take_one(&self.installed.held_authorizations) {
+            self.installed.authorization_gate.notified().await;
+        }
+        if let Err(error) = registry.authorize_start(&mut || {
+            self.installed.calls.fetch_add(1, SeqCst);
+            Ok(())
+        }) {
+            registry.remove(INSTALLER_JOB)?;
+            return Err(error);
+        }
         progress("Installer started".into());
         let result = match self.installed.mode.load(SeqCst) {
             1 => Err("Installer could not write the package".into()),
@@ -896,11 +921,46 @@ async fn a_refused_write_during_an_accepted_update_starts_no_installer() {
         failed.output.as_deref(),
         Some("Saving stopped, so the update did not start.")
     );
+    assert_eq!(codex.installed.fresh_probes.load(SeqCst), 0);
     assert_eq!(codex.installed.calls.load(SeqCst), 0);
     assert!(owned_runtimes(&store).is_empty());
     timeout(Duration::from_secs(5), engine.shutdown())
         .await
         .expect("owned work still finishes after the write fault");
+}
+
+#[tokio::test]
+async fn quit_after_the_installer_records_its_identity_refuses_authorization() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.mode.store(2, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+
+    codex.installed.held_authorizations.store(1, SeqCst);
+    assert!(update(&engine, "update", Some("codex")).accepted);
+    wait(|| (codex.installed.held_authorizations.load(SeqCst) == 0).then_some(())).await;
+    assert_eq!(owned_runtimes(&store), [INSTALLER_JOB]);
+    assert_eq!(codex.installed.calls.load(SeqCst), 0);
+
+    // Quit takes the state lock and marks closing on its first poll. Its
+    // waiter is pending until the held installer completes or is refused.
+    let quit = engine.shutdown();
+    tokio::pin!(quit);
+    assert!(
+        poll_fn(|cx| Poll::Ready(quit.as_mut().poll(cx)))
+            .await
+            .is_pending()
+    );
+    codex.installed.authorization_gate.notify_one();
+    timeout(Duration::from_secs(5), quit).await.unwrap();
+
+    assert_eq!(codex.installed.calls.load(SeqCst), 0);
+    assert!(owned_runtimes(&store).is_empty());
+    let failed = entry(&engine, "codex").unwrap();
+    assert_eq!(failed.state, ProviderUpdateState::Failed);
+    assert_eq!(failed.output.as_deref(), Some(CLOSING));
 }
 
 #[tokio::test]

@@ -221,12 +221,17 @@ retain their surviving guarantees; the paging extension changes the read boundar
 
 Runtime registry callbacks commit the exact launchd label before registration,
 then the validated coalition and boot-session UUID before the private launcher
-executes a provider. `sphyrna-runtime` supplies this boundary to both Codex and
-Claude; setup probes, inspection and Turn runtimes use it. The shared
+executes a provider. It receives its environment and prepares the child first.
+Once the launcher signals readiness, the host grants execution with one
+nonblocking socket write under the engine state lock. Quit or a storage fault
+that wins this ordering prevents a new grant. `sphyrna-runtime` supplies this
+boundary to both Codex and Claude for setup probes, inspection and Turn runtimes. The shared
 `sphyrna-runtime-launcher` preserves the existing recovery-token format.
 Cleanup removes a record only after confirmed coalition/job cleanup; failure
-keeps it and blocks new work. Launch reaping runs outside the engine lock, so
-history is readable immediately. Until reaping succeeds, setup and sends are
+keeps it and blocks new work. A failed async cleanup retries on a blocking
+thread even when its caller is canceled before taking the result. Launch
+reaping runs outside the engine lock, so history is readable immediately.
+Until reaping succeeds, setup and sends are
 refused with a reason. The user can retry afterward.
 The boot UUID prevents selecting a reused coalition after reboot. Cleanup retains its process scans; scanning on every message or at a fixed 200 ms interval is no longer used. The current ownership mechanism uses macOS private APIs; packaging remains open.
 

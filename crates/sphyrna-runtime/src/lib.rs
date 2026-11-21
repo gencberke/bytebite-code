@@ -101,10 +101,12 @@ mod mac {
         time::{Duration, Instant},
     };
     use tokio::{
-        io::AsyncWriteExt,
+        io::{AsyncReadExt, AsyncWriteExt},
         net::{UnixListener, UnixStream},
         time,
     };
+    const LAUNCH_READY: u8 = b'R';
+    const LAUNCH_AUTHORIZED: u8 = b'A';
     pub type Input = UnixStream;
     pub type Output = UnixStream;
     #[repr(C)]
@@ -571,7 +573,7 @@ mod mac {
                 &format!("gui/{}", unsafe { libc::geteuid() }),
                 path.to_str().ok_or("Invalid runtime path")?,
             ])?;
-            let ((mut input, _), (output, _), stderr) =
+            let ((mut input, _), (mut output, _), stderr) =
                 time::timeout(Duration::from_secs(5), async {
                     let accept_stderr = async {
                         match &stderr_listener {
@@ -649,13 +651,30 @@ mod mac {
             if bytes.len() > crate::FRAME_LIMIT {
                 return Err("Provider runtime launch data exceeds 8 MiB".into());
             }
-            time::timeout(Duration::from_secs(1), async {
+            let ready = time::timeout(Duration::from_secs(1), async {
                 input.write_u32(bytes.len() as u32).await?;
-                input.write_all(&bytes).await
+                input.write_all(&bytes).await?;
+                let ready = output.read_u8().await?;
+                input.writable().await?;
+                Ok::<_, io::Error>(ready)
             })
             .await
             .map_err(|_| "Provider runtime launch pipe timed out".to_string())?
             .map_err(|e| e.to_string())?;
+            if ready != LAUNCH_READY {
+                return Err("Provider runtime launcher did not acknowledge its launch data".into());
+            }
+            // All data and descriptors are ready. This single nonblocking byte
+            // is the irrevocable start decision, serialized with engine refusal.
+            let mut start = || match input.try_write(&[LAUNCH_AUTHORIZED]) {
+                Ok(1) => Ok(()),
+                Ok(_) => Err("Provider runtime launch pipe closed before authorization".into()),
+                Err(error) => Err(format!("Could not authorize Provider runtime: {error}")),
+            };
+            match &job.registry {
+                Some(registry) => registry.authorize_start(&mut start)?,
+                None => start()?,
+            }
             Ok((job, input, output))
         }
         pub fn members(&self) -> Result<Vec<Identity>, String> {
@@ -819,7 +838,7 @@ mod mac {
         );
         let mut input =
             BlockingStream::connect(directory.join("stdin.sock")).map_err(|e| e.to_string())?;
-        let output =
+        let mut output =
             BlockingStream::connect(directory.join("stdout.sock")).map_err(|e| e.to_string())?;
         let stderr = arguments
             .next()
@@ -833,7 +852,8 @@ mod mac {
             .map_err(|e| e.to_string())?;
         let bootstrap = read_bootstrap(&mut input)?;
         output.shutdown(Shutdown::Read).map_err(|e| e.to_string())?;
-        // Read exactly the launch frame so no following JSONL bytes are consumed.
+        // Read exactly the launch frame and its subsequent authorization byte
+        // so no following JSONL bytes are consumed.
         // Separate sockets preserve independent stdin closure and stdout draining.
         let mut command = Command::new(OsString::from_vec(bootstrap.executable));
         command
@@ -846,23 +866,32 @@ mod mac {
                     .map(|(k, v)| (OsString::from_vec(k), OsString::from_vec(v))),
             )
             .stderr(stderr.map_or_else(Stdio::null, Stdio::from));
+        let stdin = if !bootstrap.version_probe || bootstrap.request_input {
+            let child_input: std::os::fd::OwnedFd =
+                input.try_clone().map_err(|e| e.to_string())?.into();
+            Stdio::from(child_input)
+        } else {
+            Stdio::null()
+        };
+        let child_output: std::os::fd::OwnedFd =
+            output.try_clone().map_err(|e| e.to_string())?.into();
+        command.stdin(stdin).stdout(Stdio::from(child_output));
+        // No child executable runs until the host has granted authorization.
+        output
+            .write_all(&[LAUNCH_READY])
+            .map_err(|e| e.to_string())?;
+        let mut authorization = [0];
+        input
+            .read_exact(&mut authorization)
+            .map_err(|e| e.to_string())?;
+        if authorization != [LAUNCH_AUTHORIZED] {
+            return Err("Provider runtime launcher received invalid authorization".into());
+        }
+        drop(input);
         if bootstrap.version_probe {
-            let stdin = if bootstrap.request_input {
-                let input: std::os::fd::OwnedFd = input.into();
-                Stdio::from(input)
-            } else {
-                drop(input);
-                Stdio::null()
-            };
             // Keep one copy open until the status file is durable enough to read.
             // The provider and every descendant remain in this launchd coalition.
-            let child_output: std::os::fd::OwnedFd =
-                output.try_clone().map_err(|e| e.to_string())?.into();
-            let status = match command
-                .stdin(stdin)
-                .stdout(Stdio::from(child_output))
-                .spawn()
-            {
+            let status = match command.spawn() {
                 Ok(mut child) => match child.wait() {
                     Ok(status) => VersionStatus {
                         success: status.success(),
@@ -889,17 +918,11 @@ mod mac {
             drop(output);
             return Ok(());
         }
-        let input: std::os::fd::OwnedFd = input.into();
-        let output: std::os::fd::OwnedFd = output.into();
-        let error = command
-            .stdin(Stdio::from(input))
-            .stdout(Stdio::from(output))
-            .exec();
+        drop(output);
+        let error = command.exec();
         Err(format!("Could not execute Provider: {error}"))
     }
     fn read_bootstrap(input: &mut BlockingStream) -> Result<Bootstrap, String> {
-        // Probes close the host input after sending the frame. On macOS the
-        // half-close then reports ENOTCONN while the buffered frame is still readable.
         if let Err(error) = input.shutdown(Shutdown::Write)
             && error.raw_os_error() != Some(libc::ENOTCONN)
         {
@@ -938,6 +961,94 @@ mod mac {
             assert_eq!(received.executable, bootstrap.executable);
             assert_eq!(received.arguments, bootstrap.arguments);
             assert!(received.version_probe);
+        }
+
+        #[derive(Default)]
+        struct LaunchRegistry {
+            refuse: bool,
+            owned: std::sync::Mutex<std::collections::HashSet<String>>,
+        }
+
+        impl RuntimeRegistry for LaunchRegistry {
+            fn store(&self, id: &str, _: &str) -> Result<(), String> {
+                self.owned.lock().unwrap().insert(id.into());
+                Ok(())
+            }
+
+            fn remove(&self, id: &str) -> Result<(), String> {
+                self.owned.lock().unwrap().remove(id);
+                Ok(())
+            }
+
+            fn authorize_start(
+                &self,
+                start: &mut dyn FnMut() -> Result<(), String>,
+            ) -> Result<(), String> {
+                assert_eq!(self.owned.lock().unwrap().len(), 1);
+                if self.refuse {
+                    Err("fixture refused authorization".into())
+                } else {
+                    start()
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn an_installer_child_requires_authorization_after_recording_the_launcher() {
+            use tokio::io::AsyncReadExt;
+
+            let workspace = tempfile::tempdir().unwrap();
+            let marker = workspace.path().join("started");
+            let args = [
+                "-c",
+                "printf ran > \"$1\"",
+                "fixture",
+                marker.to_str().unwrap(),
+            ];
+            let executable = Path::new("/bin/sh");
+            let refused_registry = Arc::new(LaunchRegistry {
+                refuse: true,
+                ..Default::default()
+            });
+            let refusal = Job::spawn_installer(
+                executable,
+                workspace.path(),
+                &args,
+                refused_registry.clone(),
+            )
+            .await;
+            match refusal {
+                Err(error) => assert_eq!(error, "fixture refused authorization"),
+                Ok((mut job, input, mut output)) => {
+                    drop(input);
+                    time::timeout(Duration::from_secs(5), output.read_to_end(&mut Vec::new()))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    job.cleanup_async().await.unwrap();
+                    panic!(
+                        "launcher admitted an unauthorized child (marker: {})",
+                        marker.exists()
+                    );
+                }
+            }
+            assert!(!marker.exists());
+            assert!(refused_registry.owned.lock().unwrap().is_empty());
+
+            let registry = Arc::new(LaunchRegistry::default());
+            let (mut job, input, mut output) =
+                Job::spawn_installer(executable, workspace.path(), &args, registry.clone())
+                    .await
+                    .unwrap();
+            drop(input);
+            time::timeout(Duration::from_secs(5), output.read_to_end(&mut Vec::new()))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(job.version_status().unwrap().success);
+            assert_eq!(std::fs::read(marker).unwrap(), b"ran");
+            job.cleanup_async().await.unwrap();
+            assert!(registry.owned.lock().unwrap().is_empty());
         }
 
         struct ChildGuard(std::process::Child);

@@ -482,8 +482,7 @@ struct StoreRuntimeRegistry {
     inner: Weak<Inner>,
     provider_instance: String,
     pending: Mutex<HashSet<String>>,
-    /// An installer's records also decide whether it may still start.
-    installer: bool,
+    provider_update: bool,
 }
 impl StoreRuntimeRegistry {
     fn new(inner: Weak<Inner>, provider_instance: String) -> Self {
@@ -491,22 +490,35 @@ impl StoreRuntimeRegistry {
             inner,
             provider_instance,
             pending: Mutex::new(HashSet::new()),
-            installer: false,
+            provider_update: false,
         }
     }
-    /// The registry for a provider update's installer: each record refuses,
-    /// under the same lock as the write, once Quit or a storage failure has
-    /// landed, so the start decision holds until the installer runs (GEN-149).
-    /// Removal is never refused, so a refused start is still cleaned up.
-    fn installer(inner: Weak<Inner>, provider_instance: String) -> Self {
+    /// Report a refused discovery, probe or installer as an update result.
+    fn for_update(inner: Weak<Inner>, provider_instance: String) -> Self {
         let mut registry = Self::new(inner, provider_instance);
-        registry.installer = true;
+        registry.provider_update = true;
         registry
+    }
+
+    fn require_start(&self, state: &State) -> Result<(), String> {
+        let refusal = if self.provider_update {
+            provider_maintenance::update_start_refusal(state)
+        } else if state.closing {
+            Some("The app is closing, so provider work did not start.")
+        } else if Engine::storage_failed(state) {
+            Some("Saving stopped, so provider work did not start.")
+        } else {
+            None
+        };
+        match refusal {
+            Some(message) => Err(message.into()),
+            None => Ok(()),
+        }
     }
 }
 impl RuntimeRegistry for StoreRuntimeRegistry {
     fn store(&self, id: &str, token: &str) -> Result<(), String> {
-        self.update(self.installer, |store| {
+        self.update(true, |store| {
             store.store_runtime(id, token, &self.provider_instance)
         })?;
         self.pending
@@ -525,6 +537,16 @@ impl RuntimeRegistry for StoreRuntimeRegistry {
             .remove(id);
         Ok(())
     }
+    fn authorize_start(&self, start: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        let inner = self
+            .inner
+            .upgrade()
+            .ok_or("Application is no longer available")?;
+        let state = inner.lock_state()?;
+        self.require_start(&state)?;
+        // Serialize the nonblocking authorization with Quit and storage faults.
+        start()
+    }
 }
 impl StoreRuntimeRegistry {
     fn update(
@@ -537,8 +559,8 @@ impl StoreRuntimeRegistry {
             .upgrade()
             .ok_or("Application is no longer available")?;
         let mut state = inner.lock_state()?;
-        if gated && let Some(refusal) = provider_maintenance::installer_refusal(&state) {
-            return Err(refusal.into());
+        if gated {
+            self.require_start(&state)?;
         }
         let result = state
             .store

@@ -630,11 +630,7 @@ impl Engine {
         installs: Arc<tokio::sync::Mutex<()>>,
     ) {
         let mut latest = target.latest.clone();
-        let registry: Arc<dyn RuntimeRegistry> = Arc::new(StoreRuntimeRegistry::new(
-            weak.clone(),
-            target.instance.clone(),
-        ));
-        let installer: Arc<dyn RuntimeRegistry> = Arc::new(StoreRuntimeRegistry::installer(
+        let registry: Arc<dyn RuntimeRegistry> = Arc::new(StoreRuntimeRegistry::for_update(
             weak.clone(),
             target.instance.clone(),
         ));
@@ -656,15 +652,19 @@ impl Engine {
             engine.publish_provider_updates(&mut state);
         };
         let run = async {
-            install_may_start(&weak)?;
+            update_may_start(&weak)?;
             report("Checking the latest version…".to_owned());
-            let current = provider.installation(registry.clone()).await.ok_or(
+            let current = provider.installation(registry.clone()).await;
+            update_may_start(&weak)?;
+            let current = current.ok_or(
                 "The provider installation changed. Check again and retry."
             )?;
             if !current.can_update() || current.identity() != target.installed.target.identity() {
                 return Err("The provider installation changed. Check again and retry.".into());
             }
-            let fresh = current.latest(true, registry.clone()).await
+            let fresh = current.latest(true, registry.clone()).await;
+            update_may_start(&weak)?;
+            let fresh = fresh
                 .ok_or("The installer could not verify the latest version. Check the connection and retry.")?;
             latest = fresh;
             if let ProviderCompatibility::Broken { message } | ProviderCompatibility::Unsupported { message } =
@@ -676,15 +676,17 @@ impl Engine {
             provider.refresh_installation();
             let installed = provider.for_turn().prepare_version_owned(
                 std::env::temp_dir(), Some(registry.clone())
-            ).await?.ok_or("The installed version could not be verified. Check again and retry.")?;
+            ).await;
+            update_may_start(&weak)?;
+            let installed = installed?.ok_or("The installed version could not be verified. Check again and retry.")?;
             if !behind(&installed.version, &latest) && release(&installed.version).is_some() {
                 return Ok(None);
             }
             let _install = installs.lock().await;
             // Quit after acceptance stops an install that has not started (GEN-149).
-            install_may_start(&weak)?;
+            update_may_start(&weak)?;
             report(format!("Running {}…", current.command()));
-            current.update(installer, &mut report).await
+            current.update(registry, &mut report).await
         }.await;
 
         let Some(inner) = weak.upgrade() else { return };
@@ -873,9 +875,9 @@ impl Engine {
     }
 }
 
-/// Why installer work may no longer begin: the app is closing (GEN-149), or
+/// Why an update's next process may no longer begin: the app is closing, or
 /// a refused write means its owned runtime could not be recorded safely.
-pub(super) fn installer_refusal(state: &State) -> Option<&'static str> {
+pub(super) fn update_start_refusal(state: &State) -> Option<&'static str> {
     if state.closing {
         Some(CLOSING_MESSAGE)
     } else if Engine::storage_failed(state) {
@@ -885,11 +887,11 @@ pub(super) fn installer_refusal(state: &State) -> Option<&'static str> {
     }
 }
 
-/// An early exit before installer work; the installer's own registry makes
-/// the final decision when it records its runtime.
-fn install_may_start(weak: &Weak<Inner>) -> Result<(), String> {
+/// Exit between update steps. The registry also guards runtime registration
+/// and authorizes the launcher, since either can happen after this check.
+fn update_may_start(weak: &Weak<Inner>) -> Result<(), String> {
     let inner = weak.upgrade().ok_or(CLOSING_MESSAGE)?;
-    match installer_refusal(&*inner.lock_state()?) {
+    match update_start_refusal(&*inner.lock_state()?) {
         Some(refusal) => Err(refusal.into()),
         None => Ok(()),
     }
@@ -898,7 +900,7 @@ fn install_may_start(weak: &Weak<Inner>) -> Result<(), String> {
 async fn timeout_launches(weak: &Weak<Inner>, kind: &str) -> Result<(), String> {
     tokio::time::timeout(LAUNCH_GRACE, async {
         loop {
-            install_may_start(weak)?;
+            update_may_start(weak)?;
             let ready = weak
                 .upgrade()
                 .ok_or(CLOSING_MESSAGE)?

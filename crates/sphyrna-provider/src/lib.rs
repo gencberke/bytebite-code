@@ -32,6 +32,11 @@ pub struct StartRequest {
 pub trait RuntimeRegistry: Send + Sync {
     fn store(&self, id: &str, token: &str) -> Result<(), String>;
     fn remove(&self, id: &str) -> Result<(), String>;
+    /// Authorize a ready launcher with a single nonblocking signal. All launch
+    /// data is staged first, and the launcher must wait for this signal to run.
+    fn authorize_start(&self, start: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        start()
+    }
 }
 
 /// Admits one approval or question answer write. The adapter claims it with
