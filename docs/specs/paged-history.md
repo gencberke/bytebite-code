@@ -227,6 +227,9 @@ measurements report serialized cache accounting and process RSS separately.
 Large command output keeps one scrollable text well and its full literal source.
 At widths that fit a segment's words, WebKit can defer laying out that segment's
 offscreen lines. Other segments use ordinary wrapping and horizontal scrolling.
+Folded Work file cards keep their patch source and line counts. The open body
+owns the line rows, and Copy can reconstruct the complete patch text from the
+accepted source. The plain-text renderer prepares only its virtualized window.
 
 ## Differences from the reference
 

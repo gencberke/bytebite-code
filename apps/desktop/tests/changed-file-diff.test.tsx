@@ -40,18 +40,27 @@ test('workspace sections for files differing by trailing space do not share a bo
   assert.deepEqual(parseFileChangePatch(deleted + added.replaceAll(path, 'entry')), [])
 })
 
-test('a folded history diff formats the full diff only when Copy is used', async () => {
-  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' })
+test('a history diff prepares rows only for Copy or while its body is mounted', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const { window } = dom
+  class LayoutObserver {
+    observe() {}
+    disconnect() {}
+  }
   const globals = new Map<string, unknown>([
     ['window', window],
     ['document', window.document],
+    ['Document', window.Document],
     ['navigator', window.navigator],
     ['Node', window.Node],
     ['Element', window.Element],
     ['HTMLElement', window.HTMLElement],
     ['CustomEvent', window.CustomEvent],
     ['MutationObserver', window.MutationObserver],
+    ['ResizeObserver', LayoutObserver],
+    ['IntersectionObserver', LayoutObserver],
+    ['requestAnimationFrame', window.requestAnimationFrame.bind(window)],
+    ['cancelAnimationFrame', window.cancelAnimationFrame.bind(window)],
     ['getComputedStyle', window.getComputedStyle.bind(window)],
     ['IS_REACT_ACT_ENVIRONMENT', true]
   ])
@@ -79,16 +88,13 @@ test('a folded history diff formats the full diff only when Copy is used', async
     })
     assert.equal(file.additions, 2049)
     assert.equal(file.deletions, 2049)
-    let textReads = 0
-    file.hunks = file.hunks.map((hunk) =>
-      hunk.map((line) => ({
-        ...line,
-        get text() {
-          textReads++
-          return line.text
-        }
-      }))
-    )
+    assert.equal('hunks' in file, false, 'an accepted provider diff keeps no projected line rows')
+    const readHunks = file.readHunks
+    let projections = 0
+    file.readHunks = () => {
+      projections++
+      return readHunks()
+    }
 
     const copied: string[] = []
     Object.defineProperty(window.navigator, 'clipboard', {
@@ -105,25 +111,42 @@ test('a folded history diff formats the full diff only when Copy is used', async
         )
       )
     const copyButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Copy diff"]')!
+    const disclosure = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!
+    const body = () => container.querySelector('[data-slot="diff-lines"]')
 
     try {
       await render(true)
       assert.equal(copyButton().disabled, true)
-      assert.equal(textReads, 0, 'stale diff text is not prepared')
+      assert.equal(projections, 0, 'stale diff rows are not prepared')
       await React.act(async () => copyButton().click())
       assert.deepEqual(copied, [])
 
       await render(false)
       assert.equal(copyButton().disabled, false)
       assert.ok(container.querySelector('button[aria-expanded="false"]'))
-      assert.equal(textReads, 0, 'folded diff text is not prepared')
+      assert.equal(projections, 0, 'folded diff rows are not prepared')
       await React.act(async () => {
         copyButton().click()
         assert.equal(copied.length, 1, 'the clipboard write starts synchronously in the click handler')
       })
-      assert.equal(textReads, 4099)
+      assert.equal(projections, 1)
       assert.equal(copied[0], `${firstHunk}\n...\n${secondHunk}`)
       assert.ok(container.querySelector('button[aria-label="Copied"]'))
+
+      await React.act(async () => disclosure().click())
+      const opened = body()
+      assert.ok(opened)
+      assert.equal(projections, 2)
+      await render(true)
+      assert.equal(body(), opened, 'the accepted open body stays mounted during refresh')
+      assert.equal(projections, 2)
+      await React.act(async () => disclosure().click())
+      assert.equal(body(), null)
+      assert.equal(projections, 2)
+      await React.act(async () => disclosure().click())
+      assert.ok(body())
+      assert.notEqual(body(), opened)
+      assert.equal(projections, 3, 'reopening projects fresh rows after the old body unmounted')
     } finally {
       await React.act(async () => root.unmount())
     }

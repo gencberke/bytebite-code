@@ -5,7 +5,7 @@ import { HistoryEntry } from '@/components/session-timeline/history-content'
 import { WorkReplySlot } from '@/components/session-timeline/reply-placement'
 import type { HistoryItem, HistoryFileChange, TurnOverview } from '@/generated/contracts'
 import type { SessionHistoryState } from '@/app/session-history-state'
-import type { FileChangeView, ToolCallView } from '@/components/session-timeline/timeline-view'
+import type { DeferredFileChangeView, ToolCallView } from '@/components/session-timeline/timeline-view'
 import { ToolRun } from '@/components/session-timeline/tool-run'
 import { ToolLine, ToolDetailContent } from '@/components/session-timeline/tool-line'
 import { toolCallVerb, toolRunSummary } from '@/components/session-timeline/tool-call-wording'
@@ -65,7 +65,7 @@ const FileChange = memo(function FileChange({
         : undefined,
     [path.text, kind.text, diff.text, pending, error]
   )
-  const [accepted, setAccepted] = useState<FileChangeView>()
+  const [accepted, setAccepted] = useState<DeferredFileChangeView>()
   useLayoutEffect(() => {
     if (current) setAccepted(current)
   }, [current])

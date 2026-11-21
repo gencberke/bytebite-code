@@ -78,6 +78,12 @@ export type FileChangeView = {
   truncated?: boolean
 }
 
+/** A Work card keeps its loaded source and summary while its diff is folded. */
+export type DeferredFileChangeView = Omit<FileChangeView, 'hunks'> & {
+  hasPatch: boolean
+  readHunks(): DiffHunkView[]
+}
+
 export type TaskStatus = 'pending' | 'in-progress' | 'done'
 
 /** The agent's own task list for the turn (a todo list), as the provider reports it. */
