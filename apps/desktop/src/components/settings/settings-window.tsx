@@ -14,7 +14,9 @@ export function SettingsWindow({ onClose, children }: { onClose: () => void; chi
         aria-describedby={undefined}
         onOpenAutoFocus={(event) => event.preventDefault()}
         // The width replaces the dialog's full width, which would otherwise win over the utility.
-        className="settings-window w-(--settings-window-width) max-w-none gap-0 overflow-hidden bg-transparent p-0 sm:max-w-none"
+        // `flex` replaces the dialog's grid: a grid track grows to the page's longest unbroken
+        // line (a provider's executable path), pushing the page past the window's clipped edge.
+        className="settings-window flex w-(--settings-window-width) max-w-none gap-0 overflow-hidden bg-transparent p-0 sm:max-w-none"
       >
         <DialogTitle className="sr-only">Settings</DialogTitle>
         {children}
