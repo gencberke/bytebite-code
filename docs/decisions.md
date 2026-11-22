@@ -13,7 +13,7 @@ The linked entries carry the decision, its status and any later corrections.
 | Engine, shell and storage | [Rust (D-1)](#d-1-the-engine-is-written-in-rust), [desktop shell (D-2)](#d-2-desktop-shell-is-tauri-2-ui-is-react-tailwind-4-and-shadcn), [engine boundary (D-3)](#d-3-the-engine-is-a-ui-independent-core-behind-a-typed-protocol), [SQLite (D-14)](#d-14-sqlite-for-local-durable-storage) |
 | Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-31)](#d-31-one-provider-runtime-per-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access) |
 | Provider setup and work controls | [Claude integration (D-44)](#d-44-claude-code-integration-modes-and-sign-in), [queue (D-51)](#d-51-queued-work-pauses-on-stop-and-recovery), [provider login (D-52)](#d-52-a-provider-login-belongs-to-its-configuration-directory), [versions and updates (D-54)](#d-54-provider-versions-follow-t3-code) |
-| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison) |
+| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer) |
 | Implementation, checks and evidence | [Real-app-first (D-42)](#d-42-real-application-first-development-and-two-stage-recovery), [completion (D-48)](#d-48-agents-carry-work-to-the-end-the-owner-tries-the-app), [evidence (D-49)](#d-49-evidence-is-three-lines-in-the-issue), [T3 Code default (D-50)](#d-50-t3-code-is-the-default-for-unspecified-behavior), [hardening and mock retirement (D-56)](#d-56-hardening-round-choices-before-the-critique) |
 
 ## D-1: The engine is written in Rust
@@ -1257,3 +1257,31 @@ of its own, modeled on T3 Code.
 Why: the owner found the app harder to read than Codex. Size, face and text
 color explain most of the difference, and one Appearance model removes settings
 that could not be previewed.
+
+## D-60: No Plan control; the model's own task list sits on the composer
+
+Status: accepted
+
+Owner, 2026-11-22 ([GEN-211](https://linear.app/gencberke/issue/GEN-211)).
+
+1. **No Plan button.** The composer has no Plan toggle, no ⇧⌘P shortcut and no
+   `/plan` command. Models already make a short plan of their own for
+   multi-step work, so a mode switch adds a choice without adding much.
+2. **The task list is the plan.** The running Turn's TurnTasks (Claude Code's
+   TodoWrite, Codex's `turn/plan/updated`, other harnesses' equivalents later)
+   show in a slim tray on top of the pill composer. Folded, it shows progress
+   and the current step; open, it lists every step. No written plan document
+   is asked for.
+3. **Plan stays in the engine.** Contracts, `interactionMode`, Codex
+   `collaborationMode` and Claude's plan permission mode are unchanged and
+   unexposed. A Session saved in Plan shows Plan as its permission, and
+   choosing any permission sends the default interaction mode with it, which
+   leaves Plan.
+4. **No injected instructions.** Claude Code's and Codex's own prompts already
+   drive their task tools for multi-step work, and T3 Code injects none either.
+
+This revises D-57's "existing Plan and keyboard actions remain available"; the
+provider-native Plan semantics under D-44 still hold where a Session is in Plan.
+
+Why: the owner wants the model's own small roadmap in view while it works, not
+a separate mode to remember to switch on.

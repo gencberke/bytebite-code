@@ -159,7 +159,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
       providers={providers}
       setup={setup}
       storageError={storageError}
-      shortcutsEnabled={shortcutsEnabled}
       onInspect={inspection.inspect}
     />
   )
@@ -294,7 +293,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 draftProjectId={frame.draftProjectId}
                 notices={notices}
                 versionWarnings={versionWarnings}
-                shortcutsEnabled={shortcutsEnabled}
                 onInspect={inspection.inspect}
               />
             ) : (

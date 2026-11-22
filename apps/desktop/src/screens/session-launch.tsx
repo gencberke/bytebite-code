@@ -21,7 +21,6 @@ export function LaunchPane({
   draftProjectId,
   notices,
   versionWarnings,
-  shortcutsEnabled,
   onInspect
 }: {
   controller: SessionController
@@ -32,7 +31,6 @@ export function LaunchPane({
   draftProjectId: string | null
   notices: ReactNode
   versionWarnings: VersionWarnings
-  shortcutsEnabled: boolean
   onInspect: (target: AttachmentPreviewTarget) => void
 }) {
   const { sessions, projects } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
@@ -64,7 +62,6 @@ export function LaunchPane({
           providers={providers}
           setup={setup}
           storageError={undefined}
-          shortcutsEnabled={shortcutsEnabled}
           onInspect={onInspect}
           placeholder={newSessionPlaceholder}
           locationControls={

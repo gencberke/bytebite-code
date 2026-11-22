@@ -1,6 +1,7 @@
 import { ArrowRightLeft } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { ComposerDemo } from '@/components/composer/composer-demo'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
@@ -43,8 +44,14 @@ export const taskListInRunningTurn = defineFixture({
 export const dockedTaskList = defineFixture({
   render: () => (
     <ChatFrame>
-      <DockedTaskList list={taskList} />
-      <DockedTaskList list={taskList} defaultExpanded />
+      <div className="flex flex-col gap-2">
+        <DockedTaskList list={taskList} />
+        <ComposerDemo turn="working" />
+      </div>
+      <div className="flex flex-col gap-2">
+        <DockedTaskList list={taskList} defaultExpanded />
+        <ComposerDemo turn="working" />
+      </div>
     </ChatFrame>
   )
 })

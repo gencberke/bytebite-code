@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+import { ComposerDemo } from '@/components/composer/composer-demo'
 import { ContextUsageRing } from '@/components/composer/context-usage-ring'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
@@ -16,10 +18,22 @@ const claudeTasks: TaskListView = {
   tasks: [{ id: 'todo-1', text: 'Read source', status: 'in-progress' }]
 }
 
+/** The task tray on the working composer, stacked as the session's dock stacks them. */
+function OnComposer({ children, codex }: { children: ReactNode; codex?: boolean }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {children}
+      <ComposerDemo turn="working" codex={codex} />
+    </div>
+  )
+}
+
 export const codexLiveTasks = defineFixture({
   render: () => (
     <ChatFrame>
-      <DockedTaskList list={codexTasks} defaultExpanded />
+      <OnComposer codex>
+        <DockedTaskList list={codexTasks} defaultExpanded />
+      </OnComposer>
     </ChatFrame>
   )
 })
@@ -27,7 +41,9 @@ export const codexLiveTasks = defineFixture({
 export const claudeLiveTasks = defineFixture({
   render: () => (
     <ChatFrame>
-      <DockedTaskList list={claudeTasks} defaultExpanded />
+      <OnComposer>
+        <DockedTaskList list={claudeTasks} defaultExpanded />
+      </OnComposer>
     </ChatFrame>
   )
 })

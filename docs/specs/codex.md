@@ -251,6 +251,6 @@ experimental API; passive checks remain nonexperimental. The provider advertises
 flow produced a genuine blocking request, accepted the matching UI answer and
 completed its native plan. The advertised operation remains limited to this
 non-secret blocking subset; it does not promise every native question form. PC-14 preserves uncertainty when
-native closure has no answer-specific outcome. The Plan control is connected through the provider catalog. Scripted behavior,
+native closure has no answer-specific outcome. Plan is supported through the provider catalog but has no control in the app (D-60). Scripted behavior,
 installed-provider fidelity and owner acceptance remain separate; this subset
 does not establish full J05 acceptance. See the [mode journey](../journeys.md#gen-15-and-gen-19-provider-work-modes).

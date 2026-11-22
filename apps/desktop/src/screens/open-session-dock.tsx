@@ -100,13 +100,14 @@ export function OpenSessionDock({
               </div>
             ))
         : null}
+      {versionNotice}
       {!view.workEndedUnsaved &&
       activeTasks &&
       (turn?.status === 'working' || turn?.status === 'stopping') &&
       !questions.some((q) => q.status === 'pending') ? (
+        // Last, so it sits on the composer as its tray.
         <DockedTaskList key={turn.id} list={activeTasks} />
       ) : null}
-      {versionNotice}
     </>
   )
 }

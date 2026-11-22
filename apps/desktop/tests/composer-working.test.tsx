@@ -88,7 +88,7 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
         [...run.querySelectorAll('button')].map((button) => button.textContent),
         ['Permissions', 'Current model', '43%']
       )
-      // Access and Plan sit in their own track, apart from the model.
+      // Access sits in its own track, apart from the model.
       assert.equal(run.querySelector('[data-slot="composer-work-modes"]')?.textContent, 'Permissions')
       const field = bar.querySelector('textarea')
       assert.equal(field?.placeholder, 'Ask the selected provider')

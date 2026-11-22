@@ -96,10 +96,11 @@ following unobserved; the dated verification below supersedes that status:
 
 The owner authorized connecting these modes, including Full access, on
 2026-11-16. The adapter now accepts immutable per-Turn WorkModes: execution
-choices Manual, Accept edits and Full access plus a separate Plan toggle. Plan
+choices Manual, Accept edits and Full access plus a separate Plan flag. Plan
 uses native `plan` permission regardless of the retained execution choice; the
-UI labels that effective permission as Plan. Leaving Plan restores the selected
-execution permission on the next accepted message. Queued messages retain the
+UI labels that effective permission as Plan. The app offers no Plan control
+(D-60); a Session saved in Plan leaves it when any permission is chosen, which
+restores the selected execution permission on the next accepted message. Queued messages retain the
 modes captured when accepted, including across restart.
 
 Full access launches directly with `--permission-mode bypassPermissions`; each
