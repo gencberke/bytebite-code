@@ -55,8 +55,8 @@ Run from the repository root. Test selection and commands live in testing.
 | `pnpm contracts` / `pnpm contracts:check` | Generate Rust-derived UI types / reject stale output. |
 
 Project settings for agents: `.claude/settings.json` (Claude Code) and
-`.codex/config.toml` with `.codex/hooks.json` (Codex) pre-approve the Linear
-tools and register the tracking reminder; see [tracking](workflows/tracking.md#access).
+`.codex/config.toml` (Codex) pre-approve the Linear tools. See
+[tracking](workflows/tracking.md#access).
 Harness adapters such as the [Claude design-review agent](../.claude/agents/design-reviewer.md)
 point to shared workflows. Obsidian contains optional personal thoughts/links;
 no shared technical rule or acceptance state belongs only there or in a private chat.
