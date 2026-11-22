@@ -7,6 +7,8 @@
  * `SPHYRNA_MEASURE_BACKDROP=none` injects a page style that removes every CSS
  * backdrop-filter, and `SPHYRNA_MEASURE_WINDOW_MATERIAL=none` makes the
  * measurement host keep the window transparent without the native material.
+ * `SPHYRNA_MEASURE_PAGE` and `SPHYRNA_MEASURE_WINDOW_SIZE` change the page or
+ * the window's size and place afterwards.
  */
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -14,6 +16,20 @@ import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 
 const LABELS = { off: 'Off', translucent: 'Translucent', liquidGlass: 'Liquid Glass' }
+
+/**
+ * Diagnostic page states for `SPHYRNA_MEASURE_PAGE` (GEN-228), applied after the
+ * transparency: `blank` hides every element over a transparent root, `still`
+ * stops CSS animations, transitions and the caret and blurs the focused
+ * element, `flat` removes `will-change` and transforms that promote layers.
+ * None is a product state.
+ */
+const PAGE_PROBES = {
+  blank: 'html, body { background: transparent !important; } body > * { display: none !important; }',
+  still:
+    '*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }',
+  flat: '*, *::before, *::after { will-change: auto !important; transform: none !important; }'
+}
 
 function requested() {
   const translucency = process.env.SPHYRNA_MEASURE_TRANSLUCENCY
@@ -23,10 +39,18 @@ function requested() {
     const value = process.env[name]
     if (value !== undefined && value !== 'none') throw new Error(`${name} accepts only 'none', not '${value}'`)
   }
+  const page = process.env.SPHYRNA_MEASURE_PAGE
+  if (page !== undefined && !Object.hasOwn(PAGE_PROBES, page))
+    throw new Error(`SPHYRNA_MEASURE_PAGE must be one of ${Object.keys(PAGE_PROBES).join(', ')}, not '${page}'`)
+  const size = process.env.SPHYRNA_MEASURE_WINDOW_SIZE
+  if (size !== undefined && !/^\d+x\d+(@\d+,\d+)?$/.test(size))
+    throw new Error(`SPHYRNA_MEASURE_WINDOW_SIZE must be <width>x<height>[@<x>,<y>], not '${size}'`)
   return {
     translucency: translucency ?? null,
+    windowSize: size ?? null,
     backdrop: process.env.SPHYRNA_MEASURE_BACKDROP ?? null,
-    windowMaterial: process.env.SPHYRNA_MEASURE_WINDOW_MATERIAL ?? null
+    windowMaterial: process.env.SPHYRNA_MEASURE_WINDOW_MATERIAL ?? null,
+    page: page ?? null
   }
 }
 
@@ -52,6 +76,58 @@ async function observed(app) {
   }))
   const opaque = await windowOpaque(app)
   return { ...page, windowOpaque: opaque === null ? null : opaque === 'true' }
+}
+
+/**
+ * What the page does by itself for two seconds at rest: animation frames, timer
+ * callbacks and DOM mutations, plus the running animations. The wrappers are
+ * removed afterwards, so the sampling phase that follows runs without them.
+ */
+async function restActivity(browser) {
+  return browser.executeAsync((done) => {
+    const counts = { frames: 0, timeouts: 0, intervals: 0, mutations: 0 }
+    const original = { raf: window.requestAnimationFrame, timeout: window.setTimeout, interval: window.setInterval }
+    window.requestAnimationFrame = (callback) => original.raf.call(window, (time) => (counts.frames++, callback(time)))
+    window.setTimeout = (callback, ...rest) =>
+      original.timeout.call(
+        window,
+        typeof callback === 'function' ? (...a) => (counts.timeouts++, callback(...a)) : callback,
+        ...rest
+      )
+    window.setInterval = (callback, ...rest) =>
+      original.interval.call(
+        window,
+        typeof callback === 'function' ? (...a) => (counts.intervals++, callback(...a)) : callback,
+        ...rest
+      )
+    const observer = new MutationObserver((records) => (counts.mutations += records.length))
+    observer.observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true
+    })
+    original.timeout.call(
+      window,
+      () => {
+        observer.disconnect()
+        Object.assign(window, {
+          requestAnimationFrame: original.raf,
+          setTimeout: original.timeout,
+          setInterval: original.interval
+        })
+        const animations = document
+          .getAnimations()
+          .filter((animation) => animation.playState === 'running')
+          .map((animation) => ({
+            name: animation.animationName ?? animation.transitionProperty ?? animation.constructor.name,
+            target: animation.effect?.target?.getAttribute?.('data-slot') ?? animation.effect?.target?.tagName
+          }))
+        done({ ...counts, seconds: 2, runningAnimations: animations, focused: document.activeElement?.tagName ?? null })
+      },
+      2000
+    )
+  })
 }
 
 /**
@@ -92,7 +168,29 @@ export async function applyMeasuredAppearance(app) {
       document.head.append(style)
     })
   }
-  const seen = await observed(app)
+  if (wanted.windowSize) {
+    const [width, height, x, y] = wanted.windowSize.split(/[x@,]/).map(Number)
+    if (x === undefined) await browser.setWindowSize(width, height)
+    else await browser.setWindowRect(x, y, width, height)
+  }
+  if (wanted.page) {
+    await browser.execute(
+      (probe, css) => {
+        if (probe === 'still') document.activeElement?.blur?.()
+        const style = document.createElement('style')
+        style.dataset.measureAblation = `page-${probe}`
+        style.textContent = css
+        document.head.append(style)
+      },
+      wanted.page,
+      PAGE_PROBES[wanted.page]
+    )
+  }
+  const seen = {
+    ...(await observed(app)),
+    windowRect: await browser.getWindowRect(),
+    rest: await restActivity(browser)
+  }
   if (wanted.translucency) {
     assert.equal(seen.root, wanted.translucency, 'the page root shows the requested transparency')
     assert.equal(seen.translucentSidebar, wanted.translucency !== 'off', 'the shell follows the transparency')

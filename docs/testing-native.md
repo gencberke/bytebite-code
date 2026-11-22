@@ -641,6 +641,15 @@ adds a page style that removes every CSS `backdrop-filter`.
 transparent without the native material. It exists only in the `measure`
 feature. Neither switch is a product state.
 
+Two more diagnostic switches change the window after the transparency.
+`SPHYRNA_MEASURE_PAGE` adds a page style: `blank` hides every element over a
+transparent root, `still` stops CSS animations, transitions and the caret and
+blurs the focused element, and `flat` removes `will-change` and transforms.
+`SPHYRNA_MEASURE_WINDOW_SIZE=<width>x<height>[@<x>,<y>]` resizes or moves the
+window through WebDriver. Every run also records `observed.windowRect` and
+`observed.rest`: animation frames, timer callbacks, DOM mutations and running
+animations during two seconds at rest, counted before sampling starts.
+
 The memory workload verifies the output by counting its text nodes' total
 length and checking a bounded suffix. This avoids allocating a second full copy
 when the output spans multiple nodes. The raw result identifies the readiness check.
