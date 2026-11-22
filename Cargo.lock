@@ -3727,6 +3727,7 @@ name = "sphyrna-desktop"
 version = "0.1.1"
 dependencies = [
  "libc",
+ "objc2-app-kit",
  "serde",
  "sphyrna-claude",
  "sphyrna-codex",

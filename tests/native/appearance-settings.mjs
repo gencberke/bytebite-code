@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 
@@ -49,6 +50,11 @@ export async function appearanceSettings(app) {
   // Settings opens over the app, which stays mounted behind it, so a change shows on both at once (D-59).
   assert.equal(await browser.$('[data-slot="app-shell"]').isExisting(), true)
   const transparency = (label) => browser.$('[aria-label="Transparency"]').$(`button=${label}`)
+  const windowOpaque = (value) =>
+    until(
+      async () => (await readFile(join(app.control, 'window-opaque'), 'utf8').catch(() => '')) === String(value),
+      `native macOS window opacity is ${value}`
+    )
   const translucency = () =>
     browser.execute(() => ({
       root: document.documentElement.dataset.windowMaterial ?? null,
@@ -56,14 +62,17 @@ export async function appearanceSettings(app) {
       settings: document.querySelector('[data-slot="settings-page"]')?.hasAttribute('data-translucent') ?? false
     }))
   assert.equal(await transparency('Off').getAttribute('data-state'), 'on')
+  await windowOpaque(true)
   await transparency('Liquid Glass').click()
   await saved()
   await until(async () => (await translucency()).root === 'liquidGlass', 'Liquid Glass applied')
   assert.deepEqual(await translucency(), { root: 'liquidGlass', shell: true, settings: true })
+  await windowOpaque(false)
   await transparency('Off').click()
   await saved()
   await until(async () => (await translucency()).root === null, 'transparency off')
   assert.deepEqual(await translucency(), { root: null, shell: false, settings: false })
+  await windowOpaque(true)
   await chooseMotion('Reduced', 'reduced')
   await closeSettings()
 

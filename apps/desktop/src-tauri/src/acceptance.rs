@@ -81,6 +81,13 @@ mod enabled {
 
     pub(crate) const ENABLED: bool = true;
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn record_window_opacity(opaque: bool) {
+        if let Some(dir) = control_dir() {
+            let _ = std::fs::write(dir.join("window-opaque"), opaque.to_string());
+        }
+    }
+
     fn control_dir() -> Option<PathBuf> {
         std::env::var_os("SPHYRNA_CONTROL_DIR").map(PathBuf::from)
     }

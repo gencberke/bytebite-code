@@ -49,6 +49,30 @@ pub fn apply(window: &WebviewWindow, preferences: &AppearancePreferences) {
         color: None,
         interactive: false,
     });
+    #[cfg(target_os = "macos")]
+    {
+        let opaque = effects.is_none();
+        let _ = window.with_webview(move |view| {
+            use objc2_app_kit::{NSColor, NSWindow};
+
+            // Tauri calls this closure on the main thread. The webview owns this NSWindow
+            // for the duration of the callback; never carry its pointer outside the closure.
+            let Some(native) = (unsafe { view.ns_window().cast::<NSWindow>().as_ref() }) else {
+                return;
+            };
+            // A visually solid but non-opaque window still makes WindowServer composite
+            // the desktop underneath it. Use a real opaque backing until material is enabled.
+            let color = if opaque {
+                NSColor::windowBackgroundColor()
+            } else {
+                NSColor::clearColor()
+            };
+            native.setBackgroundColor(Some(&color));
+            native.setOpaque(opaque);
+            #[cfg(feature = "acceptance")]
+            crate::acceptance::record_window_opacity(native.isOpaque());
+        });
+    }
     let _ = window.set_effects(effects);
 }
 

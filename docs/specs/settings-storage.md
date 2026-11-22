@@ -49,6 +49,8 @@ or enforce that restriction on arbitrary values.
   Frosted, Full motion), so a value from another version never blocks startup. The UI saves it
   with `saveSetting` and applies mode, theme and motion to the page; the host reads it at
   startup and on every change to set the window's light/dark and the native material.
+  On macOS, Off uses an opaque native window backing. Enabling a material makes
+  the backing transparent so the material can show through the selected surfaces.
   A late result from an older save cannot replace a newer pending draft or its feedback.
   No secrets.
 - `sidePanels`: each Session's side panel by Session id, `{ open, tool? }` (tool

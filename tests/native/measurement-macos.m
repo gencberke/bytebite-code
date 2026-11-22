@@ -21,7 +21,8 @@ int main(int argc, const char **argv) {
         NSArray *roles = @[@"host", @"webContent"];
         for (int i = 0; i < 2; i++) {
             struct rusage_info_v6 usage = {0};
-            if (proc_pid_rusage(atoi(argv[i + 1]), RUSAGE_INFO_V6, (rusage_info_t *)&usage) == 0) {
+            pid_t pid = atoi(argv[i + 1]);
+            if (pid > 0 && proc_pid_rusage(pid, RUSAGE_INFO_V6, (rusage_info_t *)&usage) == 0) {
                 NSMutableDictionary *process = [@{@"footprintBytes": @(usage.ri_phys_footprint)} mutableCopy];
                 // A zero counter throughout the run provides no energy measurement.
                 if (usage.ri_energy_nj) process[@"energyNj"] = @(usage.ri_energy_nj);

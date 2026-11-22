@@ -5,6 +5,7 @@
  * larger path; the summary ranks them to show where time goes.
  */
 import { controls } from './measurement-controls.mjs'
+import { idleWindow } from './measurement-idle-window.mjs'
 import { largeDiff } from './measurement-diff.mjs'
 import { memory } from './measurement-memory.mjs'
 import { navigation } from './measurement-navigation.mjs'
@@ -46,6 +47,12 @@ export const WORKLOADS = {
       'Alternate two Sessions ten times, then visit all 20 of the base store: click to loaded history, reads per selection, retained cache and RSS',
     stores: ['base'],
     parts: [/^navigation\.(alternate|visit)MedianMs$/]
+  },
+  'idle-window': {
+    run: idleWindow,
+    measures: 'Device GPU and battery with the test window closed, open at rest, then closed again',
+    stores: [],
+    parts: []
   },
   'short-reply': {
     run: shortReply,

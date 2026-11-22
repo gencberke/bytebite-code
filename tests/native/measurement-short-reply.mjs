@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { until } from './codex-app.mjs'
 import { withHistoryResources } from './history-resource-sampling.mjs'
+import { macCounters } from './measurement-macos.mjs'
 import { MeasuredApp } from './measurement-app.mjs'
 import { composerReady, startFrames, stopFrames } from './measurement-page.mjs'
 
@@ -17,8 +16,6 @@ const stock = Array.from(
   { length: 31 },
   (_, i) => `### Check ${i + 1}\n\n- Keep the **answer** ✓, its timing and the current scroll position.\n`
 ).join('\n')
-
-const run = promisify(execFile)
 
 async function phase(app, sampleCounters, body) {
   await withHistoryResources(app, body, sampleCounters)
@@ -39,20 +36,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
   const text = process.env.SPHYRNA_MEASURE_REPLY ? await readFile(process.env.SPHYRNA_MEASURE_REPLY, 'utf8') : stock
   assert.ok(text.length > 0 && Buffer.byteLength(text) <= 64 * 1024 && !text.includes('\0'), 'bounded UTF-8 reply')
   const workspace = await fixtures.workspace()
-  const sampler = join(workspace, 'macos-counters')
-  await run('xcrun', [
-    'clang',
-    '-fobjc-arc',
-    '-framework',
-    'Foundation',
-    '-framework',
-    'IOKit',
-    fileURLToPath(new URL('./measurement-macos.m', import.meta.url)),
-    '-o',
-    sampler
-  ])
-  const sampleCounters = async ({ host, webContent }) =>
-    JSON.parse((await run(sampler, [String(host), String(webContent)])).stdout)
+  const sampleCounters = await macCounters(workspace)
   const app = new MeasuredApp({
     service,
     binary,

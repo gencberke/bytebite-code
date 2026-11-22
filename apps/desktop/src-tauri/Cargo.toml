@@ -28,5 +28,8 @@ tokio.workspace = true
 sphyrna-codex = { path = "../../../crates/sphyrna-codex" }
 tauri-plugin-dialog = "2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSWindow"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
