@@ -80,6 +80,52 @@ test('numbered output shares geometry only when the line breaks and non-digits m
   }
 })
 
+test('a reopened numbered log needs a new measurement only after its revision or typography changes', async () => {
+  const { prepareOutputLayout } = await import('../src/components/session-timeline/repeated-output-layout')
+  const { container, close } = await mountOutput()
+  const css = Object.getOwnPropertyDescriptor(globalThis, 'CSS')
+  Object.defineProperty(globalThis, 'CSS', {
+    configurable: true,
+    value: { supports: () => true, escape: (id: string) => id }
+  })
+  const key = { id: 'log', view: {}, revision: '1', dropped: 0 }
+  const segments = [1, 2, 3, 4].map((id) => ({ value: `line ${id}\n`.repeat(256), lines: 256 }))
+  let measurements = 0
+  const openAndClose = () => {
+    const pre = document.createElement('pre')
+    pre.id = 'output'
+    pre.style.fontSize = '12px'
+    for (const segment of segments) {
+      const block = document.createElement('span')
+      block.textContent = segment.value
+      block.getBoundingClientRect = () => {
+        measurements++
+        return DOMRect.fromRect({ width: 400, height: 3000 })
+      }
+      pre.append(block)
+    }
+    container.append(pre)
+    const cleanup = prepareOutputLayout(pre, segments, key)
+    assert.ok(cleanup)
+    cleanup()
+    pre.remove()
+  }
+  try {
+    openAndClose()
+    openAndClose()
+    assert.equal(measurements, 1)
+    key.revision = '2'
+    openAndClose()
+    document.documentElement.style.fontSize = '15px'
+    openAndClose()
+    assert.equal(measurements, 3)
+  } finally {
+    if (css) Object.defineProperty(globalThis, 'CSS', css)
+    else Reflect.deleteProperty(globalThis, 'CSS')
+    await close()
+  }
+})
+
 test('wide logical output lines keep native wrapped geometry', async () => {
   const { React, container, render, close } = await mountOutput()
   const { ToolDetailContent } = await import('../src/components/session-timeline/tool-line')

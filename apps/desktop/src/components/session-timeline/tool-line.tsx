@@ -4,12 +4,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { CopyButton } from './copy-button'
 import { DisclosureRow } from './disclosure-row'
-import {
-  deferRepeatedOutput,
-  rememberOutputLayout,
-  repeatedOutputRun,
-  type OutputLayoutKey
-} from './repeated-output-layout'
+import { prepareOutputLayout, type OutputLayoutKey } from './repeated-output-layout'
 import { useFold, useTimelineDetail } from './timeline-detail'
 import type { ReactNode } from 'react'
 import type { ToolCallKind, ToolCallView } from './timeline-view'
@@ -182,9 +177,7 @@ export function ToolDetailContent({
     outputWasShown.current = showingOutput
     // Measuring a shortened layout can clamp a reader's scroll in an already open output.
     if (!firstLayout || !settledOutput || !segments || !pre.current) return
-    const run = repeatedOutputRun(segments)
-    if (run) return deferRepeatedOutput(pre.current, run)
-    if (layoutKey) return rememberOutputLayout(pre.current, layoutKey)
+    return prepareOutputLayout(pre.current, segments, layoutKey)
   }, [segments, settledOutput, showingOutput, layoutKey])
   const request = input ?? command
   if (!request && !displayed) return null

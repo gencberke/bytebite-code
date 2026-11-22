@@ -34,8 +34,7 @@ export function repeatedOutputRun(segments: readonly Segment[]) {
 }
 
 /** Prepare repeated blocks before the surrounding transcript reads layout. */
-export function deferRepeatedOutput(pre: HTMLPreElement, run: { start: number; end: number }) {
-  if (!globalThis.CSS?.supports('content-visibility', 'auto')) return
+function deferRepeatedOutput(pre: HTMLPreElement, run: { start: number; end: number }, key?: OutputLayoutKey) {
   const representative = pre.children[run.start] as HTMLElement
   // One scoped rule avoids attaching CSS state to every offscreen block on each reopen.
   const selector = ` > span:nth-child(n+${run.start + 2}):nth-child(-n+${run.end})`
@@ -52,6 +51,7 @@ export function deferRepeatedOutput(pre: HTMLPreElement, run: { start: number; e
     if (!(width > 0 && height > pre.clientHeight && em > 0 && representative.scrollWidth <= representative.clientWidth))
       return
     sheet.textContent = measuredRule(pre.id, width, em, selector, `${height}px`)
+    if (key) storeLayout(pre, key, width, em, { selector, height })
     applied = true
     return () => sheet.remove()
   } finally {
@@ -73,40 +73,65 @@ function measuredRule(id: string, width: number, em: number, selector: string, h
 
 export type OutputLayoutKey = { view: object; id: string; revision: string; dropped: number }
 
-type BlockLayout = {
-  id: string
-  revision: string
-  dropped: number
+type Geometry = Float64Array | { selector: string; height: number }
+type BlockLayout = Omit<OutputLayoutKey, 'view'> & {
   width: number
   em: number
+  count: number
   rootStyle: string | null
-  heights: Float64Array
+  geometry: Geometry
 }
 
 // One recently opened log per history view. Store geometry only, never text or elements.
 const recent = new WeakMap<object, BlockLayout>()
+function storeLayout(
+  pre: HTMLPreElement,
+  { view, ...identity }: OutputLayoutKey,
+  width: number,
+  em: number,
+  geometry: Geometry
+) {
+  recent.set(view, {
+    ...identity,
+    width,
+    em,
+    geometry,
+    count: pre.childElementCount,
+    rootStyle: pre.ownerDocument.documentElement.getAttribute('style')
+  })
+}
 
-/** Reopen unchanged, uniquely wrapped output using its exact first layout. */
-export function rememberOutputLayout(pre: HTMLPreElement, key: OutputLayoutKey) {
-  if (!globalThis.CSS?.supports('content-visibility', 'auto') || pre.children.length > 1024) return
-  const root = pre.ownerDocument.documentElement
-  const blocks = Array.from(pre.children) as HTMLElement[]
-  const saved = recent.get(key.view)
+/** Reuse exact geometry before scanning the reopened text or reading any layout. */
+export function prepareOutputLayout(pre: HTMLPreElement, segments: readonly Segment[], key?: OutputLayoutKey) {
+  if (!globalThis.CSS?.supports('content-visibility', 'auto')) return
+  const saved = key && recent.get(key.view)
   if (
+    key &&
     saved &&
     saved.id === key.id &&
     saved.revision === key.revision &&
     saved.dropped === key.dropped &&
-    saved.rootStyle === root.getAttribute('style') &&
-    saved.heights.length === blocks.length
+    saved.rootStyle === pre.ownerDocument.documentElement.getAttribute('style') &&
+    saved.count === pre.childElementCount
   ) {
     const sheet = pre.ownerDocument.createElement('style')
-    sheet.textContent = measuredRule(pre.id, saved.width, saved.em, ' > span', 'var(--output-block-height)')
-    blocks.forEach((node, i) => node.style.setProperty('--output-block-height', `${saved.heights[i]}px`))
+    const { geometry } = saved
+    if (geometry instanceof Float64Array) {
+      sheet.textContent = measuredRule(pre.id, saved.width, saved.em, ' > span', 'var(--output-block-height)')
+      geometry.forEach((height, i) =>
+        (pre.children[i] as HTMLElement).style.setProperty('--output-block-height', `${height}px`)
+      )
+    } else {
+      sheet.textContent = measuredRule(pre.id, saved.width, saved.em, geometry.selector, `${geometry.height}px`)
+    }
     pre.ownerDocument.head.append(sheet)
     return () => sheet.remove()
   }
 
+  const run = repeatedOutputRun(segments)
+  if (run) return deferRepeatedOutput(pre, run, key)
+  if (!key || pre.childElementCount > 1024) return
+  const blocks = Array.from(pre.children) as HTMLElement[]
   // Blocks already contained by the narrow/wide no-wrap rule need no geometry cache.
   if (!blocks.length || blocks.every((node) => getComputedStyle(node).contentVisibility === 'auto')) return
   const width = blocks[0]!.getBoundingClientRect().width
@@ -114,13 +139,5 @@ export function rememberOutputLayout(pre: HTMLPreElement, key: OutputLayoutKey) 
   if (width <= 0 || em <= 0 || pre.scrollWidth > pre.clientWidth) return
   const heights = Float64Array.from(blocks, (block) => block.getBoundingClientRect().height)
   if (heights.some((height) => height <= 0)) return
-  recent.set(key.view, {
-    id: key.id,
-    revision: key.revision,
-    dropped: key.dropped,
-    width,
-    em,
-    heights,
-    rootStyle: root.getAttribute('style')
-  })
+  storeLayout(pre, key, width, em, heights)
 }
