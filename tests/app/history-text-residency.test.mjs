@@ -886,6 +886,37 @@ test('same-revision complete flag changes permit exact handoff', async () => {
   lease.close()
 })
 
+test('a recently closed completed body can be reused after reading every chunk again', async () => {
+  const text = 'Line with "quotes", α and 😀\n'.repeat(6000)
+  const f = await fixture(text)
+  const value = await f.descriptor()
+  const opened = f.view.ordinaryText.acquire(value, 1, true)
+  const previous = await settled(opened)
+  assert.ok(previous.text === text)
+  const originalReads = f.textReads()
+  assert.ok(originalReads > 1)
+  opened.close()
+  assert.equal(f.budget.usage().bytes, 0)
+
+  const join = Array.prototype.join
+  let joins = 0
+  Array.prototype.join = function (separator) {
+    if (separator === '' && this.length > 1 && this[0] === value.preview) joins++
+    return join.call(this, separator)
+  }
+  const reopened = f.view.ordinaryText.acquire(value, 1, true)
+  try {
+    assert.ok((await settled(reopened)).text === previous.text)
+  } finally {
+    Array.prototype.join = join
+    reopened.close()
+    f.view.close()
+  }
+  assert.equal(f.textReads() - originalReads, originalReads, 'reopen validates the stored chunks')
+  assert.equal(joins, 0, 'a still-live matching string needs no new full-body join')
+  assert.equal(f.budget.usage().bytes, 0)
+})
+
 test('retry replaces an 8 MiB preserved body after unrelated pressure is released', async () => {
   const f = await fixture('x'.repeat(8 * 1024 * 1024))
   let value = await f.descriptor()

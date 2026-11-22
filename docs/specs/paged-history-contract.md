@@ -227,6 +227,9 @@ Materializing already validated ranges can reuse their text charges. Overlaps
 and normalized text use the exact charge for the resulting body.
 An exact ready-body handoff reuses validated length and charge for decoded text.
 The destination still admits it against its own budget.
+Reopening a completed body reads and validates its ranges. Its prior snapshot
+is held weakly after the last lease closes and can supply the materialized
+string when the newly decoded parts match exactly.
 Matching appends and UTF-8 trims update the ready body from the bounded fragment
 without retaining a fragment backlog or rereading an unchanged body. They
 validate length, preview and trim boundaries against the admitted body. For a

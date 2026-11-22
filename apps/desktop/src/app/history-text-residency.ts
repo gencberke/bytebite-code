@@ -115,6 +115,7 @@ function utf16IndexAtByteOffset(text: string, offset: number) {
 /** Mounted ordinary messages share one bounded body and one materialized string. */
 export class HistoryTextResidency {
   private entries = new Map<string, Entry>()
+  private recentlyClosed?: { value: HistoryTextValue; snapshot: WeakRef<Readonly<OrdinaryTextSnapshot>> }
   private closed = false
   private nextLineage = 0
   private text: HistoryTextState
@@ -378,7 +379,18 @@ export class HistoryTextResidency {
         if (closed) return
         closed = true
         if (--entry.users) return
-        if (this.entries.get(entry.value.textRef.id) === entry) this.entries.delete(entry.value.textRef.id)
+        if (this.entries.get(entry.value.textRef.id) === entry) {
+          if (
+            entry.completed &&
+            entry.materialized &&
+            !entry.materialized.needsNormalization &&
+            typeof WeakRef === 'function'
+          ) {
+            const snapshot = this.readReady(entry.value)
+            if (snapshot) this.recentlyClosed = { value: entry.value, snapshot: new WeakRef(snapshot) }
+          }
+          this.entries.delete(entry.value.textRef.id)
+        }
         entry.generation++
         entry.construction?.abort()
         entry.unsubscribe()
@@ -608,7 +620,7 @@ export class HistoryTextResidency {
       const cached = text === chunk.text ? this.text.encodedChunkTextBytes(chunk) : undefined
       encodedBytes = cached === undefined ? undefined : encodedBytes + cached - 2
     }
-    const text = parts.join('')
+    const text = (entry.completed ? this.reuseClosed(value, parts) : undefined) ?? parts.join('')
     entry.materialized = this.chargeMaterialized(entry, value, text, encodedBytes)
     this.notify(entry, {
       text,
@@ -619,9 +631,25 @@ export class HistoryTextResidency {
     })
     return true
   }
+  /** A reopened body still reads its ranges. Reuse storage only for exactly matching text. */
+  private reuseClosed(value: HistoryTextValue, parts: string[]) {
+    const recent = this.recentlyClosed
+    if (recent?.value.textRef.id !== value.textRef.id) return undefined
+    this.recentlyClosed = undefined
+    if (!sameValue(value, recent.value)) return undefined
+    const text = recent.snapshot.deref()?.text
+    if (text === undefined) return undefined
+    let offset = 0
+    for (const part of parts) {
+      if (!text.startsWith(part, offset)) return undefined
+      offset += part.length
+    }
+    return offset === text.length ? text : undefined
+  }
   close() {
     if (this.closed) return
     this.closed = true
+    this.recentlyClosed = undefined
     for (const entry of this.entries.values()) {
       entry.generation++
       entry.construction?.abort()
