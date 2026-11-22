@@ -46,7 +46,10 @@ export function ToolRun({
             ) : undefined
           }
         >
-          <span className={cn('truncate', run.live && 'text-chat-foreground motion-safe:animate-pulse')}>
+          <span
+            data-slot="tool-run-summary"
+            className={cn('truncate', run.live && 'text-chat-foreground motion-safe:animate-pulse')}
+          >
             {run.summary}
           </span>
           {failed > 0 && <span className="shrink-0 text-xs">· {failed} failed</span>}
