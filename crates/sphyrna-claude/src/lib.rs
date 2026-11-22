@@ -6,14 +6,16 @@ mod request;
 mod runtime;
 mod stream;
 mod title;
+mod tool_action;
 mod turn_progress;
+mod usage_history;
 mod usage_limits;
 use async_trait::async_trait;
 use runtime::Runtime;
 use serde_json::{Value, json};
 use sphyrna_contracts::{
-    InteractionMode, ItemKind, ModelInfo, ProviderAvailability, ProviderCapabilities, TurnUsage,
-    WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
+    InteractionMode, ItemKind, ModelInfo, ProviderAvailability, ProviderCapabilities, ToolAction,
+    TurnUsage, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
 };
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
@@ -398,6 +400,12 @@ impl Provider for ClaudeProvider {
     ) -> Result<String, String> {
         self.title(request).await
     }
+    fn usage_history(&self) -> Option<sphyrna_provider::usage_history::UsageHistorySource> {
+        // Relative homes resolve against the user's home, not any one project.
+        let home = std::env::home_dir()?;
+        let directory = self.configuration_directory(&home)?;
+        Some(usage_history::source(&directory))
+    }
     fn reads_usage_limits(&self) -> bool {
         true
     }
@@ -735,7 +743,7 @@ async fn run_turn(
     let mut streams = stream::Streams::default();
     let mut usage = turn_progress::Usage::default();
     let mut tasks = turn_progress::Tasks::default();
-    let mut tools: HashMap<String, (String, String)> = HashMap::new();
+    let mut tools: HashMap<String, (String, String, Option<ToolAction>)> = HashMap::new();
     let startup_deadline = Instant::now() + Duration::from_secs(15);
     // A descendant can keep Claude's output open after Claude itself exits, so
     // end of output alone may never arrive. Watch the process, as Codex does.
@@ -1027,10 +1035,13 @@ async fn run_turn(
                         let (p, event) = request::normalize(&id, native)?;
                         if let Some(tool_id) = p.tool_id() {
                             tools.entry(tool_id.to_owned()).or_insert_with(|| {
-                                (
-                                    native["tool_name"].as_str().unwrap_or("Tool").to_owned(),
-                                    native["input"].to_string(),
-                                )
+                                let name = native["tool_name"].as_str().unwrap_or("Tool");
+                                let (title, action) = tool_action::describe(
+                                    name,
+                                    &native["input"],
+                                    &request.workspace,
+                                );
+                                (title, native["input"].to_string(), action)
                             });
                         }
                         pending.insert(id, p);
@@ -1096,17 +1107,26 @@ async fn run_turn(
                                         let _ = events.send(event);
                                     }
                                     let text = block["input"].to_string();
-                                    tools.insert(tool_id.clone(), (name.clone(), text.clone()));
+                                    let (title, action) = tool_action::describe(
+                                        &name,
+                                        &block["input"],
+                                        &request.workspace,
+                                    );
+                                    tools.insert(
+                                        tool_id.clone(),
+                                        (title.clone(), text.clone(), action.clone()),
+                                    );
                                     let _ = events.send(ProviderEvent::ItemUpdated {
                                         completed: false,
                                         reference: tool_id,
                                         item_kind: ItemKind::Tool,
                                         text: text.clone(),
                                         work: Some(WorkItem {
-                                            title: name,
+                                            title,
                                             status: WorkStatus::Running,
                                             output: String::new(),
                                             output_dropped_bytes: 0,
+                                            action,
                                             changes: vec![],
                                         }),
                                     });
@@ -1156,8 +1176,10 @@ async fn run_turn(
                                         let _ = events.send(event);
                                     }
                                     {
-                                        let fallback = ("Tool result".to_string(), String::new());
-                                        let (name, text) = tools.get(id).unwrap_or(&fallback);
+                                        let fallback =
+                                            ("Tool result".to_string(), String::new(), None);
+                                        let (name, text, action) =
+                                            tools.get(id).unwrap_or(&fallback);
                                         let output = match &block["content"] {
                                             Value::String(s) => s.clone(),
                                             v => v.to_string(),
@@ -1176,6 +1198,7 @@ async fn run_turn(
                                                 },
                                                 output,
                                                 output_dropped_bytes: 0,
+                                                action: action.clone(),
                                                 changes: vec![],
                                             }),
                                         });

@@ -369,6 +369,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `provider_profiles` | Named provider profiles and their binding revisions | providers, fences | check fences, draft generation |
 | `provider_registry` | Provider instances, adapters and profile bindings | its own registry | its own registry |
 | `usage_limits` | Provider plan usage limits: reads after checks and on request, the refresh interval, merging Turn updates | providers, checks, maintenance, closing | its own entries, reads and interval |
+| `usage_history`, `usage_pricing` | The read-only usage history query: listing, caching, deduplicating, bucketing and pricing provider session history | providers | its transcript cache |
 | `provider_ingest` | Turning provider events into entity changes | sessions, Session runtimes, providers | Session runtimes (usage, start) and answer permits, via `transition` otherwise |
 | `attachments`, `attachment_content` | Attachment intake, storage rows and prepared content | sessions, providers, closing | its own rows inside the commit |
 | `managed_workspace` | Engine-created workspace folders for first messages | draft, providers | nothing |
@@ -398,6 +399,7 @@ its public entry and the modules listed after it.
 | `history` | Bounded read-only projections of saved Session history |
 | `turn_progress` | Turn tasks and provider-reported usage |
 | `usage_limits` | Provider plan usage windows and their snapshot entry |
+| `usage_history` | The usage history query and its token, cost and source totals |
 | `workspace_changes` | The workspace Changes snapshot and file changes |
 | `local_errors` | The local error log snapshot |
 | `bin/generate-contracts` | Writes or checks `apps/desktop/src/generated/contracts.ts` |
@@ -412,6 +414,7 @@ its public entry and the modules listed after it.
 | `maintenance` | An adapter-proven install target and the installer interface |
 | `title` | The shared title request, prompt, schema and limits |
 | `attached_input` | The text block every adapter sends for an attached document |
+| `usage_history` | A provider's session history source, its line parser and usage records |
 
 **`sphyrna-runtime`** (owned provider processes and their discovery)
 
@@ -440,6 +443,7 @@ its public entry and the modules listed after it.
 | `title`, `title_configuration` | Generated titles and whether Codex's config allows isolated titles |
 | `compatibility` | Codex's version policy |
 | `usage_limits` | Reading plan usage limits and the account update notification |
+| `usage_history` | Token use from Codex rollouts under `sessions` |
 | `attached_input` | Codex's content for attachments |
 | `measurement` | Measurement builds only: the app-server start line |
 | `bin/sphyrna-scripted-codex` | A scripted Codex peer for tests |
@@ -456,6 +460,7 @@ its public entry and the modules listed after it.
 | `title` | Generated titles |
 | `compatibility` | Claude Code's version policy |
 | `usage_limits` | Reading plan usage limits and the streamed rate-limit event |
+| `usage_history` | Token use from Claude Code transcripts under `projects` |
 | `attached_input` | Claude's content blocks for attachments |
 
 **`sphyrna-provider-test-support`** (test providers)

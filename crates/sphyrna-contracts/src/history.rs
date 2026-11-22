@@ -98,6 +98,9 @@ pub struct HistoryWorkItem {
     pub output: HistoryTextValue,
     pub output_dropped_bytes: u32,
     pub change_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub action: Option<super::ToolAction>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

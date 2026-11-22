@@ -16,7 +16,7 @@ sphyrna-provider = { path = "../sphyrna-provider" }
 tokio.workspace = true
 uuid.workspace = true
 libc = "0.2"
-chrono = { version = "0.4", default-features = false, features = ["now"] }
+chrono = { version = "0.4", default-features = false, features = ["now", "clock"] }
 serde.workspace = true
 serde_json.workspace = true
 base64 = "0.22"

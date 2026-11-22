@@ -119,13 +119,87 @@ reading: boolean,
  */
 checkedAtMs: number | null, plan: string | null, windows: Array<UsageWindow>, unavailable: UsageLimitsUnavailable | null, };
 
+export type UsagePeriod = "past24Hours" | "past7Days" | "past30Days" | "past90Days";
+
+export type UsageHistoryQuery = { period: UsagePeriod, };
+
+export type UsageBucketSize = "hour" | "day";
+
+export type UsageTokenTotals = { inputTokens: number, cacheReadTokens: number, cacheWriteTokens: number, outputTokens: number, reasoningTokens: number, totalTokens: number, };
+
+export type UsageCostSplit = { inputUsd: number, cacheReadUsd: number, cacheWriteUsd: number, outputUsd: number, };
+
+export type UsageTotals = { tokens: UsageTokenTotals, costUsd: number, costByType: UsageCostSplit, cacheSavingsUsd: number, unpricedTokens: number, };
+
+export type UsageSourceState = { "kind": "complete" } | { "kind": "missing" } | { "kind": "partial", unreadableFiles: number, malformedRecords: number, } | { "kind": "unreadable", message: string, };
+
+export type UsageSource = { directory: string, providerInstances: Array<string>, state: UsageSourceState, 
+/**
+ * Transcript files touched in the period.
+ */
+files: number, };
+
+export type UsageProviderHistory = { 
+/**
+ * The provider name, as in its check, such as `Codex`.
+ */
+provider: string, 
+/**
+ * Distinct provider sessions with usage in the period.
+ */
+sessions: number, totals: UsageTotals, sources: Array<UsageSource>, };
+
+export type UsageBucketProvider = { provider: string, tokens: UsageTokenTotals, costUsd: number, };
+
+export type UsageHistoryBucket = { 
+/**
+ * Bucket start, epoch milliseconds: the hour, or local midnight.
+ */
+startMs: number, 
+/**
+ * The local calendar day of the bucket start, `YYYY-MM-DD`.
+ */
+day: string, tokens: UsageTokenTotals, costUsd: number, 
+/**
+ * Providers with usage in this bucket, by name.
+ */
+providers: Array<UsageBucketProvider>, };
+
+export type UsageModelHistory = { provider: string, 
+/**
+ * The model id as the provider recorded it.
+ */
+model: string, sessions: number, tokens: UsageTokenTotals, costUsd: number | null, costByType: UsageCostSplit | null, cacheSavingsUsd: number, };
+
+export type UsageHistory = { period: UsagePeriod, 
+/**
+ * The period covers `since_ms` up to, not including, `until_ms`.
+ */
+sinceMs: number, untilMs: number, bucketSize: UsageBucketSize, scannedAtMs: number, totals: UsageTotals, providers: Array<UsageProviderHistory>, buckets: Array<UsageHistoryBucket>, 
+/**
+ * Ordered by cost, then tokens, highest first.
+ */
+models: Array<UsageModelHistory>, };
+
 export type DraftState = { workModeRevision: string, workModes: WorkModes | null, providerInstance: string, projectId: string | null, workspace: string, provider: string, checking: boolean, availability: ProviderAvailability | null, selection: ModelSelection | null, error: string | null, runtimeMode: string, };
 
 export type FileChange = { path: string, change: string, diff: string, };
 
 export type WorkStatus = "unconfirmed" | "running" | "succeeded" | "failed" | "declined" | "interrupted";
 
-export type WorkItem = { title: string, status: WorkStatus, output: string, outputDroppedBytes: number, changes: Array<FileChange>, };
+export type WorkItem = { title: string, status: WorkStatus, output: string, outputDroppedBytes: number, changes: Array<FileChange>, action?: ToolAction, };
+
+export type ToolActionKind = "command" | "read" | "list" | "search" | "edit" | "web" | "mcp";
+
+export type ToolAction = { kind: ToolActionKind, 
+/**
+ * The file, folder, pattern, query or command shown after the verb; empty when unknown.
+ */
+target: string, 
+/**
+ * The provider's own one-line description of the call, when it wrote one.
+ */
+intent?: string, };
 
 export type ApprovalOption = { id: string, label: string, detail: string, };
 
@@ -223,7 +297,7 @@ export type HistoryTextValue = { preview: string, complete: boolean, byteLength:
 
 export type HistoryTextChunk = { epoch: string, sequence: number, sessionId: string, textRef: HistoryTextRef, startByte: string, endByte: string, totalBytes: string, text: string, beforeCursor: string | null, afterCursor: string | null, hasEarlier: boolean, hasLater: boolean, };
 
-export type HistoryWorkItem = { title: HistoryTextValue, status: WorkStatus, output: HistoryTextValue, outputDroppedBytes: number, changeCount: number, };
+export type HistoryWorkItem = { title: HistoryTextValue, status: WorkStatus, output: HistoryTextValue, outputDroppedBytes: number, changeCount: number, action?: ToolAction, };
 
 export type HistoryItem = { attachments?: Array<MessageAttachment>, id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, };
 

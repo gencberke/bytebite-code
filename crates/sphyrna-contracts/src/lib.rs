@@ -9,6 +9,7 @@ mod history;
 mod local_errors;
 mod session_view;
 mod turn_progress;
+mod usage_history;
 mod usage_limits;
 mod workspace_changes;
 pub use appearance::*;
@@ -17,6 +18,7 @@ pub use history::*;
 pub use local_errors::*;
 pub use session_view::*;
 pub use turn_progress::*;
+pub use usage_history::*;
 pub use usage_limits::*;
 pub use workspace_changes::*;
 
@@ -1119,6 +1121,55 @@ pub struct WorkItem {
     #[serde(default)]
     pub output_dropped_bytes: u32,
     pub changes: Vec<FileChange>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub action: Option<ToolAction>,
+}
+
+/// What a tool call did, as its adapter reads it from the provider's own data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum ToolActionKind {
+    Command,
+    Read,
+    List,
+    Search,
+    Edit,
+    Web,
+    Mcp,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolAction {
+    pub kind: ToolActionKind,
+    /// The file, folder, pattern, query or command shown after the verb; empty when unknown.
+    pub target: String,
+    /// The provider's own one-line description of the call, when it wrote one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub intent: Option<String>,
+}
+
+impl ToolAction {
+    /// Longest target or intent kept, in characters: both are one display line, never the full text.
+    pub const LINE_CHARS: usize = 240;
+
+    pub fn new(kind: ToolActionKind, target: &str, intent: Option<&str>) -> Self {
+        Self {
+            kind,
+            target: display_line(target),
+            intent: intent.map(display_line).filter(|line| !line.is_empty()),
+        }
+    }
+}
+
+fn display_line(text: &str) -> String {
+    let line = text.trim().lines().next().unwrap_or("").trim();
+    match line.char_indices().nth(ToolAction::LINE_CHARS) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_owned(),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -1244,10 +1295,25 @@ pub fn typescript() -> String {
         UsageLimitsUnavailable::decl(&config),
         UsageLimitsReport::decl(&config),
         ProviderUsageLimits::decl(&config),
+        UsagePeriod::decl(&config),
+        UsageHistoryQuery::decl(&config),
+        UsageBucketSize::decl(&config),
+        UsageTokenTotals::decl(&config),
+        UsageCostSplit::decl(&config),
+        UsageTotals::decl(&config),
+        UsageSourceState::decl(&config),
+        UsageSource::decl(&config),
+        UsageProviderHistory::decl(&config),
+        UsageBucketProvider::decl(&config),
+        UsageHistoryBucket::decl(&config),
+        UsageModelHistory::decl(&config),
+        UsageHistory::decl(&config),
         DraftState::decl(&config),
         FileChange::decl(&config),
         WorkStatus::decl(&config),
         WorkItem::decl(&config),
+        ToolActionKind::decl(&config),
+        ToolAction::decl(&config),
         ApprovalOption::decl(&config),
         QuestionOption::decl(&config),
         Question::decl(&config),

@@ -747,6 +747,7 @@ fn append(
                 status: WorkStatus::Running,
                 output: String::new(),
                 output_dropped_bytes: 0,
+                action: None,
                 changes: vec![],
             });
         }

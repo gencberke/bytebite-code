@@ -7,7 +7,7 @@ use sphyrna_contracts::{
     HistoryFileChange, HistoryItem, HistoryItemCollection, HistoryPage, HistoryQuestionAnswer,
     HistoryQuestionSelection, HistoryReadError, HistoryReadErrorCode, HistoryRequest,
     HistoryTextChunk, HistoryTextRef, HistoryTextWindow, HistoryWindow, LocalErrorLogSnapshot,
-    SessionControl, SettingsSnapshot, Snapshot, TurnOverview,
+    SessionControl, SettingsSnapshot, Snapshot, TurnOverview, UsageHistory, UsageHistoryQuery,
 };
 use sphyrna_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
 use sphyrna_provider::Provider;
@@ -114,6 +114,18 @@ async fn read_workspace_changes(
         log.record(LocalError::WorkspaceChanges);
     }
     result
+}
+
+#[tauri::command]
+async fn read_usage_history(
+    engine: State<'_, Engine>,
+    query: UsageHistoryQuery,
+) -> Result<UsageHistory, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Usage history reader failed", move || {
+        engine.read_usage_history(query)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -419,6 +431,7 @@ fn main() {
             read_history_text,
             read_settings,
             read_local_error_log,
+            read_usage_history,
             open_editor,
             connect,
             #[cfg(feature = "acceptance")]

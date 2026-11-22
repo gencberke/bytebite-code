@@ -6,6 +6,7 @@ mod measurement;
 mod model_name;
 mod question;
 pub use sphyrna_runtime::ExecutableSearch;
+mod command_action;
 mod compatibility;
 mod runtime;
 mod steering;
@@ -14,6 +15,7 @@ mod title_configuration;
 mod tool_activity;
 mod turn_progress;
 mod turn_run;
+mod usage_history;
 mod usage_limits;
 use async_trait::async_trait;
 use runtime::{Runtime, TraceOutput};
@@ -390,6 +392,12 @@ impl Provider for CodexProvider {
         request: sphyrna_provider::title::TitleRequest,
     ) -> Result<String, String> {
         self.title(request).await
+    }
+    fn usage_history(&self) -> Option<sphyrna_provider::usage_history::UsageHistorySource> {
+        // Relative homes resolve against the user's home, not any one project.
+        let home = std::env::home_dir()?;
+        let directory = self.configuration_directory(&home)?;
+        Some(usage_history::source(&directory))
     }
     fn reads_usage_limits(&self) -> bool {
         true
@@ -1084,6 +1092,7 @@ impl RunState {
                 status: WorkStatus::Running,
                 output: String::new(),
                 output_dropped_bytes: 0,
+                action: None,
                 changes: vec![],
             }),
         ));
@@ -1293,6 +1302,11 @@ fn normalize_item(
                     .or_else(|| prior.and_then(|p| p.2.as_ref()).map(|w| w.output.clone()))
                     .unwrap_or_default(),
                 output_dropped_bytes: 0,
+                action: command_action::command_action(native).or_else(|| {
+                    prior
+                        .and_then(|p| p.2.as_ref())
+                        .and_then(|w| w.action.clone())
+                }),
                 changes: vec![],
             }),
         )),
@@ -1304,6 +1318,7 @@ fn normalize_item(
                 status,
                 output: String::new(),
                 output_dropped_bytes: 0,
+                action: None,
                 changes: native["changes"]
                     .as_array()
                     .ok_or("Codex file changes are invalid")?
@@ -1328,6 +1343,7 @@ fn normalize_item(
                 status: WorkStatus::Succeeded,
                 output: native["output"].to_string(),
                 output_dropped_bytes: 0,
+                action: None,
                 changes: vec![],
             }),
         )),

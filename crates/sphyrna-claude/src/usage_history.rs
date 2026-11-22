@@ -1,0 +1,176 @@
+//! Token use from Claude Code transcripts under `<CLAUDE_CONFIG_DIR>/projects`,
+//! read as T3 Code's `claudeUsage.ts` reads them. Claude Code writes one line
+//! per assistant content block and each repeats the message's whole `usage`,
+//! so every record carries the message and request ids as its dedupe key.
+use serde_json::Value;
+use sphyrna_provider::usage_history::{
+    TranscriptParser, UsageHistorySource, UsageRecord, UsageTokens, parse_timestamp_ms, token_count,
+};
+use std::path::Path;
+
+/// Claude Code's model for local placeholders that never reached the API.
+const SYNTHETIC_MODEL: &str = "<synthetic>";
+
+pub(crate) fn source(configuration_directory: &Path) -> UsageHistorySource {
+    UsageHistorySource {
+        directory: configuration_directory.join("projects"),
+        sessions_shared_across_files: false,
+        parser: || Box::new(ClaudeTranscript),
+    }
+}
+
+struct ClaudeTranscript;
+
+impl TranscriptParser for ClaudeTranscript {
+    fn line(&mut self, line: &str, records: &mut Vec<UsageRecord>) {
+        if !line.contains("\"usage\"") {
+            return;
+        }
+        if let Ok(value) = serde_json::from_str::<Value>(line) {
+            read_record(&value, records);
+        }
+    }
+}
+
+fn tokens(usage: &Value) -> UsageTokens {
+    UsageTokens {
+        input: token_count(usage.get("input_tokens")),
+        cache_read: token_count(usage.get("cache_read_input_tokens")),
+        cache_write: token_count(usage.get("cache_creation_input_tokens")),
+        output: token_count(usage.get("output_tokens")),
+        // Anthropic folds thinking into output and does not break it out.
+        reasoning: 0,
+    }
+}
+
+fn read_record(record: &Value, records: &mut Vec<UsageRecord>) {
+    if record.get("type").and_then(Value::as_str) != Some("assistant") {
+        return;
+    }
+    let Some(message) = record.get("message").filter(|value| value.is_object()) else {
+        return;
+    };
+    let Some(usage) = message.get("usage").filter(|value| value.is_object()) else {
+        return;
+    };
+    let Some(timestamp_ms) = record
+        .get("timestamp")
+        .and_then(Value::as_str)
+        .and_then(parse_timestamp_ms)
+    else {
+        return;
+    };
+    let model = message.get("model").and_then(Value::as_str).unwrap_or("");
+    if model.is_empty() || model == SYNTHETIC_MODEL {
+        return;
+    }
+    let message_id = message.get("id").and_then(Value::as_str);
+    let request_id = record.get("requestId").and_then(Value::as_str);
+    let dedupe_key = (message_id.is_some() || request_id.is_some()).then(|| {
+        format!(
+            "{}:{}",
+            message_id.unwrap_or_default(),
+            request_id.unwrap_or_default()
+        )
+    });
+    let session_id = record
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    // Top-level usage is the executor's alone. Advisor calls run on another
+    // model at its own rates and appear only in `iterations`.
+    let advisors = usage
+        .get("iterations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(_, iteration)| {
+            iteration.get("type").and_then(Value::as_str) == Some("advisor_message")
+        })
+        .filter_map(|(index, iteration)| {
+            let model = iteration.get("model").and_then(Value::as_str)?;
+            (!model.is_empty() && model != SYNTHETIC_MODEL).then(|| UsageRecord {
+                timestamp_ms,
+                model: model.to_owned(),
+                session_id: session_id.clone(),
+                tokens: tokens(iteration),
+                dedupe_key: dedupe_key
+                    .as_ref()
+                    .map(|key| format!("{key}:advisor:{index}")),
+            })
+        })
+        .collect::<Vec<_>>();
+    records.push(UsageRecord {
+        timestamp_ms,
+        model: model.to_owned(),
+        session_id,
+        tokens: tokens(usage),
+        dedupe_key,
+    });
+    records.extend(advisors);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_transcript_reads_each_content_block_with_its_message_key() {
+        let mut parser = (source(Path::new("/claude")).parser)();
+        let mut records = Vec::new();
+        for line in include_str!("../tests/fixtures/usage-history/claude-session.jsonl").lines() {
+            parser.line(line, &mut records);
+        }
+        let summary: Vec<_> = records
+            .iter()
+            .map(|record| {
+                (
+                    record.model.as_str(),
+                    record.dedupe_key.as_deref(),
+                    record.tokens,
+                )
+            })
+            .collect();
+        let executor = UsageTokens {
+            input: 12,
+            cache_read: 3_000,
+            cache_write: 500,
+            output: 250,
+            reasoning: 0,
+        };
+        let advisor = UsageTokens {
+            input: 40,
+            cache_read: 0,
+            cache_write: 0,
+            output: 20,
+            reasoning: 0,
+        };
+        assert_eq!(
+            summary,
+            vec![
+                // Two content blocks of one message: the engine keeps the first.
+                ("claude-opus-5-5", Some("msg_1:req_1"), executor),
+                ("claude-opus-5-5", Some("msg_1:req_1"), executor),
+                // A message with an advisor call bills the advisor under its own model.
+                (
+                    "claude-haiku-5-5",
+                    Some("msg_2:req_2"),
+                    UsageTokens {
+                        input: 5,
+                        output: 7,
+                        ..Default::default()
+                    }
+                ),
+                ("claude-fable-5-2", Some("msg_2:req_2:advisor:0"), advisor),
+            ]
+        );
+        assert!(
+            records
+                .iter()
+                .all(|record| record.session_id == "claude-session-1")
+        );
+        assert_eq!(records[0].timestamp_ms, 1_795_169_730_000);
+    }
+}
