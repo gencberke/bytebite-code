@@ -1092,18 +1092,6 @@ impl Engine {
         state.stop_live_work();
     }
     fn publish(&self, state: &mut State, update: EntityUpdate) {
-        let prior_header = match &update {
-            EntityUpdate::ContentAppended {
-                session_id,
-                item_id,
-                ..
-            } => state
-                .sessions
-                .get(session_id)
-                .and_then(|session| session.live_headers.get(item_id))
-                .cloned(),
-            _ => None,
-        };
         let Some(sequence) = state.sequence.checked_add(1) else {
             Self::sequence_exhausted(state);
             return;
@@ -1199,33 +1187,12 @@ impl Engine {
                     fragment,
                     trim_start_bytes,
                 } => {
-                    let old = prior_header.ok_or("Live Item header is missing")?;
-                    let previous_revision = match field {
-                        ContentField::Text => old.text.text_ref.revision.clone(),
-                        ContentField::Output => old
-                            .work
-                            .as_ref()
-                            .ok_or("Live work header is missing")?
-                            .output
-                            .text_ref
-                            .revision
-                            .clone(),
-                    };
-                    let header =
-                        history_live::live_item(state, &session_id, old).map_err(|e| e.message)?;
-                    let (value, output_dropped_bytes) = match field {
-                        ContentField::Text => (header.text.clone(), None),
-                        ContentField::Output => {
-                            let work = header.work.as_ref().ok_or("Live work header is missing")?;
-                            (work.output.clone(), Some(work.output_dropped_bytes))
-                        }
-                    };
-                    state
+                    let session = state
                         .sessions
                         .get_mut(&session_id)
-                        .ok_or("Session is missing")?
-                        .live_headers
-                        .insert(item_id.clone(), header);
+                        .ok_or("Session is missing")?;
+                    let (previous_revision, value, output_dropped_bytes) =
+                        history_live::project_live_append(session, &item_id, &state.epoch, field)?;
                     EngineUpdate::ContentAppended {
                         session_id,
                         item_id,

@@ -236,6 +236,8 @@ When the retained command output trims its start, its large-text display blocks
 stay mounted and show the updated literal text and dropped-byte notice.
 A ready append carries the matching dropped-byte count while the visible row
 waits for its next frame.
+The Engine updates the affected live text descriptor in place and publishes its
+prior revision with the fragment. Other fields retain their current descriptors.
 A streamed fragment re-renders only its own row: the collection around it renders
 again only when its rows, windows or refresh state change, or a row's other values
 (such as its status) change, and the page's charged cost moves by that row's size

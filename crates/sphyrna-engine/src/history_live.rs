@@ -3,10 +3,10 @@ use super::history_store::HistoryStore;
 use super::{ENGINE_FAILED, Engine, State, session_state};
 use rusqlite::params;
 use sphyrna_contracts::{
-    HistoryFileChange, HistoryItem, HistoryItemCollection, HistoryPage, HistoryQuestionAnswer,
-    HistoryQuestionSelection, HistoryReadError, HistoryReadErrorCode, HistoryRequest,
-    HistoryTextChunk, HistoryTextRef, HistoryTextValue, HistoryTextWindow, HistoryWindow, Item,
-    SessionControl, TurnOverview,
+    ContentField, HistoryFileChange, HistoryItem, HistoryItemCollection, HistoryPage,
+    HistoryQuestionAnswer, HistoryQuestionSelection, HistoryReadError, HistoryReadErrorCode,
+    HistoryRequest, HistoryTextChunk, HistoryTextRef, HistoryTextValue, HistoryTextWindow,
+    HistoryWindow, Item, SessionControl, TurnOverview,
 };
 
 pub(super) fn live_value(
@@ -72,6 +72,52 @@ pub(super) fn project_live_item(
         _ => return Err(invalid()),
     }
     Ok(header)
+}
+
+/// Applying a fragment changes one body and leaves its previous published header in place.
+pub(super) fn project_live_append(
+    session: &mut session_state::SessionState,
+    item_id: &str,
+    epoch: &str,
+    field: ContentField,
+) -> Result<(String, HistoryTextValue, Option<u32>), String> {
+    let header = session
+        .live_headers
+        .get_mut(item_id)
+        .ok_or("Live Item header is missing")?;
+    let item = session
+        .items
+        .get(item_id)
+        .and_then(|index| session.detail.items.get(*index))
+        .ok_or("Live Item is missing")?;
+    let revisions = session
+        .live_revisions
+        .get(item_id)
+        .ok_or("Live Item revision is missing")?;
+    let (target, text, revision, dropped_bytes) = match (field, &mut header.work, &item.work) {
+        (ContentField::Output, None, _) => return Err("Live work header is missing".into()),
+        (_, Some(_), None) | (_, None, Some(_)) => {
+            return Err(HistoryStore::storage_error(&item.session_id, Some(item_id)).message);
+        }
+        (ContentField::Text, _, _) => (
+            &mut header.text,
+            item.text.as_str(),
+            revisions.text.as_str(),
+            None,
+        ),
+        (ContentField::Output, Some(projected), Some(work)) => {
+            projected.output_dropped_bytes = work.output_dropped_bytes;
+            (
+                &mut projected.output,
+                work.output.as_str(),
+                revisions.output.as_str(),
+                Some(work.output_dropped_bytes),
+            )
+        }
+    };
+    let value = live_value(target, text, epoch, revision);
+    let previous = std::mem::replace(target, value.clone()).text_ref.revision;
+    Ok((previous, value, dropped_bytes))
 }
 
 impl Engine {
