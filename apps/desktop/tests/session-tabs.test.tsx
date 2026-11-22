@@ -8,6 +8,8 @@ import {
   visibleSessionTabs,
   type SessionTabs
 } from '../src/components/session-tabs/session-tabs'
+import { sessionTabs } from '../src/screens/session-list-mapping'
+import type { SessionSummary } from '../src/generated/contracts'
 
 /** Closes a tab the way the strip does: the selection then moves to the tab it names. */
 const close = (tabs: SessionTabs, id: string) => {
@@ -51,4 +53,25 @@ test('a deleted Session loses its tab, and its place takes the next selection', 
   assert.deepEqual(visibleSessionTabs(tabs, exists), ['a', 'gone', draftTab])
   assert.deepEqual(visibleSessionTabs(followSelection(tabs, 'a'), exists), ['a', draftTab])
   assert.deepEqual(followSelection(tabs, 'b').ids, ['a', 'b', draftTab])
+})
+
+test('the strip keeps tab order and uses the latest rows only for available Session actions', () => {
+  const pinned = { id: 'pinned', title: 'Renamed', provider: 'Claude', pinned: true, unread: true } as SessionSummary
+  const open = { id: 'open', title: 'Other', provider: 'Codex', pinned: false, unread: false } as SessionSummary
+  const unopened = { id: 'unopened', title: 'Unopened', provider: 'Codex' } as SessionSummary
+  const { tabs, rows } = sessionTabs([open.id, draftTab, 'missing', pinned.id], [pinned, unopened, open])
+  assert.deepEqual(
+    tabs.map(({ id, title, draft, provider }) => [id, title, draft, provider?.mark]),
+    [
+      ['open', 'Other', undefined, 'codex'],
+      [draftTab, 'New session', true, undefined],
+      ['missing', 'Session', undefined, undefined],
+      ['pinned', 'Renamed', undefined, 'claude']
+    ]
+  )
+  assert.deepEqual(rows.get('open'), open)
+  assert.deepEqual(rows.get('pinned'), pinned)
+  assert.equal(rows.has('missing'), false)
+  assert.equal(rows.has(draftTab), false)
+  assert.equal(rows.has('unopened'), false)
 })

@@ -128,15 +128,26 @@ export function modelLabeller(setup: DraftState | null | undefined) {
   return (model: string) => models.find((candidate) => candidate.id === model)?.label ?? model
 }
 
-/** The window bar's tabs: each repeats the sidebar row's title after its provider's mark. */
-export function sessionTabs(ids: string[], sessions: SessionSummary[]): SessionTabView[] {
-  return ids.map((id) => {
+/** The window bar's tabs and their menu rows, without sorting or indexing closed Sessions. */
+export function sessionTabs(ids: string[], sessions: SessionSummary[]) {
+  const remaining = new Set(ids)
+  remaining.delete(draftTab)
+  const rows = new Map<string, SessionSummary>()
+  if (remaining.size)
+    for (const session of sessions) {
+      const { id } = session
+      if (!remaining.delete(id)) continue
+      rows.set(id, session)
+      if (!remaining.size) break
+    }
+  const tabs = ids.map((id): SessionTabView => {
     if (id === draftTab) return { id, title: draftTabTitle, draft: true }
-    const session = sessions.find((candidate) => candidate.id === id)
+    const session = rows.get(id)
     return {
       id,
       title: session?.title ?? unknownSessionTabTitle,
       provider: session ? providerMark(session.provider) : undefined
     }
   })
+  return { tabs, rows }
 }

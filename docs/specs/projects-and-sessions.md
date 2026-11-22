@@ -147,6 +147,8 @@ Session is saved.
 A group is collapsed or expanded by clicking its header; that is view state and is not stored.
 Ordering, membership and Project colors are derived when the list data changes.
 Elapsed-time labels refresh independently, and folded groups defer their Session rows.
+Draft edits reuse the current list of Session identities. The tab strip resolves
+titles and actions for its open tabs in tab order.
 
 ## Commands and events
 

@@ -6,7 +6,7 @@ import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
 import type { ModelLabel } from './model-labels'
 import { SessionSidebar } from './session-sidebar'
-import { orderedSessions, sessionTabs } from './session-list-mapping'
+import { sessionTabs } from './session-list-mapping'
 
 /** The sidebar's Session list; it renders when the listed Sessions or projects change. */
 export function SidebarPane({
@@ -52,17 +52,17 @@ export function TabsPane({
   tabs: ReturnType<typeof useSessionTabs>
   sessionActions: (row: SessionSummary) => SessionMenuActions
 }) {
-  const { sessions } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
-  const allSessions = orderedSessions(sessions)
+  const sessions = useSyncExternalStore(controller.sidebar.subscribe, () => controller.sidebar.read().sessions)
+  const { tabs: views, rows } = sessionTabs(tabs.ids, sessions)
   return (
     <SessionTabStrip
-      tabs={sessionTabs(tabs.ids, allSessions)}
+      tabs={views}
       currentId={tabs.current}
       onSelect={tabs.select}
       onClose={tabs.close}
       onNewTab={tabs.openDraftTab}
       menu={(sessionId) => {
-        const row = allSessions.find(({ id }) => id === sessionId)
+        const row = rows.get(sessionId)
         return row ? { view: { pinned: row.pinned, unread: row.unread }, actions: sessionActions(row) } : undefined
       }}
     />
