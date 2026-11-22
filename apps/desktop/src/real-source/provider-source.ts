@@ -80,6 +80,7 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
       steer: check?.capabilities.steering ?? false,
       plan: check?.workModeCatalog?.supportsPlan ?? false
     },
+    signIn: check?.signIn ?? undefined,
     runtimeModes: check?.workModeCatalog
       ? {
           modes: check.workModeCatalog.runtimeModes.map(({ id, label }) => ({ id, label })),
@@ -222,6 +223,15 @@ export class RealProviders implements ProviderSource {
     if (this.closed || !instance) return this.refused(commandId, 'Provider instance is unavailable.')
     if (!instance.canCheck) return this.refused(commandId, 'This provider does not expose a passive check.')
     return this.submit({ kind: 'recheckProvider', commandId, providerInstance: instanceId })
+  }
+  async signIn(instanceId: string, email: string | null, commandId: string) {
+    if (this.closed || !this.state.instances.some((entry) => entry.id === instanceId))
+      return this.refused(commandId, 'Provider instance is unavailable.')
+    return this.submit({ kind: 'signInProvider', commandId, providerInstance: instanceId, email })
+  }
+  async cancelSignIn(instanceId: string, commandId: string) {
+    if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
+    return this.submit({ kind: 'cancelProviderSignIn', commandId, providerInstance: instanceId })
   }
   close() {
     this.closed = true

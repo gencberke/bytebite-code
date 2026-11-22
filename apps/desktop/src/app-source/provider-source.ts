@@ -16,9 +16,11 @@ export type ProviderInput = {
   provider: ProviderDriver
   name: string
   command: string
-  /** The named profile directory the adapter reads. */
+  /** The named profile directory the adapter reads; empty lets the app create one (GEN-223). */
   configDirectory: string
 }
+/** The provider's own sign-in started from the app: running, or the reason it failed (GEN-223). */
+export type ProviderSignInState = { running: boolean; url: string | null; error: string | null }
 export type ProfileRevision = Pick<ProviderProfile, 'id' | 'revision'>
 export type ProviderInstance = ProviderInput & {
   profile?: ProfileRevision & Pick<ProviderProfile, 'executablePath'>
@@ -31,6 +33,7 @@ export type ProviderInstance = ProviderInput & {
   reason: string | null
   titleUnavailableReason?: string
   capabilities: ProviderCapabilities
+  signIn?: ProviderSignInState
   /** The provider's own runtime modes (permissions) and the one it starts in, when it has them. */
   runtimeModes?: { modes: { id: string; label: string }[]; defaultId: string }
 }
@@ -59,6 +62,9 @@ export interface ProviderSource {
   ): Promise<CommandReceipt>
   remove?(instanceId: string, commandId: string, target?: ProfileRevision): Promise<CommandReceipt>
   recheck(instanceId: string, commandId: string): Promise<CommandReceipt>
+  /** Runs the provider's own sign-in for this instance; the email pre-fills it where supported. */
+  signIn?(instanceId: string, email: string | null, commandId: string): Promise<CommandReceipt>
+  cancelSignIn?(instanceId: string, commandId: string): Promise<CommandReceipt>
   /** Reads every account's plan limits again. */
   refreshUsageLimits?(commandId: string): Promise<CommandReceipt>
 }

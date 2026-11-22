@@ -280,7 +280,7 @@ test('known auth and executable failures retain the stale catalog and retry only
     sent.push(command)
     return partialWire({ accepted: true })
   })
-  const auth = 'Claude Code is not signed in; sign in using the CLI and retry'
+  const auth = 'Claude Code is not signed in; sign in from Settings → Providers and retry'
   source.update(
     partialWire({
       providerProfiles: [],
@@ -331,4 +331,26 @@ test('Claude Code missing from its search or its configured path shows as missin
     source.read().instances.map((instance) => instance.status),
     ['missing', 'missing']
   )
+})
+
+test('a sign-in shows on its instance and its commands target that instance (GEN-223)', async () => {
+  const sent = []
+  const source = new RealProviders(async (command) => {
+    sent.push(command)
+    return partialWire({ accepted: true })
+  })
+  const signIn = { running: true, url: 'https://auth.example.test/authorize', error: null }
+  source.update(snapshot({ availability: null, error: 'Codex is not signed in.', signIn }))
+  const [instance] = source.read().instances
+  assert.equal(instance.status, 'signed-out')
+  assert.deepEqual(instance.signIn, signIn)
+  assert.deepEqual(providerEntry(instance, []).signIn, signIn)
+  await source.signIn('default', 'me@example.test', 'start')
+  await source.cancelSignIn('default', 'stop')
+  assert.deepEqual(sent, [
+    { kind: 'signInProvider', commandId: 'start', providerInstance: 'default', email: 'me@example.test' },
+    { kind: 'cancelProviderSignIn', commandId: 'stop', providerInstance: 'default' }
+  ])
+  assert.equal((await source.signIn('missing', null, 'unknown')).accepted, false)
+  assert.equal(sent.length, 2)
 })

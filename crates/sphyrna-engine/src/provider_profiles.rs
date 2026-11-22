@@ -61,10 +61,32 @@ pub(super) enum ProfileChange {
     },
 }
 
+/// The directory the app creates for a new profile added without one (GEN-223): named by the
+/// profile id, so renaming keeps it, private to the user, and canonical as the runtime requires.
+/// Removing the profile keeps it, since saved Sessions may still name it.
+fn owned_home(root: Option<&Path>, profile_id: &str) -> Result<String, String> {
+    let root = root.ok_or("Choose an existing provider configuration directory")?;
+    let home = root.join(profile_id);
+    std::fs::create_dir_all(&home).map_err(|error| {
+        format!("Could not create the provider configuration directory: {error}")
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).map_err(
+            |error| format!("Could not protect the provider configuration directory: {error}"),
+        )?;
+    }
+    home.into_os_string()
+        .into_string()
+        .map_err(|_| "The provider configuration directory is not valid text".into())
+}
+
 fn validated_profile(
-    config: ProviderProfileConfig,
+    mut config: ProviderProfileConfig,
     active: &[ProviderProfile],
     previous: Option<&ProviderProfile>,
+    owned_root: Option<&Path>,
 ) -> Result<ProviderProfile, String> {
     let name = config.display_name.trim();
     if name.is_empty() {
@@ -75,6 +97,12 @@ fn validated_profile(
             && profile.display_name.eq_ignore_ascii_case(name)
     }) {
         return Err("A provider profile already uses that name".into());
+    }
+    let profile_id = previous
+        .map(|profile| profile.id.clone())
+        .unwrap_or_else(id);
+    if previous.is_none() && config.config_home.trim().is_empty() {
+        config.config_home = owned_home(owned_root, &profile_id)?;
     }
     let home = Path::new(&config.config_home);
     if !home.is_absolute() {
@@ -100,9 +128,7 @@ fn validated_profile(
         .map(|profile| profile.provider_instance.clone())
         .unwrap_or_else(id);
     Ok(ProviderProfile {
-        id: previous
-            .map(|profile| profile.id.clone())
-            .unwrap_or_else(id),
+        id: profile_id,
         revision: id(),
         provider_instance,
         driver: config.driver,
@@ -171,7 +197,14 @@ impl Engine {
         };
         let previous = index.map(|index| active.remove(index));
         let profile = config
-            .map(|config| validated_profile(config, &active, previous.as_ref()))
+            .map(|config| {
+                validated_profile(
+                    config,
+                    &active,
+                    previous.as_ref(),
+                    self.0.provider_home_root.as_deref(),
+                )
+            })
             .transpose()?;
         if let (Some(old), Some(new)) = (&previous, &profile)
             && old.provider_instance == new.provider_instance

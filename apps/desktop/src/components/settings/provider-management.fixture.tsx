@@ -1,6 +1,11 @@
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SettingsPage } from './settings-page'
-import { ProviderManagement, ProviderInstanceEditor, RemoveProviderInstanceDialog } from './provider-management'
+import {
+  AccountSignInDialog,
+  ProviderManagement,
+  ProviderInstanceEditor,
+  RemoveProviderInstanceDialog
+} from './provider-management'
 import { providerEntries } from './provider-management-samples'
 import type { ProviderEntryView } from './provider-management-view'
 const actions = {
@@ -9,13 +14,16 @@ const actions = {
   onCheck() {},
   onUpdate() {}
 }
-function page(instances: ProviderEntryView[], checksEnabled?: boolean, retryFailedCheck = false) {
+const managementActions = { ...actions, onSave: async () => ({}), onSignIn: async () => undefined, onCancelSignIn() {} }
+function page(instances: ProviderEntryView[], checksEnabled?: boolean, retryFailedCheck = false, accounts = false) {
   return (
     <div className="h-150">
       <SettingsPage pageId="providers" pages={['providers']} onPageChange={() => {}} onClose={() => {}}>
         <ProviderManagement
           instances={instances}
-          {...actions}
+          namedProfiles={accounts || undefined}
+          {...managementActions}
+          onSignIn={accounts ? managementActions.onSignIn : undefined}
           onRetryCheck={retryFailedCheck ? actions.onCheck : undefined}
           updateChecks={checksEnabled === undefined ? undefined : { enabled: checksEnabled, onChange: () => undefined }}
         />
@@ -92,6 +100,76 @@ export const addProfile = defineFixture({
       namedProfile
       value={{ ...namedInput, name: '', configDirectory: '' }}
       onSave={actions.onSave}
+      onClose={() => {}}
+    />
+  )
+})
+/** GEN-223: a Claude account with only a name and an email; paths wait under Advanced. */
+export const addClaudeAccount = defineFixture({
+  render: () => (
+    <ProviderInstanceEditor
+      namedProfile
+      value={{ provider: 'Claude', name: 'Work', command: '', configDirectory: '', email: 'me@example.com' }}
+      onSave={actions.onSave}
+      onClose={() => {}}
+    />
+  )
+})
+const workAccount: ProviderEntryView = {
+  ...providerEntries[1]!,
+  id: 'claude-work',
+  name: 'Work',
+  command: 'claude',
+  configDirectory: '/Users/example/Library/Application Support/dev.bytebite.code/providers/7f1c',
+  profile: { id: 'work-profile', revision: '1', executablePath: null },
+  status: 'signed-out',
+  version: undefined,
+  catalog: [],
+  reason: 'Claude Code is not signed in; sign in from Settings → Providers and retry'
+}
+export const signingIn = defineFixture({
+  width: 1100,
+  render: () =>
+    page(
+      [providerEntries[0]!, { ...workAccount, signIn: { running: true, url: null, error: null } }],
+      undefined,
+      false,
+      true
+    )
+})
+export const signInFailed = defineFixture({
+  width: 1100,
+  render: () =>
+    page(
+      [
+        providerEntries[0]!,
+        { ...workAccount, signIn: { running: false, url: null, error: 'The sign-in timed out. Try again.' } }
+      ],
+      undefined,
+      false,
+      true
+    )
+})
+export const accountSignIn = defineFixture({
+  render: () => (
+    <AccountSignInDialog
+      instance={{
+        ...workAccount,
+        provider: 'Codex',
+        mark: providerEntries[0]!.mark,
+        signIn: { running: true, url: 'https://auth.example.com/oauth/authorize', error: null }
+      }}
+      onSignIn={async () => undefined}
+      onClose={() => {}}
+    />
+  )
+})
+export const accountReady = defineFixture({
+  render: () => (
+    <AccountSignInDialog
+      instance={{ ...workAccount, status: 'ready', version: '2.1.311', reason: undefined }}
+      email="me@example.com"
+      onSignIn={async () => undefined}
       onClose={() => {}}
     />
   )
@@ -237,7 +315,7 @@ export const profileCheckFailed = defineFixture({
           status: 'signed-out',
           version: undefined,
           catalog: [],
-          reason: 'Claude Code is not signed in; sign in using the CLI and retry'
+          reason: 'Claude Code is not signed in; sign in from Settings → Providers and retry'
         }
       ],
       true,

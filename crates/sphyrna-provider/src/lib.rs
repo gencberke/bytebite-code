@@ -2,6 +2,7 @@ pub mod attached_input;
 pub mod compatibility;
 pub mod maintenance;
 pub mod protocol;
+pub mod sign_in;
 pub mod title;
 pub mod usage_history;
 use async_trait::async_trait;
@@ -201,6 +202,11 @@ pub trait Provider: Send + Sync + 'static {
     }
     /// Drop executable discovery cached by this instance, leaving already bound Turns alone.
     fn refresh_installation(&self) {}
+    /// Run the provider's own sign-in for this instance's configuration directory and return when
+    /// it finished, failed or was cancelled. A finished sign-in is confirmed by the next check.
+    async fn sign_in(&self, _request: sign_in::SignInRequest) -> Result<(), String> {
+        Err("This provider cannot sign in from ByteBite Code.".into())
+    }
     /// Whether `read_usage_limits` reads the account's plan usage limits.
     fn reads_usage_limits(&self) -> bool {
         false

@@ -5,6 +5,8 @@ export type ProviderEntryInput = {
   name: string
   command: string
   configDirectory: string
+  /** Pre-fills the provider's sign-in page after adding (Claude). Not saved. */
+  email?: string
 }
 export type ProviderEntryView = ProviderEntryInput & {
   id: string
@@ -25,7 +27,11 @@ export type ProviderEntryView = ProviderEntryInput & {
   /** A newer version and where its update stands (GEN-80). Owner approved (GEN-137). */
   update?: ProviderEntryUpdateView
   manualUpdateCommand?: string
+  /** The provider's own sign-in started from the app: running, or the reason it failed (GEN-223). */
+  signIn?: { running: boolean; url: string | null; error: string | null }
 }
+/** What saving an instance produced: a refusal, or the saved profile. */
+export type ProviderSaveResult = { error?: string; profileId?: string }
 
 export type ProviderEntryUpdateView = {
   latestVersion: string

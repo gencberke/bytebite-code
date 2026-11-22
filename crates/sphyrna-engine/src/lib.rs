@@ -26,6 +26,7 @@ mod provider_ingest;
 mod provider_maintenance;
 mod provider_profiles;
 mod provider_registry;
+mod provider_sign_in;
 mod question;
 mod queue;
 mod restart_continuation;
@@ -174,6 +175,9 @@ struct State {
     // Fences: counters that let work started earlier see that its inputs changed.
     draft_generation: u64,
     provider_check_generations: HashMap<String, u64>,
+    // Sign-ins started from the app, by instance, and the last run number (GEN-223).
+    sign_ins: HashMap<String, provider_sign_in::SignInRun>,
+    sign_in_runs: u64,
     provider_observed_versions: HashMap<String, (u64, String)>,
     provider_check_attempted: HashSet<String>,
 }
@@ -392,6 +396,8 @@ struct Inner {
     recovery_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     fixture_workspace: PathBuf,
     managed_workspace_root: Option<PathBuf>,
+    /// Where profiles added without a configuration directory get one: beside the store.
+    provider_home_root: Option<PathBuf>,
     error_log: Option<ErrorLog>,
 }
 impl Inner {
@@ -734,6 +740,10 @@ impl Engine {
         managed_workspace_root: Option<PathBuf>,
         error_log: Option<ErrorLog>,
     ) -> Self {
+        let provider_home_root = path
+            .as_deref()
+            .and_then(|path| std::path::Path::new(path).parent())
+            .map(|store| store.join("providers"));
         let descriptor = providers.primary().descriptor();
         let provider_checks = providers.checks().collect();
         let draft = descriptor.requires_setup.then(|| DraftState {
@@ -774,6 +784,8 @@ impl Engine {
             usage: usage_limits::UsageLimits::default(),
             usage_history: usage_history::TranscriptCache::default(),
             provider_check_generations: HashMap::new(),
+            sign_ins: HashMap::new(),
+            sign_in_runs: 0,
             provider_observed_versions: HashMap::new(),
             provider_check_attempted: HashSet::new(),
             provider_check_jobs: HashMap::new(),
@@ -862,6 +874,7 @@ impl Engine {
             recovery_worker: Mutex::new(None),
             fixture_workspace: workspace,
             managed_workspace_root,
+            provider_home_root,
             error_log,
         }));
         if let Some(providers) = recover_runtimes {
@@ -1704,6 +1717,22 @@ impl Engine {
                         provider_instance,
                     );
                 }
+                Command::SignInProvider {
+                    provider_instance,
+                    email,
+                    ..
+                } => {
+                    effect = self.accept_sign_in(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        provider_instance,
+                        email,
+                    );
+                }
+                Command::CancelProviderSignIn {
+                    provider_instance, ..
+                } => self.cancel_sign_in(&mut state, &mut receipt, &provider_instance),
                 Command::UpdateProviders {
                     provider_instance, ..
                 } => {
@@ -2764,6 +2793,10 @@ impl Engine {
             Effect::RecheckSecondary { provider_instance } => {
                 self.inspect_instance(state, provider_instance, None, None, None, None);
             }
+            Effect::SignIn {
+                provider_instance,
+                email,
+            } => self.run_sign_in(state, provider_instance, email),
             Effect::Start {
                 session_id,
                 turn_id,
@@ -3118,6 +3151,10 @@ enum Effect {
     },
     RecheckSecondary {
         provider_instance: String,
+    },
+    SignIn {
+        provider_instance: String,
+        email: Option<String>,
     },
     Start {
         session_id: String,

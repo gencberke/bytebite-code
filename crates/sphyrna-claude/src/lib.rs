@@ -182,7 +182,8 @@ async fn probe(
                         .is_ok_and(|value| value["loggedIn"] == false)
                 {
                     return Err(
-                        "Claude Code is not signed in; sign in using the CLI and retry".into(),
+                        "Claude Code is not signed in; sign in from Settings → Providers and retry"
+                            .into(),
                     );
                 }
                 return Err("Claude check failed".into());
@@ -316,6 +317,35 @@ impl Provider for ClaudeProvider {
             selected.generation += 1;
             selected.path = None;
         }
+    }
+
+    /// `claude auth login` in this instance's CLAUDE_CONFIG_DIR, with the email pre-filled. It
+    /// opens the browser and exits once the browser returns to its local callback. The address it
+    /// prints is the paste-a-code fallback, which needs a terminal, so none is offered.
+    async fn sign_in(
+        &self,
+        request: sphyrna_provider::sign_in::SignInRequest,
+    ) -> Result<(), String> {
+        let executable = self.resolve_executable().await?;
+        let mut arguments = vec!["auth", "login"];
+        let email = request
+            .email
+            .as_deref()
+            .map(str::trim)
+            .filter(|email| !email.is_empty());
+        if let Some(email) = email {
+            arguments.extend(["--email", email]);
+        }
+        sphyrna_runtime::sign_in(
+            &executable,
+            &arguments,
+            request.registry,
+            self.home_environment(),
+            sphyrna_runtime::SIGN_IN_LIMIT,
+            request.cancel,
+            |_| {},
+        )
+        .await
     }
 
     async fn prepare_version_owned(
@@ -465,7 +495,9 @@ impl Provider for ClaudeProvider {
         let auth: Value =
             serde_json::from_slice(&auth).map_err(|_| "Claude authentication status is invalid")?;
         if auth["loggedIn"] != true {
-            return Err("Claude Code is not signed in; sign in using the CLI and retry".into());
+            return Err(
+                "Claude Code is not signed in; sign in from Settings → Providers and retry".into(),
+            );
         }
         let mut rt = Runtime::spawn(
             &path,

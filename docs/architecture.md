@@ -368,6 +368,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `provider_checks` | Provider checks, startup checks, version observation | providers, checks, draft, fences, recovery state | check jobs, check fences, startup waiter |
 | `provider_maintenance` | Provider update notices, probes, installs and the updating gate | providers, checks, maintenance, settings | maintenance, check jobs and fences |
 | `provider_profiles` | Named provider profiles and their binding revisions | providers, fences | check fences, draft generation |
+| `provider_sign_in` | Running a provider's own sign-in for an instance, its cancel and the recheck after it | providers, checks, maintenance, recovery state, closing | sign-in runs |
 | `provider_registry` | Provider instances, adapters and profile bindings | its own registry | its own registry |
 | `usage_limits` | Provider plan usage limits: reads after checks and on request, the refresh interval, merging Turn updates | providers, checks, maintenance, closing | its own entries, reads and interval |
 | `usage_history`, `usage_pricing` | The read-only usage history query: listing, caching, deduplicating, bucketing and pricing provider session history | providers | its transcript cache |

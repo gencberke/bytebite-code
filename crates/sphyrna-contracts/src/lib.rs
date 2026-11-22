@@ -685,6 +685,16 @@ pub enum Command {
         command_id: String,
         provider_instance: String,
     },
+    /// Run the provider's own sign-in for this instance; the email pre-fills it where supported.
+    SignInProvider {
+        command_id: String,
+        provider_instance: String,
+        email: Option<String>,
+    },
+    CancelProviderSignIn {
+        command_id: String,
+        provider_instance: String,
+    },
     /// Read plan usage limits again: one instance, or every instance that reports them.
     RefreshUsageLimits {
         command_id: String,
@@ -847,6 +857,8 @@ impl Command {
             | Self::SteerQueuedMessage { command_id, .. }
             | Self::ConfigureWorkModes { command_id, .. }
             | Self::RecheckProvider { command_id, .. }
+            | Self::SignInProvider { command_id, .. }
+            | Self::CancelProviderSignIn { command_id, .. }
             | Self::RefreshUsageLimits { command_id, .. }
             | Self::UpdateProviders { command_id, .. }
             | Self::DismissProviderUpdate { command_id, .. }
@@ -907,6 +919,8 @@ impl Command {
             | Self::EditProviderProfile { .. }
             | Self::RemoveProviderProfile { .. }
             | Self::RecheckProvider { .. }
+            | Self::SignInProvider { .. }
+            | Self::CancelProviderSignIn { .. }
             | Self::RefreshUsageLimits { .. }
             | Self::UpdateProviders { .. }
             | Self::DismissProviderUpdate { .. }
@@ -1058,12 +1072,25 @@ pub struct ProviderCatalog {
     pub models: Vec<ModelInfo>,
 }
 
+/// A sign-in started from the app: running (with the address the CLI printed, if any) or failed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderSignIn {
+    pub running: bool,
+    pub url: Option<String>,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCheck {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub catalog_revision: Option<String>,
+    /// The provider's own sign-in, while it runs or after it failed (GEN-223).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sign_in: Option<ProviderSignIn>,
     #[serde(default)]
     pub work_mode_catalog: Option<WorkModeCatalog>,
     pub provider_instance: String,
@@ -1285,6 +1312,7 @@ pub fn typescript() -> String {
         ProviderCompatibility::decl(&config),
         ProviderAvailability::decl(&config),
         ProviderCatalog::decl(&config),
+        ProviderSignIn::decl(&config),
         ProviderCheck::decl(&config),
         ProviderUpdateState::decl(&config),
         ProviderUpdate::decl(&config),

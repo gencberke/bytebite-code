@@ -69,8 +69,14 @@ their resources.
 ## Named provider profiles
 
 The desktop host supplies the adapter factory. Adding a profile takes the driver,
-display name, existing configuration directory and an optional absolute executable
-path. The engine resolves the directory at creation. A profile has a stable
+display name, an optional existing configuration directory and an optional
+absolute executable path. Without an executable the adapter finds the CLI with
+the same search as the built-in instance. Without a directory the engine creates
+an app-owned one beside the store, `providers/<profile id>`, private to the user
+(mode 0700); naming it by the profile ID keeps it through renames, and removing
+the profile keeps it because saved Sessions may still name it
+([GEN-223](https://linear.app/gencberke/issue/GEN-223)). The engine resolves the
+directory to its canonical path at creation. A profile has a stable
 management ID and a separate runtime binding ID. Editing and removing require
 the revision from the snapshot. A failed store write leaves the previous registry,
 receipts and check results intact.
@@ -98,6 +104,36 @@ its name and executable. Create another profile to use another directory or
 driver. The executable field is optional and a provided value is an absolute
 path. A retired check disappears from the pickers and Settings while history
 keeps the original runtime binding.
+
+### Signing in from the app
+
+T3 Code's managed Codex account runs its own OAuth client, registered to T3
+Code, with a downloaded Codex; that registration is not ours to reuse, and T3
+has no Claude sign-in. ByteBite Code instead runs the provider's own sign-in
+in the instance's configuration directory (GEN-223, a departure the owner
+asked for): `codex login` with `CODEX_HOME`, or `claude auth login` with
+`CLAUDE_CONFIG_DIR` and `--email` when one was given. `signInProvider` starts it
+for any instance, built-in or named; `cancelProviderSignIn` stops it. One
+sign-in runs per instance; a second, a missing directory, a provider update in
+progress or runtime recovery refuses it.
+
+The CLI runs as an owned runtime job with stderr joined to stdout, no input and
+a ten-minute limit, and opens the browser itself. The instance's check carries
+`signIn` while it runs: Codex's printed address becomes "Open sign-in page";
+Claude Code's printed address is its paste-a-code fallback, which needs a
+terminal, so none is shown. A finished sign-in clears `signIn` and rechecks the
+instance, which confirms the account. A failed one keeps its reason with
+`running: false` until the next attempt; a cancelled one clears it.
+
+Settings → Providers names the action Add account when named profiles are
+available: Name, provider, and for Claude an optional email, with the
+executable and directory under Advanced. Continue saves the profile and opens a
+sign-in step that starts the sign-in once, follows it, and ends at "Signed in"
+when the check succeeds; Finish later leaves a running sign-in going. A
+signed-out instance, or one whose sign-in failed, offers Sign in on its row; a
+running one shows its progress with Cancel sign-in. The signed-out check
+reasons point to Settings → Providers. The paste-a-code fallback for a browser
+that cannot return to the CLI is not offered.
 
 ### Named provider directories
 

@@ -21,5 +21,5 @@ export const missingCli = defineFixture({
 /** Codex is installed but signed out, in the engine's words. Owner approved (2026-11-20, GEN-130). */
 export const signedOut = defineFixture({
   width: 680,
-  render: () => <SetupFixture error="Codex is not signed in. Sign in with the Codex CLI, then retry setup." />
+  render: () => <SetupFixture error="Codex is not signed in. Sign in from Settings → Providers, then retry setup." />
 })

@@ -6,6 +6,7 @@ mod jsonl_transport;
 mod probe;
 pub mod provider_installation;
 mod shell_path;
+mod sign_in;
 #[cfg(target_os = "macos")]
 mod stderr_tail;
 pub use executable_search::{ExecutableSearch, ProviderExecutable};
@@ -14,6 +15,7 @@ pub use jsonl_transport::{
 };
 pub use probe::{ProbeFailure, ProbeOutput, probe};
 pub use shell_path::{prepare_provider_path, provider_path};
+pub use sign_in::{SIGN_IN_LIMIT, sign_in, sign_in_url};
 
 use serde::{Deserialize, Serialize};
 use sphyrna_provider::RuntimeRegistry;

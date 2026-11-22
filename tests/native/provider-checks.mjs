@@ -55,7 +55,7 @@ export async function providerChecks(app, capture) {
   await addProfile(app, { name: 'Isolated Claude', home: claudeHome(app), provider: 'Claude' })
   const row = await providerRow(app, 'Isolated Claude', 'signed-out')
   assert.match(await row.getText(), /Not signed in/)
-  assert.match(await row.getText(), /Claude Code is not signed in; sign in using the CLI and retry/)
+  assert.match(await row.getText(), /Claude Code is not signed in; sign in from Settings → Providers and retry/)
   await capture('profile-check-failed')
   const before = await checksForNamedClaude(app)
   assert.equal(before, 1, 'adding the named profile starts a check without a click')

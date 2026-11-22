@@ -324,6 +324,30 @@ impl Provider for CodexProvider {
         }
     }
 
+    /// `codex login` in this instance's CODEX_HOME: it opens the browser, prints the sign-in
+    /// address on stderr and exits once the browser returns to its local callback.
+    async fn sign_in(
+        &self,
+        request: sphyrna_provider::sign_in::SignInRequest,
+    ) -> Result<(), String> {
+        let executable = self.resolve_executable().await?;
+        let mut on_url = request.on_url;
+        runtime_job::sign_in(
+            &executable,
+            &["login"],
+            request.registry,
+            self.home_environment(),
+            runtime_job::SIGN_IN_LIMIT,
+            request.cancel,
+            |line| {
+                if let Some(url) = runtime_job::sign_in_url(line) {
+                    on_url(url);
+                }
+            },
+        )
+        .await
+    }
+
     async fn prepare_version_owned(
         self: Arc<Self>,
         workspace: PathBuf,
@@ -486,7 +510,8 @@ impl Provider for CodexProvider {
                 .await?;
             if account.get("account").is_none_or(Value::is_null) {
                 return Err(
-                    "Codex is not signed in. Sign in with the Codex CLI, then retry setup.".into(),
+                    "Codex is not signed in. Sign in from Settings → Providers, then retry setup."
+                        .into(),
                 );
             }
             let config = runtime
