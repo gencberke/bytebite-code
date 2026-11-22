@@ -16,6 +16,11 @@ import { appearanceSettingsValue, appearanceFromSettings } from './appearance-ma
 import { useAppearance } from './use-appearance'
 import { useProviders } from './use-providers'
 import type { ProviderUpdateRequests } from '@/app/provider-update-requests'
+import type { UsageHistorySource } from '@/app-source/usage-history-source'
+import type { UsageView } from '@/components/usage/usage-limits-view'
+import { UsagePage } from '@/components/usage/usage-page'
+import { usageHistoryPanelView } from './usage-history-mapping'
+import { usageView } from './usage-mapping'
 
 function useSettingsPart<State>(
   source: { read(): State; subscribe(listener: () => void): () => void } | undefined
@@ -34,6 +39,29 @@ function SettingsDiagnostics({ source }: { source: DiagnosticsSource }) {
       onOpen={() => source.openLog()}
       onClose={() => source.closeLog()}
       onRetry={() => source.retryLog()}
+    />
+  )
+}
+
+function SettingsUsage({
+  source,
+  limits,
+  onRefreshLimits
+}: {
+  source: UsageHistorySource
+  limits: (nowMs: number) => UsageView
+  onRefreshLimits?: () => void
+}) {
+  const state = useSettingsPart(source)
+  if (!state) return null
+  return (
+    <UsagePage
+      history={usageHistoryPanelView(state)}
+      limits={limits}
+      onOpen={source.open}
+      onPeriodChange={source.choosePeriod}
+      onRefreshHistory={source.refresh}
+      onRefreshLimits={onRefreshLimits}
     />
   )
 }
@@ -71,7 +99,8 @@ export function SettingsScreen({
     ...(settings ? (['general'] as const) : []),
     ...(appearance ? (['appearance'] as const) : []),
     ...(settings ? (['session-view'] as const) : []),
-    'providers'
+    'providers',
+    ...(controller.source.usageHistory ? (['usage'] as const) : [])
   ]
   const shown = pages.includes(page) ? page : 'providers'
   const savedSettingsPage = shown === 'general' || shown === 'session-view'
@@ -172,6 +201,17 @@ export function SettingsScreen({
                         enabled
                       })
                   }
+                : undefined
+            }
+          />
+        ) : null}
+        {shown === 'usage' && controller.source.usageHistory ? (
+          <SettingsUsage
+            source={controller.source.usageHistory}
+            limits={(now) => usageView(providers?.usageLimits ?? [], providers?.instances ?? [], now)}
+            onRefreshLimits={
+              source.refreshUsageLimits
+                ? () => void controller.workAction(() => source.refreshUsageLimits!(controller.commandId()))
                 : undefined
             }
           />

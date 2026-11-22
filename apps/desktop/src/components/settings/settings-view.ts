@@ -1,6 +1,6 @@
 import type { ProviderView } from '@/components/session-list/session-list-view'
 
-export type SettingsPageId = 'general' | 'appearance' | 'session-view' | 'notifications' | 'providers'
+export type SettingsPageId = 'general' | 'appearance' | 'session-view' | 'notifications' | 'providers' | 'usage'
 
 /** A provider instance as detection sees it (P2, P4). Install and sign-in stay the user's (P5 is later). */
 export type ProviderStatusView = {

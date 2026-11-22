@@ -152,7 +152,7 @@ expand the implementation scope above.
   Sphyrna commands (R8) are designed with Skills in M2; samples are not the final command set.
 - Settings opens as a window over the app (D-59), which stays visible behind a
   blurred overlay so every appearance change shows at once: General, Appearance,
-  Session view, Notifications and Providers navigation on the chrome, the page in
+  Session view, Notifications, Providers and Usage navigation on the chrome, the page in
   the inset panel, the breadcrumb and close action on its bar, and Escape or the
   overlay to dismiss it, with focus kept inside while it is open.
   For M1 the owner chose (2026-11-20, [GEN-130](https://linear.app/gencberke/issue/GEN-130))
@@ -214,6 +214,25 @@ expand the implementation scope above.
   The header names the last read and offers Refresh. Cost and tokens live on the
   Settings Usage page ([GEN-210](https://linear.app/gencberke/issue/GEN-210)), not
   here. The engine reads the limits ([usage limits](../specs/usage-limits.md)).
+- Settings → Usage follows T3 Code's Usage page (owner reference, 2026-11-22,
+  [GEN-210](https://linear.app/gencberke/issue/GEN-210); pending design). Its
+  header holds Cost / Tokens / Limits on the left and, for Cost and Tokens, the
+  period (24 hours, 7 days, 30 days, 90 days) and Refresh on the right; on Limits
+  the right side names the last limits read. As in T3 Code it opens on Limits and
+  30 days; the choice lasts for the application run. Cost shows the estimated total
+  with "N sessions · API estimate" and an info tooltip saying it is an
+  API-equivalent estimate, not a bill; a row per provider with usage (series dot,
+  mark, sessions, cost, share of cost and tokens); a stacked area chart per
+  provider over the period's hours or days in the chart inks (`--chart-1` …
+  `--chart-4`, steps of the text color); Totals (processed, cached and uncached
+  input, output, cache savings); Cost by type as a segmented bar; and a Breakdown
+  by Model (rank, mark, model, a thin bar by share, cost or Unpriced, share,
+  tokens) or by Day/Hour (hours or days with usage, newest first). Tokens is the
+  same page measured in tokens. Limits shows the popover's cards, two columns when
+  there is room. Sources that are missing, partial or unreadable are named above
+  the figures; the first read says "Reading usage…", a failed read offers Retry
+  and keeps earlier figures, and an empty period says so. The engine reads the
+  history ([usage history](../specs/usage-history.md)).
 - The resource popover has totals and per-live-Session rows (mark, title, CPU,
   memory); clicking one opens that Session. Keep
   awake's On/Agent/Off menu follows the approved concept; Agent is active only
@@ -235,6 +254,7 @@ The parity pass records named exports, reference version and owner approval.
   [Session tabs](../../apps/desktop/src/components/session-tabs/session-tab-strip.fixture.tsx)
   and [side panel](../../apps/desktop/src/components/side-panel/panel-tools.fixture.tsx)
 - [Settings](../../apps/desktop/src/components/settings/settings.fixture.tsx)
+  and [the Usage page](../../apps/desktop/src/components/usage/usage-page.fixture.tsx)
 - [First run](../../apps/desktop/src/components/onboarding/onboarding.fixture.tsx)
 
 Legacy source comments referring to the numbered answers in `orca-screens.md`

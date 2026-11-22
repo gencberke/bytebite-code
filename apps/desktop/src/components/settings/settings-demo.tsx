@@ -3,6 +3,8 @@
 import { defaultTimelineDetail, type TimelineDetail } from '@/components/session-timeline/timeline-detail'
 import { useState } from 'react'
 import { SettingsPage } from './settings-page'
+import { UsagePage } from '@/components/usage/usage-page'
+import { readyPanel, sampleLimits } from '@/components/usage/usage-samples'
 import { providerInstances } from './settings-samples'
 import {
   AppearanceSettings,
@@ -57,6 +59,15 @@ export function SettingsDemo({
       ) : null}
       {pageId === 'providers' ? (
         <ProviderSettings instances={providerInstances} checking={checking} onRefresh={() => undefined} />
+      ) : null}
+      {pageId === 'usage' ? (
+        <UsagePage
+          history={readyPanel}
+          limits={sampleLimits}
+          onPeriodChange={() => undefined}
+          onRefreshHistory={() => undefined}
+          onRefreshLimits={() => undefined}
+        />
       ) : null}
     </SettingsPage>
   )

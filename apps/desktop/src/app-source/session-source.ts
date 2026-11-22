@@ -9,6 +9,7 @@ import type { SettingsSource } from './settings-source'
 import type { AppearanceSource } from './appearance-source'
 import type { SidePanelSource } from './side-panel-source'
 import type { DiagnosticsSource } from './diagnostics-source'
+import type { UsageHistorySource } from './usage-history-source'
 import type { NativeAttachmentSource } from './attachment-source'
 import type { EditorSource } from './editor-source'
 import type { FirstRunSource } from './first-run-source'
@@ -60,6 +61,7 @@ export interface SessionSource {
   readonly sidePanels?: SidePanelSource
   readonly firstRun?: FirstRunSource
   readonly diagnostics?: DiagnosticsSource
+  readonly usageHistory?: UsageHistorySource
   readonly attachments?: NativeAttachmentSource
   readonly editor?: EditorSource
   connect(observer: SessionObserver): SessionConnection
