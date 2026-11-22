@@ -20,6 +20,7 @@ const totals = (tokenTotals, usd, unpriced = 0) => ({
 })
 const source = (state) => ({ directory: '~/.claude/projects', providerInstances: ['claude'], state, files: 3 })
 
+/** @type {import('../../apps/desktop/src/generated/contracts.ts').UsageHistory} */
 const history = {
   period: 'past7Days',
   sinceMs: 0,
@@ -61,7 +62,15 @@ const history = {
       costByType: cost(3),
       cacheSavingsUsd: 6
     },
-    { provider: 'Claude', model: 'sonnet', sessions: 1, tokens: tokens(50, 200, 50, 100), costUsd: null, costByType: null, cacheSavingsUsd: 0 }
+    {
+      provider: 'Claude',
+      model: 'sonnet',
+      sessions: 1,
+      tokens: tokens(50, 200, 50, 100),
+      costUsd: null,
+      costByType: null,
+      cacheSavingsUsd: 0
+    }
   ]
 }
 

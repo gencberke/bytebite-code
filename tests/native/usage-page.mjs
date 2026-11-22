@@ -40,7 +40,9 @@ export async function usagePage(app, { shot }) {
         total: page?.querySelector('[data-slot="usage-total"]')?.textContent ?? null,
         failed: text.includes('could not be read.'),
         empty: text.includes('No provider session history in this period.'),
-        sources: [...(page?.querySelectorAll('[data-source-state]') ?? [])].map((item) => item.getAttribute('data-source-state')),
+        sources: [...(page?.querySelectorAll('[data-source-state]') ?? [])].map((item) =>
+          item.getAttribute('data-source-state')
+        ),
         period: document.querySelector('[aria-label="Usage period"] [data-state="on"]')?.textContent ?? null
       }
     })
@@ -53,10 +55,7 @@ export async function usagePage(app, { shot }) {
   await shot(app, 'usage-page-cost')
 
   await browser.$('[aria-label="Usage period"]').$('button=7 days').click()
-  await until(
-    async () => (await settled())?.period === '7 days',
-    'the 7-day period was read'
-  )
+  await until(async () => (await settled())?.period === '7 days', 'the 7-day period was read')
   await tabs.$('button=Tokens').click()
   await until(async () => /^\d/.test((await settled())?.total ?? ''), 'the token total shown')
   await browser.$('button[aria-label="Refresh usage"]').click()
