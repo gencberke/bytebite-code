@@ -99,6 +99,12 @@ async fn ready(engine: &Engine) {
             .is_some_and(|setup| !setup.checking && setup.selection.is_some())
     })
     .await;
+    // The usage-limits read that follows the check owns a runtime until it settles.
+    wait(|| {
+        let limits = engine.subscribe().snapshot.usage_limits;
+        !limits.is_empty() && limits.iter().all(|limits| !limits.reading)
+    })
+    .await;
 }
 
 fn owned_count(root: &Path) -> u32 {

@@ -13,6 +13,7 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | [Session lifecycle](session-lifecycle.md) | implemented | Multi-Session commands, live detail, sequencing, settlement and recovery; A/N obligations. |
 | [Codex](codex.md) | implemented | Setup, protocol, approvals, version policy and C/L obligations. |
 | [Claude Code](claude-code.md) | agreed (D-44); built and connected, owner acceptance pending ([GEN-15](https://linear.app/gencberke/issue/GEN-15)) | Native CLI over stream-JSON with stdio approvals, one runtime per Turn, verification order, runtime modes and capability table. |
+| [Provider usage limits](usage-limits.md) | agreed; engine and adapters implemented ([GEN-202](https://linear.app/gencberke/issue/GEN-202)), popover pending ([GEN-113](https://linear.app/gencberke/issue/GEN-113)) | Codex and Claude Code plan usage windows, plan, reset times, refresh triggers and live updates. |
 | [Turn progress](turn-progress.md) | draft, engine and adapters implemented | Proposed Plans, task progress, provider-reported Turn usage and latest context. |
 | [Message attachments](message-attachments.md) | implemented | Pick, drop, paste, preparation, message ownership, queued inputs and saved previews. Includes the accepted physical Finder drop (GEN-143). |
 | [Durable history](durable-history.md) | implemented | Completed content, transactions, migration and H obligations. Accepted at schema v4; the current source is schema v9. |

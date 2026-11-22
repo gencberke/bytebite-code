@@ -409,6 +409,7 @@ export class ScriptedEngine implements EngineTransport {
         runtimeMode: 'Default'
       },
       providerChecks: [providerCheck()],
+      usageLimits: [],
       ...snapshot
     }
   }

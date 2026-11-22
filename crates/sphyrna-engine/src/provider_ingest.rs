@@ -55,6 +55,16 @@ impl Engine {
                 self.settle_steer(&mut state, session_id, turn_id, command_id, result.clone());
                 return;
             }
+            ProviderEvent::UsageLimitsUpdated { plan, windows } => {
+                if let Some(instance) = state
+                    .sessions
+                    .get(session_id)
+                    .map(|session| session.summary.provider_instance.clone())
+                {
+                    self.apply_usage_update(&mut state, &instance, plan.clone(), windows.clone());
+                }
+                return;
+            }
             ProviderEvent::Terminal { .. } => {
                 self.settle_interrupted_steer(&mut state, session_id, turn_id);
                 if Self::storage_failed(&state) {
@@ -173,7 +183,8 @@ impl Engine {
             | ProviderEvent::UsageFinalized { .. }
             | ProviderEvent::SteeringReady
             // Handled before this match; nothing more to record.
-            | ProviderEvent::SteerResult { .. } => return,
+            | ProviderEvent::SteerResult { .. }
+            | ProviderEvent::UsageLimitsUpdated { .. } => return,
             ProviderEvent::TasksUpdated { tasks } => {
                 if !tasks.is_valid()
                     || turn

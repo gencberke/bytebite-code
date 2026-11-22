@@ -43,6 +43,22 @@ fn records(control: &Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// App-servers started for provider checks, leaving out the model-free
+/// usage-limits read that follows each successful check.
+fn check_spawns(control: &Path) -> Vec<serde_json::Value> {
+    let rows = records(control);
+    let usage_reads: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["stage"] == "received" && row["value"]["method"] == "account/rateLimits/read"
+        })
+        .map(|row| row["pid"].clone())
+        .collect();
+    rows.into_iter()
+        .filter(|row| row["stage"] == "spawned" && !usage_reads.contains(&row["pid"]))
+        .collect()
+}
+
 fn check(engine: &Engine, instance: &str) -> ProviderCheck {
     engine
         .subscribe()
@@ -84,7 +100,13 @@ fn assert_passive(control: &Path) {
     assert!(
         methods.iter().all(|method| matches!(
             method.as_str(),
-            "initialize" | "initialized" | "account/read" | "config/read" | "model/list"
+            // A successful check is followed by a model-free usage-limits read.
+            "initialize"
+                | "initialized"
+                | "account/read"
+                | "config/read"
+                | "model/list"
+                | "account/rateLimits/read"
         )),
         "unexpected provider method: {methods:?}"
     );
@@ -497,11 +519,7 @@ async fn startup_checks_without_workspace_and_failure_can_be_retried() {
     engine.start_provider_checks();
     engine.shutdown().await;
     assert_passive(&control);
-    let records = records(&control);
-    let spawns: Vec<_> = records
-        .iter()
-        .filter(|row| row["stage"] == "spawned")
-        .collect();
+    let spawns = check_spawns(&control);
     assert_eq!(
         spawns.len(),
         2,
@@ -588,17 +606,8 @@ async fn workspace_change_and_instance_recheck_fence_old_and_other_results() {
     engine.shutdown().await;
     assert_passive(&alpha_dir);
     assert_passive(&beta_dir);
-    assert_eq!(
-        records(&beta_dir)
-            .iter()
-            .filter(|row| row["stage"] == "spawned")
-            .count(),
-        1
-    );
-    let spawns: Vec<_> = records(&alpha_dir)
-        .into_iter()
-        .filter(|row| row["stage"] == "spawned")
-        .collect();
+    assert_eq!(check_spawns(&beta_dir).len(), 1);
+    let spawns = check_spawns(&alpha_dir);
     assert_eq!(spawns.len(), 3);
     assert_eq!(
         spawns[1]["value"]["cwd"],

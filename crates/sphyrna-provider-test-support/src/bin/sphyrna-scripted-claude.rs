@@ -477,6 +477,14 @@ impl Peer {
         let resumed = self.options.resume.is_some();
         let report = !self.directory.join("no-progress").exists();
         let model = "claude-haiku-5-5";
+        // The weekly window moved; every tracked window comes with it.
+        send(
+            json!({"type":"rate_limit_event","uuid":"88888888-8888-4888-8888-888888888888",
+            "session_id":self.session,"rate_limit_info":{"status":"allowed","rateLimitType":"seven_day",
+            "utilization":0.31,"resetsAt":1_900_400_000,"unifiedWindows":{
+                "five_hour":{"utilization":0.12,"resetsAt":1_900_000_000},
+                "seven_day":{"utilization":0.31,"resetsAt":1_900_400_000}}}}),
+        )?;
         let assistant = |id: &str, parent: Value, usage: Value, content: Value| {
             send(
                 json!({"type":"assistant","uuid":id,"session_id":self.session,"parent_tool_use_id": parent,
@@ -973,6 +981,34 @@ impl Peer {
                             "account":{},"output_style":"default","available_output_styles":[],
                             "claude_code_version":"2.1.311"}),
                         )?;
+                    }
+                    // Plan usage as the CLI's `get_usage` reports it, without behaviors.
+                    Some("get_usage") if self.initialized => {
+                        if frame["request"]["skip_behaviors"] != true {
+                            return Err("usage read must skip the transcript scan".into());
+                        }
+                        if self.directory.join("usage-failure").exists() {
+                            send(
+                                json!({"type":"control_response", "response":{"subtype":"error", "request_id":id, "error":"scripted usage failure"}}),
+                            )?;
+                        } else if self.directory.join("api-key-account").exists() {
+                            control_response(
+                                id,
+                                json!({"subscription_type":null,
+                                "rate_limits_available":false,"rate_limits":null,"behaviors":null}),
+                            )?;
+                        } else {
+                            control_response(
+                                id,
+                                json!({"subscription_type":"max",
+                                "rate_limits_available":true,"behaviors":null,"rate_limits":{
+                                    "five_hour":{"utilization":20.0,"resets_at":"2030-03-17T17:46:40Z"},
+                                    "seven_day":{"utilization":30.0,"resets_at":"2030-03-22T08:53:20Z"},
+                                    "seven_day_opus":null,
+                                    "model_scoped":[{"display_name":"Fable","utilization":64.5,"resets_at":"2030-03-22T08:53:20Z"}],
+                                    "extra_usage":{"is_enabled":false,"monthly_limit":null,"used_credits":null,"utilization":null}}}),
+                            )?;
+                        }
                     }
                     Some("interrupt") if self.active && !self.finished && !self.stopping => {
                         self.stopping = true;
