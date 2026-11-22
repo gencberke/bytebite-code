@@ -280,3 +280,20 @@ test('a ready live trim shows its drop count before the next row frame', async (
     history.close()
   }
 })
+
+test('a failed call says so beside its intent, and a non-zero exit code alone says it once', async () => {
+  const { React, container, render, close } = await mountOutput()
+  const { ToolLine } = await import('../src/components/session-timeline/tool-line')
+  const call = { id: 'bash', kind: 'command', verb: 'Ran', target: 'pnpm test', intent: 'Run tests' } as const
+  const trailing = () => container.querySelector('[data-slot="tool-line"]')!.textContent
+  try {
+    await render(<ToolLine call={{ ...call, status: 'failed', command: 'pnpm test' }} />)
+    assert.equal(trailing(), 'Run testsfailed')
+    await render(<ToolLine call={{ ...call, status: 'failed', exitCode: 1, command: 'pnpm test' }} />)
+    assert.equal(trailing(), 'Run testsexit 1')
+    await render(<ToolLine call={{ ...call, status: 'succeeded', command: 'pnpm test' }} />)
+    assert.equal(trailing(), 'Run tests')
+  } finally {
+    await close()
+  }
+})

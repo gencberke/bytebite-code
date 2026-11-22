@@ -32,6 +32,8 @@ function ToolCallResult({ call }: { call: ToolCallView }) {
       {call.status === 'interrupted' && <span>interrupted</span>}
       {call.status === 'declined' && <span>declined</span>}
       {call.status === 'unknown' && <span>outcome unconfirmed</span>}
+      {/* Claude reports a failed tool without an exit code; the line still says so. */}
+      {call.status === 'failed' && !failedExit && <span className="text-destructive">failed</span>}
       {call.exitCode !== undefined && (
         <span className={cn(failedExit && 'text-destructive')}>exit {call.exitCode}</span>
       )}
