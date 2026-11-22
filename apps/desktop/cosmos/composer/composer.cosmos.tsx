@@ -10,7 +10,7 @@ export default galleryFixtures(fixtures, [
   'stopping',
   'sendDisabled',
   'attachments',
-  'planAndFullAccess',
+  'fullAccess',
   'runtimeModeMenuOpen',
   'modelPickerOpen',
   'effortPanelOpen',

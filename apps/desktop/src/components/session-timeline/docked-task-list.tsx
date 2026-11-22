@@ -6,8 +6,11 @@ import { TaskRow, taskProgress } from './task-list'
 import type { TaskListView } from './timeline-view'
 
 /**
- * The running turn's task list, docked above the composer so progress stays in view while
- * the timeline scrolls. Folded, it names the current task; open, it lists them all.
+ * The running Turn's task list as a tray on top of the pill composer, so the model's own
+ * roadmap (Claude's TodoWrite, Codex's plan updates) stays in view while the timeline scrolls.
+ * It shares the composer's surface, is inset by the pill's corner so its sides meet the pill's
+ * straight edge, and sits on the pill with no gap: it is the dock's last item and takes back the
+ * dock's gap. Folded, it shows progress and the current step; open, it lists every step.
  */
 export function DockedTaskList({ list, defaultExpanded = false }: { list: TaskListView; defaultExpanded?: boolean }) {
   const [expanded, setExpanded] = useState(defaultExpanded)
@@ -19,23 +22,25 @@ export function DockedTaskList({ list, defaultExpanded = false }: { list: TaskLi
     <section
       data-slot="docked-task-list"
       aria-label={progress.label}
-      className="rounded-lg surface-glass text-xs text-foreground"
+      className="mx-composer-tray -mb-2 rounded-t-lg rounded-b-none border-b-0 surface-glass text-xs text-chat-foreground"
     >
       <RowButton
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
-        className="h-control-md rounded-lg px-3"
+        className="h-control-sm rounded-t-lg rounded-b-none px-3"
       >
-        <ListChecks className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="shrink-0 text-muted-foreground tabular-nums">{progress.label}</span>
+        <ListChecks className="size-3.5 shrink-0 text-chat-foreground-faint" />
+        <span className="shrink-0 text-chat-foreground-faint tabular-nums">
+          {progress.done} of {progress.total}
+        </span>
         {!expanded && current ? (
-          <span className="min-w-0 flex-1 truncate">{current.text}</span>
+          <span className="min-w-0 flex-1 truncate text-chat-foreground-strong">{current.text}</span>
         ) : (
           <span className="flex-1" />
         )}
         <ChevronUp
           className={cn(
-            'size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none',
+            'size-3.5 shrink-0 text-chat-foreground-faint transition-transform motion-reduce:transition-none',
             !expanded && 'rotate-180'
           )}
         />

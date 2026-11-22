@@ -968,7 +968,7 @@ across renderer reload, outcome-less native closure, Stop, host-loss expiry and
 pre-submit native expiry without replay. A submitted Codex answer stays
 unconfirmed even when its Turn completes, because the wire closure has no
 answer-specific outcome (settled under [GEN-20](https://linear.app/gencberke/issue/GEN-20)).
-Installed-provider question and Plan fidelity is a separate live gate, run
+Installed-provider question fidelity is a separate live gate, run
 under GEN-20; these scripted cases alone are not owner acceptance.
 
 For the connection path, `pnpm test:native --built --ui-parity --case
@@ -979,7 +979,7 @@ Stop while its provider blocks for a response.
 
 Installed runs are explicit and use disposable workspaces. Run `pnpm
 test:native --built --installed-questions --live --case codex` or the same
-command with `--case claude`. Each sends one synthetic read-only Plan Turn,
+command with `--case claude`. Each sends one synthetic read-only Turn in the initial permission (no Plan, D-60),
 using the authorized GPT-6 Luna or Claude Haiku 5.5 at medium effort. Before
 Send the case checks the selected model ID and displayed effort against the
 provider catalog. Unexpected blockers fail the case and trigger app cleanup.
@@ -1148,15 +1148,15 @@ only its latest Turns.
 
 `SPHYRNA_ACCEPTANCE_BACKGROUND=1 NODE_OPTIONS=--max-old-space-size=2048 pnpm test:native --work-modes --built --case WM-Codex`
 and `--case WM-Claude` exercise the real controls with scripted external peers.
-They verify effective modes, durable plans visible in folded history, restart,
-explicit later implementation, unchanged conversation identity and immutable
+They verify effective modes, that no Plan control shows (D-60), a Session saved
+in Plan (seeded through the engine command) surviving restart and leaving Plan
+when a permission is chosen, unchanged conversation identity and immutable
 accepted modes. Screenshots pair provisional fixtures and native controls in
 light/dark, full/reduced still states, at ordinary and narrow widths.
 
 Explicitly authorized installed checks use `--live --case WML-Codex` or
 `--live --case WML-Claude` (`--live` is implied by a `WML-` case). Required models are gpt-6-luna / medium and
-Haiku 5.5 / medium respectively; no substitution. They add a genuine native
-question, exact Accept edits file bytes and a protected/outside-workspace Full
+Haiku 5.5 / medium respectively; no substitution. They add exact Accept edits file bytes and a protected/outside-workspace Full
 access write. `--live --case WML-Claude-restrictions` checks bypass refusal,
 a path deny rule and a PreToolUse hook in separate disposable workspaces.
 

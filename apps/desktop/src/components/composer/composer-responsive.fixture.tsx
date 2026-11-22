@@ -2,7 +2,6 @@ import { defineFixture } from '@/fixtures/define-fixture'
 import { providers } from '@/components/session-list/session-list-samples'
 import { Composer } from './composer'
 import { RuntimeModePicker } from './runtime-mode-picker'
-import { InteractionModeToggle } from './interaction-mode-toggle'
 import { ModelOptionsPicker } from './model-options-picker'
 
 /** Pending narrow composition; existing composer references remain unchanged. */
@@ -21,8 +20,7 @@ export const readOnlyPanel = defineFixture({
         onAttach={() => {}}
         onStartNewSession={() => {}}
         leadingControls={
-          <>
-            <RuntimeModePicker
+          <RuntimeModePicker
               modes={[
                 {
                   id: 'workspace-write',
@@ -34,8 +32,6 @@ export const readOnlyPanel = defineFixture({
               modeId="workspace-write"
               onModeChange={() => {}}
             />
-            <InteractionModeToggle planning={false} onPlanningChange={() => {}} />
-          </>
         }
         trailingControls={
           <ModelOptionsPicker

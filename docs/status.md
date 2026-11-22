@@ -7,7 +7,7 @@ issue states here.
 ## Where things stand
 
 The real app runs Codex and installed Claude sessions, including provider-native
-permission choices and Plan:
+permission choices (Plan stays in the engine with no control, D-60):
 provider selection, messages, streaming, tools,
 approvals, Stop, queued messages, saved history, restart and resume, Projects and
 Sessions. Claude Haiku 5.5 / medium passes native allow/deny, questions, Stop and restart/resume

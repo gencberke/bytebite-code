@@ -10,18 +10,16 @@ import { cannotContinue, composerBlockText, composerReadOnly } from '@/component
 import { ComposerLocation } from '@/components/composer/composer-location'
 import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
 import { ContextUsageRing } from '@/components/composer/context-usage-ring'
-import { InteractionModeToggle } from '@/components/composer/interaction-mode-toggle'
 import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
 import type { DraftState } from '@/generated/contracts'
-import { useShortcuts } from '@/lib/use-shortcuts'
 import { attachmentChip, attachmentDetail } from './attachment-mapping'
 import { ComposerDropOwner } from './composer-drop-owner'
 import { composerBlock, composerTurn } from './composer-mapping'
 import { contextUsageView } from './conversation-mapping'
 import { providerChoice, providerMark } from './provider-mapping'
 import { providerTarget } from './provider-target'
-import { canSteerTurn, providerWorkModes } from './work-control-mapping'
+import { canSteerTurn, planEffectiveLabel, providerWorkModes } from './work-control-mapping'
 
 /** The send block the composer shows; a working Turn with work control queues instead. */
 export function shownBlock(sendBlock: Parameters<typeof composerBlock>[0], hasWorkControl: boolean) {
@@ -34,7 +32,6 @@ export function ComposerPane({
   providers,
   setup,
   storageError,
-  shortcutsEnabled,
   onInspect,
   locationControls,
   placeholder
@@ -43,7 +40,6 @@ export function ComposerPane({
   providers: ProviderState | undefined
   setup: DraftState | null | undefined
   storageError: string | null | undefined
-  shortcutsEnabled: boolean
   onInspect: (target: AttachmentPreviewTarget) => void
   locationControls?: ReactNode
   placeholder?: string
@@ -74,15 +70,6 @@ export function ComposerPane({
       ? controller.configureWork(patch)
       : workSource?.configureDraft &&
         void controller.workAction(() => workSource.configureDraft!(patch, controller.commandId()))
-  useShortcuts(
-    {
-      'toggle-plan-mode':
-        controlModes?.runtimeMode && controlModes.interactionMode && modeCatalog?.supportsPlan === true && !configuring
-          ? () => configureModes({ interactionMode: controlModes.interactionMode === 'plan' ? 'default' : 'plan' })
-          : undefined
-    },
-    shortcutsEnabled
-  )
   const workingTurn = turn?.status === 'working' || turn?.status === 'stopping'
   const queueMode = !!control && (workingTurn || control.queue.length > 0)
   const sendMode = queueMode ? 'queue' : 'send'
@@ -159,30 +146,15 @@ export function ComposerPane({
       }
       leadingControls={
         controlModes?.runtimeMode && controlModes.interactionMode && modeCatalog ? (
-          <>
-            <RuntimeModePicker
-              disabled={configuring}
-              modes={providerWorkModes(modeCatalog)}
-              effectiveLabel={
-                controlModes.interactionMode === 'plan' ? (modeCatalog?.planRuntimeLabel ?? undefined) : undefined
-              }
-              modeId={controlModes.runtimeMode}
-              onModeChange={(runtimeMode) =>
-                configureModes({
-                  runtimeMode,
-                  ...(modeCatalog?.planRuntimeLabel ? { interactionMode: 'default' } : {})
-                })
-              }
-            />
-            {modeCatalog?.supportsPlan === true ? (
-              <InteractionModeToggle
-                shortcut="toggle-plan-mode"
-                disabled={configuring}
-                planning={controlModes.interactionMode === 'plan'}
-                onPlanningChange={(planning) => configureModes({ interactionMode: planning ? 'plan' : 'default' })}
-              />
-            ) : null}
-          </>
+          // Plan has no control of its own (D-60). A Session saved in Plan shows it here, and
+          // choosing any permission leaves it.
+          <RuntimeModePicker
+            disabled={configuring}
+            modes={providerWorkModes(modeCatalog)}
+            effectiveLabel={controlModes.interactionMode === 'plan' ? planEffectiveLabel(modeCatalog) : undefined}
+            modeId={controlModes.runtimeMode}
+            onModeChange={(runtimeMode) => configureModes({ runtimeMode, interactionMode: 'default' })}
+          />
         ) : undefined
       }
       trailingControls={

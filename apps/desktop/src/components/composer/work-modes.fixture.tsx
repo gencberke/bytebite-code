@@ -3,7 +3,6 @@ import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { Composer } from './composer'
 import type { RuntimeModeView } from './composer-view'
-import { InteractionModeToggle } from './interaction-mode-toggle'
 import { ModelOptionsPicker } from './model-options-picker'
 import { RuntimeModePicker } from './runtime-mode-picker'
 
@@ -57,20 +56,21 @@ function ComposerFrame({ children, menuRoom }: { children: ReactNode; menuRoom?:
 
 function WorkModeComposer({
   provider,
-  planning: initialPlanning = false,
+  planSaved = false,
   fullAccess = false,
   menuOpen = false,
   mode: initialMode
 }: {
   provider: 'codex' | 'claude'
-  planning?: boolean
+  /** A Session saved in Plan before the Plan control was removed (D-60). */
+  planSaved?: boolean
   fullAccess?: boolean
   menuOpen?: boolean
   /** The runtime mode it opens in, when not the provider's first. */
   mode?: string
 }) {
   const [draft, setDraft] = useState('')
-  const [planning, setPlanning] = useState(initialPlanning)
+  const [planning, setPlanning] = useState(planSaved)
   const [mode, setMode] = useState(
     initialMode ?? (fullAccess ? 'full-access' : provider === 'codex' ? 'read-only' : 'manual')
   )
@@ -86,19 +86,16 @@ function WorkModeComposer({
         onSend={() => {}}
         onStop={() => {}}
         leadingControls={
-          <>
-            <RuntimeModePicker
-              modes={provider === 'codex' ? codexModes : claudeModes}
-              modeId={mode}
-              effectiveLabel={provider === 'claude' && planning ? 'Plan' : undefined}
-              onModeChange={(next) => {
-                setMode(next)
-                if (provider === 'claude') setPlanning(false)
-              }}
-              defaultOpen={menuOpen}
-            />
-            <InteractionModeToggle planning={planning} onPlanningChange={setPlanning} />
-          </>
+          <RuntimeModePicker
+            modes={provider === 'codex' ? codexModes : claudeModes}
+            modeId={mode}
+            effectiveLabel={planning ? 'Plan' : undefined}
+            onModeChange={(next) => {
+              setMode(next)
+              setPlanning(false)
+            }}
+            defaultOpen={menuOpen}
+          />
         }
         trailingControls={
           <ModelOptionsPicker
@@ -118,10 +115,11 @@ function WorkModeComposer({
   )
 }
 
-export const codexPlan = defineFixture({ render: () => <WorkModeComposer provider="codex" planning /> })
-export const codexModeMenu = defineFixture({ render: () => <WorkModeComposer provider="codex" planning menuOpen /> })
-export const claudePlan = defineFixture({ render: () => <WorkModeComposer provider="claude" planning /> })
-export const claudeModeMenu = defineFixture({ render: () => <WorkModeComposer provider="claude" planning menuOpen /> })
+export const codexModeMenu = defineFixture({ render: () => <WorkModeComposer provider="codex" menuOpen /> })
+export const claudeModeMenu = defineFixture({ render: () => <WorkModeComposer provider="claude" menuOpen /> })
+/** A Session saved in Plan: the permission names Plan, and choosing any permission leaves it. */
+export const codexPlanSaved = defineFixture({ render: () => <WorkModeComposer provider="codex" planSaved menuOpen /> })
+export const claudePlanSaved = defineFixture({ render: () => <WorkModeComposer provider="claude" planSaved menuOpen /> })
 export const codexFullAccess = defineFixture({ render: () => <WorkModeComposer provider="codex" fullAccess /> })
 export const claudeFullAccess = defineFixture({ render: () => <WorkModeComposer provider="claude" fullAccess /> })
 

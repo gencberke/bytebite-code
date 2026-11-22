@@ -122,7 +122,6 @@ export const multilineDraft = `Check the composer against the style guide:
  */
 export const slashMenu: SlashMenuView = {
   items: [
-    { id: 'plan', kind: 'command', token: '/plan', label: 'Plan', description: 'Plan first, then act' },
     { id: 'model', kind: 'command', token: '/model', label: 'Model', description: 'Choose the model and effort' },
     { id: 'fork', kind: 'command', token: '/fork', label: 'Fork', description: 'Continue in a new session from here' },
     {

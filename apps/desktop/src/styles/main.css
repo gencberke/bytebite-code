@@ -76,6 +76,8 @@
   --radius-composer: 1.75rem;
   /* The pill is 46px for one line: a 36px send circle inset by 4px inside a 1px border (D-59). */
   --spacing-composer-inset: calc(0.3125rem - 1px);
+  /* The task tray on top of the pill is inset by the pill's corner, so its sides meet the straight edge. */
+  --spacing-composer-tray: var(--radius-composer);
 }
 
 @theme inline {

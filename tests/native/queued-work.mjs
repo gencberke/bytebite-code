@@ -3,6 +3,7 @@ import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 import { inspect, passiveStartup } from './durable-history.mjs'
+import { seedPlan } from './work-modes.mjs'
 
 const message = (app) => app.browser.$('textarea[aria-label="Message"]')
 const queue = (app) => app.browser.$('[data-slot="queued-messages"]')
@@ -254,7 +255,6 @@ export async function queuedWork(app) {
   await captureRegion(app, 'steer-applied', '[data-steer-status="applied"]')
   const permissions = app.browser.$('button[aria-label^="Permissions:"]')
   assert.equal(await permissions.isEnabled(), true)
-  assert.equal(await app.browser.$('button=Plan').isEnabled(), true)
   await permissions.click()
   await app.browser.keys('ArrowDown')
   const readOnly = app.browser.$('[role="menuitemradio"]*=Read only')
@@ -302,9 +302,8 @@ export async function queuedWork(app) {
   await writeFile(join(app.output, 'durable-fifo.json'), JSON.stringify(inspect(app), null, 2))
 
   await rm(join(app.control, 'continue'))
-  const plan = app.browser.$('button[aria-pressed]=Plan')
-  await plan.click()
-  await until(async () => (await plan.getAttribute('aria-pressed')) === 'true', 'next message uses Plan')
+  // Plan has no control (D-60); a Session saved in Plan still queues instead of steering.
+  await seedPlan(app, id)
   await app.send('Start a Plan without steering')
   await lastTurn(app, 4, 'working')
   await message(app).setValue('Queue this while Plan works')
@@ -324,7 +323,7 @@ export async function queuedWork(app) {
   app.result.assertions.push(
     'Native enqueue/delete captures durable selection and work modes; changing next permission mode preserves accepted entries and their provider policy; FIFO creates exactly one Turn per retained message while Settings is open; navigation and background completion preserve unsent drafts',
     'Codex Default steers a draft and a queued message on the exact active Turn; rejection keeps the queue and acceptance removes precisely the promoted message',
-    'Codex Plan queues a draft and shows no Steer action'
+    'A Codex Session saved in Plan queues a draft and shows no Steer action'
   )
 }
 
