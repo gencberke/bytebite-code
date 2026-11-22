@@ -143,6 +143,7 @@ const record = {
   conditions: Object.fromEntries(
     [
       'SPHYRNA_MEASURE_TRANSLUCENCY',
+      'SPHYRNA_MEASURE_MODE',
       'SPHYRNA_MEASURE_BACKDROP',
       'SPHYRNA_MEASURE_WINDOW_MATERIAL',
       'SPHYRNA_MEASURE_WINDOW_SHADOW',

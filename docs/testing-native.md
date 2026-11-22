@@ -641,10 +641,15 @@ adds a page style that removes every CSS `backdrop-filter`.
 transparent without the native material. `SPHYRNA_MEASURE_WINDOW_SHADOW=none`
 makes the measurement host turn off the window's shadow; the run asserts it
 through the host's `window-shadow` marker and records `observed.windowShadow`.
-`SPHYRNA_MEASURE_WINDOW_BACKGROUND=faint` makes the host fill a transparent
-window with its background color at 1% alpha instead of clear. The three host
+`SPHYRNA_MEASURE_WINDOW_BACKGROUND=clear` makes the host back a transparent
+window with clear instead of the product's 1% fill of its background color,
+which reproduces the resting redraw cost that fill removes (GEN-228). The three host
 switches exist only in the `measure` feature. None of these switches is a
 product state.
+
+`SPHYRNA_MEASURE_MODE` is `light` or `dark`: the window chooses that Theme in
+the same Settings page, and the run asserts the page root's dark class, so a
+run can compare a transparency in both modes.
 
 Two more diagnostic switches change the window after the transparency.
 `SPHYRNA_MEASURE_PAGE` adds a page style: `blank` hides every element over a

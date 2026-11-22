@@ -8,10 +8,12 @@
  * backdrop-filter, and `SPHYRNA_MEASURE_WINDOW_MATERIAL=none` makes the
  * measurement host keep the window transparent without the native material.
  * `SPHYRNA_MEASURE_WINDOW_SHADOW=none` makes the measurement host turn off the
- * window's shadow, and `SPHYRNA_MEASURE_WINDOW_BACKGROUND=faint` makes it fill a
- * transparent window with its background color at 1% alpha instead of clear.
- * `SPHYRNA_MEASURE_PAGE` and `SPHYRNA_MEASURE_WINDOW_SIZE` change the page or
- * the window's size and place afterwards.
+ * window's shadow, and `SPHYRNA_MEASURE_WINDOW_BACKGROUND=clear` makes it back a
+ * transparent window with clear instead of the product's 1% fill of its color.
+ * `SPHYRNA_MEASURE_MODE=light|dark` chooses the app's Theme through the same
+ * Settings page, so a run can compare the window in both. `SPHYRNA_MEASURE_PAGE`
+ * and `SPHYRNA_MEASURE_WINDOW_SIZE` change the page or the window's size and
+ * place afterwards.
  */
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -19,6 +21,7 @@ import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 
 const LABELS = { off: 'Off', translucent: 'Translucent', liquidGlass: 'Liquid Glass' }
+const MODES = { light: 'Light', dark: 'Dark' }
 
 /**
  * Diagnostic page states for `SPHYRNA_MEASURE_PAGE` (GEN-228), applied after the
@@ -43,8 +46,11 @@ function requested() {
     if (value !== undefined && value !== 'none') throw new Error(`${name} accepts only 'none', not '${value}'`)
   }
   const background = process.env.SPHYRNA_MEASURE_WINDOW_BACKGROUND
-  if (background !== undefined && background !== 'faint')
-    throw new Error(`SPHYRNA_MEASURE_WINDOW_BACKGROUND accepts only 'faint', not '${background}'`)
+  if (background !== undefined && background !== 'clear')
+    throw new Error(`SPHYRNA_MEASURE_WINDOW_BACKGROUND accepts only 'clear', not '${background}'`)
+  const mode = process.env.SPHYRNA_MEASURE_MODE
+  if (mode !== undefined && !Object.hasOwn(MODES, mode))
+    throw new Error(`SPHYRNA_MEASURE_MODE must be light or dark, not '${mode}'`)
   const page = process.env.SPHYRNA_MEASURE_PAGE
   if (page !== undefined && !Object.hasOwn(PAGE_PROBES, page))
     throw new Error(`SPHYRNA_MEASURE_PAGE must be one of ${Object.keys(PAGE_PROBES).join(', ')}, not '${page}'`)
@@ -53,6 +59,7 @@ function requested() {
     throw new Error(`SPHYRNA_MEASURE_WINDOW_SIZE must be <width>x<height>[@<x>,<y>], not '${size}'`)
   return {
     translucency: translucency ?? null,
+    mode: mode ?? null,
     windowSize: size ?? null,
     backdrop: process.env.SPHYRNA_MEASURE_BACKDROP ?? null,
     windowMaterial: process.env.SPHYRNA_MEASURE_WINDOW_MATERIAL ?? null,
@@ -79,6 +86,7 @@ async function windowOpaque(app) {
 async function observed(app) {
   const page = await app.browser.execute(() => ({
     root: document.documentElement.dataset.windowMaterial ?? 'off',
+    dark: document.documentElement.classList.contains('dark'),
     translucentSidebar: document.querySelector('[data-slot="app-shell"]')?.hasAttribute('data-translucent-sidebar'),
     composerGlass: document.querySelector('[data-slot="app-shell"]')?.hasAttribute('data-composer-glass'),
     backdropFilters: [...document.querySelectorAll('*')].filter((node) => {
@@ -154,22 +162,26 @@ async function restActivity(browser) {
 export async function applyMeasuredAppearance(app) {
   const wanted = requested()
   const { browser } = app
-  if (wanted.translucency) {
+  const choose = async (group, label) => {
+    const option = browser.$(`[aria-label="${group}"]`).$(`button=${label}`)
+    await option.waitForDisplayed()
+    if ((await option.getAttribute('data-state')) === 'on') return
+    await option.click()
+    await until(
+      async () => (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
+      `${group} ${label} saved`
+    )
+  }
+  if (wanted.translucency || wanted.mode) {
     await browser.$('button[aria-label="Settings"]').click()
     await browser.$('[data-slot="settings-page"]').waitForDisplayed()
     await browser.$('aside[aria-label="Settings pages"]').$('button=Appearance').click()
-    const option = browser.$('[aria-label="Transparency"]').$(`button=${LABELS[wanted.translucency]}`)
-    await option.waitForDisplayed()
-    if ((await option.getAttribute('data-state')) !== 'on') {
-      await option.click()
-      await until(
-        async () =>
-          (await browser.$('[data-slot="settings-save-status"]').getAttribute('data-save-status')) === 'saved',
-        'appearance saved'
-      )
-    }
+    if (wanted.mode) await choose('Theme', MODES[wanted.mode])
+    if (wanted.translucency) await choose('Transparency', LABELS[wanted.translucency])
     await browser.$('button[aria-label="Close settings"]').click()
     await browser.$('button[aria-label="Close settings"]').waitForExist({ reverse: true })
+  }
+  if (wanted.translucency) {
     const opaque = wanted.translucency === 'off'
     await until(
       async () => (await windowOpaque(app)) === String(opaque),
@@ -212,6 +224,7 @@ export async function applyMeasuredAppearance(app) {
     assert.equal(seen.root, wanted.translucency, 'the page root shows the requested transparency')
     assert.equal(seen.translucentSidebar, wanted.translucency !== 'off', 'the shell follows the transparency')
   }
+  if (wanted.mode) assert.equal(seen.dark, wanted.mode === 'dark', 'the page root shows the requested mode')
   if (wanted.backdrop === 'none') assert.equal(seen.backdropFilters, 0, 'no element keeps a backdrop-filter')
   if (wanted.windowShadow === 'none') assert.equal(seen.windowShadow, false, 'the native window has no shadow')
   return { requested: wanted, observed: seen }

@@ -50,7 +50,10 @@ or enforce that restriction on arbitrary values.
   with `saveSetting` and applies mode, theme and motion to the page; the host reads it at
   startup and on every change to set the window's light/dark and the native material.
   On macOS, Off uses an opaque native window backing. Enabling a material makes
-  the backing transparent so the material can show through the selected surfaces.
+  the window non-opaque so the material can show through the selected surfaces;
+  its backing is the window color at 1% alpha, not clear, because fully clear
+  pixels in a shadowed non-opaque window make WindowServer redraw it continuously
+  at rest ([GEN-228](https://linear.app/gencberke/issue/GEN-228)).
   A late result from an older save cannot replace a newer pending draft or its feedback.
   No secrets.
 - `sidePanels`: each Session's side panel by Session id, `{ open, tool? }` (tool

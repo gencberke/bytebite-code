@@ -73,20 +73,23 @@ pub fn apply(window: &WebviewWindow, preferences: &AppearancePreferences) {
             };
             // A visually solid but non-opaque window still makes WindowServer composite
             // the desktop underneath it. Use a real opaque backing until material is enabled.
+            // With a material, fill the window with its own color at 1% alpha rather than
+            // clear: a non-opaque, shadowed window with fully clear pixels makes WindowServer
+            // redraw it about 55 times a second at rest (up to 75% device GPU on an M2),
+            // and the faint fill brings that to zero without a visible change (GEN-228).
             let color = if opaque {
                 NSColor::windowBackgroundColor()
             } else {
-                NSColor::clearColor()
+                NSColor::windowBackgroundColor().colorWithAlphaComponent(0.01)
             };
-            // Measurement builds only (GEN-228): fill a transparent window with its background
-            // color at 1% alpha instead of clear, so a run can test whether fully clear pixels
-            // under a shadowed non-opaque window keep WindowServer compositing at rest.
+            // Measurement builds only (GEN-228): restore the fully clear backing, so a run
+            // can reproduce the redraw cost the faint fill removes.
             #[cfg(feature = "measure")]
             let color = if !opaque
                 && std::env::var_os("SPHYRNA_MEASURE_WINDOW_BACKGROUND")
-                    .is_some_and(|value| value == "faint")
+                    .is_some_and(|value| value == "clear")
             {
-                NSColor::windowBackgroundColor().colorWithAlphaComponent(0.01)
+                NSColor::clearColor()
             } else {
                 color
             };
