@@ -126,12 +126,17 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     const element = scroller.current
     if (!element || !onViewport) return
     const viewport = element.getBoundingClientRect()
-    const visibleIds = [...element.querySelectorAll<HTMLElement>('[data-turn-id]')]
-      .filter((row) => {
-        const box = row.getBoundingClientRect()
-        return box.bottom > viewport.top && box.top < viewport.bottom
-      })
-      .map((row) => row.dataset.turnId!)
+    const turns = element.querySelectorAll<HTMLElement>('[data-turn-id]')
+    const visibleIds: string[] = []
+    // Turns are stacked in document order. When following the end, the upper edge
+    // is often inside the newest Turn; no earlier Turn can then be visible.
+    for (let index = turns.length - 1; index >= 0; index--) {
+      const row = turns[index]!
+      const box = row.getBoundingClientRect()
+      if (box.bottom > viewport.top && box.top < viewport.bottom) visibleIds.push(row.dataset.turnId!)
+      if (box.height > 0 && box.top <= viewport.top) break
+    }
+    visibleIds.reverse()
     const saved = !following.current && anchor.current?.turnId === visibleIds[0] ? anchor.current : undefined
     const next: HistoryViewport = {
       visibleIds,
