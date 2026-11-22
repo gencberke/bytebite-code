@@ -1,9 +1,13 @@
 import Markdown, { type Components, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import remarkParse from 'remark-parse'
+import { unified } from 'unified'
 import type { ReactElement } from 'react'
 
 /** How many blocks render as one memoized group, so an update re-renders one group, not every block. */
 export const MARKDOWN_BLOCK_GROUP = 64
+// Parser configuration is immutable. Each parse makes a fresh tree for one tail.
+const boundaryParser = unified().use(remarkParse).use(remarkGfm).freeze()
 
 /**
  * A message split into its top-level Markdown blocks, found by the same parser that
@@ -28,6 +32,8 @@ export type MarkdownBlocks = {
   openStart: number
   /** The blocks from `openStart` on: the last block, and before it one whose end is not settled yet. */
   open: string[]
+  /** The last open block, already parsed while finding its boundary. */
+  preparedBlock?: PreparedMarkdownBlock
   /** The previously unmounted terminal blocks, rendered by the boundary parse. */
   terminalTail?: { firstBlock: number; markup: ReactElement }
 }
@@ -37,7 +43,14 @@ type MdastNode = {
   position?: { start: { offset?: number } }
   children?: MdastNode[]
 }
-type Found = { offsets: number[]; crossing: boolean; renderedTail: boolean }
+/** Positions in the parsed node are relative to the scanned tail, not the block. */
+export type PreparedMarkdownBlock = { index: number; offset: number; node: MdastNode }
+type Found = {
+  offsets: number[]
+  crossing: boolean
+  renderedTail: boolean
+  lastBlock?: MdastNode
+}
 type TailRender = { firstBlock: number; components: Components; urlTransform: UrlTransform }
 
 const crossingTypes = new Set(['definition', 'footnoteDefinition'])
@@ -46,15 +59,20 @@ const crossingTypes = new Set(['definition', 'footnoteDefinition'])
 function captureTopLevelBlocks(found: Found, text: string, firstBlock?: number) {
   return (tree: MdastNode) => {
     const children = tree.children ?? []
-    const stack = [...children]
+    const stack = text.includes('[') ? [...children] : []
     let firstTailNode: number | undefined
     for (const [index, child] of children.entries()) {
       const offset = child.position?.start.offset ?? 0
       // Keep a block's indentation along with its source.
       const start = offset > 0 ? text.lastIndexOf('\n', offset - 1) + 1 : 0
-      if (start === found.offsets.at(-1)) continue
+      if (start === found.offsets.at(-1)) {
+        // Several nodes sharing a line still belong to one source slice.
+        found.lastBlock = undefined
+        continue
+      }
       if (found.offsets.length === firstBlock) firstTailNode = index
       found.offsets.push(start)
+      found.lastBlock = child
     }
     while (stack.length && !found.crossing) {
       const node = stack.pop()!
@@ -74,13 +92,18 @@ function captureTopLevelBlocks(found: Found, text: string, firstBlock?: number) 
 /** Line starts of the top-level blocks in `text`, from react-markdown's own parser (remark with GFM). */
 function topLevelBlocks(text: string, tail?: TailRender) {
   const found: Found = { offsets: [], crossing: false, renderedTail: false }
+  if (!tail) {
+    const tree = boundaryParser.parse(text)
+    captureTopLevelBlocks(found, text)(tree)
+    return { ...found, markup: undefined }
+  }
   const markup = Markdown({
     children: text,
     remarkPlugins: [remarkGfm, [captureTopLevelBlocks, found, text, tail?.firstBlock]],
     components: tail?.components,
     urlTransform: tail?.urlTransform
   })
-  return { offsets: found.offsets, crossing: found.crossing, markup: found.renderedTail ? markup : undefined }
+  return { ...found, markup: found.renderedTail ? markup : undefined }
 }
 
 /** Appends to an array shared with earlier states, copying first if another state already extended it. */
@@ -152,6 +175,11 @@ export function advanceMarkdownBlocks(
     groups = append(groups, groupCount, added)
     groupCount = fullGroups
   }
+  const prepared = found.lastBlock
+  const preparedBlock =
+    prepared && !found.renderedTail
+      ? { index: base.sealedCount + starts.length - 1, offset: last - base.openStart, node: prepared }
+      : undefined
   return {
     source: text,
     whole: false,
@@ -161,7 +189,15 @@ export function advanceMarkdownBlocks(
     groupCount,
     openStart: starts[openFrom]!,
     open,
+    preparedBlock,
     terminalTail: terminal && found.markup ? { firstBlock: terminal.firstBlock, markup: found.markup } : undefined
+  }
+}
+
+/** Give react-markdown the parsed block while keeping its usual HTML pass and URL handling. */
+export function restoreParsedMarkdownBlock(block: PreparedMarkdownBlock) {
+  return (tree: MdastNode) => {
+    tree.children = [block.node]
   }
 }
 

@@ -14,7 +14,7 @@ export type UsageHistoryState = {
 export interface UsageHistorySource {
   read(): UsageHistoryState
   subscribe(listener: () => void): () => void
-  /** The page opened: read the chosen period again, showing the earlier result meanwhile. */
+  /** The first history tab opened on this visit: read the chosen period again, showing the earlier result meanwhile. */
   open(): void
   choosePeriod(period: UsagePeriod): void
   refresh(): void

@@ -83,8 +83,12 @@ while opening the resolved path.
 
 A selected-Session cache is independent of history. Opening the side panel,
 entering Changes from its tool list, Refresh and relevant terminal work trigger
-a read. Coalesce overlapping reads with one trailing refresh. Selection, removal,
-resync/epoch replacement and disposal fence stale responses.
+a read. Entering Changes while a read is in flight uses that read. Coalesce
+overlapping refreshes with one trailing read. During a refresh, keep the last
+result for the same Session and workspace visible so open diffs keep their
+position. A failed refresh shows the error. Selection, workspace replacement,
+removal, resync/epoch replacement and disposal clear the result and fence stale
+responses.
 
 The real Changes panel has no Turn scope, checkpoint notice, Initialize Git or
 Revert action. Preserve file disclosure/counts and line wrapping, with real

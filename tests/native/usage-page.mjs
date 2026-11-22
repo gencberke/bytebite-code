@@ -52,6 +52,15 @@ export async function seedUsageHome(app) {
  */
 export async function usagePage(app, { shot }) {
   const { browser } = app
+  await browser.execute(() => {
+    const target = window.__TAURI_INTERNALS__.convertFileSrc('read_usage_history', 'ipc')
+    const fetch = window.fetch
+    window.__usageHistoryReads = 0
+    window.fetch = function (...args) {
+      if (String(args[0]) === target) window.__usageHistoryReads++
+      return fetch.apply(this, args)
+    }
+  })
   await browser.$('button[aria-label="Settings"]').click()
   await browser.$('aside[aria-label="Settings pages"]').$('button=Usage').click()
   await browser.$('h1=Usage').waitForDisplayed()
@@ -73,6 +82,7 @@ export async function usagePage(app, { shot }) {
   assert.match(app.result.usageLimitsText, /Session58%left/, `the session card: ${app.result.usageLimitsText}`)
   await shot(app, 'usage-page-limits')
 
+  assert.equal(await browser.execute(() => window.__usageHistoryReads), 0, 'Limits does not scan transcripts')
   await tabs.$('button=Cost').click()
   const settled = () =>
     browser.execute(() => {
@@ -92,6 +102,7 @@ export async function usagePage(app, { shot }) {
   await until(async () => Boolean(await settled()), 'the history read finished', 60000)
   const cost = await settled()
   app.result.usageHistory = cost
+  assert.equal(await browser.execute(() => window.__usageHistoryReads), 1, 'Cost reads history when first displayed')
   assert.equal(cost.failed, false, 'the history read did not fail')
   assert.equal(cost.period, '30 days')
   assert.equal(cost.total, '$0.16', 'the priced turn at list price; the unpriced one adds nothing')

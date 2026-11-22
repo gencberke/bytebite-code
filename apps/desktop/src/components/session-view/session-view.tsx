@@ -63,6 +63,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   const latestHistory = useRef(history)
   latestHistory.current = history
   const [awayFromEnd, setAwayFromEnd] = useState(false)
+  const [dockClearsFade, setDockClearsFade] = useState(false)
   // Nested collections look at their own edges again whenever the layout settles.
   const layoutListeners = useRef(new Set<() => void>())
 
@@ -289,7 +290,14 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       history = scroller.current
     if (!element || !history) return
     const observer = new ResizeObserver(() => {
-      history.style.paddingBottom = `${element.offsetHeight + END_GAP}px`
+      const padding = element.offsetHeight + END_GAP
+      history.style.paddingBottom = `${padding}px`
+      // While following, only this empty padding can reach the bottom 1.5rem.
+      // A mask on that empty strip otherwise composites the entire scrolling window.
+      const rem = parseFloat(
+        element.ownerDocument.defaultView!.getComputedStyle(element.ownerDocument.documentElement).fontSize
+      )
+      setDockClearsFade(padding - FOLLOW_THRESHOLD >= 1.5 * rem)
       settleLayout()
       reportViewport()
       loadOlderInView()
@@ -316,7 +324,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
             )
               history?.onLoadNewer?.()
           }}
-          className={`scrollbar-stable history-fade min-h-0 flex-1 overflow-y-auto px-3 pt-8 pb-8${history ? ' scroll-anchor-manual' : ''}`}
+          className={`scrollbar-stable${awayFromEnd || !dockClearsFade ? ' history-fade' : ''} min-h-0 flex-1 overflow-y-auto px-3 pt-8 pb-8${history ? ' scroll-anchor-manual' : ''}`}
         >
           <div ref={content} className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-6">
             {history ? <HistoryEdge view={{ ...history, onLoad: loadOlder }} /> : null}

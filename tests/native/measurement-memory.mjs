@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 /**
  * GEN-62 memory: a completed Turn with a 5 MiB command output. The output is
  * opened and closed repeatedly; host and WebContent resident memory, the
@@ -21,7 +22,6 @@ export const RETURN_WINDOW_MS = 60000
 
 const line = 'MEMORY output line for the measured five MiB command output. ' + 'x'.repeat(60) + '\n'
 const output = line.repeat(Math.ceil(OUTPUT_BYTES / line.length)).slice(0, OUTPUT_BYTES)
-const expectedTail = output.slice(-line.length)
 
 const rss = (phase, role) => phase.resources.samples.at(-1).processes.find((process) => process.role === role).rssBytes
 
@@ -31,9 +31,18 @@ const page = (browser) =>
     retained: window.__SPHYRNA_HISTORY_METRICS__?.()
   }))
 
-export async function memory({ service, binary, root, fixtures, index }) {
+export async function memory({ service, binary, root, fixtures, index }, numbered = false) {
+  const source = numbered
+    ? Array.from(
+        { length: Math.ceil(OUTPUT_BYTES / line.length) },
+        (_, i) => String(i).padStart(8, '0') + line.slice(8)
+      )
+        .join('')
+        .slice(0, OUTPUT_BYTES)
+    : output
+  const expectedTail = source.slice(-line.length)
   const workspace = await fixtures.workspace()
-  await writeFile(join(workspace, 'large-command-source.txt'), output)
+  await writeFile(join(workspace, 'large-command-source.txt'), source)
   const app = new MeasuredApp({ service, binary, root, id: `memory-${index}`, scenario: 'large-output', workspace })
   await mkdir(app.control, { recursive: true })
   await writeFile(join(app.control, 'continue'), 'release\n')
@@ -78,16 +87,33 @@ export async function memory({ service, binary, root, fixtures, index }) {
                 }
                 return length === expectedLength && tail === expectedTail
               },
-              output.length,
+              source.length,
               expectedTail
             ),
           'the whole output shows',
           60000
         )
         const shown = Date.now()
+        let geometry
+        if (numbered) {
+          geometry = await browser.execute(() => {
+            const pre = document.querySelector('pre.max-h-64')
+            const measure = () => ({ height: pre.scrollHeight, width: pre.scrollWidth })
+            const visible = measure()
+            const tail = pre.lastElementChild
+            pre.scrollTop = pre.scrollHeight
+            const atEnd = Math.abs(pre.scrollHeight - pre.clientHeight - pre.scrollTop) <= 1
+            const range = document.createRange()
+            range.selectNodeContents(tail)
+            const selectedTail = range.toString().slice(-80)
+            return { ...visible, atEnd, selectedTail }
+          })
+          assert.ok(geometry.atEnd && geometry.selectedTail === source.slice(-80), 'End and the exact selectable tail')
+          if (opening) assert.deepEqual(geometry, openings[0].geometry, 'same scroll range and content after reopening')
+        }
         await disclosure.click()
         await until(async () => !(await row.$('pre.max-h-64').isExisting()), 'the output closes')
-        openings.push({ openToShownMs: shown - started, closeMs: Date.now() - shown })
+        openings.push({ openToShownMs: shown - started, closeMs: Date.now() - shown, geometry })
       }
     })
     phases.cycles = { resources: app.result.resources }
@@ -97,6 +123,10 @@ export async function memory({ service, binary, root, fixtures, index }) {
   })
   const peak = (role) => phases.cycles.resources.peakRssBytes[role]
   const back = phases.return
+  const reopens = openings
+    .slice(1)
+    .map((opening) => opening.openToShownMs)
+    .sort((a, b) => a - b)
   const metrics = {
     'memory.hostBeforeBytes': back.host.before,
     'memory.hostAfterBytes': back.host.last,
@@ -111,6 +141,8 @@ export async function memory({ service, binary, root, fixtures, index }) {
     'memory.retainedBytesAfter': phases.after.page.retained?.bytes,
     'memory.domNodesBefore': phases.before.page.domNodes,
     'memory.domNodesAfter': phases.after.page.domNodes,
+    'memory.firstOpenMs': openings[0].openToShownMs,
+    'memory.reopenMedianMs': (reopens[1] + reopens[2]) / 2,
     'memory.openToShownMedianMs': [...openings.map((o) => o.openToShownMs)].sort((a, b) => a - b)[
       Math.floor(openings.length / 2)
     ],

@@ -57,6 +57,7 @@ export const HistoryMessage = memo(function HistoryMessage({
   attachments?: ReactNode
 }) {
   if (!item.completed && item.text.byteLength === '0') return null
+  const finalControls = showControls && !active && item.completed
   return (
     <div data-item-id={item.id}>
       <HistoryText history={history} value={item.text} sequence={sequence} completed={item.completed}>
@@ -71,9 +72,9 @@ export const HistoryMessage = memo(function HistoryMessage({
           if (item.kind === 'assistantMessage')
             return (
               <AssistantMessage
-                message={{ text, timeLabel: time(item.createdAtMs) }}
+                message={{ text, timeLabel: finalControls ? time(item.createdAtMs) : '' }}
                 streaming={active && !item.completed}
-                showControls={showControls && !active && item.completed}
+                showControls={finalControls}
               />
             )
           if (item.kind === 'plan') return <PlanCard plan={{ text }} />

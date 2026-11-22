@@ -35,9 +35,10 @@ test('streamed text paces over frames in a visible window and shows at once in a
   }
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
-  const { usePacedText } = await import('../src/components/session-timeline/use-paced-text')
-  function Paced({ text }: { text: string }) {
-    return <p>{usePacedText(text, true)}</p>
+  const { usePacedText, ReplyCoveredContext } = await import('../src/components/session-timeline/use-paced-text')
+  function Paced({ text, streaming = true }: { text: string; streaming?: boolean }) {
+    const reply = usePacedText(text, streaming)
+    return <p data-fade={reply.fadeWords}>{reply.text}</p>
   }
   const container = window.document.getElementById('root')!
   const root = createRoot(container)
@@ -48,6 +49,23 @@ test('streamed text paces over frames in a visible window and shows at once in a
     assert.equal(shown(), '', 'a visible window reveals streamed text over frames')
     await React.act(async () => runFrame())
     assert.ok(shown().length > 0 && shown().length < text.length, `one frame reveals part of it: ${shown()}`)
+
+    const covered = (value: boolean, text: string, streaming = true) => (
+      <ReplyCoveredContext.Provider value={value}>
+        <Paced text={text} streaming={streaming} />
+      </ReplyCoveredContext.Provider>
+    )
+    await React.act(async () => root.render(covered(false, text)))
+    await React.act(async () => runFrame())
+    const visible = shown()
+    await React.act(async () => root.render(covered(true, text + ' More text behind Settings.')))
+    assert.equal(frames.size, 0, 'covered prose schedules no reveal frames')
+    assert.equal(shown(), visible)
+    await React.act(async () => root.render(covered(true, 'Authoritative replacement', false)))
+    assert.equal(shown(), visible, 'settlement under the modal preserves the last painted text')
+    await React.act(async () => root.render(covered(false, text + ' More text behind Settings.')))
+    assert.equal(shown(), text + ' More text behind Settings.', 'closing the modal catches up immediately')
+    assert.equal(container.querySelector('p')?.dataset.fade, 'false', 'missed words do not start animations on return')
 
     Object.defineProperty(window.document, 'hidden', { configurable: true, value: true })
     const more = `${text} More text arrives while hidden.`
@@ -101,7 +119,7 @@ test('streamed text is revealed in steps of about 48 ms, not on every frame', as
   const { createRoot } = await import('react-dom/client')
   const { usePacedText } = await import('../src/components/session-timeline/use-paced-text')
   function Paced({ text }: { text: string }) {
-    return <p>{usePacedText(text, true)}</p>
+    return <p>{usePacedText(text, true).text}</p>
   }
   const container = window.document.getElementById('root')!
   const root = createRoot(container)
@@ -118,7 +136,15 @@ test('streamed text is revealed in steps of about 48 ms, not on every frame', as
     }
     assert.equal(shown(), text, 'the burst is revealed in full')
     for (let index = 1; index < reveals.length; index++)
-      assert.ok(reveals[index]! - reveals[index - 1]! >= 48, `reveals at ${reveals.join(', ')} ms are at least 48 ms apart`)
+      assert.ok(
+        reveals[index]! - reveals[index - 1]! >= 48,
+        `reveals at ${reveals.join(', ')} ms are at least 48 ms apart`
+      )
+    const shortArrival = text + ' Here are three words.'
+    await React.act(async () => root.render(<Paced text={shortArrival} />))
+    for (let frame = 0; frame < 3; frame++) await React.act(async () => runFrame())
+    assert.equal(shown(), shortArrival, 'a short arrival fits in one reveal')
+    assert.equal(frames.size, 0, 'nothing schedules layout after catching up')
     assert.ok(clock <= 500, `the burst finishes within 500 ms (took ${clock} ms)`)
   } finally {
     await React.act(async () => root.unmount())

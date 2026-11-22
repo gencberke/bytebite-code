@@ -20,6 +20,7 @@ import { SettingsScreen } from './settings-screen'
 import { useAppearance } from './use-appearance'
 import { useProviders } from './use-providers'
 import type { SettingsPageId } from '@/components/settings/settings-view'
+import { ReplyCoveredContext } from '@/components/session-timeline/use-paced-text'
 import { TimelineDetailSettings } from './timeline-detail-settings'
 import { providerUpdatesView } from './provider-mapping'
 import { usageView } from './usage-mapping'
@@ -294,19 +295,21 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 onInspect={inspection.inspect}
               />
             ) : (
-              <OpenSession
-                controller={controller}
-                providers={providers}
-                setup={setup}
-                storageError={storageError}
-                managed={managed}
-                notices={notices}
-                modelLabelFor={modelLabelFor}
-                savedMessageAttachments={inspection.savedMessageAttachments}
-                onInspect={inspection.inspect}
-                versionWarnings={versionWarnings}
-                composer={composer}
-              />
+              <ReplyCoveredContext.Provider value={settingsOpen && !!controller.source.providers}>
+                <OpenSession
+                  controller={controller}
+                  providers={providers}
+                  setup={setup}
+                  storageError={storageError}
+                  managed={managed}
+                  notices={notices}
+                  modelLabelFor={modelLabelFor}
+                  savedMessageAttachments={inspection.savedMessageAttachments}
+                  onInspect={inspection.inspect}
+                  versionWarnings={versionWarnings}
+                  composer={composer}
+                />
+              </ReplyCoveredContext.Provider>
             )}
           </>
         </AppShell>

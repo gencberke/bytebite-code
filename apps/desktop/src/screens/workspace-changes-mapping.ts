@@ -3,9 +3,8 @@ import type { ChangesState } from '@/components/changes-panel/changes-view'
 import { changeLayerLabels } from '@/components/changes-panel/changes-wording'
 
 export function workspaceChangesView(state: WorkspaceChangesState | undefined): ChangesState {
-  if (!state || state.pending) return { kind: 'loading' }
-  if (state.error) return { kind: 'error', message: state.error }
-  const data = state.snapshot?.data
+  if (state?.error) return { kind: 'error', message: state.error }
+  const data = state?.snapshot?.data
   if (!data) return { kind: 'loading' }
   if (data.kind === 'noGit') return { kind: 'no-git' }
   if (data.kind !== 'ready') return data

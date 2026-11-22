@@ -8,6 +8,7 @@ import { controls } from './measurement-controls.mjs'
 import { largeDiff } from './measurement-diff.mjs'
 import { memory } from './measurement-memory.mjs'
 import { navigation } from './measurement-navigation.mjs'
+import { shortReply } from './measurement-short-reply.mjs'
 import { send } from './measurement-send.mjs'
 import { startup } from './measurement-startup.mjs'
 import { reconnect, streamShape } from './measurement-streaming.mjs'
@@ -46,6 +47,18 @@ export const WORKLOADS = {
     stores: ['base'],
     parts: [/^navigation\.(alternate|visit)MedianMs$/]
   },
+  'short-reply': {
+    run: shortReply,
+    measures: 'Pinned host and WebContent CPU time, WebContent RSS and frame times while a fixed short answer streams',
+    stores: [],
+    parts: [/^reply\.stream\.(hostCpuMs|webContentCpuMs)$/]
+  },
+  'covered-reply': {
+    run: (options) => shortReply(options, true),
+    measures: 'The same short reply under Settings, including catching up after the dialog closes',
+    stores: [],
+    parts: [/^reply\.stream\.(hostCpuMs|webContentCpuMs)$/]
+  },
   'stream-shape': {
     run: streamShape,
     measures:
@@ -73,6 +86,12 @@ export const WORKLOADS = {
       'A 5 MiB command output opened and closed five times: host and WebContent RSS at baseline and 60 s after the last close, retained history bytes and DOM nodes',
     stores: [],
     parts: [/^memory\.openToShownMedianMs$/]
+  },
+  'numbered-output': {
+    run: (options) => memory(options, true),
+    measures: 'First open, subsequent opens and memory return for a 5 MiB log with unique lines',
+    stores: [],
+    parts: [/^memory\.(firstOpenMs|reopenMedianMs)$/]
   },
   'large-diff': {
     run: largeDiff,

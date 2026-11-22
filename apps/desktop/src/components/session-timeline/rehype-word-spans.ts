@@ -15,6 +15,17 @@ const fadingSpan = (value: string): ElementContent => ({
   children: [{ type: 'text', value }]
 })
 
+function firstRunAfter(starts: readonly number[], offset: number) {
+  let low = 0
+  let high = starts.length
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2)
+    if (starts[middle]! <= offset) low = middle + 1
+    else high = middle
+  }
+  return low
+}
+
 /** Splits a text node where runs start; whitespace-only parts stay plain text. */
 function wrapRuns(node: Text, starts: readonly number[]): ElementContent[] {
   const start = node.position?.start.offset
@@ -22,11 +33,13 @@ function wrapRuns(node: Text, starts: readonly number[]): ElementContent[] {
   const value = node.value
   // Escapes and entities make source and text lengths differ: such a node fades as one part.
   const exact = start !== undefined && end !== undefined && end - start === value.length
+  if (end !== undefined && end <= starts[0]!) return [node]
   const parts: { value: string; from: number }[] = []
   if (exact) {
     let from = 0
-    for (const cut of starts) {
-      if (cut <= start || cut >= end) continue
+    for (let index = firstRunAfter(starts, start); index < starts.length; index++) {
+      const cut = starts[index]!
+      if (cut >= end) break
       parts.push({ value: value.slice(from, cut - start), from: start + from })
       from = cut - start
     }
@@ -58,8 +71,9 @@ function visit(node: Root | Element, starts: readonly number[]) {
  * so one span per run looks the same as one per word while animating far fewer elements.
  * Spans already on screen keep their place and do not replay.
  */
-export function rehypeWordSpans(runs: ArrivedRuns) {
+export function rehypeWordSpans(runs: ArrivedRuns, offset = 0) {
+  const starts = offset ? runs.starts.map((start) => start + offset) : runs.starts
   return (tree: Root) => {
-    if (runs.starts.length) visit(tree, runs.starts)
+    if (starts.length) visit(tree, starts)
   }
 }

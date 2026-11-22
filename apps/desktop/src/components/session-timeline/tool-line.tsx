@@ -4,7 +4,12 @@ import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { CopyButton } from './copy-button'
 import { DisclosureRow } from './disclosure-row'
-import { deferRepeatedOutput, repeatedOutputRun } from './repeated-output-layout'
+import {
+  deferRepeatedOutput,
+  rememberOutputLayout,
+  repeatedOutputRun,
+  type OutputLayoutKey
+} from './repeated-output-layout'
 import { useFold, useTimelineDetail } from './timeline-detail'
 import type { ReactNode } from 'react'
 import type { ToolCallKind, ToolCallView } from './timeline-view'
@@ -151,6 +156,7 @@ export function ToolDetailContent({
   failed,
   outputDroppedBytes = 0,
   copyDisabled = false,
+  layoutKey,
   settledOutput = false
 }: {
   command?: string
@@ -159,6 +165,7 @@ export function ToolDetailContent({
   failed: boolean
   outputDroppedBytes?: number
   copyDisabled?: boolean
+  layoutKey?: OutputLayoutKey
   settledOutput?: boolean
 }) {
   const prefix = outputDroppedBytes
@@ -177,7 +184,8 @@ export function ToolDetailContent({
     if (!firstLayout || !settledOutput || !segments || !pre.current) return
     const run = repeatedOutputRun(segments)
     if (run) return deferRepeatedOutput(pre.current, run)
-  }, [segments, settledOutput, showingOutput])
+    if (layoutKey) return rememberOutputLayout(pre.current, layoutKey)
+  }, [segments, settledOutput, showingOutput, layoutKey])
   const request = input ?? command
   if (!request && !displayed) return null
   // One well with the command or tool input above the output.

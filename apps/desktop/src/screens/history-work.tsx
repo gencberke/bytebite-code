@@ -174,6 +174,13 @@ function Output({
   const input = useHistoryText(history, item.text, sequence, hasToolInput(item.kind), item.completed)
   const current = output.text !== undefined && !output.pending && !output.error
   const droppedBytes = output.advancedOutputDroppedBytes ?? work.outputDroppedBytes
+  const layoutKey = useMemo(
+    () =>
+      item.completed
+        ? { view: history, id: work.output.textRef.id, revision: work.output.textRef.revision, dropped: droppedBytes }
+        : undefined,
+    [item.completed, history, work.output.textRef.id, work.output.textRef.revision, droppedBytes]
+  )
   const accepted = useRef(0)
   useLayoutEffect(() => {
     if (current) accepted.current = droppedBytes
@@ -195,6 +202,7 @@ function Output({
           outputDroppedBytes={current ? droppedBytes : accepted.current}
           copyDisabled={!current}
           settledOutput={item.completed && current}
+          layoutKey={layoutKey}
         />
       ) : null}
     </HistoryContent>

@@ -120,6 +120,11 @@ export class HistoryTextState {
     }
     return size
   }
+  private accountChunk(chunk: HistoryTextChunk, textBytes: number) {
+    this.sizes.set(chunk, historyEncodedBytes({ ...chunk, text: '' }) + textBytes - 2)
+    this.chunkTextSizes.set(chunk, textBytes)
+    return chunk
+  }
   private bodyBytes(body: Body | undefined) {
     if (!body) return 0
     let bytes = this.encodedSize(body.value)
@@ -249,31 +254,43 @@ export class HistoryTextState {
     )
       throw new Error('Invalid history text append')
     const textRef = update.value.textRef
-    const range = (text: string, start: bigint): HistoryTextChunk => {
-      const end = start + BigInt(encoder.encode(text).byteLength)
-      return {
-        epoch: this.epoch,
-        sequence,
-        sessionId: this.sessionId,
-        textRef,
-        startByte: String(start),
-        endByte: String(end),
-        totalBytes: String(total),
-        text,
-        // Old opaque cursors bind the previous revision. Consumers can read around offsets.
-        beforeCursor: null,
-        afterCursor: null,
-        hasEarlier: start > 0n,
-        hasLater: end < total
-      }
-    }
+    const range = (text: string, start: bigint, end: bigint, textBytes: number): HistoryTextChunk =>
+      this.accountChunk(
+        {
+          epoch: this.epoch,
+          sequence,
+          sessionId: this.sessionId,
+          textRef,
+          startByte: String(start),
+          endByte: String(end),
+          totalBytes: String(total),
+          text,
+          // Old opaque cursors bind the previous revision. Consumers can read around offsets.
+          beforeCursor: null,
+          afterCursor: null,
+          hasEarlier: start > 0n,
+          hasLater: end < total
+        },
+        textBytes
+      )
     const chunks: HistoryTextChunk[] = []
     for (const chunk of previous.chunks) {
       const start = offset(chunk.startByte)
-      if (offset(chunk.endByte) <= trim) continue
-      const bytes = encoder.encode(chunk.text)
-      const kept = start < trim ? bytes.subarray(Number(trim - start)) : bytes
-      chunks.push(range(decoder.decode(kept), start > trim ? start - trim : 0n))
+      const end = offset(chunk.endByte)
+      if (end <= trim) continue
+      // A validated intact range already owns its text and exact JSON charge.
+      // Only a trim through this range needs a new UTF-8 slice.
+      const cached = this.chunkTextSizes.get(chunk)
+      if (start >= trim && cached !== undefined) {
+        chunks.push(range(chunk.text, start - trim, end - trim, cached))
+      } else {
+        const bytes = encoder.encode(chunk.text)
+        const kept = start < trim ? bytes.subarray(Number(trim - start)) : bytes
+        const text = decoder.decode(kept)
+        chunks.push(
+          range(text, start > trim ? start - trim : 0n, end - trim, historyEncodedTextBytes(text, kept.length))
+        )
+      }
     }
     const followsTail = !previous.retained || previous.retained.some((entry) => offset(entry.endByte) >= oldLength)
     const tailKnown =
@@ -284,12 +301,19 @@ export class HistoryTextState {
       const start = oldLength > trim ? oldLength - trim : 0n
       const kept = trim > oldLength ? fragment.subarray(Number(trim - oldLength)) : fragment
       const text = decoder.decode(kept)
+      const textBytes = historyEncodedTextBytes(text, kept.length)
       const last = chunks.findLastIndex(
-        (chunk) =>
-          offset(chunk.endByte) === start && encoder.encode(chunk.text).byteLength + kept.byteLength <= MAX_CHUNK_BYTES
+        (chunk) => offset(chunk.endByte) === start && total - offset(chunk.startByte) <= BigInt(MAX_CHUNK_BYTES)
       )
-      if (last >= 0) chunks[last] = range(chunks[last]!.text + text, offset(chunks[last]!.startByte))
-      else chunks.push(range(text, start))
+      if (last >= 0) {
+        const chunk = chunks[last]!
+        chunks[last] = range(
+          chunk.text + text,
+          offset(chunk.startByte),
+          total,
+          this.chunkTextSizes.get(chunk)! + textBytes - 2
+        )
+      } else chunks.push(range(text, start, total, textBytes))
     }
     const retained = previous.retained
       ?.filter((entry) => offset(entry.endByte) > trim)
@@ -426,9 +450,9 @@ export class HistoryTextState {
           (entry) => entry.startByte !== chunk.startByte || entry.endByte !== chunk.endByte
         )
         const textBytes = historyEncodedTextBytes(chunk.text, bytes)
-        const headerBytes = historyEncodedBytes({ ...chunk, text: '' })
-        this.sizes.set(chunk, headerBytes + textBytes - 2)
-        this.chunkTextSizes.set(chunk, textBytes)
+        this.accountChunk(chunk, textBytes)
+        // A malformed wire string is normalized by the existing UTF-8 slice path on append.
+        if (/[\uD800-\uDFFF]/u.test(chunk.text)) this.chunkTextSizes.delete(chunk)
         chunks.push(chunk)
         this.replaceBody(textRef.id, { ...current, chunks })
         return true

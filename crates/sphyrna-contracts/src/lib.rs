@@ -628,6 +628,7 @@ pub enum ContentField {
 #[serde(tag = "kind", content = "event", rename_all = "camelCase")]
 pub enum ConnectionEvent {
     Update(Box<EngineEvent>),
+    AppendBatch(Vec<EngineEvent>),
     ResyncRequired,
 }
 

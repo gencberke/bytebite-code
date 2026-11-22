@@ -27,7 +27,9 @@ import {
   markdownBlockGroups,
   MARKDOWN_BLOCK_GROUP,
   splitMarkdownTail,
-  type MarkdownBlocks
+  restoreParsedMarkdownBlock,
+  type MarkdownBlocks,
+  type PreparedMarkdownBlock
 } from './markdown-blocks'
 import { rehypeWordSpans, type ArrivedRuns } from './rehype-word-spans'
 
@@ -155,15 +157,23 @@ const remarkPlugins = [remarkGfm]
 const wholeRun: ArrivedRuns = { starts: [0] }
 
 /** Parses only when its text or its fading runs change. */
-const MarkdownSource = memo(function MarkdownSource({ text, runs }: { text: string; runs?: ArrivedRuns }) {
+const MarkdownSource = memo(function MarkdownSource({
+  text,
+  runs,
+  prepared
+}: {
+  text: string
+  runs?: ArrivedRuns
+  prepared?: PreparedMarkdownBlock
+}) {
   return (
     <Markdown
-      remarkPlugins={remarkPlugins}
-      rehypePlugins={runs ? [[rehypeWordSpans, runs]] : []}
+      remarkPlugins={prepared ? [[restoreParsedMarkdownBlock, prepared]] : remarkPlugins}
+      rehypePlugins={runs ? [[rehypeWordSpans, runs, prepared?.offset ?? 0]] : []}
       components={components}
       urlTransform={chatUrlTransform}
     >
-      {text}
+      {prepared ? '' : text}
     </Markdown>
   )
 })
@@ -227,29 +237,48 @@ function useArrivedRuns(text: string, fadeWords: boolean | undefined): ArrivedRu
 const MarkdownBlock = memo(function MarkdownBlock({
   text,
   fadeWords,
-  separated
+  separated,
+  prepared
 }: {
   text: string
   fadeWords?: boolean
   separated: boolean
+  prepared?: PreparedMarkdownBlock
 }) {
   const runs = useArrivedRuns(text, fadeWords)
   return (
     <>
       {separated && '\n'}
-      <MarkdownSource text={text} runs={runs} />
+      <MarkdownSource text={text} runs={runs} prepared={prepared} />
     </>
   )
 })
 
 /** The outer Markdown removes fade styling. A group only needs the flag when its text changes. */
 const MarkdownBlockGroup = memo(
-  function MarkdownBlockGroup({ blocks, first, fadeWords }: { blocks: string[]; first: number; fadeWords?: boolean }) {
+  function MarkdownBlockGroup({
+    blocks,
+    first,
+    fadeWords,
+    prepared
+  }: {
+    blocks: string[]
+    first: number
+    fadeWords?: boolean
+    prepared?: PreparedMarkdownBlock
+  }) {
     return blocks.map((text, index) => (
-      <MarkdownBlock key={first + index} text={text} fadeWords={fadeWords} separated={first + index > 0} />
+      <MarkdownBlock
+        key={first + index}
+        text={text}
+        fadeWords={fadeWords}
+        separated={first + index > 0}
+        prepared={prepared?.index === first + index ? prepared : undefined}
+      />
     ))
   },
-  (previous, next) => previous.blocks === next.blocks && previous.first === next.first
+  (previous, next) =>
+    previous.blocks === next.blocks && previous.first === next.first && previous.prepared === next.prepared
 )
 
 /**
@@ -289,9 +318,18 @@ function StreamedMarkdown({ text, fadeWords }: { text: string; fadeWords?: boole
   )
   return (
     <>
-      {(settled?.prefix ?? groups).map((group, index) => (
-        <MarkdownBlockGroup key={index} blocks={group} first={index * MARKDOWN_BLOCK_GROUP} fadeWords={fadeWords} />
-      ))}
+      {(settled?.prefix ?? groups).map((group, index) => {
+        const prepared = current.preparedBlock
+        return (
+          <MarkdownBlockGroup
+            key={index}
+            blocks={group}
+            first={index * MARKDOWN_BLOCK_GROUP}
+            fadeWords={fadeWords}
+            prepared={prepared && Math.floor(prepared.index / MARKDOWN_BLOCK_GROUP) === index ? prepared : undefined}
+          />
+        )
+      })}
       {settled && (
         <>
           {'\n'}
@@ -309,7 +347,7 @@ function StreamedMarkdown({ text, fadeWords }: { text: string; fadeWords?: boole
  * Renders message markdown (GitHub flavored) with the chat tokens. Once a message has
  * streamed it keeps rendering block by block, which gives the same DOM as one document.
  */
-export function ChatMarkdown({ text, className, fadeWords }: ChatMarkdownProps) {
+export const ChatMarkdown = memo(function ChatMarkdown({ text, className, fadeWords }: ChatMarkdownProps) {
   const streamed = useRef(false)
   if (fadeWords) streamed.current = true
   if (!streamed.current) return <ChatMarkdownDocument text={text} className={className} />
@@ -318,4 +356,4 @@ export function ChatMarkdown({ text, className, fadeWords }: ChatMarkdownProps) 
       <StreamedMarkdown text={text} fadeWords={fadeWords} />
     </div>
   )
-}
+})

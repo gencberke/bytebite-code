@@ -234,7 +234,8 @@ Matching appends and UTF-8 trims update the ready body from the bounded fragment
 without retaining a fragment backlog or rereading an unchanged body. They
 validate length, preview and trim boundaries against the admitted body. For a
 decoded body, charge only the added and removed JSON bytes and leave the
-surviving text unencoded.
+surviving text unencoded. Retained raw ranges carry their measured UTF-8 lengths and
+escaped text costs across appends. Only a range cut by a trim needs to be decoded again.
 When the retained command output trims its start, its large-text display blocks
 stay mounted and show the updated literal text and dropped-byte notice.
 Adjacent identical blocks share the same displayed text value.
@@ -243,6 +244,7 @@ monospace ASCII line fits. On first opening settled output, a run of identical
 blocks can use one measured height at the matching width and font size, if
 the block has no horizontal overflow. Wrapped output keeps its actual scroll
 range. Completing an already open output does not remeasure its blocks.
+For a settled, wrapped command log the view may retain the measured block heights of its most recently opened output. Reuse requires the same text identity, revision, dropped-byte count, column width and type size. The cache holds no output text or DOM. Resizing or changing type size restores natural layout when the measured dimensions no longer apply.
 A ready append carries the matching dropped-byte count while the visible row
 waits for its next frame.
 The Engine updates the affected live text descriptor in place and publishes its
@@ -255,7 +257,7 @@ Streamed fragments render their row at most once per animation frame, or after 1
 when no frame comes; in a hidden window, which draws no frames and slows its timers,
 each fragment renders at once and its text shows without the paced reveal. The row's Markdown parses only its blocks that can still
 change, so per-fragment work does not grow with the message either; any other change to
-the row renders at once (GEN-176).
+the row renders at once (GEN-176). While Settings covers the transcript its current reply stays at the last visible text. Closing Settings presents the latest answer, including any settlement or replacement.
 
 When the engine identifies the final assistant Item, its mounted reply can move
 from Work to the answer slot with the same Markdown and surviving focus. The
@@ -366,6 +368,8 @@ The wire projection changes together with generated contracts:
   live dropped-byte count. The client can keep a matching body under the saved
   revision. Changed values use the replacement path. The batch reserves every
   sequence, with text before output when both match.
+
+The desktop channel groups consecutive small appends for up to 12 ms within an event and byte budget. The first append after a non-append event is immediate. Controls and settlement flush preceding appends in sequence. Reconnection uses the same snapshot and gap rules for batched and individual events.
 
 The content update fields are `sessionId`, `itemId`, `field` (`text` or `output`),
 `previousRevision`, `value` (the resulting `HistoryTextValue`, including its new

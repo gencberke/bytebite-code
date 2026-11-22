@@ -34,6 +34,7 @@ mod editor;
 #[cfg(feature = "measure")]
 mod measurement;
 mod named_provider;
+mod renderer_events;
 mod window_appearance;
 
 #[derive(Default)]
@@ -280,29 +281,12 @@ async fn connect(
     // Keep subscription creation and forwarding replacement ordered across async calls.
     let mut forwarding = connection.0.lock().await;
     let engine = engine.inner().clone();
-    let mut subscription =
+    let subscription =
         background_worker::run("Connection worker failed", move || engine.subscribe()).await?;
-    let task = tauri::async_runtime::spawn(async move {
-        loop {
-            acceptance::pause_renderer_events().await;
-            match subscription.events.recv().await {
-                Ok(event) => {
-                    if on_event
-                        .send(ConnectionEvent::Update(Box::new(event)))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
-                    acceptance::record_renderer_resync(dropped);
-                    let _ = on_event.send(ConnectionEvent::ResyncRequired);
-                    break;
-                }
-                Err(_) => break,
-            }
-        }
-    });
+    let task = tauri::async_runtime::spawn(renderer_events::forward(
+        subscription.events,
+        move |event| on_event.send(event).is_ok(),
+    ));
     if let Some(previous) = forwarding.replace(task) {
         previous.abort();
     }

@@ -88,9 +88,39 @@ test('returning to Changes from the tools list refreshes the same workspace once
     ['a', 'a']
   )
   assert.equal(source.read().pending, true)
+  assert.equal(/** @type {ReadyChanges} */ (source.read().snapshot.data).files[0].path, 'first')
   requests[1].resolve(reply('a', 'edited while in tools'))
   await tick()
   assert.equal(/** @type {ReadyChanges} */ (source.read().snapshot.data).files[0].path, 'edited while in tools')
+})
+
+test('opening Changes while the tools list is loading shares its in-flight read', async () => {
+  const { source, requests } = fixture()
+  source.open('a', false)
+  await tick()
+  source.open('a', true)
+  requests[0].resolve(reply('a'))
+  await tick()
+  assert.equal(requests.length, 1)
+  assert.equal(source.read().pending, false)
+  assert.equal(/** @type {ReadyChanges} */ (source.read().snapshot.data).files[0].path, 'current')
+})
+
+test('a refresh keeps the displayed snapshot only while waiting for its outcome', async () => {
+  const { source, requests } = fixture()
+  source.open('a', true)
+  await tick()
+  const first = reply('a')
+  requests[0].resolve(first)
+  await tick()
+  source.refresh()
+  await tick()
+  assert.equal(source.read().pending, true)
+  assert.equal(source.read().snapshot, first)
+  requests[1].reject(new Error('Git is unavailable'))
+  await tick()
+  assert.equal(source.read().error, 'Git is unavailable')
+  assert.equal(source.read().snapshot, undefined)
 })
 
 test('error stays distinct from clean and manual retry recovers', async () => {
@@ -123,6 +153,7 @@ test('resync epoch, workspace change and deletion invalidate pending results', a
   await tick()
   assert.equal(source.read().snapshot.epoch, 'e2')
   snapshot('e2', [{ id: 'a', workspace: '/moved' }])
+  assert.equal(source.read().snapshot, undefined)
   await tick()
   requests[2].resolve(reply('a', 'wrong-binding', 'e2'))
   await tick()

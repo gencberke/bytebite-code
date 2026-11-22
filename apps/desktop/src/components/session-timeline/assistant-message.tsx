@@ -13,10 +13,10 @@ type AssistantMessageProps = {
 
 /** The agent's reply: unboxed prose across the column. */
 export function AssistantMessage({ message, showControls, streaming = false }: AssistantMessageProps) {
-  const text = usePacedText(message.text, streaming)
+  const { text, fadeWords } = usePacedText(message.text, streaming)
   return (
     <div data-slot="assistant-message" className="flex flex-col gap-1">
-      <ChatMarkdown text={text} fadeWords={streaming} className="text-sm text-chat-foreground" />
+      <ChatMarkdown text={text} fadeWords={fadeWords} className="text-sm text-chat-foreground" />
       {showControls && !streaming && (
         <div className="-ml-1 flex items-center gap-1 text-xs text-chat-foreground-faint">
           <CopyButton text={message.text} label="Copy reply" />

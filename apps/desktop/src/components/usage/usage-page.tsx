@@ -1,5 +1,5 @@
 import { Info, RefreshCw } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -57,7 +57,7 @@ type UsagePageProps = {
   history: UsageHistoryPanelView
   /** The plan limits, or how to word them at a moment so refill times count down. */
   limits: UsageView | ((nowMs: number) => UsageView)
-  /** The page opened: read the history again. */
+  /** The first history tab opened on this visit. */
   onOpen?: () => void
   onPeriodChange: (period: UsagePeriodId) => void
   onRefreshHistory: () => void
@@ -83,11 +83,16 @@ export function UsagePage({
   const [tab, setTab] = useState<UsageTab>(defaultTab)
   const now = useMinuteClock()
   useEffect(() => {
-    onOpen?.()
     // Fresh limits too: this also starts the engine's five-minute refresh (usage-limits spec).
     onRefreshLimits?.()
     // Read once per visit to the page.
   }, [])
+  const openedHistory = useRef(false)
+  useEffect(() => {
+    if (tab === 'limits' || openedHistory.current) return
+    openedHistory.current = true
+    onOpen?.()
+  }, [tab, onOpen])
   const limitsView = typeof limits === 'function' ? limits(now) : limits
   const showingLimits = tab === 'limits'
   return (

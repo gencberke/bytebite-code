@@ -27,3 +27,6 @@ tokio.workspace = true
 
 sphyrna-codex = { path = "../../../crates/sphyrna-codex" }
 tauri-plugin-dialog = "2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

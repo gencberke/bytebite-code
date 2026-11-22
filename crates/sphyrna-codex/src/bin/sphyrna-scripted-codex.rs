@@ -347,18 +347,26 @@ impl MeasureStream {
         const WORDS: [&str; 8] = [
             "stream", "fragment", "measure", "budget", "frame", "item", "text", "row",
         ];
-        let mut text = String::with_capacity(total + 16);
-        let mut word = 0;
-        while text.len() < total {
-            text.push_str(WORDS[(word * 7 + word / 5) % WORDS.len()]);
-            text.push_str(if word % 64 == 63 { "\n\n" } else { " " });
-            word += 1;
-        }
-        // ASCII only, so every byte offset is a fragment boundary.
-        text.truncate(total);
+        let text = if let Some(reply) = spec["reply"].as_str() {
+            assert!(
+                !reply.is_empty() && reply.len() <= 64 * 1024,
+                "bounded replay fixture"
+            );
+            reply.to_owned()
+        } else {
+            let mut text = String::with_capacity(total + 16);
+            let mut word = 0;
+            while text.len() < total {
+                text.push_str(WORDS[(word * 7 + word / 5) % WORDS.len()]);
+                text.push_str(if word % 64 == 63 { "\n\n" } else { " " });
+                word += 1;
+            }
+            text.truncate(total);
+            text
+        };
         std::fs::write(dir.join("measure-stream-text.txt"), &text).unwrap();
         Self {
-            fragment: total.div_ceil(fragments),
+            fragment: text.len().div_ceil(fragments),
             per_tick: number("perTick", 1),
             interval: Duration::from_millis(spec["intervalMs"].as_u64().unwrap_or(0)),
             last: None,
@@ -373,14 +381,19 @@ impl MeasureStream {
             return Vec::new();
         }
         self.last = Some(std::time::Instant::now());
-        let start = self.emitted.min(self.text.len());
-        let end = (start + self.fragment * self.per_tick).min(self.text.len());
-        self.emitted = end;
-        let fragment = self.fragment;
-        self.text.as_bytes()[start..end]
-            .chunks(fragment)
-            .map(|chunk| std::str::from_utf8(chunk).unwrap())
-            .collect()
+        let mut fragments = Vec::new();
+        for _ in 0..self.per_tick {
+            let start = self.emitted;
+            if start == self.text.len() {
+                break;
+            }
+            let end = self
+                .text
+                .ceil_char_boundary(start.saturating_add(self.fragment));
+            fragments.push(&self.text[start..end]);
+            self.emitted = end;
+        }
+        fragments
     }
     fn finished(&self) -> bool {
         self.emitted >= self.text.len()
@@ -618,8 +631,10 @@ async fn main() {
                             active=false;continue;
                         }
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"inProgress")})).await;
-                        notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":STREAMED_CHUNKS[0]})).await;
-                        if !scenario.starts_with("mcp-approval") {
+                        if scenario != "measure-reply" {
+                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":STREAMED_CHUNKS[0]})).await;
+                        }
+                        if !scenario.starts_with("mcp-approval") && scenario != "measure-reply" {
                             notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"inProgress")})).await;
                         }
                         if scenario == "paged-history" {
@@ -640,7 +655,7 @@ async fn main() {
                                 notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&workspace, 0)})).await;
                             }
                         }
-                        if scenario == "measure-stream" {
+                        if scenario == "measure-stream" || scenario == "measure-reply" {
                             measure = Some(MeasureStream::load(&dir));
                             measure_emitted = false;
                             approval_sent = false;
@@ -957,9 +972,12 @@ async fn main() {
                         journal(&dir,"measure-stream-emitted",json!({"bytes":stream.text.len(),"fragmentBytes":stream.fragment}));
                     }
                     if dir.join("continue").exists() {
-                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"completed")})).await;
+                        if scenario != "measure-reply" {
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"completed")})).await;
+                        }
+                        let prefix = if scenario == "measure-reply" { "" } else { STREAMED_CHUNKS[0] };
                         let mut reply=item("assistant","agentMessage",&workspace,"completed");
-                        reply["text"]=json!(format!("{}{}",STREAMED_CHUNKS[0],&stream.text[..stream.emitted]));
+                        reply["text"]=json!(format!("{prefix}{}", &stream.text[..stream.emitted]));
                         notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
                         notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
                         active=false;journal(&dir,"terminal",json!("completed"));

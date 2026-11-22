@@ -2,7 +2,7 @@
 use crate::{CheckpointError, Result};
 use std::{
     ffi::CString,
-    fs::File,
+    fs::{File, Metadata},
     io::{Error, Read},
     os::{
         fd::{AsRawFd, FromRawFd},
@@ -104,6 +104,63 @@ fn stat_at(parent: &File, leaf: &CString) -> Result<libc::stat> {
     Ok(stat)
 }
 
+fn open_regular(parent: &File, leaf: &CString, expected: &libc::stat) -> Result<(File, Metadata)> {
+    let fd = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            leaf.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        return Err(fail(Error::last_os_error()));
+    }
+    let file = unsafe { File::from_raw_fd(fd) };
+    let start = file.metadata().map_err(fail)?;
+    if !start.is_file()
+        || start.dev() as i128 != expected.st_dev as i128
+        || start.ino() != expected.st_ino
+    {
+        return Err(CheckpointError::WorkspaceChanged(
+            "Workspace file changed while reading".into(),
+        ));
+    }
+    Ok((file, start))
+}
+
+/// Verify an unstaged input is readable, has a supported type and fits the
+/// file limit, then pin its identity across Git's own read. Git reads regular
+/// file bodies itself, so the preview doesn't read them first.
+pub(crate) fn diff_stamp(root: &File, path: &Path, limit: usize) -> Result<Option<Stamp>> {
+    let (parent, leaf) = parent_of(root, path)?;
+    let before = stat_at(&parent, &leaf)?;
+    match before.st_mode & libc::S_IFMT {
+        libc::S_IFREG => {
+            if before.st_size as u64 > limit as u64 {
+                return Ok(None);
+            }
+            open_regular(&parent, &leaf, &before)?;
+        }
+        libc::S_IFLNK => {
+            if read(root, path, limit)?.is_none() {
+                return Ok(None);
+            }
+        }
+        _ => {
+            return Err(CheckpointError::Unsupported(
+                "A folder or special file has no line preview".into(),
+            ));
+        }
+    }
+    let before = Stamp::of(&before);
+    if stamp(root, path).as_ref().ok() != Some(&before) {
+        return Err(CheckpointError::WorkspaceChanged(
+            "Workspace entry changed while reading".into(),
+        ));
+    }
+    Ok(Some(before))
+}
+
 pub(crate) fn read(root: &File, path: &Path, limit: usize) -> Result<Option<WorkingFile>> {
     let (parent, leaf) = parent_of(root, path)?;
     let before = stat_at(&parent, &leaf)?;
@@ -128,26 +185,7 @@ pub(crate) fn read(root: &File, path: &Path, limit: usize) -> Result<Option<Work
             if before.st_size as u64 > limit as u64 {
                 return Ok(None);
             }
-            let fd = unsafe {
-                libc::openat(
-                    parent.as_raw_fd(),
-                    leaf.as_ptr(),
-                    libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-                )
-            };
-            if fd < 0 {
-                return Err(fail(Error::last_os_error()));
-            }
-            let mut file = unsafe { File::from_raw_fd(fd) };
-            let start = file.metadata().map_err(fail)?;
-            if !start.is_file()
-                || start.dev() as i128 != before.st_dev as i128
-                || start.ino() != before.st_ino
-            {
-                return Err(CheckpointError::WorkspaceChanged(
-                    "Workspace file changed while reading".into(),
-                ));
-            }
+            let (mut file, start) = open_regular(&parent, &leaf, &before)?;
             let mut bytes = Vec::new();
             file.by_ref()
                 .take(limit as u64 + 1)

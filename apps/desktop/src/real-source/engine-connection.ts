@@ -110,18 +110,22 @@ export function connectEngine(
       if (summaryChanged) onSnapshot(snapshot, update)
       if (active()) onEvent(event)
     }
-    const channel = new Channel<ConnectionEvent>((message) => {
+    const receive = (event: EngineEvent) => {
       if (!active()) return
-      if (message.kind === 'resyncRequired') restart()
-      else if (snapshot) apply(message.event)
+      if (snapshot) apply(event)
       else {
-        const bytes = historyEncodedBytes(message.event)
+        const bytes = historyEncodedBytes(event)
         if (buffered.length >= 512 || bufferedBytes + bytes > 2 * 1024 * 1024) restart()
         else {
-          buffered.push(message.event)
+          buffered.push(event)
           bufferedBytes += bytes
         }
       }
+    }
+    const channel = new Channel<ConnectionEvent>((message) => {
+      if (message.kind === 'resyncRequired') restart()
+      else if (message.kind === 'update') receive(message.event)
+      else for (const event of message.event) receive(event)
     })
     try {
       const initial = await invoke<Snapshot>('connect', { onEvent: channel })

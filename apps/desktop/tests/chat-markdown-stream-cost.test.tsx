@@ -204,6 +204,86 @@ test('word spans on the page and the finishing render do not grow with the messa
   }
 })
 
+test('a growing paragraph or code block reuses its boundary parse for rendering', async () => {
+  const { React, createRoot, markdown, container, close } = await chatMarkdownPage()
+  const { ChatMarkdown, ChatMarkdownDocument, WORD_SPANS_KEPT_MS } = markdown
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const root = createRoot(container)
+  const reference = container.ownerDocument.createElement('div')
+  const referenceRoot = createRoot(reference)
+  const plainPrefix = '# Heading\n\nEarlier paragraph.\n\n'
+  const codePrefix = plainPrefix + '~~~ts\r\n'
+  const paragraph = '🤖 see **bold text** and [link](https://example.com). '
+  const code = 'if (active) console.log("🤖");\r\n'
+  const show = (text: string, fadeWords = false) =>
+    root.render(
+      <TooltipProvider>
+        <ChatMarkdown text={text} fadeWords={fadeWords} />
+      </TooltipProvider>
+    )
+  const withoutFade = () => {
+    const copy = container.cloneNode(true) as Element
+    for (const span of copy.querySelectorAll('[data-word]')) span.replaceWith(...span.childNodes)
+    return copy.innerHTML
+  }
+  try {
+    for (const { start, fragment, end } of [
+      { start: plainPrefix, fragment: paragraph, end: '\n\nEnd.' },
+      { start: codePrefix, fragment: code, end: '~~~\r\n\r\nEnd.' }
+    ]) {
+      let text = start + fragment.repeat(100)
+      await React.act(async () => show(text, true))
+      const first = container.querySelector('h3')
+      assert.ok(first)
+      parsed = 0
+      for (let index = 0; index < 20; index++) {
+        text += fragment
+        await React.act(async () => show(text, true))
+      }
+      console.log(
+        JSON.stringify({
+          test: 'long open block render parse',
+          shape: start === codePrefix ? 'code' : 'paragraph',
+          parsed
+        })
+      )
+      assert.equal(parsed, 0, 'the renderer receives a parsed block, instead of parsing the open text again')
+      if (start === plainPrefix) {
+        assert.equal(container.querySelector('[data-word]:last-child')?.closest('h3')?.textContent, 'Heading')
+        assert.ok([...container.querySelectorAll('[data-word]')].some((span) => span.textContent === 'bold text'))
+      }
+      await React.act(async () =>
+        referenceRoot.render(
+          <TooltipProvider>
+            <ChatMarkdownDocument text={text} fadeWords />
+          </TooltipProvider>
+        )
+      )
+      const expected = reference.cloneNode(true) as Element
+      for (const span of expected.querySelectorAll('[data-word]')) span.replaceWith(...span.childNodes)
+      assert.equal(withoutFade(), expected.innerHTML)
+      text += end
+      await React.act(async () => {
+        show(text)
+        referenceRoot.render(
+          <TooltipProvider>
+            <ChatMarkdownDocument text={text} />
+          </TooltipProvider>
+        )
+      })
+      assert.equal(container.querySelector('h3'), first)
+      await React.act(async () => mock.timers.tick(WORD_SPANS_KEPT_MS))
+      assert.equal(container.innerHTML, reference.innerHTML)
+    }
+  } finally {
+    await React.act(async () => {
+      root.unmount()
+      referenceRoot.unmount()
+    })
+    close()
+  }
+})
+
 test('a final burst renders together while preserving already visible Markdown', async () => {
   const { React, createRoot, markdown, container, close } = await chatMarkdownPage()
   const { ChatMarkdown, ChatMarkdownDocument, WORD_SPANS_KEPT_MS } = markdown

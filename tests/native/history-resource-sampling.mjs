@@ -10,7 +10,7 @@ const cpuMilliseconds = (time) => time.split(':').reduce((total, value) => total
 const processIdentities = new WeakMap()
 
 /** Attribute only the exact host and WKWebView WebContent getter PID. */
-export async function withHistoryResources(app, body) {
+export async function withHistoryResources(app, body, sampleCounters) {
   const browser = app.browser
   const samples = []
   let sampling
@@ -55,7 +55,8 @@ export async function withHistoryResources(app, body) {
     if (pinned) assert.deepEqual(observed, pinned, 'native process identity changed within the WebDriver session')
     else processIdentities.set(browser, observed)
     const cache = await browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__?.())
-    samples.push({ elapsedMs: performance.now() - start, processes, cache })
+    const counters = sampleCounters ? await sampleCounters(identity) : undefined
+    samples.push({ elapsedMs: performance.now() - start, processes, cache, counters })
   }
   await until(async () => {
     try {

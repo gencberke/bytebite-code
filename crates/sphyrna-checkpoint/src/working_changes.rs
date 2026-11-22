@@ -380,7 +380,11 @@ mod current {
         entry.file.patch = Some(body.to_owned());
         Ok(())
     }
-    fn untracked(entry: &mut Entry, file: working_file::WorkingFile) -> Result<()> {
+    fn untracked(
+        entry: &mut Entry,
+        file: working_file::WorkingFile,
+        remaining: usize,
+    ) -> Result<()> {
         let bytes = file.bytes;
         let Ok(body) = std::str::from_utf8(&bytes) else {
             mark(
@@ -398,12 +402,12 @@ mod current {
             );
             return Ok(());
         }
-        let lines: Vec<_> = body.split_terminator('\n').collect();
-        entry.file.additions = lines
-            .len()
+        let lines = body.split_terminator('\n');
+        let line_count = lines.clone().count();
+        entry.file.additions = line_count
             .try_into()
             .map_err(|_| invalid("File has too many lines"))?;
-        if lines.is_empty() {
+        if line_count == 0 {
             mark(&mut entry.file, Availability::Metadata, "Empty new file.");
             return Ok(());
         }
@@ -414,18 +418,34 @@ mod current {
             .replace('\t', "\\t")
             .replace('\r', "\\r")
             .replace('\n', "\\n");
-        let mut patch = format!(
-            "diff --git \"a/{name}\" \"b/{name}\"\nnew file mode {:o}\n--- /dev/null\n+++ \"b/{name}\"\n@@ -0,0 +1,{} @@\n",
-            file.mode,
-            lines.len()
+        let header = format!(
+            "diff --git \"a/{name}\" \"b/{name}\"\nnew file mode {:o}\n--- /dev/null\n+++ \"b/{name}\"\n@@ -0,0 +1,{line_count} @@\n",
+            file.mode
         );
+        const NO_NEWLINE: &str = "\\ No newline at end of file\n";
+        let tail_bytes = if body.ends_with('\n') {
+            0
+        } else {
+            1 + NO_NEWLINE.len()
+        };
+        let patch_size = header.len() + body.len() + line_count + tail_bytes;
+        if patch_size > remaining {
+            mark(
+                &mut entry.file,
+                Availability::Large,
+                "Workspace preview limit reached.",
+            );
+            return Ok(());
+        }
+        let mut patch = String::with_capacity(patch_size);
+        patch.push_str(&header);
         for line in lines {
             patch.push('+');
             patch.push_str(line);
             patch.push('\n');
         }
-        if !body.ends_with('\n') {
-            patch.push_str("\\ No newline at end of file\n");
+        if tail_bytes != 0 {
+            patch.push_str(NO_NEWLINE);
         }
         entry.file.patch = Some(patch);
         Ok(())
@@ -573,7 +593,9 @@ mod current {
             }
             if entry.file.layer == Layer::Untracked {
                 match working_file::read(&root_fd, Path::new(&entry.path), FILE_BYTES) {
-                    Ok(Some(bytes)) => untracked(entry, bytes)?,
+                    Ok(Some(bytes)) => {
+                        untracked(entry, bytes, PATCH_BYTES.min(TOTAL_BYTES - total))?
+                    }
                     Ok(None) => mark(
                         &mut entry.file,
                         Availability::Large,
@@ -590,13 +612,8 @@ mod current {
                 // `git diff` can leave both listings equal; compare the file itself.
                 let mut working_stamp = None;
                 if entry.file.layer == Layer::Unstaged && entry.file.change != Kind::Deleted {
-                    match working_file::read(&root_fd, Path::new(&entry.path), FILE_BYTES) {
-                        Ok(Some(_)) => {
-                            working_stamp = Some(
-                                working_file::stamp(&root_fd, Path::new(&entry.path))
-                                    .map_err(|_| changed())?,
-                            );
-                        }
+                    match working_file::diff_stamp(&root_fd, Path::new(&entry.path), FILE_BYTES) {
+                        Ok(Some(stamp)) => working_stamp = Some(stamp),
                         Ok(None) => {
                             mark(
                                 &mut entry.file,
@@ -605,6 +622,7 @@ mod current {
                             );
                             continue;
                         }
+                        Err(error @ CheckpointError::WorkspaceChanged(_)) => return Err(error),
                         Err(error) => {
                             mark(
                                 &mut entry.file,

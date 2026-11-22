@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { motionReduced } from '@/lib/motion-preference'
 
 // The reveal advances at most once per step: every reveal re-renders and re-parses the streaming
@@ -8,6 +8,12 @@ const STEP_MS = 48
 // Each step reveals this share of the backlog, so a burst drains about as fast as it did when the
 // reveal stepped on every frame.
 const CATCH_UP_STEPS = 3
+// A short arrival fits in one reveal. Splitting it over several frames repeatedly
+// parses and lays out the same line while waiting for the next provider update.
+const SHORT_ARRIVAL = 32
+
+/** A modal covers this transcript while the engine continues ingesting its reply. */
+export const ReplyCoveredContext = createContext(false)
 
 function endOfWord(text: string, index: number): number {
   const next = text.slice(index).search(/\s/)
@@ -20,16 +26,27 @@ function endOfWord(text: string, index: number): number {
  * Settled text, text that is not an extension of what is shown, reduced motion and a
  * hidden window (which draws no frames to pace over) all show the full text at once.
  */
-export function usePacedText(text: string, streaming: boolean): string {
+export function usePacedText(text: string, streaming: boolean) {
+  const covered = useContext(ReplyCoveredContext)
+  const wasCovered = useRef(false)
+  const caughtUp = useRef<string | undefined>(undefined)
   const [shown, setShown] = useState(streaming ? 0 : text.length)
   const shownRef = useRef(shown)
   const previousText = useRef(text)
   const lastStep = useRef<number | undefined>(undefined)
 
   useEffect(() => {
+    if (covered) {
+      wasCovered.current = true
+      return
+    }
+    const resume = wasCovered.current
+    wasCovered.current = false
+    if (resume) caughtUp.current = text
+    else if (caughtUp.current !== text) caughtUp.current = undefined
     const extendsPrevious = text.startsWith(previousText.current.slice(0, shownRef.current))
     previousText.current = text
-    if (!streaming || !extendsPrevious || motionReduced() || document.hidden) {
+    if (!streaming || resume || !extendsPrevious || motionReduced() || document.hidden) {
       shownRef.current = text.length
       setShown(text.length)
       return
@@ -40,15 +57,19 @@ export function usePacedText(text: string, streaming: boolean): string {
       if (backlog <= 0) return
       if (lastStep.current === undefined || time - lastStep.current >= STEP_MS) {
         lastStep.current = time
-        const target = shownRef.current + Math.max(2, Math.ceil(backlog / CATCH_UP_STEPS))
+        const target = shownRef.current + Math.max(SHORT_ARRIVAL, Math.ceil(backlog / CATCH_UP_STEPS))
         shownRef.current = Math.min(text.length, endOfWord(text, target))
         setShown(shownRef.current)
       }
-      frame = requestAnimationFrame(step)
+      if (shownRef.current < text.length) frame = requestAnimationFrame(step)
     }
-    frame = requestAnimationFrame(step)
+    if (shownRef.current < text.length) frame = requestAnimationFrame(step)
     return () => cancelAnimationFrame(frame)
-  }, [text, streaming])
+  }, [text, streaming, covered])
 
-  return streaming ? text.slice(0, shown) : text
+  if (covered) return { text: previousText.current.slice(0, shown), fadeWords: streaming && shown > 0 }
+  // Text received behind a modal is already history. Paint it in one pass on return;
+  // only later, newly visible arrivals should start word animations.
+  if (wasCovered.current || caughtUp.current === text) return { text, fadeWords: false }
+  return { text: streaming ? text.slice(0, shown) : text, fadeWords: streaming }
 }

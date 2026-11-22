@@ -471,3 +471,51 @@ test('transient construction reads do not retain chunks and fence invalid or sup
   assert.equal(state.usage().pending, 0)
   state.reset('epoch', 'session')
 })
+
+test('extending a retained raw range preserves exact escaped cost without re-encoding its old body', async (t) => {
+  const original = '\uFEFF🙂"\\\n'.repeat(4000)
+  const originalBytes = Buffer.byteLength(original)
+  const state = new HistoryTextState('epoch', 'session', async () => chunk(original, { total: originalBytes }))
+  let previous = ref
+  let value = descriptor(ref, '', String(originalBytes))
+  state.descriptor(value, 1)
+  await state.request(ref, { kind: 'head' })
+
+  // The public encoder also accounts for all new descriptors, headers and fragments.
+  const encode = TextEncoder.prototype.encode
+  let encodedCharacters = 0
+  const counter = t.mock.method(TextEncoder.prototype, 'encode', (input) => {
+    encodedCharacters += input?.length ?? 0
+    return encode.call(encoder, input)
+  })
+  let expected = original
+  for (let sequence = 2; sequence < 22; sequence++) {
+    const fragment = '\t🙂"'
+    expected += fragment
+    const textRef = { id: ref.id, revision: String(sequence) }
+    value = descriptor(textRef, '', String(Buffer.byteLength(expected)))
+    state.append(
+      {
+        kind: 'contentAppended',
+        sessionId: 'session',
+        itemId: 'item',
+        field: 'output',
+        previousRevision: previous.revision,
+        value,
+        fragment,
+        trimStartBytes: 0,
+        outputDroppedBytes: 0
+      },
+      sequence
+    )
+    previous = textRef
+  }
+  counter.mock.restore()
+  assert.ok(encodedCharacters < original.length, 'all 20 appends together encode less than one old body')
+  assert.equal(state.text(previous, '0', value.byteLength), expected)
+  const charge = [value, ...state.chunks(previous)].reduce(
+    (sum, part) => sum + Buffer.byteLength(JSON.stringify(part)),
+    0
+  )
+  assert.equal(state.usage().bytes, charge)
+})

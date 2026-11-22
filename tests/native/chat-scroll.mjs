@@ -8,7 +8,11 @@ const message = (app) => app.browser.$('textarea[aria-label="Message"]')
 const metrics = (app) =>
   app.browser.execute((selector) => {
     const element = document.querySelector(selector)
-    return { top: element.scrollTop, distance: element.scrollHeight - element.clientHeight - element.scrollTop }
+    return {
+      top: element.scrollTop,
+      distance: element.scrollHeight - element.clientHeight - element.scrollTop,
+      mask: getComputedStyle(element).maskImage
+    }
   }, scroller)
 const atEnd = (app) => until(async () => Math.abs((await metrics(app)).distance) <= 2, 'following the latest content')
 const latestStatus = async (app) => (await app.browser.$$('[data-turn-status]')).at(-1).getAttribute('data-turn-status')
@@ -38,6 +42,7 @@ export async function chatScroll(app) {
   }, scroller)
   await atEnd(app)
   await waitForHistoryContent(app.browser)
+  assert.equal((await metrics(app)).mask, 'none', 'the empty padded end does not need a mask')
   await app.appearance('following')
   await app.browser.executeAsync((selector, done) => {
     const element = document.querySelector(selector)
@@ -61,6 +66,7 @@ export async function chatScroll(app) {
   await app.browser.$('button=Jump to latest').waitForDisplayed()
   const reading = await metrics(app)
   assert.ok(reading.distance >= 200, 'the reader is away from the live end')
+  assert.match(reading.mask, /gradient/, 'the reading edge still fades under the composer')
   await app.appearance('reading')
   await app.gate('continue')
   await until(() => app.state().then((status) => status === 'completed'), 'completion while reading older content')

@@ -39,6 +39,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
     if (!current) this.open()
     else if (epoch !== value.epoch || before !== current.workspace) {
       this.generation++
+      this.publish({ sessionId: id, pending: true })
       this.refresh()
     }
   }
@@ -62,7 +63,9 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
     const enteringChanges = !!sessionId && showingChanges && !this.showingChanges
     this.showingChanges = !!sessionId && showingChanges
     if (sessionId === this.state.sessionId) {
-      if (enteringChanges) this.refresh()
+      // An opening read already supplies the list. A tool switch need not
+      // schedule a second full query while that read is in flight.
+      if (enteringChanges && !this.state.pending) this.refresh()
       return
     }
     this.generation++
@@ -71,10 +74,10 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
     this.pump()
   }
   refresh = () => {
-    const { sessionId, pending } = this.state
+    const { sessionId, pending, snapshot } = this.state
     if (this.closed || !sessionId) return
     this.queued = true
-    if (!pending) this.publish({ sessionId, pending: true })
+    if (!pending) this.publish({ sessionId, pending: true, snapshot })
     this.pump()
   }
   private pump() {

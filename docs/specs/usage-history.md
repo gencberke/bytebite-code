@@ -152,6 +152,8 @@ Updating a price is a code change to that table.
 
 ## Bounded reading
 
+Settings reads history when Cost or Tokens is first shown on a visit. Opening Limits alone only refreshes plan limits.
+
 - Only transcripts whose modification time is no earlier than one hour before
   the window start are opened; a file not written since cannot hold a later
   record.
