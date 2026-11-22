@@ -23,7 +23,7 @@ export function TurnActivityLine({ label }: { label: string }) {
 /**
  * The line that ends a turn while it works: the ring that marks an agent at work in the sidebar,
  * then "Working". The owner brought it back without the hourglass and chose the ring
- * (2026-11-20, GEN-130); with reduced motion the ring stands still.
+ * (2026-11-20, GEN-130); the ring is dashed and stationary.
  */
 export function TurnWorkingLine() {
   return (

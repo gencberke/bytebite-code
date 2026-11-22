@@ -82,19 +82,24 @@ export async function appearanceSettings(app) {
   await app.setup()
   await app.send('Keep working while I change the motion setting')
   await app.partial()
-  const spinner = () => browser.$('[data-slot="session-state-icon"] .animate-spin')
-  await spinner().waitForExist()
-  assert.equal((await spinner().getCSSProperty('animation-name')).value, 'none')
+  const ring = browser.$('[data-slot="session-state-icon"] [data-slot="working-ring"]')
+  const workingLabel = browser.$('[data-slot="turn-bar"] .text-breathe')
+  await ring.waitForExist()
+  assert.notEqual((await ring.$('circle').getCSSProperty('stroke-dasharray')).value, 'none')
+  assert.equal((await ring.getCSSProperty('animation-name')).value, 'none')
+  assert.equal((await workingLabel.getCSSProperty('animation-name')).value, 'none')
   const systemReduced = await browser.execute(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
   app.result.systemReducedMotion = systemReduced
   await openAppearance()
   await chooseMotion('System', null)
   await closeSettings()
-  assert.equal((await spinner().getCSSProperty('animation-name')).value === 'none', systemReduced)
+  assert.equal((await workingLabel.getCSSProperty('animation-name')).value === 'none', systemReduced)
   await openAppearance()
   await chooseMotion('Full', 'full')
   await closeSettings()
-  assert.notEqual((await spinner().getCSSProperty('animation-name')).value, 'none')
+  assert.notEqual((await workingLabel.getCSSProperty('animation-name')).value, 'none')
+  assert.equal((await ring.getCSSProperty('animation-name')).value, 'none')
+  await browser.$('[data-slot="turn-activity-line"]').saveScreenshot(join(app.output, 'app-working-ring.png'))
   await app.gate('continue')
   await app.terminal('completed', { expand: false })
 
@@ -138,6 +143,6 @@ export async function appearanceSettings(app) {
   await browser.url(origin)
   await browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
   app.result.assertions.push(
-    'Full is the default. System follows the webview media query, Full and Reduced override it on the working indicator, and Reduced persists across restart. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
+    'Full is the default. System follows the webview media query, Full and Reduced override it on the elapsed-time label; the dashed working ring stays still, and Reduced persists across restart. Transparency is one choice that reaches the shell behind Settings and Settings itself, and its controls match in light and dark.'
   )
 }

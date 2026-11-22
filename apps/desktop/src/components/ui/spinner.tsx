@@ -18,18 +18,27 @@ function Spinner({ className, ...props }: ComponentProps<typeof LoaderCircle>) {
   )
 }
 
-/** The ring that marks an agent at work: a session's state, the count in the status bar. */
-function WorkingRing({ className, ...props }: ComponentProps<'span'>) {
+/** A stationary dashed ring shared by the session state and its working line. */
+function WorkingRing({ className, ...props }: ComponentProps<'svg'>) {
   return (
-    <span
+    <svg
+      viewBox="0 0 12 12"
       data-slot="working-ring"
       aria-hidden="true"
-      className={cn(
-        'block size-3 shrink-0 animate-spin rounded-full border-2 border-agent-working border-t-transparent motion-safe:will-change-transform motion-reduce:animate-none',
-        className
-      )}
+      className={cn('block size-3 shrink-0 text-agent-working', className)}
       {...props}
-    />
+    >
+      <circle
+        cx="6"
+        cy="6"
+        r="5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        pathLength="60"
+        strokeDasharray="6 4"
+      />
+    </svg>
   )
 }
 

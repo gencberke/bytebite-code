@@ -765,7 +765,7 @@
 }
 
 /* Continuous working indicators composite the full native glass at display rate. */
-[data-window-material='liquidGlass'] :is([data-slot='working-ring'], [data-slot='tool-run-summary'], .text-breathe) {
+[data-window-material='liquidGlass'] :is([data-slot='tool-run-summary'], .text-breathe) {
   animation: none;
   will-change: auto;
 }

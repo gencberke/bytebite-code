@@ -226,7 +226,7 @@ visible macOS test session and permission for native keyboard or Accessibility
 input respectively. Routine teardown uses an acceptance-only shutdown command.
 
 `pnpm test:native --ui-parity --case appearance` checks the Full default, the
-working indicator in System, Full and Reduced, and the saved choice after
+stationary working ring, the elapsed-time label in System, Full and Reduced, and the saved choice after
 Quit and restart. The native Motion run with macOS Reduce motion on is recorded
 in [GEN-142](https://linear.app/gencberke/issue/GEN-142). The case also checks
 the disabled transparency controls in the opaque state and captures the app

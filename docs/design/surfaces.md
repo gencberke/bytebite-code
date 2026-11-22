@@ -69,7 +69,7 @@ D-43 removes the Current work, Next turn and unavailable-steering explanation
 paragraphs above the composer and the duplicate ordinary Working activity line.
 Keep the Turn status and actionable Stop/queue/Resume and guidance
 receipts; the model/options controls already provide the relevant choices.
-D-55 brings a working line back: a working Turn ends with the sidebar's ring
+D-55 brings a working line back: a working Turn ends with the sidebar's stationary dashed ring
 and "Working". It also keeps Stop in the composer while a draft is written
 (no separate Stop above it) and drops the launch's Connection details row
 ([GEN-140](https://linear.app/gencberke/issue/GEN-140)).

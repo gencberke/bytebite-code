@@ -238,9 +238,9 @@ export async function runAcceptance({ service, binary, run, workspaceRoot, only 
         })
         assert.equal(await test.browser.execute(() => document.activeElement?.getAttribute('aria-label')), 'Message')
         const animation = await test.browser
-          .$('[data-slot="session-state-icon"] .animate-spin')
+          .$('[data-slot="session-state-icon"] [data-slot="working-ring"]')
           .getCSSProperty('animation-name')
-        assert.equal(animation.value === 'none', motion === 'reduced')
+        assert.equal(animation.value, 'none')
         await test.capture(`${theme}-${motion}-focused-stream`)
       }
     }
