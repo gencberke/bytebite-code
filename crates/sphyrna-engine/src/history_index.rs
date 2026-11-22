@@ -554,6 +554,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
                 output: put_text(tx, session, owner, "output", &work.output)?,
                 output_dropped_bytes: work.output_dropped_bytes,
                 change_count,
+                action: work.action.clone(),
             }),
             revision,
         )

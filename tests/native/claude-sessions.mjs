@@ -193,9 +193,12 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.match(receipt, allow ? /Allow once/ : /Deny/)
           assert.match(receipt, /Resolved/)
           const work = (await app.browser.$$('[data-slot="tool-run"]').map((run) => run.getText())).join('\n')
-          if (allow) assert.doesNotMatch(work, /declined|Did not/)
-          else {
+          if (allow) {
+            assert.doesNotMatch(work, /declined|Did not/)
+            assert.match(work, /Edited 1 file/, 'the Write call reads as an edit, not "Used 1 tool"')
+          } else {
             assert.match(work, /declined|Did not/)
+            assert.match(work, /Did not edit 1 file/, 'a declined Write is not counted as an edit')
             assert.doesNotMatch(work, /failed/i)
           }
           const saved = inspect(app).history.sessions[0]

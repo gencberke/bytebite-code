@@ -57,7 +57,9 @@ export function ToolLine({
   const failed = call.status === 'failed'
   const hasDetail = hasContent ?? Boolean(call.command || call.input || call.output)
 
-  const label = (
+  const label = call.intent ? (
+    <span className="min-w-0 truncate text-chat-foreground">{call.intent}</span>
+  ) : (
     <>
       <span className="shrink-0">{call.verb}</span>
       <span className="min-w-0 truncate text-chat-foreground">{call.target}</span>

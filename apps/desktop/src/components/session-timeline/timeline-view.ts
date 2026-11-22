@@ -27,6 +27,8 @@ export type ToolCallView = {
   /** Past or present tense verb shown faint before the target: "Ran", "Read", "Tried to list". */
   verb: string
   target: string
+  /** The provider's own one-line description of the call; shown in place of the verb and target. */
+  intent?: string
   status: 'running' | 'succeeded' | 'failed' | 'interrupted' | 'declined' | 'unknown'
   exitCode?: number
   durationLabel?: string

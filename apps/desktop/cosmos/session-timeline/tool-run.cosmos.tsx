@@ -8,5 +8,6 @@ export default galleryFixtures(fixtures, [
   'openLinesWithOutput',
   'externalToolsRunning',
   'externalToolsSettled',
+  'classifiedRun',
   'openReasoning'
 ])

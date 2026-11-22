@@ -133,6 +133,15 @@ that uncertainty visible and retire the dead response path. Do not retry it on a
 new runtime or report execution success from the local click alone. Late native
 events cannot reopen a settled Turn or make a closed Request answerable.
 
+### Command actions
+
+Codex reports `commandActions` with each `commandExecution` (GEN-212). When every
+action reads, every action lists files or every action searches, the command
+Item carries a read, list or search action whose target is the file, folder or
+query (relative to the command's folder); the title stays the full command,
+shown when the line opens. Mixed, empty or `unknown` actions leave a plain
+command.
+
 ### MCP calls and web activity
 
 Following the pinned T3 Code adapter in

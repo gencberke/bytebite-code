@@ -1,66 +1,76 @@
 // The words of tool runs: the verb before each call's target and the sentence over a run
-// ("Ran 2 commands and edited 1 file"). The fixtures' samples use the same forms.
+// ("Listed 1 directory, ran 1 command, and read 1 file"). The fixtures' samples use the same forms.
 import type { ToolCallKind, ToolCallView } from './timeline-view'
 
 type Status = ToolCallView['status']
+type Family = Exclude<ToolCallKind, 'mcp'>
 
-const verbs: Record<'command' | 'edit' | 'other', Record<Exclude<Status, 'unknown'>, string>> = {
-  command: {
-    running: 'Running',
-    succeeded: 'Ran',
-    failed: 'Tried to run',
-    interrupted: 'Ran',
-    declined: 'Did not run'
-  },
-  edit: {
-    running: 'Editing',
-    succeeded: 'Edited',
-    failed: 'Tried to edit',
-    interrupted: 'Edited',
-    declined: 'Did not edit'
-  },
-  other: { running: 'Using', succeeded: 'Used', failed: 'Tried to use', interrupted: 'Used', declined: 'Did not use' }
+const tenses = (running: string, done: string, verb: string): Record<Exclude<Status, 'unknown'>, string> => ({
+  running,
+  succeeded: done,
+  failed: `Tried to ${verb}`,
+  interrupted: done,
+  declined: `Did not ${verb}`
+})
+
+const verbs: Record<Family, Record<Exclude<Status, 'unknown'>, string>> = {
+  command: tenses('Running', 'Ran', 'run'),
+  read: tenses('Reading', 'Read', 'read'),
+  list: tenses('Listing', 'Listed', 'list'),
+  search: tenses('Searching', 'Searched', 'search'),
+  edit: tenses('Editing', 'Edited', 'edit'),
+  web: tenses('Searching', 'Searched', 'search'),
+  other: tenses('Using', 'Used', 'use')
 }
 
-const webVerbs: Record<Exclude<Status, 'unknown'>, string> = {
-  running: 'Searching',
-  succeeded: 'Searched',
-  failed: 'Tried to search',
-  interrupted: 'Searched',
-  declined: 'Did not search'
-}
-
-const family = (kind: ToolCallKind) => (kind === 'command' || kind === 'edit' ? kind : 'other')
+const family = (kind: ToolCallKind): Family => (kind === 'mcp' ? 'other' : kind)
 
 /** The verb before a call's target. An unconfirmed outcome says so instead of guessing a verb. */
 export function toolCallVerb(kind: ToolCallKind, status: Status) {
   if (status === 'unknown') return 'Outcome unconfirmed'
-  return kind === 'web' ? webVerbs[status] : verbs[family(kind)][status]
+  return verbs[family(kind)][status]
 }
 
-const nouns = {
-  command: ['command', 'commands'],
-  edit: ['file', 'files'],
-  other: ['tool', 'tools']
-} as const
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const times = (n: number) => (n === 1 ? 'once' : `${n} times`)
 
-const count = (n: number, kind: keyof typeof nouns) => `${n} ${nouns[kind][n === 1 ? 0 : 1]}`
+/** The counted object after a family's verb: "3 files", "code twice". */
+const counted: Record<Family, (n: number) => string> = {
+  command: (n) => plural(n, 'command', 'commands'),
+  read: (n) => plural(n, 'file', 'files'),
+  list: (n) => plural(n, 'directory', 'directories'),
+  search: (n) => `code ${times(n)}`,
+  edit: (n) => plural(n, 'file', 'files'),
+  web: (n) => `the web ${times(n)}`,
+  other: (n) => plural(n, 'tool', 'tools')
+}
 
 function sentence(parts: string[]) {
-  const text = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : (parts[0] ?? '')
+  const text =
+    parts.length > 2
+      ? `${parts.slice(0, -1).join(', ')}, and ${parts.at(-1)}`
+      : parts.length === 2
+        ? `${parts[0]} and ${parts[1]}`
+        : (parts[0] ?? '')
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-/** One sentence over a run of calls: "Running 2 commands" while live, "Ran 1 command and edited 1 file" after. */
+/** One sentence over a run of calls: "Running 2 commands" while live, "Ran 1 command and read 1 file" after. */
 export function toolRunSummary(calls: Pick<ToolCallView, 'kind' | 'status' | 'target'>[], live: boolean) {
   const only = calls.length === 1 ? calls[0] : undefined
   if (only?.status === 'unknown') return `Outcome unconfirmed · ${only.target}`
-  const tally = new Map<keyof typeof nouns, number>()
-  for (const call of calls) tally.set(family(call.kind), (tally.get(family(call.kind)) ?? 0) + 1)
   const unconfirmed = calls.filter((call) => call.status === 'unknown').length
+  // A declined call did nothing, so a settled run counts it only when nothing else ran;
+  // the run reports its declined calls on their own line.
+  const acted = live ? calls : calls.filter((call) => call.status !== 'declined')
+  const counting = acted.length ? acted : calls
+  const tense = acted.length ? 'succeeded' : 'declined'
+  const tally = new Map<Family, number>()
+  for (const call of counting) tally.set(family(call.kind), (tally.get(family(call.kind)) ?? 0) + 1)
   const kinds = [...tally.keys()]
+  const liveKind = kinds.length === 1 ? kinds[0]! : 'other'
   const text = live
-    ? `${verbs[kinds.length === 1 ? kinds[0]! : 'other'].running} ${count(calls.length, kinds.length === 1 ? kinds[0]! : 'other')}`
-    : sentence(kinds.map((kind) => `${verbs[kind].succeeded.toLowerCase()} ${count(tally.get(kind)!, kind)}`))
+    ? `${verbs[liveKind].running} ${counted[liveKind](calls.length)}`
+    : sentence(kinds.map((kind) => `${verbs[kind][tense].toLowerCase()} ${counted[kind](tally.get(kind)!)}`))
   return unconfirmed ? `${text} · ${unconfirmed} outcome unconfirmed` : text
 }

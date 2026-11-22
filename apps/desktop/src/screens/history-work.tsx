@@ -22,8 +22,10 @@ const groupedTool = (item: HistoryItem) =>
 function callHeader(item: HistoryItem, active: boolean): ToolCallView {
   const status = item.work?.status
   const outcome = !status || status === 'unconfirmed' || (!active && status === 'running') ? 'unknown' : status
+  const action = item.work?.action
   const kind =
-    item.kind === 'fileChange'
+    action?.kind ??
+    (item.kind === 'fileChange'
       ? 'edit'
       : item.kind === 'commandExecution'
         ? 'command'
@@ -31,13 +33,14 @@ function callHeader(item: HistoryItem, active: boolean): ToolCallView {
           ? 'mcp'
           : item.kind === 'webSearch'
             ? 'web'
-            : 'other'
+            : 'other')
   return {
     id: item.id,
     kind,
     status: outcome,
     verb: toolCallVerb(kind, outcome),
-    target: item.work?.title.preview ?? ''
+    target: action?.target || (item.work?.title.preview ?? ''),
+    intent: action?.intent
   }
 }
 const FileChange = memo(function FileChange({
@@ -121,12 +124,13 @@ const Tool = memo(function Tool({
   const work = item.work!
   const title = useHistoryText(history, work.title, sequence)
   const header = callHeader(item, active)
-  const command = item.kind === 'commandExecution' ? title.text : undefined
+  // A shell command's full text is its title, whichever provider ran it.
+  const command = item.kind === 'commandExecution' || work.action?.kind === 'command' ? title.text : undefined
   return (
     <HistoryContent view={title} onRetry={title.retry}>
       {title.text !== undefined ? (
         <ToolLine
-          call={{ ...header, target: title.text, command }}
+          call={{ ...header, target: work.action?.target || title.text, command }}
           hasContent={
             !!command ||
             (hasToolInput(item.kind) && item.text.byteLength !== '0') ||

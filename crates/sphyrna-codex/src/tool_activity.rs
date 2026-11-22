@@ -118,6 +118,7 @@ fn work(
         status,
         output,
         output_dropped_bytes,
+        action: None,
         changes: vec![],
     }
 }

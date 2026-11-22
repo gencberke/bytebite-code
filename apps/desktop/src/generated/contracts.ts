@@ -125,7 +125,19 @@ export type FileChange = { path: string, change: string, diff: string, };
 
 export type WorkStatus = "unconfirmed" | "running" | "succeeded" | "failed" | "declined" | "interrupted";
 
-export type WorkItem = { title: string, status: WorkStatus, output: string, outputDroppedBytes: number, changes: Array<FileChange>, };
+export type WorkItem = { title: string, status: WorkStatus, output: string, outputDroppedBytes: number, changes: Array<FileChange>, action?: ToolAction, };
+
+export type ToolActionKind = "command" | "read" | "list" | "search" | "edit" | "web" | "mcp";
+
+export type ToolAction = { kind: ToolActionKind, 
+/**
+ * The file, folder, pattern, query or command shown after the verb; empty when unknown.
+ */
+target: string, 
+/**
+ * The provider's own one-line description of the call, when it wrote one.
+ */
+intent?: string, };
 
 export type ApprovalOption = { id: string, label: string, detail: string, };
 
@@ -223,7 +235,7 @@ export type HistoryTextValue = { preview: string, complete: boolean, byteLength:
 
 export type HistoryTextChunk = { epoch: string, sequence: number, sessionId: string, textRef: HistoryTextRef, startByte: string, endByte: string, totalBytes: string, text: string, beforeCursor: string | null, afterCursor: string | null, hasEarlier: boolean, hasLater: boolean, };
 
-export type HistoryWorkItem = { title: HistoryTextValue, status: WorkStatus, output: HistoryTextValue, outputDroppedBytes: number, changeCount: number, };
+export type HistoryWorkItem = { title: HistoryTextValue, status: WorkStatus, output: HistoryTextValue, outputDroppedBytes: number, changeCount: number, action?: ToolAction, };
 
 export type HistoryItem = { attachments?: Array<MessageAttachment>, id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, };
 
