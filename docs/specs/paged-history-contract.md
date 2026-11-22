@@ -237,6 +237,7 @@ decoded body, charge only the added and removed JSON bytes and leave the
 surviving text unencoded.
 When the retained command output trims its start, its large-text display blocks
 stay mounted and show the updated literal text and dropped-byte notice.
+Adjacent identical blocks share the same displayed text value.
 Offscreen layout deferral uses the logical line height where the entire
 monospace ASCII line fits. On first opening settled output, a run of identical
 blocks can use one measured height at the matching width and font size, if

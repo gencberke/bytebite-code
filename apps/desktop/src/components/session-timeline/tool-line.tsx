@@ -112,7 +112,7 @@ const OUTPUT_WIDE_CONTAINMENT = '@min-[132ch]/command-output:[content-visibility
 
 function outputSegments(text: string) {
   if (text.length < OUTPUT_SEGMENT_THRESHOLD) return null
-  const segments = []
+  const segments: { value: string; lines: number; containment?: string }[] = []
   let start = 0
   while (start < text.length) {
     let end = start
@@ -126,6 +126,13 @@ function outputSegments(text: string) {
       lines++
     }
     const value = text.slice(start, end)
+    const previous = segments.at(-1)
+    // Reuse one decoded value for adjacent identical blocks before rendering their text.
+    if (previous?.value === value) {
+      segments.push(previous)
+      start = end
+      continue
+    }
     // Intrinsic height counts logical lines. The whole line must fit to preserve scroll geometry.
     const ascii = longestLine <= 128 && !/[^ -~\r\n]|\r(?!\n)/.test(value)
     const containment = ascii ? (longestLine <= 64 ? OUTPUT_NARROW_CONTAINMENT : OUTPUT_WIDE_CONTAINMENT) : undefined
