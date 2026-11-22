@@ -48,7 +48,8 @@ or enforce that restriction on arbitrary values.
   or a field that does not decode uses its default (System, Neutral, all three off, Medium,
   Frosted, Full motion), so a value from another version never blocks startup. The UI saves it
   with `saveSetting` and applies mode, theme and motion to the page; the host reads it at
-  startup and on every change to set the window's light/dark and the native material.
+  startup, updates native light/dark when mode changes, and replaces the native
+  material only when the transparency choice changes.
   On macOS, Off uses an opaque native window backing. Enabling a material makes
   the window non-opaque so the material can show through the selected surfaces;
   its backing is the window color at 1% alpha, not clear, because fully clear

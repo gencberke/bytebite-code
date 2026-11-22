@@ -84,6 +84,15 @@ mod enabled {
     #[cfg(target_os = "macos")]
     pub(crate) fn record_window_opacity(opaque: bool) {
         if let Some(dir) = control_dir() {
+            // Record each backing application before publishing its latest state.
+            use std::io::Write;
+            if let Ok(mut log) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("window-backing-history"))
+            {
+                let _ = writeln!(log, "{opaque}");
+            }
             let _ = std::fs::write(dir.join("window-opaque"), opaque.to_string());
         }
     }

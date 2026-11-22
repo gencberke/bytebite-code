@@ -26,14 +26,17 @@ pub fn saved(engine: &Engine) -> AppearancePreferences {
         .unwrap_or_default()
 }
 
-pub fn apply(window: &WebviewWindow, preferences: &AppearancePreferences) {
-    let theme = match preferences.mode {
+fn apply_theme(window: &WebviewWindow, mode: AppearanceMode) {
+    let theme = match mode {
         AppearanceMode::System => None,
         AppearanceMode::Light => Some(Theme::Light),
         AppearanceMode::Dark => Some(Theme::Dark),
     };
     let _ = window.set_theme(theme);
-    let material = match preferences.translucency {
+}
+
+fn apply_material(window: &WebviewWindow, translucency: Translucency) {
+    let material = match translucency {
         Translucency::Off => None,
         // The system's sidebar material: text over a busy desktop keeps its contrast in light and
         // dark. Liquid Glass lets more of the desktop through and reads lighter in dark mode;
@@ -126,7 +129,8 @@ pub fn follow(engine: Engine, window: WebviewWindow) {
     // Subscribe before reading, so a change between the two is not missed.
     let mut events = engine.subscribe().events;
     let mut current = saved(&engine);
-    apply(&window, &current);
+    apply_theme(&window, current.mode);
+    apply_material(&window, current.translucency);
     tauri::async_runtime::spawn(async move {
         loop {
             let next = match events.recv().await {
@@ -144,10 +148,14 @@ pub fn follow(engine: Engine, window: WebviewWindow) {
                 Err(RecvError::Lagged(_)) => saved(&engine),
                 Err(RecvError::Closed) => break,
             };
-            if next != current {
-                current = next;
-                apply(&window, &current);
+            if next.mode != current.mode {
+                apply_theme(&window, next.mode);
             }
+            // Tauri replaces the native material view on every set_effects call.
+            if next.translucency != current.translucency {
+                apply_material(&window, next.translucency);
+            }
+            current = next;
         }
     });
 }
