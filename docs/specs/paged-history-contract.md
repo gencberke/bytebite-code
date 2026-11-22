@@ -221,6 +221,8 @@ Redundant chunks retire without removing the descriptor/revision fence; complete
 previews already charged to a descriptor page do not allocate another lease.
 Chunk validation reuses a bounded UTF-8 buffer. Cache admission uses validated byte
 lengths and exact JSON escape charges without allocating a second serialized body.
+Single-body changes charge the difference for that body before publishing it.
+Refused admission preserves the previous body and the shared budget.
 Materializing already validated ranges can reuse their text charges. Overlaps
 and normalized text use the exact charge for the resulting body.
 An exact ready-body handoff reuses validated length and charge for decoded text.

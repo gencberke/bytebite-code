@@ -7,6 +7,7 @@ import type {
 } from '../generated/contracts'
 import {
   HistoryCacheBudget,
+  type HistoryCacheCost,
   HistoryReadPool,
   HISTORY_CACHE_BYTES,
   HISTORY_CACHE_ENTRIES,
@@ -55,6 +56,7 @@ function validateDescriptor(value: HistoryTextValue) {
  */
 export class HistoryTextState {
   private bodies = new Map<string, Body>()
+  private charge: HistoryCacheCost = { bytes: 0, entries: 0 }
   private pending = new Map<string, Promise<boolean>>()
   private transientPending = 0
   private waiting = new Map<AbortController, string>()
@@ -95,7 +97,8 @@ export class HistoryTextState {
     this.epoch = epoch
     this.sessionId = sessionId
     this.bodies.clear()
-    this.budget.replace(this, { bytes: 0, entries: 0 })
+    this.charge = { bytes: 0, entries: 0 }
+    this.budget.replace(this, this.charge)
     // Old requests still count against concurrency until their promises settle.
     this.changed()
   }
@@ -107,29 +110,33 @@ export class HistoryTextState {
     this.suspended = true
   }
   usage() {
-    return { ...this.cost(this.bodies.values()), pending: this.pending.size + this.transientPending }
+    return { ...this.charge, pending: this.pending.size + this.transientPending }
   }
-  private cost(bodies: Iterable<Body>) {
-    let bytes = 0
-    let entries = 0
-    for (const body of bodies) {
-      for (const value of [body.value, ...body.chunks]) {
-        let size = this.sizes.get(value)
-        if (size === undefined) {
-          size = historyEncodedBytes(value)
-          this.sizes.set(value, size)
-        }
-        bytes += size
-        entries++
-      }
+  private encodedSize(value: HistoryTextValue | HistoryTextChunk) {
+    let size = this.sizes.get(value)
+    if (size === undefined) {
+      size = historyEncodedBytes(value)
+      this.sizes.set(value, size)
     }
-    return { bytes, entries }
+    return size
   }
-  private install(id: string, body: Body) {
-    const next = new Map(this.bodies).set(id, body)
-    const usage = this.cost(next.values())
-    this.budget.replace(this, usage)
-    this.bodies = next
+  private bodyBytes(body: Body | undefined) {
+    if (!body) return 0
+    let bytes = this.encodedSize(body.value)
+    for (const chunk of body.chunks) bytes += this.encodedSize(chunk)
+    return bytes
+  }
+  private replaceBody(id: string, body?: Body) {
+    const previous = this.bodies.get(id)
+    const charge = {
+      bytes: this.charge.bytes - this.bodyBytes(previous) + this.bodyBytes(body),
+      entries: this.charge.entries - (previous ? previous.chunks.length + 1 : 0) + (body ? body.chunks.length + 1 : 0)
+    }
+    // Publish only after admission so reentrant listeners see the matching body and charge.
+    this.budget.replace(this, charge)
+    if (body) this.bodies.set(id, body)
+    else this.bodies.delete(id)
+    this.charge = charge
     this.changed(id)
   }
   descriptor(value: HistoryTextValue, sequence: number) {
@@ -146,7 +153,7 @@ export class HistoryTextState {
         }
       }
     }
-    this.install(value.textRef.id, {
+    this.replaceBody(value.textRef.id, {
       value,
       sequence,
       lifetime: same ? previous.lifetime : ++this.lifetime,
@@ -196,7 +203,7 @@ export class HistoryTextState {
         )
       : []
     if (chunks.length === body.chunks.length) return
-    this.install(textRef.id, {
+    this.replaceBody(textRef.id, {
       ...body,
       lifetime: ++this.lifetime,
       retentionRevision: body.retentionRevision + 1,
@@ -214,11 +221,7 @@ export class HistoryTextState {
         this.waiting.delete(controller)
       }
     }
-    const next = new Map(this.bodies)
-    next.delete(textRef.id)
-    this.budget.replace(this, this.cost(next.values()))
-    this.bodies = next
-    this.changed(textRef.id)
+    this.replaceBody(textRef.id)
   }
   /** A separate retained raw range continues to own its body after a lease ends. */
   releaseOrdinary(textRef: HistoryTextRef) {
@@ -298,7 +301,7 @@ export class HistoryTextState {
     const priorNotification = this.notifyingAppend
     this.notifyingAppend = update
     try {
-      this.install(textRef.id, {
+      this.replaceBody(textRef.id, {
         value: update.value,
         sequence,
         lifetime: ++this.lifetime,
@@ -332,8 +335,14 @@ export class HistoryTextState {
         retained: [...(next.get(range.textRef.id)?.retained ?? []), range]
       })
     }
-    this.budget.replace(this, this.cost(next.values()))
+    const charge = { bytes: 0, entries: 0 }
+    for (const body of next.values()) {
+      charge.bytes += this.bodyBytes(body)
+      charge.entries += body.chunks.length + 1
+    }
+    this.budget.replace(this, charge)
     this.bodies = next
+    this.charge = charge
     this.changed()
   }
   /** Return only a fully covered, bounded raw range; missing content is not empty. */
@@ -421,7 +430,7 @@ export class HistoryTextState {
         this.sizes.set(chunk, headerBytes + textBytes - 2)
         this.chunkTextSizes.set(chunk, textBytes)
         chunks.push(chunk)
-        this.install(textRef.id, { ...current, chunks })
+        this.replaceBody(textRef.id, { ...current, chunks })
         return true
       })
       .finally(() => {

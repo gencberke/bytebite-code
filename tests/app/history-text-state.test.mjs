@@ -225,6 +225,66 @@ test('independent text consumers share admission and pending-read budgets withou
   assert.deepEqual(budget.usage(), { bytes: 0, entries: 0 })
 })
 
+test('budget refusal keeps the previous revision, coverage and charge until a retry fits', async () => {
+  const budget = new HistoryCacheBudget()
+  const pageOwner = {}
+  const original = 'a🙂'
+  const retained = descriptor(ref, 'a', '5')
+  let notifications = 0
+  const state = new HistoryTextState(
+    'epoch',
+    'session',
+    async () => chunk(original, { total: 5 }),
+    () => notifications++,
+    budget
+  )
+  state.descriptor(retained, 10)
+  await state.request(ref, { kind: 'head' })
+  const sibling = descriptor({ id: 'other', revision: '1' }, 'independent', '11')
+  state.descriptor(sibling, 11)
+  const before = state.usage()
+  const beforeNotifications = notifications
+  const pageCharge = { bytes: HISTORY_TEXT_BYTES - before.bytes, entries: 1 }
+  budget.replace(pageOwner, pageCharge)
+  const charged = budget.usage()
+
+  const fragment = '"\n'
+  const nextRef = { ...ref, revision: 'two' }
+  const next = descriptor(nextRef, original + fragment, '7')
+  /** @type {Parameters<HistoryTextState['append']>[0]} */
+  const update = {
+    kind: 'contentAppended',
+    sessionId: 'session',
+    itemId: 'item',
+    field: 'text',
+    previousRevision: ref.revision,
+    value: next,
+    fragment,
+    trimStartBytes: 0,
+    outputDroppedBytes: null
+  }
+  assert.throws(() => state.append(update, 12), /exceeds its retained window/)
+  assert.equal(state.current(ref.id), retained)
+  assert.equal(state.text(ref, '0', '5'), original)
+  assert.equal(notifications, beforeNotifications)
+  assert.deepEqual(state.usage(), before)
+  assert.deepEqual(budget.usage(), charged)
+
+  budget.replace(pageOwner, { bytes: 4096, entries: 1 })
+  assert.equal(state.append(update, 12), true)
+  assert.equal(state.text(nextRef, '0', '7'), original + fragment)
+  assert.equal(state.current(sibling.textRef.id), sibling)
+  assert.equal(notifications, beforeNotifications + 1)
+  const bytes = [sibling, next, ...state.chunks(nextRef)].reduce(
+    (sum, value) => sum + Buffer.byteLength(JSON.stringify(value)),
+    0
+  )
+  assert.deepEqual(state.usage(), { bytes, entries: 3, pending: 0 })
+  assert.deepEqual(budget.usage(), { bytes: bytes + 4096, entries: 4 })
+  state.reset('next-epoch', 'next-session')
+  assert.deepEqual(budget.usage(), { bytes: 4096, entries: 1 })
+})
+
 test('matching append and Unicode trim preserve cached ranges and fence old reads', async () => {
   const original = 'α🙂'.repeat(200)
   const bytes = encoder.encode(original)
