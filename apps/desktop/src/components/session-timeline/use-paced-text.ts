@@ -29,6 +29,7 @@ function endOfWord(text: string, index: number): number {
 export function usePacedText(text: string, streaming: boolean) {
   const covered = useContext(ReplyCoveredContext)
   const wasCovered = useRef(false)
+  const checkpoint = useRef<string>(undefined)
   const caughtUp = useRef<string | undefined>(undefined)
   const [shown, setShown] = useState(streaming ? 0 : text.length)
   const shownRef = useRef(shown)
@@ -67,7 +68,17 @@ export function usePacedText(text: string, streaming: boolean) {
     return () => cancelAnimationFrame(frame)
   }, [text, streaming, covered])
 
-  if (covered) return { text: previousText.current.slice(0, shown), fadeWords: streaming && shown > 0 }
+  if (covered) {
+    // Bounded checkpoints prepare Markdown without drawing or waking React for each fragment.
+    if (streaming && text.length <= 64 * 1024 && Math.abs(text.length - (checkpoint.current?.length ?? shown)) >= 384)
+      checkpoint.current = text
+    return {
+      text: previousText.current.slice(0, shown),
+      fadeWords: streaming && shown > 0,
+      coveredSource: checkpoint.current
+    }
+  }
+  checkpoint.current = undefined
   // Text received behind a modal is already history. Paint it in one pass on return;
   // only later, newly visible arrivals should start word animations.
   if (wasCovered.current || caughtUp.current === text) return { text, fadeWords: false }

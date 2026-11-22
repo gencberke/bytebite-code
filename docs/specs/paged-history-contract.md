@@ -257,7 +257,11 @@ Streamed fragments render their row at most once per animation frame, or after 1
 when no frame comes; in a hidden window, which draws no frames and slows its timers,
 each fragment renders at once and its text shows without the paced reveal. The row's Markdown parses only its blocks that can still
 change, so per-fragment work does not grow with the message either; any other change to
-the row renders at once (GEN-176). While Settings covers the transcript its current reply stays at the last visible text. Closing Settings presents the latest answer, including any settlement or replacement.
+the row renders at once (GEN-176). While Settings covers the transcript its current reply stays at the last visible text. The renderer can prepare unseen, closed Markdown blocks at bounded source checkpoints
+without mounting them, drawing frames or animating the covered reply. Closing Settings
+presents the latest answer, including any settlement or replacement. A subsequent append
+keeps the revealed blocks mounted and fades only newly arriving text. Definitions whose
+meaning crosses blocks still require the whole document.
 
 When the engine identifies the final assistant Item, its mounted reply can move
 from Work to the answer slot with the same Markdown and surviving focus. The

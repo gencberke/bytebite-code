@@ -14,10 +14,12 @@ test('streamed text paces over frames in a visible window and shows at once in a
   // Animation frames run only when the test says a frame has passed.
   let frames = new Map<number, FrameRequestCallback>()
   let nextFrame = 0
+  let frameTime = 0
   const runFrame = () => {
+    frameTime += 50
     const due = frames
     frames = new Map()
-    for (const callback of due.values()) callback(0)
+    for (const callback of due.values()) callback(frameTime)
   }
   const globals = new Map<string, unknown>([
     ['window', window],
@@ -66,6 +68,47 @@ test('streamed text paces over frames in a visible window and shows at once in a
     await React.act(async () => root.render(covered(false, text + ' More text behind Settings.')))
     assert.equal(shown(), text + ' More text behind Settings.', 'closing the modal catches up immediately')
     assert.equal(container.querySelector('p')?.dataset.fade, 'false', 'missed words do not start animations on return')
+
+    const { AssistantMessage } = await import('../src/components/session-timeline/assistant-message')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const backlog = Array.from({ length: 20 }, (_, index) => `Paragraph ${index} with **emphasis**.\n\n`).join('')
+    for (const initial of ['', 'Visible before Settings.\n\n']) {
+      const renderReply = (covered: boolean, text: string, streaming = true) =>
+        React.act(async () =>
+          root.render(
+            <TooltipProvider key={initial}>
+              <ReplyCoveredContext.Provider value={covered}>
+                <AssistantMessage streaming={streaming} message={{ text, timeLabel: '' }} />
+              </ReplyCoveredContext.Provider>
+            </TooltipProvider>
+          )
+        )
+      await renderReply(!initial, initial)
+      await React.act(async () => runFrame())
+      await renderReply(true, initial + backlog)
+      assert.ok(!shown().includes('Paragraph 19'))
+      await renderReply(false, initial + backlog)
+      const messages = () => [...container.querySelectorAll('[data-slot="chat-markdown"] p')]
+      const caughtUp = messages()
+      assert.ok(caughtUp.at(-1)?.textContent?.includes('Paragraph 19 with emphasis.'))
+      await renderReply(false, initial + backlog + 'Fresh arrival.')
+      assert.ok(
+        caughtUp.every((node, i) => messages()[i] === node),
+        'the first append keeps the revealed paragraphs'
+      )
+      assert.ok(caughtUp.at(-1)?.querySelector('[data-word]') === null, 'caught-up text does not fade again')
+      await React.act(async () => runFrame())
+      assert.ok(messages().at(-1)?.querySelector('[data-word]')?.textContent?.includes('Fresh arrival.'))
+      const referenced = 'See [docs][id].\n\n' + backlog
+      await renderReply(true, referenced)
+      await renderReply(true, referenced + '[id]: https://example.com\n', false)
+      await renderReply(false, referenced + '[id]: https://example.com\n', false)
+      assert.equal(container.querySelector('a')?.href, 'https://example.com/')
+      await renderReply(true, initial + backlog)
+      await renderReply(true, 'Settled replacement.', false)
+      await renderReply(false, 'Settled replacement.', false)
+      assert.equal(shown(), 'Settled replacement.')
+    }
 
     Object.defineProperty(window.document, 'hidden', { configurable: true, value: true })
     const more = `${text} More text arrives while hidden.`

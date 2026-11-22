@@ -1,5 +1,6 @@
 import {
   createContext,
+  Fragment,
   memo,
   useContext,
   useEffect,
@@ -14,6 +15,7 @@ import {
 import Markdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/class-names'
+import { prepareCoveredMarkdown, type CoveredMarkdown } from './covered-markdown'
 import { ChatCodeBlock } from './chat-code-block'
 import {
   fileReferenceLabel,
@@ -150,9 +152,14 @@ type ChatMarkdownProps = {
   className?: string
   /** Fade in words as they arrive. For replies that are still streaming. */
   fadeWords?: boolean
+  streaming?: boolean
+  /** Latest source received while Settings holds the displayed text still. */
+  coveredSource?: string
 }
 
 const remarkPlugins = [remarkGfm]
+const renderDocument = (text: string) =>
+  Markdown({ children: text, remarkPlugins, components, urlTransform: chatUrlTransform })
 /** A whole document arrives at once: all of its text is one run. */
 const wholeRun: ArrivedRuns = { starts: [0] }
 
@@ -180,7 +187,7 @@ const MarkdownSource = memo(function MarkdownSource({
 
 /** Render the prepared terminal tail, keeping the same owner if its source changes. */
 const TerminalMarkdown = memo(function TerminalMarkdown({ text, markup }: { text: string; markup?: ReactElement }) {
-  return markup ?? Markdown({ children: text, remarkPlugins, components, urlTransform: chatUrlTransform })
+  return markup ?? renderDocument(text)
 })
 
 /**
@@ -259,23 +266,42 @@ const MarkdownBlockGroup = memo(
   function MarkdownBlockGroup({
     blocks,
     first,
+    ready,
     fadeWords,
     prepared
   }: {
     blocks: string[]
     first: number
+    ready?: CoveredMarkdown['sections']
     fadeWords?: boolean
     prepared?: PreparedMarkdownBlock
   }) {
-    return blocks.map((text, index) => (
-      <MarkdownBlock
-        key={first + index}
-        text={text}
-        fadeWords={fadeWords}
-        separated={first + index > 0}
-        prepared={prepared?.index === first + index ? prepared : undefined}
-      />
-    ))
+    const children = []
+    for (let offset = 0; offset < blocks.length;) {
+      const index = first + offset
+      const section = ready?.get(index)
+      if (section && section.blocks.every((source, i) => blocks[offset + i] === source)) {
+        children.push(
+          <Fragment key={index}>
+            {index > 0 && '\n'}
+            {section.markup}
+          </Fragment>
+        )
+        offset += section.blocks.length
+      } else {
+        children.push(
+          <MarkdownBlock
+            key={index}
+            text={blocks[offset]!}
+            fadeWords={fadeWords}
+            separated={index > 0}
+            prepared={prepared?.index === index ? prepared : undefined}
+          />
+        )
+        offset++
+      }
+    }
+    return children
   },
   (previous, next) =>
     previous.blocks === next.blocks && previous.first === next.first && previous.prepared === next.prepared
@@ -285,21 +311,30 @@ const MarkdownBlockGroup = memo(
  * Streamed text, block by block: each update parses only the blocks that can still change
  * and renders only blocks whose text changed, so its cost does not grow with the message.
  */
-function StreamedMarkdown({ text, fadeWords }: { text: string; fadeWords?: boolean }) {
+function StreamedMarkdown({ text, fadeWords, streaming, coveredSource }: ChatMarkdownProps) {
   // Each state is derived from the one before it and its own source only, so a render React
   // discards leaves nothing wrong behind: text that does not extend it starts again.
   const blocks = useRef<MarkdownBlocks | undefined>(undefined)
   const committed = useRef<{ blocks: MarkdownBlocks; tailFrom?: number } | undefined>(undefined)
+  const covered = useRef<CoveredMarkdown>(undefined)
+  useEffect(() => {
+    const visible = committed.current?.blocks
+    if (coveredSource !== undefined && visible)
+      covered.current = prepareCoveredMarkdown(covered.current, visible, coveredSource, renderDocument)
+  }, [coveredSource])
   const before = committed.current
+  const pending = covered.current?.blocks
+  const resume =
+    pending &&
+    coveredSource === undefined &&
+    text.startsWith(pending.source) &&
+    (!blocks.current || pending.source.length > blocks.current.source.length)
   const firstNew =
-    !fadeWords &&
-    before &&
-    !before.blocks.whole &&
-    (text === before.blocks.source || text.startsWith(before.blocks.source))
+    !streaming && !resume && before && !before.blocks.whole && text.startsWith(before.blocks.source)
       ? (before.tailFrom ?? before.blocks.sealedCount + before.blocks.open.length)
       : undefined
   blocks.current = advanceMarkdownBlocks(
-    blocks.current,
+    resume ? pending : blocks.current,
     text,
     firstNew === undefined ? undefined : { firstBlock: firstNew, components, urlTransform: chatUrlTransform }
   )
@@ -312,6 +347,16 @@ function StreamedMarkdown({ text, fadeWords }: { text: string; fadeWords?: boole
   useLayoutEffect(() => {
     committed.current = { blocks: current, tailFrom }
   }, [current, tailFrom])
+  useEffect(() => {
+    const cache = covered.current
+    if (!cache || coveredSource !== undefined) return
+    if (cache.blocks) {
+      // Once revealed, only the mounted sections need to survive. Release the parser checkpoint.
+      covered.current = text.startsWith(cache.blocks.source) ? { sections: cache.sections } : undefined
+    } else if (before && before.blocks.sealed !== current.sealed && !text.startsWith(before.blocks.source)) {
+      covered.current = undefined
+    }
+  }, [current, coveredSource, text, before])
   const settled = useMemo(
     () => (tailFrom === undefined ? undefined : splitMarkdownTail(groups, text, tailFrom)),
     [groups, text, tailFrom]
@@ -324,6 +369,7 @@ function StreamedMarkdown({ text, fadeWords }: { text: string; fadeWords?: boole
           <MarkdownBlockGroup
             key={index}
             blocks={group}
+            ready={current.whole ? undefined : covered.current?.sections}
             first={index * MARKDOWN_BLOCK_GROUP}
             fadeWords={fadeWords}
             prepared={prepared && Math.floor(prepared.index / MARKDOWN_BLOCK_GROUP) === index ? prepared : undefined}
@@ -347,13 +393,19 @@ function StreamedMarkdown({ text, fadeWords }: { text: string; fadeWords?: boole
  * Renders message markdown (GitHub flavored) with the chat tokens. Once a message has
  * streamed it keeps rendering block by block, which gives the same DOM as one document.
  */
-export const ChatMarkdown = memo(function ChatMarkdown({ text, className, fadeWords }: ChatMarkdownProps) {
+export const ChatMarkdown = memo(function ChatMarkdown({
+  text,
+  className,
+  fadeWords,
+  streaming = fadeWords,
+  coveredSource
+}: ChatMarkdownProps) {
   const streamed = useRef(false)
-  if (fadeWords) streamed.current = true
+  if (streaming) streamed.current = true
   if (!streamed.current) return <ChatMarkdownDocument text={text} className={className} />
   return (
     <div data-slot="chat-markdown" className={cn('min-w-0 break-words', fadeWords && wordFade, className)}>
-      <StreamedMarkdown text={text} fadeWords={fadeWords} />
+      <StreamedMarkdown text={text} fadeWords={fadeWords} streaming={streaming} coveredSource={coveredSource} />
     </div>
   )
 })

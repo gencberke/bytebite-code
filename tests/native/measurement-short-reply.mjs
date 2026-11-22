@@ -32,6 +32,39 @@ async function phase(app, sampleCounters, body) {
   }
 }
 
+// Keep settlement gated until we have sampled dismissal and the following frames.
+async function measureSettingsReturn(browser) {
+  await browser.execute(() => {
+    document.querySelector('button[aria-label="Close settings"]').addEventListener(
+      'click',
+      () => {
+        const start = performance.now()
+        let last = window.__measureFrames.last
+        const gaps = []
+        const sample = (time) => {
+          gaps.push(time - last)
+          last = time
+          if (gaps.length === 1) {
+            window.__settingsReturn = {
+              firstFrameMs: performance.now() - start,
+              firstReply: document.querySelector('[data-slot="assistant-message"] [data-slot="chat-markdown"]')
+                ?.textContent,
+              modalGone: !document.querySelector('button[aria-label="Close settings"]')
+            }
+          }
+          if (gaps.length < 4) requestAnimationFrame(sample)
+          else window.__settingsReturn.gaps = gaps
+        }
+        requestAnimationFrame(sample)
+      },
+      { capture: true, once: true }
+    )
+  })
+  await browser.$('button[aria-label="Close settings"]').click()
+  await until(() => browser.execute(() => !!window.__settingsReturn?.gaps), 'four frames after Settings closes')
+  return browser.execute(() => window.__settingsReturn)
+}
+
 export async function shortReply({ service, binary, root, fixtures, index }, covered = false) {
   const text = process.env.SPHYRNA_MEASURE_REPLY ? await readFile(process.env.SPHYRNA_MEASURE_REPLY, 'utf8') : stock
   assert.ok(text.length > 0 && Buffer.byteLength(text) <= 64 * 1024 && !text.includes('\0'), 'bounded UTF-8 reply')
@@ -73,7 +106,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
     raw.stream = await phase(app, sampleCounters, async () => {
       await rm(join(app.control, 'measure-hold'))
       await app.waitForPeer('measure-stream-emitted')
-      if (covered) await browser.$('button[aria-label="Close settings"]').click()
+      if (covered) raw.settingsReturn = await measureSettingsReturn(browser)
       await app.gate('continue')
       await until(
         () =>
@@ -83,6 +116,18 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
         'completed reply and Copy are visible'
       )
     })
+    if (covered) {
+      const settled = await browser.execute(
+        () => document.querySelector('[data-slot="assistant-message"] [data-slot="chat-markdown"]')?.textContent
+      )
+      assert.ok(raw.settingsReturn.modalGone && settled !== undefined)
+      assert.equal(
+        raw.settingsReturn.firstReply,
+        settled,
+        'the first uncovered frame already contains the complete reply'
+      )
+      delete raw.settingsReturn.firstReply
+    }
     raw.frames = await stopFrames(browser)
     assert.ok(raw.frames.frames > 0 && raw.frames.visibility === 'visible', 'visible replay produced frames')
     raw.settled = await phase(app, sampleCounters, () => sleep(2500))
@@ -109,6 +154,10 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
   )
   assert.equal(rows.map(({ content }) => content).join(''), text)
   const metrics = { 'reply.longestFrameMs': raw.frames.longestFrameMs }
+  if (covered) {
+    metrics['reply.settingsFirstFrameMs'] = raw.settingsReturn.firstFrameMs
+    metrics['reply.settingsLongestFrameMs'] = Math.max(...raw.settingsReturn.gaps)
+  }
   for (const key of ['idle', 'stream', 'settled']) {
     for (const name of ['durationMs', 'hostCpuMs', 'webContentCpuMs', 'webContentPeakRssBytes']) {
       metrics[`reply.${key}.${name}`] = raw[key][name]
