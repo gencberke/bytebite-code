@@ -643,9 +643,11 @@ makes the measurement host turn off the window's shadow; the run asserts it
 through the host's `window-shadow` marker and records `observed.windowShadow`.
 `SPHYRNA_MEASURE_WINDOW_BACKGROUND=clear` makes the host back a transparent
 window with clear instead of the product's 1% fill of its background color,
-which reproduces the resting redraw cost that fill removes (GEN-228). The three host
-switches exist only in the `measure` feature. None of these switches is a
-product state.
+which reproduces the resting redraw cost that fill removes (GEN-228).
+`SPHYRNA_MEASURE_WINDOW_OPAQUE=true` makes the host mark the window opaque while
+it keeps its material, which separates the window's opacity flag from what it
+draws; the run expects an opaque window marker. The four host switches exist only
+in the `measure` feature. None of these switches is a product state.
 
 `SPHYRNA_MEASURE_MODE` is `light` or `dark`: the window chooses that Theme in
 the same Settings page, and the run asserts the page root's dark class, so a
@@ -654,7 +656,18 @@ run can compare a transparency in both modes.
 Two more diagnostic switches change the window after the transparency.
 `SPHYRNA_MEASURE_PAGE` adds a page style: `blank` hides every element over a
 transparent root, `still` stops CSS animations, transitions and the caret and
-blurs the focused element, and `flat` removes `will-change` and transforms.
+blurs the focused element, `flat` removes `will-change` and transforms,
+`opaque` paints the page root opaque, `content-opaque` paints only the
+conversation panel opaque, `nomask` removes every `mask-image`, and `reduced`
+sets the root's `data-motion` to `reduced` as Settings' Motion would,
+`nobreathe` stops the working bar's breathing text, `nospin` the spinners, and
+`stepped` moves the spinners in 8 steps and the breathing text in 4 per cycle,
+and `nospin-still` stops the spinners, transitions and the caret but keeps the
+breathing text; the
+`short-reply` record keeps the root's `data-motion` after the stream as
+`raw.motion`. In `short-reply`, `SPHYRNA_MEASURE_FRAMES=none` skips the
+requestAnimationFrame frame recorder, so the stream runs without its rendering
+update on every frame; the run then reports no longest frame.
 `SPHYRNA_MEASURE_WINDOW_SIZE=<width>x<height>[@<x>,<y>]` resizes or moves the
 window through WebDriver. Every run also records `observed.windowRect` and
 `observed.rest`: animation frames, timer callbacks, DOM mutations and running

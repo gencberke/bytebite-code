@@ -103,6 +103,14 @@ pub fn apply(window: &WebviewWindow, preferences: &AppearancePreferences) {
             {
                 native.setHasShadow(false);
             }
+            // Measurement builds only (GEN-228): mark the window opaque while it keeps its
+            // material, so a run can tell the window's opacity flag from what it draws.
+            #[cfg(feature = "measure")]
+            if std::env::var_os("SPHYRNA_MEASURE_WINDOW_OPAQUE")
+                .is_some_and(|value| value == "true")
+            {
+                native.setOpaque(true);
+            }
             #[cfg(feature = "acceptance")]
             {
                 crate::acceptance::record_window_opacity(native.isOpaque());

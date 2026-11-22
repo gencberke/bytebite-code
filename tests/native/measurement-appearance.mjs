@@ -10,6 +10,8 @@
  * `SPHYRNA_MEASURE_WINDOW_SHADOW=none` makes the measurement host turn off the
  * window's shadow, and `SPHYRNA_MEASURE_WINDOW_BACKGROUND=clear` makes it back a
  * transparent window with clear instead of the product's 1% fill of its color.
+ * `SPHYRNA_MEASURE_WINDOW_OPAQUE=true` makes it mark the window opaque while it keeps
+ * its material, which separates the window's opacity flag from what it draws.
  * `SPHYRNA_MEASURE_MODE=light|dark` chooses the app's Theme through the same
  * Settings page, so a run can compare the window in both. `SPHYRNA_MEASURE_PAGE`
  * and `SPHYRNA_MEASURE_WINDOW_SIZE` change the page or the window's size and
@@ -28,13 +30,29 @@ const MODES = { light: 'Light', dark: 'Dark' }
  * transparency: `blank` hides every element over a transparent root, `still`
  * stops CSS animations, transitions and the caret and blurs the focused
  * element, `flat` removes `will-change` and transforms that promote layers.
- * None is a product state.
+ * `opaque` paints the page root opaque, `content-opaque` paints only the
+ * conversation panel opaque, `nomask` removes every mask-image, and `reduced`
+ * sets the root's data-motion to reduced as Settings' Motion would. `nobreathe`
+ * stops the working bar's breathing text and `nospin` the spinners, and `stepped`
+ * moves the spinners in 8 steps and the breathing text in 4 per cycle.
+ * `nospin-still` stops the spinners, transitions and the caret but keeps the
+ * breathing text. None is a product state.
  */
 const PAGE_PROBES = {
   blank: 'html, body { background: transparent !important; } body > * { display: none !important; }',
   still:
     '*, *::before, *::after { animation: none !important; transition: none !important; caret-color: transparent !important; }',
-  flat: '*, *::before, *::after { will-change: auto !important; transform: none !important; }'
+  flat: '*, *::before, *::after { will-change: auto !important; transform: none !important; }',
+  opaque: 'html, body { background-color: var(--background) !important; }',
+  'content-opaque': '.surface-panel[data-translucent] { background-color: var(--panel) !important; }',
+  nomask: '*, *::before, *::after { mask-image: none !important; -webkit-mask-image: none !important; }',
+  reduced: '',
+  nobreathe: '.text-breathe { animation: none !important; }',
+  nospin: '.animate-spin { animation: none !important; }',
+  stepped:
+    '.animate-spin { animation-timing-function: steps(8, end) !important; } .text-breathe { animation-timing-function: steps(4, end) !important; }',
+  'nospin-still':
+    '*, *::before, *::after { transition: none !important; caret-color: transparent !important; } .animate-spin { animation: none !important; }'
 }
 
 function requested() {
@@ -45,6 +63,9 @@ function requested() {
     const value = process.env[name]
     if (value !== undefined && value !== 'none') throw new Error(`${name} accepts only 'none', not '${value}'`)
   }
+  const windowOpaque = process.env.SPHYRNA_MEASURE_WINDOW_OPAQUE
+  if (windowOpaque !== undefined && windowOpaque !== 'true')
+    throw new Error(`SPHYRNA_MEASURE_WINDOW_OPAQUE accepts only 'true', not '${windowOpaque}'`)
   const background = process.env.SPHYRNA_MEASURE_WINDOW_BACKGROUND
   if (background !== undefined && background !== 'clear')
     throw new Error(`SPHYRNA_MEASURE_WINDOW_BACKGROUND accepts only 'clear', not '${background}'`)
@@ -65,14 +86,16 @@ function requested() {
     windowMaterial: process.env.SPHYRNA_MEASURE_WINDOW_MATERIAL ?? null,
     windowShadow: process.env.SPHYRNA_MEASURE_WINDOW_SHADOW ?? null,
     windowBackground: background ?? null,
+    windowOpaque: windowOpaque ?? null,
     page: page ?? null
   }
 }
 
 /** Host environment for the window; call before it opens. Validates the variables. */
 export function appearanceEnvironment() {
-  const { windowMaterial, windowShadow, windowBackground } = requested()
+  const { windowMaterial, windowShadow, windowBackground, windowOpaque } = requested()
   return {
+    ...(windowOpaque ? { SPHYRNA_MEASURE_WINDOW_OPAQUE: windowOpaque } : {}),
     ...(windowMaterial ? { SPHYRNA_MEASURE_WINDOW_MATERIAL: windowMaterial } : {}),
     ...(windowShadow ? { SPHYRNA_MEASURE_WINDOW_SHADOW: windowShadow } : {}),
     ...(windowBackground ? { SPHYRNA_MEASURE_WINDOW_BACKGROUND: windowBackground } : {})
@@ -182,7 +205,7 @@ export async function applyMeasuredAppearance(app) {
     await browser.$('button[aria-label="Close settings"]').waitForExist({ reverse: true })
   }
   if (wanted.translucency) {
-    const opaque = wanted.translucency === 'off'
+    const opaque = wanted.translucency === 'off' || wanted.windowOpaque === 'true'
     await until(
       async () => (await windowOpaque(app)) === String(opaque),
       `native window opacity is ${opaque} for ${wanted.translucency}`
@@ -206,6 +229,7 @@ export async function applyMeasuredAppearance(app) {
     await browser.execute(
       (probe, css) => {
         if (probe === 'still') document.activeElement?.blur?.()
+        if (probe === 'reduced') document.documentElement.dataset.motion = 'reduced'
         const style = document.createElement('style')
         style.dataset.measureAblation = `page-${probe}`
         style.textContent = css

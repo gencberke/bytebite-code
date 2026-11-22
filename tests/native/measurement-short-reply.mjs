@@ -67,6 +67,13 @@ async function measureSettingsReturn(browser) {
 }
 
 export async function shortReply({ service, binary, root, fixtures, index }, covered = false) {
+  // GEN-228: `SPHYRNA_MEASURE_FRAMES=none` skips the frame recorder, whose
+  // requestAnimationFrame loop asks for a rendering update on every frame.
+  const framesSwitch = process.env.SPHYRNA_MEASURE_FRAMES
+  if (framesSwitch !== undefined && framesSwitch !== 'none')
+    throw new Error(`SPHYRNA_MEASURE_FRAMES accepts only 'none', not '${framesSwitch}'`)
+  const recordFrames = framesSwitch === undefined
+  assert.ok(recordFrames || !covered, 'the covered reply needs the frame recorder')
   const text = process.env.SPHYRNA_MEASURE_REPLY ? await readFile(process.env.SPHYRNA_MEASURE_REPLY, 'utf8') : stock
   assert.ok(text.length > 0 && Buffer.byteLength(text) <= 64 * 1024 && !text.includes('\0'), 'bounded UTF-8 reply')
   const workspace = await fixtures.workspace()
@@ -107,7 +114,8 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
       await browser.$('button[aria-label="Settings"]').click()
       await browser.$('button[aria-label="Close settings"]').waitForDisplayed()
     }
-    await startFrames(browser)
+    const streamStartedAt = Date.now()
+    if (recordFrames) await startFrames(browser)
     raw.stream = await phase(app, sampleCounters, async () => {
       await rm(join(app.control, 'measure-hold'))
       await app.waitForPeer('measure-stream-emitted')
@@ -133,8 +141,13 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
       )
       delete raw.settingsReturn.firstReply
     }
-    raw.frames = await stopFrames(browser)
-    assert.ok(raw.frames.frames > 0 && raw.frames.visibility === 'visible', 'visible replay produced frames')
+    if (recordFrames) {
+      raw.frames = await stopFrames(browser)
+      assert.ok(raw.frames.frames > 0 && raw.frames.visibility === 'visible', 'visible replay produced frames')
+    } else {
+      raw.frames = { recorded: false, startedAt: streamStartedAt, stoppedAt: Date.now(), longestFrameMs: null }
+    }
+    raw.motion = await browser.execute(() => document.documentElement.dataset.motion ?? null)
     raw.settled = await phase(app, sampleCounters, () => sleep(2500))
     // Exercise the actual Copy handler without modifying the user's system clipboard.
     const copied = await browser.executeAsync((done) => {
@@ -158,7 +171,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
     })
   )
   assert.equal(rows.map(({ content }) => content).join(''), text)
-  const metrics = { 'reply.longestFrameMs': raw.frames.longestFrameMs }
+  const metrics = recordFrames ? { 'reply.longestFrameMs': raw.frames.longestFrameMs } : {}
   if (covered) {
     metrics['reply.settingsFirstFrameMs'] = raw.settingsReturn.firstFrameMs
     metrics['reply.settingsLongestFrameMs'] = Math.max(...raw.settingsReturn.gaps)
