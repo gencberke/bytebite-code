@@ -88,6 +88,13 @@ mod enabled {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn record_window_shadow(shadow: bool) {
+        if let Some(dir) = control_dir() {
+            let _ = std::fs::write(dir.join("window-shadow"), shadow.to_string());
+        }
+    }
+
     fn control_dir() -> Option<PathBuf> {
         std::env::var_os("SPHYRNA_CONTROL_DIR").map(PathBuf::from)
     }

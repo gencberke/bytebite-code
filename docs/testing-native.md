@@ -634,12 +634,17 @@ peer are the only data. Each workload opens its own windows, one at a time:
 `SPHYRNA_MEASURE_TRANSLUCENCY` is `off`, `translucent` or `liquidGlass`. Then the
 window chooses it in the real Settings page before sampling. The run asserts the
 page root, the shell and the native window opacity and records the result as
-`raw.appearance`; `run.json` lists the variables under `conditions`. Two
+`raw.appearance`; `run.json` lists the variables under `conditions`. Four
 diagnostic switches split the transparency cost. `SPHYRNA_MEASURE_BACKDROP=none`
 adds a page style that removes every CSS `backdrop-filter`.
 `SPHYRNA_MEASURE_WINDOW_MATERIAL=none` makes the measurement host keep the window
-transparent without the native material. It exists only in the `measure`
-feature. Neither switch is a product state.
+transparent without the native material. `SPHYRNA_MEASURE_WINDOW_SHADOW=none`
+makes the measurement host turn off the window's shadow; the run asserts it
+through the host's `window-shadow` marker and records `observed.windowShadow`.
+`SPHYRNA_MEASURE_WINDOW_BACKGROUND=faint` makes the host fill a transparent
+window with its background color at 1% alpha instead of clear. The three host
+switches exist only in the `measure` feature. None of these switches is a
+product state.
 
 Two more diagnostic switches change the window after the transparency.
 `SPHYRNA_MEASURE_PAGE` adds a page style: `blank` hides every element over a

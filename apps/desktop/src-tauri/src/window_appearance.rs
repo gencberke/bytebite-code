@@ -78,10 +78,33 @@ pub fn apply(window: &WebviewWindow, preferences: &AppearancePreferences) {
             } else {
                 NSColor::clearColor()
             };
+            // Measurement builds only (GEN-228): fill a transparent window with its background
+            // color at 1% alpha instead of clear, so a run can test whether fully clear pixels
+            // under a shadowed non-opaque window keep WindowServer compositing at rest.
+            #[cfg(feature = "measure")]
+            let color = if !opaque
+                && std::env::var_os("SPHYRNA_MEASURE_WINDOW_BACKGROUND")
+                    .is_some_and(|value| value == "faint")
+            {
+                NSColor::windowBackgroundColor().colorWithAlphaComponent(0.01)
+            } else {
+                color
+            };
             native.setBackgroundColor(Some(&color));
             native.setOpaque(opaque);
+            // Measurement builds only (GEN-228): drop the window shadow, so a run can test
+            // whether a non-opaque window's shadow keeps WindowServer compositing at rest.
+            #[cfg(feature = "measure")]
+            if std::env::var_os("SPHYRNA_MEASURE_WINDOW_SHADOW")
+                .is_some_and(|value| value == "none")
+            {
+                native.setHasShadow(false);
+            }
             #[cfg(feature = "acceptance")]
-            crate::acceptance::record_window_opacity(native.isOpaque());
+            {
+                crate::acceptance::record_window_opacity(native.isOpaque());
+                crate::acceptance::record_window_shadow(native.hasShadow());
+            }
         });
     }
     let _ = window.set_effects(effects);

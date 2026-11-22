@@ -7,6 +7,9 @@
  * `SPHYRNA_MEASURE_BACKDROP=none` injects a page style that removes every CSS
  * backdrop-filter, and `SPHYRNA_MEASURE_WINDOW_MATERIAL=none` makes the
  * measurement host keep the window transparent without the native material.
+ * `SPHYRNA_MEASURE_WINDOW_SHADOW=none` makes the measurement host turn off the
+ * window's shadow, and `SPHYRNA_MEASURE_WINDOW_BACKGROUND=faint` makes it fill a
+ * transparent window with its background color at 1% alpha instead of clear.
  * `SPHYRNA_MEASURE_PAGE` and `SPHYRNA_MEASURE_WINDOW_SIZE` change the page or
  * the window's size and place afterwards.
  */
@@ -35,10 +38,13 @@ function requested() {
   const translucency = process.env.SPHYRNA_MEASURE_TRANSLUCENCY
   if (translucency !== undefined && !Object.hasOwn(LABELS, translucency))
     throw new Error(`SPHYRNA_MEASURE_TRANSLUCENCY must be off, translucent or liquidGlass, not '${translucency}'`)
-  for (const name of ['SPHYRNA_MEASURE_BACKDROP', 'SPHYRNA_MEASURE_WINDOW_MATERIAL']) {
+  for (const name of ['SPHYRNA_MEASURE_BACKDROP', 'SPHYRNA_MEASURE_WINDOW_MATERIAL', 'SPHYRNA_MEASURE_WINDOW_SHADOW']) {
     const value = process.env[name]
     if (value !== undefined && value !== 'none') throw new Error(`${name} accepts only 'none', not '${value}'`)
   }
+  const background = process.env.SPHYRNA_MEASURE_WINDOW_BACKGROUND
+  if (background !== undefined && background !== 'faint')
+    throw new Error(`SPHYRNA_MEASURE_WINDOW_BACKGROUND accepts only 'faint', not '${background}'`)
   const page = process.env.SPHYRNA_MEASURE_PAGE
   if (page !== undefined && !Object.hasOwn(PAGE_PROBES, page))
     throw new Error(`SPHYRNA_MEASURE_PAGE must be one of ${Object.keys(PAGE_PROBES).join(', ')}, not '${page}'`)
@@ -50,14 +56,20 @@ function requested() {
     windowSize: size ?? null,
     backdrop: process.env.SPHYRNA_MEASURE_BACKDROP ?? null,
     windowMaterial: process.env.SPHYRNA_MEASURE_WINDOW_MATERIAL ?? null,
+    windowShadow: process.env.SPHYRNA_MEASURE_WINDOW_SHADOW ?? null,
+    windowBackground: background ?? null,
     page: page ?? null
   }
 }
 
 /** Host environment for the window; call before it opens. Validates the variables. */
 export function appearanceEnvironment() {
-  const { windowMaterial } = requested()
-  return windowMaterial ? { SPHYRNA_MEASURE_WINDOW_MATERIAL: windowMaterial } : {}
+  const { windowMaterial, windowShadow, windowBackground } = requested()
+  return {
+    ...(windowMaterial ? { SPHYRNA_MEASURE_WINDOW_MATERIAL: windowMaterial } : {}),
+    ...(windowShadow ? { SPHYRNA_MEASURE_WINDOW_SHADOW: windowShadow } : {}),
+    ...(windowBackground ? { SPHYRNA_MEASURE_WINDOW_BACKGROUND: windowBackground } : {})
+  }
 }
 
 async function windowOpaque(app) {
@@ -75,7 +87,12 @@ async function observed(app) {
     }).length
   }))
   const opaque = await windowOpaque(app)
-  return { ...page, windowOpaque: opaque === null ? null : opaque === 'true' }
+  const shadow = await readFile(join(app.control, 'window-shadow'), 'utf8').catch(() => null)
+  return {
+    ...page,
+    windowOpaque: opaque === null ? null : opaque === 'true',
+    windowShadow: shadow === null ? null : shadow === 'true'
+  }
 }
 
 /**
@@ -196,5 +213,6 @@ export async function applyMeasuredAppearance(app) {
     assert.equal(seen.translucentSidebar, wanted.translucency !== 'off', 'the shell follows the transparency')
   }
   if (wanted.backdrop === 'none') assert.equal(seen.backdropFilters, 0, 'no element keeps a backdrop-filter')
+  if (wanted.windowShadow === 'none') assert.equal(seen.windowShadow, false, 'the native window has no shadow')
   return { requested: wanted, observed: seen }
 }
