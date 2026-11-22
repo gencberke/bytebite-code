@@ -1,5 +1,5 @@
 import { Check, ChevronDown, FolderGit2, GitBranch, GitBranchPlus } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import {
@@ -147,7 +147,7 @@ function BaseBranchList({ git, selected, onSelect }: { git: GitCheckoutView; sel
     <Command
       className="bg-transparent"
       // Keep typing in the search box instead of the menu's own type-ahead; Esc still closes.
-      onKeyDown={(event) => {
+      onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
         if (event.key !== 'Escape' && event.key !== 'ArrowLeft') event.stopPropagation()
       }}
     >
