@@ -1,0 +1,6 @@
+{"timestamp":"2026-11-20T11:00:00.000Z","type":"session_meta","payload":{"id":"codex-interrupted","cwd":"/work"}}
+{"timestamp":"2026-11-20T11:00:01.000Z","type":"turn_context","payload":{"turn_id":"turn-1","model":"gpt-6.1-sol"}}
+{"timestamp":"2026-11-20T11:00:10.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"output_tokens":10,"total_tokens":110},"last_token_usage":{"input_tokens":100,"output_tokens":10,"total_tokens":110}}}}
+{"timestamp":"2026-11-20T11:00:20.000Z","type":"token_usage_record","payload":{"usage":{"input_tokens":200,"output_tokens":20,"total_tokens":220}}}
+{"timestamp":"2026-11-20T11:00:30.000Z","type":"token_usage_record","payload":{"usage":{"input_tokens":300,"output_tokens":30,"total_tokens":330}}}
+{"timestamp":"2026-11-20T11:00:31.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":600,"output_tokens":60,"total_tokens":660},"last_token_usage":{"input_tokens":300,"output_tokens":30,"total_tokens":330}}}}

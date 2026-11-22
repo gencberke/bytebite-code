@@ -1,0 +1,212 @@
+# Usage history
+
+Status: agreed (D-50); engine and adapters implemented under
+[GEN-209](https://linear.app/gencberke/issue/GEN-209). The Settings Usage page
+that shows it is [GEN-210](https://linear.app/gencberke/issue/GEN-210).
+
+Upstream reference (read-only): T3 Code at
+`bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `docs/user/usage.md`,
+`apps/server/src/usage/` (`UsageService.ts`, `usageTranscriptReader.ts`,
+`usageAggregation.ts`, `usagePricing.ts`, `usageScanCache.ts`) and
+`apps/server/src/provider/Drivers/{codexUsage,claudeUsage}.ts`, studied from
+source.
+
+## Purpose
+
+Show, for a chosen period, how many tokens the Codex and Claude Code
+providers used on this machine and what that would have cost through each
+provider's API at public list prices. The numbers come from the providers' own
+session history files, so they include work done outside Sphyrna. The cost is
+an **estimate of API-equivalent cost, never a bill**: subscriptions, plan
+limits and discounts are not modelled. Plan allowance windows are
+[usage limits](usage-limits.md); one Turn's tokens and context are
+[Turn progress](turn-progress.md).
+
+## Query
+
+`readUsageHistory({ period })` is a read-only query, like the bounded history
+reads: the host runs it off the UI thread and returns a `UsageHistory` or an
+error string. It saves nothing, publishes no engine update and starts no
+provider process. The TypeScript call is `readUsageHistory` in
+`apps/desktop/src/real-source/engine-connection.ts`.
+
+| `period` | Window | Buckets |
+| --- | --- | --- |
+| `past24Hours` | The 24 hours before the current minute | 24 hours, from the window start |
+| `past7Days` | Local midnight six days ago until the next local midnight | 7 local days |
+| `past30Days` | The same, 30 local days | 30 local days |
+| `past90Days` | The same, 90 local days | 90 local days |
+
+Days are calendar days in the machine's local time zone, computed by date so a
+daylight-saving change never moves a boundary; a day whose clock skips midnight
+starts at its first valid time. A record counts when `sinceMs ≤ timestamp <
+untilMs`. This is T3 Code's `makeWindow`: its 24-hour view is hourly and ends at
+the current minute.
+
+## Sources
+
+Every provider instance in the registry whose adapter reports a history source
+is read: the built-in instances and every active named profile, whether or not
+its check passed. Each source is a directory and a line parser; adapters own
+the file format, the engine owns listing, caching, deduplication, bucketing and
+pricing.
+
+- **Codex**: `.jsonl` rollouts anywhere under `<home>/sessions`, where the home
+  is the instance's configuration directory: a named profile's `CODEX_HOME`,
+  else `CODEX_HOME` from the app's environment, else `~/.codex`.
+- **Claude Code**: `.jsonl` transcripts anywhere under `<home>/projects`, where
+  the home is a named profile's `CLAUDE_CONFIG_DIR`, else `CLAUDE_CONFIG_DIR`
+  from the app's environment, else `~/.claude`.
+- A relative home resolves against the user's home directory. Instances whose
+  directories resolve to the same real path count once and are listed together.
+
+### Codex rollouts
+
+`token_count` events carry no model, so the model comes from the latest
+`turn_context`. The first `session_meta` names the session; later copied metas
+are ignored. Each event's `last_token_usage` is one request:
+
+- `input_tokens` includes cached input and cache writes, so input is
+  `input − cached − cache write`; cache read is `cached_input_tokens`, cache
+  write `cache_write_input_tokens`, output `output_tokens` and reasoning
+  `reasoning_output_tokens` (part of output).
+- Counters must be non-negative integers with cached + cache write ≤ input,
+  reasoning ≤ output and total ≥ input + output.
+- `total_token_usage` validates the request: an event whose cumulative counters
+  did not change is a re-emission and bills nothing; a cumulative equal to
+  `last` restarts the sequence (a resumed process) and the same restart event
+  read again is a replay; otherwise `cumulative − previous` must equal `last`.
+  When it does not, the `token_usage_record` lines since the previous snapshot
+  may explain the gap (an interrupted Turn); then those requests are billed,
+  else the event is malformed.
+- Zero-request counters report context size and bill nothing. Events without
+  cumulative counters (older rollouts) bill unless identical to the previous
+  request.
+- A forked rollout (`forked_from_id` or a sub-agent `parent_thread_id`) begins
+  with a burst of copied parent events less than one second apart; they set the
+  baseline but bill nothing, since the parent already counts them.
+
+### Claude Code transcripts
+
+An `assistant` line with `message.usage`, a timestamp and a model is one
+record. Input is `input_tokens`, cache read `cache_read_input_tokens`, cache
+write `cache_creation_input_tokens`, output `output_tokens`; reasoning is not
+reported separately. The `<synthetic>` model is a local placeholder and is
+skipped. Advisor calls in `usage.iterations` (`advisor_message`) are separate
+records under the advisor's model.
+
+## Deduplication
+
+Applied across the whole read, first copy wins, before the period filter:
+
+- Claude Code writes one line per content block, each repeating the message's
+  whole usage, and copies records into resumed or forked transcripts. Records
+  with the same `message.id:requestId` count once (advisor records add
+  `:advisor:<index>`).
+- A Codex rollout can exist twice after it moved. For a session whose records
+  appear in more than one file, records are compared by session, timestamp,
+  model and token counts, numbered by occurrence within their file, so equal
+  requests inside one file still count.
+- Files are read in path order, so the first copy is stable.
+
+## Totals
+
+`UsageHistory` holds `period`, `sinceMs`, `untilMs`, `bucketSize`,
+`scannedAtMs` and:
+
+- `totals`: tokens by type (`inputTokens`, `cacheReadTokens`,
+  `cacheWriteTokens`, `outputTokens`, `reasoningTokens`, `totalTokens` = input
+  + cache read + cache write + output), `costUsd`, `costByType` (input, cache
+  read, cache write, output), `cacheSavingsUsd` and `unpricedTokens`.
+- `providers`: per provider name (`Codex`, `Claude`), distinct provider
+  `sessions` with usage in the period, the same totals and its `sources`.
+- `buckets`: every bucket of the period, empty or not, with `startMs`, local
+  `day`, tokens, cost and a per-provider split.
+- `models`: per provider and recorded model id, sessions, tokens, cost and cost
+  by type (both absent when the model is unpriced) and cache savings; ordered by
+  cost, then tokens.
+
+Cache savings are what cache reads would have cost at the model's input rate
+minus their cache-read cost. Reasoning tokens are part of output and are never
+charged twice.
+
+## Pricing
+
+A built-in table of public per-million-token USD list prices (standard tier)
+for current OpenAI GPT and Anthropic Claude models, in
+`crates/sphyrna-engine/src/usage_pricing.rs`, dated 2026-11-22:
+
+- OpenAI rates from the OpenAI API pricing page. Cache write is the 30-minute
+  write; a request whose input including cached tokens exceeds 272K uses the
+  long-context rates. A model without a cache-write price bills writes at the
+  input rate.
+- Anthropic rates from Anthropic's model pricing. Cache write is the 5-minute
+  write. Claude Haiku 5.5 above 100K input tokens uses its long-prompt rates.
+- Lookup lowercases the id and drops a provider prefix (`openai/`), a context
+  variant (`[1m]`) and a dated snapshot suffix (`-20261101`, `-2026-11-01`).
+  Bare family names (`opus`, `sonnet`, `haiku`, `fable`) and unknown models are
+  **unpriced**: their tokens count everywhere and in `unpricedTokens`, and they
+  add no cost.
+
+Updating a price is a code change to that table.
+
+## Bounded reading
+
+- Only transcripts whose modification time is no earlier than one hour before
+  the window start are opened; a file not written since cannot hold a later
+  record.
+- Parsed files are kept in memory for the application run, keyed by path and
+  reused while size and modification time are unchanged. A changed file is
+  parsed again from the start. Deleted files are forgotten; a file that fails to
+  read is not cached.
+- Lines are prefiltered by marker text before JSON parsing. One read runs at a
+  time; reads share the cache.
+
+## Failure and partial states
+
+Each source reports `state`:
+
+- `complete`: everything listed was read.
+- `missing`: the directory does not exist. Totals for it are zero.
+- `partial { unreadableFiles, malformedRecords }`: some subdirectories or files
+  could not be read, or usage lines did not parse or add up. Totals may be low.
+- `unreadable { message }`: the directory exists but could not be listed.
+
+A source's problem never fails the query. The query fails only when the engine
+itself is unavailable.
+
+## Invariants
+
+- Only local files are read; nothing is written, sent or saved.
+- A request copied into several transcripts counts once.
+- Every bucket of the period is present, and bucket totals add up to `totals`.
+- An unpriced model's tokens are counted; it never contributes cost.
+- An unchanged transcript is not parsed twice in one application run.
+
+## Out of scope
+
+- Custom model prices and mapping one model to another, T3 Code's model
+  include/exclude filter.
+- Fast, priority and ultrafast tiers (T3 Code prices Codex service tiers and
+  Claude `speed: "fast"`); everything is priced at standard rates. Batch,
+  flex, regional uplift and 1-hour cache-write rates.
+- Provider-reported cost (`costUSD` in older Claude Code transcripts).
+- Other providers, connected remote environments and CLIProxyAPI hubs.
+- Text generation runs that save no session history (titles) are absent, as in
+  T3 Code.
+
+## Differences from the reference
+
+- T3 Code downloads LiteLLM's price list and caches it for a day; Sphyrna uses
+  the built-in table above and never fetches prices (owner brief for GEN-209).
+- T3 Code persists its scan cache with resume offsets and keeps the usage of
+  deleted transcripts for 92 days. Sphyrna's cache lives in memory for the run,
+  re-parses a changed file from the start and forgets deleted files.
+- T3 Code's file filter allows 36 hours of slack around a UTC day start because
+  its window is given in days; Sphyrna computes the exact local start and
+  allows one hour.
+- T3 Code also reads `.jsonl.zst` snapshots; Sphyrna reads `.jsonl` only.
+
+## Open questions
+
+None.
