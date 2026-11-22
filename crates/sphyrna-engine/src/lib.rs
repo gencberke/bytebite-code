@@ -34,7 +34,9 @@ mod session_state;
 mod session_title;
 mod steering;
 mod turn_start;
+mod usage_history;
 mod usage_limits;
+mod usage_pricing;
 mod workspace_changes;
 use admission::{AdmissionPath, AdmissionVerdict, CheckedStart, DraftChanges, Obstacle};
 use history_store::HistoryStore;
@@ -140,6 +142,7 @@ struct State {
     provider_checks: BTreeMap<String, ProviderCheck>,
     maintenance: provider_maintenance::Maintenance,
     usage: usage_limits::UsageLimits,
+    usage_history: usage_history::TranscriptCache,
     draft: Option<DraftState>,
     draft_model: Option<String>,
     draft_effort: Option<String>,
@@ -767,6 +770,7 @@ impl Engine {
             provider_checks,
             maintenance: provider_maintenance::Maintenance::default(),
             usage: usage_limits::UsageLimits::default(),
+            usage_history: usage_history::TranscriptCache::default(),
             provider_check_generations: HashMap::new(),
             provider_observed_versions: HashMap::new(),
             provider_check_attempted: HashSet::new(),

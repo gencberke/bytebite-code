@@ -1,0 +1,5 @@
+{"timestamp":"2026-11-20T10:00:00.000Z","type":"session_meta","payload":{"id":"codex-child","forked_from_id":"codex-parent","cwd":"/work"}}
+{"timestamp":"2026-11-20T10:00:00.010Z","type":"session_meta","payload":{"id":"codex-parent","cwd":"/work"}}
+{"timestamp":"2026-11-20T10:00:00.020Z","type":"turn_context","payload":{"turn_id":"turn-p","model":"gpt-6.2-sol"}}
+{"timestamp":"2026-11-20T10:00:00.030Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"output_tokens":100,"total_tokens":1100},"last_token_usage":{"input_tokens":1000,"output_tokens":100,"total_tokens":1100}}}}
+{"timestamp":"2026-11-20T10:00:08.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1100,"cached_input_tokens":20,"output_tokens":130,"total_tokens":1230},"last_token_usage":{"input_tokens":100,"cached_input_tokens":20,"output_tokens":30,"total_tokens":130}}}}

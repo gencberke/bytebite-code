@@ -92,3 +92,9 @@ Plan usage limits are read in their own owned app-server: `account/read`, then
 running Turn forwards the account-wide `account/rateLimits/updated`
 notification as a partial update without thread correlation. The
 [usage limits spec](../../docs/specs/usage-limits.md) owns the mapping.
+
+Usage history reads rollouts under `<CODEX_HOME>/sessions` without starting
+Codex: the model comes from `turn_context`, each `token_count` request is
+validated against the cumulative counters, and a fork's copied burst is not
+billed again. The [usage history spec](../../docs/specs/usage-history.md) owns
+the mapping.

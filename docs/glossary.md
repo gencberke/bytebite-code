@@ -45,6 +45,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Compatibility floor | The minimum supported version of a provider. Older versions show a warning. | [Version policy](specs/provider-checks.md#version-compatibility). |
 | Known-broken release | A provider version explicitly listed as unable to run compatible work. The draft stays available when a send is refused. | [Version policy](specs/provider-checks.md#version-compatibility). |
 | Usage limits | A provider account's plan allowance windows, such as a 5-hour and a weekly window: the share used and when each resets, as the provider reports them. | Not Turn usage (tokens and context). [Usage limits](specs/usage-limits.md). |
+| Usage history | Token use and estimated API-equivalent cost over a period, read from each provider's own session history on this machine. | An estimate, never a bill. [Usage history](specs/usage-history.md). |
 | Adapter           | The boundary that translates a provider's native protocol into the engine's operations and events.                        |                                                                      |
 | Capabilities      | What a provider instance can do (resume, fork, roll back, steer a running turn, and so on). The engine branches on these. | Never branch on a driver name.                                       |
 | Provider runtime  | A live provider process or runtime attached to a session. It can stop and be resumed without affecting the session. | Not the durable conversation. T3 Code: ProviderSession (D-15). |

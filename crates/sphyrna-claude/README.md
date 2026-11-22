@@ -9,3 +9,8 @@ Plan usage limits are read in the same model-free runtime as setup with the
 streamed `rate_limit_event` as a partial update, before and regardless of its
 workspace verification. The [usage limits spec](../../docs/specs/usage-limits.md)
 owns the mapping.
+
+Usage history reads Claude Code transcripts under `<config home>/projects`
+without starting Claude Code: one record per assistant message usage, keyed by
+message and request id, with advisor calls under their own model. The
+[usage history spec](../../docs/specs/usage-history.md) owns the mapping.

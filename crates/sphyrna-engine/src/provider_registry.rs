@@ -174,6 +174,15 @@ impl ProviderRegistry {
             .filter_map(|id| self.check(id).map(|check| (id.clone(), check)))
     }
 
+    /// Built-in and named instance ids, built-in first.
+    pub(crate) fn instance_ids(&self) -> Vec<String> {
+        self.instances
+            .keys()
+            .chain(self.named.keys())
+            .cloned()
+            .collect()
+    }
+
     pub(crate) fn primary(&self) -> Arc<dyn Provider> {
         self.instances[&self.primary].clone()
     }

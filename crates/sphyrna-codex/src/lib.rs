@@ -15,6 +15,7 @@ mod title_configuration;
 mod tool_activity;
 mod turn_progress;
 mod turn_run;
+mod usage_history;
 mod usage_limits;
 use async_trait::async_trait;
 use runtime::{Runtime, TraceOutput};
@@ -391,6 +392,12 @@ impl Provider for CodexProvider {
         request: sphyrna_provider::title::TitleRequest,
     ) -> Result<String, String> {
         self.title(request).await
+    }
+    fn usage_history(&self) -> Option<sphyrna_provider::usage_history::UsageHistorySource> {
+        // Relative homes resolve against the user's home, not any one project.
+        let home = std::env::home_dir()?;
+        let directory = self.configuration_directory(&home)?;
+        Some(usage_history::source(&directory))
     }
     fn reads_usage_limits(&self) -> bool {
         true

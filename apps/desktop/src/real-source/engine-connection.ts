@@ -1,9 +1,22 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
-import type { Command, CommandReceipt, ConnectionEvent, EngineEvent, Snapshot } from '@/generated/contracts'
+import type {
+  Command,
+  CommandReceipt,
+  ConnectionEvent,
+  EngineEvent,
+  Snapshot,
+  UsageHistory,
+  UsageHistoryQuery
+} from '@/generated/contracts'
 import { historyEncodedBytes } from '@/app/history-cache-budget'
 
 export function dispatch(command: Command) {
   return invoke<CommandReceipt>('dispatch', { command })
+}
+
+/** Token use and estimated cost from provider session history: a read-only scan of local files. */
+export function readUsageHistory(query: UsageHistoryQuery) {
+  return invoke<UsageHistory>('read_usage_history', { query })
 }
 
 /** Global continuity and summary updates only; selected history has independent bounded reads. */

@@ -3,6 +3,7 @@ pub mod compatibility;
 pub mod maintenance;
 pub mod protocol;
 pub mod title;
+pub mod usage_history;
 use async_trait::async_trait;
 use sphyrna_contracts::{
     ModelSelection, ProviderAvailability, ProviderCapabilities, ProviderCompatibility,
@@ -213,6 +214,12 @@ pub trait Provider: Send + Sync + 'static {
         _registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<UsageLimitsReport, String> {
         Err("Provider does not report usage limits".into())
+    }
+    /// Where this instance's provider keeps native session history on this
+    /// machine and how to read its token use. Reading performs no provider I/O
+    /// beyond local files.
+    fn usage_history(&self) -> Option<usage_history::UsageHistorySource> {
+        None
     }
     /// A separate, bounded and isolated text-generation operation.
     async fn generate_title(&self, _request: title::TitleRequest) -> Result<String, String> {

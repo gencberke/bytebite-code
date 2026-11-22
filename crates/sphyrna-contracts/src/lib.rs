@@ -9,6 +9,7 @@ mod history;
 mod local_errors;
 mod session_view;
 mod turn_progress;
+mod usage_history;
 mod usage_limits;
 mod workspace_changes;
 pub use appearance::*;
@@ -17,6 +18,7 @@ pub use history::*;
 pub use local_errors::*;
 pub use session_view::*;
 pub use turn_progress::*;
+pub use usage_history::*;
 pub use usage_limits::*;
 pub use workspace_changes::*;
 
@@ -1293,6 +1295,19 @@ pub fn typescript() -> String {
         UsageLimitsUnavailable::decl(&config),
         UsageLimitsReport::decl(&config),
         ProviderUsageLimits::decl(&config),
+        UsagePeriod::decl(&config),
+        UsageHistoryQuery::decl(&config),
+        UsageBucketSize::decl(&config),
+        UsageTokenTotals::decl(&config),
+        UsageCostSplit::decl(&config),
+        UsageTotals::decl(&config),
+        UsageSourceState::decl(&config),
+        UsageSource::decl(&config),
+        UsageProviderHistory::decl(&config),
+        UsageBucketProvider::decl(&config),
+        UsageHistoryBucket::decl(&config),
+        UsageModelHistory::decl(&config),
+        UsageHistory::decl(&config),
         DraftState::decl(&config),
         FileChange::decl(&config),
         WorkStatus::decl(&config),
