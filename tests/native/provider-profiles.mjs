@@ -4,7 +4,9 @@ import { join } from 'node:path'
 import { chooseHarness, until } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
 
-export const dialog = (app) => app.browser.$('[role="dialog"]')
+/** A dialog over Settings; Settings is itself a dialog window (GEN-199). */
+export const overSettings = '//*[@role="dialog"][not(.//aside[@aria-label="Settings pages"])]'
+export const dialog = (app) => app.browser.$(overSettings)
 export async function openProviders(app) {
   const { browser } = app
   await browser.$('button[aria-label="Settings"]').click()

@@ -65,11 +65,19 @@ async function noNewProvider(app, before) {
     )
 }
 export async function passiveStartup(app, before) {
-  // D-39 starts one passive check on launch. Fence that lifecycle before
-  // selecting history so history reads must still produce exactly zero traffic.
+  // D-39 starts one passive check on launch, and its success starts one plan limits read
+  // (usage-limits spec). Fence both lifecycles before selecting history so history reads must
+  // still produce exactly zero traffic.
+  const finished = (startup) => {
+    const spawned = startup.filter((record) => record.direction === 'spawn')
+    return (
+      spawned.length >= 2 &&
+      spawned.every((spawn) => startup.some((record) => record.direction === 'reaped' && record.pid === spawn.pid))
+    )
+  }
   await until(
-    async () => (await app.records()).slice(before.length).some((record) => record.direction === 'reaped'),
-    'startup passive check cleaned up',
+    async () => finished((await app.records()).slice(before.length)),
+    'startup passive check and limits read cleaned up',
     app.live ? 45000 : 15000
   )
   const records = await app.records()
@@ -77,10 +85,19 @@ export async function passiveStartup(app, before) {
   const startup = records.slice(before.length)
   const spawned = startup.filter((record) => record.direction === 'spawn')
   const reaped = startup.filter((record) => record.direction === 'reaped')
-  assert.equal(spawned.length, 1, 'exactly one startup passive app-server')
-  assert.equal(reaped.length, 1, 'startup app-server is reaped before reading history')
-  assert.equal(reaped[0].pid, spawned[0].pid)
-  const sent = startup.filter((record) => record.direction === 'out').map((record) => record.message)
+  assert.equal(spawned.length, 2, 'exactly one startup passive app-server and one limits read')
+  assert.equal(reaped.length, 2, 'both startup app-servers are reaped before reading history')
+  const sentBy = (pid) =>
+    startup.filter((record) => record.direction === 'out' && record.pid === pid).map((record) => record.message)
+  const [check, limits] = spawned
+  const limitsMethods = sentBy(limits.pid).map((message) => message.method)
+  assert.deepEqual(
+    limitsMethods,
+    ['initialize', 'initialized', 'account/read', 'account/rateLimits/read'].slice(0, limitsMethods.length),
+    'the limits read asks only for the account and its limits'
+  )
+  assert.ok(limitsMethods.length >= 3, 'the limits read reads the account')
+  const sent = sentBy(check.pid)
   const methods = sent.map((message) => message.method)
   assert.deepEqual(methods.slice(0, 4), ['initialize', 'initialized', 'account/read', 'config/read'])
   const pages = sent.slice(4)
@@ -95,7 +112,7 @@ export async function passiveStartup(app, before) {
   }
   assert.equal(cursor, null, 'startup catalog pagination is complete')
   app.result.assertions.push(
-    'Relaunch completes exactly one passive startup check before history selection; no work or answer replay'
+    'Relaunch completes exactly one passive startup check and one limits read before history selection; no work or answer replay'
   )
   return records
 }

@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { appendFile, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
+import { overSettings } from './provider-profiles.mjs'
 
 /** The real Settings viewer reads only the host's own filtered diagnostic snapshot. */
 export async function localErrorLog(app, capture) {
   const { browser } = app
-  const view = () => browser.$('[role="dialog"]')
+  const view = () => browser.$(overSettings)
   const contents = () => browser.$('[aria-label="Error log contents"]')
   const trigger = () => browser.$('button=Open log')
   const groups = () => browser.$('aside[aria-label="Settings pages"]')
