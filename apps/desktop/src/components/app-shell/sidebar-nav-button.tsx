@@ -14,7 +14,7 @@ type SidebarNavButtonProps = {
 }
 
 /**
- * A fixed entry at the top of the sidebar, under search: New session today, other
+ * A fixed entry at the top of the sidebar, under the app's name: New session today, other
  * destinations later. Same row shape as the session list, one line.
  */
 export function SidebarNavButton({ icon: Icon, label, current, shortcut, onSelect }: SidebarNavButtonProps) {

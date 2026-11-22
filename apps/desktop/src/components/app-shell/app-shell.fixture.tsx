@@ -113,14 +113,14 @@ function SessionScreen({
         navigation={
           <NavigationButtons canGoBack canGoForward={false} onBack={() => undefined} onForward={() => undefined} />
         }
-        sidebarActions={
-          <>
-            <SidebarViewToggle view={view} onViewChange={setView} />
-            <SidebarSearchButton onOpen={() => undefined} />
-          </>
-        }
         sidebar={
           <SidebarContent
+            actions={
+              <>
+                <SidebarViewToggle view={view} onViewChange={setView} />
+                <SidebarSearchButton onOpen={() => undefined} />
+              </>
+            }
             nav={
               <SidebarNavButton
                 icon={SquarePen}

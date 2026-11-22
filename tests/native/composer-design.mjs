@@ -11,9 +11,9 @@ export async function composerDesign(app, { shot, viewport }) {
   await app.seedProject(project)
   await app.chooseProject('ledger-api')
 
-  // The sidebar's window bar: the toggle beside the traffic lights, then the view toggle, which
-  // holds its place while Activity view is not connected.
-  const viewToggle = browser.$('header button[aria-label="Activity view"]')
+  // The sidebar toggle stays beside the traffic lights; the view toggle sits beside the app's name
+  // at the top of the sidebar and holds its place while Activity view is not connected.
+  const viewToggle = browser.$('aside button[aria-label="Activity view"]')
   assert.equal(await viewToggle.getAttribute('aria-disabled'), 'true')
   assert.ok(await browser.$('header button[aria-label="Hide sidebar"]').isDisplayed())
 

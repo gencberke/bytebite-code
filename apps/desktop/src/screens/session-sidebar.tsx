@@ -3,6 +3,7 @@ import { memo, useEffect, useMemo, useState } from 'react'
 import type { Command, Project, SessionSummary } from '@/generated/contracts'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
+import { SidebarViewToggle } from '@/components/app-shell/sidebar-view-toggle'
 import { ProjectGroup, SessionSection } from '@/components/session-list/session-list-groups'
 import { RemoveProjectDialog } from '@/components/session-list/remove-project-dialog'
 import { SessionContextMenu, SessionMenuButton, type SessionMenuActions } from '@/components/session-list/session-menu'
@@ -154,6 +155,7 @@ export function SessionSidebar({
   )
   return (
     <SidebarContent
+      actions={<SidebarViewToggle view="projects" />}
       nav={
         <SidebarNavButton
           icon={SquarePen}

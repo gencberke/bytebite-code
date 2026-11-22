@@ -2,7 +2,7 @@ import { Search } from 'lucide-react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
 
-/** Search at the right of the sidebar's window bar. It opens session search as a palette. */
+/** Search beside the app's name at the top of the sidebar. It opens session search as a palette. */
 export function SidebarSearchButton({ onOpen }: { onOpen: () => void }) {
   return (
     <IconButton

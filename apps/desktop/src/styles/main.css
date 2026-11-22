@@ -765,7 +765,8 @@
 }
 
 /* Continuous working indicators composite the full native glass at display rate. */
-[data-window-material='liquidGlass'] :is([data-slot='tool-run-summary'], .text-breathe) {
+[data-window-material='liquidGlass'] :is([data-slot='tool-run-summary'], .text-breathe),
+[data-window-material='liquidGlass'] [data-slot='tool-line'] [data-slot='spinner'] {
   animation: none;
   will-change: auto;
 }
@@ -792,7 +793,7 @@
   transition-timing-function: var(--motion-ease);
 }
 
-/* The one title of an empty surface. Nothing else is this large; no M1 surface uses it since the landing retired. */
+/* The title of an empty surface and the app's name at the top of the sidebar. Nothing else is this large. */
 @utility text-title {
   font-size: calc(var(--ui-font-size) + 6px);
   line-height: 1.4;

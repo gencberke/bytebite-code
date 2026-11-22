@@ -2,7 +2,6 @@ import { OpenFileContext } from '@/components/session-timeline/file-reference'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { AppShell } from '@/components/app-shell/app-shell'
-import { SidebarViewToggle } from '@/components/app-shell/sidebar-view-toggle'
 import { NavigationButtons } from '@/components/app-shell/navigation-buttons'
 import { useNavigationHistory } from '@/components/app-shell/navigation-history'
 import { useShortcuts } from '@/lib/use-shortcuts'
@@ -188,7 +187,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
           }
           sidebarCollapsed={collapsed}
           onSidebarCollapsedChange={setCollapsed}
-          sidebarActions={<SidebarViewToggle view="projects" />}
           sidebar={
             <SidebarPane
               controller={controller}
