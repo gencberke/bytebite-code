@@ -82,5 +82,6 @@ export function usePacedText(text: string, streaming: boolean) {
   // Text received behind a modal is already history. Paint it in one pass on return;
   // only later, newly visible arrivals should start word animations.
   if (wasCovered.current || caughtUp.current === text) return { text, fadeWords: false }
-  return { text: streaming ? text.slice(0, shown) : text, fadeWords: streaming }
+  const noMotion = motionReduced() || document.hidden
+  return { text: streaming ? text.slice(0, shown) : text, fadeWords: streaming && !noMotion }
 }

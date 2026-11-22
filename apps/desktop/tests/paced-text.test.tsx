@@ -114,6 +114,14 @@ test('streamed text paces over frames in a visible window and shows at once in a
     const more = `${text} More text arrives while hidden.`
     await React.act(async () => root.render(<Paced text={more} />))
     assert.equal(shown(), more, 'a hidden window shows the streamed text at once')
+    assert.equal(container.querySelector('p')?.dataset.fade, 'false', 'a hidden window does not schedule word fades')
+
+    Reflect.deleteProperty(window.document, 'hidden')
+    window.document.documentElement.dataset.motion = 'reduced'
+    const reduced = `${more} Reduced motion shows immediately.`
+    await React.act(async () => root.render(<Paced text={reduced} />))
+    assert.equal(shown(), reduced, 'reduced motion shows streamed text immediately')
+    assert.equal(container.querySelector('p')?.dataset.fade, 'false', 'reduced motion skips word fade spans')
   } finally {
     Reflect.deleteProperty(window.document, 'hidden')
     await React.act(async () => root.unmount())

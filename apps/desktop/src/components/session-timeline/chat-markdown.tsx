@@ -152,6 +152,7 @@ type ChatMarkdownProps = {
   className?: string
   /** Fade in words as they arrive. For replies that are still streaming. */
   fadeWords?: boolean
+  /** Keep incremental block-by-block rendering while a reply streams, even when word fades are off. */
   streaming?: boolean
   /** Latest source received while Settings holds the displayed text still. */
   coveredSource?: string
@@ -240,26 +241,36 @@ function useArrivedRuns(text: string, fadeWords: boolean | undefined): ArrivedRu
  * One top-level block, rendered again only when its own text changes or its words finish
  * fading. The newline before it is the one a whole-document render puts between top-level
  * blocks, so both give the same DOM.
+ *
+ * Caching the parsed MDAST node for the block's current text lets the fade-cleanup render
+ * drop `<span data-word>` without re-parsing Markdown from scratch.
  */
-const MarkdownBlock = memo(function MarkdownBlock({
-  text,
-  fadeWords,
-  separated,
-  prepared
-}: {
-  text: string
-  fadeWords?: boolean
-  separated: boolean
-  prepared?: PreparedMarkdownBlock
-}) {
-  const runs = useArrivedRuns(text, fadeWords)
-  return (
-    <>
-      {separated && '\n'}
-      <MarkdownSource text={text} runs={runs} prepared={prepared} />
-    </>
-  )
-})
+const MarkdownBlock = memo(
+  function MarkdownBlock({
+    text,
+    fadeWords,
+    separated,
+    prepared
+  }: {
+    text: string
+    fadeWords?: boolean
+    separated: boolean
+    prepared?: PreparedMarkdownBlock
+  }) {
+    const cached = useRef<{ text: string; prepared: PreparedMarkdownBlock } | undefined>(undefined)
+    if (prepared) cached.current = { text, prepared }
+    else if (cached.current?.text !== text) cached.current = undefined
+    const runs = useArrivedRuns(text, fadeWords)
+    const activePrepared = prepared ?? (cached.current?.text === text ? cached.current.prepared : undefined)
+    return (
+      <>
+        {separated && '\n'}
+        <MarkdownSource text={text} runs={runs} prepared={activePrepared} />
+      </>
+    )
+  },
+  (previous, next) => previous.text === next.text && previous.separated === next.separated
+)
 
 /** The outer Markdown removes fade styling. A group only needs the flag when its text changes. */
 const MarkdownBlockGroup = memo(
@@ -274,10 +285,10 @@ const MarkdownBlockGroup = memo(
     first: number
     ready?: CoveredMarkdown['sections']
     fadeWords?: boolean
-    prepared?: PreparedMarkdownBlock
+    prepared?: ReadonlyMap<number, PreparedMarkdownBlock>
   }) {
     const children = []
-    for (let offset = 0; offset < blocks.length;) {
+    for (let offset = 0; offset < blocks.length; ) {
       const index = first + offset
       const section = ready?.get(index)
       if (section && section.blocks.every((source, i) => blocks[offset + i] === source)) {
@@ -295,7 +306,7 @@ const MarkdownBlockGroup = memo(
             text={blocks[offset]!}
             fadeWords={fadeWords}
             separated={index > 0}
-            prepared={prepared?.index === index ? prepared : undefined}
+            prepared={prepared?.get(index)}
           />
         )
         offset++
@@ -306,6 +317,17 @@ const MarkdownBlockGroup = memo(
   (previous, next) =>
     previous.blocks === next.blocks && previous.first === next.first && previous.prepared === next.prepared
 )
+
+function groupHasPrepared(
+  prepared: ReadonlyMap<number, PreparedMarkdownBlock> | undefined,
+  first: number,
+  length: number
+) {
+  if (!prepared) return false
+  const end = first + length
+  for (const index of prepared.keys()) if (index >= first && index < end) return true
+  return false
+}
 
 /**
  * Streamed text, block by block: each update parses only the blocks that can still change
@@ -364,15 +386,18 @@ function StreamedMarkdown({ text, fadeWords, streaming, coveredSource }: ChatMar
   return (
     <>
       {(settled?.prefix ?? groups).map((group, index) => {
-        const prepared = current.preparedBlock
+        const first = index * MARKDOWN_BLOCK_GROUP
+        const prepared = groupHasPrepared(current.preparedBlocks, first, group.length)
+          ? current.preparedBlocks
+          : undefined
         return (
           <MarkdownBlockGroup
             key={index}
             blocks={group}
             ready={current.whole ? undefined : covered.current?.sections}
-            first={index * MARKDOWN_BLOCK_GROUP}
+            first={first}
             fadeWords={fadeWords}
-            prepared={prepared && Math.floor(prepared.index / MARKDOWN_BLOCK_GROUP) === index ? prepared : undefined}
+            prepared={prepared}
           />
         )
       })}
@@ -401,7 +426,7 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   coveredSource
 }: ChatMarkdownProps) {
   const streamed = useRef(false)
-  if (streaming) streamed.current = true
+  if (streaming || fadeWords) streamed.current = true
   if (!streamed.current) return <ChatMarkdownDocument text={text} className={className} />
   return (
     <div data-slot="chat-markdown" className={cn('min-w-0 break-words', fadeWords && wordFade, className)}>

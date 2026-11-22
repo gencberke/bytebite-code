@@ -34,12 +34,15 @@ export type MarkdownBlocks = {
   open: string[]
   /** The last open block, already parsed while finding its boundary. */
   preparedBlock?: PreparedMarkdownBlock
+  /** Every single-node block parsed in the latest tail update, keyed by global block index. */
+  preparedBlocks?: ReadonlyMap<number, PreparedMarkdownBlock>
   /** The previously unmounted terminal blocks, rendered by the boundary parse. */
   terminalTail?: { firstBlock: number; markup: ReactElement }
 }
 
 type MdastNode = {
   type: string
+  value?: string
   position?: { start: { offset?: number } }
   children?: MdastNode[]
 }
@@ -49,11 +52,12 @@ type Found = {
   offsets: number[]
   crossing: boolean
   renderedTail: boolean
-  lastBlock?: MdastNode
+  blocks: (MdastNode | undefined)[]
 }
 type TailRender = { firstBlock: number; components: Components; urlTransform: UrlTransform }
 
 const crossingTypes = new Set(['definition', 'footnoteDefinition'])
+const openFencePattern = /^\n*(`{3,}|~{3,})[^\n]*\n/
 
 /** Capture block boundaries and keep only an eligible terminal tail for the HTML pass. */
 function captureTopLevelBlocks(found: Found, text: string, firstBlock?: number) {
@@ -67,12 +71,12 @@ function captureTopLevelBlocks(found: Found, text: string, firstBlock?: number) 
       const start = offset > 0 ? text.lastIndexOf('\n', offset - 1) + 1 : 0
       if (start === found.offsets.at(-1)) {
         // Several nodes sharing a line still belong to one source slice.
-        found.lastBlock = undefined
+        found.blocks[found.offsets.length - 1] = undefined
         continue
       }
       if (found.offsets.length === firstBlock) firstTailNode = index
       found.offsets.push(start)
-      found.lastBlock = child
+      found.blocks.push(child)
     }
     while (stack.length && !found.crossing) {
       const node = stack.pop()!
@@ -91,7 +95,7 @@ function captureTopLevelBlocks(found: Found, text: string, firstBlock?: number) 
 
 /** Line starts of the top-level blocks in `text`, from react-markdown's own parser (remark with GFM). */
 function topLevelBlocks(text: string, tail?: TailRender) {
-  const found: Found = { offsets: [], crossing: false, renderedTail: false }
+  const found: Found = { offsets: [], crossing: false, renderedTail: false, blocks: [] }
   if (!tail) {
     const tree = boundaryParser.parse(text)
     captureTopLevelBlocks(found, text)(tree)
@@ -104,6 +108,41 @@ function topLevelBlocks(text: string, tail?: TailRender) {
     urlTransform: tail?.urlTransform
   })
   return { ...found, markup: found.renderedTail ? markup : undefined }
+}
+
+/**
+ * Extending an unclosed top-level fenced code block cannot open a new block or introduce a
+ * crossing definition until a matching closing fence line arrives. Updating its MDAST node
+ * directly keeps streaming long code blocks O(1) instead of re-tokenizing the entire fence.
+ */
+function extendUnclosedCodeBlock(base: MarkdownBlocks, text: string): MarkdownBlocks | undefined {
+  if (base.open.length !== 1 || base.preparedBlock?.node.type !== 'code') return undefined
+  const prevTail = base.source.slice(base.openStart)
+  const delta = text.slice(base.source.length)
+  if (prevTail.includes('\r') || delta.includes('\r')) return undefined
+  const openMatch = openFencePattern.exec(prevTail)
+  if (!openMatch) return undefined
+  const fence = openMatch[1]!
+  const closeFence = new RegExp(`^[ ]{0,3}${fence[0]}{${fence.length},}[ \\t]*$`, 'm')
+  if (closeFence.test(prevTail.slice(openMatch[0].length))) return undefined
+  const tail = text.slice(base.openStart)
+  const checkFrom = Math.max(openMatch[0].length, prevTail.lastIndexOf('\n') + 1)
+  if (closeFence.test(tail.slice(checkFrom))) return undefined
+  const body = tail.slice(openMatch[0].length)
+  const value = body.endsWith('\n') ? body.slice(0, -1) : body
+  const preparedBlock: PreparedMarkdownBlock = {
+    index: base.preparedBlock.index,
+    offset: 0,
+    node: { ...base.preparedBlock.node, value }
+  }
+  return {
+    ...base,
+    source: text,
+    open: [tail],
+    preparedBlock,
+    preparedBlocks: new Map([[preparedBlock.index, preparedBlock]]),
+    terminalTail: undefined
+  }
 }
 
 /** Appends to an array shared with earlier states, copying first if another state already extended it. */
@@ -140,6 +179,10 @@ export function advanceMarkdownBlocks(
   if (previous && previous.source === text) return previous
   const extending = previous !== undefined && text.startsWith(previous.source)
   if (extending && previous.whole) return { ...previous, source: text, open: [text] }
+  if (extending && !terminal) {
+    const extended = extendUnclosedCodeBlock(previous, text)
+    if (extended) return extended
+  }
   const base = extending ? previous : { ...empty, sealed: [], groups: [] }
   const tail = text.slice(base.openStart)
   const found = topLevelBlocks(
@@ -175,11 +218,17 @@ export function advanceMarkdownBlocks(
     groups = append(groups, groupCount, added)
     groupCount = fullGroups
   }
-  const prepared = found.lastBlock
-  const preparedBlock =
-    prepared && !found.renderedTail
-      ? { index: base.sealedCount + starts.length - 1, offset: last - base.openStart, node: prepared }
-      : undefined
+  let preparedBlocks: Map<number, PreparedMarkdownBlock> | undefined
+  if (!found.renderedTail && found.blocks.length) {
+    for (let index = 0; index < found.blocks.length; index++) {
+      const node = found.blocks[index]
+      if (!node) continue
+      preparedBlocks ??= new Map()
+      const blockIndex = base.sealedCount + index
+      preparedBlocks.set(blockIndex, { index: blockIndex, offset: starts[index]! - base.openStart, node })
+    }
+  }
+  const preparedBlock = preparedBlocks?.get(base.sealedCount + starts.length - 1)
   return {
     source: text,
     whole: false,
@@ -190,6 +239,7 @@ export function advanceMarkdownBlocks(
     openStart: starts[openFrom]!,
     open,
     preparedBlock,
+    preparedBlocks,
     terminalTail: terminal && found.markup ? { firstBlock: terminal.firstBlock, markup: found.markup } : undefined
   }
 }

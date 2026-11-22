@@ -338,3 +338,53 @@ test('a final burst renders together while preserving already visible Markdown',
     close()
   }
 })
+
+test('fade cleanup reuses parsed blocks and unclosed fenced code extends without reparsing', async () => {
+  const { React, createRoot, markdown, container, close } = await chatMarkdownPage()
+  const { ChatMarkdown, ChatMarkdownDocument, WORD_SPANS_KEPT_MS } = markdown
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const root = createRoot(container)
+  const reference = container.ownerDocument.createElement('div')
+  const referenceRoot = createRoot(reference)
+  const show = (text: string, streaming = true, fadeWords = streaming) =>
+    root.render(
+      <TooltipProvider>
+        <ChatMarkdown text={text} streaming={streaming} fadeWords={fadeWords} />
+      </TooltipProvider>
+    )
+  try {
+    let text = '### Check 1\n\nFirst **paragraph**.\n\n### Check 2\n\nSecond paragraph.'
+    await React.act(async () => show(text, true, true))
+    parsed = 0
+    await React.act(async () => mock.timers.tick(WORD_SPANS_KEPT_MS))
+    assert.equal(container.querySelectorAll('[data-word]').length, 0)
+    assert.equal(parsed, 0, 'dropping fade spans reuses cached MDAST blocks without reparsing Markdown')
+
+    // Extending an unclosed fenced code block keeps exact DOM equality with zero Markdown reparses.
+    text += '\n\n```ts\nconst line0 = 0\n'
+    await React.act(async () => show(text, true, true))
+    parsed = 0
+    for (let index = 1; index <= 20; index++) {
+      text += `const line${index} = ${index}\n`
+      await React.act(async () => show(text, true, true))
+    }
+    assert.equal(parsed, 0, 'growing unclosed fenced code block does not reparse raw Markdown')
+    text += '```\n\nDone.'
+    await React.act(async () => {
+      show(text, false, false)
+      referenceRoot.render(
+        <TooltipProvider>
+          <ChatMarkdownDocument text={text} />
+        </TooltipProvider>
+      )
+    })
+    await React.act(async () => mock.timers.tick(WORD_SPANS_KEPT_MS))
+    assert.equal(container.innerHTML, reference.innerHTML)
+  } finally {
+    await React.act(async () => {
+      root.unmount()
+      referenceRoot.unmount()
+    })
+    close()
+  }
+})
