@@ -240,8 +240,8 @@ When the retained command output trims its start, its large-text display blocks
 stay mounted and show the updated literal text and dropped-byte notice.
 Adjacent identical blocks share the same displayed text value.
 Offscreen layout deferral uses the logical line height where the entire
-monospace ASCII line fits. On first opening settled output, a run of identical
-blocks can use one measured height at the matching width and font size, if
+monospace ASCII line fits. On first opening settled output, ASCII blocks that match literally or differ only in the values of same-position tabular decimal digits
+can share one measured height at the matching width and font size, if
 the block has no horizontal overflow. Wrapped output keeps its actual scroll
 range. Completing an already open output does not remeasure its blocks.
 For a settled, wrapped command log the view may retain the measured block heights of its most recently opened output. Reuse requires the same text identity, revision, dropped-byte count, column width and type size. The cache holds no output text or DOM. Resizing or changing type size restores natural layout when the measured dimensions no longer apply.

@@ -6,12 +6,14 @@ import assert from 'node:assert/strict'
  * and after the last closing, where RSS is watched for up to a minute for the
  * time it returns within 10% of before.
  */
-import { mkdir, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { until } from './codex-app.mjs'
 import { withHistoryResources } from './history-resource-sampling.mjs'
 import { MeasuredApp, lockMetrics, rssReturn, rssReturnMetrics, slowestLockSites } from './measurement-app.mjs'
+import { macCounters } from './measurement-macos.mjs'
 import { composerReady } from './measurement-page.mjs'
 
 export const OUTPUT_BYTES = 5 * 1024 * 1024
@@ -46,6 +48,15 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
   const app = new MeasuredApp({ service, binary, root, id: `memory-${index}`, scenario: 'large-output', workspace })
   await mkdir(app.control, { recursive: true })
   await writeFile(join(app.control, 'continue'), 'release\n')
+  const sampleCounters = process.platform === 'darwin' ? await macCounters(workspace) : undefined
+  const footprint = async () => {
+    if (!sampleCounters) return undefined
+    const ids = JSON.parse(await readFile(join(app.control, 'renderer-process.json'), 'utf8'))
+    assert.ok(ids.valid && ids.host !== ids.webContent)
+    const { webContent } = await sampleCounters(ids)
+    assert.ok(webContent?.footprintBytes > 0, 'WebContent physical footprint available')
+    return webContent.footprintBytes
+  }
   const phases = {}
   const openings = []
   await app.measure(async () => {
@@ -62,7 +73,7 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
     const disclosure = row.$(':scope > button[aria-expanded]')
     if ((await disclosure.getAttribute('aria-expanded')) === 'true') await disclosure.click()
     await withHistoryResources(app, () => sleep(SETTLE_BEFORE_MS))
-    phases.before = { resources: app.result.resources, page: await page(browser) }
+    phases.before = { resources: app.result.resources, page: await page(browser), footprintBytes: await footprint() }
     await withHistoryResources(app, async () => {
       for (let opening = 0; opening < OPENINGS; opening++) {
         const started = Date.now()
@@ -112,14 +123,66 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
           if (opening) assert.deepEqual(geometry, openings[0].geometry, 'same scroll range and content after reopening')
         }
         await disclosure.click()
-        await until(async () => !(await row.$('pre.max-h-64').isExisting()), 'the output closes')
+        await until(
+          () => browser.execute(() => !document.querySelector('[data-slot="tool-line"] pre.max-h-64')),
+          'the output closes'
+        )
         openings.push({ openToShownMs: shown - started, closeMs: Date.now() - shown, geometry })
       }
     })
     phases.cycles = { resources: app.result.resources }
     const before = Object.fromEntries(['host', 'webContent'].map((role) => [role, rss(phases.before, role)]))
     phases.return = await rssReturn(app, before, { windowMs: RETURN_WINDOW_MS })
-    phases.after = { page: await page(browser) }
+    phases.after = { page: await page(browser), footprintBytes: await footprint() }
+    // Eager layout, native selection and full clipboard encoding have their own allocations.
+    // Verify them after the memory-return window so they cannot inflate its readout.
+    if (numbered) {
+      await disclosure.click()
+      await row.$('pre.max-h-64 span:last-child').waitForExist()
+      const size = await browser.getWindowSize()
+      for (const [width, font] of [
+        [size.width, null],
+        [size.width, '14px'],
+        [850, '14px']
+      ]) {
+        if (width !== size.width) await browser.setWindowSize(width, size.height)
+        const result = await browser.execute((font) => {
+          const pre = document.querySelector('pre.max-h-64')
+          if (font) pre.style.fontSize = font
+          const geometry = () => [pre.scrollWidth, pre.scrollHeight]
+          const actual = geometry()
+          const blocks = Array.from(pre.children)
+          for (const block of blocks) block.style.contentVisibility = 'visible'
+          const natural = geometry()
+          for (const block of blocks) block.style.removeProperty('content-visibility')
+          const first = blocks[0].firstChild
+          const selection = window.getSelection()
+          selection.setBaseAndExtent(first, first.length - 10, blocks[1].firstChild, 10)
+          const selected = selection.toString()
+          selection.removeAllRanges()
+          return { actual, natural, offset: first.length, selected }
+        }, font)
+        assert.deepEqual(result.actual, result.natural, 'exact native geometry at each width and font size')
+        assert.equal(
+          result.selected,
+          source.slice(result.offset - 10, result.offset + 10),
+          'native cross-block selection'
+        )
+      }
+      await browser.setWindowSize(size.width, size.height)
+      const copied = await browser.executeAsync((done) => {
+        Object.defineProperty(navigator.clipboard, 'writeText', {
+          configurable: true,
+          value: async (text) => {
+            delete navigator.clipboard.writeText
+            const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
+            done(Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join(''))
+          }
+        })
+        document.querySelector('button[aria-label="Copy output"]').click()
+      })
+      assert.equal(copied, createHash('sha256').update(source).digest('hex'), 'exact full Copy value')
+    }
   })
   const peak = (role) => phases.cycles.resources.peakRssBytes[role]
   const back = phases.return
@@ -131,6 +194,8 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
     'memory.hostBeforeBytes': back.host.before,
     'memory.hostAfterBytes': back.host.last,
     'memory.hostPeakBytes': peak('host'),
+    'memory.webContentBeforeFootprintBytes': phases.before.footprintBytes,
+    'memory.webContentAfterFootprintBytes': phases.after.footprintBytes,
     'memory.webContentBeforeBytes': back.webContent.before,
     'memory.webContentAfterBytes': back.webContent.last,
     'memory.webContentPeakBytes': peak('webContent'),

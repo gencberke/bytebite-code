@@ -1,12 +1,26 @@
 type Segment = { value: string; lines: number }
 
-/** An exact run can use one real layout for all its identical blocks. */
+// In the output's tabular monospace face, changing only decimal digits preserves
+// glyph advances and line-break opportunities. The actual strings stay in the DOM.
+function sameWrap(a: string, b: string) {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const left = a.charCodeAt(i)
+    const right = b.charCodeAt(i)
+    if (left !== right && (left < 48 || left > 57 || right < 48 || right > 57)) return false
+  }
+  return true
+}
+
+/** A run with identical wrapping can share one real layout. */
 export function repeatedOutputRun(segments: readonly Segment[]) {
   let run: { start: number; end: number } | undefined
   let start = 0
   for (let end = 1; end <= segments.length; end++) {
     const first = segments[start]!
-    if (first.value === segments[end]?.value) continue
+    const next = segments[end]
+    if (next && first.lines === next.lines && sameWrap(first.value, next.value)) continue
     if (
       end - start >= 4 &&
       first.lines >= 256 &&
@@ -23,41 +37,26 @@ export function repeatedOutputRun(segments: readonly Segment[]) {
 export function deferRepeatedOutput(pre: HTMLPreElement, run: { start: number; end: number }) {
   if (!globalThis.CSS?.supports('content-visibility', 'auto')) return
   const representative = pre.children[run.start] as HTMLElement
-  const duplicates = Array.from(pre.children).slice(run.start + 1, run.end) as HTMLElement[]
-  // One complete block already fills the viewport, so the vertical scrollbar stays in place.
+  // One scoped rule avoids attaching CSS state to every offscreen block on each reopen.
+  const selector = ` > span:nth-child(n+${run.start + 2}):nth-child(-n+${run.end})`
+  const sheet = pre.ownerDocument.createElement('style')
+  sheet.textContent = `#${CSS.escape(pre.id)}${selector} { display: none; }`
+  pre.ownerDocument.head.append(sheet)
   const display = representative.style.contentVisibility
   representative.style.contentVisibility = 'visible'
-  for (const node of duplicates) node.style.display = 'none'
-  let layout: { width: number; height: number; em: number } | undefined
+  let applied = false
   try {
+    // One block fills the viewport, keeping the vertical scrollbar in place.
     const { width, height } = representative.getBoundingClientRect()
     const em = parseFloat(getComputedStyle(pre).fontSize)
-    if (width > 0 && height > pre.clientHeight && em > 0 && representative.scrollWidth <= representative.clientWidth)
-      layout = { width, height, em }
+    if (!(width > 0 && height > pre.clientHeight && em > 0 && representative.scrollWidth <= representative.clientWidth))
+      return
+    sheet.textContent = measuredRule(pre.id, width, em, selector, `${height}px`)
+    applied = true
+    return () => sheet.remove()
   } finally {
     representative.style.contentVisibility = display
-    for (const node of duplicates) node.style.removeProperty('display')
-  }
-  if (!layout) return
-
-  const { width, height, em } = layout
-  const sheet = pre.ownerDocument.createElement('style')
-  // Both the content width and font size must still match. The em interval allows
-  // for CSS rounding of the ratio. This output uses the fixed system mono stack.
-  sheet.textContent = measuredRule(
-    pre.id,
-    width,
-    em,
-    ' > [data-repeated-output-block]',
-    'var(--repeated-output-height)'
-  )
-  for (const node of duplicates) node.dataset.repeatedOutputBlock = ''
-  pre.style.setProperty('--repeated-output-height', `${height}px`)
-  pre.ownerDocument.head.append(sheet)
-  return () => {
-    sheet.remove()
-    pre.style.removeProperty('--repeated-output-height')
-    for (const node of duplicates) delete node.dataset.repeatedOutputBlock
+    if (!applied) sheet.remove()
   }
 }
 

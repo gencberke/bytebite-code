@@ -627,7 +627,7 @@ peer are the only data. Each workload opens its own windows, one at a time:
 | `controls` | Three Sessions stream in three Projects. Two answers and a Stop are each timed from the click to durable acceptance and to acceptance on screen, with the provider's confirmation apart. |
 | `reconnect` | The host receiver pauses until the engine broadcast overflows, then resumes: time to reconnect and to the exact content, resync count, and an exact final text. |
 | `memory` | A 5 MiB output opened and closed five times: host and WebContent RSS before (after a 5 s settle), then sampled for 60 s after the last close. It records when each process returns within 10% of before; a missing return time means not within 60 s, and the last value over before is judged against the budget. Retained history bytes and DOM nodes are also kept. |
-| `numbered-output` | Opens a 5 MiB command log of unique numbered lines five times. Compares cold and reopen timings, scroll range and selectable tail, then measures RSS return after 60 seconds. |
+| `numbered-output` | Opens a 5 MiB command log of unique numbered lines five times. Compares cold and reopen timings, scroll range and selectable tail. Measures RSS and physical footprint at baseline and after 60 seconds. After sampling, compares scroll geometry with natural layout at several widths and font sizes, tests native selection across block boundaries and checks the full Copy value. |
 | `large-diff` | The 10,003-row Work diff opens, scrolls and closes three times. It records cold open, slower reopen, longest scroll frame, peak mounted rows and WebContent RSS before, during and ten seconds after the last close. |
 
 The memory workload verifies the output by counting its text nodes' total

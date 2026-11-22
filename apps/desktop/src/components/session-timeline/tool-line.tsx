@@ -215,7 +215,7 @@ export function ToolDetailContent({
           ref={pre}
           className={cn(
             'max-h-64 overflow-auto px-3 pb-2 font-mono text-chat-code whitespace-pre-wrap',
-            segments && '@container/command-output',
+            segments && '@container/command-output tabular-nums',
             failed ? 'text-destructive' : 'text-chat-foreground-faint'
           )}
         >

@@ -67,6 +67,19 @@ test('a trim keeps the mounted large output while its literal text advances', as
   }
 })
 
+test('numbered output shares geometry only when the line breaks and non-digits match', async () => {
+  const { repeatedOutputRun } = await import('../src/components/session-timeline/repeated-output-layout')
+  const segments = ['1001', '2002', '3003', '4004'].map((id) => ({
+    value: `row ${id}: 0.5 s\n`.repeat(256),
+    lines: 256
+  }))
+  assert.deepEqual(repeatedOutputRun(segments), { start: 0, end: 4 })
+  for (const replacement of ['40 4', '40004', '４００４', '400x']) {
+    const last = { ...segments[3]!, value: segments[3]!.value.replace('4004', replacement) }
+    assert.equal(repeatedOutputRun([...segments.slice(0, 3), last]), undefined)
+  }
+})
+
 test('wide logical output lines keep native wrapped geometry', async () => {
   const { React, container, render, close } = await mountOutput()
   const { ToolDetailContent } = await import('../src/components/session-timeline/tool-line')
@@ -100,7 +113,7 @@ test('completing an already open output preserves its reading position', async (
     pre.scrollTop = scrollTop
     blocks[0]!.getBoundingClientRect = () => {
       // WebKit clamps a pending scroll offset when its layout range shrinks.
-      if (blocks.some((block) => block.style.display === 'none')) pre.scrollTop = 0
+      if (blocks.some((block) => getComputedStyle(block).display === 'none')) pre.scrollTop = 0
       return DOMRect.fromRect({ width: 600, height: 3000 })
     }
     await render(<ToolDetailContent command="script" failed={false} output={output} settledOutput />)
