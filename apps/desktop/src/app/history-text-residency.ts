@@ -10,6 +10,7 @@ export type OrdinaryTextSnapshot = {
   lineage?: number
   sequence?: number
   appendFrom?: string
+  outputDroppedBytes?: number
 }
 export type OrdinaryTextObservation = { view: object; key: string; snapshot: OrdinaryTextSnapshot }
 export type AcceptedTextLineage = { view: object; key: string; lineage: number; revision: string; sequence: number }
@@ -17,10 +18,16 @@ export type ReadyOrdinaryText = Readonly<{ value: HistoryTextValue; text: string
 class ReadyTextCandidate implements ReadyOrdinaryText {
   readonly value: HistoryTextValue
   readonly text: string
-  constructor(value: HistoryTextValue, text: string) {
+  readonly #materialized?: Readonly<MaterializedText>
+  constructor(value: HistoryTextValue, text: string, materialized: MaterializedText) {
     this.value = Object.freeze({ ...value, textRef: Object.freeze({ ...value.textRef }) })
     this.text = text
+    if (!materialized.needsNormalization) this.#materialized = Object.freeze(materialized)
     Object.freeze(this)
+  }
+
+  static materialized(candidate: ReadyTextCandidate) {
+    return #materialized in candidate ? candidate.#materialized : undefined
   }
 }
 
@@ -229,8 +236,9 @@ export class HistoryTextResidency {
   }
   /** Capture only an exact, fully materialized revision for a same-scope handoff. */
   ready(value: HistoryTextValue): ReadyOrdinaryText | undefined {
-    const snapshot = this.readReady(value)
-    return snapshot?.text === undefined ? undefined : new ReadyTextCandidate(value, snapshot.text)
+    const text = this.readReady(value)?.text
+    const materialized = this.entries.get(value.textRef.id)?.materialized
+    return text === undefined || !materialized ? undefined : new ReadyTextCandidate(value, text, materialized)
   }
   /** Rendering an adopted body must not unmount its existing content before lease effects run. */
   readReady(value: HistoryTextValue): Readonly<OrdinaryTextSnapshot> | undefined {
@@ -258,20 +266,31 @@ export class HistoryTextResidency {
       !(candidate instanceof ReadyTextCandidate) ||
       this.entries.has(value.textRef.id) ||
       !sameValue(value, candidate.value) ||
-      !/^(0|[1-9]\d*)$/.test(value.byteLength) ||
-      BigInt(value.byteLength) > BigInt(HISTORY_CACHE_BYTES) ||
-      BigInt(encoder.encode(candidate.text).byteLength) !== BigInt(value.byteLength) ||
-      !candidate.text.startsWith(value.preview)
+      !/^(0|[1-9]\d*)$/.test(value.byteLength)
     )
       return false
     const previous = this.text.current(value.textRef.id)
     if (previous && (!sameValue(previous, value) || (this.text.sequenceFor(value.textRef.id) ?? 0) > sequence))
       return false
+    const byteLength = BigInt(value.byteLength)
+    const materialized = ReadyTextCandidate.materialized(candidate)
+    if (
+      byteLength > BigInt(HISTORY_CACHE_BYTES) ||
+      (materialized?.byteLength ?? BigInt(encoder.encode(candidate.text).byteLength)) !== byteLength ||
+      !(materialized?.prefix ?? candidate.text).startsWith(value.preview)
+    )
+      return false
     const entry = this.create(value, sequence, false)
     try {
-      const materialized = this.chargeMaterialized(entry, value, candidate.text)
+      const accepted = this.chargeMaterialized(
+        entry,
+        value,
+        candidate.text,
+        materialized?.encodedBytes,
+        materialized?.prefix
+      )
       if (!this.text.descriptor(value, sequence)) throw new Error('History text changed')
-      entry.materialized = materialized
+      entry.materialized = accepted
       this.notify(entry, {
         text: candidate.text,
         pending: false,
@@ -501,6 +520,7 @@ export class HistoryTextResidency {
     materialized: MaterializedText
   ) {
     const previousText = entry.snapshot.text!
+    const outputDroppedBytes = this.text.appendUpdate(value.textRef.id)?.outputDroppedBytes ?? undefined
     const added = encoder.encode(fragment)
     let text: string
     if (!materialized.needsNormalization) {
@@ -540,10 +560,17 @@ export class HistoryTextResidency {
       entry.materialized = this.chargeMaterialized(entry, value, text)
     }
     this.text.discardChunks(value.textRef)
-    this.notify(entry, { text, pending: false, revision: value.textRef.revision, lineage: entry.lineage })
+    this.notify(entry, {
+      text,
+      pending: false,
+      revision: value.textRef.revision,
+      lineage: entry.lineage,
+      outputDroppedBytes
+    })
   }
   private materialize(entry: Entry, value: HistoryTextValue) {
     const total = BigInt(value.byteLength)
+    const outputDroppedBytes = this.text.appendUpdate(value.textRef.id)?.outputDroppedBytes ?? undefined
     const chunks = [...this.text.chunks(value.textRef)].sort((a, b) =>
       Number(BigInt(a.startByte) - BigInt(b.startByte))
     )
@@ -583,7 +610,13 @@ export class HistoryTextResidency {
     }
     const text = parts.join('')
     entry.materialized = this.chargeMaterialized(entry, value, text, encodedBytes)
-    this.notify(entry, { text, pending: false, revision: value.textRef.revision, lineage: entry.lineage })
+    this.notify(entry, {
+      text,
+      pending: false,
+      revision: value.textRef.revision,
+      lineage: entry.lineage,
+      outputDroppedBytes
+    })
     return true
   }
   close() {

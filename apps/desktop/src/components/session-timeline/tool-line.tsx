@@ -121,7 +121,7 @@ function outputSegments(text: string) {
     // Paint containment would hide horizontal overflow. Only enable it where
     // printable monospace ASCII runs fit the CSS container query's 68ch.
     const fits = !/[^ -~\r\n]|\r(?!\n)|(?:^|[ \r\n])[!-~]{65}/.test(value)
-    segments.push({ start, value, lines, fits })
+    segments.push({ value, lines, fits })
     start = end
   }
   return segments.length > 1 ? segments : null
@@ -179,9 +179,10 @@ export function ToolDetailContent({
           )}
         >
           {segments
-            ? segments.map(({ start, value, lines, fits }) => (
+            ? segments.map(({ value, lines, fits }, index) => (
                 <span
-                  key={start}
+                  // These are layout slots of one text body. A trim can shift every string offset.
+                  key={index}
                   // ui-check-ignore arbitrary-value: paint containment needs room for the allowed 64-character runs.
                   className={cn('block', fits && '@min-[68ch]/command-output:[content-visibility:auto]')}
                   style={fits ? { containIntrinsicBlockSize: `auto calc(${lines} * 1lh)` } : undefined}

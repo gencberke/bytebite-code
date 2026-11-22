@@ -778,8 +778,23 @@ test('a frozen ready body transfers into a replacement view without rereading or
   assert.equal(replacement.ordinaryText.adoptReady(value, 2, candidate), false)
   assert.deepEqual(f.budget.usage(), blocked)
   f.budget.replace(blocker, { bytes: 0, entries: 0 })
-  assert.equal(replacement.ordinaryText.adoptReady(value, 2, candidate), true)
-  assert.ok(f.budget.usage().bytes < Buffer.byteLength(candidate.text) * 2)
+  const encode = TextEncoder.prototype.encode
+  let encodedBodyBytes = 0
+  TextEncoder.prototype.encode = function (input) {
+    const result = encode.call(this, input)
+    if (input === candidate.text) encodedBodyBytes += result.byteLength
+    return result
+  }
+  try {
+    assert.equal(replacement.ordinaryText.adoptReady(value, 2, candidate), true)
+  } finally {
+    TextEncoder.prototype.encode = encode
+  }
+  assert.equal(encodedBodyBytes, 0, 'a ready body is not re-encoded during handoff')
+  assert.equal(
+    f.budget.usage().bytes - replacement.text.usage().bytes,
+    Buffer.byteLength(JSON.stringify(candidate.text))
+  )
   const next = replacement.ordinaryText.acquire(value, 2)
   assert.equal(next.read().text, candidate.text)
   assert.equal(f.textReads(), priorReads)

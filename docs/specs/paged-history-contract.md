@@ -223,11 +223,17 @@ Chunk validation reuses a bounded UTF-8 buffer. Cache admission uses validated b
 lengths and exact JSON escape charges without allocating a second serialized body.
 Materializing already validated ranges can reuse their text charges. Overlaps
 and normalized text use the exact charge for the resulting body.
+An exact ready-body handoff reuses validated length and charge for decoded text.
+The destination still admits it against its own budget.
 Matching appends and UTF-8 trims update the ready body from the bounded fragment
 without retaining a fragment backlog or rereading an unchanged body. They
 validate length, preview and trim boundaries against the admitted body. For a
 decoded body, charge only the added and removed JSON bytes and leave the
 surviving text unencoded.
+When the retained command output trims its start, its large-text display blocks
+stay mounted and show the updated literal text and dropped-byte notice.
+A ready append carries the matching dropped-byte count while the visible row
+waits for its next frame.
 A streamed fragment re-renders only its own row: the collection around it renders
 again only when its rows, windows or refresh state change, or a row's other values
 (such as its status) change, and the page's charged cost moves by that row's size

@@ -169,10 +169,11 @@ function Output({
   const output = useHistoryText(history, work.output, sequence, true, item.completed)
   const input = useHistoryText(history, item.text, sequence, hasToolInput(item.kind), item.completed)
   const current = output.text !== undefined && !output.pending && !output.error
+  const droppedBytes = output.advancedOutputDroppedBytes ?? work.outputDroppedBytes
   const accepted = useRef(0)
   useLayoutEffect(() => {
-    if (current) accepted.current = work.outputDroppedBytes
-  }, [current, work.outputDroppedBytes])
+    if (current) accepted.current = droppedBytes
+  }, [current, droppedBytes])
   return (
     <HistoryContent
       view={{ pending: output.pending || input.pending, error: output.error ?? input.error }}
@@ -187,7 +188,7 @@ function Output({
           input={input.text}
           output={output.text}
           failed={failed}
-          outputDroppedBytes={current ? work.outputDroppedBytes : accepted.current}
+          outputDroppedBytes={current ? droppedBytes : accepted.current}
           copyDisabled={!current}
         />
       ) : null}
