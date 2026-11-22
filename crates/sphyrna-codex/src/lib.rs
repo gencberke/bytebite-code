@@ -1,5 +1,6 @@
 mod approval;
 mod attached_input;
+mod command_output_tail;
 mod mcp_approval;
 #[cfg(feature = "measure")]
 mod measurement;
@@ -14,6 +15,7 @@ mod tool_activity;
 mod turn_progress;
 mod turn_run;
 use async_trait::async_trait;
+use command_output_tail::CommandOutputTail;
 use runtime::{Runtime, TraceOutput};
 use serde_json::{Value, json};
 use sphyrna_contracts::{
@@ -22,7 +24,7 @@ use sphyrna_contracts::{
 };
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
-    protocol::{Outcome, ProviderEvent, append_output_delta},
+    protocol::{Outcome, ProviderEvent},
 };
 use sphyrna_runtime as runtime_job;
 use std::{
@@ -1048,28 +1050,12 @@ impl RunState {
     ) -> Result<(), String> {
         let reference = str_field(params, "itemId")?.to_string();
         let delta = str_field(params, "delta")?;
-        let item =
-            self.items
-                .entry(reference.clone())
-                .or_insert_with(|| RetainedItem::CommandOutput {
-                    output: String::new(),
-                    dropped_bytes: 0,
-                });
-        if let RetainedItem::CommandOutput {
-            output,
-            dropped_bytes,
-        } = item
-        {
-            let cut = (output.len() + delta.len()).saturating_sub(OUTPUT_LIMIT);
-            let trim_start_bytes = if cut <= output.len() {
-                output.ceil_char_boundary(cut)
-            } else {
-                output.len() + delta.ceil_char_boundary(cut - output.len())
-            } as u32;
-            if !append_output_delta(output, delta, trim_start_bytes) {
-                return Err("Invalid Codex output trim".into());
-            }
-            *dropped_bytes = dropped_bytes.saturating_add(trim_start_bytes);
+        let item = self
+            .items
+            .entry(reference.clone())
+            .or_insert_with(|| RetainedItem::CommandOutput(CommandOutputTail::default()));
+        if let RetainedItem::CommandOutput(output) = item {
+            let trim_start_bytes = output.append(delta);
             let _ = events.send(ProviderEvent::OutputDelta {
                 reference,
                 text: delta.to_string(),
@@ -1167,7 +1153,7 @@ type ItemProjection = (ItemKind, String, Option<WorkItem>);
 enum RetainedItem {
     Seen,
     FilePaths(String),
-    CommandOutput { output: String, dropped_bytes: u32 },
+    CommandOutput(CommandOutputTail),
     Activity(ItemProjection),
 }
 
@@ -1181,10 +1167,9 @@ impl RetainedItem {
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
-            (ItemKind::CommandExecution, Some(work)) => Self::CommandOutput {
-                output: work.output.clone(),
-                dropped_bytes: work.output_dropped_bytes,
-            },
+            (ItemKind::CommandExecution, Some(work)) => Self::CommandOutput(
+                CommandOutputTail::from_output(work.output.clone(), work.output_dropped_bytes),
+            ),
             (ItemKind::McpToolCall | ItemKind::WebSearch, Some(work)) => {
                 Self::Activity((kind, text.to_owned(), Some(work.clone())))
             }
@@ -1215,21 +1200,20 @@ fn cap_output(output: &mut String) -> u32 {
 }
 fn command_output(aggregate: Option<&str>, prior: Option<&RetainedItem>) -> (String, u32) {
     let previous = match prior {
-        Some(RetainedItem::CommandOutput {
-            output,
-            dropped_bytes,
-        }) => (output.as_str(), *dropped_bytes),
-        _ => ("", 0),
+        Some(RetainedItem::CommandOutput(output)) => Some(output),
+        _ => None,
     };
     // A complete authoritative output replaces deltas. A short or absent
     // aggregate must preserve a known truncated tail and its drop count.
-    let (output, dropped_bytes) = match aggregate {
-        Some(full) if full.len() > OUTPUT_LIMIT || previous.1 == 0 => (full, 0),
-        _ => previous,
-    };
-    let cut = output.ceil_char_boundary(output.len().saturating_sub(OUTPUT_LIMIT));
-    let dropped_bytes = dropped_bytes.saturating_add(cut as u32);
-    (output[cut..].to_owned(), dropped_bytes)
+    if let Some(full) = aggregate
+        && (full.len() > OUTPUT_LIMIT || previous.is_none_or(|output| output.dropped_bytes() == 0))
+    {
+        let cut = full.ceil_char_boundary(full.len().saturating_sub(OUTPUT_LIMIT));
+        return (full[cut..].to_owned(), cut as u32);
+    }
+    previous
+        .map(CommandOutputTail::materialize)
+        .unwrap_or_default()
 }
 
 // A terminal Turn includes its current Items, which can still be in progress.
