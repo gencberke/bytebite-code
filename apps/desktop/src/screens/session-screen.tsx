@@ -166,6 +166,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
   )
   const workspaceSource = controller.source.workspaces
   const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
+  const settingsCovered = settingsOpen && !!controller.source.providers
+  const modalCovered = settingsCovered || Boolean(native && inspection.target) || Boolean(deleting)
 
   return (
     <TimelineDetailSettings source={controller.source.settings}>
@@ -175,6 +177,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
         <AppShell
           className="h-dvh"
           translucent={appearance ? appearance.translucency !== 'off' : false}
+          covered={modalCovered}
           navigation={
             <NavigationButtons
               canGoBack={history.canGoBack}
@@ -295,7 +298,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 onInspect={inspection.inspect}
               />
             ) : (
-              <ReplyCoveredContext.Provider value={settingsOpen && !!controller.source.providers}>
+              <ReplyCoveredContext.Provider value={settingsCovered}>
                 <OpenSession
                   controller={controller}
                   providers={providers}

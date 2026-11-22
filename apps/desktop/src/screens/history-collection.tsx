@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode
+} from 'react'
 import type { HistoryPageState } from '@/app/history-page-state'
 import {
   historyEdges,
@@ -9,6 +19,7 @@ import {
 } from '@/app/history-window'
 import type { HistoryWindow } from '@/generated/contracts'
 import { HistoryContent, HistoryContinuation, HistoryRange } from '@/components/session-timeline/history-content'
+import { ReplyCoveredContext } from '@/components/session-timeline/use-paced-text'
 import { historyEntryBounds, traceHistoryLayout, useHistoryLayout } from '@/components/session-view/history-layout'
 
 /**
@@ -16,6 +27,44 @@ import { historyEntryBounds, traceHistoryLayout, useHistoryLayout } from '@/comp
  * WebKit window runs no animation frames (GEN-89), and its text still has to arrive.
  */
 const FRAGMENT_WAIT_MS = 100
+/** Match covered Markdown's checkpoint stride while silencing per-fragment wakeups behind modals. */
+const COVERED_ROW_CHECKPOINT_BYTES = 384
+const COVERED_ROW_CHECKPOINT_LIMIT = 64 * 1024
+
+type CoveredTextState = { byteLength: number; complete: boolean }
+type CoveredRowSnapshot = { text?: CoveredTextState; output?: CoveredTextState }
+
+function readCoveredTextState(candidate: unknown): CoveredTextState | undefined {
+  if (typeof candidate !== 'object' || candidate === null) return undefined
+  const value = candidate as { byteLength?: unknown; complete?: unknown }
+  if (typeof value.byteLength !== 'string' || typeof value.complete !== 'boolean') return undefined
+  const byteLength = Number(value.byteLength)
+  return Number.isFinite(byteLength) ? { byteLength, complete: value.complete } : undefined
+}
+
+function readCoveredRowSnapshot(row: unknown): CoveredRowSnapshot | undefined {
+  if (typeof row !== 'object' || row === null) return undefined
+  const item = row as { text?: unknown; work?: { output?: unknown } | null }
+  const text = readCoveredTextState(item.text)
+  const output = readCoveredTextState(item.work?.output)
+  return text || output ? { text, output } : undefined
+}
+
+function coveredTextNeedsDelivery(previous: CoveredTextState | undefined, next: CoveredTextState | undefined) {
+  if (!next) return false
+  if (!previous) return next.byteLength > 0
+  if (previous.byteLength === 0 && next.byteLength > 0) return true
+  if (previous.complete && !next.complete) return true
+  return (
+    next.byteLength <= COVERED_ROW_CHECKPOINT_LIMIT &&
+    Math.abs(next.byteLength - previous.byteLength) >= COVERED_ROW_CHECKPOINT_BYTES
+  )
+}
+
+function coveredRowNeedsDelivery(previous: CoveredRowSnapshot | undefined, next: CoveredRowSnapshot | undefined) {
+  if (!next) return !previous
+  return coveredTextNeedsDelivery(previous?.text, next.text) || coveredTextNeedsDelivery(previous?.output, next.output)
+}
 
 /**
  * A row's current value and sequence. Streamed content reaches the row through its own
@@ -23,20 +72,28 @@ const FRAGMENT_WAIT_MS = 100
  *
  * Streamed fragments render the row at most once per animation frame, showing the latest
  * value, or after `FRAGMENT_WAIT_MS` when no frame comes. A hidden window draws no frames and
- * slows its timers, so there each fragment renders at once. Any other change (a completed
- * message, a replaced value) advances the page version and renders at once, taking any
- * waiting fragments with it.
+ * slows its timers, so there each fragment renders at once. While a modal covers the
+ * transcript, live fragments forward only lease/mount transitions and bounded checkpoints,
+ * flushing any remaining tail synchronously on return. Any other change (a completed message,
+ * a replaced value) advances the page version and renders at once, taking any waiting
+ * fragments with it.
  */
 export function useHistoryRow<T extends { id: string; position: number }>(
   page: HistoryPageState<T> | undefined,
   row: T,
   sequence = 0
 ) {
+  const covered = useContext(ReplyCoveredContext)
+  const coveredRef = useRef(covered)
+  coveredRef.current = covered
+  const flushRef = useRef<(() => void) | undefined>(undefined)
   const subscribe = useCallback(
     (listener: () => void) => {
       if (!page) return () => {}
       let frame: number | undefined
       let timer: ReturnType<typeof setTimeout> | undefined
+      let dirty = false
+      let deliveredCovered = readCoveredRowSnapshot(page.resident(row.id)?.value)
       let version = page.version()
       const cancel = () => {
         if (frame !== undefined) cancelAnimationFrame(frame)
@@ -45,25 +102,47 @@ export function useHistoryRow<T extends { id: string; position: number }>(
       }
       const render = () => {
         cancel()
+        dirty = false
+        deliveredCovered = readCoveredRowSnapshot(page.resident(row.id)?.value)
         listener()
+      }
+      flushRef.current = () => {
+        if (dirty) render()
       }
       const unsubscribe = page.subscribeRow(row.id, () => {
         const current = page.version()
-        if (current === version && typeof requestAnimationFrame === 'function' && !document.hidden) {
-          frame ??= requestAnimationFrame(render)
-          timer ??= setTimeout(render, FRAGMENT_WAIT_MS)
-          return
+        if (current === version) {
+          if (coveredRef.current) {
+            const nextCovered = readCoveredRowSnapshot(page.resident(row.id)?.value)
+            if (coveredRowNeedsDelivery(deliveredCovered, nextCovered)) {
+              render()
+              return
+            }
+            dirty = true
+            cancel()
+            return
+          }
+          if (typeof requestAnimationFrame === 'function' && !document.hidden) {
+            dirty = true
+            frame ??= requestAnimationFrame(render)
+            timer ??= setTimeout(render, FRAGMENT_WAIT_MS)
+            return
+          }
         }
         version = current
         render()
       })
       return () => {
+        flushRef.current = undefined
         unsubscribe()
         cancel()
       }
     },
     [page, row.id]
   )
+  useLayoutEffect(() => {
+    if (!covered) flushRef.current?.()
+  }, [covered])
   const resident = useSyncExternalStore(subscribe, () => page?.resident(row.id))
   return { value: resident?.value ?? row, sequence: resident?.sequence ?? sequence }
 }

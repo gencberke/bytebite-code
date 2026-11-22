@@ -70,6 +70,75 @@ function SettingsUsage({
   )
 }
 
+function SettingsProviders({
+  controller,
+  providers,
+  updateRequests,
+  onCheck
+}: {
+  controller: SessionController
+  providers: ReturnType<typeof useProviders>
+  updateRequests: ProviderUpdateRequests
+  onCheck: (id: string) => void
+}) {
+  const source = controller.source.providers!
+  const { sessions } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
+  const updates = providers?.updates
+  return (
+    <ProviderManagement
+      namedProfiles={source.namedProfiles}
+      instances={(providers?.instances ?? []).map((instance) =>
+        providerEntry(instance, sessions, updates, updateRequests.updatePending(instance.id))
+      )}
+      onSave={
+        source.create && source.edit
+          ? async (instance, value) => {
+              const receipt = instance
+                ? await source.edit!(instance.id, value, controller.commandId(), instance.profile)
+                : await source.create!(value, controller.commandId())
+              return receipt.accepted
+                ? { profileId: receipt.providerProfileId }
+                : { error: receipt.error ?? providerSaveFailed }
+            }
+          : undefined
+      }
+      onSignIn={
+        source.signIn
+          ? async (id, email) => {
+              const receipt = await source.signIn!(id, email?.trim() || null, controller.commandId())
+              return receipt.accepted ? undefined : (receipt.error ?? providerSignInFailed)
+            }
+          : undefined
+      }
+      onCancelSignIn={source.cancelSignIn ? (id) => void source.cancelSignIn!(id, controller.commandId()) : undefined}
+      onRemove={
+        source.remove
+          ? async (instance) => {
+              const receipt = await source.remove!(instance.id, controller.commandId(), instance.profile)
+              return receipt.accepted ? undefined : (receipt.error ?? providerRemoveFailed)
+            }
+          : undefined
+      }
+      onCheck={onCheck}
+      onRetryCheck={source.namedProfiles ? onCheck : undefined}
+      onUpdate={updates ? (id) => void updateRequests.update(id) : undefined}
+      updateChecks={
+        updates
+          ? {
+              enabled: updates.checksEnabled,
+              onChange: (enabled) =>
+                void controller.action({
+                  kind: 'setProviderUpdateChecks',
+                  commandId: controller.commandId(),
+                  enabled
+                })
+            }
+          : undefined
+      }
+    />
+  )
+}
+
 export function SettingsScreen({
   controller,
   page,
@@ -86,8 +155,6 @@ export function SettingsScreen({
 }) {
   const source = controller.source.providers!
   const providers = useProviders(source)
-  const { sessions } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
-  const updates = providers?.updates
   useSyncExternalStore(updateRequests.subscribe, updateRequests.read)
   // The controller owns action errors; a refusal arriving while Settings is open renders here.
   const actionError = useSyncExternalStore(controller.subscribe, () => controller.actionError)
@@ -173,58 +240,11 @@ export function SettingsScreen({
           />
         ) : null}
         {shown === 'providers' ? (
-          <ProviderManagement
-            namedProfiles={source.namedProfiles}
-            instances={(providers?.instances ?? []).map((instance) =>
-              providerEntry(instance, sessions, updates, updateRequests.updatePending(instance.id))
-            )}
-            onSave={
-              source.create && source.edit
-                ? async (instance, value) => {
-                    const receipt = instance
-                      ? await source.edit!(instance.id, value, controller.commandId(), instance.profile)
-                      : await source.create!(value, controller.commandId())
-                    return receipt.accepted
-                      ? { profileId: receipt.providerProfileId }
-                      : { error: receipt.error ?? providerSaveFailed }
-                  }
-                : undefined
-            }
-            onSignIn={
-              source.signIn
-                ? async (id, email) => {
-                    const receipt = await source.signIn!(id, email?.trim() || null, controller.commandId())
-                    return receipt.accepted ? undefined : (receipt.error ?? providerSignInFailed)
-                  }
-                : undefined
-            }
-            onCancelSignIn={
-              source.cancelSignIn ? (id) => void source.cancelSignIn!(id, controller.commandId()) : undefined
-            }
-            onRemove={
-              source.remove
-                ? async (instance) => {
-                    const receipt = await source.remove!(instance.id, controller.commandId(), instance.profile)
-                    return receipt.accepted ? undefined : (receipt.error ?? providerRemoveFailed)
-                  }
-                : undefined
-            }
+          <SettingsProviders
+            controller={controller}
+            providers={providers}
+            updateRequests={updateRequests}
             onCheck={checkProvider}
-            onRetryCheck={source.namedProfiles ? checkProvider : undefined}
-            onUpdate={updates ? (id) => void updateRequests.update(id) : undefined}
-            updateChecks={
-              updates
-                ? {
-                    enabled: updates.checksEnabled,
-                    onChange: (enabled) =>
-                      void controller.action({
-                        kind: 'setProviderUpdateChecks',
-                        commandId: controller.commandId(),
-                        enabled
-                      })
-                  }
-                : undefined
-            }
           />
         ) : null}
         {shown === 'usage' && controller.source.usageHistory ? (

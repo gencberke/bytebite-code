@@ -279,3 +279,207 @@ test('streaming into one message renders that message and nothing around it', as
     window.close()
   }
 })
+
+test('covered streaming crosses inline preview into leased text and shows the complete reply immediately on return', async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
+  const window = dom.window
+  class ResizeObserverStub {
+    observe() {}
+    disconnect() {}
+  }
+  window.HTMLElement.prototype.scrollTo = function () {}
+  let previous = new Set<Fiber>()
+  let renders = 0
+  const hook = {
+    supportsFiber: true,
+    isDisabled: false,
+    renderers: new Map(),
+    inject: () => 1,
+    checkDCE() {},
+    onScheduleFiberRoot() {},
+    onCommitFiberUnmount() {},
+    onPostCommitFiberRoot() {},
+    onCommitFiberRoot(_id: number, root: { current: Fiber }) {
+      const seen = new Set<Fiber>()
+      const stack: Fiber[] = root.current.child ? [root.current.child] : []
+      while (stack.length) {
+        const fiber = stack.pop()!
+        if (fiber.sibling) stack.push(fiber.sibling)
+        if (fiber.child) stack.push(fiber.child)
+        if (!FUNCTION_TAGS.has(fiber.tag)) continue
+        seen.add(fiber)
+        if (previous.has(fiber) || !(fiber.flags & PERFORMED_WORK)) continue
+        const type = fiber.type as { name?: string; displayName?: string; type?: { name?: string } } | undefined
+        const name = type?.displayName ?? type?.name ?? type?.type?.name ?? '?'
+        if (name === 'HistoryMessage') renders++
+      }
+      previous = seen
+    }
+  }
+  const globals = new Map<string, unknown>([
+    ['window', window],
+    ['document', window.document],
+    ['navigator', window.navigator],
+    ['HTMLElement', window.HTMLElement],
+    ['DOMRect', window.DOMRect],
+    ['customElements', window.customElements],
+    ['MutationObserver', window.MutationObserver],
+    ['getComputedStyle', window.getComputedStyle.bind(window)],
+    ['ResizeObserver', ResizeObserverStub],
+    ['requestAnimationFrame', window.requestAnimationFrame.bind(window)],
+    ['cancelAnimationFrame', window.cancelAnimationFrame.bind(window)],
+    ['IS_REACT_ACT_ENVIRONMENT', true],
+    ['__REACT_DEVTOOLS_GLOBAL_HOOK__', hook]
+  ])
+  const saved = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of globals) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+
+  const React = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { SessionView } = await import('../src/components/session-view/session-view')
+  const { HistoryWork } = await import('../src/screens/history-work')
+  const { SessionHistoryState } = await import('../src/app/session-history-state')
+  const { HistoryCacheBudget, HistoryReadPool } = await import('../src/app/history-cache-budget')
+  const { ReplyCoveredContext } = await import('../src/components/session-timeline/use-paced-text')
+
+  const replyId = 'item-reply'
+  const emptyItem: HistoryItem = {
+    id: replyId,
+    sessionId: 'session',
+    turnId: 'turn',
+    position: 1,
+    kind: 'assistantMessage',
+    completed: false,
+    createdAtMs: 1,
+    text: text(`${replyId}:text`, '', '0'),
+    work: null
+  }
+  const page: HistoryPage<HistoryItem> = {
+    epoch: 'epoch',
+    sequence: 1,
+    sessionId: 'session',
+    parentId: 'turn',
+    collectionRevision: null,
+    entries: [item(0), emptyItem],
+    beforeCursor: 'before:0',
+    afterCursor: 'after:2',
+    hasOlder: false,
+    hasNewer: false
+  }
+  let backingText = ''
+  let backingRevision = '0'
+  const encoder = new TextEncoder()
+  const reader = {
+    async items() {
+      await setImmediate()
+      return page
+    },
+    async text(_sessionId: string, textRef: { id: string; revision: string }) {
+      const total = String(encoder.encode(backingText).byteLength)
+      return {
+        epoch: 'epoch',
+        sequence: Number(backingRevision) + 10,
+        sessionId: 'session',
+        textRef,
+        startByte: '0',
+        endByte: total,
+        totalBytes: total,
+        text: backingText,
+        beforeCursor: null,
+        afterCursor: null,
+        hasEarlier: false,
+        hasLater: false
+      }
+    }
+  } as unknown as HistoryReader
+  const history = new SessionHistoryState(
+    reader,
+    'epoch',
+    'session',
+    new HistoryCacheBudget(),
+    new HistoryReadPool(),
+    () => {},
+    () => {},
+    () => {}
+  )
+  const turn = {
+    id: 'turn',
+    sessionId: 'session',
+    position: 0,
+    status: 'working',
+    finalAssistantMessage: null
+  } as unknown as TurnOverview
+  const container = window.document.getElementById('root')!
+  const root = createRoot(container)
+  const renderTree = (covered: boolean) => (
+    <ReplyCoveredContext.Provider value={covered}>
+      <SessionView
+        composer={null}
+        timeline={
+          <div data-turn-id="turn">
+            <HistoryWork history={history} turn={turn} active />
+          </div>
+        }
+      />
+    </ReplyCoveredContext.Provider>
+  )
+  try {
+    await React.act(async () => {
+      root.render(renderTree(true))
+    })
+    for (let round = 0; round < 10; round++) await React.act(() => setImmediate())
+
+    const fullReply = Array.from(
+      { length: 24 },
+      (_, i) => `### Check ${i + 1}\n\n- Keep the **answer** ✓, its timing and position.\n`
+    ).join('\n')
+    const fragments: string[] = []
+    for (let offset = 0; offset < fullReply.length; offset += 15) fragments.push(fullReply.slice(offset, offset + 15))
+
+    renders = 0
+    for (let index = 0; index < fragments.length; index++) {
+      const fragment = fragments[index]!
+      backingText += fragment
+      const totalBytes = encoder.encode(backingText).byteLength
+      const complete = totalBytes <= 512
+      const preview = complete ? backingText : backingText.slice(0, 200)
+      backingRevision = String(index + 1)
+      await React.act(async () => {
+        history.event(10 + index, {
+          kind: 'contentAppended',
+          sessionId: 'session',
+          itemId: replyId,
+          field: 'text',
+          previousRevision: String(index),
+          value: {
+            preview,
+            complete,
+            byteLength: String(totalBytes),
+            textRef: { id: `${replyId}:text`, revision: backingRevision }
+          },
+          fragment,
+          trimStartBytes: 0,
+          outputDroppedBytes: null
+        })
+      })
+    }
+    assert.ok(renders <= 15, `covered streaming throttled row renders (${renders} for ${fragments.length} fragments)`)
+    // Uncover synchronously (as clicking Close settings does) and verify the first paint has the complete reply.
+    await React.act(async () => {
+      root.render(renderTree(false))
+    })
+    const rendered = container.querySelector('[data-slot="assistant-message"] [data-slot="chat-markdown"]')?.textContent
+    assert.ok(rendered && rendered.includes('Check 1') && rendered.includes('Check 24'), 'uncover paints full reply')
+  } finally {
+    await React.act(async () => root.unmount())
+    history.close()
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+    window.close()
+  }
+})

@@ -41,6 +41,8 @@ type AppShellProps = {
    * material itself comes from the Tauri window.
    */
   translucent?: boolean
+  /** A modal covers the shell (Settings, dialog, preview); background animations pause. */
+  covered?: boolean
   /** Back and Forward, beside the sidebar toggle whether the sidebar shows or not (D-59). */
   navigation?: ReactNode
   className?: string
@@ -64,6 +66,7 @@ export function AppShell({
   sidebarCollapsed,
   onSidebarCollapsedChange,
   translucent = false,
+  covered = false,
   navigation,
   className
 }: AppShellProps) {
@@ -96,6 +99,7 @@ export function AppShell({
   return (
     <div
       data-slot="app-shell"
+      data-covered={covered || undefined}
       data-translucent-sidebar={translucent || undefined}
       data-composer-glass={translucent || undefined}
       className={cn(

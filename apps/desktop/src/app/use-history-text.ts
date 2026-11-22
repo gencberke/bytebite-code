@@ -10,20 +10,28 @@ import type {
   ReadyOrdinaryText
 } from './history-text-residency'
 
+function readyRevision(snapshot: OrdinaryTextSnapshot) {
+  return snapshot.text !== undefined && !snapshot.pending && !snapshot.error ? snapshot.revision : undefined
+}
+
 /** Ordinary messages render only complete values; nested large-body UX remains separate. */
 export function useHistoryText(
   view: SessionHistoryState,
   value: HistoryTextValue,
   sequence: number,
   enabled = true,
-  completed = false
+  completed = false,
+  paused = false
 ) {
   const key = value.textRef.id
   const inline = enabled && value.complete
-  const [current, setCurrent] = useState<OrdinaryTextObservation>()
+  type MountedLease = { view: SessionHistoryState; key: string; lease: OrdinaryTextLease }
+  const [current, setCurrent] = useState<OrdinaryTextObservation | MountedLease>()
   const [attempt, setAttempt] = useState(0)
-  const leaseRef = useRef<{ view: SessionHistoryState; key: string; lease: OrdinaryTextLease } | undefined>(undefined)
+  const leaseRef = useRef<MountedLease | undefined>(undefined)
   const accepted = useRef<AcceptedTextLineage | undefined>(undefined)
+  const pausedRef = useRef(paused)
+  pausedRef.current = paused
   const retry = useCallback(() => {
     if (leaseRef.current?.view === view && leaseRef.current.key === key) leaseRef.current.lease.retry()
     else setAttempt((value) => value + 1)
@@ -63,9 +71,19 @@ export function useHistoryText(
       return
     }
     leaseRef.current = { view, key, lease }
-    const update = () => setCurrent({ view, key, snapshot: lease.read() })
+    let previousReady = readyRevision(lease.read())
+    const update = () => {
+      const next = lease.read()
+      const nextReady = readyRevision(next)
+      const liveAppend = nextReady !== undefined && previousReady !== undefined && next.appendFrom === previousReady
+      previousReady = nextReady
+      // Covered rows read the live lease at bounded checkpoints and synchronously on uncover.
+      // Hydration, replacement and errors still wake immediately.
+      if (pausedRef.current && liveAppend) return
+      setCurrent({ view, key, lease })
+    }
     const unsubscribe = lease.subscribe(update)
-    update()
+    setCurrent({ view, key, lease })
     return () => {
       unsubscribe()
       if (leaseRef.current?.lease === lease) leaseRef.current = undefined
@@ -75,7 +93,11 @@ export function useHistoryText(
   }, [view, key, enabled, value.complete, attempt])
   const matching = current?.view === view && current.key === key
   const seeded = enabled && !inline && !matching ? view.ordinaryText.readReady(value) : undefined
-  const observation = seeded ? { view, key, snapshot: seeded } : current
+  const observation = seeded
+    ? { view, key, snapshot: seeded }
+    : current && 'lease' in current
+      ? { view: current.view, key: current.key, snapshot: current.lease.read() }
+      : current
   const observed = observation?.view === view && observation.key === key ? observation.snapshot : undefined
   useLayoutEffect(() => {
     if (
