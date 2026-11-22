@@ -259,7 +259,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         anchor: page.visibleAnchorId()
       })
       if (!running.current && !page.refreshing().pending) {
-        const keep = historyWindowIds(page, historyReachedIds(page.entries(), reach, marked), 1)
+        const keep = historyWindowIds(page, historyReachedIds(page, reach, marked), 1)
         if (keep.length < page.entries().length) page.retain(keep)
       }
       if (failure) return
@@ -287,7 +287,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         older?.hasOlder &&
         older.beforeCursor &&
         near(beginning.current) &&
-        historyRowDisplayed(page.entries(), older.ids[0] ?? '', marked)
+        historyRowDisplayed(page, older.ids[0] ?? '', marked)
       )
         readOnce({ kind: 'before', cursor: older.beforeCursor })
       for (const { earlier, later } of historyGaps(page)) {

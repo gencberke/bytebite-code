@@ -230,6 +230,10 @@ export class HistoryPageState<T extends Row> {
   entry(id: string) {
     return this.rows.get(id)?.value
   }
+  /** Index in the ordered resident snapshot; distinct from the durable history position. */
+  indexOf(id: string) {
+    return this.index.get(id) ?? -1
+  }
   sequenceFor(id: string) {
     return this.rows.get(id)?.sequence
   }

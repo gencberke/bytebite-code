@@ -23,7 +23,7 @@ export function historyWindowIds<T extends { id: string; position: number }>(
   overscan = 2
 ) {
   const rows = page.entries()
-  const positions = visible.map((id) => rows.findIndex((row) => row.id === id)).filter((index) => index >= 0)
+  const positions = visible.map((id) => page.indexOf(id)).filter((index) => index >= 0)
   if (!positions.length) return rows.map((row) => row.id)
   // Each reached row keeps its own neighbours; rows between two reached ones (the folded middle of
   // a run) are not kept merely for lying between them.
@@ -44,10 +44,15 @@ export function historyWindowIds<T extends { id: string; position: number }>(
  * and its last resident row: retention keeps the pages at both ends of the run and may release the
  * pages in between, which become a gap that loads again once the run is displayed (GEN-160).
  */
-export function historyReachedIds<T extends { id: string }>(rows: T[], visible: string[], marked: Set<string>) {
+export function historyReachedIds<T extends { id: string; position: number }>(
+  page: HistoryPageState<T>,
+  visible: string[],
+  marked: Set<string>
+) {
+  const rows = page.entries()
   const reached = new Set<string>()
   for (const id of visible) {
-    const start = rows.findIndex((row) => row.id === id)
+    const start = page.indexOf(id)
     if (start < 0) continue
     let end = start
     while (end + 1 < rows.length && !marked.has(rows[end + 1]!.id)) end++
@@ -57,10 +62,14 @@ export function historyReachedIds<T extends { id: string }>(rows: T[], visible: 
 }
 
 /** Whether `row` stands only for itself, rather than heading rows folded under it. */
-export function historyRowDisplayed<T extends { id: string }>(rows: T[], id: string, marked: Set<string>) {
+export function historyRowDisplayed<T extends { id: string; position: number }>(
+  page: HistoryPageState<T>,
+  id: string,
+  marked: Set<string>
+) {
   if (!marked.has(id)) return false
-  const index = rows.findIndex((row) => row.id === id)
-  const next = rows[index + 1]
+  const index = page.indexOf(id)
+  const next = page.entries()[index + 1]
   return index >= 0 && (!next || marked.has(next.id))
 }
 
