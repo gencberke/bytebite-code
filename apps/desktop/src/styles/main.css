@@ -770,6 +770,11 @@
   will-change: auto;
 }
 
+/* Draw attention when the request arrives, then let the glass rest while the user decides. */
+[data-window-material='liquidGlass'] [data-slot='awaiting-request-label'] {
+  animation-iteration-count: 1;
+}
+
 @keyframes text-breathe {
   0%,
   100% {
