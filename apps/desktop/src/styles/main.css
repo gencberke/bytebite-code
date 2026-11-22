@@ -168,6 +168,10 @@
   --color-callout-important: var(--callout-important);
   --color-theme-accent: var(--text-link, var(--callout-note));
   --color-selection: var(--selection);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
   --color-scrim: var(--scrim);
   /*
    * Motion (STYLEGUIDE, Motion). Every `transition-*` utility takes the fast step and the
@@ -238,6 +242,17 @@
   /* The ink of the ASCII hammerhead (ascii-art): dark glyphs read stronger on white. */
   --ascii-hero-mix: 10%;
   --ascii-mark-mix: 72%;
+  /*
+   * Chart inks (the Usage page's series and token types): steps of the text color, so a chart
+   * stays monochrome in every theme. The first is the text color itself.
+   */
+  --chart-mix-2: 70%;
+  --chart-mix-3: 46%;
+  --chart-mix-4: 24%;
+  --chart-1: var(--foreground);
+  --chart-2: color-mix(in srgb, var(--foreground) var(--chart-mix-2), transparent);
+  --chart-3: color-mix(in srgb, var(--foreground) var(--chart-mix-3), transparent);
+  --chart-4: color-mix(in srgb, var(--foreground) var(--chart-mix-4), transparent);
   /*
    * The tone ladder (STYLEGUIDE, Surfaces): chrome, panel, raised, inset. A surface differs from
    * the one it sits on by one step of tone, not by a line. An inset well is a translucent tint of
@@ -339,6 +354,10 @@
   --chat-composer-mix: 4%;
   --chat-composer-base: transparent;
   --chat-composer-border-mix: 9%;
+  /* Light inks on a dark panel read heavier, so the quieter steps sit lower. */
+  --chart-mix-2: 66%;
+  --chart-mix-3: 42%;
+  --chart-mix-4: 22%;
   /* Dark glass needs less tint for the transcript beneath to read through. */
   --glass-shift: 14%;
   --glass-rim: rgb(255 255 255 / 0.1);

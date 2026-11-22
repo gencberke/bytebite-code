@@ -70,6 +70,7 @@ import { externalToolActivity } from './tool-activity.mjs'
 import { readFixturePair, renderFixturePair } from './fixture-pair.mjs'
 import { composerDesign } from './composer-design.mjs'
 import { usageLimits } from './usage-limits.mjs'
+import { usagePage } from './usage-page.mjs'
 import { firstRun } from './first-run.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
@@ -1206,6 +1207,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     })
   }
   if (only === 'usage-limits') await scenario('usage-limits', 'ordinary', (app) => usageLimits(app, { shot }))
+  if (only === 'usage-page') await scenario('usage-page', 'ordinary', (app) => usagePage(app, { shot }))
   if (only === 'first-run') await scenario('first-run', 'ordinary', firstRun)
   if (only === 'local-error-log') {
     await scenario('local-error-log', 'ordinary', async (app) => {

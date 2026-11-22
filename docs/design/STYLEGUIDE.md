@@ -78,6 +78,7 @@ Tokens pair a surface with a foreground that meets contrast on it; use them toge
 | `agent-working`, `agent-question`  | Agent run state: working, waiting on the user                                                            | Generic warning or emphasis            |
 | `status-success`, `status-warning` | Result and needs-attention states                                                                        | Decoration                             |
 | `git-decoration-*`, `diff-*`       | Git status and diff lines                                                                                | Any other state                        |
+| `chart-1` … `chart-4`              | Chart series and legends (the Usage page): steps of the text color, strongest first                      | State, surfaces, text                  |
 
 List rows: idle transparent, hover `bg-accent`, the persistent current row is `bg-accent` plus `data-current="true"`. Never invent a "selected" color. `RowButton` carries these states ([Controls](#controls)).
 

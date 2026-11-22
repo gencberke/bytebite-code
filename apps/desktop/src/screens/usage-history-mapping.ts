@@ -1,0 +1,87 @@
+import type { UsageHistoryState } from '@/app-source/usage-history-source'
+import type {
+  UsageHistoryPanelView,
+  UsageHistoryView,
+  UsageSourceNoticeView,
+  UsageTypeSplit
+} from '@/components/usage/usage-page-view'
+import type { UsageCostSplit, UsageHistory, UsageTokenTotals } from '@/generated/contracts'
+import { providerMark } from './provider-mapping.ts'
+
+const share = (part: number, whole: number) => (whole > 0 ? part / whole : 0)
+
+const tokenTypes = (tokens: UsageTokenTotals): UsageTypeSplit => ({
+  input: tokens.inputTokens,
+  cacheRead: tokens.cacheReadTokens,
+  cacheWrite: tokens.cacheWriteTokens,
+  output: tokens.outputTokens
+})
+
+const costTypes = (cost: UsageCostSplit): UsageTypeSplit => ({
+  input: cost.inputUsd,
+  cacheRead: cost.cacheReadUsd,
+  cacheWrite: cost.cacheWriteUsd,
+  output: cost.outputUsd
+})
+
+/**
+ * The Settings Usage page from the engine's history read (GEN-210, usage-history spec). Numbers
+ * pass through unchanged; shares are derived from them. Providers without usage in the period are
+ * left out of the summary and chart, and only sources that were not read completely are listed.
+ */
+export function usageHistoryView(history: UsageHistory): UsageHistoryView {
+  const { totals } = history
+  const active = history.providers.filter((entry) => entry.sessions > 0 || entry.totals.tokens.totalTokens > 0)
+  const sources = history.providers.flatMap((entry) =>
+    entry.sources.flatMap((source): UsageSourceNoticeView[] =>
+      source.state.kind === 'complete'
+        ? []
+        : [{ provider: providerMark(entry.provider), directory: source.directory, state: source.state }]
+    )
+  )
+  return {
+    bucketSize: history.bucketSize,
+    sessions: history.providers.reduce((sum, entry) => sum + entry.sessions, 0),
+    costUsd: totals.costUsd,
+    tokens: { total: totals.tokens.totalTokens, ...tokenTypes(totals.tokens) },
+    costByType: costTypes(totals.costByType),
+    cacheSavingsUsd: totals.cacheSavingsUsd,
+    unpricedTokens: totals.unpricedTokens,
+    providers: active.map((entry) => ({
+      provider: providerMark(entry.provider),
+      sessions: entry.sessions,
+      costUsd: entry.totals.costUsd,
+      tokens: entry.totals.tokens.totalTokens,
+      costShare: share(entry.totals.costUsd, totals.costUsd),
+      tokenShare: share(entry.totals.tokens.totalTokens, totals.tokens.totalTokens)
+    })),
+    buckets: history.buckets.map((bucket) => {
+      const byProvider = active.map((entry) => bucket.providers.find((part) => part.provider === entry.provider))
+      return {
+        startMs: bucket.startMs,
+        costUsd: bucket.costUsd,
+        tokens: bucket.tokens.totalTokens,
+        costByProvider: byProvider.map((part) => part?.costUsd ?? 0),
+        tokensByProvider: byProvider.map((part) => part?.tokens.totalTokens ?? 0)
+      }
+    }),
+    models: history.models.map((model) => ({
+      provider: providerMark(model.provider),
+      model: model.model,
+      tokens: model.tokens.totalTokens,
+      tokenShare: share(model.tokens.totalTokens, totals.tokens.totalTokens),
+      costUsd: model.costUsd ?? undefined,
+      costShare: model.costUsd === null ? undefined : share(model.costUsd, totals.costUsd)
+    })),
+    sources
+  }
+}
+
+export function usageHistoryPanelView(state: UsageHistoryState): UsageHistoryPanelView {
+  return {
+    period: state.period,
+    history: state.history ? usageHistoryView(state.history) : undefined,
+    reading: state.reading,
+    error: state.error
+  }
+}

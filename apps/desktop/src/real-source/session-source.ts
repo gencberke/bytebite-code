@@ -1,6 +1,6 @@
 import { UnconfirmedCommand, type AttachedDraftDispatch, type SessionSource } from '@/app-source/session-source'
 import type { Command, CommandReceipt } from '@/generated/contracts'
-import { connectEngine, dispatch } from './engine-connection'
+import { connectEngine, dispatch, readUsageHistory } from './engine-connection'
 import { RealProviders } from './provider-source'
 import { createRealConversationSource } from './conversation-source'
 import { createRealWorkControlSource } from './work-control-source'
@@ -12,6 +12,7 @@ import { RealAttachments } from './attachment-source'
 import { RealWorkspaceChanges } from './workspace-changes-source'
 import { SettingsStore } from './settings-store'
 import { RealDiagnostics } from './diagnostics-source'
+import { RealUsageHistory } from './usage-history-source'
 import { EditorAttempts } from '@/app/editor-attempts'
 
 // The composer's message commands. A failed dispatch leaves their outcome unknown.
@@ -93,6 +94,7 @@ export function createRealSessionSource(): SessionSource & {
     () => crypto.randomUUID()
   )
   const diagnostics = new RealDiagnostics(() => invoke('read_local_error_log'))
+  const usageHistory = new RealUsageHistory(readUsageHistory)
   const attachments = new RealAttachments(
     {
       pick: () => invoke('pick_attachment_files'),
@@ -113,6 +115,7 @@ export function createRealSessionSource(): SessionSource & {
     appearance: settingsStore.appearance,
     attachments,
     diagnostics,
+    usageHistory,
     editor,
     settings: settingsStore.settings,
     firstRun: settingsStore.firstRun,
@@ -184,6 +187,7 @@ export function createRealSessionSource(): SessionSource & {
           connection.close()
           settingsStore.close()
           diagnostics.close()
+          usageHistory.close()
           editor.close()
           attachments.close()
           providers.close()

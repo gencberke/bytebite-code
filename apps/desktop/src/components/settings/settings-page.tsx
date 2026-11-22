@@ -1,4 +1,4 @@
-import { Bell, ChevronRight, MessagesSquare, Palette, Plug, SlidersHorizontal, X, type LucideIcon } from 'lucide-react'
+import { Bell, ChartNoAxesColumn, ChevronRight, MessagesSquare, Palette, Plug, SlidersHorizontal, X, type LucideIcon } from 'lucide-react'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -10,7 +10,8 @@ export const settingsPages: { id: SettingsPageId; label: string; icon: LucideIco
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'session-view', label: 'Session view', icon: MessagesSquare },
   { id: 'notifications', label: 'Notifications', icon: Bell },
-  { id: 'providers', label: 'Providers', icon: Plug }
+  { id: 'providers', label: 'Providers', icon: Plug },
+  { id: 'usage', label: 'Usage', icon: ChartNoAxesColumn }
 ]
 
 type SettingsPageProps = {
