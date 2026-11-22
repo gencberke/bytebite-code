@@ -41,7 +41,7 @@ type AppShellProps = {
   translucent?: boolean
   /** A modal covers the shell (Settings, dialog, preview); background animations pause. */
   covered?: boolean
-  /** Back and Forward, beside the sidebar toggle whether the sidebar shows or not (D-59). */
+  /** Back and Forward (D-59): at the sidebar's right edge, or beside the toggle while it is hidden. */
   navigation?: ReactNode
   className?: string
 }
@@ -49,9 +49,10 @@ type AppShellProps = {
 /**
  * The window, after Capy: everything sits on the chrome (the sidebar surface) except one inset
  * panel with rounded corners, which holds the conversation and the optional right panel. The
- * window bar runs across the top: the traffic lights, the sidebar toggle and Back and Forward over
- * the sidebar, then the tabs and the session's actions over the panel. The toggle
- * stays beside the traffic lights whether the sidebar shows or not. The bar drags the window.
+ * window bar runs across the top: the traffic lights and the sidebar toggle, then Back and Forward
+ * at the sidebar's right edge, then the tabs and the session's actions over the panel. The toggle
+ * stays beside the traffic lights whether the sidebar shows or not; Back and Forward join it while
+ * the sidebar is hidden. The bar drags the window.
  */
 export function AppShell({
   sidebar,
@@ -117,6 +118,8 @@ export function AppShell({
         >
           <WindowControlsInset />
           <SidebarToggle collapsed={sidebarCollapsed} onToggle={() => onSidebarCollapsedChange(!sidebarCollapsed)} />
+          {/* After Codex, Back and Forward sit at the sidebar's right edge; collapsed, beside the toggle. */}
+          {sidebarCollapsed ? null : <div data-tauri-drag-region className="flex-1 self-stretch" />}
           {navigation}
         </div>
         <div

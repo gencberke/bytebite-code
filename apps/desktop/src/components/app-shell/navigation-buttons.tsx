@@ -2,7 +2,7 @@ import { ArrowLeft, ArrowRight } from 'lucide-react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
 
-/** Back and Forward beside the sidebar toggle, through the places opened in this window (D-59). */
+/** Back and Forward through the places opened in this window (D-59), at the sidebar's right edge. */
 export function NavigationButtons({
   canGoBack,
   canGoForward,
