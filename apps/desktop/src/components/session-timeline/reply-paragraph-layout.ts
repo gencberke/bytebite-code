@@ -9,6 +9,11 @@ function plainParagraph(element: Element): element is HTMLElement {
   )
 }
 
+function typography(element: HTMLElement) {
+  const { fontFamily, fontSize, lineHeight, letterSpacing } = getComputedStyle(element)
+  return [fontFamily, fontSize, lineHeight, letterSpacing].join('\n')
+}
+
 /** Preserve measured line layout for plain paragraphs when WebKit rebuilds a moved reply. */
 export function captureReplyParagraphLayout(host: HTMLElement) {
   const markdown = host.querySelector<HTMLElement>('[data-slot="chat-markdown"]')
@@ -22,6 +27,10 @@ export function captureReplyParagraphLayout(host: HTMLElement) {
 
   const width = markdown.getBoundingClientRect().width
   if (!width) return
+  const root = markdown.ownerDocument.documentElement
+  const rootStyle = root.getAttribute('style')
+  const rootFont = root.dataset.font
+  const originalTypography = typography(markdown)
   const paragraphs: { element: HTMLElement; text: string | null; height: number }[] = []
   for (const element of markdown.children) {
     if (!plainParagraph(element)) continue
@@ -30,6 +39,11 @@ export function captureReplyParagraphLayout(host: HTMLElement) {
   }
 
   return () => {
+    if (
+      (rootStyle !== root.getAttribute('style') || rootFont !== root.dataset.font) &&
+      typography(markdown) !== originalTypography
+    )
+      return
     const contained: HTMLElement[] = []
     for (const { element, text, height } of paragraphs) {
       // Terminal content may have replaced the last paragraph in this commit.
@@ -39,15 +53,25 @@ export function captureReplyParagraphLayout(host: HTMLElement) {
       contained.push(element)
     }
     if (!contained.length) return
-    const observer = new ResizeObserver(([entry]) => {
-      if (!entry || Math.abs(entry.contentRect.width - width) < 0.5) return
-      observer.disconnect()
+    const stop = () => {
+      size.disconnect()
+      appearance.disconnect()
+    }
+    const restore = () => {
+      stop()
       for (const element of contained) {
         element.style.removeProperty('contain-intrinsic-block-size')
         element.style.removeProperty('content-visibility')
       }
+    }
+    const size = new ResizeObserver(([entry]) => {
+      if (entry && Math.abs(entry.contentRect.width - width) >= 0.5) restore()
     })
-    observer.observe(markdown)
-    return () => observer.disconnect()
+    const appearance = new MutationObserver(() => {
+      if (typography(markdown) !== originalTypography) restore()
+    })
+    size.observe(markdown)
+    appearance.observe(root, { attributeFilter: ['style', 'data-font'] })
+    return stop
   }
 }

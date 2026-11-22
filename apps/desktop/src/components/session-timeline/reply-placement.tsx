@@ -18,7 +18,7 @@ type ReplyHost = {
   node: HTMLSpanElement
   slot?: HTMLSpanElement
   focused?: Element
-  stopObservingWidth?: () => void
+  stopObservingLayout?: () => void
 }
 type PlacedReply = { host: ReplyHost; body: ReactNode }
 
@@ -54,7 +54,7 @@ class ReplySlots {
   attach(id: string, host: ReplyHost, slot: HTMLSpanElement, answer = false) {
     host.slot = slot
     if (answer && this.prepared?.host === host) {
-      host.stopObservingWidth = this.prepared.contain()
+      host.stopObservingLayout = this.prepared.contain()
       this.clearAnswerLayout()
     }
     if (host.node.parentNode !== slot) slot.appendChild(host.node)
@@ -71,7 +71,7 @@ class ReplySlots {
       // The Work ref detaches before the answer ref attaches in the same commit.
       queueMicrotask(() => {
         if (host.slot) return
-        host.stopObservingWidth?.()
+        host.stopObservingLayout?.()
         host.node.remove()
         if (this.replies.get(id)?.host !== host) return
         this.replies = new Map(this.replies)
