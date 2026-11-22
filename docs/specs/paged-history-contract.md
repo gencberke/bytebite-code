@@ -196,6 +196,8 @@ tests (not user settings):
 | Single content fragment on the UI wire | 64 KiB source UTF-8 bytes; larger incoming provider fragments are split in order |
 
 Count all envelope/context/preview bytes in a page, not just the main entries.
+Saved descriptor reads count compact JSON for each entry and the envelope
+without allocating a serialized page for admission.
 Stop before either page budget is exceeded; a nonempty valid collection must
 make progress. Required headers are themselves bounded: unbounded source text
 is represented by a preview/reference, never admitted as one oversized entry.
