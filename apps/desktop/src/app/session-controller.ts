@@ -971,6 +971,26 @@ export class SessionController {
       this.update({ error: String(error) })
     }
   }
+  private usageWatchers = 0
+  /**
+   * A view that shows the plan limits holds a watch while it is open; the engine refreshes them every
+   * five minutes only while at least one does (usage-limits spec). Returns the release.
+   */
+  watchUsageLimits = () => {
+    const providers = this.source.providers
+    if (this.closed || !providers?.watchUsageLimits) return () => {}
+    const tell = (watching: boolean) =>
+      void providers.watchUsageLimits!(watching, this.commandId()).catch((error) =>
+        this.update({ error: String(error) })
+      )
+    if (++this.usageWatchers === 1) tell(true)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      if (--this.usageWatchers === 0 && !this.closed) tell(false)
+    }
+  }
   configureWork = (patch: Partial<WorkOptions>) => {
     const id = this.state.selected
     const source = this.source.workControl

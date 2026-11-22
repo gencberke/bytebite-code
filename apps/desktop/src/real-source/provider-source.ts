@@ -150,6 +150,10 @@ export class RealProviders implements ProviderSource {
     if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
     return this.submit({ kind: 'refreshUsageLimits', commandId, providerInstance: null })
   }
+  async watchUsageLimits(watching: boolean, commandId: string) {
+    if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
+    return this.submit({ kind: 'watchUsageLimits', commandId, watching })
+  }
   private publish() {
     for (const listener of this.listeners) listener()
   }

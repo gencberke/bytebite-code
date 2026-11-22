@@ -62,6 +62,8 @@ type UsagePageProps = {
   onPeriodChange: (period: UsagePeriodId) => void
   onRefreshHistory: () => void
   onRefreshLimits?: () => void
+  /** Held while Limits shows, so the engine keeps the limits fresh meanwhile; returns the release. */
+  watchLimits?: () => () => void
   /** The tab shown first. T3 Code opens on Limits. */
   defaultTab?: UsageTab
 }
@@ -78,12 +80,13 @@ export function UsagePage({
   onPeriodChange,
   onRefreshHistory,
   onRefreshLimits,
+  watchLimits,
   defaultTab = 'limits'
 }: UsagePageProps) {
   const [tab, setTab] = useState<UsageTab>(defaultTab)
   const now = useMinuteClock()
   useEffect(() => {
-    // Fresh limits too: this also starts the engine's five-minute refresh (usage-limits spec).
+    // Fresh limits too, read once; the five-minute refresh runs while Limits shows (usage-limits spec).
     onRefreshLimits?.()
     // Read once per visit to the page.
   }, [])
@@ -95,6 +98,7 @@ export function UsagePage({
   }, [tab, onOpen])
   const limitsView = typeof limits === 'function' ? limits(now) : limits
   const showingLimits = tab === 'limits'
+  useEffect(() => (showingLimits ? watchLimits?.() : undefined), [showingLimits, watchLimits])
   return (
     <div data-slot="usage-page" className="@container flex flex-col gap-8">
       <div className="flex flex-wrap items-center gap-3">

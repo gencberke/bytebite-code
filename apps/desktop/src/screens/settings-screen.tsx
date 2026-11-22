@@ -50,11 +50,13 @@ function SettingsDiagnostics({ source }: { source: DiagnosticsSource }) {
 function SettingsUsage({
   source,
   limits,
-  onRefreshLimits
+  onRefreshLimits,
+  watchLimits
 }: {
   source: UsageHistorySource
   limits: (nowMs: number) => UsageView
   onRefreshLimits?: () => void
+  watchLimits?: () => () => void
 }) {
   const state = useSettingsPart(source)
   if (!state) return null
@@ -66,6 +68,7 @@ function SettingsUsage({
       onPeriodChange={source.choosePeriod}
       onRefreshHistory={source.refresh}
       onRefreshLimits={onRefreshLimits}
+      watchLimits={watchLimits}
     />
   )
 }
@@ -252,6 +255,7 @@ export function SettingsScreen({
             source={controller.source.usageHistory}
             limits={(now) => usageView(providers?.usageLimits ?? [], providers?.instances ?? [], now)}
             onRefreshLimits={source.refreshUsageLimits ? () => void controller.refreshUsageLimits() : undefined}
+            watchLimits={source.watchUsageLimits ? controller.watchUsageLimits : undefined}
           />
         ) : null}
         {actionError ? <ActionErrorNotice error={actionError} /> : null}

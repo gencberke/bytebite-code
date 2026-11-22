@@ -701,6 +701,12 @@ pub enum Command {
         command_id: String,
         provider_instance: Option<String>,
     },
+    /// Something shows plan usage limits (`watching`) or nothing does any more: the
+    /// limits are read again every five minutes only while something shows them.
+    WatchUsageLimits {
+        command_id: String,
+        watching: bool,
+    },
     UpdateProviders {
         command_id: String,
         provider_instance: Option<String>,
@@ -861,6 +867,7 @@ impl Command {
             | Self::SignInProvider { command_id, .. }
             | Self::CancelProviderSignIn { command_id, .. }
             | Self::RefreshUsageLimits { command_id, .. }
+            | Self::WatchUsageLimits { command_id, .. }
             | Self::UpdateProviders { command_id, .. }
             | Self::DismissProviderUpdate { command_id, .. }
             | Self::SetProviderUpdateChecks { command_id, .. }
@@ -923,6 +930,7 @@ impl Command {
             | Self::SignInProvider { .. }
             | Self::CancelProviderSignIn { .. }
             | Self::RefreshUsageLimits { .. }
+            | Self::WatchUsageLimits { .. }
             | Self::UpdateProviders { .. }
             | Self::DismissProviderUpdate { .. }
             | Self::SetProviderUpdateChecks { .. }

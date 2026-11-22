@@ -472,6 +472,25 @@ test('a native drop attaches only to a mounted composer that accepts it', async 
   }
 })
 
+test('the engine watches usage limits while any view shows them', async () => {
+  const f = await controllerFor([{ id: 'a' }])
+  try {
+    const watching = () =>
+      f.engine.dispatched.flatMap((command) => (command.kind === 'watchUsageLimits' ? [command.watching] : []))
+    const popover = f.controller.watchUsageLimits()
+    const page = f.controller.watchUsageLimits()
+    popover()
+    popover()
+    assert.deepEqual(watching(), [true], 'one view closing leaves the other watching')
+    page()
+    assert.deepEqual(watching(), [true, false])
+    f.controller.watchUsageLimits()()
+    assert.deepEqual(watching(), [true, false, true, false])
+  } finally {
+    f.close()
+  }
+})
+
 test('refreshing usage limits leaves the composer error in view', async () => {
   const f = await controllerFor([{ id: 'a' }])
   f.engine.refuse = (command) => (command.kind === 'renameSession' ? 'Rename refused.' : undefined)

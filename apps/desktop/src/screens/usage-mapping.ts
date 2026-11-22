@@ -43,15 +43,19 @@ export function usageView(
       for (const window of account.windows) {
         const label = usageWindowLabel(window.kind, window.windowDurationMins)
         const card = windows.get(label) ?? { order: kindOrder[window.kind], meters: [] }
+        // Past its reset the window has refilled; the next read brings its new numbers. Until then it
+        // reads full, without a stale refill time, and never as nearly spent.
+        const resetsAtMs = window.resetsAtMs !== null && window.resetsAtMs > nowMs ? window.resetsAtMs : null
+        const expired = window.resetsAtMs !== null && resetsAtMs === null
         const elapsed =
-          window.resetsAtMs !== null && window.windowDurationMins
-            ? 1 - (window.resetsAtMs - nowMs) / (window.windowDurationMins * MINUTE)
+          resetsAtMs !== null && window.windowDurationMins
+            ? 1 - (resetsAtMs - nowMs) / (window.windowDurationMins * MINUTE)
             : undefined
         card.meters.push({
           scoped: window.scope !== null,
           label: [several ? name : undefined, window.scope ?? undefined].filter(Boolean).join(' · ') || undefined,
-          left: 1 - window.usedPercent / 100,
-          resetLabel: window.resetsAtMs !== null ? refillLabel(window.resetsAtMs, nowMs) : undefined,
+          left: expired ? 1 : 1 - window.usedPercent / 100,
+          resetLabel: resetsAtMs !== null ? refillLabel(resetsAtMs, nowMs) : undefined,
           elapsed: elapsed === undefined ? undefined : Math.min(Math.max(elapsed, 0), 1)
         })
         windows.set(label, card)

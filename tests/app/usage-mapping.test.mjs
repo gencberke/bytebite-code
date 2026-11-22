@@ -101,3 +101,17 @@ test('two accounts of one model-only window pool together', () => {
   assert.equal(Math.round(week.left * 100), 60)
   assert.equal(Math.round(week.lowest * 100), 40)
 })
+
+test('a window past its reset reads full, without a refill time, and turns nothing red', () => {
+  const view = usageView(
+    [limits('claude', 'Claude', [window('session', 97, -0.5, 300), window('weekly', 40, 81, 10080)])],
+    instances,
+    now
+  )
+  const [session, week] = view.providers[0].windows
+  assert.equal(session.left, 1)
+  assert.equal(session.lowest, 1, 'the status bar icon stays neutral')
+  assert.equal(session.meters[0].resetLabel, undefined)
+  assert.equal(session.meters[0].elapsed, undefined)
+  assert.equal(week.meters[0].resetLabel, '3d 9h', 'a window still running keeps its refill time')
+})

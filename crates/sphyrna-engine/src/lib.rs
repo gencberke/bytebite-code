@@ -1716,6 +1716,9 @@ impl Engine {
                 } => {
                     self.refresh_usage_limits(&mut state, &mut receipt, provider_instance);
                 }
+                Command::WatchUsageLimits { watching, .. } => {
+                    self.watch_usage_limits(&mut state, &mut receipt, watching);
+                }
                 Command::RecheckProvider {
                     provider_instance, ..
                 } => {

@@ -1,5 +1,5 @@
 import { ChartNoAxesColumn, RefreshCw } from 'lucide-react'
-import { useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CRITICAL_LEFT as CRITICAL, percent, UsageLimitProviders, useMinuteClock } from '@/components/usage/usage-limit-cards'
 import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
@@ -12,6 +12,8 @@ type ProviderUsageIndicatorProps = {
   usage: UsageView | ((nowMs: number) => UsageView)
   /** Asks the providers for their limits again. */
   onRefresh?: () => void
+  /** Held while the popover is open, so the engine keeps the limits fresh meanwhile; returns the release. */
+  onWatch?: () => () => void
   /** Fixtures only: render open and stay open when focus moves. */
   defaultOpen?: boolean
 }
@@ -21,15 +23,18 @@ type ProviderUsageIndicatorProps = {
  * T3 Code's Limits view (GEN-113): a card per window with what is left, and a meter per account
  * or model with its refill time. The tooltip names the window closest to running out.
  */
-export function ProviderUsageIndicator({ usage: source, onRefresh, defaultOpen }: ProviderUsageIndicatorProps) {
+export function ProviderUsageIndicator({ usage: source, onRefresh, onWatch, defaultOpen }: ProviderUsageIndicatorProps) {
   const now = useMinuteClock()
   const usage = typeof source === 'function' ? source(now) : source
   const content = useRef<HTMLDivElement>(null)
-  // Opening asks for fresh limits, which also starts the engine's five-minute refresh
-  // (usage-limits spec); reopening within a minute reuses the last read.
+  // Opening asks for fresh limits once; reopening within a minute reuses the last read. While open,
+  // the engine refreshes them every five minutes (usage-limits spec).
+  const [open, setOpen] = useState(defaultOpen ?? false)
+  useEffect(() => (open ? onWatch?.() : undefined), [open, onWatch])
   const askedAt = useRef(0)
-  const refreshOnOpen = (open: boolean) => {
-    if (!open || !onRefresh || Date.now() - askedAt.current < MINUTE) return
+  const openChange = (next: boolean) => {
+    setOpen(next)
+    if (!next || !onRefresh || Date.now() - askedAt.current < MINUTE) return
     askedAt.current = Date.now()
     onRefresh()
   }
@@ -37,7 +42,7 @@ export function ProviderUsageIndicator({ usage: source, onRefresh, defaultOpen }
     .flatMap((entry) => entry.windows.map((window) => ({ name: entry.provider.name, window })))
     .sort((a, b) => a.window.lowest - b.window.lowest)[0]
   return (
-    <Popover defaultOpen={defaultOpen} onOpenChange={refreshOnOpen}>
+    <Popover open={open} onOpenChange={openChange}>
       <PopoverTrigger asChild>
         <StatusBarIcon
           label="Usage"

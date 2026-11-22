@@ -1,5 +1,5 @@
 //! Provider plan usage limits: bounded reads after a successful provider
-//! check, on request and on a refresh interval once something shows them,
+//! check, on request and on a refresh interval while something shows them,
 //! merged with the partial updates a running Turn reports. Nothing is saved.
 use super::provider_checks::CheckDirectory;
 use super::{Engine, State, StoreRuntimeRegistry, now};
@@ -22,8 +22,8 @@ pub(super) struct UsageLimits {
     reads: HashMap<String, JoinHandle<()>>,
     finishing: Vec<JoinHandle<()>>,
     generations: HashMap<String, u64>,
-    /// Set by the first refresh request: something shows the limits, so the
-    /// interval refresh runs (T3 Code refreshes only while a client watches).
+    /// Something shows the limits, so the interval refresh runs (T3 Code
+    /// refreshes providers only while a foreground client watches them).
     watched: bool,
     poll: Option<JoinHandle<()>>,
 }
@@ -77,12 +77,15 @@ fn sort_windows(windows: &mut [UsageWindow]) {
 }
 
 /// Merge a partial update by window id. A window that omits its reset time
-/// or duration keeps the one already known (T3 Code's `applyUsageLimitsUpdate`).
-fn merge_windows(current: &mut Vec<UsageWindow>, update: Vec<UsageWindow>) {
+/// or duration keeps the one already known (T3 Code's `applyUsageLimitsUpdate`),
+/// unless that reset time has already passed: the update describes a new window.
+fn merge_windows(current: &mut Vec<UsageWindow>, update: Vec<UsageWindow>, now_ms: f64) {
     for mut window in update {
         match current.iter_mut().find(|known| known.id == window.id) {
             Some(known) => {
-                window.resets_at_ms = window.resets_at_ms.or(known.resets_at_ms);
+                window.resets_at_ms = window
+                    .resets_at_ms
+                    .or(known.resets_at_ms.filter(|resets| *resets > now_ms));
                 window.window_duration_mins =
                     window.window_duration_mins.or(known.window_duration_mins);
                 *known = window;
@@ -267,7 +270,7 @@ impl Engine {
         if plan.is_some() {
             limits.plan = plan;
         }
-        merge_windows(&mut limits.windows, windows);
+        merge_windows(&mut limits.windows, windows, now());
         if (limits.plan.clone(), limits.windows.clone()) == before {
             return;
         }
@@ -304,11 +307,28 @@ impl Engine {
             None => state.provider_checks.keys().cloned().collect(),
         };
         receipt.accepted = true;
-        state.usage.watched = true;
         for instance in instances {
             self.read_usage_limits(state, &instance, false);
         }
         self.start_usage_refresh(state);
+    }
+
+    /// The UI shows the limits, or stopped showing them: the interval refresh
+    /// runs only in between. Watching reads nothing by itself; the view asks
+    /// for a refresh when it opens.
+    pub(super) fn watch_usage_limits(
+        &self,
+        state: &mut State,
+        receipt: &mut CommandReceipt,
+        watching: bool,
+    ) {
+        receipt.accepted = true;
+        state.usage.watched = watching;
+        if watching {
+            self.start_usage_refresh(state);
+        } else if let Some(poll) = state.usage.poll.take() {
+            poll.abort();
+        }
     }
 
     fn start_usage_refresh(&self, state: &mut State) {
@@ -363,12 +383,36 @@ mod tests {
                 window("weekly", 3.0, None, None),
                 window("primary", 20.0, None, None),
             ],
+            1.0,
         );
         assert_eq!(
             windows,
             vec![
                 window("primary", 20.0, Some(5.0), Some(300)),
                 window("weekly", 3.0, None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_partial_update_drops_a_known_reset_time_that_has_passed() {
+        let mut windows = vec![
+            window("primary", 90.0, Some(5.0), Some(300)),
+            window("weekly", 40.0, Some(50.0), Some(10080)),
+        ];
+        merge_windows(
+            &mut windows,
+            vec![
+                window("primary", 2.0, None, None),
+                window("weekly", 41.0, None, None),
+            ],
+            10.0,
+        );
+        assert_eq!(
+            windows,
+            vec![
+                window("primary", 2.0, None, Some(300)),
+                window("weekly", 41.0, Some(50.0), Some(10080)),
             ]
         );
     }

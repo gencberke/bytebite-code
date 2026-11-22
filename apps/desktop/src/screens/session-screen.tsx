@@ -246,6 +246,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                       ? () => void controller.refreshUsageLimits()
                       : undefined
                   }
+                  onWatch={controller.source.providers.watchUsageLimits ? controller.watchUsageLimits : undefined}
                 />
               ) : null}
             </StatusBar>

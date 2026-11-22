@@ -103,9 +103,13 @@ setup, initializes it and sends the control request
   when the usage view opens, as T3 Code's usage page does: the status bar's
   popover on open (at most once a minute; its Refresh button always asks) and
   Settings → Usage on each visit.
-- Every five minutes once a refresh has been requested. T3 Code refreshes
-  providers on that interval only while a client watches; the first refresh
-  request is the engine's sign that something shows the limits.
+- Every five minutes while something shows the limits. T3 Code refreshes
+  providers on that interval only while a foreground client holds a
+  provider-status lease. Here the UI sends `WatchUsageLimits { watching: true }`
+  when the first view showing limits opens (the status bar popover, or the
+  Limits tab of Settings → Usage) and `watching: false` when the last one
+  closes; the engine stops the interval then. A refresh reads once and starts
+  no interval.
 - Refreshes skip `unsupported` accounts. A read already in flight for the
   instance is not started twice.
 - No read runs while the instance's check is running or failed, while its
@@ -123,7 +127,8 @@ removing the instance makes an older read's result stale; it is discarded.
 - A failed read keeps earlier windows and their `checkedAtMs` unchanged. With
   no earlier windows it records `readFailed` with the adapter's message.
 - A Turn's update merges by window id: a window that omits its reset time or
-  duration keeps the known one; a new id is added; a present plan replaces the
+  duration keeps the known one, unless the known reset time has already
+  passed (the update then describes a new window); a new id is added; a present plan replaces the
   plan. It clears `unavailable` and stamps `checkedAtMs`. An update for an
   `unsupported` account is ignored. An update that changes nothing publishes
   nothing.
@@ -137,11 +142,22 @@ removing the instance makes an older read's result stale; it is discarded.
 - `RefreshUsageLimits { commandId, providerInstance? }` is accepted for a
   known instance or for all; an unknown instance is refused. Acceptance
   means reads were considered, not that they succeeded.
+- `WatchUsageLimits { commandId, watching }` is always accepted. It starts
+  the five-minute interval while watched and stops it otherwise; it reads
+  nothing by itself.
 - `usageLimitsChanged { limits }` carries the instance's whole entry after
   each change, including `reading`.
 - `usageLimitsRemoved { providerInstance }` follows a profile removal or edit.
 - Both are sequenced engine updates. They are not saved and have no receipt
   beyond the command's.
+
+## Display
+
+A window whose reset time has passed has refilled; the next read brings its
+new numbers. Until then the UI shows it full, without a refill time or
+elapsed marker, and it never makes the status bar icon read as nearly spent.
+T3 Code instead keeps the old figure and words the reset "resets now"; the
+old figure is known to be stale, so Sphyrna does not show it.
 
 ## Invariants
 
