@@ -45,6 +45,7 @@ const scannedPerFragment = (paragraphs: number) => {
 }
 
 let parsed = 0
+let parses = 0
 let previous = new Set<Fiber>()
 /** Counts the characters each newly performed `Markdown` render was given. */
 const hook = {
@@ -67,6 +68,7 @@ const hook = {
       seen.add(fiber)
       if (previous.has(fiber) || !(fiber.flags & PERFORMED_WORK)) continue
       if ((fiber.type as { name?: string } | undefined)?.name !== 'Markdown') continue
+      parses++
       parsed += String(fiber.memoizedProps?.children ?? '').length
     }
     previous = seen
@@ -192,9 +194,67 @@ test('word spans on the page and the finishing render do not grow with the messa
     await React.act(async () => root.unmount())
     assert.deepEqual(runSpans, [burst.slice('Start.'.length)], 'fifty words that arrived together fade as one span')
     // Finishing re-renders only blocks still fading, not every block of the message.
-    assert.ok(Math.abs(long.finishing - short.finishing) <= 8, `finishing render (${short.finishing} → ${long.finishing})`)
+    assert.ok(
+      Math.abs(long.finishing - short.finishing) <= 8,
+      `finishing render (${short.finishing} → ${long.finishing})`
+    )
     assert.ok(long.finishing < 200, `finishing parses only the blocks still fading (${long.finishing} characters)`)
   } finally {
+    close()
+  }
+})
+
+test('a final burst renders together while preserving already visible Markdown', async () => {
+  const { React, createRoot, markdown, container, close } = await chatMarkdownPage()
+  const { ChatMarkdown, ChatMarkdownDocument, WORD_SPANS_KEPT_MS } = markdown
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const root = createRoot(container)
+  const reference = container.ownerDocument.createElement('div')
+  const referenceRoot = createRoot(reference)
+  const shown = prefix(70) + 'Follow [guide](https://example.com/) to'
+  const full = [
+    shown + ' finish.',
+    ...Array.from({ length: 28 }, (_, index) => `New **paragraph ${index}** with \`code\`.`),
+    '| Type | Value |\r\n| --- | --- |\r\n| Unicode | İ🙂 |',
+    '~~~ts\r\nconst done = true\r\n~~~',
+    '<!-- raw HTML stays literal -->',
+    'Last [link](https://example.net/).'
+  ].join('\r\n\r\n')
+  const body = (element: Element) => element.querySelector('[data-slot="chat-markdown"]')!
+  const show = (text: string, fadeWords = false, className?: string) =>
+    root.render(
+      <TooltipProvider>
+        <ChatMarkdown text={text} fadeWords={fadeWords} className={className} />
+      </TooltipProvider>
+    )
+  try {
+    await React.act(async () => show(shown, true))
+    const first = body(container).querySelector('p')!
+    const link = body(container).querySelector('a')!
+    link.focus()
+    parses = 0
+    await React.act(async () => show(full))
+    assert.ok(parses <= 2, `${parses} Markdown parses for the final burst`)
+    assert.equal(body(container).querySelector('p'), first)
+    assert.equal(body(container).querySelector('a'), link)
+    assert.equal(container.ownerDocument.activeElement, link)
+    await React.act(async () => {
+      mock.timers.tick(WORD_SPANS_KEPT_MS)
+      referenceRoot.render(
+        <TooltipProvider>
+          <ChatMarkdownDocument text={full} />
+        </TooltipProvider>
+      )
+    })
+    assert.equal(body(container).innerHTML, body(reference).innerHTML)
+    const last = body(container).lastElementChild
+    await React.act(async () => show(full, false, 'text-sm'))
+    assert.equal(body(container).lastElementChild, last)
+  } finally {
+    await React.act(async () => {
+      root.unmount()
+      referenceRoot.unmount()
+    })
     close()
   }
 })

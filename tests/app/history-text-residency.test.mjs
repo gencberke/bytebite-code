@@ -547,33 +547,54 @@ test('matching append read failure preserves validated text through retry and fe
   f.view.close()
 })
 
-test('completed near-budget append and replacement fit alongside another resident body', async () => {
-  const f = await fixture('😀' + 'a'.repeat(6 * 1024 * 1024 - 4))
+test('completed near-budget trim and replacement fit alongside another resident body', async (t) => {
+  const residentBytes = 6 * 1024 * 1024
+  const removed = '😀\t"\\\u0000'
+  const kept = 'a'.repeat(residentBytes - Buffer.byteLength(removed))
+  const f = await fixture(removed + kept)
   const blocker = {}
-  f.budget.replace(blocker, { bytes: 6 * 1024 * 1024, entries: 1 })
+  f.budget.replace(blocker, { bytes: residentBytes, entries: 1 })
   let value = await f.descriptor()
   const lease = f.view.ordinaryText.acquire(value, 1, true)
   assert.equal((await settled(lease)).text, f.item.text)
   const initialReads = f.textReads()
   const previousRevision = value.textRef.revision
-  f.item.text = f.item.text.slice(2) + 'z'
+  const fragment = '\uFEFF\nz'
+  f.item.text = kept + fragment
   value = await f.descriptor()
-  f.view.event(2, {
-    kind: 'contentAppended',
-    sessionId: f.item.sessionId,
-    itemId: f.item.id,
-    field: 'text',
-    previousRevision,
-    value,
-    fragment: 'z',
-    trimStartBytes: 4,
-    outputDroppedBytes: null
+  let largestEncoding = 0
+  const encoder = new TextEncoder()
+  const encode = encoder.encode.bind(encoder)
+  const conversions = t.mock.method(TextEncoder.prototype, 'encode', (source) => {
+    const bytes = encode(source)
+    largestEncoding = Math.max(largestEncoding, bytes.byteLength)
+    return bytes
   })
+  try {
+    f.view.event(2, {
+      kind: 'contentAppended',
+      sessionId: f.item.sessionId,
+      itemId: f.item.id,
+      field: 'text',
+      previousRevision,
+      value,
+      fragment,
+      trimStartBytes: Buffer.byteLength(removed),
+      outputDroppedBytes: null
+    })
+  } finally {
+    conversions.mock.restore()
+  }
   for (let i = 0; i < 300 && !lease.read().error && lease.read().text !== f.item.text; i++) await setImmediate()
   assert.equal(lease.read().error, undefined)
   assert.ok(lease.read().text === f.item.text)
   assert.equal(f.textReads(), initialReads)
-  f.item.text = 'b'.repeat(6 * 1024 * 1024)
+  assert.ok(largestEncoding <= 64 * 1024, 'the update encodes at most one wire chunk at a time')
+  assert.equal(
+    f.budget.usage().bytes - f.view.text.usage().bytes - residentBytes,
+    kept.length + Buffer.byteLength(JSON.stringify(fragment))
+  )
+  f.item.text = 'b'.repeat(residentBytes)
   lease.reconcile(await f.descriptor(), 3)
   const result = await settled(lease)
   assert.equal(result.error, undefined)
@@ -653,6 +674,66 @@ test('an active 8 MiB body and 300 appends fit without rereading old text', asyn
   f.view.close()
 })
 
+test('zero-trim appends validate growing previews and charge the exact escaped body', async () => {
+  let text = '\uFFFD' + 'a'.repeat(490)
+  const f = await fixture(text)
+  let value = { ...(await f.descriptor()), preview: '\ud800', complete: false }
+  const lease = f.view.ordinaryText.acquire(value, 1)
+  assert.equal((await settled(lease)).text, value.preview + text.slice(1))
+  const reads = f.textReads()
+
+  for (const { sequence, fragment, actualFragment } of [
+    { sequence: 2, fragment: 'b', actualFragment: 'b' },
+    { sequence: 3, fragment: '\uFEFF😀\t"\\\n\u0000\udc00', actualFragment: '\uFEFF😀\t"\\\n\u0000\uFFFD' }
+  ]) {
+    const previousRevision = value.textRef.revision
+    text += actualFragment
+    value = {
+      ...value,
+      preview: sequence === 2 ? text.slice(0, 1) : text,
+      byteLength: String(Buffer.byteLength(text)),
+      textRef: { ...value.textRef, revision: `live-${sequence}` }
+    }
+    f.view.event(sequence, {
+      kind: 'contentAppended',
+      sessionId: f.item.sessionId,
+      itemId: f.item.id,
+      field: 'text',
+      previousRevision,
+      value,
+      fragment,
+      trimStartBytes: 0,
+      outputDroppedBytes: null
+    })
+    assert.equal(lease.read().error, undefined)
+    assert.equal(lease.read().text, text)
+    assert.equal(f.budget.usage().bytes - f.view.text.usage().bytes, Buffer.byteLength(JSON.stringify(text)))
+  }
+  f.view.event(4, {
+    kind: 'contentAppended',
+    sessionId: f.item.sessionId,
+    itemId: f.item.id,
+    field: 'text',
+    previousRevision: value.textRef.revision,
+    value: {
+      ...value,
+      preview: text.slice(0, 100) + 'wrong',
+      byteLength: String(Buffer.byteLength(text) + 1),
+      textRef: { ...value.textRef, revision: 'live-4' }
+    },
+    fragment: 'z',
+    trimStartBytes: 0,
+    outputDroppedBytes: null
+  })
+  assert.match(lease.read().error, /Invalid history text append/)
+  assert.equal(lease.read().text, text)
+  assert.equal(f.budget.usage().bytes - f.view.text.usage().bytes, Buffer.byteLength(JSON.stringify(text)))
+  assert.equal(f.textReads(), reads)
+  lease.close()
+  assert.equal(f.budget.usage().bytes, 0)
+  f.view.close()
+})
+
 test('a frozen ready body transfers into a replacement view without rereading or duplicate charges', async () => {
   const f = await fixture('😀 content\n'.repeat(20000))
   const value = await f.descriptor()
@@ -697,8 +778,23 @@ test('a frozen ready body transfers into a replacement view without rereading or
   assert.equal(replacement.ordinaryText.adoptReady(value, 2, candidate), false)
   assert.deepEqual(f.budget.usage(), blocked)
   f.budget.replace(blocker, { bytes: 0, entries: 0 })
-  assert.equal(replacement.ordinaryText.adoptReady(value, 2, candidate), true)
-  assert.ok(f.budget.usage().bytes < Buffer.byteLength(candidate.text) * 2)
+  const encode = TextEncoder.prototype.encode
+  let encodedBodyBytes = 0
+  TextEncoder.prototype.encode = function (input) {
+    const result = encode.call(this, input)
+    if (input === candidate.text) encodedBodyBytes += result.byteLength
+    return result
+  }
+  try {
+    assert.equal(replacement.ordinaryText.adoptReady(value, 2, candidate), true)
+  } finally {
+    TextEncoder.prototype.encode = encode
+  }
+  assert.equal(encodedBodyBytes, 0, 'a ready body is not re-encoded during handoff')
+  assert.equal(
+    f.budget.usage().bytes - replacement.text.usage().bytes,
+    Buffer.byteLength(JSON.stringify(candidate.text))
+  )
   const next = replacement.ordinaryText.acquire(value, 2)
   assert.equal(next.read().text, candidate.text)
   assert.equal(f.textReads(), priorReads)
@@ -788,6 +884,37 @@ test('same-revision complete flag changes permit exact handoff', async () => {
   replacement.close()
   assert.equal(f.budget.usage().bytes, 0)
   lease.close()
+})
+
+test('a recently closed completed body can be reused after reading every chunk again', async () => {
+  const text = 'Line with "quotes", α and 😀\n'.repeat(6000)
+  const f = await fixture(text)
+  const value = await f.descriptor()
+  const opened = f.view.ordinaryText.acquire(value, 1, true)
+  const previous = await settled(opened)
+  assert.ok(previous.text === text)
+  const originalReads = f.textReads()
+  assert.ok(originalReads > 1)
+  opened.close()
+  assert.equal(f.budget.usage().bytes, 0)
+
+  const join = Array.prototype.join
+  let joins = 0
+  Array.prototype.join = function (separator) {
+    if (separator === '' && this.length > 1 && this[0] === value.preview) joins++
+    return join.call(this, separator)
+  }
+  const reopened = f.view.ordinaryText.acquire(value, 1, true)
+  try {
+    assert.ok((await settled(reopened)).text === previous.text)
+  } finally {
+    Array.prototype.join = join
+    reopened.close()
+    f.view.close()
+  }
+  assert.equal(f.textReads() - originalReads, originalReads, 'reopen validates the stored chunks')
+  assert.equal(joins, 0, 'a still-live matching string needs no new full-body join')
+  assert.equal(f.budget.usage().bytes, 0)
 })
 
 test('retry replaces an 8 MiB preserved body after unrelated pressure is released', async () => {

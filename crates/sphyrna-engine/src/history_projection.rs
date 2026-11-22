@@ -5,6 +5,7 @@ use super::{Engine, State, history_live, id, live_fragments};
 use sphyrna_contracts::{
     ContentField, EngineEvent, EngineUpdate, EntityUpdate, HistoryItem, Item, RequestStatus,
 };
+use sphyrna_provider::protocol::append_output_delta;
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct PreparedEvent {
@@ -27,6 +28,17 @@ struct PendingLive {
 }
 
 type ItemKey = (String, String);
+
+pub(super) struct LiveCompletion {
+    text: Option<String>,
+    output: Option<String>,
+}
+
+impl LiveCompletion {
+    pub(super) fn event_count(&self) -> usize {
+        usize::from(self.text.is_some()) + usize::from(self.output.is_some())
+    }
+}
 
 impl PreparedEvent {
     /// Expose one committed event. Memory that no longer matches the batch is
@@ -158,12 +170,9 @@ fn append_piece(
         }
         ContentField::Output => {
             let work = live.item.work.as_mut().ok_or("Live work is missing")?;
-            work.output.push_str(&fragment);
-            let trim = trim_start_bytes as usize;
-            if trim > work.output.len() || !work.output.is_char_boundary(trim) {
+            if !append_output_delta(&mut work.output, &fragment, trim_start_bytes) {
                 return Err("Invalid provider output trim".into());
             }
-            work.output.drain(..trim);
             work.output_dropped_bytes = work.output_dropped_bytes.saturating_add(trim_start_bytes);
             live.revisions.output = id();
         }
@@ -213,32 +222,26 @@ fn append_piece(
     ))
 }
 
-/// Items in this batch that complete with exactly the text their published live revision
-/// holds, keyed to that live text revision. Each gets one extra event: an empty append from
-/// the live revision to the completed one, so a client holding the live body keeps it
-/// instead of reading it again. The caller reserves one sequence for each.
-pub(super) fn continued_live_texts(
+/// An unchanged body can move to its saved revision with an empty append. Reserve
+/// one event per body so a client can keep it through the completing Item update.
+pub(super) fn continued_live_bodies(
     state: &State,
     changes: &[EntityUpdate],
-) -> HashMap<ItemKey, String> {
-    let mut seen: HashMap<ItemKey, usize> = HashMap::new();
-    let mut appended = HashSet::new();
+) -> HashMap<ItemKey, LiveCompletion> {
+    let mut seen: HashMap<(&str, &str), usize> = HashMap::new();
     for change in changes {
-        match change {
+        let key = match change {
             EntityUpdate::ItemChanged { session_id, item } => {
-                *seen
-                    .entry((session_id.clone(), item.id.clone()))
-                    .or_default() += 1
+                (session_id.as_str(), item.id.as_str())
             }
             EntityUpdate::ContentAppended {
                 session_id,
                 item_id,
                 ..
-            } => {
-                appended.insert((session_id.clone(), item_id.clone()));
-            }
-            _ => {}
-        }
+            } => (session_id.as_str(), item_id.as_str()),
+            _ => continue,
+        };
+        *seen.entry(key).or_default() += 1;
     }
     changes
         .iter()
@@ -246,10 +249,8 @@ pub(super) fn continued_live_texts(
             let EntityUpdate::ItemChanged { session_id, item } = change else {
                 return None;
             };
-            let key = (session_id.clone(), item.id.clone());
             // Another change to the same Item in this batch moves its live revision first.
-            if !item.completed || item.text.is_empty() || seen[&key] != 1 || appended.contains(&key)
-            {
+            if !item.completed || seen[&(session_id.as_str(), item.id.as_str())] != 1 {
                 return None;
             }
             let session = state.sessions.get(session_id)?;
@@ -257,11 +258,28 @@ pub(super) fn continued_live_texts(
                 .items
                 .get(&item.id)
                 .and_then(|index| session.detail.items.get(*index))?;
-            if previous.completed || previous.text != item.text {
+            if previous.completed {
                 return None;
             }
             let live = session.live_headers.get(&item.id)?;
-            Some((key, live.text.text_ref.revision.clone()))
+            let text = (!item.text.is_empty() && previous.text == item.text)
+                .then(|| live.text.text_ref.revision.clone());
+            let output = match (&previous.work, &item.work, &live.work) {
+                (Some(previous), Some(saved), Some(header))
+                    if !saved.output.is_empty()
+                        && previous.output_dropped_bytes == saved.output_dropped_bytes
+                        && previous.output == saved.output =>
+                {
+                    Some(header.output.text_ref.revision.clone())
+                }
+                _ => None,
+            };
+            (text.is_some() || output.is_some()).then(|| {
+                (
+                    (session_id.clone(), item.id.clone()),
+                    LiveCompletion { text, output },
+                )
+            })
         })
         .collect()
 }
@@ -271,8 +289,8 @@ pub(super) fn prepare(
     store: &HistoryStore,
     changes: Vec<EntityUpdate>,
     overviews: &[(String, String)],
+    mut continued: HashMap<ItemKey, LiveCompletion>,
 ) -> Result<Vec<PreparedEvent>, String> {
-    let mut continued = continued_live_texts(state, &changes);
     let appended: HashSet<ItemKey> = changes
         .iter()
         .filter_map(|change| match change {
@@ -404,21 +422,37 @@ pub(super) fn prepare(
                 if appended.contains(&key) {
                     pending.insert(key.clone(), None);
                 }
-                if let Some(previous_revision) = continued.remove(&key) {
-                    events.push(PreparedEvent {
-                        change: None,
-                        update: EngineUpdate::ContentAppended {
-                            session_id: session_id.clone(),
-                            item_id: item.id.clone(),
-                            field: ContentField::Text,
-                            previous_revision,
-                            value: header.text.clone(),
-                            fragment: String::new(),
-                            trim_start_bytes: 0,
-                            output_dropped_bytes: None,
-                        },
-                        live: None,
-                    });
+                if let Some(continuation) = continued.remove(&key) {
+                    for (field, previous_revision) in [
+                        (ContentField::Text, continuation.text),
+                        (ContentField::Output, continuation.output),
+                    ] {
+                        let Some(previous_revision) = previous_revision else {
+                            continue;
+                        };
+                        let (value, output_dropped_bytes) = match field {
+                            ContentField::Text => (header.text.clone(), None),
+                            ContentField::Output => {
+                                let work =
+                                    header.work.as_ref().ok_or("Saved work header is missing")?;
+                                (work.output.clone(), Some(work.output_dropped_bytes))
+                            }
+                        };
+                        events.push(PreparedEvent {
+                            change: None,
+                            update: EngineUpdate::ContentAppended {
+                                session_id: session_id.clone(),
+                                item_id: item.id.clone(),
+                                field,
+                                previous_revision,
+                                value,
+                                fragment: String::new(),
+                                trim_start_bytes: 0,
+                                output_dropped_bytes,
+                            },
+                            live: None,
+                        });
+                    }
                 }
                 EngineUpdate::ItemChanged {
                     session_id: session_id.clone(),

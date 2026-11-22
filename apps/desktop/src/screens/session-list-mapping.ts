@@ -3,14 +3,12 @@ import type { ProjectColor, ProjectView, SessionRowView } from '@/components/ses
 import { draftTab } from '@/components/session-tabs/session-tabs'
 import type { SessionTabView } from '@/components/session-tabs/session-tab-strip'
 import { draftTabTitle, unknownSessionTabTitle } from '@/components/session-tabs/session-tab-wording'
-import { activityTimeLabel } from '@/components/session-list/session-list-wording'
 import { providerMark } from './provider-mapping'
 
 export function sessionRow(
   session: SessionSummary,
-  modelLabel: (model: string, providerInstance?: string) => string,
-  now: number
-): Omit<SessionRowView, 'project'> {
+  modelLabel: (model: string, providerInstance?: string) => string
+): Omit<SessionRowView, 'project' | 'timeLabel'> & { lastActivityAtMs: number } {
   const pending = session.pendingRequests > 0
   const state = pending
     ? session.pendingRequests > session.pendingQuestions
@@ -27,7 +25,7 @@ export function sessionRow(
     title: session.title,
     unread: session.unread,
     state,
-    timeLabel: activityTimeLabel(session.lastActivityAtMs, now),
+    lastActivityAtMs: session.lastActivityAtMs,
     preview: session.latestTurnPreview ?? undefined,
     childCount: 0,
     model: modelLabel(session.latestModelSelection.model, session.providerInstance),
@@ -48,19 +46,22 @@ function colorHash(id: string) {
  * Each Project keeps its hashed colour unless an earlier Project already holds it; then it takes
  * the next free one, so the groups stay apart by colour as in the design.
  */
-function projectColor(project: Project, projects: Project[]): ProjectColor {
+export function projectViews(projects: Project[]): ProjectView[] {
+  const assigned = new Map<string, ProjectColor>()
   const taken = new Set<ProjectColor>()
-  for (const other of [...projects].sort((a, b) => a.id.localeCompare(b.id))) {
-    const start = colorHash(other.id) % colors.length
+  for (const project of [...projects].sort((a, b) => a.id.localeCompare(b.id))) {
+    const start = colorHash(project.id) % colors.length
     let index = start
-    for (let step = 0; step < colors.length && taken.has(colors[index]!); step++)
-      index = (start + step + 1) % colors.length
-    if (other.id === project.id) return colors[index]!
-    taken.add(colors[index]!)
+    if (taken.size < colors.length) {
+      while (taken.has(colors[index]!)) index = (index + 1) % colors.length
+      taken.add(colors[index]!)
+    }
+    assigned.set(project.id, colors[index]!)
   }
-  return colors[colorHash(project.id) % colors.length]!
+  return projects.map((project) => projectView(project, assigned.get(project.id)!))
 }
-export function projectView(project: Project, projects: Project[]): ProjectView {
+
+function projectView(project: Project, color: ProjectColor): ProjectView {
   // "ledger-api" reads as two words, as in the design's tiles (LA).
   const words = project.name
     .trim()
@@ -73,7 +74,7 @@ export function projectView(project: Project, projects: Project[]): ProjectView 
           .map((word) => word[0])
           .join('')
       : project.name.slice(0, 2)
-  return { id: project.id, name: project.name, initials, color: projectColor(project, projects) }
+  return { id: project.id, name: project.name, initials, color }
 }
 
 /** The displayed order is based on creation time, never the activity that updates the row. */
@@ -85,6 +86,37 @@ export function orderedProjects(projects: Project[]) {
     (a, b) => Number(b.pinned) - Number(a.pinned) || a.position - b.position || a.id.localeCompare(b.id)
   )
 }
+export function sidebarProjects(projects: Project[]) {
+  const ordered = orderedProjects(projects)
+  const views = projectViews(ordered)
+  return ordered.map((project, index) => {
+    const previous = ordered[index - 1]
+    const next = ordered[index + 1]
+    return {
+      project,
+      view: views[index]!,
+      previous: previous?.pinned === project.pinned ? previous : undefined,
+      next: next?.pinned === project.pinned ? next : undefined
+    }
+  })
+}
+
+export function sidebarSessions(sessions: SessionSummary[]) {
+  const pinned: SessionSummary[] = []
+  const folders: SessionSummary[] = []
+  const byProject = new Map<string, SessionSummary[]>()
+  for (const session of orderedSessions(sessions)) {
+    if (session.pinned) pinned.push(session)
+    else if (!session.projectId) folders.push(session)
+    else {
+      const members = byProject.get(session.projectId)
+      if (members) members.push(session)
+      else byProject.set(session.projectId, [session])
+    }
+  }
+  return { pinned, folders, byProject }
+}
+
 export function recentFolders(sessions: SessionSummary[]) {
   const folders = sessions.filter((s) => !s.projectId).sort((a, b) => b.lastActivityAtMs - a.lastActivityAtMs)
   return [...new Set(folders.map((s) => s.workspace))]
@@ -96,15 +128,26 @@ export function modelLabeller(setup: DraftState | null | undefined) {
   return (model: string) => models.find((candidate) => candidate.id === model)?.label ?? model
 }
 
-/** The window bar's tabs: each repeats the sidebar row's title after its provider's mark. */
-export function sessionTabs(ids: string[], sessions: SessionSummary[]): SessionTabView[] {
-  return ids.map((id) => {
+/** The window bar's tabs and their menu rows, without sorting or indexing closed Sessions. */
+export function sessionTabs(ids: string[], sessions: SessionSummary[]) {
+  const remaining = new Set(ids)
+  remaining.delete(draftTab)
+  const rows = new Map<string, SessionSummary>()
+  if (remaining.size)
+    for (const session of sessions) {
+      const { id } = session
+      if (!remaining.delete(id)) continue
+      rows.set(id, session)
+      if (!remaining.size) break
+    }
+  const tabs = ids.map((id): SessionTabView => {
     if (id === draftTab) return { id, title: draftTabTitle, draft: true }
-    const session = sessions.find((candidate) => candidate.id === id)
+    const session = rows.get(id)
     return {
       id,
       title: session?.title ?? unknownSessionTabTitle,
       provider: session ? providerMark(session.provider) : undefined
     }
   })
+  return { tabs, rows }
 }

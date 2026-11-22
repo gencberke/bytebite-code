@@ -25,6 +25,7 @@ export class RealAppearance implements AppearanceSource {
   private sequence = 0
   private lastAttempt = 0
   private pending = 0
+  private saveQueue = Promise.resolve()
   /** The value a failed save tried to store, for Retry. */
   private failed: AppearancePreferences | null = null
   private readonly listeners = new Set<() => void>()
@@ -60,17 +61,23 @@ export class RealAppearance implements AppearanceSource {
   }
 
   update(patch: Partial<AppearancePreferences>) {
-    this.save({ ...this.state.draft, ...patch })
+    return this.save({ ...this.state.draft, ...patch })
   }
 
   retry() {
-    this.save(this.failed ?? this.state.draft)
+    return this.save(this.failed ?? this.state.draft)
   }
 
-  private async save(draft: AppearancePreferences) {
+  private save(draft: AppearancePreferences) {
     const attempt = ++this.lastAttempt
     this.pending = attempt
+    const save = this.saveQueue.then(() => this.persist(attempt, draft))
+    this.saveQueue = save.catch(() => undefined)
     this.set({ draft, status: 'saving', error: null })
+    return save
+  }
+
+  private async persist(attempt: number, draft: AppearancePreferences) {
     let error: string | null = null
     try {
       const receipt = await this.submit({

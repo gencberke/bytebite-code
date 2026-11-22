@@ -139,7 +139,7 @@ export function createRealSessionSource(): SessionSource & {
       if (closed) throw new Error('Session source is closed.')
       let synchronizeSettings = true
       const connection = connectEngine(
-        (snapshot) => {
+        (snapshot, change) => {
           if (synchronizeSettings) {
             synchronizeSettings = false
             void settingsStore.synchronize(snapshot.sequence)
@@ -149,12 +149,11 @@ export function createRealSessionSource(): SessionSource & {
           )
           providers.update(snapshot)
           // Publish only after the observer has adopted the corresponding Session snapshot.
-          workControl.update(snapshot, false)
+          const workChanged = workControl.update(snapshot, false, change)
           conversation.snapshot(snapshot)
           workspaceChanges.snapshot(snapshot)
           observer.snapshot(snapshot)
-          workControl.publish()
-          conversation.publish()
+          if (workChanged) workControl.publish()
         },
         (event) => {
           if (event.update.kind === 'providerUpdatesChanged') providers.updateMaintenance(event.update.updates)

@@ -2,7 +2,7 @@ use super::session_preview;
 use sphyrna_contracts::{
     ApprovalRequest, HistoryItem, Item, ItemKind, Session, SessionSummary, Turn,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Live indexing is local to a Session. Provider references are scoped by Turn.
 pub(super) struct SessionState {
@@ -17,7 +17,6 @@ pub(super) struct SessionState {
     pub items: HashMap<String, usize>,
     pub item_references: HashMap<(String, String), usize>,
     pub requests: HashMap<String, usize>,
-    pub pending_requests: HashMap<String, HashSet<usize>>,
     pub request_references: HashMap<(String, String), usize>,
 }
 #[derive(Clone)]
@@ -69,7 +68,6 @@ impl SessionState {
             items: HashMap::new(),
             item_references: HashMap::new(),
             requests: HashMap::new(),
-            pending_requests: HashMap::new(),
             request_references: HashMap::new(),
         }
     }
@@ -94,7 +92,7 @@ impl SessionState {
         self.detail.turns.clear();
         self.detail.turns.push(turn);
     }
-    pub fn item(&mut self, item: Item) {
+    pub fn item(&mut self, item: &Item) {
         self.next_item = self.next_item.max(u64::from(item.position) + 1);
         if item.completed && item.kind == ItemKind::AssistantMessage {
             self.completed_assistant_position =
@@ -103,7 +101,7 @@ impl SessionState {
         // TextCompleted can replace the unreferenced assistant while preserving
         // its Work. Keep that provider-owned value only until the Turn settles.
         let preserve_work = item.completed
-            && item.kind == sphyrna_contracts::ItemKind::AssistantMessage
+            && item.kind == ItemKind::AssistantMessage
             && item.work.is_some()
             && item.provider_reference.as_deref().is_none_or(str::is_empty);
         if item.completed {
@@ -122,10 +120,10 @@ impl SessionState {
             if item.completed && !preserve_work {
                 self.detail.items.remove(index);
             } else {
-                self.detail.items[index] = item;
+                self.detail.items[index] = item.clone();
             }
         } else if !item.completed || preserve_work {
-            self.detail.items.push(item);
+            self.detail.items.push(item.clone());
         }
         self.reindex_items();
     }
@@ -208,17 +206,12 @@ impl SessionState {
         }
         self.requests.clear();
         self.request_references.clear();
-        self.pending_requests.clear();
         for (index, request) in self.detail.requests.iter().enumerate() {
             self.requests.insert(request.id.clone(), index);
             self.request_references.insert(
                 (request.turn_id.clone(), request.provider_reference.clone()),
                 index,
             );
-            self.pending_requests
-                .entry(request.turn_id.clone())
-                .or_default()
-                .insert(index);
         }
     }
 }

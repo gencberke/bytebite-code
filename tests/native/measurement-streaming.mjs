@@ -54,6 +54,16 @@ async function sendAndShow(app, text) {
   )
 }
 
+function finalReplyShown(lastParagraph) {
+  const turn = [...document.querySelectorAll('[data-turn-status]')].at(-1)
+  const reply = [...(turn?.querySelectorAll('[data-slot="assistant-message"]') ?? [])].at(-1)
+  return (
+    turn?.dataset.turnStatus === 'completed' &&
+    reply?.querySelector('button[aria-label="Copy reply"]') &&
+    reply.querySelector('[data-slot="chat-markdown"] > :last-child')?.textContent === lastParagraph
+  )
+}
+
 export async function streamShape({ service, binary, root, fixtures, index }) {
   const store = await fixtures.store('stream2000')
   const metrics = {}
@@ -65,11 +75,21 @@ export async function streamShape({ service, binary, root, fixtures, index }) {
       await app.browser.$('[data-session-row-id] [role="button"]').click()
       await until(async () => (await app.browser.$$('[data-turn-status]')).length > 0, 'the 2,000-item Session shows')
       await sendAndShow(app, `Measured ${shape} fragments`)
+      const source = await until(
+        () => readFile(join(app.control, 'measure-stream-text.txt'), 'utf8').catch(() => undefined),
+        'the scripted reply source is ready'
+      )
+      const lastParagraph = source.trimEnd().split('\n\n').at(-1).trim()
       await startFrames(app.browser)
       await rm(join(app.control, 'measure-hold'))
       await app.waitForPeer('measure-stream-emitted')
       await app.gate('continue')
-      await until(async () => (await app.latestStatus()) === 'completed', 'the streamed Turn completes', 60000)
+      await until(
+        () => app.browser.execute(finalReplyShown, lastParagraph),
+        'the completed Turn shows its final paragraph and Copy',
+        60000
+      )
+      await app.browser.executeAsync((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
       frames = await stopFrames(app.browser)
     })
     const key = (name) => `stream.${shape}.${name}`
@@ -90,6 +110,7 @@ export async function streamShape({ service, binary, root, fixtures, index }) {
     raw[shape] = {
       spec,
       frames,
+      frameEnd: 'final paragraph and Copy, plus two animation frames',
       slowestLockSites: slowestLockSites(app.aggregates)
     }
   }

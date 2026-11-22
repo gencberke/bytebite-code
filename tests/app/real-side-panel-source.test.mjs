@@ -45,6 +45,13 @@ test('a change shows at once, is saved under one key and survives the echo of an
   source.save({ a: { open: true } })
   source.save({ a: { open: true, tool: 'changes' } })
   assert.deepEqual(source.read(), { a: { open: true, tool: 'changes' } })
+  await new Promise(setImmediate)
+  const first = requests[0]
+  first.resolve(receipt(first.command))
+  // The first save's echo can arrive as the next write is queued or in flight.
+  source.event({ sequence: 2, update: { kind: 'settingChanged', setting: first.command.setting } })
+  await new Promise(setImmediate)
+  assert.deepEqual(source.read(), { a: { open: true, tool: 'changes' } })
   assert.deepEqual(
     requests.map((request) => request.command.setting),
     [
@@ -52,11 +59,8 @@ test('a change shows at once, is saved under one key and survives the echo of an
       { key: 'sidePanels', value: { a: { open: true, tool: 'changes' } } }
     ]
   )
-  // The first save's echo arrives while the second is still in flight: the window keeps its state.
-  source.event({ sequence: 2, update: { kind: 'settingChanged', setting: requests[0].command.setting } })
-  assert.deepEqual(source.read(), { a: { open: true, tool: 'changes' } })
-  for (const request of requests) request.resolve(receipt(request.command))
-  await new Promise((resolve) => setTimeout(resolve, 0))
+  requests[1].resolve(receipt(requests[1].command))
+  await new Promise(setImmediate)
   // Once nothing is pending, a change from the store is adopted.
   source.event({ sequence: 4, update: { kind: 'settingRemoved', key: 'sidePanels' } })
   assert.deepEqual(source.read(), {})

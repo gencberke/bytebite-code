@@ -56,7 +56,7 @@ async function diffScroll(app, top) {
   }, top)
 }
 
-export async function largeFileDiff(app) {
+export async function prepareLargeDiff(app) {
   await app.setup()
   await writeFile(
     join(app.workspace, 'large.txt'),
@@ -69,6 +69,11 @@ export async function largeFileDiff(app) {
   const card = app.browser.$('[data-slot="file-change-card"]')
   await card.waitForDisplayed()
   assert.match(await card.getText(), /Edited\s*large\.txt\s*\+5001\s*−5001/)
+  return card
+}
+
+export async function largeFileDiff(app) {
+  const card = await prepareLargeDiff(app)
   await card.$('button').click()
   await until(
     async () => (await fileDiffRows(app, 0)).some((row) => row[2] === 'old 1'),

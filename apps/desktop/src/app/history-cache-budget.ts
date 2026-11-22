@@ -4,6 +4,24 @@ const encoder = new TextEncoder()
 
 export type HistoryCacheCost = { bytes: number; entries: number }
 export const historyEncodedBytes = (value: unknown) => encoder.encode(JSON.stringify(value)).byteLength
+
+/** Charge an already measured UTF-8 string without building its JSON serialization. */
+export function historyEncodedTextBytes(text: string, utf8Bytes: number) {
+  let bytes = utf8Bytes + 2 // JSON quotes
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index)
+    if (code < 0x20) {
+      // Backspace, tab, line feed, form feed, and carriage return use two-byte escapes.
+      bytes += code >= 8 && code <= 13 && code !== 11 ? 1 : 5
+    } else if (code === 0x22 || code === 0x5c) bytes++
+    else if (code >= 0xd800 && code <= 0xdfff) {
+      if (text.codePointAt(index)! > 0xffff) index++
+      else bytes += 3 // A lone surrogate is six JSON bytes instead of the three-byte UTF-8 replacement.
+    }
+  }
+  return bytes
+}
+
 export class HistoryCacheLimitError extends Error {}
 
 /** One selected history view shares this budget across all page and text caches. */

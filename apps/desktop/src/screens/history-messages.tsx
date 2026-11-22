@@ -7,9 +7,39 @@ import { ReasoningRow } from '@/components/session-timeline/reasoning-row'
 import { reasoningLabel } from '@/components/session-timeline/turn-wording'
 import { PlanCard } from '@/components/session-timeline/plan-card'
 import { PlainNotice } from '@/components/session-timeline/notice-row'
+import type { HistoryPageState } from '@/app/history-page-state'
+import { useHistoryRow } from './history-collection'
 import { HistoryText } from './history-text'
 
 const time = (stamp: number) => new Date(stamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+
+/** Live Work subscribes to its Item; the settled answer uses the authoritative Turn descriptor. */
+export const HistoryReply = memo(function HistoryReply({
+  history,
+  item,
+  page,
+  sequence,
+  active,
+  showControls
+}: {
+  history: SessionHistoryState
+  item: HistoryItem
+  page?: HistoryPageState<HistoryItem>
+  sequence?: number
+  active: boolean
+  showControls?: boolean
+}) {
+  const row = useHistoryRow(page, item, sequence)
+  return (
+    <HistoryMessage
+      history={history}
+      item={row.value}
+      sequence={row.sequence}
+      active={active}
+      showControls={showControls}
+    />
+  )
+})
 
 export const HistoryMessage = memo(function HistoryMessage({
   history,

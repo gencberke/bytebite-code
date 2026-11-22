@@ -4,7 +4,6 @@ import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
 import { SessionView } from '@/components/session-view/session-view'
 import type { DraftState, HistoryItem } from '@/generated/contracts'
-import { usePresentationTime } from '@/lib/presentation-clock'
 import type { ModelLabel } from './model-labels'
 import { OpenSessionDock } from './open-session-dock'
 import { OpenSessionTimeline } from './open-session-timeline'
@@ -40,7 +39,6 @@ export function OpenSession({
 }) {
   const view = useSyncExternalStore(controller.selectedSession.subscribe, controller.selectedSession.read)
   const { selected, conversation, work: control } = view
-  const now = usePresentationTime()
   const session = view.control?.summary
   const target = providerTarget(controller, providers, selected, session, setup)
   const versionNotice = versionNoticeOf(controller, target, versionWarnings)
@@ -59,7 +57,6 @@ export function OpenSession({
           view={view}
           notices={notices}
           managed={managed}
-          now={now}
           modelLabel={modelLabel}
           questions={questions}
           block={block}

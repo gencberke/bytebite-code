@@ -9,7 +9,7 @@ use sphyrna_contracts::{
     HistoryTextChunk, HistoryTextRef, HistoryTextValue, HistoryTextWindow, HistoryWindow, ItemKind,
     TurnOverview,
 };
-use std::hash::BuildHasher;
+use std::{hash::BuildHasher, io};
 
 #[cfg(test)]
 #[derive(Clone, Copy, Default)]
@@ -34,6 +34,25 @@ const PAGE_BYTES: usize = 256 * 1024;
 const PAGE_CURSOR_RESERVE: usize = 48 * 1024;
 const CHUNK_BYTES: usize = 64 * 1024;
 const MAX_CURSOR: usize = 4096;
+
+fn encoded_json_size(value: &impl Serialize) -> serde_json::Result<usize> {
+    struct Counter(usize);
+
+    impl io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0 = self.0.saturating_add(bytes.len());
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, value)?;
+    Ok(counter.0)
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -716,9 +735,8 @@ impl HistoryStore {
                 work.set(value);
             });
             let entry = decode(&header, &identity)?;
-            let entry_bytes = serde_json::to_vec(&entry)
-                .map_err(|_| Self::storage_error(session, collection.parent_id))?
-                .len();
+            let entry_bytes = encoded_json_size(&entry)
+                .map_err(|_| Self::storage_error(session, collection.parent_id))?;
             if encoded.saturating_add(entry_bytes) > PAGE_BYTES - PAGE_CURSOR_RESERVE {
                 if entries.is_empty() {
                     return Err(Self::storage_error(session, collection.parent_id));
@@ -754,25 +772,27 @@ impl HistoryStore {
             } else {
                 (None, None, false, false)
             };
-        let page = HistoryPage {
+        let mut page = HistoryPage {
             epoch: self.epoch.clone(),
             sequence,
             session_id: session.into(),
             parent_id: collection.parent_id.map(str::to_string),
             collection_revision: collection.revision,
-            entries,
+            entries: Vec::new(),
             before_cursor,
             after_cursor,
             has_older,
             has_newer,
         };
-        if serde_json::to_vec(&page)
-            .map_err(|_| Self::storage_error(session, page.parent_id.as_deref()))?
-            .len()
-            > PAGE_BYTES
-        {
+        // The empty envelope already counts the array brackets. Add the exact
+        // compact JSON sizes of its entries and the commas between them.
+        let envelope_bytes = encoded_json_size(&page)
+            .map_err(|_| Self::storage_error(session, page.parent_id.as_deref()))?;
+        let separators = entries.len().saturating_sub(1);
+        if envelope_bytes.saturating_add(encoded + separators) > PAGE_BYTES {
             return Err(Self::storage_error(session, page.parent_id.as_deref()));
         }
+        page.entries = entries;
         Ok(page)
     }
     pub(super) fn stored_item(
@@ -1506,9 +1526,12 @@ impl HistoryStore {
                 if offset != expected || length <= 0 || length > CHUNK_BYTES as i64 {
                     return Err(Self::storage_error(session, Some(&text_ref.id)));
                 }
-                let content: String = row.get(2).map_err(|error| {
+                let content = row.get_ref(2).map_err(|error| {
                     Self::sql_read_error(error, Self::storage_error(session, Some(&text_ref.id)))
                 })?;
+                let content = content
+                    .as_str()
+                    .map_err(|_| Self::storage_error(session, Some(&text_ref.id)))?;
                 #[cfg(test)]
                 READ_WORK.with(|work| {
                     let mut value = work.get();
@@ -1520,7 +1543,7 @@ impl HistoryStore {
                     return Err(Self::storage_error(session, Some(&text_ref.id)));
                 }
                 expected = expected.saturating_add(content.len() as u64);
-                assembled.push_str(&content);
+                assembled.push_str(content);
             }
             if expected < end {
                 return Err(Self::storage_error(session, Some(&text_ref.id)));
@@ -1544,7 +1567,11 @@ impl HistoryStore {
             }
             start = first_offset + local_start as u64;
             end = first_offset + local_end as u64;
-            text = assembled[local_start..local_end].to_string();
+            text = if local_start == 0 && local_end == assembled.len() {
+                assembled
+            } else {
+                assembled[local_start..local_end].to_owned()
+            };
         }
         let (before_cursor, after_cursor) = if text.is_empty() {
             (None, None)

@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState, type CSSProperties } from 'react'
 import { DEFAULT_VIRTUAL_FILE_METRICS } from '@pierre/diffs'
-import { FileDiff, Virtualizer } from '@pierre/diffs/react'
+import { FileDiff, Virtualizer, WorkerPoolContextProvider } from '@pierre/diffs/react'
 import type { DiffHunkView } from './timeline-view'
 import { diffText } from './diff-lines'
 import { parseFileChangePatch } from './file-change-patch'
@@ -73,6 +73,19 @@ const options = {
 
 const emptyHunks: DiffHunkView[] = []
 
+// Pierre's pool path builds plain-text rows for the requested range. Our patches
+// are always plain text, so the local manager needs no background workers.
+const plainDiffPool = {
+  poolSize: 0,
+  workerFactory() {
+    throw new Error('Plain diffs do not create workers')
+  }
+}
+const plainDiffRenderOptions = {
+  lineDiffType: options.lineDiffType,
+  preferredHighlighter: options.preferredHighlighter
+}
+
 /** A file-local virtualizer; the conversation retains its own scroll ownership. */
 export function FileChangeDiff({
   hunks = emptyHunks,
@@ -127,24 +140,25 @@ export function FileChangeDiff({
             Line diff unavailable.
           </p>
         ) : lineHeight ? (
-          sections.map((file, index) => (
-            <FileDiff
-              key={index}
-              fileDiff={file}
-              options={displayOptions}
-              metrics={{
-                ...DEFAULT_VIRTUAL_FILE_METRICS,
-                lineHeight,
-                // Row-sized batches avoid 1.6.4 rounding the final short hunk out of view.
-                hunkLineCount: 1,
-                hunkSeparatorHeight: lineHeight,
-                spacing: 0,
-                paddingTop: 0,
-                paddingBottom: 0
-              }}
-              disableWorkerPool
-            />
-          ))
+          <WorkerPoolContextProvider poolOptions={plainDiffPool} highlighterOptions={plainDiffRenderOptions}>
+            {sections.map((file, index) => (
+              <FileDiff
+                key={index}
+                fileDiff={file}
+                options={displayOptions}
+                metrics={{
+                  ...DEFAULT_VIRTUAL_FILE_METRICS,
+                  lineHeight,
+                  // Row-sized batches avoid 1.6.4 rounding the final short hunk out of view.
+                  hunkLineCount: 1,
+                  hunkSeparatorHeight: lineHeight,
+                  spacing: 0,
+                  paddingTop: 0,
+                  paddingBottom: 0
+                }}
+              />
+            ))}
+          </WorkerPoolContextProvider>
         ) : null}
       </Virtualizer>
     </div>

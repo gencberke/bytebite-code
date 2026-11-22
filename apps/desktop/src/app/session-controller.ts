@@ -163,6 +163,8 @@ export class SessionController {
   private desiredProjectId: string | null = null
   private inFlightSelection?: { id?: string; removed: boolean }
   private knownProjects = new Set<string>()
+  private sessionIds: string[] = []
+  private selectedSummaryIndex = -1
   /** Continue and queued-message steering in flight, per Session. */
   private readonly pendingWork = new Set<string>()
   /** The Session of each question draft, so deletion can discard drafts of unselected Sessions. */
@@ -192,6 +194,14 @@ export class SessionController {
     this.composer = new ComposerFlow(source, this.composerContext)
     this.connection = source.connect({
       snapshot: (snapshot) => {
+        const { sessions } = snapshot
+        // Only a new list can change the identities that the frame tracks.
+        if (
+          sessions !== this.state.snapshot?.sessions &&
+          (sessions.length !== this.sessionIds.length ||
+            sessions.some((row, index) => row.id !== this.sessionIds[index]))
+        )
+          this.sessionIds = sessions.map((row) => row.id)
         const replaceHistory =
           this.awaitingHistorySnapshot ||
           (this.state.snapshot !== undefined && this.state.snapshot.epoch !== snapshot.epoch)
@@ -237,7 +247,11 @@ export class SessionController {
     this.stopConversation = source.conversation?.subscribe(() => {
       this.update(this.conversationUpdate())
     })
-    this.stopWorkControl = source.workControl?.subscribe(() => this.update({ workControl: source.workControl?.read() }))
+    this.stopWorkControl = source.workControl?.subscribe(() => {
+      const workControl = source.workControl?.read()
+      // A global snapshot already adopted its matching work state before this notification.
+      if (workControl !== this.state.workControl) this.update({ workControl })
+    })
     this.stopWorkspaceChanges = source.workspaceChanges?.subscribe(() =>
       this.update({ workspaceChanges: source.workspaceChanges?.read() })
     )
@@ -560,7 +574,7 @@ export class SessionController {
       runtimeRecoveryError: snapshot?.runtimeRecoveryError,
       draftProjectId: this.state.draftProjectId,
       workspaceDraft: this.state.workspaceDraft,
-      sessionIds: snapshot?.sessions.map((row) => row.id) ?? []
+      sessionIds: this.sessionIds
     })
     const block = this.block
     const work = selected ? workControl?.sessions[selected] : undefined
@@ -842,9 +856,6 @@ export class SessionController {
     const instance = providers?.instances.find((entry) => entry.id === instanceId)
     const provider = instance?.provider ?? control?.summary.provider ?? setup?.provider ?? 'Codex'
     const turn = control?.latestTurn
-    const reason = selected
-      ? snapshot?.sessions.find((row) => row.id === selected)?.continuationUnavailableReason
-      : undefined
     if (!snapshot) return { kind: 'connecting' }
     if (snapshot.storage?.error)
       return { kind: snapshot.storage.fault === 'writeFailed' ? 'saving-stopped' : 'history-unavailable' }
@@ -854,7 +865,14 @@ export class SessionController {
     if (configurePending) return { kind: 'updating-target' }
     if (this.composerStatus.sending) return { kind: 'sending' }
     if (selected && !control) return { kind: 'loading-session' }
-    if (selected && reason) return { kind: 'engine', reason, continuable: false }
+    if (selected) {
+      const { sessions } = snapshot
+      // SessionChanged may update the reason or shift the row's position.
+      if (sessions[this.selectedSummaryIndex]?.id !== selected)
+        this.selectedSummaryIndex = sessions.findIndex((row) => row.id === selected)
+      const reason = sessions[this.selectedSummaryIndex]?.continuationUnavailableReason
+      if (reason) return { kind: 'engine', reason, continuable: false }
+    }
     if (
       providers?.updates?.entries.some((entry) => entry.providerInstance === instanceId && entry.state === 'updating')
     )

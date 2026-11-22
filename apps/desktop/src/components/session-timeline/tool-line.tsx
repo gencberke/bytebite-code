@@ -1,8 +1,10 @@
 import { Eye, FilePen, Folder, Globe, Plug, Search, SquareTerminal, Wrench } from 'lucide-react'
+import { useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { CopyButton } from './copy-button'
 import { DisclosureRow } from './disclosure-row'
+import { deferRepeatedOutput, repeatedOutputRun } from './repeated-output-layout'
 import { useFold, useTimelineDetail } from './timeline-detail'
 import type { ReactNode } from 'react'
 import type { ToolCallKind, ToolCallView } from './timeline-view'
@@ -101,13 +103,55 @@ export function ToolLine({
   )
 }
 
+const OUTPUT_SEGMENT_LINES = 256
+// Blank-line-heavy output still needs a bounded number of DOM nodes.
+const OUTPUT_SEGMENT_MIN_LENGTH = 16 * 1024
+const OUTPUT_SEGMENT_THRESHOLD = 64 * 1024
+// ui-check-ignore arbitrary-value: four extra cells keep complete 64-column lines inside the paint boundary.
+const OUTPUT_NARROW_CONTAINMENT = '@min-[68ch]/command-output:[content-visibility:auto]'
+// ui-check-ignore arbitrary-value: four extra cells keep complete 128-column lines inside the paint boundary.
+const OUTPUT_WIDE_CONTAINMENT = '@min-[132ch]/command-output:[content-visibility:auto]'
+
+function outputSegments(text: string) {
+  if (text.length < OUTPUT_SEGMENT_THRESHOLD) return null
+  const segments: { value: string; lines: number; containment?: string }[] = []
+  let start = 0
+  while (start < text.length) {
+    let end = start
+    let lines = 0
+    let longestLine = 0
+    while (end < text.length && (lines < OUTPUT_SEGMENT_LINES || end - start < OUTPUT_SEGMENT_MIN_LENGTH)) {
+      const newline = text.indexOf('\n', end)
+      const lineEnd = newline < 0 ? text.length : newline - Number(text.charCodeAt(newline - 1) === 13)
+      longestLine = Math.max(longestLine, lineEnd - end)
+      end = newline < 0 ? text.length : newline + 1
+      lines++
+    }
+    const value = text.slice(start, end)
+    const previous = segments.at(-1)
+    // Reuse one decoded value for adjacent identical blocks before rendering their text.
+    if (previous?.value === value) {
+      segments.push(previous)
+      start = end
+      continue
+    }
+    // Intrinsic height counts logical lines. The whole line must fit to preserve scroll geometry.
+    const ascii = longestLine <= 128 && !/[^ -~\r\n]|\r(?!\n)/.test(value)
+    const containment = ascii ? (longestLine <= 64 ? OUTPUT_NARROW_CONTAINMENT : OUTPUT_WIDE_CONTAINMENT) : undefined
+    segments.push({ value, lines, containment })
+    start = end
+  }
+  return segments.length > 1 ? segments : null
+}
+
 export function ToolDetailContent({
   command,
   input,
   output,
   failed,
   outputDroppedBytes = 0,
-  copyDisabled = false
+  copyDisabled = false,
+  settledOutput = false
 }: {
   command?: string
   input?: string
@@ -115,11 +159,25 @@ export function ToolDetailContent({
   failed: boolean
   outputDroppedBytes?: number
   copyDisabled?: boolean
+  settledOutput?: boolean
 }) {
   const prefix = outputDroppedBytes
     ? `[Output truncated: ${outputDroppedBytes === 4294967295 ? 'at least ' : ''}${outputDroppedBytes} bytes dropped]\n`
     : ''
   const displayed = prefix + (output ?? '')
+  const segments = useMemo(() => outputSegments(displayed), [displayed])
+  const pre = useRef<HTMLPreElement>(null)
+  const outputWasShown = useRef(false)
+  const outputId = useId()
+  const showingOutput = Boolean(displayed)
+  useLayoutEffect(() => {
+    const firstLayout = showingOutput && !outputWasShown.current
+    outputWasShown.current = showingOutput
+    // Measuring a shortened layout can clamp a reader's scroll in an already open output.
+    if (!firstLayout || !settledOutput || !segments || !pre.current) return
+    const run = repeatedOutputRun(segments)
+    if (run) return deferRepeatedOutput(pre.current, run)
+  }, [segments, settledOutput, showingOutput])
   const request = input ?? command
   if (!request && !displayed) return null
   // One well with the command or tool input above the output.
@@ -145,12 +203,26 @@ export function ToolDetailContent({
       </div>
       {displayed && (
         <pre
+          id={settledOutput && segments ? outputId : undefined}
+          ref={pre}
           className={cn(
             'max-h-64 overflow-auto px-3 pb-2 font-mono text-chat-code whitespace-pre-wrap',
+            segments && '@container/command-output',
             failed ? 'text-destructive' : 'text-chat-foreground-faint'
           )}
         >
-          {displayed}
+          {segments
+            ? segments.map(({ value, lines, containment }, index) => (
+                <span
+                  // These are layout slots of one text body. A trim can shift every string offset.
+                  key={index}
+                  className={cn('block', containment)}
+                  style={containment ? { containIntrinsicBlockSize: `auto calc(${lines} * 1lh)` } : undefined}
+                >
+                  {value}
+                </span>
+              ))
+            : displayed}
         </pre>
       )}
     </div>

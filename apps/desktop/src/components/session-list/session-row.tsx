@@ -1,7 +1,9 @@
-import type { ReactNode } from 'react'
+import { useContext, useSyncExternalStore, type ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import type { SessionRowView } from './session-list-view'
+import { PresentationClock } from '@/lib/presentation-clock'
 import { SessionMetaLine } from './session-meta-line'
+import { activityTimeLabel } from './session-list-wording'
 import { SessionStateIcon } from './session-state-icon'
 import { SessionSurface } from './session-surface'
 import { SessionTitleEditor } from './session-title-editor'
@@ -9,7 +11,7 @@ import { SessionTitleEditor } from './session-title-editor'
 const depthIndent = ['', 'ml-4', 'ml-8'] as const
 
 type SessionRowProps = {
-  session: Omit<SessionRowView, 'project'>
+  session: Omit<SessionRowView, 'project' | 'timeLabel'> & ({ timeLabel: string } | { lastActivityAtMs: number })
   current?: boolean
   /** Nesting level for child sessions shown under their parent. */
   depth?: 0 | 1 | 2
@@ -23,6 +25,13 @@ type SessionRowProps = {
   onRenameCancel?: () => void
   onToggleChildren?: () => void
   actions?: ReactNode
+}
+
+/** Only the displayed age subscribes to ticks, and only a changed label renders again. */
+function SessionActivityTime({ timestamp }: { timestamp: number }) {
+  const clock = useContext(PresentationClock)
+  const now = clock.getSnapshot ?? clock.now
+  return useSyncExternalStore(clock.subscribe, () => activityTimeLabel(timestamp, now()))
 }
 
 /**
@@ -66,7 +75,7 @@ export function SessionRow({
               'can-hover:group-hover/session:invisible can-hover:group-focus-within/session:invisible can-hover:group-has-[[data-state=open]]/session:invisible'
           )}
         >
-          {session.timeLabel}
+          {'timeLabel' in session ? session.timeLabel : <SessionActivityTime timestamp={session.lastActivityAtMs} />}
         </span>
         {actions ? (
           <div

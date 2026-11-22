@@ -7,12 +7,14 @@ import { until } from './codex-app.mjs'
 
 const run = promisify(execFile)
 const cpuMilliseconds = (time) => time.split(':').reduce((total, value) => total * 60 + Number(value), 0) * 1000
+const processIdentities = new WeakMap()
 
 /** Attribute only the exact host and WKWebView WebContent getter PID. */
 export async function withHistoryResources(app, body) {
+  const browser = app.browser
   const samples = []
-  let busy = Promise.resolve()
-  let stopped = false
+  let sampling
+  let sampleError
   const sample = async () => {
     const identity = JSON.parse(await readFile(join(app.control, 'renderer-process.json'), 'utf8'))
     assert.ok(
@@ -45,7 +47,14 @@ export async function withHistoryResources(app, body) {
         }
       })
     assert.equal(processes.length, 2, 'both exact processes sampled')
-    const cache = await app.browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__?.())
+    const observed = Object.fromEntries(processes.map(({ role, pid, started }) => [role, { pid, started }]))
+    assert.equal(observed.host?.pid, identity.host, 'sampled the named host process')
+    assert.equal(observed.webContent?.pid, identity.webContent, 'sampled the named WebContent process')
+    // Baseline and return samples may belong to separate phases of the same window.
+    const pinned = processIdentities.get(browser)
+    if (pinned) assert.deepEqual(observed, pinned, 'native process identity changed within the WebDriver session')
+    else processIdentities.set(browser, observed)
+    const cache = await browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__?.())
     samples.push({ elapsedMs: performance.now() - start, processes, cache })
   }
   await until(async () => {
@@ -58,15 +67,21 @@ export async function withHistoryResources(app, body) {
   const start = performance.now()
   await sample()
   const timer = setInterval(() => {
-    if (stopped) return
-    busy = busy.then(sample)
+    if (sampling || sampleError) return
+    sampling = sample()
+      .catch((error) => {
+        sampleError = error
+      })
+      .finally(() => {
+        sampling = undefined
+      })
   }, 500)
   try {
     return await body(app)
   } finally {
-    stopped = true
     clearInterval(timer)
-    await busy
+    await sampling
+    if (sampleError) throw sampleError
     await sample()
     app.result.resources = {
       intervalMs: 500,

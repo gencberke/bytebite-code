@@ -100,6 +100,9 @@ historical receipt. Loading its history cannot restore its permit.
 This control set is proportional to current actionable work, not old history.
 Its size is measured separately from page budgets; there is no blanket constant
 memory claim for arbitrary active-work/control payloads.
+Live fragments leave the existing Session summary in place when its values stay
+the same. An append beyond the sidebar's 512-byte preview prefix cannot change
+that preview. Request previews still take priority while a Request is pending.
 
 ### Turn overviews
 
@@ -193,11 +196,16 @@ tests (not user settings):
 | Single content fragment on the UI wire | 64 KiB source UTF-8 bytes; larger incoming provider fragments are split in order |
 
 Count all envelope/context/preview bytes in a page, not just the main entries.
+Saved descriptor reads count compact JSON for each entry and the envelope
+without allocating a serialized page for admission.
 Stop before either page budget is exceeded; a nonempty valid collection must
 make progress. Required headers are themselves bounded: unbounded source text
 is represented by a preview/reference, never admitted as one oversized entry.
 The engine must select headers/content ranges before decoding complete bodies.
 Do not read a giant JSON Item and clip it only when returning the response.
+Saved reads borrow SQLite text rows while assembling a bounded chunk. A range
+that covers the whole assembled buffer returns that buffer directly. Writing
+the parts of one saved body reuses its INSERT statement.
 
 The UI starts with a 16 MiB encoded-content cache budget and 1,000 historical
 entry limit, whichever is reached first. Evict complete offscreen ranges and
@@ -211,8 +219,34 @@ The history foundation's ordinary-content path hands complete messages and comma
 read chunks to one materialized lease owner, including while work is active.
 Redundant chunks retire without removing the descriptor/revision fence; complete
 previews already charged to a descriptor page do not allocate another lease.
-Matching appends/UTF-8 trims update the ready body from the bounded fragment,
-without retaining a fragment backlog or rereading an unchanged body.
+Chunk validation reuses a bounded UTF-8 buffer. Cache admission uses validated byte
+lengths and exact JSON escape charges without allocating a second serialized body.
+Single-body changes charge the difference for that body before publishing it.
+Refused admission preserves the previous body and the shared budget.
+Materializing already validated ranges can reuse their text charges. Overlaps
+and normalized text use the exact charge for the resulting body.
+An exact ready-body handoff reuses validated length and charge for decoded text.
+The destination still admits it against its own budget.
+Reopening a completed body reads and validates its ranges. Its prior snapshot
+is held weakly after the last lease closes and can supply the materialized
+string when the newly decoded parts match exactly.
+Matching appends and UTF-8 trims update the ready body from the bounded fragment
+without retaining a fragment backlog or rereading an unchanged body. They
+validate length, preview and trim boundaries against the admitted body. For a
+decoded body, charge only the added and removed JSON bytes and leave the
+surviving text unencoded.
+When the retained command output trims its start, its large-text display blocks
+stay mounted and show the updated literal text and dropped-byte notice.
+Adjacent identical blocks share the same displayed text value.
+Offscreen layout deferral uses the logical line height where the entire
+monospace ASCII line fits. On first opening settled output, a run of identical
+blocks can use one measured height at the matching width and font size, if
+the block has no horizontal overflow. Wrapped output keeps its actual scroll
+range. Completing an already open output does not remeasure its blocks.
+A ready append carries the matching dropped-byte count while the visible row
+waits for its next frame.
+The Engine updates the affected live text descriptor in place and publishes its
+prior revision with the fragment. Other fields retain their current descriptors.
 A streamed fragment re-renders only its own row: the collection around it renders
 again only when its rows, windows or refresh state change, or a row's other values
 (such as its status) change, and the page's charged cost moves by that row's size
@@ -223,12 +257,29 @@ each fragment renders at once and its text shows without the paced reveal. The r
 change, so per-fragment work does not grow with the message either; any other change to
 the row renders at once (GEN-176).
 
+When the engine identifies the final assistant Item, its mounted reply can move
+from Work to the answer slot with the same Markdown and surviving focus. The
+settled controls use the authoritative Turn descriptor. Cold answers load directly
+from that descriptor. On long replies, unchanged plain paragraphs keep their
+measured heights during the move so WebKit can skip offscreen line layout at the
+same width. A width change restores ordinary layout. Fade styling ends immediately
+and the existing block timers retire their spans. The boundary parse renders a
+new terminal suffix in the same pass while existing blocks keep their positions.
+Cross-block references still use a whole-document parse (GEN-179).
+Each layout settle uses the same scroll geometry to classify movement and
+follow the end. Following a viewport already at the end needs no scroll call.
+Measured offscreen paragraph heights are cleared when the reply width or text
+typography changes.
+Turn duration ticks update the bar that displays elapsed time. A recorded
+duration stays fixed, and a clock tick alone leaves transcript layout untouched.
+
 If replacement admission fails, retain the last validated body and its matching
 dropped-byte notice, show local Retry and withhold Copy until the current body is
 ready. Retry may construct one replacement of at most 16 MiB across all views
 sharing the budget, using the same pooled, identity/revision-fenced 64 KiB reads.
-Its bounded cancellable queue holds no body data; an in-flight cancelled read
-keeps admission until it settles. Final admission atomically replaces the old
+Its bounded cancellable queue holds no body data. An in-flight cancelled read
+keeps admission until it settles, while evicted ranges and cancelled construction
+buffers can already be released. Final admission atomically replaces the old
 charge. The retained 16 MiB/1,000-entry limits do not increase. Temporary byte,
 decoder/JSON and DOM/parser allocations are measured separately from this cache;
 the accounting does not promise an exact heap or peak process size.
@@ -310,17 +361,18 @@ The wire projection changes together with generated contracts:
   same event states enough resulting descriptor information to invalidate a
   partial loaded range without fetching a complete Item. A non-append replacement
   or file-list change invalidates affected descriptors/chunks through ItemChanged.
-- An Item that completes with exactly the text its last live revision holds gets
-  one extra `ContentAppended` right before its completing `ItemChanged`: an empty
-  fragment from that live revision to the completed revision. A client holding the
-  live body keeps it under the new revision instead of reading it again; changed
-  text stays a replacement. Its sequence is reserved with the batch.
+- At Item completion, each nonempty body that matches its live revision gets an
+  empty `ContentAppended` before `ItemChanged`. Work output must also match the
+  live dropped-byte count. The client can keep a matching body under the saved
+  revision. Changed values use the replacement path. The batch reserves every
+  sequence, with text before output when both match.
 
 The content update fields are `sessionId`, `itemId`, `field` (`text` or `output`),
 `previousRevision`, `value` (the resulting `HistoryTextValue`, including its new
 revision), `fragment`, `trimStartBytes`, and `outputDroppedBytes` (null for text).
-Apply the append first, then trim the stated UTF-8 prefix; the dropped-byte count
-retains its existing saturating meaning. Splitting a large provider update must
+The retained value is the appended text with the stated UTF-8 prefix removed.
+The engine and Codex adapter trim that prefix before growing their live
+buffers. The dropped-byte count saturates. Splitting a large provider update must
 produce exactly the same retained text/drop count as that operation, with valid
 scalar boundaries at every step. Do not apply the original trim independently to
 each emitted piece.

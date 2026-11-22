@@ -6,6 +6,7 @@ import type {
   AcceptedTextLineage,
   OrdinaryTextLease,
   OrdinaryTextObservation,
+  OrdinaryTextSnapshot,
   ReadyOrdinaryText
 } from './history-text-residency'
 
@@ -111,11 +112,20 @@ export function useHistoryText(
     if (completed && !inline && leaseRef.current?.view === view && leaseRef.current.key === key)
       leaseRef.current.lease.markCompleted()
   }, [view, key, completed, inline])
-  const snapshot = inline
+  const snapshot: OrdinaryTextSnapshot = inline
     ? { text: value.preview, pending: false }
     : selectOrdinaryText(view, value, observation, accepted.current, enabled, sequence)
+  // A ready append can reach the body before its animation-frame-paced row descriptor.
+  const advancedOutputDroppedBytes =
+    snapshot.revision !== value.textRef.revision ? snapshot.outputDroppedBytes : undefined
   return useMemo(
-    () => ({ text: snapshot.text, pending: snapshot.pending, error: snapshot.error, retry }),
-    [snapshot.text, snapshot.pending, snapshot.error, retry]
+    () => ({
+      text: snapshot.text,
+      pending: snapshot.pending,
+      error: snapshot.error,
+      advancedOutputDroppedBytes,
+      retry
+    }),
+    [snapshot.text, snapshot.pending, snapshot.error, advancedOutputDroppedBytes, retry]
   )
 }

@@ -21,6 +21,7 @@ export const RETURN_WINDOW_MS = 60000
 
 const line = 'MEMORY output line for the measured five MiB command output. ' + 'x'.repeat(60) + '\n'
 const output = line.repeat(Math.ceil(OUTPUT_BYTES / line.length)).slice(0, OUTPUT_BYTES)
+const expectedTail = output.slice(-line.length)
 
 const rss = (phase, role) => phase.resources.samples.at(-1).processes.find((process) => process.role === role).rssBytes
 
@@ -59,10 +60,27 @@ export async function memory({ service, binary, root, fixtures, index }) {
         await disclosure.click()
         await until(
           () =>
-            browser.execute(() => {
-              const pre = document.querySelector('[data-slot="tool-line"] pre.max-h-64')
-              return (pre?.textContent.length ?? 0) >= 5 * 1024 * 1024
-            }),
+            browser.execute(
+              (expectedLength, expectedTail) => {
+                const pre = document.querySelector('[data-slot="tool-line"] pre.max-h-64')
+                if (!pre) return false
+                // Reading the PRE's textContent would join all segments into a second full body.
+                const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT)
+                const tailStart = expectedLength - expectedTail.length
+                let length = 0
+                let tail = ''
+                for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                  const end = length + node.length
+                  if (end > expectedLength) return false
+                  if (end > tailStart)
+                    tail += node.substringData(Math.max(0, tailStart - length), end - Math.max(length, tailStart))
+                  length = end
+                }
+                return length === expectedLength && tail === expectedTail
+              },
+              output.length,
+              expectedTail
+            ),
           'the whole output shows',
           60000
         )
@@ -102,6 +120,7 @@ export async function memory({ service, binary, root, fixtures, index }) {
     metrics,
     raw: {
       outputBytes: OUTPUT_BYTES,
+      readiness: 'text-node length and bounded tail',
       openings,
       settleBeforeMs: SETTLE_BEFORE_MS,
       returnWindowMs: RETURN_WINDOW_MS,

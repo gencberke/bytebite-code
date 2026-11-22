@@ -620,10 +620,15 @@ peer are the only data. Each workload opens its own windows, one at a time:
 | `startup` | Launch to a usable window on the base, 10x-history and 10x-Session stores, and apart a start that migrates `settled-v6.sql`. The host's start, store open and engine ready come from its events. WebDriver attaches about 1.5 s after launch, usually after the window is ready. Usable is therefore the later of the first contentful paint and `renderer.connected`, a measure-build host event when `connect` returns the engine snapshot. The budget verdict uses that figure for both large stores, and the WebDriver look is recorded as an upper bound. |
 | `send` | Three sends in new Sessions. Click to durable acceptance is Sphyrna's share, split into dispatch, version probe and commit. Provider process start and first output are reported apart. |
 | `navigation` | Alternating two Sessions, then visiting all 20 of the base store: click to loaded history, reads, retained cache and RSS. RSS is then watched for 60 s for its return within 10% of the start. |
-| `stream-shape` | 256 KiB streamed into a 2,000-item Session as 4,096 small or 16 large fragments of the same text (scripted `measure-stream`). The longest frame comes from requestAnimationFrame deltas. Items in history, resident entries and drawn rows are counted apart. |
+| `stream-shape` | 256 KiB streamed into a 2,000-item Session as 4,096 small or 16 large fragments of the same text (scripted `measure-stream`). The longest frame comes from requestAnimationFrame deltas through the completed reply's final paragraph, its Copy control, and two subsequent frames. Items in history, resident entries and drawn rows are counted apart. |
 | `controls` | Three Sessions stream in three Projects. Two answers and a Stop are each timed from the click to durable acceptance and to acceptance on screen, with the provider's confirmation apart. |
 | `reconnect` | The host receiver pauses until the engine broadcast overflows, then resumes: time to reconnect and to the exact content, resync count, and an exact final text. |
 | `memory` | A 5 MiB output opened and closed five times: host and WebContent RSS before (after a 5 s settle), then sampled for 60 s after the last close. It records when each process returns within 10% of before; a missing return time means not within 60 s, and the last value over before is judged against the budget. Retained history bytes and DOM nodes are also kept. |
+| `large-diff` | The 10,003-row Work diff opens, scrolls and closes three times. It records cold open, slower reopen, longest scroll frame, peak mounted rows and WebContent RSS before, during and ten seconds after the last close. |
+
+The memory workload verifies the output by counting its text nodes' total
+length and checking a bounded suffix. This avoids allocating a second full copy
+when the output spans multiple nodes. The raw result identifies the readiness check.
 
 Every workload also records engine lock wait and hold and commit time from
 `measure_take`. Results go to `artifacts/measure/<time>/`. `run.json` holds the
@@ -869,7 +874,8 @@ A substantial reorganization also gets the fresh-context continuation check in
 
 Run `pnpm test:native --ui-parity --case large-content` for complete multi-chunk
 user/reply/code/output rendering and real OS clipboard, head/middle/tail visible
-reachability, Unicode/GFM, narrow output and reply/output copy after restart.
+reachability, Unicode/GFM, exact selection across a command-output segment boundary,
+horizontal access to a long line, narrow output and reply/output copy after restart.
 `--case large-output --ui-parity` exercises the existing retained 8 MiB output
 policy with an explicit original-byte-loss marker; its complete retained value
 and marker must display/copy exactly after restart. Only the external peer is
@@ -1066,7 +1072,10 @@ pending fixtures are captured after core resource sampling has finished.
 PH9 also requires the existing engine real-store/decode/index/rollback checks;
 the native alias alone is insufficient. Native sampling every 500 ms attributes
 only exact host/WebContent PIDs; RSS is not heap or the serialized cache budget,
-and sampled CPU is not a percentile or input-latency benchmark. A read-only
+and sampled CPU is not a percentile or input-latency benchmark. Sampling skips
+intervals while a prior sample is still pending. A lost process fails its run
+and lets the measurement series continue. Both PIDs and process start times
+stay fixed across phases in one WebDriver session. A read-only
 acceptance getter/trace supplies diagnostics, never behavior input. Arbitrarily
 large unfinished provider memory and a giant Markdown renderer are not promised.
 

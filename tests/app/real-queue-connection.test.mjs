@@ -31,7 +31,7 @@ test('connection publishes each queue with its corresponding Session snapshot an
   const snapshot = partialWire({
     sequence: 1,
     projects: [],
-    sessions: [summary],
+    sessions: [summary, { ...summary, id: 's2' }],
     storage: null,
     runtimeRecoveryError: null,
     providerProfiles: [],
@@ -61,6 +61,7 @@ test('connection publishes each queue with its corresponding Session snapshot an
   const controller = new SessionController(source, { chooseWorkspace: async () => null })
   try {
     await setImmediate()
+    const unchanged = source.workControl.read().sessions.s2
     const observed = []
     controller.subscribe(() => {
       const state = controller.read()
@@ -78,13 +79,16 @@ test('connection publishes each queue with its corresponding Session snapshot an
       }
     }
     transport.channel({ kind: 'update', event: { sequence: 2, update: { kind: 'sessionChanged', session: queued } } })
-    assert.ok(observed.some(([count]) => count === 1))
-    assert.ok(observed.every(([summaryCount, controlCount]) => summaryCount === controlCount))
+    assert.deepEqual(observed, [[1, 1]], 'publish the matching queue and summary together once')
+    assert.equal(source.workControl.read().sessions.s2, unchanged, 'unrelated work controls keep their identity')
     assert.equal(controller.read().workControl.sessions.s1.queue[0].options.runtimeMode, 'opaque/mode')
     assert.equal(controller.read().workControl.sessions.s1.paused, true)
 
     transport.channel({ kind: 'update', event: { sequence: 3, update: { kind: 'sessionRemoved', sessionId: 's1' } } })
-    assert.equal(controller.read().snapshot.sessions.length, 0)
+    assert.deepEqual(
+      controller.read().snapshot.sessions.map(({ id }) => id),
+      ['s2']
+    )
     assert.equal(controller.read().workControl.sessions.s1, undefined)
     const count = observed.length
     const dispatched = commands.length

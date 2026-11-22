@@ -7,10 +7,12 @@ import type {
 } from '../generated/contracts'
 import {
   HistoryCacheBudget,
+  type HistoryCacheCost,
   HistoryReadPool,
   HISTORY_CACHE_BYTES,
   HISTORY_CACHE_ENTRIES,
-  historyEncodedBytes
+  historyEncodedBytes,
+  historyEncodedTextBytes
 } from './history-cache-budget.ts'
 
 const encoder = new TextEncoder()
@@ -18,6 +20,8 @@ const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 export const HISTORY_TEXT_BYTES = HISTORY_CACHE_BYTES
 export const HISTORY_TEXT_ENTRIES = HISTORY_CACHE_ENTRIES
 const MAX_CHUNK_BYTES = 64 * 1024
+// Chunk validation is synchronous. Do not allocate a new UTF-8 copy of every read.
+const validationBytes = new Uint8Array(MAX_CHUNK_BYTES)
 const EMPTY_CHUNKS: readonly HistoryTextChunk[] = []
 
 type Body = {
@@ -52,6 +56,7 @@ function validateDescriptor(value: HistoryTextValue) {
  */
 export class HistoryTextState {
   private bodies = new Map<string, Body>()
+  private charge: HistoryCacheCost = { bytes: 0, entries: 0 }
   private pending = new Map<string, Promise<boolean>>()
   private transientPending = 0
   private waiting = new Map<AbortController, string>()
@@ -67,6 +72,7 @@ export class HistoryTextState {
   private notifyingAppend?: Extract<EngineUpdate, { kind: 'contentAppended' }>
   // Descriptors/chunks are replaced, never mutated. Weak keys do not retain evicted text.
   private sizes = new WeakMap<HistoryTextValue | HistoryTextChunk, number>()
+  private chunkTextSizes = new WeakMap<HistoryTextChunk, number>()
 
   constructor(
     epoch: string,
@@ -91,7 +97,8 @@ export class HistoryTextState {
     this.epoch = epoch
     this.sessionId = sessionId
     this.bodies.clear()
-    this.budget.replace(this, { bytes: 0, entries: 0 })
+    this.charge = { bytes: 0, entries: 0 }
+    this.budget.replace(this, this.charge)
     // Old requests still count against concurrency until their promises settle.
     this.changed()
   }
@@ -103,29 +110,33 @@ export class HistoryTextState {
     this.suspended = true
   }
   usage() {
-    return { ...this.cost(this.bodies.values()), pending: this.pending.size + this.transientPending }
+    return { ...this.charge, pending: this.pending.size + this.transientPending }
   }
-  private cost(bodies: Iterable<Body>) {
-    let bytes = 0
-    let entries = 0
-    for (const body of bodies) {
-      for (const value of [body.value, ...body.chunks]) {
-        let size = this.sizes.get(value)
-        if (size === undefined) {
-          size = historyEncodedBytes(value)
-          this.sizes.set(value, size)
-        }
-        bytes += size
-        entries++
-      }
+  private encodedSize(value: HistoryTextValue | HistoryTextChunk) {
+    let size = this.sizes.get(value)
+    if (size === undefined) {
+      size = historyEncodedBytes(value)
+      this.sizes.set(value, size)
     }
-    return { bytes, entries }
+    return size
   }
-  private install(id: string, body: Body) {
-    const next = new Map(this.bodies).set(id, body)
-    const usage = this.cost(next.values())
-    this.budget.replace(this, usage)
-    this.bodies = next
+  private bodyBytes(body: Body | undefined) {
+    if (!body) return 0
+    let bytes = this.encodedSize(body.value)
+    for (const chunk of body.chunks) bytes += this.encodedSize(chunk)
+    return bytes
+  }
+  private replaceBody(id: string, body?: Body) {
+    const previous = this.bodies.get(id)
+    const charge = {
+      bytes: this.charge.bytes - this.bodyBytes(previous) + this.bodyBytes(body),
+      entries: this.charge.entries - (previous ? previous.chunks.length + 1 : 0) + (body ? body.chunks.length + 1 : 0)
+    }
+    // Publish only after admission so reentrant listeners see the matching body and charge.
+    this.budget.replace(this, charge)
+    if (body) this.bodies.set(id, body)
+    else this.bodies.delete(id)
+    this.charge = charge
     this.changed(id)
   }
   descriptor(value: HistoryTextValue, sequence: number) {
@@ -142,7 +153,7 @@ export class HistoryTextState {
         }
       }
     }
-    this.install(value.textRef.id, {
+    this.replaceBody(value.textRef.id, {
       value,
       sequence,
       lifetime: same ? previous.lifetime : ++this.lifetime,
@@ -175,6 +186,10 @@ export class HistoryTextState {
     const body = this.bodies.get(textRef.id)
     return body && sameRef(body.value.textRef, textRef) ? body.chunks : EMPTY_CHUNKS
   }
+  /** JSON string charge for the full text of a validated chunk. */
+  encodedChunkTextBytes(chunk: HistoryTextChunk) {
+    return this.chunkTextSizes.get(chunk)
+  }
   /** Retire ranges duplicated by a full owner, preserving explicitly retained ranges. */
   discardChunks(textRef: HistoryTextRef) {
     const body = this.bodies.get(textRef.id)
@@ -188,7 +203,7 @@ export class HistoryTextState {
         )
       : []
     if (chunks.length === body.chunks.length) return
-    this.install(textRef.id, {
+    this.replaceBody(textRef.id, {
       ...body,
       lifetime: ++this.lifetime,
       retentionRevision: body.retentionRevision + 1,
@@ -206,11 +221,7 @@ export class HistoryTextState {
         this.waiting.delete(controller)
       }
     }
-    const next = new Map(this.bodies)
-    next.delete(textRef.id)
-    this.budget.replace(this, this.cost(next.values()))
-    this.bodies = next
-    this.changed(textRef.id)
+    this.replaceBody(textRef.id)
   }
   /** A separate retained raw range continues to own its body after a lease ends. */
   releaseOrdinary(textRef: HistoryTextRef) {
@@ -290,7 +301,7 @@ export class HistoryTextState {
     const priorNotification = this.notifyingAppend
     this.notifyingAppend = update
     try {
-      this.install(textRef.id, {
+      this.replaceBody(textRef.id, {
         value: update.value,
         sequence,
         lifetime: ++this.lifetime,
@@ -324,8 +335,14 @@ export class HistoryTextState {
         retained: [...(next.get(range.textRef.id)?.retained ?? []), range]
       })
     }
-    this.budget.replace(this, this.cost(next.values()))
+    const charge = { bytes: 0, entries: 0 }
+    for (const body of next.values()) {
+      charge.bytes += this.bodyBytes(body)
+      charge.entries += body.chunks.length + 1
+    }
+    this.budget.replace(this, charge)
     this.bodies = next
+    this.charge = charge
     this.changed()
   }
   /** Return only a fully covered, bounded raw range; missing content is not empty. */
@@ -356,8 +373,10 @@ export class HistoryTextState {
     if (this.suspended) return Promise.reject(new Error('History text requires resynchronization'))
     const body = this.bodies.get(textRef.id)
     if (!body || !sameRef(body.value.textRef, textRef)) return Promise.resolve(false)
+    // A pending read keeps only the fence, so an evicted body's ranges can be reclaimed.
+    const { lifetime, retentionRevision } = body
     const generation = this.generation
-    const key = JSON.stringify([generation, body.lifetime, textRef, window])
+    const key = JSON.stringify([generation, lifetime, textRef, window])
     const existing = this.pending.get(key)
     if (existing) return existing
     const controller = new AbortController()
@@ -376,7 +395,7 @@ export class HistoryTextState {
           this.suspended ||
           generation !== this.generation ||
           !current ||
-          current.lifetime !== body.lifetime ||
+          current.lifetime !== lifetime ||
           !sameRef(current.value.textRef, textRef)
         )
           return undefined
@@ -388,13 +407,13 @@ export class HistoryTextState {
           !chunk ||
           generation !== this.generation ||
           !current ||
-          current.lifetime !== body.lifetime ||
+          current.lifetime !== lifetime ||
           !sameRef(current.value.textRef, textRef)
         )
           return false
         const { bytes, start, end } = this.validateChunk(chunk, current, textRef, epoch, sessionId)
         if (
-          current.retentionRevision !== body.retentionRevision &&
+          current.retentionRevision !== retentionRevision &&
           current.retained &&
           !current.retained.some((range) =>
             bytes
@@ -406,8 +425,12 @@ export class HistoryTextState {
         const chunks = current.chunks.filter(
           (entry) => entry.startByte !== chunk.startByte || entry.endByte !== chunk.endByte
         )
+        const textBytes = historyEncodedTextBytes(chunk.text, bytes)
+        const headerBytes = historyEncodedBytes({ ...chunk, text: '' })
+        this.sizes.set(chunk, headerBytes + textBytes - 2)
+        this.chunkTextSizes.set(chunk, textBytes)
         chunks.push(chunk)
-        this.install(textRef.id, { ...current, chunks })
+        this.replaceBody(textRef.id, { ...current, chunks })
         return true
       })
       .finally(() => {
@@ -421,24 +444,28 @@ export class HistoryTextState {
   private validateChunk(chunk: HistoryTextChunk, body: Body, ref: HistoryTextRef, epoch: string, sessionId: string) {
     if (chunk.epoch !== epoch || chunk.sessionId !== sessionId || !sameRef(chunk.textRef, ref))
       throw new Error('History text response has a different identity')
-    const bytes = encoder.encode(chunk.text).byteLength
+    const { read, written: bytes } = encoder.encodeInto(chunk.text, validationBytes)
     const start = offset(chunk.startByte)
     const end = offset(chunk.endByte)
     if (
       end < start ||
       end - start !== BigInt(bytes) ||
-      bytes > MAX_CHUNK_BYTES ||
+      read !== chunk.text.length ||
       offset(chunk.totalBytes) !== offset(body.value.byteLength) ||
       end > offset(chunk.totalBytes)
     )
       throw new Error('Invalid history text chunk')
     return { bytes, start, end }
   }
+  private bodyLifetime(textRef: HistoryTextRef) {
+    const body = this.bodies.get(textRef.id)
+    if (body && sameRef(body.value.textRef, textRef)) return body.lifetime
+  }
   /** A bounded construction read shares admission and revision fences, but does not retain the chunk. */
   async readTransient(textRef: HistoryTextRef, window: HistoryTextWindow): Promise<HistoryTextChunk | undefined> {
     if (this.suspended) throw new Error('History text requires resynchronization')
-    const body = this.bodies.get(textRef.id)
-    if (!body || !sameRef(body.value.textRef, textRef)) return undefined
+    const lifetime = this.bodyLifetime(textRef)
+    if (lifetime === undefined) return undefined
     const generation = this.generation,
       epoch = this.epoch,
       sessionId = this.sessionId,
@@ -454,7 +481,7 @@ export class HistoryTextState {
         return !this.suspended &&
           generation === this.generation &&
           current &&
-          current.lifetime === body.lifetime &&
+          current.lifetime === lifetime &&
           sameRef(current.value.textRef, textRef)
           ? current
           : undefined

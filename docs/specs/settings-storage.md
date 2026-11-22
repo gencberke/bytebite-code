@@ -27,6 +27,9 @@ or enforce that restriction on arbitrary values.
   A blank key is rejected. Accepted changes publish a sequenced update only
   after the value and command receipt commit together. Retries of a command id
   return its original receipt, including after restart, without another change.
+- The window shows appearance and side panel choices immediately and sends each
+  key's saves in the order the choices were made. A pending save on either key
+  leaves the other settings free to save.
 - Migration creates an empty settings table without changing existing Projects,
   history, receipts, owned runtimes or their sequence. All migration steps from
   an earlier schema share one transaction. A failed migration preserves the old

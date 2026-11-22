@@ -1,5 +1,5 @@
-import type { HistoryTextValue } from '../generated/contracts'
-import { HISTORY_CACHE_BYTES, HistoryCacheBudget, historyEncodedBytes } from './history-cache-budget.ts'
+import type { HistoryTextChunk, HistoryTextValue } from '../generated/contracts'
+import { HISTORY_CACHE_BYTES, HistoryCacheBudget, historyEncodedTextBytes } from './history-cache-budget.ts'
 import type { HistoryTextState } from './history-text-state.ts'
 
 export type OrdinaryTextSnapshot = {
@@ -10,6 +10,7 @@ export type OrdinaryTextSnapshot = {
   lineage?: number
   sequence?: number
   appendFrom?: string
+  outputDroppedBytes?: number
 }
 export type OrdinaryTextObservation = { view: object; key: string; snapshot: OrdinaryTextSnapshot }
 export type AcceptedTextLineage = { view: object; key: string; lineage: number; revision: string; sequence: number }
@@ -17,10 +18,16 @@ export type ReadyOrdinaryText = Readonly<{ value: HistoryTextValue; text: string
 class ReadyTextCandidate implements ReadyOrdinaryText {
   readonly value: HistoryTextValue
   readonly text: string
-  constructor(value: HistoryTextValue, text: string) {
+  readonly #materialized?: Readonly<MaterializedText>
+  constructor(value: HistoryTextValue, text: string, materialized: MaterializedText) {
     this.value = Object.freeze({ ...value, textRef: Object.freeze({ ...value.textRef }) })
     this.text = text
+    if (!materialized.needsNormalization) this.#materialized = Object.freeze(materialized)
     Object.freeze(this)
+  }
+
+  static materialized(candidate: ReadyTextCandidate) {
+    return #materialized in candidate ? candidate.#materialized : undefined
   }
 }
 
@@ -66,6 +73,13 @@ export type OrdinaryTextLease = {
   retry(): void
   close(): void
 }
+type MaterializedText = {
+  revision: string
+  byteLength: bigint
+  encodedBytes: number
+  prefix: string
+  needsNormalization: boolean
+}
 type Entry = {
   value: HistoryTextValue
   sequence: number
@@ -73,7 +87,7 @@ type Entry = {
   generation: number
   completed: boolean
   snapshot: OrdinaryTextSnapshot
-  materializedRevision?: string
+  materialized?: MaterializedText
   construction?: AbortController
   lineage: number
   listeners: Set<() => void>
@@ -82,10 +96,26 @@ type Entry = {
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const encoder = new TextEncoder()
 const loading: OrdinaryTextSnapshot = { pending: true }
+// A 512-byte UTF-8 descriptor preview occupies at most 512 UTF-16 code units.
+const MAX_PREVIEW_CODE_UNITS = 512
+
+/** Find a scalar boundary in the removed prefix of an already decoded body. */
+function utf16IndexAtByteOffset(text: string, offset: number) {
+  let index = 0
+  let bytes = 0
+  while (bytes < offset && index < text.length) {
+    const code = text.codePointAt(index)!
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4
+    index += code < 0x10000 ? 1 : 2
+  }
+  if (bytes !== offset) throw new Error('Invalid history text trim')
+  return index
+}
 
 /** Mounted ordinary messages share one bounded body and one materialized string. */
 export class HistoryTextResidency {
   private entries = new Map<string, Entry>()
+  private recentlyClosed?: { value: HistoryTextValue; snapshot: WeakRef<Readonly<OrdinaryTextSnapshot>> }
   private closed = false
   private nextLineage = 0
   private text: HistoryTextState
@@ -110,7 +140,7 @@ export class HistoryTextResidency {
   }
   private releaseMaterialized(entry: Entry) {
     this.budget.replace(entry, { bytes: 0, entries: 0 })
-    entry.materializedRevision = undefined
+    entry.materialized = undefined
   }
   private invalidate(entry: Entry) {
     entry.generation++
@@ -171,12 +201,10 @@ export class HistoryTextResidency {
         current.construction?.abort()
         try {
           const append = this.text.appendUpdate(id)
-          if (
-            append &&
-            current.materializedRevision === append.previousRevision &&
-            this.materializeAppend(current, descriptor, append.fragment, append.trimStartBytes)
-          )
+          if (append && current.materialized?.revision === append.previousRevision) {
+            this.materializeAppend(current, descriptor, append.fragment, append.trimStartBytes, current.materialized)
             return
+          }
           if (this.materialize(current, descriptor)) return
           this.notify(current, {
             text: current.snapshot.text,
@@ -209,8 +237,9 @@ export class HistoryTextResidency {
   }
   /** Capture only an exact, fully materialized revision for a same-scope handoff. */
   ready(value: HistoryTextValue): ReadyOrdinaryText | undefined {
-    const snapshot = this.readReady(value)
-    return snapshot?.text === undefined ? undefined : new ReadyTextCandidate(value, snapshot.text)
+    const text = this.readReady(value)?.text
+    const materialized = this.entries.get(value.textRef.id)?.materialized
+    return text === undefined || !materialized ? undefined : new ReadyTextCandidate(value, text, materialized)
   }
   /** Rendering an adopted body must not unmount its existing content before lease effects run. */
   readReady(value: HistoryTextValue): Readonly<OrdinaryTextSnapshot> | undefined {
@@ -223,7 +252,7 @@ export class HistoryTextResidency {
       !current ||
       !sameValue(value, entry.value) ||
       !sameValue(value, current) ||
-      entry.materializedRevision !== value.textRef.revision ||
+      entry.materialized?.revision !== value.textRef.revision ||
       snapshot?.pending ||
       snapshot?.error ||
       snapshot?.text === undefined
@@ -238,20 +267,31 @@ export class HistoryTextResidency {
       !(candidate instanceof ReadyTextCandidate) ||
       this.entries.has(value.textRef.id) ||
       !sameValue(value, candidate.value) ||
-      !/^(0|[1-9]\d*)$/.test(value.byteLength) ||
-      BigInt(value.byteLength) > BigInt(HISTORY_CACHE_BYTES) ||
-      BigInt(encoder.encode(candidate.text).byteLength) !== BigInt(value.byteLength) ||
-      !candidate.text.startsWith(value.preview)
+      !/^(0|[1-9]\d*)$/.test(value.byteLength)
     )
       return false
     const previous = this.text.current(value.textRef.id)
     if (previous && (!sameValue(previous, value) || (this.text.sequenceFor(value.textRef.id) ?? 0) > sequence))
       return false
+    const byteLength = BigInt(value.byteLength)
+    const materialized = ReadyTextCandidate.materialized(candidate)
+    if (
+      byteLength > BigInt(HISTORY_CACHE_BYTES) ||
+      (materialized?.byteLength ?? BigInt(encoder.encode(candidate.text).byteLength)) !== byteLength ||
+      !(materialized?.prefix ?? candidate.text).startsWith(value.preview)
+    )
+      return false
     const entry = this.create(value, sequence, false)
     try {
-      this.budget.replace(entry, { bytes: historyEncodedBytes(candidate.text), entries: 1 })
+      const accepted = this.chargeMaterialized(
+        entry,
+        value,
+        candidate.text,
+        materialized?.encodedBytes,
+        materialized?.prefix
+      )
       if (!this.text.descriptor(value, sequence)) throw new Error('History text changed')
-      entry.materializedRevision = value.textRef.revision
+      entry.materialized = accepted
       this.notify(entry, {
         text: candidate.text,
         pending: false,
@@ -282,8 +322,8 @@ export class HistoryTextResidency {
     const snapshot = entry.snapshot
     if (
       snapshot.text !== undefined &&
-      entry.materializedRevision === entry.value.textRef.revision &&
-      BigInt(encoder.encode(snapshot.text).byteLength) === BigInt(entry.value.byteLength)
+      entry.materialized?.revision === entry.value.textRef.revision &&
+      entry.materialized.byteLength === BigInt(entry.value.byteLength)
     )
       this.text.discardChunks(entry.value.textRef)
   }
@@ -339,7 +379,18 @@ export class HistoryTextResidency {
         if (closed) return
         closed = true
         if (--entry.users) return
-        if (this.entries.get(entry.value.textRef.id) === entry) this.entries.delete(entry.value.textRef.id)
+        if (this.entries.get(entry.value.textRef.id) === entry) {
+          if (
+            entry.completed &&
+            entry.materialized &&
+            !entry.materialized.needsNormalization &&
+            typeof WeakRef === 'function'
+          ) {
+            const snapshot = this.readReady(entry.value)
+            if (snapshot) this.recentlyClosed = { value: entry.value, snapshot: new WeakRef(snapshot) }
+          }
+          this.entries.delete(entry.value.textRef.id)
+        }
         entry.generation++
         entry.construction?.abort()
         entry.unsubscribe()
@@ -383,15 +434,23 @@ export class HistoryTextResidency {
       throw new Error('This message exceeds the available history memory.')
     if (!this.text.descriptor(value, entry.sequence)) throw new Error('This message changed. Reload it to continue.')
     if (construction && !value.complete) {
-      const release = await this.budget.construction.wait(construction.signal)
+      const { signal } = construction
+      const release = await this.budget.construction.wait(signal)
       if (!release) return
+      let buffer: Uint8Array | undefined
+      const clearBuffer = () => {
+        buffer = undefined
+      }
       try {
-        if (generation !== entry.generation || this.closed || construction.signal.aborted) return
+        if (generation !== entry.generation || this.closed || signal.aborted) return
         // Retire unneeded cached ranges before constructing a replacement. Any
         // separately retained raw ranges stay charged and remain available.
         this.text.discardChunks(ref)
+        if (signal.aborted) return
         const total = Number(BigInt(value.byteLength))
-        const buffer = new Uint8Array(total)
+        buffer = new Uint8Array(total)
+        // A cancelled transport keeps its admission until it settles. The scratch buffer can go sooner.
+        signal.addEventListener('abort', clearBuffer, { once: true })
         const preview = encoder.encode(value.preview)
         buffer.set(preview)
         let covered = preview.byteLength
@@ -400,7 +459,7 @@ export class HistoryTextResidency {
             ref,
             covered ? { kind: 'around', byteOffset: String(covered) } : { kind: 'head' }
           )
-          if (generation !== entry.generation || this.closed || construction.signal.aborted || !chunk) return
+          if (generation !== entry.generation || this.closed || !buffer || !chunk) return
           const start = Number(BigInt(chunk.startByte)),
             end = Number(BigInt(chunk.endByte))
           if (start > covered || end <= covered) throw new Error('The message could not be read completely.')
@@ -408,10 +467,10 @@ export class HistoryTextResidency {
           covered = end
         }
         const text = decoder.decode(buffer)
-        this.budget.replace(entry, { bytes: historyEncodedBytes(text), entries: 1 })
-        entry.materializedRevision = ref.revision
+        entry.materialized = this.chargeMaterialized(entry, value, text)
         this.notify(entry, { text, pending: false, revision: ref.revision, lineage: entry.lineage })
       } finally {
+        signal.removeEventListener('abort', clearBuffer)
         release()
       }
       return
@@ -446,55 +505,151 @@ export class HistoryTextResidency {
     if (generation !== entry.generation || this.closed) return
     if (!this.materialize(entry, value)) throw new Error('The message could not be read completely.')
   }
+  private chargeMaterialized(
+    entry: Entry,
+    value: HistoryTextValue,
+    text: string,
+    encodedBytes = historyEncodedTextBytes(text, Number(value.byteLength)),
+    prefix = text.slice(0, MAX_PREVIEW_CODE_UNITS)
+  ): MaterializedText {
+    const materialized = {
+      revision: value.textRef.revision,
+      byteLength: BigInt(value.byteLength),
+      encodedBytes,
+      prefix,
+      // A malformed wire preview can introduce a lone surrogate; decoded chunks cannot.
+      needsNormalization: /[\uD800-\uDFFF]/u.test(value.preview)
+    }
+    this.budget.replace(entry, { bytes: encodedBytes, entries: 1 })
+    return materialized
+  }
   /** Materialize only fully covered cached bytes, without transport or partial Markdown. */
-  private materializeAppend(entry: Entry, value: HistoryTextValue, fragment: string, trimStartBytes: number) {
-    const previous = encoder.encode(entry.snapshot.text!)
+  private materializeAppend(
+    entry: Entry,
+    value: HistoryTextValue,
+    fragment: string,
+    trimStartBytes: number,
+    materialized: MaterializedText
+  ) {
+    const previousText = entry.snapshot.text!
+    const outputDroppedBytes = this.text.appendUpdate(value.textRef.id)?.outputDroppedBytes ?? undefined
     const added = encoder.encode(fragment)
-    const trimmedPrevious = Math.min(trimStartBytes, previous.byteLength)
-    const trimmedFragment = Math.max(0, trimStartBytes - previous.byteLength)
-    const text = decoder.decode(previous.subarray(trimmedPrevious)) + decoder.decode(added.subarray(trimmedFragment))
-    if (BigInt(encoder.encode(text).byteLength) !== BigInt(value.byteLength) || !text.startsWith(value.preview))
-      throw new Error('Invalid history text append')
-    const bytes = historyEncodedBytes(text)
-    this.budget.replace(entry, { bytes, entries: 1 })
-    entry.materializedRevision = value.textRef.revision
+    let text: string
+    if (!materialized.needsNormalization) {
+      const previousBytes = Number(materialized.byteLength)
+      const trimmedPrevious = Math.min(trimStartBytes, previousBytes)
+      const trimmedAll = trimmedPrevious === previousBytes
+      const keptAddition = added.subarray(trimStartBytes - trimmedPrevious)
+      const addition = decoder.decode(keptAddition)
+      const keptFrom = trimmedAll ? previousText.length : utf16IndexAtByteOffset(previousText, trimmedPrevious)
+      const keptPrefix = trimmedAll
+        ? ''
+        : keptFrom
+          ? previousText.slice(keptFrom, keptFrom + MAX_PREVIEW_CODE_UNITS)
+          : materialized.prefix
+      const prefix = keptPrefix + addition.slice(0, MAX_PREVIEW_CODE_UNITS - keptPrefix.length)
+      if (
+        materialized.byteLength + BigInt(added.byteLength - trimStartBytes) !== BigInt(value.byteLength) ||
+        !prefix.startsWith(value.preview)
+      )
+        throw new Error('Invalid history text append')
+      const kept = trimmedAll ? '' : keptFrom ? previousText.slice(keptFrom) : previousText
+      text = kept + addition
+      // Keep the body's JSON quotes and charge only the bytes removed and added.
+      let removed = 2
+      if (trimmedAll) removed = materialized.encodedBytes
+      else if (keptFrom) removed = historyEncodedTextBytes(previousText.slice(0, keptFrom), trimmedPrevious)
+      const encodedBytes =
+        materialized.encodedBytes - removed + historyEncodedTextBytes(addition, keptAddition.byteLength)
+      entry.materialized = this.chargeMaterialized(entry, value, text, encodedBytes, prefix)
+    } else {
+      const previous = encoder.encode(previousText)
+      const trimmedPrevious = Math.min(trimStartBytes, previous.byteLength)
+      const trimmedFragment = Math.max(0, trimStartBytes - previous.byteLength)
+      text = decoder.decode(previous.subarray(trimmedPrevious)) + decoder.decode(added.subarray(trimmedFragment))
+      if (BigInt(encoder.encode(text).byteLength) !== BigInt(value.byteLength) || !text.startsWith(value.preview))
+        throw new Error('Invalid history text append')
+      entry.materialized = this.chargeMaterialized(entry, value, text)
+    }
     this.text.discardChunks(value.textRef)
-    this.notify(entry, { text, pending: false, revision: value.textRef.revision, lineage: entry.lineage })
-    return true
+    this.notify(entry, {
+      text,
+      pending: false,
+      revision: value.textRef.revision,
+      lineage: entry.lineage,
+      outputDroppedBytes
+    })
   }
   private materialize(entry: Entry, value: HistoryTextValue) {
     const total = BigInt(value.byteLength)
+    const outputDroppedBytes = this.text.appendUpdate(value.textRef.id)?.outputDroppedBytes ?? undefined
     const chunks = [...this.text.chunks(value.textRef)].sort((a, b) =>
       Number(BigInt(a.startByte) - BigInt(b.startByte))
     )
-    let covered = BigInt(encoder.encode(value.preview).byteLength)
-    const ranges: { text: string; skip: number }[] = []
+    const previewBytes = encoder.encode(value.preview).byteLength
+    let covered = BigInt(previewBytes)
+    const ranges: { chunk: HistoryTextChunk; skip: number; bytes: number }[] = []
     for (const chunk of chunks) {
       const start = BigInt(chunk.startByte),
         end = BigInt(chunk.endByte)
       if (start > covered) break
       if (end <= covered) continue
-      ranges.push({ text: chunk.text, skip: Number(covered - start) })
+      ranges.push({ chunk, skip: Number(covered - start), bytes: Number(end - covered) })
       covered = end
     }
     if (covered !== total) return false
     // The exact materialized body replaces redundant ranges, including for live
     // output; independently retained raw ranges remain available.
     this.text.discardChunks(value.textRef)
-    const parts = [
-      value.preview,
-      ...ranges.map((range) => decoder.decode(encoder.encode(range.text).subarray(range.skip)))
-    ]
-    const text = parts.join('')
-    const bytes = historyEncodedBytes(text)
-    this.budget.replace(entry, { bytes, entries: 1 })
-    entry.materializedRevision = value.textRef.revision
-    this.notify(entry, { text, pending: false, revision: value.textRef.revision, lineage: entry.lineage })
+    const parts = [value.preview]
+    let encodedBytes: number | undefined = historyEncodedTextBytes(value.preview, previewBytes)
+    for (const { chunk, skip, bytes } of ranges) {
+      // Whole chunks already have the desired text. Preserve UTF-8's replacement
+      // of malformed surrogates and decode a sliced UTF-8 buffer only on overlap.
+      const text = skip
+        ? decoder.decode(encoder.encode(chunk.text).subarray(skip))
+        : chunk.text.replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
+      parts.push(text)
+      if (encodedBytes === undefined) continue
+      if (skip) {
+        encodedBytes += historyEncodedTextBytes(text, bytes) - 2
+        continue
+      }
+      // Each piece contributes its escaped content apart from the enclosing quotes.
+      // Fall back to charging the joined body if a whole piece changed or has no charge.
+      const cached = text === chunk.text ? this.text.encodedChunkTextBytes(chunk) : undefined
+      encodedBytes = cached === undefined ? undefined : encodedBytes + cached - 2
+    }
+    const text = (entry.completed ? this.reuseClosed(value, parts) : undefined) ?? parts.join('')
+    entry.materialized = this.chargeMaterialized(entry, value, text, encodedBytes)
+    this.notify(entry, {
+      text,
+      pending: false,
+      revision: value.textRef.revision,
+      lineage: entry.lineage,
+      outputDroppedBytes
+    })
     return true
+  }
+  /** A reopened body still reads its ranges. Reuse storage only for exactly matching text. */
+  private reuseClosed(value: HistoryTextValue, parts: string[]) {
+    const recent = this.recentlyClosed
+    if (recent?.value.textRef.id !== value.textRef.id) return undefined
+    this.recentlyClosed = undefined
+    if (!sameValue(value, recent.value)) return undefined
+    const text = recent.snapshot.deref()?.text
+    if (text === undefined) return undefined
+    let offset = 0
+    for (const part of parts) {
+      if (!text.startsWith(part, offset)) return undefined
+      offset += part.length
+    }
+    return offset === text.length ? text : undefined
   }
   close() {
     if (this.closed) return
     this.closed = true
+    this.recentlyClosed = undefined
     for (const entry of this.entries.values()) {
       entry.generation++
       entry.construction?.abort()

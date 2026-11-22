@@ -397,6 +397,21 @@ fn submitted_question_receipts_are_bounded_and_keep_exact_answers() {
 }
 
 #[test]
+fn saved_completed_item_reuses_the_original_body() {
+    use std::borrow::Borrow;
+
+    let completed = item(
+        "session",
+        "turn",
+        1,
+        ItemKind::AssistantMessage,
+        "🦀 answer\n".repeat(10_000),
+    );
+    let saved = super::history_store::saved_item(&completed);
+    assert!(std::ptr::eq(Borrow::<Item>::borrow(&saved), &completed));
+}
+
+#[test]
 fn unfinished_bodies_never_reach_the_new_chunk_tables() {
     let mut store = HistoryStore::memory().unwrap();
     let (session, _, _) = populated(&mut store);
@@ -431,8 +446,8 @@ fn unfinished_bodies_never_reach_the_new_chunk_tables() {
         )
         .unwrap();
     assert_eq!(
-        super::history_canonical::item(&store.connection, &unfinished.id).unwrap(),
-        super::history_store::saved_item(&unfinished)
+        &super::history_canonical::item(&store.connection, &unfinished.id).unwrap(),
+        super::history_store::saved_item(&unfinished).as_ref()
     );
     let parts: i64 = store
         .connection
@@ -4973,6 +4988,59 @@ fn b2_summary_counts_questions_separately_and_updates_atomically() {
 }
 
 #[test]
+fn terminal_expires_remaining_requests_in_arrival_order() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let references = [
+        "golf", "echo", "hotel", "bravo", "alpha", "juliet", "delta", "foxtrot", "charlie", "india",
+    ];
+    for reference in references {
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::Approval {
+                reference: reference.into(),
+                item_reference: "no-item".into(),
+                title: reference.into(),
+                subject: String::new(),
+                is_command: false,
+                reason: String::new(),
+                scope: String::new(),
+                details: String::new(),
+                options: vec![],
+            },
+        );
+    }
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::RequestExpired {
+            reference: "bravo".into(),
+        },
+    );
+
+    let mut events = engine.subscribe().events;
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed,
+        },
+    );
+    let mut expired = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let EngineUpdate::RequestChanged { history, .. } = event.update {
+            assert_eq!(history.status, RequestStatus::Expired);
+            expired.push(history.title.preview);
+        }
+    }
+    let remaining = references.into_iter().filter(|id| *id != "bravo");
+    assert!(
+        expired.iter().map(String::as_str).eq(remaining),
+        "{expired:?}"
+    );
+}
+
+#[test]
 fn b2_legacy_question_count_defaults_and_recovery_preserves_uncertainty() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history.sqlite3");
@@ -5364,6 +5432,151 @@ fn completion_with_the_streamed_text_continues_the_live_body() {
             )
             .unwrap();
         assert_eq!(page.sequence, *sequences.last().unwrap());
+    }
+}
+
+#[test]
+fn completion_continues_live_output_only_when_body_and_drop_notice_match() {
+    let live_output = "🦀 output\n".repeat(100);
+    for (output, dropped, continues) in [
+        (live_output.as_str(), 9, true),
+        ("replacement output", 9, false),
+        (live_output.as_str(), 10, false),
+    ] {
+        let (_dir, engine, session, turn_id) = live_engine_fixture();
+        let update = |completed, output: &str, output_dropped_bytes| ProviderEvent::ItemUpdated {
+            completed,
+            reference: "output-command".into(),
+            item_kind: ItemKind::CommandExecution,
+            text: "command description".into(),
+            work: Some(WorkItem {
+                title: "Command".into(),
+                status: if completed {
+                    WorkStatus::Succeeded
+                } else {
+                    WorkStatus::Running
+                },
+                output: output.into(),
+                output_dropped_bytes,
+                action: None,
+                changes: vec![],
+            }),
+        };
+        engine.ingest(&session, &turn_id, update(false, &live_output, 9));
+        let read_items = || {
+            engine
+                .read_turn_items(
+                    &session,
+                    &turn_id,
+                    HistoryItemCollection::All,
+                    HistoryWindow::Latest,
+                )
+                .unwrap()
+        };
+        let before = read_items();
+        let item = before
+            .entries
+            .iter()
+            .find(|item| item.work.is_some())
+            .unwrap();
+        let live_ref = &item.work.as_ref().unwrap().output.text_ref;
+        let read_output = |text_ref: &HistoryTextRef| {
+            engine.read_history_text(&session, text_ref.clone(), HistoryTextWindow::Head)
+        };
+        assert_eq!(read_output(live_ref).unwrap().text, live_output);
+
+        let mut events = engine.subscribe().events;
+        engine.ingest(&session, &turn_id, update(true, output, dropped));
+        let updates: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        assert!(updates.iter().enumerate().all(|(index, event)| {
+            event.sequence == before.sequence + u32::try_from(index).unwrap() + 1
+        }));
+        let saved = read_items();
+        let completed = saved
+            .entries
+            .iter()
+            .find(|saved| saved.id == item.id)
+            .unwrap();
+        assert!(completed.completed);
+        let work = completed.work.as_ref().unwrap();
+        assert_eq!(work.output_dropped_bytes, dropped);
+        assert_eq!(read_output(&work.output.text_ref).unwrap().text, output);
+        assert_eq!(
+            read_output(live_ref).unwrap_err().code,
+            HistoryReadErrorCode::StaleContent
+        );
+
+        let mut expected = vec![(ContentField::Text, &item.text, &completed.text, None)];
+        if continues {
+            expected.push((
+                ContentField::Output,
+                &item.work.as_ref().unwrap().output,
+                &work.output,
+                Some(dropped),
+            ));
+        }
+        let links: Vec<_> = updates
+            .iter()
+            .enumerate()
+            .filter_map(|(index, event)| match &event.update {
+                EngineUpdate::ContentAppended {
+                    item_id,
+                    field,
+                    previous_revision,
+                    value,
+                    fragment,
+                    trim_start_bytes,
+                    output_dropped_bytes,
+                    ..
+                } => {
+                    assert_eq!(item_id, &item.id);
+                    assert!(fragment.is_empty());
+                    assert_eq!(*trim_start_bytes, 0);
+                    Some((
+                        index,
+                        *field,
+                        previous_revision,
+                        value,
+                        *output_dropped_bytes,
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(links.len(), expected.len(), "unexpected links: {links:?}");
+        let committed_index = updates
+            .iter()
+            .position(|event| {
+                matches!(&event.update, EngineUpdate::ItemChanged { item, .. } if item.id == completed.id)
+            })
+            .unwrap();
+        let first_link = committed_index - links.len();
+        for (offset, (actual, expected)) in links.iter().zip(expected).enumerate() {
+            let (field, old, new, dropped) = expected;
+            assert_eq!(
+                *actual,
+                (
+                    first_link + offset,
+                    field,
+                    &old.text_ref.revision,
+                    new,
+                    dropped
+                )
+            );
+        }
+        assert_eq!(saved.sequence, updates.last().unwrap().sequence);
+        let stored_sequence: u32 = engine
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .store
+            .as_ref()
+            .unwrap()
+            .connection
+            .query_row("SELECT sequence FROM metadata", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(stored_sequence, saved.sequence);
     }
 }
 

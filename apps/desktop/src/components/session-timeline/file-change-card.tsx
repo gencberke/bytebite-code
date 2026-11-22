@@ -1,11 +1,13 @@
 import { FileMinus2, FilePen, FilePlus2 } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ChangeCounts } from './change-counts'
 import { CopyButton } from './copy-button'
 import { diffText } from './diff-lines'
 import { FileChangeDiff } from './file-change-diff'
 import { DisclosureRow } from './disclosure-row'
-import type { FileChangeView } from './timeline-view'
+import type { DeferredFileChangeView, FileChangeView } from './timeline-view'
+
+type CardFile = FileChangeView | DeferredFileChangeView
 
 const verb: Record<FileChangeView['change'], string> = {
   added: 'Created',
@@ -20,19 +22,29 @@ function baseName(path: string) {
   return path.split('/').at(-1) ?? path
 }
 
+function readHunks(file: CardFile) {
+  return 'hunks' in file ? file.hunks : file.readHunks()
+}
+
+/** The row cache belongs to the open body and goes away with it. */
+function OpenDiff({ file }: { file: CardFile }) {
+  const hunks = useMemo(() => readHunks(file), [file])
+  return <FileChangeDiff hunks={hunks} />
+}
+
 /** A file change Item: verb, file name and counts; opens to its patch. */
 export function FileChangeCard({
   file,
   defaultExpanded = false,
   copyDisabled = false
 }: {
-  file: FileChangeView
+  file: CardFile
   defaultExpanded?: boolean
   copyDisabled?: boolean
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded)
   const Icon = icon[file.change]
-  const hasPatch = file.hunks.length > 0
+  const hasPatch = 'hunks' in file ? file.hunks.length > 0 : file.hasPatch
 
   return (
     <div data-slot="file-change-card" className="group/file flex flex-col">
@@ -54,7 +66,7 @@ export function FileChangeCard({
         </DisclosureRow>
         {hasPatch && (
           <CopyButton
-            text={diffText(file.hunks)}
+            text={() => diffText(readHunks(file))}
             label="Copy diff"
             disabled={copyDisabled}
             className="can-hover:opacity-0 can-hover:group-hover/file:opacity-100 can-hover:group-focus-within/file:opacity-100"
@@ -68,7 +80,7 @@ export function FileChangeCard({
               Line diff unavailable.
             </p>
           ) : hasPatch ? (
-            <FileChangeDiff hunks={file.hunks} />
+            <OpenDiff file={file} />
           ) : (
             <p className="text-xs text-chat-foreground-faint">No line changes to show.</p>
           )}

@@ -27,9 +27,14 @@ const FRAGMENT_WAIT_MS = 100
  * message, a replaced value) advances the page version and renders at once, taking any
  * waiting fragments with it.
  */
-export function useHistoryRow<T extends { id: string; position: number }>(page: HistoryPageState<T>, row: T) {
+export function useHistoryRow<T extends { id: string; position: number }>(
+  page: HistoryPageState<T> | undefined,
+  row: T,
+  sequence = 0
+) {
   const subscribe = useCallback(
     (listener: () => void) => {
+      if (!page) return () => {}
       let frame: number | undefined
       let timer: ReturnType<typeof setTimeout> | undefined
       let version = page.version()
@@ -59,8 +64,8 @@ export function useHistoryRow<T extends { id: string; position: number }>(page: 
     },
     [page, row.id]
   )
-  const resident = useSyncExternalStore(subscribe, () => page.resident(row.id))
-  return { value: resident?.value ?? row, sequence: resident?.sequence ?? 0 }
+  const resident = useSyncExternalStore(subscribe, () => page?.resident(row.id))
+  return { value: resident?.value ?? row, sequence: resident?.sequence ?? sequence }
 }
 
 /** Nested descriptors use the same ordinary scroll and release complete offscreen page ranges. */

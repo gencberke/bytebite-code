@@ -56,8 +56,8 @@ async function exactCopy(app, button, expected, label) {
 }
 
 /** Reach actual text inside outer/inner viewports; no domain state or events are injected. */
-async function visibleMarker(app, selector, marker) {
-  const locate = (selector, marker, scroll) => {
+async function visibleMarker(app, selector, marker, horizontal = false) {
+  const locate = (selector, marker, horizontal, scroll) => {
     const node = document.querySelector(selector)
     const walker = node && document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
     let text
@@ -69,30 +69,84 @@ async function visibleMarker(app, selector, marker) {
       range.setEnd(text, start + marker.length)
       const outer = document.querySelector('[data-slot="history-scroll"]')
       const inner = node.closest('pre.max-h-64')
+      const boxBefore = range.getBoundingClientRect()
+      const segment = inner && text.parentElement !== inner ? text.parentElement : null
+      const skipped = segment && !boxBefore.height
       if (scroll) {
-        if (inner) inner.scrollTop += range.getBoundingClientRect().top - inner.getBoundingClientRect().top - 24
-        outer.scrollTop += range.getBoundingClientRect().top - outer.getBoundingClientRect().top - 80
+        if (inner) {
+          // Skipped output blocks have a box before their text has any glyph geometry.
+          const target = skipped ? segment.getBoundingClientRect() : boxBefore
+          const clip = inner.getBoundingClientRect()
+          inner.scrollTop += target.top - clip.top - 24
+          if (horizontal && !skipped) inner.scrollLeft += Math.max(0, target.right - clip.right + 24)
+        }
+        const top = skipped ? inner.getBoundingClientRect().top + 24 : range.getBoundingClientRect().top
+        outer.scrollTop += top - outer.getBoundingClientRect().top - 80
       }
       const box = range.getBoundingClientRect()
       const view = outer.getBoundingClientRect()
       const clip = inner?.getBoundingClientRect() ?? view
       return {
-        visible: box.bottom > Math.max(view.top, clip.top) && box.top < Math.min(view.bottom, clip.bottom),
+        visible:
+          box.height > 0 &&
+          box.bottom > Math.max(view.top, clip.top) &&
+          box.top < Math.min(view.bottom, clip.bottom) &&
+          (!horizontal || (inner.scrollLeft > 0 && box.left >= clip.left - 0.5 && box.right <= clip.right + 0.5)),
         marker,
-        top: box.top - view.top
+        top: box.top - view.top,
+        skipped: Boolean(skipped)
       }
     }
     return { visible: false, marker }
   }
-  const found = await app.browser.execute(locate, selector, marker, true)
+  const found = await app.browser.execute(locate, selector, marker, horizontal, true)
+  if (found.skipped) {
+    await until(
+      async () => !(await app.browser.execute(locate, selector, marker, horizontal, false)).skipped,
+      `${marker} has glyph geometry after bringing its output block into view`
+    )
+    await app.browser.execute(locate, selector, marker, horizontal, true)
+  }
   // Judge visibility once the scrolled layout has settled, not after a fixed number of frames.
   const result =
     found.top === undefined
       ? found
-      : (await settledSample(app.browser, `${marker} position`, locate, [selector, marker, false])).value
+      : (await settledSample(app.browser, `${marker} position`, locate, [selector, marker, horizontal, false])).value
   assert.ok(result.visible, `${marker} actually intersects the reading viewport`)
   app.result.visibleMarkers ??= []
   app.result.visibleMarkers.push(result)
+}
+
+async function exactOutputSelection(app, first, last, expected) {
+  const selection = await app.browser.execute(
+    (selector, first, last) => {
+      const node = document.querySelector(selector)
+      if (!node) return null
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+      let start
+      let end
+      let text
+      while ((text = walker.nextNode())) {
+        const from = text.data.indexOf(first)
+        const to = text.data.indexOf(last)
+        if (from !== -1) start = [text, from]
+        if (to !== -1) end = [text, to + last.length]
+        if (start && end) break
+      }
+      if (!start || !end) return null
+      const selection = getSelection()
+      try {
+        selection.setBaseAndExtent(...start, ...end)
+        return selection.toString()
+      } finally {
+        selection.removeAllRanges()
+      }
+    },
+    outputSelector,
+    first,
+    last
+  )
+  assert.equal(selection, expected, 'native output selection preserves the exact CRLF across a segment boundary')
 }
 
 async function openOutput(app) {
@@ -125,12 +179,14 @@ const codeLines = Array.from(
 )
 const code = codeLines.join('\n')
 const reply = `## Large reply\n\n**REPLY_HEAD** keeps ordinary Markdown.\n\n\`\`\`ts\n${code}\n\`\`\`\n\n| Check | Value |\n| --- | --- |\n| Unicode | Türkçe_日本語🙂 |\n\n[Example](https://example.com) and **REPLY_TAIL**.\n`
-const outputLines = Array.from(
-  { length: 15000 },
-  (_, i) => `OUTPUT ${String(i).padStart(5, '0')} 🙂 Türkçe_日本語 ordinary retained command output.`
-)
+const outputLines = Array.from({ length: 15000 }, (_, i) => {
+  const label = `OUTPUT ${String(i).padStart(5, '0')}`
+  if (i === 3000) return `${label} ${'x'.repeat(4096)}OUTPUT_LONG_LINE_TAIL`
+  const unicode = i === 0 || i === 7500 || i === 14999 ? ' 🙂 Türkçe_日本語' : ''
+  return `${label} ordinary retained command output exactly as emitted.${unicode}`
+})
 // U+FEFF is literal output at the first byte after the history preview.
-const output = `${'x'.repeat(512)}\uFEFF\n${outputLines.join('\n')}\nOUTPUT_TAIL\n`
+const output = `${'x'.repeat(512)}\uFEFF\n${outputLines.map((line, i) => line + (i === 510 ? '\r\n' : '\n')).join('')}OUTPUT_TAIL\n`
 
 export async function largeContent(app) {
   await app.setup()
@@ -190,6 +246,12 @@ export async function largeContent(app) {
   await exactBody(app, outputSelector, output, 'multi-chunk command output')
   await visibleMarker(app, outputSelector, 'OUTPUT 00000')
   await app.appearance('large-output-start')
+  const selectionEnd = 'OUTPUT 00511'
+  await exactOutputSelection(app, 'OUTPUT 00510', selectionEnd, `${outputLines[510]}\r\n${selectionEnd}`)
+  await visibleMarker(app, outputSelector, 'OUTPUT_LONG_LINE_TAIL', true)
+  await app.browser.execute((selector) => {
+    document.querySelector(selector).scrollLeft = 0
+  }, outputSelector)
   await visibleMarker(app, outputSelector, 'OUTPUT 07500')
   await visibleMarker(app, outputSelector, 'OUTPUT_TAIL')
   await app.appearance('large-output-end')
@@ -225,7 +287,7 @@ export async function largeContent(app) {
   await exactBody(app, outputSelector, output, 'command output after restart')
   await exactCopy(app, restored.$('button[aria-label="Copy output"]'), output, 'command output after restart')
   app.result.assertions.push(
-    'Large user/reply/code/output: complete source, visible head/middle/tail, exact OS clipboard, Unicode/Markdown, narrow output and restart'
+    'Large user/reply/code/output: complete source, visible head/middle/tail and long output line, source-exact selection/clipboard, Unicode/Markdown, narrow output and restart'
   )
 }
 

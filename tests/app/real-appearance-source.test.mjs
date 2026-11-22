@@ -113,18 +113,21 @@ test('an old failure cannot replace a newer appearance choice that is still savi
     commandId
   )
   await source.load()
-  source.update({ motion: 'full' })
-  source.update({ motion: 'reduced' })
-  requests[1].resolve(receipt(requests[1].command))
+  const first = source.update({ motion: 'full' })
+  const second = source.update({ motion: 'reduced' })
+  const last = source.update({ motion: 'full' })
   await new Promise(setImmediate)
-  source.update({ motion: 'full' })
   requests[0].resolve(receipt(requests[0].command, { accepted: false, error: 'Old save failed' }))
+  await first
   await new Promise(setImmediate)
 
   assert.equal(source.read().status, 'saving')
   assert.equal(source.read().draft.motion, 'full')
-  requests[2].resolve(receipt(requests[2].command))
+  requests[1].resolve(receipt(requests[1].command))
+  await second
   await new Promise(setImmediate)
+  requests[2].resolve(receipt(requests[2].command))
+  await last
   assert.equal(source.read().status, 'saved')
   assert.equal(source.read().draft.motion, 'full')
 })

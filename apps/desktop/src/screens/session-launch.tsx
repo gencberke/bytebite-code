@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type ReactNode } from 'react'
+import { useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
@@ -9,7 +9,7 @@ import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import type { DraftState } from '@/generated/contracts'
 import { providerTarget, versionNoticeOf, type VersionWarnings } from './provider-target'
 import { ComposerPane } from './session-composer'
-import { orderedProjects, orderedSessions, projectView, recentFolders } from './session-list-mapping'
+import { orderedProjects, orderedSessions, projectViews, recentFolders } from './session-list-mapping'
 
 /** The New session draft: where it starts, with which provider, and its composer. */
 export function LaunchPane({
@@ -40,13 +40,16 @@ export function LaunchPane({
   const versionNotice = versionNoticeOf(controller, target, versionWarnings)
   const error = view.error
   const allSessions = orderedSessions(sessions)
-  const allProjects = orderedProjects(projects)
-  const currentProject = allProjects.find((project) => project.id === draftProjectId)
+  const { allProjects, views } = useMemo(() => {
+    const allProjects = orderedProjects(projects)
+    return { allProjects, views: projectViews(allProjects) }
+  }, [projects])
+  const currentProject = views.find((project) => project.id === draftProjectId)
   const workspaceSource = controller.source.workspaces
   const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
   const managedDraft = managed && !currentProject && workspace === workspaceSource.managedWorkspace
   const location = currentProject
-    ? { kind: 'project' as const, project: projectView(currentProject, allProjects) }
+    ? { kind: 'project' as const, project: currentProject }
     : {
         kind: 'folder' as const,
         path: workspace,
@@ -66,7 +69,7 @@ export function LaunchPane({
           placeholder={newSessionPlaceholder}
           locationControls={
             <ProjectPicker
-              projects={allProjects.map((project) => projectView(project, allProjects))}
+              projects={views}
               location={location}
               managed={managed}
               onProjectChange={(id) => {

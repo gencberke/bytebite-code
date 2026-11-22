@@ -47,8 +47,10 @@ export type ToolRunView = {
 
 export type TurnBarView = {
   status: 'working' | 'stopping' | 'completed' | 'interrupted' | 'failed'
-  /** "12s", "1m 2s". Absent if saving stopped before the Turn's end was recorded. */
+  /** A preformatted duration, such as "12s" or "1m 2s". */
   durationLabel?: string
+  /** Timestamp-based duration. A Turn without a recorded end can show a live elapsed time. */
+  duration?: { startedAtMs: number; settledAtMs: number | null }
   /** Shown after the turn settles. */
   model?: string
   tokensLabel?: string
@@ -78,6 +80,12 @@ export type FileChangeView = {
   diffUnavailable?: boolean
   /** Only part of the patch is shown. */
   truncated?: boolean
+}
+
+/** A Work card keeps its loaded source and summary while its diff is folded. */
+export type DeferredFileChangeView = Omit<FileChangeView, 'hunks'> & {
+  hasPatch: boolean
+  readHunks(): DiffHunkView[]
 }
 
 export type TaskStatus = 'pending' | 'in-progress' | 'done'

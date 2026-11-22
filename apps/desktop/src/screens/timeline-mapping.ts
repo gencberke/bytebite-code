@@ -1,8 +1,9 @@
 import type { FileChange, Item, Turn } from '@/generated/contracts'
 import type {
   AssistantMessageView,
+  DeferredFileChangeView,
+  DiffHunkView,
   DiffLineView,
-  FileChangeView,
   TurnBarView,
   UserMessageView
 } from '@/components/session-timeline/timeline-view'
@@ -18,56 +19,79 @@ export function assistantMessage(item: Item): AssistantMessageView {
   return { text: item.text, timeLabel: time(item.createdAtMs) }
 }
 
-export function providerFileChange(change: FileChange): FileChangeView {
-  const lines = change.diff ? change.diff.replace(/\n$/, '').split('\n') : []
-  // Codex add/delete payloads contain the file body; updates contain a patch.
-  const bodyKind = change.change === 'add' ? 'added' : change.change === 'delete' ? 'removed' : undefined
-  const hunks: DiffLineView[][] = []
-  let hunk: DiffLineView[] = []
+/** A summary scans line boundaries without allocating line slices or row objects. */
+function scanProviderDiff(diff: string, bodyKind: 'added' | 'removed' | undefined, hunks?: DiffHunkView[]) {
+  let additions = 0
+  let deletions = 0
+  let hasPatch = false
+  let hunk: DiffHunkView | undefined
   let oldNumber = 1
   let newNumber = 1
   let oldRemaining = 0
   let newRemaining = 0
-  for (const text of lines) {
+  const headerPattern = /@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/y
+  const row = (kind: DiffLineView['kind'], start: number, end: number, oldNumber?: number, newNumber?: number) => {
+    hasPatch = true
+    if (kind === 'added') additions++
+    if (kind === 'removed') deletions++
+    if (hunks) (hunk ??= []).push({ kind, text: diff.slice(start, end), oldNumber, newNumber })
+  }
+  for (let start = 0; start < diff.length;) {
+    const newline = diff.indexOf('\n', start)
+    const end = newline === -1 ? diff.length : newline
     if (bodyKind) {
-      hunk.push({
-        kind: bodyKind,
-        text,
-        oldNumber: bodyKind === 'removed' ? oldNumber++ : undefined,
-        newNumber: bodyKind === 'added' ? newNumber++ : undefined
-      })
+      row(
+        bodyKind,
+        start,
+        end,
+        bodyKind === 'removed' ? oldNumber++ : undefined,
+        bodyKind === 'added' ? newNumber++ : undefined
+      )
+      start = end + 1
       continue
     }
-    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(text)
+    const prefix = diff[start]
+    headerPattern.lastIndex = start
+    const header = prefix === '@' ? headerPattern.exec(diff) : null
     if (header) {
-      if (hunk.length) hunks.push(hunk)
-      hunk = []
+      if (hunk) hunks?.push(hunk)
+      hunk = undefined
       oldNumber = Number(header[1])
       newNumber = Number(header[3])
       oldRemaining = Number(header[2] ?? 1)
       newRemaining = Number(header[4] ?? 1)
-      // File headers are outside a hunk. Within its declared ranges, even
-      // "+++ " and "--- " are source content and consume a line.
-    } else if (text.startsWith('+') && newRemaining > 0) {
-      hunk.push({ kind: 'added', text: text.slice(1), newNumber: newNumber++ })
+      // Within declared hunk ranges even "+++ " and "--- " consume a source line.
+    } else if (prefix === '+' && newRemaining > 0) {
+      row('added', start + 1, end, undefined, newNumber++)
       newRemaining--
-    } else if (text.startsWith('-') && oldRemaining > 0) {
-      hunk.push({ kind: 'removed', text: text.slice(1), oldNumber: oldNumber++ })
+    } else if (prefix === '-' && oldRemaining > 0) {
+      row('removed', start + 1, end, oldNumber++)
       oldRemaining--
-    } else if (text.startsWith(' ') && oldRemaining > 0 && newRemaining > 0) {
-      hunk.push({ kind: 'context', text: text.slice(1), oldNumber: oldNumber++, newNumber: newNumber++ })
+    } else if (prefix === ' ' && oldRemaining > 0 && newRemaining > 0) {
+      row('context', start + 1, end, oldNumber++, newNumber++)
       oldRemaining--
       newRemaining--
     }
+    start = end + 1
   }
-  if (hunk.length) hunks.push(hunk)
+  if (hunk) hunks?.push(hunk)
+  return { additions, deletions, hasPatch }
+}
+
+export function providerFileChange({ path, change, diff }: FileChange): DeferredFileChangeView {
+  // Codex add/delete payloads contain the file body; updates contain a patch.
+  const bodyKind = change === 'add' ? 'added' : change === 'delete' ? 'removed' : undefined
+  const summary = scanProviderDiff(diff, bodyKind)
   return {
-    path: change.path,
-    change: change.change === 'add' ? 'added' : change.change === 'delete' ? 'deleted' : 'modified',
-    additions: hunks.flat().filter((line) => line.kind === 'added').length,
-    deletions: hunks.flat().filter((line) => line.kind === 'removed').length,
-    hunks,
-    diffUnavailable: change.change === 'update' && lines.length > 0 && hunks.length === 0
+    path,
+    change: bodyKind === 'added' ? 'added' : bodyKind === 'removed' ? 'deleted' : 'modified',
+    ...summary,
+    diffUnavailable: change === 'update' && diff.length > 0 && !summary.hasPatch,
+    readHunks() {
+      const hunks: DiffHunkView[] = []
+      scanProviderDiff(diff, bodyKind, hunks)
+      return hunks
+    }
   }
 }
 

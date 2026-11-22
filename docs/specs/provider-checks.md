@@ -22,7 +22,8 @@ capabilities, whether it is required, checking state, current availability and a
 error. A separate, transient last-successful catalog contains its version and
 models. Both are scoped to that instance; a fresh application run starts with no
 catalog. Availability checks are triggered by startup, settings changes or an
-explicit retry. Installer release lookups use their own schedule and preference.
+explicit retry. Provider lists keep instance order as results arrive. Installer
+release lookups use their own schedule and preference.
 
 If no workspace has been selected, a check uses a fresh disposable directory,
 removes it after the provider runtime exits, and leaves the workspace draft empty.

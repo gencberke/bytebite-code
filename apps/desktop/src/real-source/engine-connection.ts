@@ -21,7 +21,7 @@ export function readUsageHistory(query: UsageHistoryQuery) {
 
 /** Global continuity and summary updates only; selected history has independent bounded reads. */
 export function connectEngine(
-  onSnapshot: (snapshot: Snapshot) => void,
+  onSnapshot: (snapshot: Snapshot, change?: EngineEvent['update']) => void,
   onEvent: (event: EngineEvent) => void,
   onResync: () => void,
   onError: (message: string) => void
@@ -107,7 +107,7 @@ export function connectEngine(
         // Selected-Session control publishes this event directly.
         summaryChanged = false
       } else summaryChanged = false
-      if (summaryChanged) onSnapshot(snapshot)
+      if (summaryChanged) onSnapshot(snapshot, update)
       if (active()) onEvent(event)
     }
     const channel = new Channel<ConnectionEvent>((message) => {

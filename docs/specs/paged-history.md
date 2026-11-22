@@ -137,6 +137,7 @@ loaded. Exact visuals and wording belong to the UI responsibility's fixtures and
 9. Existing atomic writes, storage ownership, provider version checks, recovery,
    provider isolation and completed-content-only durability remain unchanged.
    No unfinished body is written indirectly into chunks, caches or a durable log.
+   Shutdown recovery builds unfinished Item metadata without copying its live body.
 10. Historical deletion invalidates pages, cursors and pending reads; a late
     response cannot resurrect a Session. Its deletion receipt remains usable.
 11. Provider-owned active-work memory is measured separately. This package bounds
@@ -224,6 +225,12 @@ promise recovery of bytes already dropped under that policy or arbitrary-size
 Markdown rendering. The history foundation completion record adds multi-body pressure, Retry,
 full retained clipboard content and PH3/PH4/resource evidence. The resource
 measurements report serialized cache accounting and process RSS separately.
+Large command output keeps one scrollable text well and its full literal source.
+At widths that fit a segment's words, WebKit can defer laying out that segment's
+offscreen lines. Other segments use ordinary wrapping and horizontal scrolling.
+Folded Work file cards keep their patch source and line counts. The open body
+owns the line rows, and Copy can reconstruct the complete patch text from the
+accepted source. The plain-text renderer prepares only its virtualized window.
 
 ## Differences from the reference
 
@@ -246,6 +253,6 @@ clipboard and semantic-render-index expansion.
 The current history foundation source keeps ordinary presentation, materialized
 content leases and bounded replacement construction. The
 [independent implementation review](https://linear.app/gencberke/issue/GEN-13)
-records the reviewed revision and its separate findings. Multi-MiB WebKit rendering
-cost is measured separately under [GEN-35](https://linear.app/gencberke/issue/GEN-35), without an agreed performance target or
-arbitrary giant-message renderer.
+records the reviewed revision and its separate findings. The 5 MiB release
+open/close workload tracks WebKit process memory separately under
+[GEN-35](https://linear.app/gencberke/issue/GEN-35).

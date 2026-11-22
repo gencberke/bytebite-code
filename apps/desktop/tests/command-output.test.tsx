@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { JSDOM } from 'jsdom'
+import type { ReactNode } from 'react'
+import type { HistoryReader } from '../src/app-source/history-reader'
+import type { HistoryItem, TurnOverview } from '../src/generated/contracts'
+
+async function mountOutput() {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
+  const { window } = dom
+  const bindings = {
+    window,
+    document: window.document,
+    navigator: window.navigator,
+    HTMLElement: window.HTMLElement,
+    customElements: window.customElements,
+    DOMRect: window.DOMRect,
+    MutationObserver: window.MutationObserver,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame: () => {},
+    IS_REACT_ACT_ENVIRONMENT: true
+  }
+  const saved = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of Object.entries(bindings)) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  const React = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const container = window.document.getElementById('root')!
+  const root = createRoot(container)
+  return {
+    React,
+    container,
+    render: (content: ReactNode) => React.act(async () => root.render(<TooltipProvider>{content}</TooltipProvider>)),
+    async close() {
+      await React.act(async () => root.unmount())
+      for (const [name, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+        else Reflect.deleteProperty(globalThis, name)
+      }
+      window.close()
+    }
+  }
+}
+
+test('a trim keeps the mounted large output while its literal text advances', async () => {
+  const { React, container, render, close } = await mountOutput()
+  const { ToolDetailContent } = await import('../src/components/session-timeline/tool-line')
+  const initial = Array.from({ length: 900 }, (_, line) => `Line ${line} ${'visible text '.repeat(10)}\n`).join('')
+  const trim = 13
+  const tail = initial.slice(trim) + 'continued output\n'
+  try {
+    await render(React.createElement(ToolDetailContent, { command: 'script', failed: false, output: initial }))
+    const pre = container.querySelector('pre.max-h-64')!
+    const segments = [...pre.children]
+    assert.ok(segments.length > 2)
+    await render(<ToolDetailContent command="script" failed={false} output={tail} outputDroppedBytes={trim} />)
+    assert.equal(container.querySelector('pre.max-h-64'), pre)
+    assert.ok(pre.textContent === `[Output truncated: ${trim} bytes dropped]\n${tail}`, 'literal retained output')
+    assert.ok(pre.children[1] === segments[1], 'trimming the head does not destroy the mounted output blocks')
+  } finally {
+    await close()
+  }
+})
+
+test('wide logical output lines keep native wrapped geometry', async () => {
+  const { React, container, render, close } = await mountOutput()
+  const { ToolDetailContent } = await import('../src/components/session-timeline/tool-line')
+  const output = `${'short words '.repeat(40)}\n`.repeat(300)
+  try {
+    await render(React.createElement(ToolDetailContent, { command: 'script', failed: false, output }))
+    const pre = container.querySelector('pre.max-h-64')!
+    assert.ok(pre.textContent === output, 'literal output remains intact')
+    const segments = [...pre.querySelectorAll<HTMLElement>(':scope > span')]
+    assert.ok(segments.length > 1)
+    assert.ok(segments.every((segment) => !segment.style.containIntrinsicBlockSize))
+  } finally {
+    await close()
+  }
+})
+
+test('completing an already open output preserves its reading position', async () => {
+  const { React, container, render, close } = await mountOutput()
+  const { ToolDetailContent } = await import('../src/components/session-timeline/tool-line')
+  const output = `${'short words '.repeat(40)}\n`.repeat(1500)
+  const css = Object.getOwnPropertyDescriptor(globalThis, 'CSS')
+  Object.defineProperty(globalThis, 'CSS', {
+    configurable: true,
+    value: { supports: () => true, escape: (value: string) => value }
+  })
+  try {
+    await render(<ToolDetailContent command="script" failed={false} output={output} />)
+    const pre = container.querySelector('pre.max-h-64')!
+    const blocks = [...pre.querySelectorAll<HTMLElement>(':scope > span')]
+    const scrollTop = 10000
+    pre.scrollTop = scrollTop
+    blocks[0]!.getBoundingClientRect = () => {
+      // WebKit clamps a pending scroll offset when its layout range shrinks.
+      if (blocks.some((block) => block.style.display === 'none')) pre.scrollTop = 0
+      return DOMRect.fromRect({ width: 600, height: 3000 })
+    }
+    await render(<ToolDetailContent command="script" failed={false} output={output} settledOutput />)
+    assert.equal(container.querySelector('pre.max-h-64'), pre)
+    assert.equal(pre.scrollTop, scrollTop)
+  } finally {
+    if (css) Object.defineProperty(globalThis, 'CSS', css)
+    else Reflect.deleteProperty(globalThis, 'CSS')
+    await close()
+  }
+})
+
+test('a ready live trim shows its drop count before the next row frame', async () => {
+  const { React, container, render, close } = await mountOutput()
+  const { TimelineDetailContext } = await import('../src/components/session-timeline/timeline-detail')
+  const { HistoryWork } = await import('../src/screens/history-work')
+  const { SessionHistoryState } = await import('../src/app/session-history-state')
+  const { HistoryCacheBudget, HistoryReadPool } = await import('../src/app/history-cache-budget')
+
+  const initial = 'prefix' + 'b'.repeat(700)
+  const output = {
+    preview: initial.slice(0, 512),
+    complete: false,
+    byteLength: String(initial.length),
+    textRef: { id: 'call:output', revision: '1' }
+  }
+  const item: HistoryItem = {
+    id: 'call',
+    sessionId: 'session',
+    turnId: 'turn',
+    position: 1,
+    kind: 'commandExecution',
+    completed: false,
+    createdAtMs: 1,
+    text: { preview: '', complete: true, byteLength: '0', textRef: { id: 'call:text', revision: '1' } },
+    work: {
+      title: { preview: 'script', complete: true, byteLength: '6', textRef: { id: 'call:title', revision: '1' } },
+      status: 'running',
+      output,
+      outputDroppedBytes: 0,
+      changeCount: 0
+    }
+  }
+  const reader = {
+    async items() {
+      return {
+        epoch: 'epoch',
+        sequence: 1,
+        sessionId: 'session',
+        parentId: 'turn',
+        collectionRevision: null,
+        entries: [item],
+        beforeCursor: null,
+        afterCursor: null,
+        hasOlder: false,
+        hasNewer: false
+      }
+    },
+    async text() {
+      return {
+        epoch: 'epoch',
+        sequence: 1,
+        sessionId: 'session',
+        textRef: output.textRef,
+        startByte: '0',
+        endByte: output.byteLength,
+        totalBytes: output.byteLength,
+        text: initial,
+        beforeCursor: null,
+        afterCursor: null,
+        hasEarlier: false,
+        hasLater: false
+      }
+    }
+  } as unknown as HistoryReader
+  const history = new SessionHistoryState(
+    reader,
+    'epoch',
+    'session',
+    new HistoryCacheBudget(),
+    new HistoryReadPool(),
+    () => {},
+    () => {},
+    () => {}
+  )
+  const turn = { id: 'turn', sessionId: 'session', status: 'working' } as TurnOverview
+  const displayed = () => container.querySelector('pre.max-h-64')?.textContent
+  try {
+    await render(
+      <TimelineDetailContext.Provider value={{ toolCalls: 'open', commandOutput: 'open', reasoning: 'folded' }}>
+        <HistoryWork history={history} turn={turn} active />
+      </TimelineDetailContext.Provider>
+    )
+    await React.act(() => setImmediate())
+    assert.equal(displayed(), initial)
+    const tail = initial.slice(6) + 'new tail'
+    await React.act(async () =>
+      history.event(2, {
+        kind: 'contentAppended',
+        sessionId: 'session',
+        itemId: 'call',
+        field: 'output',
+        previousRevision: output.textRef.revision,
+        value: {
+          ...output,
+          preview: tail.slice(0, 512),
+          byteLength: String(tail.length),
+          textRef: { ...output.textRef, revision: '2' }
+        },
+        fragment: 'new tail',
+        trimStartBytes: 6,
+        outputDroppedBytes: 6
+      })
+    )
+    assert.ok(displayed() === `[Output truncated: 6 bytes dropped]\n${tail}`, 'the displayed body and notice match')
+  } finally {
+    await close()
+    history.close()
+  }
+})

@@ -1,6 +1,5 @@
 import { Plus, SquarePen } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { usePresentationTime } from '@/lib/presentation-clock'
+import { useEffect, useMemo, useState } from 'react'
 import type { Command, Project, SessionSummary } from '@/generated/contracts'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
@@ -10,7 +9,7 @@ import { SessionContextMenu, SessionMenuButton, type SessionMenuActions } from '
 import { SessionRow } from '@/components/session-list/session-row'
 import { sidebarLabels } from '@/components/session-list/session-list-wording'
 import { IconButton } from '@/components/ui/icon-button'
-import { orderedProjects, orderedSessions, projectView, sessionRow } from './session-list-mapping'
+import { sessionRow, sidebarProjects, sidebarSessions } from './session-list-mapping'
 
 type Props = {
   commandId: () => string
@@ -44,12 +43,17 @@ export function SessionSidebar({
   modelLabel,
   commandId
 }: Props) {
-  const now = usePresentationTime()
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [renamingProject, setRenamingProject] = useState<string>()
   const [removing, setRemoving] = useState<Project>()
-  const selectedProjectId = sessions.find((session) => session.id === selected)?.projectId
-  const renamingProjectId = sessions.find((session) => session.id === renaming)?.projectId
+  const selectedProjectId = useMemo(
+    () => sessions.find((session) => session.id === selected)?.projectId,
+    [sessions, selected]
+  )
+  const renamingProjectId = useMemo(
+    () => sessions.find((session) => session.id === renaming)?.projectId,
+    [sessions, renaming]
+  )
   useEffect(() => {
     if (selectedProjectId)
       setCollapsed((current) => {
@@ -68,12 +72,10 @@ export function SessionSidebar({
         return next
       })
   }, [renaming, renamingProjectId])
-  const ordered = orderedSessions(sessions)
-  const groups = orderedProjects(projects)
-  const pinned = ordered.filter((s) => s.pinned)
-  const folders = ordered.filter((s) => !s.pinned && !s.projectId)
+  const groups = useMemo(() => sidebarProjects(projects), [projects])
+  const { pinned, folders, byProject } = useMemo(() => sidebarSessions(sessions), [sessions])
   const renderSession = (session: SessionSummary, underProject = false) => {
-    const row = sessionRow(session, modelLabel, now)
+    const row = sessionRow(session, modelLabel)
     const view = { pinned: session.pinned, unread: session.unread }
     const actions = sessionActions(session)
     return (
@@ -129,10 +131,8 @@ export function SessionSidebar({
             ) : undefined
           }
         >
-          {groups.map((project) => {
-            const members = ordered.filter((session) => session.projectId === project.id)
-            const peers = groups.filter((candidate) => candidate.pinned === project.pinned)
-            const index = peers.findIndex((candidate) => candidate.id === project.id)
+          {groups.map(({ project, view, previous, next }) => {
+            const expanded = !collapsed.has(project.id)
             const move = (neighbor?: Project) => {
               if (neighbor)
                 void onCommand({
@@ -145,8 +145,8 @@ export function SessionSidebar({
             return (
               <ProjectGroup
                 key={project.id}
-                project={projectView(project, projects)}
-                expanded={!collapsed.has(project.id)}
+                project={view}
+                expanded={expanded}
                 onToggle={() =>
                   setCollapsed((current) => {
                     const next = new Set(current)
@@ -174,12 +174,12 @@ export function SessionSidebar({
                       pinned: !project.pinned
                     })
                   },
-                  onMoveUp: () => move(peers[index - 1]),
-                  onMoveDown: () => move(peers[index + 1]),
+                  onMoveUp: () => move(previous),
+                  onMoveDown: () => move(next),
                   onRemove: () => setRemoving(project)
                 }}
               >
-                {members.filter((session) => !session.pinned).map((session) => renderSession(session, true))}
+                {expanded ? byProject.get(project.id)?.map((session) => renderSession(session, true)) : null}
               </ProjectGroup>
             )
           })}

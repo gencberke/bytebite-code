@@ -315,7 +315,7 @@ impl State {
                 .sessions
                 .get_mut(session_id)
                 .ok_or("Session is missing")?
-                .item(item.clone()),
+                .item(item),
             EntityUpdate::RequestChanged {
                 session_id,
                 request,
@@ -352,12 +352,13 @@ impl State {
                     }
                     ContentField::Output => {
                         if let Some(work) = &mut item.work {
-                            work.output.push_str(fragment);
-                            let trim = *trim_start_bytes as usize;
-                            if !work.output.is_char_boundary(trim) {
+                            if !sphyrna_provider::protocol::append_output_delta(
+                                &mut work.output,
+                                fragment,
+                                *trim_start_bytes,
+                            ) {
                                 return Err("Live output trim is outside the output".into());
                             }
-                            work.output.drain(..trim);
                             work.output_dropped_bytes =
                                 work.output_dropped_bytes.saturating_add(*trim_start_bytes);
                             revisions.output = id();
@@ -1109,18 +1110,6 @@ impl Engine {
         let _ = self.0.updates.send(EngineEvent { sequence, update });
     }
     fn publish(&self, state: &mut State, update: EntityUpdate) {
-        let prior_header = match &update {
-            EntityUpdate::ContentAppended {
-                session_id,
-                item_id,
-                ..
-            } => state
-                .sessions
-                .get(session_id)
-                .and_then(|session| session.live_headers.get(item_id))
-                .cloned(),
-            _ => None,
-        };
         let Some(sequence) = state.sequence.checked_add(1) else {
             Self::sequence_exhausted(state);
             return;
@@ -1216,33 +1205,12 @@ impl Engine {
                     fragment,
                     trim_start_bytes,
                 } => {
-                    let old = prior_header.ok_or("Live Item header is missing")?;
-                    let previous_revision = match field {
-                        ContentField::Text => old.text.text_ref.revision.clone(),
-                        ContentField::Output => old
-                            .work
-                            .as_ref()
-                            .ok_or("Live work header is missing")?
-                            .output
-                            .text_ref
-                            .revision
-                            .clone(),
-                    };
-                    let header =
-                        history_live::live_item(state, &session_id, old).map_err(|e| e.message)?;
-                    let (value, output_dropped_bytes) = match field {
-                        ContentField::Text => (header.text.clone(), None),
-                        ContentField::Output => {
-                            let work = header.work.as_ref().ok_or("Live work header is missing")?;
-                            (work.output.clone(), Some(work.output_dropped_bytes))
-                        }
-                    };
-                    state
+                    let session = state
                         .sessions
                         .get_mut(&session_id)
-                        .ok_or("Session is missing")?
-                        .live_headers
-                        .insert(item_id.clone(), header);
+                        .ok_or("Session is missing")?;
+                    let (previous_revision, value, output_dropped_bytes) =
+                        history_live::project_live_append(session, &item_id, &state.epoch, field)?;
                     EngineUpdate::ContentAppended {
                         session_id,
                         item_id,
@@ -1389,11 +1357,15 @@ impl Engine {
         }
         // Only a committed batch is prepared, and only preparation adds these events.
         let continued = if durable || receipt.is_some() {
-            history_projection::continued_live_texts(state, &changes).len()
+            history_projection::continued_live_bodies(state, &changes)
         } else {
-            0
+            HashMap::new()
         };
-        let event_count = u32::try_from(overviews.len() + continued)
+        let continued_events = continued
+            .values()
+            .map(|link| link.event_count())
+            .sum::<usize>();
+        let event_count = u32::try_from(overviews.len() + continued_events)
             .map_err(|_| "History sequence exhausted")
             .and_then(|initial| {
                 changes.iter().try_fold(initial, |count, update| {
@@ -1423,7 +1395,7 @@ impl Engine {
         if durable || receipt.is_some() {
             let result = match state.store.as_ref() {
                 Some(store) => store.commit_with(sequence, changes, receipt, |store, changes| {
-                    history_projection::prepare(state, store, changes, &overviews)
+                    history_projection::prepare(state, store, changes, &overviews, continued)
                 }),
                 None => Err(history_store::CommitError::Write(
                     "History is unavailable".into(),
@@ -3177,10 +3149,8 @@ fn close_requests(
     status: RequestStatus,
     changes: &mut Vec<EntityUpdate>,
 ) {
-    for index in session.pending_requests.get(turn_id).into_iter().flatten() {
-        let Some(request) = session.detail.requests.get(*index) else {
-            continue;
-        };
+    // The live list keeps pending requests in arrival order.
+    for request in &session.detail.requests {
         if request.turn_id == turn_id && request.status == RequestStatus::Pending {
             let mut request = request.clone();
             request.status = status;
@@ -3213,15 +3183,9 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
         }
         for original in &session.detail.items {
             if !original.completed {
-                let mut item = original.clone();
-                item.text.clear();
+                let mut item = history_store::saved_item(original).into_owned();
                 if let Some(work) = &mut item.work {
                     work.status = WorkStatus::Unconfirmed;
-                    work.output.clear();
-                    work.output_dropped_bytes = 0;
-                    for change in &mut work.changes {
-                        change.diff.clear();
-                    }
                 }
                 if item != *original {
                     changes.push(EntityUpdate::ItemChanged {

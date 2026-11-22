@@ -81,9 +81,9 @@ while opening the resolved path.
 
 ## Application and UI
 
-A selected-Session cache is independent of history. Open/reopen, Refresh and
-relevant terminal work trigger a read. Coalesce overlapping reads with one
-trailing refresh. Selection, removal,
+A selected-Session cache is independent of history. Opening the side panel,
+entering Changes from its tool list, Refresh and relevant terminal work trigger
+a read. Coalesce overlapping reads with one trailing refresh. Selection, removal,
 resync/epoch replacement and disposal fence stale responses.
 
 The real Changes panel has no Turn scope, checkpoint notice, Initialize Git or

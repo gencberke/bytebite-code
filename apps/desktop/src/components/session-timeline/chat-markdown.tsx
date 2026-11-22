@@ -3,10 +3,12 @@ import {
   memo,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ComponentProps,
+  type ReactElement,
   type ReactNode
 } from 'react'
 import Markdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown'
@@ -24,6 +26,7 @@ import {
   advanceMarkdownBlocks,
   markdownBlockGroups,
   MARKDOWN_BLOCK_GROUP,
+  splitMarkdownTail,
   type MarkdownBlocks
 } from './markdown-blocks'
 import { rehypeWordSpans, type ArrivedRuns } from './rehype-word-spans'
@@ -165,6 +168,11 @@ const MarkdownSource = memo(function MarkdownSource({ text, runs }: { text: stri
   )
 })
 
+/** Render the prepared terminal tail, keeping the same owner if its source changes. */
+const TerminalMarkdown = memo(function TerminalMarkdown({ text, markup }: { text: string; markup?: ReactElement }) {
+  return markup ?? Markdown({ children: text, remarkPlugins, components, urlTransform: chatUrlTransform })
+})
+
 /**
  * The whole text rendered as one document. Settled messages render this way, and so does
  * streamed text whose meaning crosses blocks (reference-style links, footnotes).
@@ -185,22 +193,30 @@ export function ChatMarkdownDocument({ text, className, fadeWords }: ChatMarkdow
  */
 function useArrivedRuns(text: string, fadeWords: boolean | undefined): ArrivedRuns | undefined {
   const [faded, setFaded] = useState<string>()
-  useEffect(() => {
-    if (!fadeWords) return
-    const timer = setTimeout(() => setFaded(text), WORD_SPANS_KEPT_MS)
-    return () => clearTimeout(timer)
-  }, [text, fadeWords])
   // Derived from the previous state and this text only, so a render React discards changes nothing.
   const state = useRef<{ text: string; runs: ArrivedRuns }>({ text: '', runs: { starts: [] } })
   const previous = state.current
   if (text !== previous.text)
     state.current = {
       text,
-      runs: { starts: text.startsWith(previous.text) ? [...previous.runs.starts, previous.text.length] : [0] }
+      runs: {
+        starts: fadeWords
+          ? text.startsWith(previous.text)
+            ? [...previous.runs.starts, previous.text.length]
+            : [0]
+          : []
+      }
     }
   else if (faded === text && previous.runs.starts.length) state.current = { text, runs: { starts: [] } }
   const { runs } = state.current
-  return fadeWords && runs.starts.length ? runs : undefined
+  useEffect(() => {
+    if (!runs.starts.length) return
+    const timer = setTimeout(() => setFaded(text), WORD_SPANS_KEPT_MS)
+    return () => clearTimeout(timer)
+  }, [text, runs])
+  // Settlement removes the opacity styling immediately. Let work already scheduled
+  // for unchanged blocks remove their spans so the terminal render doesn't reparse them all.
+  return runs.starts.length ? runs : undefined
 }
 
 /**
@@ -226,20 +242,15 @@ const MarkdownBlock = memo(function MarkdownBlock({
   )
 })
 
-/** A run of blocks by position; a group whose blocks did not change is skipped as a whole. */
-const MarkdownBlockGroup = memo(function MarkdownBlockGroup({
-  blocks,
-  first,
-  fadeWords
-}: {
-  blocks: string[]
-  first: number
-  fadeWords?: boolean
-}) {
-  return blocks.map((text, index) => (
-    <MarkdownBlock key={first + index} text={text} fadeWords={fadeWords} separated={first + index > 0} />
-  ))
-})
+/** The outer Markdown removes fade styling. A group only needs the flag when its text changes. */
+const MarkdownBlockGroup = memo(
+  function MarkdownBlockGroup({ blocks, first, fadeWords }: { blocks: string[]; first: number; fadeWords?: boolean }) {
+    return blocks.map((text, index) => (
+      <MarkdownBlock key={first + index} text={text} fadeWords={fadeWords} separated={first + index > 0} />
+    ))
+  },
+  (previous, next) => previous.blocks === next.blocks && previous.first === next.first
+)
 
 /**
  * Streamed text, block by block: each update parses only the blocks that can still change
@@ -249,12 +260,49 @@ function StreamedMarkdown({ text, fadeWords }: { text: string; fadeWords?: boole
   // Each state is derived from the one before it and its own source only, so a render React
   // discards leaves nothing wrong behind: text that does not extend it starts again.
   const blocks = useRef<MarkdownBlocks | undefined>(undefined)
-  blocks.current = advanceMarkdownBlocks(blocks.current, text)
+  const committed = useRef<{ blocks: MarkdownBlocks; tailFrom?: number } | undefined>(undefined)
+  const before = committed.current
+  const firstNew =
+    !fadeWords &&
+    before &&
+    !before.blocks.whole &&
+    (text === before.blocks.source || text.startsWith(before.blocks.source))
+      ? (before.tailFrom ?? before.blocks.sealedCount + before.blocks.open.length)
+      : undefined
+  blocks.current = advanceMarkdownBlocks(
+    blocks.current,
+    text,
+    firstNew === undefined ? undefined : { firstBlock: firstNew, components, urlTransform: chatUrlTransform }
+  )
   const current = blocks.current
   const groups = useMemo(() => markdownBlockGroups(current), [current])
-  return groups.map((group, index) => (
-    <MarkdownBlockGroup key={index} blocks={group} first={index * MARKDOWN_BLOCK_GROUP} fadeWords={fadeWords} />
-  ))
+  const tailFrom =
+    firstNew !== undefined && !current.whole && firstNew + 1 < current.sealedCount + current.open.length
+      ? firstNew
+      : undefined
+  useLayoutEffect(() => {
+    committed.current = { blocks: current, tailFrom }
+  }, [current, tailFrom])
+  const settled = useMemo(
+    () => (tailFrom === undefined ? undefined : splitMarkdownTail(groups, text, tailFrom)),
+    [groups, text, tailFrom]
+  )
+  return (
+    <>
+      {(settled?.prefix ?? groups).map((group, index) => (
+        <MarkdownBlockGroup key={index} blocks={group} first={index * MARKDOWN_BLOCK_GROUP} fadeWords={fadeWords} />
+      ))}
+      {settled && (
+        <>
+          {'\n'}
+          <TerminalMarkdown
+            text={settled.tail}
+            markup={current.terminalTail?.firstBlock === tailFrom ? current.terminalTail?.markup : undefined}
+          />
+        </>
+      )}
+    </>
+  )
 }
 
 /**
