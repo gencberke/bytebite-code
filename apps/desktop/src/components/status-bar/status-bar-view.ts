@@ -25,29 +25,44 @@ export type KeepAwakeView = {
   active: boolean
 }
 
-/** One usage limit a provider reports for the signed-in account. Labels arrive formatted. */
-export type UsageLimitView = {
-  /** The limit's window, as the provider names it ("5-hour limit", "Weekly limit"). */
-  label: string
-  /** The used share of the limit, 0 to 1. */
-  fraction: number
-  resetLabel: string
+/**
+ * One account's (or one model's) share of a window, as T3 Code's compact Limits view shows it.
+ * Shares are what is left, 0 to 1; labels arrive formatted.
+ */
+export type UsageMeterView = {
+  /** Names the account or model when a window holds more than one, e.g. "Work" or "Opus". */
+  label?: string
+  left: number
+  /** When the window refills, e.g. "1h 38m". */
+  resetLabel?: string
+  /** How far the window has run, 0 to 1: a tick on the bar shows the pace. */
+  elapsed?: number
 }
 
-/** One provider's account usage. */
+/** One window of a provider's plan, such as the 5-hour session or the week. */
+export type UsageWindowView = {
+  /** "Session", "Weekly". */
+  label: string
+  /** What is left across its meters. */
+  left: number
+  meters: UsageMeterView[]
+}
+
+/** One provider's plan limits. */
 export type ProviderUsageView = {
   provider: ProviderView
   /** The account's plan as the provider names it. */
   plan?: string
-  limits: UsageLimitView[]
-  /** Why the provider reports no limits, such as a signed-out account. */
+  windows: UsageWindowView[]
+  /** Why the provider reports no limits, such as an API-key account or a failed read. */
   unavailable?: string
 }
 
-/** The usage limits of the providers ByteBite Code runs. Pending design: no engine reads them yet. */
+/** The plan limits of the providers ByteBite Code runs (GEN-113, from the engine's usage limits). */
 export type UsageView = {
   providers: ProviderUsageView[]
-  updatedLabel: string
+  /** "Updated 2 min ago", or "Updating" while a read runs. */
+  updatedLabel?: string
 }
 
 /**

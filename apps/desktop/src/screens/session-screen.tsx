@@ -11,6 +11,7 @@ import { DeleteSessionDialog } from '@/components/session-list/delete-session-di
 import { RuntimeRecoveryNotice, StorageErrorNotice } from '@/components/session-timeline/state-notices'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { ProviderUpdateIndicator } from '@/components/status-bar/provider-update-indicator'
+import { ProviderUsageIndicator } from '@/components/status-bar/provider-usage-indicator'
 import { StatusBar } from '@/components/status-bar/status-bar'
 import { useSidePanel } from '@/components/side-panel/use-side-panel'
 import { sidePanelStore } from './side-panel-mapping'
@@ -21,6 +22,7 @@ import { useProviders } from './use-providers'
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { TimelineDetailSettings } from './timeline-detail-settings'
 import { providerUpdatesView } from './provider-mapping'
+import { usageView } from './usage-mapping'
 import { ProviderUpdateRequests } from '@/app/provider-update-requests'
 import { InspectedAttachment, useAttachmentInspection } from './attachment-inspection'
 import { ChangesPane } from './changes-pane'
@@ -231,7 +233,21 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   />
                 ) : undefined
               }
-            />
+            >
+              {providers?.usageLimits && controller.source.providers ? (
+                <ProviderUsageIndicator
+                  usage={(now) => usageView(providers.usageLimits ?? [], providers.instances, now)}
+                  onRefresh={
+                    controller.source.providers.refreshUsageLimits
+                      ? () =>
+                          void controller.workAction(() =>
+                            controller.source.providers!.refreshUsageLimits!(controller.commandId())
+                          )
+                      : undefined
+                  }
+                />
+              ) : null}
+            </StatusBar>
           }
         >
           <>

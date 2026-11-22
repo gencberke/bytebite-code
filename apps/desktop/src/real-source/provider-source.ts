@@ -14,6 +14,7 @@ import type {
   ProviderProfile,
   ProviderProfileConfig,
   ProviderUpdates,
+  ProviderUsageLimits,
   Snapshot
 } from '../generated/contracts'
 
@@ -109,7 +110,8 @@ export class RealProviders implements ProviderSource {
       selectedId === this.state.selectedId &&
       snapshot.providerChecks === this.checks &&
       snapshot.providerProfiles === this.profiles &&
-      snapshot.providerUpdates === this.state.updates
+      snapshot.providerUpdates === this.state.updates &&
+      snapshot.usageLimits === this.state.usageLimits
     )
       return
     this.checks = snapshot.providerChecks
@@ -120,13 +122,24 @@ export class RealProviders implements ProviderSource {
       const row = instance(id, checks.get(id), profiles.get(id))
       return row ? [row] : []
     })
-    this.state = { selectedId, instances, updates: snapshot.providerUpdates }
+    this.state = { selectedId, instances, updates: snapshot.providerUpdates, usageLimits: snapshot.usageLimits }
     this.publish()
   }
   updateMaintenance(updates: ProviderUpdates) {
     if (this.closed || updates === this.state.updates) return
     this.state = { ...this.state, updates }
     this.publish()
+  }
+  /** A sequenced usage-limits update: one account's limits changed or went away. */
+  updateUsageLimits(providerInstance: string, limits: ProviderUsageLimits | null) {
+    if (this.closed) return
+    const others = (this.state.usageLimits ?? []).filter((entry) => entry.providerInstance !== providerInstance)
+    this.state = { ...this.state, usageLimits: limits ? [...others, limits] : others }
+    this.publish()
+  }
+  async refreshUsageLimits(commandId: string) {
+    if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
+    return this.submit({ kind: 'refreshUsageLimits', commandId, providerInstance: null })
   }
   private publish() {
     for (const listener of this.listeners) listener()

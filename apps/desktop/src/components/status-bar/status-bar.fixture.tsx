@@ -5,6 +5,7 @@ import { ProviderUpdateIndicator } from './provider-update-indicator'
 import { StatusBar } from './status-bar'
 import { StatusBarDemo } from './status-bar-demo'
 import {
+  apiKeyUsage,
   idleUsage,
   nearLimitUsage,
   updateFailedRun,
@@ -49,7 +50,7 @@ export const idle = defineFixture({
 export const usageOpen = defineFixture({
   width: 800,
   render: () => (
-    <Frame>
+    <Frame tall>
       <StatusBarDemo usageOpen />
     </Frame>
   )
@@ -58,7 +59,7 @@ export const usageOpen = defineFixture({
 export const nearLimit = defineFixture({
   width: 800,
   render: () => (
-    <Frame>
+    <Frame tall>
       <StatusBarDemo usage={nearLimitUsage} usageOpen />
     </Frame>
   )
@@ -176,5 +177,15 @@ export const updateIconsAtRest = defineFixture({
         </div>
       ))}
     </div>
+  )
+})
+
+/** An API-key account has no plan limits; the provider says so instead of a meter. */
+export const usageWithoutPlan = defineFixture({
+  width: 800,
+  render: () => (
+    <Frame tall>
+      <StatusBarDemo usage={apiKeyUsage} usageOpen />
+    </Frame>
   )
 })
