@@ -7,18 +7,17 @@ type AssistantMessageProps = {
   message: AssistantMessageView
   /** Copy and time appear only under the last reply of a settled turn. */
   showControls?: boolean
-  /** The reply is still arriving: reveal it at a steady pace and fade in new words. */
+  /** The reply is still arriving: reveal it at a steady pace. */
   streaming?: boolean
 }
 
 /** The agent's reply: unboxed prose across the column. */
 export function AssistantMessage({ message, showControls, streaming = false }: AssistantMessageProps) {
-  const { text, fadeWords, coveredSource } = usePacedText(message.text, streaming)
+  const { text, coveredSource } = usePacedText(message.text, streaming)
   return (
     <div data-slot="assistant-message" className="flex flex-col gap-1">
       <ChatMarkdown
         text={text}
-        fadeWords={fadeWords}
         streaming={streaming}
         coveredSource={coveredSource}
         className="text-sm text-chat-foreground"

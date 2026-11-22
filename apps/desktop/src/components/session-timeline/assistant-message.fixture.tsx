@@ -5,7 +5,7 @@ import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
 import { richAnswer } from './timeline-samples'
 
-// Simulates a provider sending a reply in uneven chunks, so pacing and the word fade can be watched.
+// Simulates a provider sending a reply in uneven chunks, so the paced reveal can be watched.
 function StreamingReplay() {
   const [run, setRun] = useState(0)
   const [received, setReceived] = useState(0)

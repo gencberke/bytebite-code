@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict'
-import test, { mock } from 'node:test'
+import test from 'node:test'
 import type { ComponentType } from 'react'
 import { JSDOM } from 'jsdom'
 import { advanceMarkdownBlocks, type MarkdownBlocks } from '../src/components/session-timeline/markdown-blocks'
 
 /**
  * Streaming into a long message costs the same per fragment as streaming into a short one
- * (GEN-176), and so do the word spans it leaves on the page and the render that finishes it
- * (GEN-178). Markdown work is read from React's commits through the DevTools hook: every
- * render of react-markdown's `Markdown` parses the text it is given. The clock is mocked, so
- * word spans are dropped only where a test advances it.
+ * (GEN-176), and so does the render that finishes it (GEN-178). Markdown work is read from
+ * React's commits through the DevTools hook: every render of react-markdown's `Markdown`
+ * parses the text it is given.
  */
 type Fiber = {
   tag: number
@@ -75,7 +74,7 @@ const hook = {
   }
 }
 
-/** A JSDOM page with React and the chat Markdown loaded, the DevTools hook installed and the clock mocked. */
+/** A JSDOM page with React and the chat Markdown loaded and the DevTools hook installed. */
 async function chatMarkdownPage() {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
@@ -92,12 +91,10 @@ async function chatMarkdownPage() {
     saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   }
-  mock.timers.enable({ apis: ['setTimeout'] })
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const markdown = await import('../src/components/session-timeline/chat-markdown')
   const close = () => {
-    mock.timers.reset()
     for (const [name, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor)
       else Reflect.deleteProperty(globalThis, name)
@@ -109,19 +106,17 @@ async function chatMarkdownPage() {
 
 test('per-fragment Markdown work does not grow with the message length', async () => {
   const { React, createRoot, markdown, container, close } = await chatMarkdownPage()
-  const { ChatMarkdown, ChatMarkdownDocument, WORD_SPANS_KEPT_MS } = markdown
+  const { ChatMarkdown, ChatMarkdownDocument } = markdown
 
-  type Props = { text: string; fadeWords?: boolean }
+  type Props = { text: string; streaming?: boolean }
   const renderedPerFragment = async (Component: ComponentType<Props>, paragraphs: number) => {
     const root = createRoot(container)
     let text = prefix(paragraphs)
-    await React.act(async () => root.render(<Component text={text} fadeWords />))
-    // The prefix's words have faded in before the measured fragments arrive.
-    await React.act(async () => mock.timers.tick(WORD_SPANS_KEPT_MS))
+    await React.act(async () => root.render(<Component text={text} streaming />))
     parsed = 0
     for (let index = 0; index < FRAGMENTS; index++) {
       text += fragment(index)
-      await React.act(async () => root.render(<Component text={text} fadeWords />))
+      await React.act(async () => root.render(<Component text={text} streaming />))
     }
     await React.act(async () => root.unmount())
     return parsed / FRAGMENTS
@@ -154,26 +149,21 @@ test('per-fragment Markdown work does not grow with the message length', async (
   }
 })
 
-test('word spans on the page and the finishing render do not grow with the message length', async () => {
+test('a streamed reply has no word spans, and its finishing render does not grow with the message length', async () => {
   const { React, createRoot, markdown, container, close } = await chatMarkdownPage()
-  const { ChatMarkdown, WORD_SPANS_KEPT_MS } = markdown
-  // Fragments arrive 50 ms apart, so blocks that closed early in the stream have faded in by its end.
+  const { ChatMarkdown } = markdown
   const streamed = async (paragraphs: number) => {
     const root = createRoot(container)
     let text = prefix(paragraphs)
-    await React.act(async () => root.render(<ChatMarkdown text={text} fadeWords />))
+    await React.act(async () => root.render(<ChatMarkdown text={text} streaming />))
     for (let index = 0; index < FRAGMENTS; index++) {
       text += fragment(index)
-      await React.act(async () => {
-        mock.timers.tick(50)
-        root.render(<ChatMarkdown text={text} fadeWords />)
-      })
+      await React.act(async () => root.render(<ChatMarkdown text={text} streaming />))
     }
     const spans = container.querySelectorAll('[data-word]').length
     parsed = 0
     await React.act(async () => root.render(<ChatMarkdown text={text} />))
     const finishing = parsed
-    await React.act(async () => mock.timers.tick(WORD_SPANS_KEPT_MS))
     await React.act(async () => root.unmount())
     return { spans, finishing }
   }
@@ -181,24 +171,14 @@ test('word spans on the page and the finishing render do not grow with the messa
     const short = await streamed(20),
       long = await streamed(400)
     console.log(JSON.stringify({ test: 'word spans and finishing render', short, long }))
-    // Only the blocks that changed within the fade keep word spans; the old renderer kept every word's span.
-    assert.equal(long.spans, short.spans, `word spans on the page (${short.spans} → ${long.spans})`)
-    assert.ok(long.spans < 40, `only recently changed blocks wrap their words (${long.spans} spans)`)
-    // Text that arrived in one update fades as one run: one span, not one per word.
-    const root = createRoot(container)
-    await React.act(async () => root.render(<ChatMarkdown text={'Start.'} fadeWords />))
-    await React.act(async () => mock.timers.tick(WORD_SPANS_KEPT_MS))
-    const burst = 'Start.' + Array.from({ length: 50 }, (_, index) => ` word${index}`).join('')
-    await React.act(async () => root.render(<ChatMarkdown text={burst} fadeWords />))
-    const runSpans = [...container.querySelectorAll('[data-word]')].map((span) => span.textContent)
-    await React.act(async () => root.unmount())
-    assert.deepEqual(runSpans, [burst.slice('Start.'.length)], 'fifty words that arrived together fade as one span')
-    // Finishing re-renders only blocks still fading, not every block of the message.
+    // Replies stream without a per-word fade, so nothing wraps newly arrived text.
+    assert.equal(short.spans + long.spans, 0, 'streamed text renders no word spans')
+    // Finishing re-renders no block whose text is unchanged.
     assert.ok(
       Math.abs(long.finishing - short.finishing) <= 8,
       `finishing render (${short.finishing} → ${long.finishing})`
     )
-    assert.ok(long.finishing < 200, `finishing parses only the blocks still fading (${long.finishing} characters)`)
+    assert.ok(long.finishing < 200, `finishing parses at most the open blocks (${long.finishing} characters)`)
   } finally {
     close()
   }
@@ -206,7 +186,7 @@ test('word spans on the page and the finishing render do not grow with the messa
 
 test('a growing paragraph or code block reuses its boundary parse for rendering', async () => {
   const { React, createRoot, markdown, container, close } = await chatMarkdownPage()
-  const { ChatMarkdown, ChatMarkdownDocument, WORD_SPANS_KEPT_MS } = markdown
+  const { ChatMarkdown, ChatMarkdownDocument } = markdown
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
   const root = createRoot(container)
   const reference = container.ownerDocument.createElement('div')
@@ -215,17 +195,12 @@ test('a growing paragraph or code block reuses its boundary parse for rendering'
   const codePrefix = plainPrefix + '~~~ts\r\n'
   const paragraph = '🤖 see **bold text** and [link](https://example.com). '
   const code = 'if (active) console.log("🤖");\r\n'
-  const show = (text: string, fadeWords = false) =>
+  const show = (text: string, streaming = false) =>
     root.render(
       <TooltipProvider>
-        <ChatMarkdown text={text} fadeWords={fadeWords} />
+        <ChatMarkdown text={text} streaming={streaming} />
       </TooltipProvider>
     )
-  const withoutFade = () => {
-    const copy = container.cloneNode(true) as Element
-    for (const span of copy.querySelectorAll('[data-word]')) span.replaceWith(...span.childNodes)
-    return copy.innerHTML
-  }
   try {
     for (const { start, fragment, end } of [
       { start: plainPrefix, fragment: paragraph, end: '\n\nEnd.' },
@@ -248,20 +223,14 @@ test('a growing paragraph or code block reuses its boundary parse for rendering'
         })
       )
       assert.equal(parsed, 0, 'the renderer receives a parsed block, instead of parsing the open text again')
-      if (start === plainPrefix) {
-        assert.equal(container.querySelector('[data-word]:last-child')?.closest('h3')?.textContent, 'Heading')
-        assert.ok([...container.querySelectorAll('[data-word]')].some((span) => span.textContent === 'bold text'))
-      }
       await React.act(async () =>
         referenceRoot.render(
           <TooltipProvider>
-            <ChatMarkdownDocument text={text} fadeWords />
+            <ChatMarkdownDocument text={text} />
           </TooltipProvider>
         )
       )
-      const expected = reference.cloneNode(true) as Element
-      for (const span of expected.querySelectorAll('[data-word]')) span.replaceWith(...span.childNodes)
-      assert.equal(withoutFade(), expected.innerHTML)
+      assert.equal(container.innerHTML, reference.innerHTML)
       text += end
       await React.act(async () => {
         show(text)
@@ -272,7 +241,6 @@ test('a growing paragraph or code block reuses its boundary parse for rendering'
         )
       })
       assert.equal(container.querySelector('h3'), first)
-      await React.act(async () => mock.timers.tick(WORD_SPANS_KEPT_MS))
       assert.equal(container.innerHTML, reference.innerHTML)
     }
   } finally {
@@ -286,7 +254,7 @@ test('a growing paragraph or code block reuses its boundary parse for rendering'
 
 test('a final burst renders together while preserving already visible Markdown', async () => {
   const { React, createRoot, markdown, container, close } = await chatMarkdownPage()
-  const { ChatMarkdown, ChatMarkdownDocument, WORD_SPANS_KEPT_MS } = markdown
+  const { ChatMarkdown, ChatMarkdownDocument } = markdown
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
   const root = createRoot(container)
   const reference = container.ownerDocument.createElement('div')
@@ -301,10 +269,10 @@ test('a final burst renders together while preserving already visible Markdown',
     'Last [link](https://example.net/).'
   ].join('\r\n\r\n')
   const body = (element: Element) => element.querySelector('[data-slot="chat-markdown"]')!
-  const show = (text: string, fadeWords = false, className?: string) =>
+  const show = (text: string, streaming = false, className?: string) =>
     root.render(
       <TooltipProvider>
-        <ChatMarkdown text={text} fadeWords={fadeWords} className={className} />
+        <ChatMarkdown text={text} streaming={streaming} className={className} />
       </TooltipProvider>
     )
   try {
@@ -318,14 +286,13 @@ test('a final burst renders together while preserving already visible Markdown',
     assert.equal(body(container).querySelector('p'), first)
     assert.equal(body(container).querySelector('a'), link)
     assert.equal(container.ownerDocument.activeElement, link)
-    await React.act(async () => {
-      mock.timers.tick(WORD_SPANS_KEPT_MS)
+    await React.act(async () =>
       referenceRoot.render(
         <TooltipProvider>
           <ChatMarkdownDocument text={full} />
         </TooltipProvider>
       )
-    })
+    )
     assert.equal(body(container).innerHTML, body(reference).innerHTML)
     const last = body(container).lastElementChild
     await React.act(async () => show(full, false, 'text-sm'))
@@ -339,46 +306,41 @@ test('a final burst renders together while preserving already visible Markdown',
   }
 })
 
-test('fade cleanup reuses parsed blocks and unclosed fenced code extends without reparsing', async () => {
+test('unclosed fenced code extends without reparsing', async () => {
   const { React, createRoot, markdown, container, close } = await chatMarkdownPage()
-  const { ChatMarkdown, ChatMarkdownDocument, WORD_SPANS_KEPT_MS } = markdown
+  const { ChatMarkdown, ChatMarkdownDocument } = markdown
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
   const root = createRoot(container)
   const reference = container.ownerDocument.createElement('div')
   const referenceRoot = createRoot(reference)
-  const show = (text: string, streaming = true, fadeWords = streaming) =>
+  const show = (text: string, streaming = true) =>
     root.render(
       <TooltipProvider>
-        <ChatMarkdown text={text} streaming={streaming} fadeWords={fadeWords} />
+        <ChatMarkdown text={text} streaming={streaming} />
       </TooltipProvider>
     )
   try {
     let text = '### Check 1\n\nFirst **paragraph**.\n\n### Check 2\n\nSecond paragraph.'
-    await React.act(async () => show(text, true, true))
-    parsed = 0
-    await React.act(async () => mock.timers.tick(WORD_SPANS_KEPT_MS))
-    assert.equal(container.querySelectorAll('[data-word]').length, 0)
-    assert.equal(parsed, 0, 'dropping fade spans reuses cached MDAST blocks without reparsing Markdown')
+    await React.act(async () => show(text))
 
     // Extending an unclosed fenced code block keeps exact DOM equality with zero Markdown reparses.
     text += '\n\n```ts\nconst line0 = 0\n'
-    await React.act(async () => show(text, true, true))
+    await React.act(async () => show(text))
     parsed = 0
     for (let index = 1; index <= 20; index++) {
       text += `const line${index} = ${index}\n`
-      await React.act(async () => show(text, true, true))
+      await React.act(async () => show(text))
     }
     assert.equal(parsed, 0, 'growing unclosed fenced code block does not reparse raw Markdown')
     text += '```\n\nDone.'
     await React.act(async () => {
-      show(text, false, false)
+      show(text, false)
       referenceRoot.render(
         <TooltipProvider>
           <ChatMarkdownDocument text={text} />
         </TooltipProvider>
       )
     })
-    await React.act(async () => mock.timers.tick(WORD_SPANS_KEPT_MS))
     assert.equal(container.innerHTML, reference.innerHTML)
   } finally {
     await React.act(async () => {

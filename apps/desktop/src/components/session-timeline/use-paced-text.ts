@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { motionReduced } from '@/lib/motion-preference'
 
 // The reveal advances at most once per step: every reveal re-renders and re-parses the streaming
-// block and starts one fade, so stepping on every frame cost a third of the CPU while streaming
+// block, so stepping on every frame cost a third of the CPU while streaming
 // (GEN-193). About twenty steps a second (every third frame at 60 Hz) still read as a steady flow.
 const STEP_MS = 48
 // Each step reveals this share of the backlog, so a burst drains about as fast as it did when the
@@ -72,16 +72,11 @@ export function usePacedText(text: string, streaming: boolean) {
     // Bounded checkpoints prepare Markdown without drawing or waking React for each fragment.
     if (streaming && text.length <= 64 * 1024 && Math.abs(text.length - (checkpoint.current?.length ?? shown)) >= 384)
       checkpoint.current = text
-    return {
-      text: previousText.current.slice(0, shown),
-      fadeWords: streaming && shown > 0,
-      coveredSource: checkpoint.current
-    }
+    return { text: previousText.current.slice(0, shown), coveredSource: checkpoint.current }
   }
   checkpoint.current = undefined
   // Text received behind a modal is already history. Paint it in one pass on return;
-  // only later, newly visible arrivals should start word animations.
-  if (wasCovered.current || caughtUp.current === text) return { text, fadeWords: false }
-  const noMotion = motionReduced() || document.hidden
-  return { text: streaming ? text.slice(0, shown) : text, fadeWords: streaming && !noMotion }
+  // only later, newly visible arrivals are paced.
+  if (wasCovered.current || caughtUp.current === text) return { text }
+  return { text: streaming ? text.slice(0, shown) : text }
 }

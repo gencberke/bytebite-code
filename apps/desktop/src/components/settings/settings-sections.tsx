@@ -194,7 +194,7 @@ export function AppearanceSettings({
         </SettingsRow>
         <SettingsRow
           label="Motion"
-          description="Reduced turns off animations such as the word fade while a reply streams."
+          description="Reduced turns off animations and shows a streaming reply as it arrives, without pacing it."
         >
           <SettingsChoice
             label="Motion"

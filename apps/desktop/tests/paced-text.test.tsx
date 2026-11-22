@@ -39,8 +39,7 @@ test('streamed text paces over frames in a visible window and shows at once in a
   const { createRoot } = await import('react-dom/client')
   const { usePacedText, ReplyCoveredContext } = await import('../src/components/session-timeline/use-paced-text')
   function Paced({ text, streaming = true }: { text: string; streaming?: boolean }) {
-    const reply = usePacedText(text, streaming)
-    return <p data-fade={reply.fadeWords}>{reply.text}</p>
+    return <p>{usePacedText(text, streaming).text}</p>
   }
   const container = window.document.getElementById('root')!
   const root = createRoot(container)
@@ -67,7 +66,6 @@ test('streamed text paces over frames in a visible window and shows at once in a
     assert.equal(shown(), visible, 'settlement under the modal preserves the last painted text')
     await React.act(async () => root.render(covered(false, text + ' More text behind Settings.')))
     assert.equal(shown(), text + ' More text behind Settings.', 'closing the modal catches up immediately')
-    assert.equal(container.querySelector('p')?.dataset.fade, 'false', 'missed words do not start animations on return')
 
     const { AssistantMessage } = await import('../src/components/session-timeline/assistant-message')
     const { TooltipProvider } = await import('../src/components/ui/tooltip')
@@ -96,9 +94,11 @@ test('streamed text paces over frames in a visible window and shows at once in a
         caughtUp.every((node, i) => messages()[i] === node),
         'the first append keeps the revealed paragraphs'
       )
-      assert.ok(caughtUp.at(-1)?.querySelector('[data-word]') === null, 'caught-up text does not fade again')
+      assert.ok(!shown().includes('Fresh arrival.'), 'a fresh arrival is paced, not shown at once')
       await React.act(async () => runFrame())
-      assert.ok(messages().at(-1)?.querySelector('[data-word]')?.textContent?.includes('Fresh arrival.'))
+      assert.ok(messages().at(-1)?.textContent?.includes('Fresh arrival.'), 'the next step reveals it')
+      // Replies stream without a per-word fade: newly revealed text is plain Markdown, no wrapping spans.
+      assert.equal(container.querySelectorAll('[data-word]').length, 0, 'revealed text is not wrapped in fade spans')
       const referenced = 'See [docs][id].\n\n' + backlog
       await renderReply(true, referenced)
       await renderReply(true, referenced + '[id]: https://example.com\n', false)
@@ -114,14 +114,12 @@ test('streamed text paces over frames in a visible window and shows at once in a
     const more = `${text} More text arrives while hidden.`
     await React.act(async () => root.render(<Paced text={more} />))
     assert.equal(shown(), more, 'a hidden window shows the streamed text at once')
-    assert.equal(container.querySelector('p')?.dataset.fade, 'false', 'a hidden window does not schedule word fades')
 
     Reflect.deleteProperty(window.document, 'hidden')
     window.document.documentElement.dataset.motion = 'reduced'
     const reduced = `${more} Reduced motion shows immediately.`
     await React.act(async () => root.render(<Paced text={reduced} />))
     assert.equal(shown(), reduced, 'reduced motion shows streamed text immediately')
-    assert.equal(container.querySelector('p')?.dataset.fade, 'false', 'reduced motion skips word fade spans')
   } finally {
     Reflect.deleteProperty(window.document, 'hidden')
     await React.act(async () => root.unmount())
@@ -134,7 +132,7 @@ test('streamed text paces over frames in a visible window and shows at once in a
 })
 
 /**
- * Each reveal re-renders and re-parses the streaming block and starts a fade, so on a 60 Hz
+ * Each reveal re-renders and re-parses the streaming block, so on a 60 Hz
  * display the reveal steps every third frame rather than on every frame (GEN-193), and a burst
  * of about 560 characters still finishes in under half a second, as it did when it stepped every frame.
  */

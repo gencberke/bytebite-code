@@ -1,14 +1,11 @@
 import assert from 'node:assert/strict'
-import test, { mock } from 'node:test'
+import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import { answer, fileLinksAnswer, richAnswer } from '../src/components/session-timeline/timeline-samples'
 
 /**
  * Streamed Markdown renders block by block (GEN-176). At every point of a stream, and once it
  * has finished, its DOM must be exactly what rendering the whole text as one document gives.
- * Fade spans are presentation only: streamed text fades in by the run that arrived together and
- * a block drops them once its text has faded in (GEN-178), so DOMs are compared with the spans
- * unwrapped. The clock is mocked so spans drop only where the test advances it.
  */
 const samples: Record<string, string> = {
   rich: richAnswer.text,
@@ -100,14 +97,6 @@ const samples: Record<string, string> = {
 
 const chunkSizes = [1, 3, 2, 7, 5, 1, 11, 4, 2, 9]
 
-/** The markup with every fade span replaced by its text. */
-const unwrapped = (container: Element) => {
-  const copy = container.cloneNode(true) as Element
-  for (const span of copy.querySelectorAll('span[data-word]')) span.replaceWith(...span.childNodes)
-  copy.normalize()
-  return copy.innerHTML
-}
-
 test('streamed Markdown renders the same DOM as the whole document, while streaming and once finished', async () => {
   const dom = new JSDOM('<!doctype html><div id="blocks"></div><div id="whole"></div>', { url: 'http://localhost/' })
   const window = dom.window
@@ -123,12 +112,9 @@ test('streamed Markdown renders the same DOM as the whole document, while stream
     saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   }
-  mock.timers.enable({ apis: ['setTimeout'] })
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
-  const { ChatMarkdown, ChatMarkdownDocument, WORD_SPANS_KEPT_MS } = await import(
-    '../src/components/session-timeline/chat-markdown'
-  )
+  const { ChatMarkdown, ChatMarkdownDocument } = await import('../src/components/session-timeline/chat-markdown')
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
   const blocksContainer = window.document.getElementById('blocks')!
   const wholeContainer = window.document.getElementById('whole')!
@@ -137,38 +123,30 @@ test('streamed Markdown renders the same DOM as the whole document, while stream
       for (const whole of [false, true]) {
         const blocks = createRoot(blocksContainer)
         const reference = createRoot(wholeContainer)
-        const show = async (shown: string, fadeWords: boolean) => {
+        const show = async (shown: string, streaming: boolean) => {
           await React.act(async () => {
             blocks.render(
               <TooltipProvider>
-                <ChatMarkdown text={shown} fadeWords={fadeWords} className="text-sm" />
+                <ChatMarkdown text={shown} streaming={streaming} className="text-sm" />
               </TooltipProvider>
             )
             reference.render(
               <TooltipProvider>
-                <ChatMarkdownDocument text={shown} fadeWords={fadeWords} className="text-sm" />
+                <ChatMarkdownDocument text={shown} className="text-sm" />
               </TooltipProvider>
             )
           })
-          assert.equal(unwrapped(blocksContainer), unwrapped(wholeContainer), `${name} at ${shown.length} of ${text.length}`)
+          assert.equal(
+            blocksContainer.innerHTML,
+            wholeContainer.innerHTML,
+            `${name} at ${shown.length} of ${text.length}`
+          )
         }
         let length = 0
         for (let step = 0; length < text.length; step++) {
           length = whole ? text.length : Math.min(text.length, length + chunkSizes[step % chunkSizes.length]!)
           await show(text.slice(0, length), true)
         }
-        // After the fade, the still-streaming blocks hold the same DOM as a plain document.
-        await React.act(async () => {
-          mock.timers.tick(WORD_SPANS_KEPT_MS)
-          reference.render(
-            <TooltipProvider>
-              <ChatMarkdownDocument text={text} className="text-sm" />
-            </TooltipProvider>
-          )
-        })
-        const body = (container: Element) => container.querySelector('[data-slot="chat-markdown"]')!.innerHTML
-        assert.equal(blocksContainer.querySelectorAll('[data-word]').length, 0, `${name}: no word spans after the fade`)
-        assert.equal(body(blocksContainer), body(wholeContainer), `${name} after its words faded in`)
         await show(text, false)
         await React.act(async () => {
           blocks.unmount()
@@ -177,7 +155,6 @@ test('streamed Markdown renders the same DOM as the whole document, while stream
       }
     }
   } finally {
-    mock.timers.reset()
     for (const [name, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor)
       else Reflect.deleteProperty(globalThis, name)

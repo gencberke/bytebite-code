@@ -260,7 +260,7 @@ change, so per-fragment work does not grow with the message either; any other ch
 the row renders at once (GEN-176). While Settings covers the transcript its current reply stays at the last visible text. The renderer can prepare unseen, closed Markdown blocks at bounded source checkpoints
 without mounting them, drawing frames or animating the covered reply. Closing Settings
 presents the latest answer, including any settlement or replacement. A subsequent append
-keeps the revealed blocks mounted and fades only newly arriving text. Definitions whose
+keeps the revealed blocks mounted and paces only newly arriving text. Definitions whose
 meaning crosses blocks still require the whole document.
 
 When the engine identifies the final assistant Item, its mounted reply can move
@@ -268,8 +268,7 @@ from Work to the answer slot with the same Markdown and surviving focus. The
 settled controls use the authoritative Turn descriptor. Cold answers load directly
 from that descriptor. On long replies, unchanged plain paragraphs keep their
 measured heights during the move so WebKit can skip offscreen line layout at the
-same width. A width change restores ordinary layout. Fade styling ends immediately
-and the existing block timers retire their spans. The boundary parse renders a
+same width. A width change restores ordinary layout. The boundary parse renders a
 new terminal suffix in the same pass while existing blocks keep their positions.
 Cross-block references still use a whole-document parse (GEN-179).
 Each layout settle uses the same scroll geometry to classify movement and

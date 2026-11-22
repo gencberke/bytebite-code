@@ -46,8 +46,8 @@ type MdastNode = {
   position?: { start: { offset?: number } }
   children?: MdastNode[]
 }
-/** Positions in the parsed node are relative to the scanned tail, not the block. */
-export type PreparedMarkdownBlock = { index: number; offset: number; node: MdastNode }
+/** A block's node from the boundary parse, ready to render without parsing its text again. */
+export type PreparedMarkdownBlock = { index: number; node: MdastNode }
 type Found = {
   offsets: number[]
   crossing: boolean
@@ -132,7 +132,6 @@ function extendUnclosedCodeBlock(base: MarkdownBlocks, text: string): MarkdownBl
   const value = body.endsWith('\n') ? body.slice(0, -1) : body
   const preparedBlock: PreparedMarkdownBlock = {
     index: base.preparedBlock.index,
-    offset: 0,
     node: { ...base.preparedBlock.node, value }
   }
   return {
@@ -225,7 +224,7 @@ export function advanceMarkdownBlocks(
       if (!node) continue
       preparedBlocks ??= new Map()
       const blockIndex = base.sealedCount + index
-      preparedBlocks.set(blockIndex, { index: blockIndex, offset: starts[index]! - base.openStart, node })
+      preparedBlocks.set(blockIndex, { index: blockIndex, node })
     }
   }
   const preparedBlock = preparedBlocks?.get(base.sealedCount + starts.length - 1)

@@ -1,12 +1,8 @@
 const LONG_REPLY_PARAGRAPHS = 128
 
 function plainParagraph(element: Element): element is HTMLElement {
-  // Fade runs change only opacity. Links and other inline elements lay out normally.
-  return (
-    element instanceof HTMLElement &&
-    element.tagName === 'P' &&
-    (!element.childElementCount || [...element.children].every((child) => child.matches('span[data-word]')))
-  )
+  // Links and other inline elements lay out normally.
+  return element instanceof HTMLElement && element.tagName === 'P' && !element.childElementCount
 }
 
 function typography(element: HTMLElement) {
