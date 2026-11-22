@@ -91,6 +91,7 @@ impl Counters {
             input: self.0[INPUT] - self.0[CACHED] - self.0[CACHE_WRITE],
             cache_read: self.0[CACHED],
             cache_write: self.0[CACHE_WRITE],
+            cache_write_1h: 0,
             output: self.0[OUTPUT],
             reasoning: self.0[REASONING],
         }
@@ -379,6 +380,7 @@ mod tests {
             input,
             cache_read,
             cache_write: 0,
+            cache_write_1h: 0,
             output,
             reasoning,
         }

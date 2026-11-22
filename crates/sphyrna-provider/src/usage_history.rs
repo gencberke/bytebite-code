@@ -10,6 +10,9 @@ pub struct UsageTokens {
     pub input: u64,
     pub cache_read: u64,
     pub cache_write: u64,
+    /// The part of `cache_write` cached for an hour rather than five minutes,
+    /// which Anthropic bills at a higher rate. Zero when not reported.
+    pub cache_write_1h: u64,
     pub output: u64,
     pub reasoning: u64,
 }

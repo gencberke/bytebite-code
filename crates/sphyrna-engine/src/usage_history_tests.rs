@@ -22,6 +22,7 @@ impl TranscriptParser for TestTranscript {
                 input: count("i"),
                 cache_read: count("r"),
                 cache_write: count("w"),
+                cache_write_1h: 0,
                 output: count("o"),
                 reasoning: 0,
             },

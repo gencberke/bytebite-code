@@ -33,10 +33,18 @@ impl TranscriptParser for ClaudeTranscript {
 }
 
 fn tokens(usage: &Value) -> UsageTokens {
+    // `cache_creation` splits the write by how long it is kept; older lines
+    // carry only the total, which is then priced as five-minute writes.
+    let split =
+        |key: &str| token_count(usage.get("cache_creation").and_then(|split| split.get(key)));
+    let one_hour = split("ephemeral_1h_input_tokens");
+    let cache_write = token_count(usage.get("cache_creation_input_tokens"))
+        .max(split("ephemeral_5m_input_tokens") + one_hour);
     UsageTokens {
         input: token_count(usage.get("input_tokens")),
         cache_read: token_count(usage.get("cache_read_input_tokens")),
-        cache_write: token_count(usage.get("cache_creation_input_tokens")),
+        cache_write,
+        cache_write_1h: one_hour,
         output: token_count(usage.get("output_tokens")),
         // Anthropic folds thinking into output and does not break it out.
         reasoning: 0,
@@ -138,14 +146,12 @@ mod tests {
             cache_read: 3_000,
             cache_write: 500,
             output: 250,
-            reasoning: 0,
+            ..Default::default()
         };
         let advisor = UsageTokens {
             input: 40,
-            cache_read: 0,
-            cache_write: 0,
             output: 20,
-            reasoning: 0,
+            ..Default::default()
         };
         assert_eq!(
             summary,
@@ -164,6 +170,18 @@ mod tests {
                     }
                 ),
                 ("claude-fable-5-2", Some("msg_2:req_2:advisor:0"), advisor),
+                // Cache writes split by lifetime keep the full write and its one-hour part.
+                (
+                    "claude-opus-5-5",
+                    Some("msg_4:req_4"),
+                    UsageTokens {
+                        input: 3,
+                        cache_write: 1_200,
+                        cache_write_1h: 1_000,
+                        output: 9,
+                        ..Default::default()
+                    }
+                ),
             ]
         );
         assert!(

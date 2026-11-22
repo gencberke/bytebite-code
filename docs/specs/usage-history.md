@@ -91,7 +91,10 @@ are ignored. Each event's `last_token_usage` is one request:
 An `assistant` line with `message.usage`, a timestamp and a model is one
 record. Input is `input_tokens`, cache read `cache_read_input_tokens`, cache
 write `cache_creation_input_tokens`, output `output_tokens`; reasoning is not
-reported separately. The `<synthetic>` model is a local placeholder and is
+reported separately. When `usage.cache_creation` splits the write into
+`ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens`, the 1-hour part
+is kept for pricing; the cache-write token count stays the whole write. A line
+with only the total prices all of it as 5-minute writes. The `<synthetic>` model is a local placeholder and is
 skipped. Advisor calls in `usage.iterations` (`advisor_message`) are separate
 records under the advisor's model.
 
@@ -141,7 +144,9 @@ for current OpenAI GPT and Anthropic Claude models, in
   long-context rates. A model without a cache-write price bills writes at the
   input rate.
 - Anthropic rates from Anthropic's model pricing. Cache write is the 5-minute
-  write. Claude Haiku 5.5 above 100K input tokens uses its long-prompt rates.
+  write; the 1-hour part of a write is billed at twice the input rate, as
+  Anthropic prices 1-hour writes for every model, and adds to the cache-write
+  cost. Claude Haiku 5.5 above 100K input tokens uses its long-prompt rates.
 - Lookup lowercases the id and drops a provider prefix (`openai/`), a context
   variant (`[1m]`) and a dated snapshot suffix (`-20261101`, `-2026-11-01`).
   Bare family names (`opus`, `sonnet`, `haiku`, `fable`) and unknown models are
@@ -191,7 +196,7 @@ itself is unavailable.
   include/exclude filter.
 - Fast, priority and ultrafast tiers (T3 Code prices Codex service tiers and
   Claude `speed: "fast"`); everything is priced at standard rates. Batch,
-  flex, regional uplift and 1-hour cache-write rates.
+  flex and regional uplift.
 - Provider-reported cost (`costUSD` in older Claude Code transcripts).
 - Other providers, connected remote environments and CLIProxyAPI hubs.
 - Text generation runs that save no session history (titles) are absent, as in
@@ -208,6 +213,8 @@ itself is unavailable.
   its window is given in days; Sphyrna computes the exact local start and
   allows one hour.
 - T3 Code also reads `.jsonl.zst` snapshots; Sphyrna reads `.jsonl` only.
+- T3 Code prices every Claude cache write at LiteLLM's 5-minute rate; Sphyrna
+  prices the 1-hour part at the 1-hour rate (GEN-230).
 
 ## Open questions
 

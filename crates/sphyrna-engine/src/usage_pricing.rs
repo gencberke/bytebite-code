@@ -5,7 +5,9 @@
 //! Rates are US dollars per million tokens, standard tier. OpenAI rates are
 //! from developers.openai.com/api/docs/pricing (cache write is the 30-minute
 //! write) and Anthropic rates from Anthropic's published model pricing (cache
-//! write is the 5-minute write), both as of 2026-11-22.
+//! write is the 5-minute write), both as of 2026-11-22. Anthropic bills a
+//! 1-hour cache write at twice the input rate for every model; only Claude
+//! transcripts report such writes.
 use sphyrna_contracts::UsageCostSplit;
 use sphyrna_provider::usage_history::UsageTokens;
 
@@ -15,6 +17,13 @@ struct Rates {
     cache_read: f64,
     cache_write: f64,
     output: f64,
+}
+
+impl Rates {
+    /// Anthropic's 1-hour cache write: twice the base input rate.
+    fn cache_write_1h(&self) -> f64 {
+        self.input * 2.0
+    }
 }
 
 const fn rates(input: f64, cache_read: f64, cache_write: f64, output: f64) -> Rates {
@@ -142,11 +151,13 @@ pub(super) fn price_request(model: &str, tokens: &UsageTokens) -> Option<PricedR
         _ => entry.standard,
     };
     let usd = |count: u64, rate: f64| count as f64 * rate / 1_000_000.0;
+    let one_hour = tokens.cache_write_1h.min(tokens.cache_write);
     Some(PricedRequest {
         cost: UsageCostSplit {
             input_usd: usd(tokens.input, rates.input),
             cache_read_usd: usd(tokens.cache_read, rates.cache_read),
-            cache_write_usd: usd(tokens.cache_write, rates.cache_write),
+            cache_write_usd: usd(tokens.cache_write - one_hour, rates.cache_write)
+                + usd(one_hour, rates.cache_write_1h()),
             // Reasoning is part of output and is not charged again.
             output_usd: usd(tokens.output, rates.output),
         },
@@ -163,6 +174,7 @@ mod tests {
             input,
             cache_read,
             cache_write,
+            cache_write_1h: 0,
             output,
             reasoning: output / 2,
         }
@@ -220,5 +232,23 @@ mod tests {
         let long = price_request("gpt-6.2-sol", &tokens(200_000, 72_001, 0, 0)).unwrap();
         assert!((long.cost.input_usd - 0.8).abs() < 1e-9);
         assert!((long.cost.cache_read_usd - 72_001.0 * 0.20 / 1e6).abs() < 1e-12);
+    }
+
+    #[test]
+    fn one_hour_cache_writes_are_priced_at_twice_the_input_rate() {
+        let mut split = tokens(0, 0, 100_000, 0);
+        split.cache_write_1h = 60_000;
+        for (model, five_minute, input) in [
+            ("claude-opus-5-5", 5.0, 4.0),
+            ("claude-sonnet-4-6", 3.75, 3.0),
+            ("claude-haiku-5-5", 0.125, 0.10),
+        ] {
+            let cost = price_request(model, &split).unwrap().cost.cache_write_usd;
+            let expected = (40_000.0 * five_minute + 60_000.0 * 2.0 * input) / 1e6;
+            assert!(
+                (cost - expected).abs() < 1e-9,
+                "{model}: {cost} != {expected}"
+            );
+        }
     }
 }
