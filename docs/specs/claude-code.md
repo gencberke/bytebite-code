@@ -184,6 +184,7 @@ stored headers without this optional field remain readable.
 | Thinking, tool use, tool result, subagent messages (`parent_tool_use_id`) | `ItemDelta`, `ItemUpdated`. Thinking may arrive with empty text and only a signature (observed); an empty thinking block creates no visible Item. |
 | An errored tool result for a tool use whose approval the user denied in Sphyrna | The matching tool Item completes as declined with the provider's output. |
 | A tool result that Claude Code itself rejected (for example `Blocked: standalone sleep …`) | The tool Item completes as failed with that text; no Request is created (observed). |
+| Tool use of `Bash`, `Read`, `WebFetch`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `LS`, `Grep`, `Glob`, `WebSearch` or an `mcp__server__tool` | The tool Item carries an action (GEN-212): command, read, edit, list, search, web or MCP, with its file (relative to the workspace), pattern, URL, query or `server.tool` as target. `Bash` keeps its full command as the title and its `description` as the action's intent, which the timeline shows in place of verb and target. Other tools keep their name and no action. |
 | `can_use_tool` for any tool except `AskUserQuestion` | `Approval` |
 | `can_use_tool` for `AskUserQuestion` (`requires_user_interaction: true`) | `Question` |
 | Supported `elicitation` for the verified Turn | `Approval` |

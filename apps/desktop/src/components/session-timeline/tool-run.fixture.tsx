@@ -33,15 +33,15 @@ export const declined = defineFixture({
     <ChatFrame>
       <ToolRun
         run={{
-          summary: 'Used 1 tool',
+          summary: 'Did not edit 1 file',
           live: false,
           calls: [
             {
               id: 'declined-write',
-              kind: 'other',
-              target: 'Write',
+              kind: 'edit',
+              target: 'approved.txt',
               status: 'declined',
-              verb: 'Did not use',
+              verb: 'Did not edit',
               output: 'Denied'
             }
           ]
@@ -151,3 +151,31 @@ function ExternalToolRun({ live = false }: { live?: boolean }) {
 
 export const externalToolsRunning = defineFixture({ render: () => <ExternalToolRun live /> })
 export const externalToolsSettled = defineFixture({ render: () => <ExternalToolRun /> })
+
+const classifiedCalls: ToolCallView[] = [
+  {
+    id: 'status',
+    kind: 'command',
+    verb: 'Ran',
+    target: 'cat docs/status.md',
+    intent: 'Read project status and list top-level layout',
+    status: 'succeeded',
+    exitCode: 0,
+    command: 'cat docs/status.md && ls',
+    output: '# Status'
+  },
+  { id: 'decisions', kind: 'read', verb: 'Read', target: 'docs/decisions.md', status: 'succeeded' },
+  { id: 'grep', kind: 'search', verb: 'Searched', target: 'ToolKind in crates', status: 'succeeded' }
+]
+
+/** Calls the adapters classified: a described shell command, a read and a code search. */
+export const classifiedRun = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <ToolRun
+        run={{ calls: classifiedCalls, summary: toolRunSummary(classifiedCalls, false), live: false }}
+        defaultExpanded
+      />
+    </ChatFrame>
+  )
+})

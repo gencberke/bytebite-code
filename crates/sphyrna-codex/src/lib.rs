@@ -6,6 +6,7 @@ mod measurement;
 mod model_name;
 mod question;
 pub use sphyrna_runtime::ExecutableSearch;
+mod command_action;
 mod compatibility;
 mod runtime;
 mod steering;
@@ -1091,6 +1092,7 @@ impl RunState {
                 status: WorkStatus::Running,
                 output: String::new(),
                 output_dropped_bytes: 0,
+                action: None,
                 changes: vec![],
             }),
         ));
@@ -1300,6 +1302,11 @@ fn normalize_item(
                     .or_else(|| prior.and_then(|p| p.2.as_ref()).map(|w| w.output.clone()))
                     .unwrap_or_default(),
                 output_dropped_bytes: 0,
+                action: command_action::command_action(native).or_else(|| {
+                    prior
+                        .and_then(|p| p.2.as_ref())
+                        .and_then(|w| w.action.clone())
+                }),
                 changes: vec![],
             }),
         )),
@@ -1311,6 +1318,7 @@ fn normalize_item(
                 status,
                 output: String::new(),
                 output_dropped_bytes: 0,
+                action: None,
                 changes: native["changes"]
                     .as_array()
                     .ok_or("Codex file changes are invalid")?
@@ -1335,6 +1343,7 @@ fn normalize_item(
                 status: WorkStatus::Succeeded,
                 output: native["output"].to_string(),
                 output_dropped_bytes: 0,
+                action: None,
                 changes: vec![],
             }),
         )),

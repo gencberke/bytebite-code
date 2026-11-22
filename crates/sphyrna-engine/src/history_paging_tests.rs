@@ -413,6 +413,7 @@ fn unfinished_bodies_never_reach_the_new_chunk_tables() {
         status: WorkStatus::Running,
         output: "unsaved-output-secret".into(),
         output_dropped_bytes: 4,
+        action: None,
         changes: vec![FileChange {
             path: "file".into(),
             change: "edit".into(),
@@ -477,6 +478,7 @@ fn changed_file_list_invalidates_old_cursors_and_removed_text() {
         status: WorkStatus::Succeeded,
         output: String::new(),
         output_dropped_bytes: 0,
+        action: None,
         changes: vec![
             FileChange {
                 path: "a".into(),
@@ -778,6 +780,7 @@ fn current_v6_fixture_migrates_atomically_and_preserves_original_records() {
             status: WorkStatus::Running,
             output: String::new(),
             output_dropped_bytes: 0,
+            action: None,
             changes: vec![FileChange {
                 path: "pending".into(),
                 change: "edit".into(),
@@ -988,6 +991,7 @@ fn review_fixture() -> HistoryStore {
         status: WorkStatus::Succeeded,
         output: String::new(),
         output_dropped_bytes: 0,
+        action: None,
         changes: vec![
             FileChange {
                 path: "first".into(),
@@ -1611,6 +1615,7 @@ fn normalized_item(store: &HistoryStore, session: &str, turn: &str, id: &str) ->
             status: work.status,
             output: complete_text(store, session, &work.output),
             output_dropped_bytes: work.output_dropped_bytes,
+            action: None,
             changes,
         }
     });
@@ -1658,6 +1663,7 @@ fn normalized_records_roundtrip_every_field_and_completed_replacements() {
         status: WorkStatus::Failed,
         output: "out\0é".repeat(14000),
         output_dropped_bytes: u32::MAX,
+        action: None,
         changes: vec![
             FileChange {
                 path: "α/🐟.rs".into(),
@@ -2024,6 +2030,7 @@ fn unchanged_values_keep_revisions_and_do_not_rewrite_text_or_files() {
         status: WorkStatus::Running,
         output: "same output".into(),
         output_dropped_bytes: 4,
+        action: None,
         changes: vec![
             FileChange {
                 path: "path1".into(),
@@ -3539,6 +3546,7 @@ fn b2_live_output_overlay_splits_fragments_and_preserves_fences() {
                 status: WorkStatus::Succeeded,
                 output: expected.clone(),
                 output_dropped_bytes: 5,
+                action: None,
                 changes: vec![],
             }),
         },
@@ -3773,6 +3781,7 @@ fn b2_live_file_diffs_are_revision_fenced_without_durable_fragments() {
         status: WorkStatus::Running,
         output: String::new(),
         output_dropped_bytes: 0,
+        action: None,
         changes: vec![FileChange {
             path: "src/main.rs".into(),
             change: "edit".into(),
@@ -3872,6 +3881,7 @@ fn live_diff_only_replacement_fences_the_file_list_revision() {
         status,
         output: String::new(),
         output_dropped_bytes: 0,
+        action: None,
         changes: vec![
             FileChange {
                 path: "src/a.rs".into(),
@@ -4339,6 +4349,7 @@ fn b2_replacement_preserves_completed_assistant_work_then_releases_it() {
         status: WorkStatus::Succeeded,
         output: "🦀o".repeat(20_000),
         output_dropped_bytes: 3,
+        action: None,
         changes: vec![FileChange {
             path: "a.rs".into(),
             change: "edit".into(),
@@ -4440,6 +4451,7 @@ fn b2_provider_references_find_evicted_headers_and_do_not_replay_settled_request
                 status: WorkStatus::Succeeded,
                 output: "x".repeat(70_000),
                 output_dropped_bytes: 0,
+                action: None,
                 changes: vec![],
             }),
         },

@@ -1,0 +1,140 @@
+// What a Claude tool call did, read from its tool name and input, so the timeline can say
+// "Read src/main.rs" instead of "Used Read". Unknown tools keep their name and no action.
+use serde_json::Value;
+use sphyrna_contracts::{ToolAction, ToolActionKind};
+use std::path::Path;
+
+/// The Item title and action for one tool use. Bash's title is its full command, which the
+/// timeline shows when the line opens; every other title stays the tool name.
+pub(crate) fn describe(
+    name: &str,
+    input: &Value,
+    workspace: &Path,
+) -> (String, Option<ToolAction>) {
+    let text = |key: &str| input[key].as_str().map(str::trim).filter(|s| !s.is_empty());
+    let path = |key: &str| text(key).map(|p| relative(p, workspace));
+    let action = |kind, target: Option<String>| target.map(|t| ToolAction::new(kind, &t, None));
+    match name {
+        "Bash" => match text("command") {
+            Some(command) => (
+                command.to_owned(),
+                Some(ToolAction::new(
+                    ToolActionKind::Command,
+                    command,
+                    text("description"),
+                )),
+            ),
+            None => (name.to_owned(), None),
+        },
+        "Read" => (name.into(), action(ToolActionKind::Read, path("file_path"))),
+        "WebFetch" => (
+            name.into(),
+            action(ToolActionKind::Read, text("url").map(Into::into)),
+        ),
+        "Write" | "Edit" | "MultiEdit" => {
+            (name.into(), action(ToolActionKind::Edit, path("file_path")))
+        }
+        "NotebookEdit" => (
+            name.into(),
+            action(ToolActionKind::Edit, path("notebook_path")),
+        ),
+        "LS" => (name.into(), action(ToolActionKind::List, path("path"))),
+        "Grep" | "Glob" => {
+            let target = text("pattern").map(|pattern| match path("path") {
+                Some(within) => format!("{pattern} in {within}"),
+                None => pattern.to_owned(),
+            });
+            (name.into(), action(ToolActionKind::Search, target))
+        }
+        "WebSearch" => (
+            name.into(),
+            action(ToolActionKind::Web, text("query").map(Into::into)),
+        ),
+        _ => match name
+            .strip_prefix("mcp__")
+            .and_then(|rest| rest.split_once("__"))
+        {
+            Some((server, tool)) => (
+                name.into(),
+                Some(ToolAction::new(
+                    ToolActionKind::Mcp,
+                    &format!("{server}.{tool}"),
+                    None,
+                )),
+            ),
+            None => (name.into(), None),
+        },
+    }
+}
+
+fn relative(path: &str, workspace: &Path) -> String {
+    match Path::new(path).strip_prefix(workspace) {
+        Ok(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),
+        _ => path.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn run(name: &str, input: Value) -> (String, Option<(ToolActionKind, String, Option<String>)>) {
+        let (title, action) = describe(name, &input, Path::new("/work/app"));
+        (title, action.map(|a| (a.kind, a.target, a.intent)))
+    }
+
+    #[test]
+    fn bash_keeps_its_command_as_title_and_its_description_as_intent() {
+        let (title, action) = run(
+            "Bash",
+            json!({"command": "cat docs/status.md\nls", "description": "Read project status"}),
+        );
+        assert_eq!(title, "cat docs/status.md\nls");
+        assert_eq!(
+            action,
+            Some((
+                ToolActionKind::Command,
+                "cat docs/status.md".into(),
+                Some("Read project status".into())
+            ))
+        );
+    }
+
+    #[test]
+    fn file_tools_name_the_file_relative_to_the_workspace() {
+        assert_eq!(
+            run("Read", json!({"file_path": "/work/app/docs/decisions.md"})).1,
+            Some((ToolActionKind::Read, "docs/decisions.md".into(), None))
+        );
+        assert_eq!(
+            run("Edit", json!({"file_path": "/elsewhere/a.rs"})).1,
+            Some((ToolActionKind::Edit, "/elsewhere/a.rs".into(), None))
+        );
+    }
+
+    #[test]
+    fn searches_name_their_pattern_and_folder() {
+        assert_eq!(
+            run(
+                "Grep",
+                json!({"pattern": "ToolKind", "path": "/work/app/crates"})
+            )
+            .1,
+            Some((ToolActionKind::Search, "ToolKind in crates".into(), None))
+        );
+        assert_eq!(
+            run("mcp__docs__lookup", json!({})).1,
+            Some((ToolActionKind::Mcp, "docs.lookup".into(), None))
+        );
+    }
+
+    #[test]
+    fn unknown_tools_and_missing_inputs_keep_the_tool_name_alone() {
+        assert_eq!(
+            run("TodoWrite", json!({"todos": []})),
+            ("TodoWrite".into(), None)
+        );
+        assert_eq!(run("Read", json!({})), ("Read".into(), None));
+    }
+}

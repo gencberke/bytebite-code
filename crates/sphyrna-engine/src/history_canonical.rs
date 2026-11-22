@@ -166,6 +166,7 @@ pub(super) fn item(db: &Connection, id: &str) -> Result<Item, String> {
             output,
             output_dropped_bytes: work.output_dropped_bytes,
             changes,
+            action: work.action,
         })
     } else {
         let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM paging_files WHERE session_id=?1 AND item_id=?2) OR EXISTS(SELECT 1 FROM paging_texts WHERE session_id=?1 AND owner_id=?2 AND field IN ('title','output'))",params![session,id],|r|r.get(0)).map_err(|e|e.to_string())?;
