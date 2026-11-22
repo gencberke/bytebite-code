@@ -2,7 +2,7 @@ use super::session_preview;
 use sphyrna_contracts::{
     ApprovalRequest, HistoryItem, Item, ItemKind, Session, SessionSummary, Turn,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Live indexing is local to a Session. Provider references are scoped by Turn.
 pub(super) struct SessionState {
@@ -17,7 +17,6 @@ pub(super) struct SessionState {
     pub items: HashMap<String, usize>,
     pub item_references: HashMap<(String, String), usize>,
     pub requests: HashMap<String, usize>,
-    pub pending_requests: HashMap<String, HashSet<usize>>,
     pub request_references: HashMap<(String, String), usize>,
 }
 #[derive(Clone)]
@@ -69,7 +68,6 @@ impl SessionState {
             items: HashMap::new(),
             item_references: HashMap::new(),
             requests: HashMap::new(),
-            pending_requests: HashMap::new(),
             request_references: HashMap::new(),
         }
     }
@@ -208,17 +206,12 @@ impl SessionState {
         }
         self.requests.clear();
         self.request_references.clear();
-        self.pending_requests.clear();
         for (index, request) in self.detail.requests.iter().enumerate() {
             self.requests.insert(request.id.clone(), index);
             self.request_references.insert(
                 (request.turn_id.clone(), request.provider_reference.clone()),
                 index,
             );
-            self.pending_requests
-                .entry(request.turn_id.clone())
-                .or_default()
-                .insert(index);
         }
     }
 }

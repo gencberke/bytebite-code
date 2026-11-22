@@ -4976,6 +4976,59 @@ fn b2_summary_counts_questions_separately_and_updates_atomically() {
 }
 
 #[test]
+fn terminal_expires_remaining_requests_in_arrival_order() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let references = [
+        "golf", "echo", "hotel", "bravo", "alpha", "juliet", "delta", "foxtrot", "charlie", "india",
+    ];
+    for reference in references {
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::Approval {
+                reference: reference.into(),
+                item_reference: "no-item".into(),
+                title: reference.into(),
+                subject: String::new(),
+                is_command: false,
+                reason: String::new(),
+                scope: String::new(),
+                details: String::new(),
+                options: vec![],
+            },
+        );
+    }
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::RequestExpired {
+            reference: "bravo".into(),
+        },
+    );
+
+    let mut events = engine.subscribe().events;
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed,
+        },
+    );
+    let mut expired = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let EngineUpdate::RequestChanged { history, .. } = event.update {
+            assert_eq!(history.status, RequestStatus::Expired);
+            expired.push(history.title.preview);
+        }
+    }
+    let remaining = references.into_iter().filter(|id| *id != "bravo");
+    assert!(
+        expired.iter().map(String::as_str).eq(remaining),
+        "{expired:?}"
+    );
+}
+
+#[test]
 fn b2_legacy_question_count_defaults_and_recovery_preserves_uncertainty() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history.sqlite3");

@@ -3154,10 +3154,8 @@ fn close_requests(
     status: RequestStatus,
     changes: &mut Vec<EntityUpdate>,
 ) {
-    for index in session.pending_requests.get(turn_id).into_iter().flatten() {
-        let Some(request) = session.detail.requests.get(*index) else {
-            continue;
-        };
+    // The live list keeps pending requests in arrival order.
+    for request in &session.detail.requests {
         if request.turn_id == turn_id && request.status == RequestStatus::Pending {
             let mut request = request.clone();
             request.status = status;
