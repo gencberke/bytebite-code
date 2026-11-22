@@ -136,6 +136,11 @@ export function SettingsScreen({
             onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
             onAutoContinue={(autoContinue) => settings.update({ autoContinue })}
             onEditor={(editor) => settings.update({ editor })}
+            onDefaultPermissions={(provider, runtimeMode) =>
+              settings.update({
+                defaultRuntimeModes: { ...settingsState.draft.defaultRuntimeModes, [provider]: runtimeMode }
+              })
+            }
             onTitleModel={(id) => {
               if (!id) {
                 settings.update({ titleModel: null })

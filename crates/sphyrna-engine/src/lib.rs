@@ -2,6 +2,7 @@ mod admission;
 mod attachment_content;
 mod attachments;
 mod continuation;
+mod default_runtime_mode;
 mod directory_identity;
 mod draft;
 mod editor;
@@ -816,6 +817,7 @@ impl Engine {
             let (sequence, restart_offers) = history_recovery::startup_with_registry(&mut store, &mut summaries, Some(&state.providers), "Application lost its live connection. This Turn was interrupted; unfinished content was not saved.", now())?;
             state.projects=projects;
             state.settings=settings;
+            if let Some(draft) = state.draft.as_mut() { default_runtime_mode::start(draft, &state.providers, &state.settings); }
             state.sequence=sequence;
             for (session_id, offer) in restart_offers { state.live_mut(&session_id).restart_offer = Some(offer); }
             owned=runtimes;
@@ -1791,6 +1793,10 @@ impl Engine {
                             Some("Automatic continuation requires a boolean setting".into());
                     } else if setting.key.trim().is_empty() {
                         receipt.error = Some("Setting key must not be empty".into());
+                    } else if setting.key == default_runtime_mode::SETTING_KEY
+                        && let Err(error) = default_runtime_mode::validate(&setting)
+                    {
+                        receipt.error = Some(error);
                     } else if setting.key == TITLE_MODEL_SETTING_KEY
                         && state.settings.get(&setting.key) != Some(&setting)
                         && let Err(error) = session_title::validate_title_setting(&state, &setting)
@@ -1798,6 +1804,9 @@ impl Engine {
                         receipt.error = Some(error);
                     } else {
                         if state.settings.get(&setting.key) != Some(&setting) {
+                            if setting.key == default_runtime_mode::SETTING_KEY {
+                                default_runtime_mode::follow(&state, &mut changes, Some(&setting));
+                            }
                             changes.push(EntityUpdate::SettingChanged { setting });
                         }
                         receipt.accepted = true;
@@ -1810,6 +1819,9 @@ impl Engine {
                         receipt.error = Some("Setting key must not be empty".into());
                     } else {
                         if state.settings.contains_key(&key) {
+                            if key == default_runtime_mode::SETTING_KEY {
+                                default_runtime_mode::follow(&state, &mut changes, None);
+                            }
                             changes.push(EntityUpdate::SettingRemoved { key });
                         }
                         receipt.accepted = true;

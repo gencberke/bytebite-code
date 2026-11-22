@@ -13,6 +13,7 @@ type Props = {
   onTitleModel?(id: string): void
   onTitleEffort?(effort: string): void
   onEditor?(value: NonNullable<ApplicationSettingsView['editor']>): void
+  onDefaultPermissions?(provider: string, runtimeMode: string): void
 }
 
 /** Pending M1 contents in the existing Settings anatomy. */
@@ -22,9 +23,10 @@ export function ApplicationSettings({
   onAutoContinue,
   onTitleModel,
   onTitleEffort,
-  onEditor
+  onEditor,
+  onDefaultPermissions
 }: Props) {
-  const { title, editor } = view
+  const { title, editor, defaultPermissions } = view
   return (
     <>
       <SettingsGroup title="Sessions">
@@ -51,6 +53,23 @@ export function ApplicationSettings({
           />
         </SettingsRow>
       </SettingsGroup>
+      {defaultPermissions?.length && onDefaultPermissions ? (
+        <SettingsGroup
+          title="Default permissions"
+          description="New sessions start with these permissions. You can still change them in the composer."
+        >
+          {defaultPermissions.map((row) => (
+            <SettingsRow key={row.provider} label={row.provider}>
+              <SettingsChoice
+                label={`Default permissions for ${row.provider}`}
+                value={row.selected}
+                choices={row.choices}
+                onValueChange={(runtimeMode) => onDefaultPermissions(row.provider, runtimeMode)}
+              />
+            </SettingsRow>
+          ))}
+        </SettingsGroup>
+      ) : null}
       {title && onTitleModel ? (
         <SettingsGroup
           title="Session titles"

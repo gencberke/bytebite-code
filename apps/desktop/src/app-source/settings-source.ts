@@ -17,6 +17,8 @@ export type SettingsValues = {
   titleModel?: TitleModelSelection | null
   /** Null represents an unrecognized persisted editor and prompts for a replacement. */
   editor?: EditorPreference | null
+  /** The runtime mode new drafts start in, by provider name (GEN-222); a missing provider uses its default. */
+  defaultRuntimeModes?: Record<string, string>
 }
 export type SettingsPatch = Partial<Omit<SettingsValues, 'detail' | 'editor'>> & {
   detail?: Partial<SettingsDetail>

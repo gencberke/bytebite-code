@@ -3,6 +3,26 @@ export const applicationSettings = {
   keepRunning: false,
   autoContinue: false,
   editor: 'system',
+  defaultPermissions: [
+    {
+      provider: 'Codex',
+      selected: 'full-access',
+      choices: [
+        { value: 'read-only', label: 'Read only' },
+        { value: 'workspace-write', label: 'Accept edits' },
+        { value: 'full-access', label: 'Full access' }
+      ]
+    },
+    {
+      provider: 'Claude',
+      selected: 'manual',
+      choices: [
+        { value: 'manual', label: 'Manual' },
+        { value: 'accept-edits', label: 'Accept edits' },
+        { value: 'full-access', label: 'Full access' }
+      ]
+    }
+  ],
   title: {
     selected: 'default:gpt-6-luna',
     choices: [

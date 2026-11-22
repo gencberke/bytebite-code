@@ -364,6 +364,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `session_title` | Generated Session titles and their jobs | sessions, settings, providers | Session title jobs, finishing title jobs |
 | `organization` | Projects, Session order, pin and delete | sessions, projects, runtimes, recovery state | nothing; proposes changes |
 | `draft` | The draft target, model choice and draft inspection | draft, projects, providers, provider checks | draft generation, draft model/effort |
+| `default_runtime_mode` | The runtime mode a new draft starts in, from the per-provider setting, and moving an untouched draft when it changes | draft, providers, settings | nothing; proposes changes |
 | `provider_checks` | Provider checks, startup checks, version observation | providers, checks, draft, fences, recovery state | check jobs, check fences, startup waiter |
 | `provider_maintenance` | Provider update notices, probes, installs and the updating gate | providers, checks, maintenance, settings | maintenance, check jobs and fences |
 | `provider_profiles` | Named provider profiles and their binding revisions | providers, fences | check fences, draft generation |

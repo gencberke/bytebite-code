@@ -29,6 +29,7 @@ function Sample({
           onTitleModel={() => {}}
           onTitleEffort={() => {}}
           onEditor={() => {}}
+          onDefaultPermissions={() => {}}
         />
         <LocalErrorLog view={logView} onOpen={() => {}} onClose={() => {}} onRetry={() => {}} />
       </SettingsPage>

@@ -31,6 +31,8 @@ export type ProviderInstance = ProviderInput & {
   reason: string | null
   titleUnavailableReason?: string
   capabilities: ProviderCapabilities
+  /** The provider's own runtime modes (permissions) and the one it starts in, when it has them. */
+  runtimeModes?: { modes: { id: string; label: string }[]; defaultId: string }
 }
 export type ProviderState = {
   selectedId: string

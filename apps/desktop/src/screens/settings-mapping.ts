@@ -1,6 +1,6 @@
 import type { SettingsState, TitleModelSelection } from '@/app-source/settings-source'
 import type { ProviderState } from '@/app-source/provider-source'
-import type { ApplicationSettingsView } from '@/components/settings/application-settings-view'
+import type { ApplicationSettingsView, DefaultPermissionsView } from '@/components/settings/application-settings-view'
 import {
   titleChoiceLabel,
   titleFallbackNotice,
@@ -56,12 +56,30 @@ function titleModelView(
   }
 }
 
+/** One row per provider with runtime modes, from its first instance: the saved choice, else its default. */
+function defaultPermissionsView(saved: Record<string, string>, providers?: ProviderState): DefaultPermissionsView[] {
+  const rows = new Map<string, DefaultPermissionsView>()
+  for (const { provider, runtimeModes } of providers?.instances ?? []) {
+    if (!runtimeModes || rows.has(provider)) continue
+    const choices = runtimeModes.modes.map(({ id, label }) => ({ value: id, label }))
+    const chosen = saved[provider]
+    rows.set(provider, {
+      provider,
+      choices,
+      selected:
+        chosen !== undefined && choices.some((choice) => choice.value === chosen) ? chosen : runtimeModes.defaultId
+    })
+  }
+  return [...rows.values()]
+}
+
 export function applicationSettingsView(settings: SettingsState, providers?: ProviderState): ApplicationSettingsView {
   const { draft, load } = settings
   return {
     keepRunning: draft.keepRunning,
     autoContinue: draft.autoContinue,
     editor: draft.editor,
+    defaultPermissions: draft.defaultRuntimeModes && defaultPermissionsView(draft.defaultRuntimeModes, providers),
     title: draft.titleModel === undefined ? undefined : titleModelView(draft.titleModel, providers),
     save:
       load?.status === 'loading'

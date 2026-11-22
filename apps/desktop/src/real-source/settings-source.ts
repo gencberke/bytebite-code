@@ -8,8 +8,10 @@ import {
 } from '../app-source/settings-source.ts'
 import type { Command, CommandReceipt, SettingsSnapshot } from '../generated/contracts'
 
-type Values = Required<Pick<SettingsState['draft'], 'autoContinue' | 'detail' | 'titleModel' | 'editor'>>
-const keys = ['general.autoContinue', 'sessionView', 'titleModel', 'editor'] as const
+type Values = Required<
+  Pick<SettingsState['draft'], 'autoContinue' | 'detail' | 'titleModel' | 'editor' | 'defaultRuntimeModes'>
+>
+const keys = ['general.autoContinue', 'sessionView', 'titleModel', 'editor', 'general.defaultRuntimeMode'] as const
 type Key = (typeof keys)[number]
 type Write = { key: Key; revision: number; command: Extract<Command, { kind: 'saveSetting' | 'clearSetting' }> }
 
@@ -17,6 +19,7 @@ const defaults: Values = {
   autoContinue: false,
   titleModel: null,
   editor: 'system',
+  defaultRuntimeModes: {},
   detail: { reasoning: 'folded', toolCalls: 'folded', commandOutput: 'folded' }
 }
 
@@ -44,6 +47,19 @@ function titleFromSetting(value: unknown): TitleModelSelection | null {
   return { providerInstance: selection.providerInstance, model: selection.model, effort: selection.effort ?? null }
 }
 
+/** Only string mode ids by provider name; anything else reads as no choice, as the engine does. */
+function runtimeModesFromSetting(value: unknown): Record<string, string> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  return Object.fromEntries(
+    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+  )
+}
+
+function sameRuntimeModes(a: Record<string, string> = {}, b: Record<string, string> = {}) {
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
+}
+
 function withSetting(values: SettingsState['draft'], key: Key, value: unknown): SettingsState['draft'] {
   switch (key) {
     case 'editor':
@@ -58,6 +74,8 @@ function withSetting(values: SettingsState['draft'], key: Key, value: unknown): 
       return { ...values, detail: detailFromSetting(value) }
     case 'general.autoContinue':
       return { ...values, autoContinue: value === true }
+    case 'general.defaultRuntimeMode':
+      return { ...values, defaultRuntimeModes: runtimeModesFromSetting(value) }
   }
 }
 
@@ -69,6 +87,8 @@ function sameSetting(key: Key, a: SettingsState['draft'], b: SettingsState['draf
       return sameTitleModel(a.titleModel ?? null, b.titleModel ?? null)
     case 'general.autoContinue':
       return a.autoContinue === b.autoContinue
+    case 'general.defaultRuntimeMode':
+      return sameRuntimeModes(a.defaultRuntimeModes, b.defaultRuntimeModes)
     case 'sessionView':
       return (
         a.detail.reasoning === b.detail.reasoning &&
@@ -88,6 +108,8 @@ function settingValue(key: Key, values: SettingsState['draft']) {
       return values.detail
     case 'general.autoContinue':
       return values.autoContinue
+    case 'general.defaultRuntimeMode':
+      return values.defaultRuntimeModes ?? {}
   }
 }
 
@@ -115,6 +137,7 @@ export class RealSettings implements SettingsSource {
   private readonly listeners = new Set<() => void>()
   private readonly sequence: Record<Key, number> = {
     'general.autoContinue': -1,
+    'general.defaultRuntimeMode': -1,
     sessionView: -1,
     titleModel: -1,
     editor: -1
@@ -190,6 +213,7 @@ export class RealSettings implements SettingsSource {
       autoContinue: patch.autoContinue ?? previous.autoContinue,
       editor: patch.editor === undefined ? (previous.editor === undefined ? 'system' : previous.editor) : patch.editor,
       titleModel: patch.titleModel === undefined ? (previous.titleModel ?? null) : patch.titleModel,
+      defaultRuntimeModes: patch.defaultRuntimeModes ?? previous.defaultRuntimeModes ?? {},
       detail: { ...previous.detail, ...patch.detail }
     }
     let edited = false

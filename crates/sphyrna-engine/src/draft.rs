@@ -1,4 +1,4 @@
-use super::{Effect, Engine, State, id, model_memory};
+use super::{Effect, Engine, State, default_runtime_mode, id, model_memory};
 use sphyrna_contracts::{CommandReceipt, DraftState, EntityUpdate, ModelSelection};
 pub(super) struct DraftTarget {
     pub workspace: String,
@@ -39,13 +39,9 @@ impl Engine {
         let path = std::fs::canonicalize(&workspace)
             .ok()
             .filter(|path| path.is_dir());
-        let draft = DraftState {
+        let mut draft = DraftState {
             work_mode_revision: id(),
-            work_modes: state
-                .providers
-                .get(&instance)
-                .and_then(|p| p.work_mode_catalog())
-                .map(|c| c.default_modes),
+            work_modes: None,
             provider_instance: instance.clone(),
             project_id,
             workspace,
@@ -54,13 +50,9 @@ impl Engine {
             availability: None,
             selection: None,
             error: None,
-            runtime_mode: state
-                .providers
-                .get(&instance)
-                .and_then(|p| p.work_mode_catalog())
-                .and_then(|c| c.label(&c.default_modes))
-                .unwrap_or(descriptor.runtime_mode),
+            runtime_mode: descriptor.runtime_mode,
         };
+        default_runtime_mode::start(&mut draft, &state.providers, &state.settings);
         receipt.accepted = true;
         changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
         descriptor.requires_setup.then_some(Effect::Inspect {

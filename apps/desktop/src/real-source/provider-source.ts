@@ -79,7 +79,13 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
       questions: check?.capabilities.questions ?? false,
       steer: check?.capabilities.steering ?? false,
       plan: check?.workModeCatalog?.supportsPlan ?? false
-    }
+    },
+    runtimeModes: check?.workModeCatalog
+      ? {
+          modes: check.workModeCatalog.runtimeModes.map(({ id, label }) => ({ id, label })),
+          defaultId: check.workModeCatalog.defaultModes.runtimeMode
+        }
+      : undefined
   }
 }
 

@@ -282,3 +282,23 @@ test('a corrupt saved editor stays unselected until the user commits System', as
   )
   assert.equal(settings.read().committed.editor, 'system')
 })
+
+test('default permissions read string mode ids by provider and save the whole choice under one key (GEN-222)', async () => {
+  const key = 'general.defaultRuntimeMode'
+  const writes = []
+  const settings = source({
+    read: async () => snapshot(1, { [key]: { Codex: 'full-access', Claude: 3 } }),
+    submit: async (command) => {
+      writes.push(command)
+      return receipt(true)
+    }
+  })
+  await settings.load()
+  assert.deepEqual(settings.read().committed.defaultRuntimeModes, { Codex: 'full-access' })
+  settings.update({ defaultRuntimeModes: { ...settings.read().draft.defaultRuntimeModes, Claude: 'accept-edits' } })
+  await setImmediate()
+  assert.deepEqual(
+    writes.map((command) => [command.kind, command.setting?.key, command.setting?.value]),
+    [['saveSetting', key, { Codex: 'full-access', Claude: 'accept-edits' }]]
+  )
+})
