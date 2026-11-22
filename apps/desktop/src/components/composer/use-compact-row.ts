@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from 'react'
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 
 /**
@@ -12,26 +12,31 @@ import { flushSync } from 'react-dom'
  */
 export function useCompactRow(row: RefObject<HTMLElement | null>, layoutKey: string) {
   const [compact, setCompact] = useState(false)
+  const compactRef = useRef(compact)
+  compactRef.current = compact
 
   useLayoutEffect(() => {
     const element = row.current
     if (!element || typeof ResizeObserver === 'undefined') return
-    const check = () => {
+    const check = (sync: boolean) => {
       // Measure without the compact layout, then put React's attribute back exactly as it was.
       const shown = element.getAttribute('data-compact')
       if (shown !== null) element.removeAttribute('data-compact')
       const overflows = element.scrollWidth > element.clientWidth + 1
       if (shown !== null) element.setAttribute('data-compact', shown)
-      setCompact(overflows)
+      if (overflows === compactRef.current) return
+      compactRef.current = overflows
+      if (sync) flushSync(() => setCompact(overflows))
+      else setCompact(overflows)
     }
     // The tracks change size when a label changes; the row when the window or a panel does. A
     // hidden label changes no size, so text changes are watched as well.
-    const observer = new ResizeObserver(() => flushSync(check))
+    const observer = new ResizeObserver(() => check(true))
     observer.observe(element)
     for (const track of element.children) observer.observe(track)
-    const texts = new MutationObserver(() => flushSync(check))
+    const texts = new MutationObserver(() => check(true))
     texts.observe(element, { subtree: true, childList: true, characterData: true })
-    check()
+    check(false)
     return () => {
       observer.disconnect()
       texts.disconnect()

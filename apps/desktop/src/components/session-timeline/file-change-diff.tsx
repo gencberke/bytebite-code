@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type CSSProperties } from 'react'
+import { memo, useCallback, useMemo, useState, type CSSProperties } from 'react'
 import { DEFAULT_VIRTUAL_FILE_METRICS } from '@pierre/diffs'
 import { FileDiff, Virtualizer, WorkerPoolContextProvider } from '@pierre/diffs/react'
 import type { DiffHunkView } from './timeline-view'
@@ -85,9 +85,10 @@ const plainDiffRenderOptions = {
   lineDiffType: options.lineDiffType,
   preferredHighlighter: options.preferredHighlighter
 }
+const virtualizerConfig = { overscrollSize: 300 }
 
 /** A file-local virtualizer; the conversation retains its own scroll ownership. */
-export function FileChangeDiff({
+export const FileChangeDiff = memo(function FileChangeDiff({
   hunks = emptyHunks,
   patch,
   wrap = true,
@@ -103,25 +104,49 @@ export function FileChangeDiff({
     if (node) setLineHeight(Number.parseFloat(getComputedStyle(node).lineHeight))
   }, [])
   const sections = useMemo(() => parseFileChangePatch(patch ?? patchFromHunks(hunks)), [hunks, patch])
-  const widest = sections
-    .flatMap((file) => file.hunks)
-    .reduce(
-      (width, hunk) =>
-        Math.max(
-          width,
-          String(hunk.additionStart + Math.max(0, hunk.additionCount - 1)).length,
-          String(hunk.deletionStart + Math.max(0, hunk.deletionCount - 1)).length
+  const widest = useMemo(
+    () =>
+      sections
+        .flatMap((file) => file.hunks)
+        .reduce(
+          (width, hunk) =>
+            Math.max(
+              width,
+              String(hunk.additionStart + Math.max(0, hunk.additionCount - 1)).length,
+              String(hunk.deletionStart + Math.max(0, hunk.deletionCount - 1)).length
+            ),
+          1
         ),
-      1
-    )
-  const style = {
-    '--sphyrna-diff-gutter': `${widest + 2}ch`,
-    '--diff-view-background': surface === 'editor' ? 'var(--editor-surface)' : 'var(--chat-code-surface)',
-    '--diff-view-foreground': surface === 'editor' ? 'var(--foreground)' : 'var(--chat-code-foreground)'
-  } as CSSProperties
+    [sections]
+  )
+  const style = useMemo(
+    () =>
+      ({
+        '--sphyrna-diff-gutter': `${widest + 2}ch`,
+        '--diff-view-background': surface === 'editor' ? 'var(--editor-surface)' : 'var(--chat-code-surface)',
+        '--diff-view-foreground': surface === 'editor' ? 'var(--foreground)' : 'var(--chat-code-foreground)'
+      }) as CSSProperties,
+    [widest, surface]
+  )
   const displayOptions = useMemo(
     () => ({ ...options, overflow: wrap ? ('wrap' as const) : ('scroll' as const) }),
     [wrap]
+  )
+  const metrics = useMemo(
+    () =>
+      lineHeight
+        ? {
+            ...DEFAULT_VIRTUAL_FILE_METRICS,
+            lineHeight,
+            // Row-sized batches avoid 1.6.4 rounding the final short hunk out of view.
+            hunkLineCount: 1,
+            hunkSeparatorHeight: lineHeight,
+            spacing: 0,
+            paddingTop: 0,
+            paddingBottom: 0
+          }
+        : undefined,
+    [lineHeight]
   )
   return (
     <div
@@ -134,33 +159,19 @@ export function FileChangeDiff({
           : 'surface-inset overflow-hidden py-1 font-mono text-chat-code text-chat-code-foreground'
       }
     >
-      <Virtualizer className="max-h-72 overflow-auto" config={{ overscrollSize: 300 }}>
+      <Virtualizer className="max-h-72 overflow-auto" config={virtualizerConfig}>
         {sections.length === 0 ? (
           <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
             Line diff unavailable.
           </p>
-        ) : lineHeight ? (
+        ) : metrics ? (
           <WorkerPoolContextProvider poolOptions={plainDiffPool} highlighterOptions={plainDiffRenderOptions}>
             {sections.map((file, index) => (
-              <FileDiff
-                key={index}
-                fileDiff={file}
-                options={displayOptions}
-                metrics={{
-                  ...DEFAULT_VIRTUAL_FILE_METRICS,
-                  lineHeight,
-                  // Row-sized batches avoid 1.6.4 rounding the final short hunk out of view.
-                  hunkLineCount: 1,
-                  hunkSeparatorHeight: lineHeight,
-                  spacing: 0,
-                  paddingTop: 0,
-                  paddingBottom: 0
-                }}
-              />
+              <FileDiff key={index} fileDiff={file} options={displayOptions} metrics={metrics} />
             ))}
           </WorkerPoolContextProvider>
         ) : null}
       </Virtualizer>
     </div>
   )
-}
+})

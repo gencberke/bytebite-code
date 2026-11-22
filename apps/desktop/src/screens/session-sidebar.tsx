@@ -1,5 +1,5 @@
 import { Plus, SquarePen } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import type { Command, Project, SessionSummary } from '@/generated/contracts'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
@@ -27,6 +27,69 @@ type Props = {
   /** The provider catalog's display name for a model id, when the catalog knows it. */
   modelLabel: (model: string, providerInstance?: string) => string
 }
+
+type SidebarSessionItemProps = {
+  session: SessionSummary
+  model: string
+  current: boolean
+  underProject: boolean
+  renaming: boolean
+  onSelect: (id: string) => void
+  onRenameDone: () => void
+  onCommand: (command: Command) => Promise<boolean>
+  commandId: () => string
+  sessionActions: (session: SessionSummary) => SessionMenuActions
+}
+
+/** One memoized sidebar row so live updates to one Session do not re-render every other row. */
+const SidebarSessionItem = memo(
+  function SidebarSessionItem({
+    session,
+    model,
+    current,
+    underProject,
+    renaming,
+    onSelect,
+    onRenameDone,
+    onCommand,
+    commandId,
+    sessionActions
+  }: SidebarSessionItemProps) {
+    const row = sessionRow(session, () => model)
+    const view = { pinned: session.pinned, unread: session.unread }
+    const actions = sessionActions(session)
+    return (
+      <SessionContextMenu title={session.title} view={view} actions={actions}>
+        <div
+          data-session-row-id={session.id}
+          data-session-state={session.pendingRequests ? row.state : session.latestTurnStatus}
+          data-unread={session.unread}
+        >
+          <SessionRow
+            session={row}
+            current={current}
+            underProject={underProject}
+            onSelect={() => onSelect(session.id)}
+            renaming={renaming}
+            onRenameCancel={onRenameDone}
+            onRenameCommit={(title) => {
+              void onCommand({ kind: 'renameSession', commandId: commandId(), sessionId: session.id, title }).then(
+                onRenameDone
+              )
+            }}
+            actions={<SessionMenuButton title={session.title} view={view} actions={actions} />}
+          />
+        </div>
+      </SessionContextMenu>
+    )
+  },
+  (previous, next) =>
+    previous.session === next.session &&
+    previous.model === next.model &&
+    previous.current === next.current &&
+    previous.underProject === next.underProject &&
+    previous.renaming === next.renaming
+)
 
 /** Project view; collapse is deliberately local view state. */
 export function SessionSidebar({
@@ -74,35 +137,21 @@ export function SessionSidebar({
   }, [renaming, renamingProjectId])
   const groups = useMemo(() => sidebarProjects(projects), [projects])
   const { pinned, folders, byProject } = useMemo(() => sidebarSessions(sessions), [sessions])
-  const renderSession = (session: SessionSummary, underProject = false) => {
-    const row = sessionRow(session, modelLabel)
-    const view = { pinned: session.pinned, unread: session.unread }
-    const actions = sessionActions(session)
-    return (
-      <SessionContextMenu key={session.id} title={session.title} view={view} actions={actions}>
-        <div
-          data-session-row-id={session.id}
-          data-session-state={session.pendingRequests ? row.state : session.latestTurnStatus}
-          data-unread={session.unread}
-        >
-          <SessionRow
-            session={row}
-            current={selected === session.id}
-            underProject={underProject}
-            onSelect={() => onSelect(session.id)}
-            renaming={renaming === session.id}
-            onRenameCancel={onRenameDone}
-            onRenameCommit={(title) => {
-              void onCommand({ kind: 'renameSession', commandId: commandId(), sessionId: session.id, title }).then(
-                onRenameDone
-              )
-            }}
-            actions={<SessionMenuButton title={session.title} view={view} actions={actions} />}
-          />
-        </div>
-      </SessionContextMenu>
-    )
-  }
+  const renderSession = (session: SessionSummary, underProject = false) => (
+    <SidebarSessionItem
+      key={session.id}
+      session={session}
+      model={modelLabel(session.latestModelSelection.model, session.providerInstance)}
+      current={selected === session.id}
+      underProject={underProject}
+      renaming={renaming === session.id}
+      onSelect={onSelect}
+      onRenameDone={onRenameDone}
+      onCommand={onCommand}
+      commandId={commandId}
+      sessionActions={sessionActions}
+    />
+  )
   return (
     <SidebarContent
       nav={

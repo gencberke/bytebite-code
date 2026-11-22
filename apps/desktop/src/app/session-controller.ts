@@ -534,16 +534,17 @@ export class SessionController {
   }
   private conversationUpdate(snapshot = this.state.snapshot) {
     const conversation = this.source.conversation?.read()
-    const questionDrafts = Object.fromEntries(
-      Object.entries(this.state.questionDrafts).filter(([id]) => {
-        const question = conversation?.questions.find((q) => q.id === id)
-        if (question) return question.status === 'pending' || question.uncertain
-        // Only the selected Session's questions are loaded. An unloaded or
-        // settled Request keeps its draft until its Session is deleted.
-        const sessionId = this.questionDraftSessions.get(id)
-        return !sessionId || !snapshot || snapshot.sessions.some((session) => session.id === sessionId)
-      })
-    )
+    const entries = Object.entries(this.state.questionDrafts)
+    if (!entries.length) return { conversation, questionDrafts: this.state.questionDrafts }
+    const kept = entries.filter(([id]) => {
+      const question = conversation?.questions.find((q) => q.id === id)
+      if (question) return question.status === 'pending' || question.uncertain
+      // Only the selected Session's questions are loaded. An unloaded or
+      // settled Request keeps its draft until its Session is deleted.
+      const sessionId = this.questionDraftSessions.get(id)
+      return !sessionId || !snapshot || snapshot.sessions.some((session) => session.id === sessionId)
+    })
+    const questionDrafts = kept.length === entries.length ? this.state.questionDrafts : Object.fromEntries(kept)
     for (const id of this.questionDraftSessions.keys())
       if (!(id in questionDrafts)) this.questionDraftSessions.delete(id)
     return { conversation, questionDrafts }

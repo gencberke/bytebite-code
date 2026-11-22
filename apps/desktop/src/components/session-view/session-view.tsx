@@ -60,6 +60,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   const previousGeometry = useRef({ height: 0, client: 0 })
   const automaticTop = useRef<number | undefined>(undefined)
   const anchor = useRef<Anchor | undefined>(undefined)
+  const lastViewport = useRef<HistoryViewport | undefined>(undefined)
   const latestHistory = useRef(history)
   latestHistory.current = history
   const [awayFromEnd, setAwayFromEnd] = useState(false)
@@ -121,8 +122,9 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     }
   }, [])
   const reportViewport = useCallback(() => {
+    const onViewport = latestHistory.current?.onViewport
     const element = scroller.current
-    if (!element) return
+    if (!element || !onViewport) return
     const viewport = element.getBoundingClientRect()
     const visibleIds = [...element.querySelectorAll<HTMLElement>('[data-turn-id]')]
       .filter((row) => {
@@ -131,13 +133,26 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       })
       .map((row) => row.dataset.turnId!)
     const saved = !following.current && anchor.current?.turnId === visibleIds[0] ? anchor.current : undefined
-    latestHistory.current?.onViewport?.({
+    const next: HistoryViewport = {
       visibleIds,
       anchorId: visibleIds[0],
       anchorItemId: saved?.itemId,
       anchorEntryId: saved?.entryId,
       following: following.current
-    })
+    }
+    const previous = lastViewport.current
+    if (
+      previous &&
+      previous.following === next.following &&
+      previous.anchorId === next.anchorId &&
+      previous.anchorItemId === next.anchorItemId &&
+      previous.anchorEntryId === next.anchorEntryId &&
+      previous.visibleIds.length === next.visibleIds.length &&
+      previous.visibleIds.every((id, index) => id === next.visibleIds[index])
+    )
+      return
+    lastViewport.current = next
+    onViewport(next)
   }, [])
   const loadOlder = useCallback(() => {
     const history = latestHistory.current
@@ -249,7 +264,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       acceptScroll(geometry)
     if (following.current) scrollToEnd(element, geometry)
     else restoreAnchor()
-    previousGeometry.current = { height: element.scrollHeight, client: element.clientHeight }
+    previousGeometry.current = { height, client }
   }, [acceptScroll, restoreAnchor, scrollToEnd, recordGeometryClamp])
   const layout = useMemo(
     () => ({
@@ -269,7 +284,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     settleLayout()
     reportViewport()
     loadOlderInView()
-  })
+  }, [timeline, history, settleLayout, reportViewport, loadOlderInView])
   useEffect(() => {
     const element = content.current
     if (!element) return

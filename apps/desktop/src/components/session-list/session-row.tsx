@@ -27,11 +27,12 @@ type SessionRowProps = {
   actions?: ReactNode
 }
 
-/** Only the displayed age subscribes to ticks, and only a changed label renders again. */
+/** Only the displayed age subscribes to minute ticks, and only a changed label renders again. */
 function SessionActivityTime({ timestamp }: { timestamp: number }) {
   const clock = useContext(PresentationClock)
-  const now = clock.getSnapshot ?? clock.now
-  return useSyncExternalStore(clock.subscribe, () => activityTimeLabel(timestamp, now()))
+  const subscribe = clock.subscribeMinute ?? clock.subscribe
+  const now = clock.getMinuteSnapshot ?? clock.getSnapshot ?? clock.now
+  return useSyncExternalStore(subscribe, () => activityTimeLabel(timestamp, now()))
 }
 
 /**
