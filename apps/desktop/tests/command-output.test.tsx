@@ -83,6 +83,36 @@ test('wide logical output lines keep native wrapped geometry', async () => {
   }
 })
 
+test('completing an already open output preserves its reading position', async () => {
+  const { React, container, render, close } = await mountOutput()
+  const { ToolDetailContent } = await import('../src/components/session-timeline/tool-line')
+  const output = `${'short words '.repeat(40)}\n`.repeat(1500)
+  const css = Object.getOwnPropertyDescriptor(globalThis, 'CSS')
+  Object.defineProperty(globalThis, 'CSS', {
+    configurable: true,
+    value: { supports: () => true, escape: (value: string) => value }
+  })
+  try {
+    await render(<ToolDetailContent command="script" failed={false} output={output} />)
+    const pre = container.querySelector('pre.max-h-64')!
+    const blocks = [...pre.querySelectorAll<HTMLElement>(':scope > span')]
+    const scrollTop = 10000
+    pre.scrollTop = scrollTop
+    blocks[0]!.getBoundingClientRect = () => {
+      // WebKit clamps a pending scroll offset when its layout range shrinks.
+      if (blocks.some((block) => block.style.display === 'none')) pre.scrollTop = 0
+      return DOMRect.fromRect({ width: 600, height: 3000 })
+    }
+    await render(<ToolDetailContent command="script" failed={false} output={output} settledOutput />)
+    assert.equal(container.querySelector('pre.max-h-64'), pre)
+    assert.equal(pre.scrollTop, scrollTop)
+  } finally {
+    if (css) Object.defineProperty(globalThis, 'CSS', css)
+    else Reflect.deleteProperty(globalThis, 'CSS')
+    await close()
+  }
+})
+
 test('a ready live trim shows its drop count before the next row frame', async () => {
   const { React, container, render, close } = await mountOutput()
   const { TimelineDetailContext } = await import('../src/components/session-timeline/timeline-detail')

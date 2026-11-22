@@ -1,9 +1,10 @@
 import { Eye, FilePen, Folder, Globe, Plug, Search, SquareTerminal, Wrench } from 'lucide-react'
-import { useMemo } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { CopyButton } from './copy-button'
 import { DisclosureRow } from './disclosure-row'
+import { deferRepeatedOutput, repeatedOutputRun } from './repeated-output-layout'
 import { useFold, useTimelineDetail } from './timeline-detail'
 import type { ReactNode } from 'react'
 import type { ToolCallKind, ToolCallView } from './timeline-view'
@@ -140,7 +141,8 @@ export function ToolDetailContent({
   output,
   failed,
   outputDroppedBytes = 0,
-  copyDisabled = false
+  copyDisabled = false,
+  settledOutput = false
 }: {
   command?: string
   input?: string
@@ -148,12 +150,25 @@ export function ToolDetailContent({
   failed: boolean
   outputDroppedBytes?: number
   copyDisabled?: boolean
+  settledOutput?: boolean
 }) {
   const prefix = outputDroppedBytes
     ? `[Output truncated: ${outputDroppedBytes === 4294967295 ? 'at least ' : ''}${outputDroppedBytes} bytes dropped]\n`
     : ''
   const displayed = prefix + (output ?? '')
   const segments = useMemo(() => outputSegments(displayed), [displayed])
+  const pre = useRef<HTMLPreElement>(null)
+  const outputWasShown = useRef(false)
+  const outputId = useId()
+  const showingOutput = Boolean(displayed)
+  useLayoutEffect(() => {
+    const firstLayout = showingOutput && !outputWasShown.current
+    outputWasShown.current = showingOutput
+    // Measuring a shortened layout can clamp a reader's scroll in an already open output.
+    if (!firstLayout || !settledOutput || !segments || !pre.current) return
+    const run = repeatedOutputRun(segments)
+    if (run) return deferRepeatedOutput(pre.current, run)
+  }, [segments, settledOutput, showingOutput])
   const request = input ?? command
   if (!request && !displayed) return null
   // One well with the command or tool input above the output.
@@ -179,6 +194,8 @@ export function ToolDetailContent({
       </div>
       {displayed && (
         <pre
+          id={settledOutput && segments ? outputId : undefined}
+          ref={pre}
           className={cn(
             'max-h-64 overflow-auto px-3 pb-2 font-mono text-chat-code whitespace-pre-wrap',
             segments && '@container/command-output',

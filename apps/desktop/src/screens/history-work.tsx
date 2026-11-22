@@ -190,6 +190,7 @@ function Output({
           failed={failed}
           outputDroppedBytes={current ? droppedBytes : accepted.current}
           copyDisabled={!current}
+          settledOutput={item.completed && current}
         />
       ) : null}
     </HistoryContent>

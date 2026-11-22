@@ -237,8 +237,11 @@ decoded body, charge only the added and removed JSON bytes and leave the
 surviving text unencoded.
 When the retained command output trims its start, its large-text display blocks
 stay mounted and show the updated literal text and dropped-byte notice.
-Offscreen layout deferral applies where the entire monospace ASCII line fits.
-Wrapped output keeps its actual scroll range from the first layout.
+Offscreen layout deferral uses the logical line height where the entire
+monospace ASCII line fits. On first opening settled output, a run of identical
+blocks can use one measured height at the matching width and font size, if
+the block has no horizontal overflow. Wrapped output keeps its actual scroll
+range. Completing an already open output does not remeasure its blocks.
 A ready append carries the matching dropped-byte count while the visible row
 waits for its next frame.
 The Engine updates the affected live text descriptor in place and publishes its
