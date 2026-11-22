@@ -1064,7 +1064,10 @@ pending fixtures are captured after core resource sampling has finished.
 PH9 also requires the existing engine real-store/decode/index/rollback checks;
 the native alias alone is insufficient. Native sampling every 500 ms attributes
 only exact host/WebContent PIDs; RSS is not heap or the serialized cache budget,
-and sampled CPU is not a percentile or input-latency benchmark. A read-only
+and sampled CPU is not a percentile or input-latency benchmark. Sampling skips
+intervals while a prior sample is still pending. A lost process fails its run
+and lets the measurement series continue. Both PIDs and process start times
+stay fixed across phases in one WebDriver session. A read-only
 acceptance getter/trace supplies diagnostics, never behavior input. Arbitrarily
 large unfinished provider memory and a giant Markdown renderer are not promised.
 
