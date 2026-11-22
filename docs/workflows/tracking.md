@@ -71,7 +71,11 @@ milestone is unscheduled.
    without finishing, move the issue back to Todo, add a "Paused" trail line and
    write in the summary who stopped, why, the exact next step and whether
    uncommitted work is in the tree. Do not post an update per tool call or
-   an artificial daily report.
+   an artificial daily report. No hook reminds you of this: after each commit,
+   and before you end a turn that leaves changes in the tree, bring every issue
+   the work touches (its state, summary and trail) and the owning documents up
+   to date, or say in one line why nothing applies. A commit that implements a
+   Backlog or Todo issue moves that issue too.
 3. **Finish.** Commit the finished work yourself once its checks pass. Commits
    name the issue and follow the [Git rules](../working-agreement.md#git). Then
    replace the summary with a `## Result` of three lines: what the user can now
