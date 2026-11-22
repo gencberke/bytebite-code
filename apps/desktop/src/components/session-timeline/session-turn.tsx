@@ -24,7 +24,11 @@ export function SessionTurn({ user, bar, work, kept, answer, defaultExpanded = f
     <section data-slot="session-turn" className="flex flex-col gap-3">
       {user}
       <TurnBar bar={bar} expanded={expanded} onToggle={() => setExpanded((value) => !value)} />
-      {showWork && <div className="flex flex-col gap-1">{work}</div>}
+      {showWork && (
+        <div data-slot="turn-work" className="flex flex-col gap-1">
+          {work}
+        </div>
+      )}
       {kept}
       {answer}
     </section>

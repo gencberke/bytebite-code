@@ -12,7 +12,7 @@ function Spinner({ className, ...props }: ComponentProps<typeof LoaderCircle>) {
       data-slot="spinner"
       aria-hidden="true"
       // Width and height rather than `size-4`: a button sizes the icons that name no size of their own.
-      className={cn('h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none', className)}
+      className={cn('h-4 w-4 shrink-0 animate-spin motion-safe:will-change-transform motion-reduce:animate-none', className)}
       {...props}
     />
   )
@@ -25,7 +25,7 @@ function WorkingRing({ className, ...props }: ComponentProps<'span'>) {
       data-slot="working-ring"
       aria-hidden="true"
       className={cn(
-        'block size-3 shrink-0 animate-spin rounded-full border-2 border-agent-working border-t-transparent motion-reduce:animate-none',
+        'block size-3 shrink-0 animate-spin rounded-full border-2 border-agent-working border-t-transparent motion-safe:will-change-transform motion-reduce:animate-none',
         className
       )}
       {...props}

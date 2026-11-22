@@ -760,6 +760,7 @@
 @utility text-breathe {
   @variant motion-safe {
     animation: text-breathe 2.2s ease-in-out infinite;
+    will-change: opacity;
   }
 }
 
@@ -1237,4 +1238,28 @@
   :where(button:disabled) {
     cursor: default;
   }
+}
+
+/*
+ * Keep WebKit's transcript scroller from allocating a single full-height IOSurface backing store
+ * that resizes and misses IOSurfacePool on every streamed line. Settled turns hold one static
+ * layer each; a live turn promotes only its leaf blocks so growing prose resizes only its active
+ * block layer rather than repainting the whole transcript.
+ */
+[data-slot='history-scroll'] > div > :not([data-turn-id]),
+[data-slot='history-scroll'] [data-turn-id]:not([data-turn-status='working'], [data-turn-status='stopping']),
+[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='session-turn'] > :not([data-slot='turn-work']),
+[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='turn-work'] > :not(.contents),
+[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='turn-work'] [data-slot='tool-run'],
+[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='turn-work'] [data-slot='history-content'],
+[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='turn-work'] [data-item-id]:not(:has([data-slot='assistant-message'])),
+[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='chat-markdown'] > *,
+[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='assistant-message'] > :not([data-slot='chat-markdown']) {
+  transform: translateZ(0);
+}
+
+/* Pause background shell animations while a modal covers the window (Settings, dialogs, preview). */
+[data-slot='app-shell'][data-covered],
+[data-slot='app-shell'][data-covered] * {
+  animation-play-state: paused !important;
 }
