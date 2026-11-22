@@ -20,6 +20,10 @@ export function useSessionPaging(
   )
   const latestIntent = useRef<{ view: SessionHistoryState; done: Promise<void> } | undefined>(undefined)
   const following = useRef(true)
+  // The reader's last viewport while a latest read owned the view. SessionView reports each
+  // distinct viewport once, so it is applied when that read ends instead of being lost.
+  const heldViewport = useRef<HistoryViewport | undefined>(undefined)
+  const applyViewport = useRef<(viewport: HistoryViewport) => void>(() => {})
   // The older cursor already read without reader input; a read that adds nothing never repeats itself.
   const inViewCursor = useRef<string | undefined>(undefined)
   const [pending, setPending] = useState<'before' | 'after' | 'latest'>()
@@ -71,6 +75,7 @@ export function useSessionPaging(
   useEffect(() => {
     running.current = undefined
     inViewCursor.current = undefined
+    heldViewport.current = undefined
     setPending(undefined)
     setFailure(undefined)
     // A same-Session resync preserves the reader's following/anchor intent.
@@ -89,7 +94,11 @@ export function useSessionPaging(
         if (await load({ kind: 'latest' }, true)) following.current = true
       })
       .finally(() => {
-        if (latestIntent.current === intent) latestIntent.current = undefined
+        if (latestIntent.current !== intent) return
+        latestIntent.current = undefined
+        const held = heldViewport.current
+        heldViewport.current = undefined
+        if (held && current.current === history) applyViewport.current(held)
       })
     return intent.done
   }, [history, load])
@@ -117,7 +126,10 @@ export function useSessionPaging(
   }, [last?.hasNewer, last?.afterCursor, load, failure?.kind, jumpLatest])
   const onViewport = useCallback(
     (viewport: HistoryViewport) => {
-      if (latestIntent.current?.view === history) return
+      if (latestIntent.current?.view === history) {
+        heldViewport.current = viewport
+        return
+      }
       following.current = viewport.following
       controller.setHistoryAnchor(viewport.anchorId, viewport.anchorItemId, viewport.anchorEntryId)
       if (!history || running.current?.view === history) return
@@ -126,6 +138,7 @@ export function useSessionPaging(
     },
     [history, controller]
   )
+  applyViewport.current = onViewport
   useEffect(() => {
     if (following.current && last?.hasNewer && !pending && !failure) loadNewer()
   }, [revision, last?.hasNewer, pending, failure, loadNewer])
