@@ -395,7 +395,7 @@ user-visible result prefix (Worked for / Interrupted after / Failed after), with
 elapsed time left variable. Failed alerts must be displayed. The gated Stop also
 checks visible Stopping text; C6-menu checks restored interrupted history after application-menu Quit and relaunch, with the
 accepted user message retained, unfinished assistant text omitted, the Application closed alert shown and no provider
-started beyond the one passive startup check (D-24). C1-stream streams three deltas before the completed Item and checks
+started beyond the one passive startup check (D-24) and the plan limits read that follows it (usage-limits spec). C1-stream streams three deltas before the completed Item and checks
 each chunk appears exactly once and one provider process served the Turn. Per-scenario result JSON records the observed visible text in addition
 to engine-state diagnostics.
 
