@@ -16,9 +16,10 @@ native Git. Include external edits, staged/unstaged tracked paths and ordinary
 nonignored untracked files. Do not attribute edits to a provider or Turn. No
 checkpoint, staging, initialization, commit, branch or ref operation is added.
 
-The engine resolves the workspace from Session identity. The renderer supplies
-only a Session ID; a query runs outside the engine state lock and verifies the
-Session/epoch/workspace binding before returning. Rust generates the wire types.
+The engine resolves the workspace from Session identity. The renderer selects a
+Session ID and whether it needs patch bodies. The query runs outside the engine
+state lock and verifies the Session/epoch/workspace binding before returning.
+Rust generates the wire types.
 The existing checkpoint library supplies the Git boundary; capture is never used.
 The saved workspace path names a canonical directory. A redirected saved path
 is unavailable for Changes, and a non-directory path is rejected before the
@@ -83,7 +84,12 @@ while opening the resolved path.
 
 A selected-Session cache is independent of history. Opening the side panel,
 entering Changes from its tool list, Refresh and relevant terminal work trigger
-a read. Entering Changes while a read is in flight uses that read. Coalesce
+a read. The tool list requests counts and availability without patch bodies.
+The same size, encoding and preview rules determine which counts it can show.
+Opening Changes requests current patch bodies. If a full read is in flight it
+serves both views. If a counts read is in flight and Changes is still open when
+it finishes, its result serves the panel when no file has a patch to show.
+Otherwise the source follows it with one full read. Coalesce
 overlapping refreshes with one trailing read. During a refresh, keep the last
 result for the same Session and workspace visible so open diffs keep their
 position. A failed refresh shows the error. Selection, workspace replacement,

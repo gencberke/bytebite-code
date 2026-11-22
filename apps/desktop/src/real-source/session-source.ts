@@ -87,7 +87,9 @@ export function createRealSessionSource(): SessionSource & {
   const providers = new RealProviders(submit)
   const conversation = createRealConversationSource(submit)
   const workControl = createRealWorkControlSource(submit)
-  const workspaceChanges = new RealWorkspaceChanges((sessionId) => invoke('read_workspace_changes', { sessionId }))
+  const workspaceChanges = new RealWorkspaceChanges((sessionId, countsOnly) =>
+    invoke('read_workspace_changes', { sessionId, countsOnly })
+  )
   const settingsStore = new SettingsStore(
     submit,
     () => invoke('read_settings'),

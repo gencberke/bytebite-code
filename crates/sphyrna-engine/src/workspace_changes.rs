@@ -3,10 +3,31 @@ use sphyrna_contracts::{WorkspaceChangesData, WorkspaceChangesSnapshot};
 use std::path::Path;
 
 impl Engine {
-    /// Resolve authority briefly, then keep Git/process I/O outside the writer lock.
     pub fn read_workspace_changes(
         &self,
         session_id: &str,
+    ) -> Result<WorkspaceChangesSnapshot, String> {
+        self.workspace_changes_snapshot(
+            session_id,
+            sphyrna_checkpoint::read_saved_session_workspace_changes,
+        )
+    }
+
+    pub fn read_workspace_change_counts(
+        &self,
+        session_id: &str,
+    ) -> Result<WorkspaceChangesSnapshot, String> {
+        self.workspace_changes_snapshot(
+            session_id,
+            sphyrna_checkpoint::read_saved_session_workspace_change_counts,
+        )
+    }
+
+    /// Both projections resolve the same Session binding and perform Git I/O outside the lock.
+    fn workspace_changes_snapshot(
+        &self,
+        session_id: &str,
+        read: fn(&Path) -> sphyrna_checkpoint::Result<WorkspaceChangesData>,
     ) -> Result<WorkspaceChangesSnapshot, String> {
         let (epoch, workspace) = {
             let state = self.0.lock_state()?;
@@ -18,8 +39,7 @@ impl Engine {
                 message: "This Session has no workspace folder.".into(),
             }
         } else {
-            sphyrna_checkpoint::read_saved_session_workspace_changes(Path::new(&workspace))
-                .map_err(|error| error.to_string())?
+            read(Path::new(&workspace)).map_err(|error| error.to_string())?
         };
         let state = self.0.lock_state()?;
         if state.epoch != epoch

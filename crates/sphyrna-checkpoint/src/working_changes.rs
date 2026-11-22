@@ -6,7 +6,7 @@ use std::path::Path;
 pub fn read_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> {
     #[cfg(unix)]
     {
-        current::read(workspace, false)
+        current::read(workspace, false, true)
     }
     #[cfg(not(unix))]
     {
@@ -21,7 +21,21 @@ pub fn read_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> 
 pub fn read_saved_session_workspace_changes(workspace: &Path) -> Result<WorkspaceChangesData> {
     #[cfg(unix)]
     {
-        current::read(workspace, true)
+        current::read(workspace, true, true)
+    }
+    #[cfg(not(unix))]
+    {
+        read_workspace_changes(workspace)
+    }
+}
+
+/// Read the same workspace counts and availability without retaining patch bodies.
+pub fn read_saved_session_workspace_change_counts(
+    workspace: &Path,
+) -> Result<WorkspaceChangesData> {
+    #[cfg(unix)]
+    {
+        current::read(workspace, true, false)
     }
     #[cfg(not(unix))]
     {
@@ -31,6 +45,8 @@ pub fn read_saved_session_workspace_changes(workspace: &Path) -> Result<Workspac
 
 #[cfg(unix)]
 mod current {
+    mod diff_batch;
+
     use super::*;
     use crate::{
         CheckpointError,
@@ -38,6 +54,7 @@ mod current {
         read_context::{self, Prepared, ReadContext},
         working_file,
     };
+    use diff_batch::{DIFF_BATCH, batchable, read_batch};
     use sphyrna_contracts::{
         WorkspaceChangeKind as Kind, WorkspaceChangeLayer as Layer, WorkspaceFileChange,
         WorkspacePatchAvailability as Availability,
@@ -300,14 +317,23 @@ mod current {
         Some((additions, deletions))
     }
 
-    fn patch(entry: &mut Entry, output: ReadOutput) -> Result<()> {
+    struct Patch<'a> {
+        stats: &'a [u8],
+        body: &'a [u8],
+    }
+
+    fn patch_limit(entry: &mut Entry) {
+        mark(
+            &mut entry.file,
+            Availability::Large,
+            "This diff exceeds the preview limit.",
+        );
+    }
+
+    fn single_patch(entry: &mut Entry, output: ReadOutput, include_patch: bool) -> Result<usize> {
         if output.limited {
-            mark(
-                &mut entry.file,
-                Availability::Large,
-                "This diff exceeds the preview limit.",
-            );
-            return Ok(());
+            patch_limit(entry);
+            return Ok(0);
         }
         let data = git_read::checked(output)?;
         if data.is_empty() {
@@ -316,30 +342,36 @@ mod current {
                 Availability::Metadata,
                 "No line diff for this file metadata change.",
             );
-            return Ok(());
+            return Ok(0);
         }
-        let end = data
-            .iter()
-            .position(|byte| *byte == 0)
+        let mut parts = data.splitn(2, |byte| *byte == 0);
+        let stats = parts.next().unwrap_or_default();
+        let body = parts
+            .next()
+            .and_then(|body| body.strip_prefix(&[0]))
             .ok_or_else(|| invalid("Missing Git diff counts"))?;
-        let mut stats = data[..end].splitn(3, |byte| *byte == b'\t');
+        patch(entry, Patch { stats, body }, include_patch)
+    }
+
+    fn patch(entry: &mut Entry, patch: Patch<'_>, include_patch: bool) -> Result<usize> {
+        let Patch { stats, body } = patch;
+        let mut stats = stats.splitn(3, |byte| *byte == b'\t');
         let added = stats
             .next()
             .ok_or_else(|| invalid("Invalid Git diff counts"))?;
         let removed = stats
             .next()
             .ok_or_else(|| invalid("Invalid Git diff counts"))?;
-        let body = data[end + 1..]
-            .strip_prefix(&[0])
-            .filter(|_| stats.next() == Some(entry.path.as_bytes()))
-            .ok_or_else(|| invalid("Git returned a diff for an unexpected path"))?;
+        if stats.next() != Some(entry.path.as_bytes()) {
+            return Err(invalid("Git returned a diff for an unexpected path"));
+        }
         if added == b"-" || removed == b"-" {
             mark(
                 &mut entry.file,
                 Availability::Binary,
                 "Binary file changed.",
             );
-            return Ok(());
+            return Ok(0);
         }
         let Ok(body) = std::str::from_utf8(body) else {
             mark(
@@ -347,7 +379,7 @@ mod current {
                 Availability::Binary,
                 "Binary or non-UTF-8 file.",
             );
-            return Ok(());
+            return Ok(0);
         };
         (entry.file.additions, entry.file.deletions) = if entry.type_changed {
             let Some(counts) = type_change_counts(body) else {
@@ -356,7 +388,7 @@ mod current {
                     Availability::Binary,
                     "Binary file changed.",
                 );
-                return Ok(());
+                return Ok(0);
             };
             counts
         } else {
@@ -375,16 +407,19 @@ mod current {
                 Availability::Metadata,
                 "Only file metadata changed.",
             );
-            return Ok(());
+            return Ok(0);
         }
-        entry.file.patch = Some(body.to_owned());
-        Ok(())
+        if include_patch {
+            entry.file.patch = Some(body.to_owned());
+        }
+        Ok(body.len())
     }
     fn untracked(
         entry: &mut Entry,
         file: working_file::WorkingFile,
         remaining: usize,
-    ) -> Result<()> {
+        include_patch: bool,
+    ) -> Result<usize> {
         let bytes = file.bytes;
         let Ok(body) = std::str::from_utf8(&bytes) else {
             mark(
@@ -392,7 +427,7 @@ mod current {
                 Availability::Binary,
                 "Binary or non-UTF-8 file.",
             );
-            return Ok(());
+            return Ok(0);
         };
         if bytes.contains(&0) {
             mark(
@@ -400,7 +435,7 @@ mod current {
                 Availability::Binary,
                 "Binary file changed.",
             );
-            return Ok(());
+            return Ok(0);
         }
         let lines = body.split_terminator('\n');
         let line_count = lines.clone().count();
@@ -409,7 +444,7 @@ mod current {
             .map_err(|_| invalid("File has too many lines"))?;
         if line_count == 0 {
             mark(&mut entry.file, Availability::Metadata, "Empty new file.");
-            return Ok(());
+            return Ok(0);
         }
         let name = entry
             .path
@@ -435,7 +470,10 @@ mod current {
                 Availability::Large,
                 "Workspace preview limit reached.",
             );
-            return Ok(());
+            return Ok(0);
+        }
+        if !include_patch {
+            return Ok(patch_size);
         }
         let mut patch = String::with_capacity(patch_size);
         patch.push_str(&header);
@@ -448,6 +486,57 @@ mod current {
             patch.push_str(NO_NEWLINE);
         }
         entry.file.patch = Some(patch);
+        Ok(patch_size)
+    }
+
+    fn tracked_diff(git: &ReadContext, entries: &[Entry], deadline: Instant) -> Result<ReadOutput> {
+        let mut args = vec!["--no-literal-pathspecs", "diff"];
+        if entries[0].file.layer == Layer::Staged {
+            args.push("--cached");
+        }
+        args.extend([
+            "--numstat",
+            "-z",
+            "--patch",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-renames",
+            "--ignore-submodules=dirty",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--",
+        ]);
+        let pathspecs: Vec<_> = entries
+            .iter()
+            .flat_map(|entry| {
+                [
+                    format!(":(top,literal){}", entry.path),
+                    exclude_descendants(&entry.path),
+                ]
+            })
+            .collect();
+        args.extend(pathspecs.iter().map(String::as_str));
+        git.run(&args, None, PATCH_BYTES * entries.len(), deadline)
+    }
+
+    fn blobs_fit(entry: &Entry, sizes: &HashMap<String, u64>) -> bool {
+        [&entry.old, &entry.new]
+            .into_iter()
+            .flatten()
+            .all(|id| sizes.get(id).is_none_or(|size| *size <= FILE_BYTES as u64))
+    }
+
+    fn needs_stamp(entry: &Entry) -> bool {
+        entry.file.layer == Layer::Unstaged && entry.file.change != Kind::Deleted
+    }
+
+    fn verify_stamp(root: &File, entry: &Entry, before: Option<working_file::Stamp>) -> Result<()> {
+        if let Some(before) = before
+            && working_file::stamp(root, Path::new(&entry.path)).ok() != Some(before)
+        {
+            return Err(changed());
+        }
         Ok(())
     }
 
@@ -501,7 +590,11 @@ mod current {
         Ok(directory)
     }
 
-    pub(super) fn read(workspace: &Path, saved_session: bool) -> Result<WorkspaceChangesData> {
+    pub(super) fn read(
+        workspace: &Path,
+        saved_session: bool,
+        include_patch: bool,
+    ) -> Result<WorkspaceChangesData> {
         let selected_workspace = workspace;
         let Ok(workspace) = workspace.canonicalize() else {
             return Ok(WorkspaceChangesData::Unavailable {
@@ -574,16 +667,40 @@ mod current {
         entries.sort_by(|left, right| left.file.path.cmp(&right.file.path));
         let sizes = sizes(&git, &entries, deadline)?;
         let mut total = 0;
-        for entry in &mut entries {
+        let mut start = 0;
+        let mut batch_end = 0;
+        while start < entries.len() {
+            let remaining = TOTAL_BYTES - total;
+            if start >= batch_end {
+                let batch_length = entries[start..]
+                    .iter()
+                    .take(DIFF_BATCH.min(remaining / PATCH_BYTES))
+                    .take_while(|entry| batchable(entry, &entries[start].file.layer, &sizes))
+                    .count();
+                batch_end = start + batch_length;
+                if batch_length > 1
+                    && let Some(bytes) = read_batch(
+                        &git,
+                        &root_fd,
+                        &mut entries[start..batch_end],
+                        include_patch,
+                        deadline,
+                        #[cfg(test)]
+                        &root,
+                    )?
+                {
+                    total += bytes;
+                    start = batch_end;
+                    continue;
+                }
+            }
+
+            let entry = &mut entries[start];
+            start += 1;
             if entry.file.availability != Availability::Ready {
                 continue;
             }
-            if total >= TOTAL_BYTES
-                || [&entry.old, &entry.new]
-                    .into_iter()
-                    .flatten()
-                    .any(|id| sizes.get(id).is_some_and(|size| *size > FILE_BYTES as u64))
-            {
+            if remaining == 0 || !blobs_fit(entry, &sizes) {
                 mark(
                     &mut entry.file,
                     Availability::Large,
@@ -591,29 +708,34 @@ mod current {
                 );
                 continue;
             }
-            if entry.file.layer == Layer::Untracked {
+            let bytes = if entry.file.layer == Layer::Untracked {
                 match working_file::read(&root_fd, Path::new(&entry.path), FILE_BYTES) {
-                    Ok(Some(bytes)) => {
-                        untracked(entry, bytes, PATCH_BYTES.min(TOTAL_BYTES - total))?
+                    Ok(Some(file)) => {
+                        untracked(entry, file, PATCH_BYTES.min(remaining), include_patch)?
                     }
-                    Ok(None) => mark(
-                        &mut entry.file,
-                        Availability::Large,
-                        "This file exceeds the preview limit.",
-                    ),
-                    Err(error) => mark(
-                        &mut entry.file,
-                        Availability::Unsupported,
-                        &error.to_string(),
-                    ),
+                    Ok(None) => {
+                        mark(
+                            &mut entry.file,
+                            Availability::Large,
+                            "This file exceeds the preview limit.",
+                        );
+                        0
+                    }
+                    Err(error) => {
+                        mark(
+                            &mut entry.file,
+                            Availability::Unsupported,
+                            &error.to_string(),
+                        );
+                        0
+                    }
                 }
             } else {
-                // Git status records no working-tree identity, so an edit during
-                // `git diff` can leave both listings equal; compare the file itself.
-                let mut working_stamp = None;
-                if entry.file.layer == Layer::Unstaged && entry.file.change != Kind::Deleted {
+                // Git status cannot detect an edit to an already modified
+                // file. Verify its no-follow metadata across Git's read.
+                let before = if needs_stamp(entry) {
                     match working_file::diff_stamp(&root_fd, Path::new(&entry.path), FILE_BYTES) {
-                        Ok(Some(stamp)) => working_stamp = Some(stamp),
+                        Ok(Some(stamp)) => Some(stamp),
                         Ok(None) => {
                             mark(
                                 &mut entry.file,
@@ -632,48 +754,23 @@ mod current {
                             continue;
                         }
                     }
-                }
-                let pathspec = format!(":(top,literal){}", entry.path);
-                let exclude = exclude_descendants(&entry.path);
-                let mut args = vec!["--no-literal-pathspecs", "diff"];
-                if entry.file.layer == Layer::Staged {
-                    args.push("--cached");
-                }
-                args.extend([
-                    "--numstat",
-                    "-z",
-                    "--patch",
-                    "--no-ext-diff",
-                    "--no-textconv",
-                    "--no-color",
-                    "--no-renames",
-                    "--ignore-submodules=dirty",
-                    "--src-prefix=a/",
-                    "--dst-prefix=b/",
-                    "--",
-                    &pathspec,
-                    &exclude,
-                ]);
-                let output = git.run(&args, None, PATCH_BYTES, deadline)?;
+                } else {
+                    None
+                };
+                let output = tracked_diff(&git, std::slice::from_ref(entry), deadline)?;
                 #[cfg(test)]
                 tests::after_diff(&root.join(&entry.path));
-                if let Some(before) = working_stamp
-                    && working_file::stamp(&root_fd, Path::new(&entry.path)).ok() != Some(before)
-                {
-                    return Err(changed());
-                }
-                patch(entry, output)?;
-            }
-            if let Some(body) = &entry.file.patch {
-                if body.len() > PATCH_BYTES || total + body.len() > TOTAL_BYTES {
-                    mark(
-                        &mut entry.file,
-                        Availability::Large,
-                        "Workspace preview limit reached.",
-                    );
-                } else {
-                    total += body.len();
-                }
+                verify_stamp(&root_fd, entry, before)?;
+                single_patch(entry, output, include_patch)?
+            };
+            if bytes > remaining {
+                mark(
+                    &mut entry.file,
+                    Availability::Large,
+                    "Workspace preview limit reached.",
+                );
+            } else {
+                total += bytes;
             }
         }
         let after =
@@ -734,17 +831,23 @@ mod current {
             git(&root, &["config", "user.name", "Sphyrna test"]);
             git(&root, &["config", "user.email", "test@example.invalid"]);
             std::fs::write(root.join("tracked"), "before\n").unwrap();
+            std::fs::write(root.join("second"), "first\n").unwrap();
             git(&root, &["add", "."]);
             git(&root, &["commit", "-qm", "baseline"]);
             std::fs::write(root.join("tracked"), "after\n").unwrap();
+            std::fs::write(root.join("second"), "second\n").unwrap();
             assert!(matches!(
-                read(&root, false),
+                read(&root, false, true),
                 Ok(WorkspaceChangesData::Ready { .. })
             ));
 
             // Same size and still modified: the status listing cannot see it.
-            AFTER_DIFF.set(Some(|file| std::fs::write(file, "later\n").unwrap()));
-            let result = read(&root, false);
+            AFTER_DIFF.set(Some(|file| {
+                if file.ends_with("tracked") {
+                    std::fs::write(file, "later\n").unwrap();
+                }
+            }));
+            let result = read(&root, false, true);
             AFTER_DIFF.set(None);
             assert!(
                 matches!(result, Err(CheckpointError::WorkspaceChanged(_))),

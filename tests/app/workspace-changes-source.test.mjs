@@ -10,7 +10,7 @@ const tick = () => new Promise((resolve) => setImmediate(resolve))
 function fixture() {
   const requests = []
   const source = new RealWorkspaceChanges(
-    (id) => new Promise((resolve, reject) => requests.push({ id, resolve, reject }))
+    (id, countsOnly) => new Promise((resolve, reject) => requests.push({ id, countsOnly, resolve, reject }))
   )
   /** @type {(epoch?: string, sessions?: WirePart<SessionSummary>[]) => void} */
   const snapshot = (
@@ -29,7 +29,7 @@ const reply = (id, name = 'current', epoch = 'e1', workspace = `/${id}`) =>
     epoch,
     sessionId: id,
     workspace,
-    data: { kind: 'ready', truncated: false, files: [{ path: name }] }
+    data: { kind: 'ready', truncated: false, files: [{ path: name, availability: 'ready' }] }
   })
 
 test('A→B→A fences the old result and reads only the latest selected workspace', async () => {
@@ -94,16 +94,98 @@ test('returning to Changes from the tools list refreshes the same workspace once
   assert.equal(/** @type {ReadyChanges} */ (source.read().snapshot.data).files[0].path, 'edited while in tools')
 })
 
-test('opening Changes while the tools list is loading shares its in-flight read', async () => {
+test('opening Changes while the tools list is loading waits for a full read', async () => {
   const { source, requests } = fixture()
   source.open('a', false)
   await tick()
   source.open('a', true)
-  requests[0].resolve(reply('a'))
+  requests[0].resolve(reply('a', 'counts-only'))
+  await tick()
+  assert.deepEqual(
+    requests.map(({ countsOnly }) => countsOnly),
+    [true, false]
+  )
+  assert.equal(source.read().pending, true)
+  assert.equal(source.read().snapshot, undefined)
+  requests[1].resolve(reply('a', 'detail'))
+  await tick()
+  assert.equal(source.read().pending, false)
+  assert.equal(source.read().countsOnly, false)
+  assert.equal(/** @type {ReadyChanges} */ (source.read().snapshot.data).files[0].path, 'detail')
+})
+
+test('a clean counts read in flight supplies the full panel, but re-entering still refreshes', async () => {
+  const { source, requests } = fixture()
+  source.open('a')
+  await tick()
+  source.open('a', true)
+  const clean = reply('a')
+  clean.data = { kind: 'ready', files: [], truncated: false }
+  requests[0].resolve(clean)
   await tick()
   assert.equal(requests.length, 1)
   assert.equal(source.read().pending, false)
-  assert.equal(/** @type {ReadyChanges} */ (source.read().snapshot.data).files[0].path, 'current')
+  assert.equal(source.read().countsOnly, false)
+  assert.equal(source.read().snapshot, clean)
+
+  source.open('a', false)
+  source.open('a', true)
+  await tick()
+  assert.deepEqual(
+    requests.map(({ countsOnly }) => countsOnly),
+    [true, false]
+  )
+})
+
+test('opening Changes after a completed counts read requests current details', async () => {
+  const { source, requests } = fixture()
+  source.open('a')
+  await tick()
+  const counts = reply('a', 'before a workspace edit')
+  requests[0].resolve(counts)
+  await tick()
+  assert.equal(source.read().snapshot, counts)
+  assert.equal(source.read().countsOnly, true)
+
+  source.open('a', true)
+  await tick()
+  assert.equal(requests[1].countsOnly, false)
+  assert.equal(source.read().countsOnly, true, 'the retained snapshot is counts-only until details settle')
+  requests[1].resolve(reply('a', 'after the edit'))
+  await tick()
+  assert.equal(source.read().countsOnly, false)
+  assert.equal(/** @type {ReadyChanges} */ (source.read().snapshot.data).files[0].path, 'after the edit')
+})
+
+test('briefly opening Changes then returning to tools uses the counts read already in flight', async () => {
+  const { source, requests } = fixture()
+  source.open('a')
+  await tick()
+  source.open('a', true)
+  source.open('a', false)
+  const counts = reply('a')
+  requests[0].resolve(counts)
+  await tick()
+  assert.equal(requests.length, 1)
+  assert.equal(source.read().pending, false)
+  assert.equal(source.read().snapshot, counts)
+  assert.equal(source.read().countsOnly, true)
+})
+
+test('an in-flight detail read serves both views', async () => {
+  const { source, requests } = fixture()
+  source.open('a', true)
+  await tick()
+  source.open('a', false)
+  source.open('a', true)
+  requests[0].resolve(reply('a'))
+  await tick()
+  assert.deepEqual(
+    requests.map(({ countsOnly }) => countsOnly),
+    [false]
+  )
+  assert.equal(source.read().pending, false)
+  assert.equal(source.read().countsOnly, false)
 })
 
 test('a refresh keeps the displayed snapshot only while waiting for its outcome', async () => {

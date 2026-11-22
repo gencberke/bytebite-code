@@ -12,8 +12,8 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
   private showingChanges = false
   private closed = false
 
-  private readonly query: (sessionId: string) => Promise<WorkspaceChangesSnapshot>
-  constructor(query: (sessionId: string) => Promise<WorkspaceChangesSnapshot>) {
+  private readonly query: (sessionId: string, countsOnly: boolean) => Promise<WorkspaceChangesSnapshot>
+  constructor(query: (sessionId: string, countsOnly: boolean) => Promise<WorkspaceChangesSnapshot>) {
     this.query = query
   }
 
@@ -63,8 +63,8 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
     const enteringChanges = !!sessionId && showingChanges && !this.showingChanges
     this.showingChanges = !!sessionId && showingChanges
     if (sessionId === this.state.sessionId) {
-      // An opening read already supplies the list. A tool switch need not
-      // schedule a second full query while that read is in flight.
+      // An in-flight detail read serves both views. If a counts read is
+      // in flight, pump checks whether its result needs patch bodies.
       if (enteringChanges && !this.state.pending) this.refresh()
       return
     }
@@ -74,10 +74,10 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
     this.pump()
   }
   refresh = () => {
-    const { sessionId, pending, snapshot } = this.state
+    const { sessionId, pending, snapshot, countsOnly } = this.state
     if (this.closed || !sessionId) return
     this.queued = true
-    if (!pending) this.publish({ sessionId, pending: true, snapshot })
+    if (!pending) this.publish({ sessionId, pending: true, snapshot, countsOnly })
     this.pump()
   }
   private pump() {
@@ -92,21 +92,33 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
     }
     const token = this.generation
     const active = () => !this.closed && this.generation === token && this.state.sessionId === id
+    const countsOnly = !this.showingChanges
     this.running = true
     void Promise.resolve()
-      .then(() => this.query(id))
-      .then((snapshot) => {
-        if (!active() || this.queued) return
+      .then(() => this.query(id, countsOnly))
+      .then((snapshot): WorkspaceChangesState => {
         if (snapshot.sessionId !== id || snapshot.epoch !== context.epoch || snapshot.workspace !== workspace)
           throw new Error('Workspace changed while reading. Refresh to try again.')
-        this.publish({ sessionId: id, pending: false, snapshot })
+        return { sessionId: id, pending: false, snapshot, countsOnly }
       })
-      .catch((error) => {
-        if (active() && !this.queued)
-          this.publish({ sessionId: id, pending: false, error: error instanceof Error ? error.message : String(error) })
-      })
-      .finally(() => {
+      .catch((error): WorkspaceChangesState => ({
+        sessionId: id,
+        pending: false,
+        countsOnly,
+        error: error instanceof Error ? error.message : String(error)
+      }))
+      .then((result) => {
         this.running = false
+        if (active() && !this.queued) {
+          if (countsOnly && this.showingChanges) {
+            const data = result.snapshot?.data
+            // A clean, unavailable or previewless workspace already has its full result.
+            if (data && (data.kind !== 'ready' || data.files.every((file) => file.availability !== 'ready')))
+              result.countsOnly = false
+            else this.queued = true
+          }
+          if (!this.queued) this.publish(result)
+        }
         this.pump()
       })
   }

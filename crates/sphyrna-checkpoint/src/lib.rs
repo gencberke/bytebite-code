@@ -16,7 +16,10 @@ mod working_changes;
 mod working_file;
 mod workspace;
 mod workspace_scan;
-pub use working_changes::{read_saved_session_workspace_changes, read_workspace_changes};
+pub use working_changes::{
+    read_saved_session_workspace_change_counts, read_saved_session_workspace_changes,
+    read_workspace_changes,
+};
 
 #[cfg(unix)]
 use std::sync::Arc;

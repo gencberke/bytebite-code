@@ -946,7 +946,8 @@ passes as arbitrary Markdown-size, multi-body budget/RSS or full PH acceptance.
 
 Run `pnpm test:native --ui-parity --case workspace-changes` for the assembled
 D-43 query/panel. It prepares disposable real Git state and drives visible
-controls through Tauri/engine: staged/unstaged cancellation, deletion, new/ignored/
+controls through Tauri/engine: tool-list counts across staged and unstaged edits,
+external edits between the counts and panel reads, staged/unstaged cancellation, deletion, new/ignored/
 binary/large files, exact OS clipboard, manual/reopen/settled-work refresh,
 Session switching/restart and distinct no-Git/unavailable/error/Retry/clean states.
 It compares index bytes, HEAD and refs around a product read. Only the external

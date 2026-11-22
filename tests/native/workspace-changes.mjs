@@ -235,12 +235,19 @@ export async function workspaceChanges(app) {
   await rm(join(app.workspace, 'deleted.txt'))
   await writeFile(join(app.workspace, 'new.txt'), 'A new workspace file.\n')
   await writeFile(join(app.workspace, 'ignored.txt'), 'ignored\n')
-  await writeFile(join(app.workspace, 'binary.bin'), Buffer.from([0, 1, 2]))
-  await writeFile(join(app.workspace, 'large.txt'), 'x'.repeat(1024 * 1024 + 1))
   await app.send('Show actual current workspace changes')
   await app.partial()
   const session = (await app.identity()).session
   const before = await identity(app)
+  await app.browser.$('button[aria-label="Show side panel"]').click()
+  const chooser = app.browser.$('[data-slot="panel-tools"]').$('button*=Changes')
+  await until(async () => {
+    const text = await chooser.getProperty('textContent')
+    return text.includes('3 files') && text.includes('3 added, 3 removed')
+  }, 'chooser counts distinct paths and both index and worktree edits')
+  // New external edits between the two reads must appear in the full panel.
+  await writeFile(join(app.workspace, 'binary.bin'), Buffer.from([0, 1, 2]))
+  await writeFile(join(app.workspace, 'large.txt'), 'x'.repeat(1024 * 1024 + 1))
   await showChanges(app.browser)
   await loaded(app, 6)
   await quiet(app)

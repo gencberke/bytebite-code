@@ -102,10 +102,15 @@ async fn read_workspace_changes(
     engine: State<'_, Engine>,
     errors: State<'_, Option<ErrorLog>>,
     session_id: String,
+    counts_only: Option<bool>,
 ) -> Result<WorkspaceChangesSnapshot, String> {
     let engine = engine.inner().clone();
     let result = background_worker::run("Workspace Changes reader failed", move || {
-        engine.read_workspace_changes(&session_id)
+        if counts_only.unwrap_or(false) {
+            engine.read_workspace_change_counts(&session_id)
+        } else {
+            engine.read_workspace_changes(&session_id)
+        }
     })
     .await
     .and_then(|result| result);

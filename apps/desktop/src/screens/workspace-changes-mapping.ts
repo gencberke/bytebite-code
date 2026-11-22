@@ -3,6 +3,7 @@ import type { ChangesState } from '@/components/changes-panel/changes-view'
 import { changeLayerLabels } from '@/components/changes-panel/changes-wording'
 
 export function workspaceChangesView(state: WorkspaceChangesState | undefined): ChangesState {
+  if (state?.countsOnly) return { kind: 'loading' }
   if (state?.error) return { kind: 'error', message: state.error }
   const data = state?.snapshot?.data
   if (!data) return { kind: 'loading' }

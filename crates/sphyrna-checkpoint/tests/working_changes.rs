@@ -1,4 +1,4 @@
-use sphyrna_checkpoint::read_workspace_changes;
+use sphyrna_checkpoint::{read_saved_session_workspace_change_counts, read_workspace_changes};
 use sphyrna_contracts::{
     WorkspaceChangeLayer as Layer, WorkspaceChangesData, WorkspaceFileChange,
     WorkspacePatchAvailability as Availability,
@@ -85,6 +85,61 @@ fn apply_row(
         expected.as_bytes()
     );
     git(destination, &["apply", patch]);
+}
+
+#[test]
+fn chooser_counts_and_grouped_patches_match_individual_git_diffs() {
+    let temp = repo();
+    let root = temp.path().canonicalize().unwrap();
+    let paths = ["a", "b", "with space", "with\tcontrol", "z"];
+    for path in paths {
+        fs::write(root.join(path), "before\n").unwrap();
+    }
+    fs::write(root.join("c-binary"), b"\0OLD").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "baseline"]);
+
+    for path in paths {
+        fs::write(root.join(path), format!("after for {path}\n")).unwrap();
+    }
+    fs::write(root.join("c-binary"), b"\0NEW").unwrap();
+    fs::write(root.join("new"), "untracked\n").unwrap();
+    let changes = files(&root);
+    for path in paths {
+        let expected = git(
+            &root,
+            &[
+                "diff",
+                "--no-color",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--",
+                path,
+            ],
+        );
+        let change = row(&changes, path, Layer::Unstaged);
+        assert_eq!(
+            change.patch.as_deref().map(str::as_bytes),
+            Some(expected.as_slice())
+        );
+        assert_eq!((change.additions, change.deletions), (1, 1));
+    }
+    assert_eq!(
+        row(&changes, "c-binary", Layer::Unstaged).availability,
+        Availability::Binary
+    );
+    let summary = read_saved_session_workspace_change_counts(&root).unwrap();
+    let expected = WorkspaceChangesData::Ready {
+        files: changes
+            .into_iter()
+            .map(|mut file| {
+                file.patch = None;
+                file
+            })
+            .collect(),
+        truncated: false,
+    };
+    assert_eq!(summary, expected);
 }
 
 #[test]

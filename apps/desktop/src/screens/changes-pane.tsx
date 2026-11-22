@@ -18,23 +18,20 @@ export function ChangesPane({
 }) {
   const store = controller.selectedSession
   const changes = useSyncExternalStore(store.subscribe, () => store.read().workspaceChanges)
+  const current = changes?.sessionId === selected ? changes : undefined
   const workspaceChanges = controller.source.workspaceChanges!
   return sidePanel.tool === 'changes' ? (
     <ChangesPanel
       key={`workspace:${selected}`}
       workspace
-      state={workspaceChangesView(changes?.sessionId === selected ? changes : undefined)}
-      refreshing={changes?.sessionId !== selected || changes.pending}
+      state={workspaceChangesView(current)}
+      refreshing={!current || current.pending || Boolean(current.countsOnly)}
       onBack={sidePanel.showTools}
       onClose={sidePanel.close}
       onRefresh={workspaceChanges.refresh}
       onRetry={workspaceChanges.refresh}
     />
   ) : (
-    <PanelTools
-      tools={[changesTool(workspaceChangesView(changes?.sessionId === selected ? changes : undefined))]}
-      onOpen={sidePanel.showTool}
-      onClose={sidePanel.close}
-    />
+    <PanelTools tools={[changesTool(current)]} onOpen={sidePanel.showTool} onClose={sidePanel.close} />
   )
 }

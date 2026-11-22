@@ -1,5 +1,5 @@
 import type { SidePanelSource, StoredSidePanels } from '@/app-source/side-panel-source'
-import type { ChangesState } from '@/components/changes-panel/changes-view'
+import type { WorkspaceChangesState } from '@/app-source/workspace-changes-source'
 import type { SidePanels } from '@/components/side-panel/side-panels'
 import type { PanelToolView } from '@/components/side-panel/side-panel-view'
 import type { SidePanelStore } from '@/components/side-panel/use-side-panel'
@@ -9,20 +9,21 @@ import { changedFilesSummary, changesToolWording, noGitSummary } from '@/compone
  * The Changes entry of the side panel's tool list. It reads what the Changes panel would show:
  * the file count, with the line counts only when the panel would print them too.
  */
-export function changesTool(state: ChangesState | undefined): PanelToolView {
+export function changesTool(state: WorkspaceChangesState | undefined): PanelToolView {
   const tool: PanelToolView = { id: 'changes', ...changesToolWording }
-  if (state?.kind === 'no-git') return { ...tool, summary: noGitSummary }
-  if (state?.kind !== 'ready') return tool
-  const files = new Set(state.files.map((file) => file.path)).size
+  const data = state?.snapshot?.data
+  if (data?.kind === 'noGit') return { ...tool, summary: noGitSummary }
+  if (data?.kind !== 'ready') return tool
+  const files = new Set(data.files.map((file) => file.path)).size
   if (files === 0) return { ...tool, summary: changedFilesSummary(files) }
-  const complete = !state.truncated && state.files.every((file) => !file.availability)
+  const complete = !data.truncated && data.files.every((file) => file.availability === 'ready')
   return {
     ...tool,
     summary: changedFilesSummary(files),
     counts: complete
       ? {
-          additions: state.files.reduce((sum, file) => sum + file.additions, 0),
-          deletions: state.files.reduce((sum, file) => sum + file.deletions, 0)
+          additions: data.files.reduce((sum, file) => sum + file.additions, 0),
+          deletions: data.files.reduce((sum, file) => sum + file.deletions, 0)
         }
       : undefined
   }
