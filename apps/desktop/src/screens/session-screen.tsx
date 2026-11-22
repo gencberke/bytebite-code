@@ -238,10 +238,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   usage={(now) => usageView(providers.usageLimits ?? [], providers.instances, now)}
                   onRefresh={
                     controller.source.providers.refreshUsageLimits
-                      ? () =>
-                          void controller.workAction(() =>
-                            controller.source.providers!.refreshUsageLimits!(controller.commandId())
-                          )
+                      ? () => void controller.refreshUsageLimits()
                       : undefined
                   }
                 />

@@ -938,6 +938,20 @@ export class SessionController {
       this.setActionError(target, String(error))
     }
   }
+  /**
+   * Asks the providers for their plan limits again. It is no composer action, so an accepted
+   * refresh clears no composer error; a refused or failed one is reported app-wide.
+   */
+  refreshUsageLimits = async () => {
+    const providers = this.source.providers
+    if (this.closed || !providers?.refreshUsageLimits) return
+    try {
+      const receipt = await providers.refreshUsageLimits(this.commandId())
+      if (!receipt.accepted) this.update({ error: receipt.error ?? 'Usage limits could not be refreshed' })
+    } catch (error) {
+      this.update({ error: String(error) })
+    }
+  }
   configureWork = (patch: Partial<WorkOptions>) => {
     const id = this.state.selected
     const source = this.source.workControl

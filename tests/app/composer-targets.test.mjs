@@ -471,3 +471,24 @@ test('a native drop attaches only to a mounted composer that accepts it', async 
     f.close()
   }
 })
+
+test('refreshing usage limits leaves the composer error in view', async () => {
+  const f = await controllerFor([{ id: 'a' }])
+  f.engine.refuse = (command) => (command.kind === 'renameSession' ? 'Rename refused.' : undefined)
+  try {
+    await f.select('a')
+    await f.controller.action({
+      kind: 'renameSession',
+      commandId: f.controller.commandId(),
+      sessionId: 'a',
+      title: 'x'
+    })
+    assert.equal(shownError(f.controller), 'Rename refused.')
+    // Opening the Usage popover or page refreshes on its own; that must not dismiss an unrelated error.
+    await f.controller.refreshUsageLimits()
+    assert.deepEqual(of(f.engine.dispatched, 'refreshUsageLimits').length, 1)
+    assert.equal(shownError(f.controller), 'Rename refused.')
+  } finally {
+    f.close()
+  }
+})

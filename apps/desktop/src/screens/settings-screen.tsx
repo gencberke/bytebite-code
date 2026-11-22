@@ -209,11 +209,7 @@ export function SettingsScreen({
           <SettingsUsage
             source={controller.source.usageHistory}
             limits={(now) => usageView(providers?.usageLimits ?? [], providers?.instances ?? [], now)}
-            onRefreshLimits={
-              source.refreshUsageLimits
-                ? () => void controller.workAction(() => source.refreshUsageLimits!(controller.commandId()))
-                : undefined
-            }
+            onRefreshLimits={source.refreshUsageLimits ? () => void controller.refreshUsageLimits() : undefined}
           />
         ) : null}
         {actionError ? <ActionErrorNotice error={actionError} /> : null}
