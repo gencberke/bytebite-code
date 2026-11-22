@@ -31,7 +31,7 @@ export function StatusBarDemo({
   const active = mode === 'on' || (mode === 'agent' && workingCount > 0)
   return (
     <StatusBar onOpenSettings={() => undefined}>
-      <ProviderUsageIndicator usage={usage} defaultOpen={usageOpen} />
+      <ProviderUsageIndicator usage={usage} onRefresh={() => undefined} defaultOpen={usageOpen} />
       <ResourceUsageIndicator usage={resources} onOpenSession={() => undefined} defaultOpen={resourcesOpen} />
       <KeepAwakeMenu keepAwake={{ mode, active }} onModeChange={setMode} defaultOpen={keepAwakeOpen} />
     </StatusBar>

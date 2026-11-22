@@ -3,7 +3,8 @@ import type {
   ModelInfo,
   ModelSelection,
   ProviderProfile,
-  ProviderUpdates
+  ProviderUpdates,
+  ProviderUsageLimits
 } from '../generated/contracts'
 
 // Shared presentation seam. Instance management is present only when supported.
@@ -31,7 +32,13 @@ export type ProviderInstance = ProviderInput & {
   titleUnavailableReason?: string
   capabilities: ProviderCapabilities
 }
-export type ProviderState = { selectedId: string; instances: ProviderInstance[]; updates?: ProviderUpdates }
+export type ProviderState = {
+  selectedId: string
+  instances: ProviderInstance[]
+  updates?: ProviderUpdates
+  /** Each signed-in account's plan limits, as the engine last read them (GEN-202). */
+  usageLimits?: ProviderUsageLimits[]
+}
 
 export interface ProviderSource {
   readonly namedProfiles?: boolean
@@ -50,4 +57,6 @@ export interface ProviderSource {
   ): Promise<CommandReceipt>
   remove?(instanceId: string, commandId: string, target?: ProfileRevision): Promise<CommandReceipt>
   recheck(instanceId: string, commandId: string): Promise<CommandReceipt>
+  /** Reads every account's plan limits again. */
+  refreshUsageLimits?(commandId: string): Promise<CommandReceipt>
 }

@@ -132,8 +132,8 @@ visual review; it does not replace the approved baseline.
   settle on their current version. During that provider's update a new send
   keeps its text in the draft. The [approved states](https://linear.app/gencberke/issue/GEN-137)
   supply the visual reference. Resource usage (X16) and Keep computer awake
-  (R7) belong to M2 under D-39. Provider usage limits have an engine source
-  ([usage limits](../specs/usage-limits.md)) and still need an approved design.
+  (R7) belong to M2 under D-39. Provider usage limits show in the Usage popover
+  ([usage limits](../specs/usage-limits.md)).
 - Appearance is connected; its choices are under [Retained detailed choices](#retained-detailed-choices). Accent choice is later. A new worktree chooses its base branch, defaulting to current. Provider-supported restart continuation is off by default and offers Continue now and Cancel during its countdown.
 - Shortcuts: ⌘N new Session, ⌘K search, ⌘B sidebar, ⌘, settings, ⌘⇧D changes, ⇧⌘P plan mode, ⌘↑/⌘↓ previous/next Session, ⌘[/⌘] back/forward, ⌘1/⌘2 sidebar view, Esc stop; Ctrl replaces ⌘ off macOS. Only implemented capabilities are offered.
 - Session tags were dropped. The [inventory](../reference/t3code-inventory.md), specs and the Linear issues ([old identifier map](../backlog.md#old-identifiers)) govern scope and outstanding work; fixtures do not authorize future functionality.
@@ -203,10 +203,17 @@ expand the implementation scope above.
   Messages with project/title/time and a two-line message snippet. Enter opens a
   Session at the matching message where applicable; the engine searches rather
   than client-only sample filtering. Find within the open Session still needs design.
-- The usage popover lists each provider with its plan and its usage limits (a
-  5-hour and a weekly window): used share as a bar and a percentage, and when it
-  resets. From 90% a limit and the icon turn red. Pending design; the engine reads
-  the limits ([usage limits](../specs/usage-limits.md)).
+- The status bar's Usage icon opens a compact limits popover, after T3 Code's
+  Limits view (owner reference, 2026-11-22,
+  [GEN-113](https://linear.app/gencberke/issue/GEN-113)). Each provider shows
+  its plan and one card per window (Session, Weekly) with what is left as a large
+  percentage. Each card has a meter per account or model: its share left, a
+  hatched spent part, a tick for how far the window has run, and the time until it
+  refills. Several accounts of one provider share a card. An account without plan
+  limits says so. At 10% left or less, a meter, its card and the icon turn red.
+  The header names the last read and offers Refresh. Cost and tokens live on the
+  Settings Usage page ([GEN-210](https://linear.app/gencberke/issue/GEN-210)), not
+  here. The engine reads the limits ([usage limits](../specs/usage-limits.md)).
 - The resource popover has totals and per-live-Session rows (mark, title, CPU,
   memory); clicking one opens that Session. Keep
   awake's On/Agent/Off menu follows the approved concept; Agent is active only

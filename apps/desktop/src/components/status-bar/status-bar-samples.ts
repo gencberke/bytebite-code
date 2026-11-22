@@ -26,37 +26,72 @@ export const resourceUsage: ResourceUsageView = {
 
 export const idleUsage: ResourceUsageView = { cpuLabel: '1%', memoryLabel: '146 MB', sessions: [] }
 
-/** Every limit has room. */
+/** Every limit has room. Two Codex accounts share each window; Claude reports a model's week. */
 export const providerUsage: UsageView = {
   updatedLabel: 'Updated 2 min ago',
   providers: [
     {
       provider: providers.codex,
       plan: 'Pro',
-      limits: [
-        { label: '5-hour limit', fraction: 0.62, resetLabel: 'Resets in 2 h 14 min' },
-        { label: 'Weekly limit', fraction: 0.31, resetLabel: 'Resets Monday 09:00' }
+      windows: [
+        {
+          label: 'Session',
+          left: 0.52,
+          meters: [
+            { label: 'Personal', left: 0.38, resetLabel: '2h 14m', elapsed: 0.55 },
+            { label: 'Work', left: 0.66, resetLabel: '4h 52m', elapsed: 0.03 }
+          ]
+        },
+        {
+          label: 'Weekly',
+          left: 0.69,
+          meters: [
+            { label: 'Personal', left: 0.69, resetLabel: '6d 12h', elapsed: 0.07 },
+            { label: 'Work', left: 0.69, resetLabel: '6d 14h', elapsed: 0.05 }
+          ]
+        }
       ]
     },
     {
       provider: providers.claude,
       plan: 'Max',
-      limits: [
-        { label: '5-hour limit', fraction: 0.78, resetLabel: 'Resets in 41 min' },
-        { label: 'Weekly limit', fraction: 0.47, resetLabel: 'Resets Thursday 18:00' }
+      windows: [
+        { label: 'Session', left: 0.22, meters: [{ left: 0.22, resetLabel: '41m', elapsed: 0.86 }] },
+        {
+          label: 'Weekly',
+          left: 0.53,
+          meters: [
+            { label: 'All models', left: 0.53, resetLabel: '3d 9h', elapsed: 0.52 },
+            { label: 'Opus', left: 0.71, resetLabel: '3d 9h', elapsed: 0.52 }
+          ]
+        }
       ]
     }
   ]
 }
 
-/** Claude Code's 5-hour limit is nearly spent: the icon and its bar turn red. */
+/** Claude Code's session is nearly spent: the icon and its meter turn red. */
 export const nearLimitUsage: UsageView = {
   ...providerUsage,
   providers: providerUsage.providers.map((entry) =>
     entry.provider === providers.claude
-      ? { ...entry, limits: entry.limits.map((limit, index) => (index === 0 ? { ...limit, fraction: 0.93 } : limit)) }
+      ? {
+          ...entry,
+          windows: entry.windows.map((window, index) =>
+            index === 0 ? { ...window, left: 0.07, meters: [{ left: 0.07, resetLabel: '41m', elapsed: 0.86 }] } : window
+          )
+        }
       : entry
   )
+}
+
+/** An API-key account has no plan limits. */
+export const apiKeyUsage: UsageView = {
+  updatedLabel: 'Updated just now',
+  providers: [
+    providerUsage.providers[1]!,
+    { provider: providers.codex, windows: [], unavailable: 'No plan limits for this account (API key).' }
+  ]
 }
 
 const codexUpdate: ProviderUpdateEntryView = {

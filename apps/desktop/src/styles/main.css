@@ -1111,6 +1111,15 @@
 }
 
 /* Settings as a window over the app (D-59): large enough for its pages, inset from the window. */
+/* A usage meter's track: the spent share is hatched in the current text color (GEN-113). */
+@utility usage-meter {
+  background-image: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, currentColor 32%, transparent) 0 2px,
+    transparent 2px 5px
+  );
+}
+
 @utility settings-window {
   --settings-window-width: min(60rem, calc(100vw - 4rem));
   display: flex;

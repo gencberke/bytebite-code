@@ -155,6 +155,10 @@ export function createRealSessionSource(): SessionSource & {
         },
         (event) => {
           if (event.update.kind === 'providerUpdatesChanged') providers.updateMaintenance(event.update.updates)
+          if (event.update.kind === 'usageLimitsChanged')
+            providers.updateUsageLimits(event.update.limits.providerInstance, event.update.limits)
+          if (event.update.kind === 'usageLimitsRemoved')
+            providers.updateUsageLimits(event.update.providerInstance, null)
           settingsStore.event(event)
           conversation.event(event)
           observer.event(event)
