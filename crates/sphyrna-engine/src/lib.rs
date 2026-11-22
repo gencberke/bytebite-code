@@ -3155,15 +3155,9 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
         }
         for original in &session.detail.items {
             if !original.completed {
-                let mut item = original.clone();
-                item.text.clear();
+                let mut item = history_store::saved_item(original).into_owned();
                 if let Some(work) = &mut item.work {
                     work.status = WorkStatus::Unconfirmed;
-                    work.output.clear();
-                    work.output_dropped_bytes = 0;
-                    for change in &mut work.changes {
-                        change.diff.clear();
-                    }
                 }
                 if item != *original {
                     changes.push(EntityUpdate::ItemChanged {

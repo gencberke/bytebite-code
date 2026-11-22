@@ -137,6 +137,7 @@ loaded. Exact visuals and wording belong to the UI responsibility's fixtures and
 9. Existing atomic writes, storage ownership, provider version checks, recovery,
    provider isolation and completed-content-only durability remain unchanged.
    No unfinished body is written indirectly into chunks, caches or a durable log.
+   Shutdown recovery builds unfinished Item metadata without copying its live body.
 10. Historical deletion invalidates pages, cursors and pending reads; a late
     response cannot resurrect a Session. Its deletion receipt remains usable.
 11. Provider-owned active-work memory is measured separately. This package bounds
