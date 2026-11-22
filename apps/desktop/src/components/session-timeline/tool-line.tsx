@@ -104,6 +104,10 @@ const OUTPUT_SEGMENT_LINES = 256
 // Blank-line-heavy output still needs a bounded number of DOM nodes.
 const OUTPUT_SEGMENT_MIN_LENGTH = 16 * 1024
 const OUTPUT_SEGMENT_THRESHOLD = 64 * 1024
+// ui-check-ignore arbitrary-value: four extra cells keep complete 64-column lines inside the paint boundary.
+const OUTPUT_NARROW_CONTAINMENT = '@min-[68ch]/command-output:[content-visibility:auto]'
+// ui-check-ignore arbitrary-value: four extra cells keep complete 128-column lines inside the paint boundary.
+const OUTPUT_WIDE_CONTAINMENT = '@min-[132ch]/command-output:[content-visibility:auto]'
 
 function outputSegments(text: string) {
   if (text.length < OUTPUT_SEGMENT_THRESHOLD) return null
@@ -112,16 +116,19 @@ function outputSegments(text: string) {
   while (start < text.length) {
     let end = start
     let lines = 0
+    let longestLine = 0
     while (end < text.length && (lines < OUTPUT_SEGMENT_LINES || end - start < OUTPUT_SEGMENT_MIN_LENGTH)) {
       const newline = text.indexOf('\n', end)
+      const lineEnd = newline < 0 ? text.length : newline - Number(text.charCodeAt(newline - 1) === 13)
+      longestLine = Math.max(longestLine, lineEnd - end)
       end = newline < 0 ? text.length : newline + 1
       lines++
     }
     const value = text.slice(start, end)
-    // Paint containment would hide horizontal overflow. Only enable it where
-    // printable monospace ASCII runs fit the CSS container query's 68ch.
-    const fits = !/[^ -~\r\n]|\r(?!\n)|(?:^|[ \r\n])[!-~]{65}/.test(value)
-    segments.push({ value, lines, fits })
+    // Intrinsic height counts logical lines. The whole line must fit to preserve scroll geometry.
+    const ascii = longestLine <= 128 && !/[^ -~\r\n]|\r(?!\n)/.test(value)
+    const containment = ascii ? (longestLine <= 64 ? OUTPUT_NARROW_CONTAINMENT : OUTPUT_WIDE_CONTAINMENT) : undefined
+    segments.push({ value, lines, containment })
     start = end
   }
   return segments.length > 1 ? segments : null
@@ -179,13 +186,12 @@ export function ToolDetailContent({
           )}
         >
           {segments
-            ? segments.map(({ value, lines, fits }, index) => (
+            ? segments.map(({ value, lines, containment }, index) => (
                 <span
                   // These are layout slots of one text body. A trim can shift every string offset.
                   key={index}
-                  // ui-check-ignore arbitrary-value: paint containment needs room for the allowed 64-character runs.
-                  className={cn('block', fits && '@min-[68ch]/command-output:[content-visibility:auto]')}
-                  style={fits ? { containIntrinsicBlockSize: `auto calc(${lines} * 1lh)` } : undefined}
+                  className={cn('block', containment)}
+                  style={containment ? { containIntrinsicBlockSize: `auto calc(${lines} * 1lh)` } : undefined}
                 >
                   {value}
                 </span>

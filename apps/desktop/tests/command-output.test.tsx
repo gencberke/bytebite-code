@@ -67,6 +67,22 @@ test('a trim keeps the mounted large output while its literal text advances', as
   }
 })
 
+test('wide logical output lines keep native wrapped geometry', async () => {
+  const { React, container, render, close } = await mountOutput()
+  const { ToolDetailContent } = await import('../src/components/session-timeline/tool-line')
+  const output = `${'short words '.repeat(40)}\n`.repeat(300)
+  try {
+    await render(React.createElement(ToolDetailContent, { command: 'script', failed: false, output }))
+    const pre = container.querySelector('pre.max-h-64')!
+    assert.ok(pre.textContent === output, 'literal output remains intact')
+    const segments = [...pre.querySelectorAll<HTMLElement>(':scope > span')]
+    assert.ok(segments.length > 1)
+    assert.ok(segments.every((segment) => !segment.style.containIntrinsicBlockSize))
+  } finally {
+    await close()
+  }
+})
+
 test('a ready live trim shows its drop count before the next row frame', async () => {
   const { React, container, render, close } = await mountOutput()
   const { TimelineDetailContext } = await import('../src/components/session-timeline/timeline-detail')
