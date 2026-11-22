@@ -1,6 +1,6 @@
 import { ChartNoAxesColumn, RefreshCw } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { CRITICAL_LEFT as CRITICAL, percent, UsageLimitProviders, useMinuteClock } from '@/components/usage/usage-limit-cards'
+import { useEffect, useReducer, useRef, useState } from 'react'
+import { CRITICAL_LEFT as CRITICAL, percent, UsageLimitProviders } from '@/components/usage/usage-limit-cards'
 import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/class-names'
@@ -23,13 +23,31 @@ type ProviderUsageIndicatorProps = {
  * T3 Code's Limits view (GEN-113): a card per window with what is left, and a meter per account
  * or model with its refill time. The tooltip names the window closest to running out.
  */
-export function ProviderUsageIndicator({ usage: source, onRefresh, onWatch, defaultOpen }: ProviderUsageIndicatorProps) {
-  const now = useMinuteClock()
-  const usage = typeof source === 'function' ? source(now) : source
+export function ProviderUsageIndicator({
+  usage: source,
+  onRefresh,
+  onWatch,
+  defaultOpen
+}: ProviderUsageIndicatorProps) {
   const content = useRef<HTMLDivElement>(null)
   // Opening asks for fresh limits once; reopening within a minute reuses the last read. While open,
   // the engine refreshes them every five minutes (usage-limits spec).
   const [open, setOpen] = useState(defaultOpen ?? false)
+  const [clockRevision, updateUsageTime] = useReducer((revision: number) => revision + 1, 0)
+  const timeDependent = typeof source === 'function'
+  const usage = timeDependent ? source(Date.now()) : source
+  const nextResetAtMs = usage.nextResetAtMs
+  useEffect(() => {
+    if (!timeDependent) return
+    if (open) {
+      const timer = setTimeout(updateUsageTime, MINUTE)
+      return () => clearTimeout(timer)
+    }
+    if (nextResetAtMs === undefined) return
+    // The closed icon shows a quota percentage, which only changes on a read or a reset.
+    const timer = setTimeout(updateUsageTime, Math.min(nextResetAtMs - Date.now(), MAX_TIMEOUT_MS))
+    return () => clearTimeout(timer)
+  }, [open, timeDependent, nextResetAtMs, clockRevision])
   useEffect(() => (open ? onWatch?.() : undefined), [open, onWatch])
   const askedAt = useRef(0)
   const openChange = (next: boolean) => {
@@ -47,7 +65,9 @@ export function ProviderUsageIndicator({ usage: source, onRefresh, onWatch, defa
         <StatusBarIcon
           label="Usage"
           hint={
-            closest ? `${closest.name} ${closest.window.label.toLowerCase()} ${percent(closest.window.lowest)}% left` : undefined
+            closest
+              ? `${closest.name} ${closest.window.label.toLowerCase()} ${percent(closest.window.lowest)}% left`
+              : undefined
           }
           className={cn(closest && closest.window.lowest <= CRITICAL && 'text-destructive')}
         >
@@ -85,5 +105,6 @@ export function ProviderUsageIndicator({ usage: source, onRefresh, onWatch, defa
 }
 
 const MINUTE = 60_000
+const MAX_TIMEOUT_MS = 2_147_483_647
 
 const stayOpen = (event: Event) => event.preventDefault()

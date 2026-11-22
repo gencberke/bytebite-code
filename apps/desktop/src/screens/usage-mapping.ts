@@ -35,6 +35,7 @@ export function usageView(
   const ordered = [...limits].sort((a, b) => a.providerInstance.localeCompare(b.providerInstance))
   for (const entry of ordered) byProvider.set(entry.provider, [...(byProvider.get(entry.provider) ?? []), entry])
 
+  let nextResetAtMs: number | undefined
   const providers = [...byProvider].map(([provider, accounts]): ProviderUsageView => {
     const several = accounts.length > 1
     const windows = new Map<string, { order: number; meters: (UsageMeterView & { scoped: boolean })[] }>()
@@ -46,6 +47,9 @@ export function usageView(
         // Past its reset the window has refilled; the next read brings its new numbers. Until then it
         // reads full, without a stale refill time, and never as nearly spent.
         const resetsAtMs = window.resetsAtMs !== null && window.resetsAtMs > nowMs ? window.resetsAtMs : null
+        if (resetsAtMs !== null && window.usedPercent > 0) {
+          nextResetAtMs = Math.min(nextResetAtMs ?? resetsAtMs, resetsAtMs)
+        }
         const expired = window.resetsAtMs !== null && resetsAtMs === null
         const elapsed =
           resetsAtMs !== null && window.windowDurationMins
@@ -97,6 +101,7 @@ export function usageView(
   const checked = Math.max(0, ...limits.map((entry) => entry.checkedAtMs ?? 0))
   return {
     providers,
+    nextResetAtMs,
     updatedLabel: usageUpdatedLabel(
       limits.some((entry) => entry.reading),
       checked,

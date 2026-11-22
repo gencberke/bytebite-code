@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import { JSDOM } from 'jsdom'
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
+})
+
+test('closed Usage wakes at a quota reset and opening shows the current countdown', async (t) => {
+  const { window } = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: 'http://localhost/',
+    pretendToBeVisual: true
+  })
+  const globals = [
+    'document',
+    'navigator',
+    'HTMLElement',
+    'Element',
+    'Node',
+    'NodeFilter',
+    'MutationObserver',
+    'CustomEvent',
+    'Event',
+    'getComputedStyle',
+    'requestAnimationFrame',
+    'cancelAnimationFrame'
+  ] as const
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of [
+    ...globals.map((name) => [name, window[name]] as const),
+    ['window', window],
+    ['IS_REACT_ACT_ENVIRONMENT', true]
+  ] as const) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  try {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ProviderUsageIndicator } = await import('../src/components/status-bar/provider-usage-indicator')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { usageView } = await import('../src/screens/usage-mapping')
+
+    const start = 100_000
+    const reset = start + 120_000
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start })
+    const sampled: number[] = []
+    const usage: React.ComponentProps<typeof ProviderUsageIndicator>['usage'] = (now) => {
+      sampled.push(now)
+      return usageView(
+        [
+          {
+            provider: 'codex',
+            providerInstance: 'work',
+            windows: [
+              {
+                id: 'session',
+                kind: 'session',
+                scope: null,
+                usedPercent: 99,
+                resetsAtMs: reset,
+                windowDurationMins: 300
+              }
+            ],
+            checkedAtMs: start,
+            plan: null,
+            unavailable: null,
+            reading: false
+          }
+        ],
+        [],
+        now
+      )
+    }
+    let watched = 0
+    let refreshed = 0
+    const root = createRoot(document.getElementById('root')!)
+    try {
+      await React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <ProviderUsageIndicator
+              usage={usage}
+              onWatch={() => {
+                watched++
+                return () => {
+                  watched--
+                }
+              }}
+              onRefresh={() => {
+                refreshed++
+              }}
+            />
+          </TooltipProvider>
+        )
+      )
+      const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Usage"]')!
+      assert.match(trigger.className, /text-destructive/)
+      await React.act(async () => t.mock.timers.tick(90_000))
+      assert.deepEqual(sampled, [start])
+      await React.act(async () => t.mock.timers.tick(30_000))
+      assert.doesNotMatch(trigger.className, /text-destructive/)
+      assert.deepEqual(sampled, [start, reset])
+      await React.act(async () => t.mock.timers.tick(60_000))
+      assert.deepEqual(sampled, [start, reset])
+
+      await React.act(async () => trigger.click())
+      assert.equal(watched, 1)
+      assert.equal(refreshed, 1)
+      assert.equal(sampled.at(-1), reset + 60_000)
+      assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /Updated 3m ago/)
+      await React.act(async () => t.mock.timers.tick(60_000))
+      assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /Updated 4m ago/)
+    } finally {
+      await React.act(async () => root.unmount())
+      assert.equal(watched, 0)
+    }
+  } finally {
+    window.close()
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})
