@@ -13,6 +13,10 @@ export function providerWorkModes(catalog?: WorkModeCatalog): RuntimeModeView[] 
       }))
     : fallbackRuntimeModes
 }
+/** The permission a Session saved in Plan shows: the provider's own Plan permission, or Plan. */
+export function planEffectiveLabel(catalog?: WorkModeCatalog) {
+  return catalog?.planRuntimeLabel ?? planModeLabel
+}
 export function workOptionsLabel(
   options: WorkControlOptions,
   modelLabel: (id: string) => string,

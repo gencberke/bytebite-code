@@ -96,10 +96,10 @@ export const attachments = defineFixture({
   )
 })
 
-export const planAndFullAccess = defineFixture({
+export const fullAccess = defineFixture({
   render: () => (
     <ComposerFrame>
-      <ComposerDemo planning modeId="full" usage={contextUsageCritical} />
+      <ComposerDemo modeId="full" usage={contextUsageCritical} />
     </ComposerFrame>
   )
 })

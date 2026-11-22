@@ -774,7 +774,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           const root = document.querySelector('[data-fixture-root] > *')
           return Math.ceil(Math.max(root?.scrollHeight ?? 0, root?.getBoundingClientRect().bottom ?? 0))
         })
-        const workingComposer = selection === 'composer-design' && file === 'composer/pill-composer'
+        const workingComposer =
+          selection === 'composer-design' && file === 'composer/pill-composer' && state === 'session'
         if (workingComposer) {
           // The approved gallery puts this state last. A screen-limited native window
           // cannot grow to the whole gallery, so bring the actual comparison into view.
@@ -1360,7 +1361,9 @@ const shotName = (file, state) => `${file.replaceAll('/', '_')}-${state}`
 
 const composerDesignFixtures = [
   ['new-session/pill-new-session', 'gitProjectReady'],
-  ['composer/pill-composer', 'session']
+  ['composer/pill-composer', 'session'],
+  // Captured for review in both themes; the live tray is compared by codex-progress and claude-progress.
+  ['composer/pill-composer', 'taskTray']
 ]
 
 const composerDesignComparison = {

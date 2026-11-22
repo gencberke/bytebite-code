@@ -80,7 +80,7 @@ Sending the first message starts the Session. The pill-shaped message bar
 holds round Attach and Send controls. Stop takes Send's place during work.
 Below the bar, frameless controls (D-59) select the Project or workspace on the
 left; in an open Session they identify the actual location. On the right, one
-track holds access and Plan, and the next holds the model chip and context
+track holds access, and the next holds the model chip and context
 ([GEN-191](https://linear.app/gencberke/issue/GEN-191)). The model chip
 shows the whole effort; a long model name shortens first. The harness has no
 chip of its own: the model picker has a narrow strip of harness marks on its
@@ -97,17 +97,16 @@ At the minimum window width, opening the side panel reserves 240px for the
 conversation so the text field, Attach and Stop stay within reach. Each panel
 returns to its chosen width when space permits.
 
-The composer floats over the transcript: the transcript runs on beneath it and fades out along the panel's foot, its end stopping clear of the composer. The composer is a pane with a light rim and sheen along its top, opaque by default; the Glass composer setting (Appearance › Transparency, owner choice 2026-11-20) turns it into liquid glass at the transparency amount. The task list docked above it shares the surface; other docked items keep their card. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. Plan mode has a visible toolbar button and shortcut when supported. Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
+The composer floats over the transcript: the transcript runs on beneath it and fades out along the panel's foot, its end stopping clear of the composer. The composer is a pane with a light rim and sheen along its top, opaque by default; the Glass composer setting (Appearance › Transparency, owner choice 2026-11-20) turns it into liquid glass at the transparency amount. The running Turn's task list sits on the pill as a slim tray: inset by the pill's corner so its sides meet the straight edge, top corners rounded, the same surface, no gap. Folded, it shows progress (“2 of 5”) and the current step; open, it lists every step and scrolls when long. Its fold control announces its expanded state. It shows the model's own roadmap, Claude's TodoWrite or Codex's plan updates (D-60). Other docked items keep their card. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. There is no Plan control (D-60). Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
 
 A lost Send or Queue reply keeps the draft in place. Enter retries the unchanged draft through the existing composer. The toolbar keeps its regular Send or Stop control.
 
 The connected mode controls use provider-native choices under D-44. Selection
 applies to the next accepted message; an in-flight change disables the controls
-and Send until its engine receipt arrives. Codex Plan retains its selected
-sandbox. Claude Plan labels the effective permission as Plan and explains the
-saved execution permission inside the menu. Selecting an execution permission
-leaves Claude Plan. The existing Plan button and ⇧⌘P shortcut use the same
-configuration command. The work-mode fixtures were accepted with the
+and Send until its engine receipt arrives. Plan has no control (D-60); a
+Session saved in Plan labels its permission as Plan and explains the saved
+execution permission inside the menu, and choosing any permission leaves Plan.
+Codex Plan retains its selected sandbox. The work-mode fixtures were accepted with the
 baseline on 2026-11-20. See the [GEN-130 comparison](https://linear.app/gencberke/issue/GEN-130)
 and the [GEN-19 behavior result](https://linear.app/gencberke/issue/GEN-19).
 
@@ -135,7 +134,7 @@ visual review; it does not replace the approved baseline.
   (R7) belong to M2 under D-39. Provider usage limits show in the Usage popover
   ([usage limits](../specs/usage-limits.md)).
 - Appearance is connected; its choices are under [Retained detailed choices](#retained-detailed-choices). Accent choice is later. A new worktree chooses its base branch, defaulting to current. Provider-supported restart continuation is off by default and offers Continue now and Cancel during its countdown.
-- Shortcuts: ⌘N new Session, ⌘K search, ⌘B sidebar, ⌘, settings, ⌘⇧D changes, ⇧⌘P plan mode, ⌘↑/⌘↓ previous/next Session, ⌘[/⌘] back/forward, ⌘1/⌘2 sidebar view, Esc stop; Ctrl replaces ⌘ off macOS. Only implemented capabilities are offered.
+- Shortcuts: ⌘N new Session, ⌘K search, ⌘B sidebar, ⌘, settings, ⌘⇧D changes, ⌘↑/⌘↓ previous/next Session, ⌘[/⌘] back/forward, ⌘1/⌘2 sidebar view, Esc stop; Ctrl replaces ⌘ off macOS. Only implemented capabilities are offered.
 - Session tags were dropped. The [inventory](../reference/t3code-inventory.md), specs and the Linear issues ([old identifier map](../backlog.md#old-identifiers)) govern scope and outstanding work; fixtures do not authorize future functionality.
 
 ## Retained detailed choices

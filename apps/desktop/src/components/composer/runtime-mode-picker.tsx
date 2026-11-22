@@ -22,7 +22,7 @@ type RuntimeModePickerProps = {
   modes: RuntimeModeView[]
   modeId: string
   disabled?: boolean
-  /** A native planning permission can override the retained execution choice. */
+  /** Plan, saved on the Session, overrides the retained execution choice until a permission is chosen. */
   effectiveLabel?: string
   onModeChange: (id: string) => void
   /** Fixtures only: render open and stay open when focus moves, so several open states can sit on one page. */
@@ -51,7 +51,7 @@ export function RuntimeModePicker({
           size="xs"
           title={
             effectiveLabel
-              ? `Plan permissions apply. ${current.label} is selected for execution after Plan.`
+              ? `Plan is active. ${current.label} is saved for execution after Plan.`
               : 'Applies to the next message. Active and queued messages keep their permissions.'
           }
           aria-label={`Permissions: ${effectiveLabel ?? current.label}`}

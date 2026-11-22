@@ -7,7 +7,6 @@ export type ShortcutId =
   | 'toggle-sidebar'
   | 'open-settings'
   | 'toggle-changes'
-  | 'toggle-plan-mode'
   | 'previous-session'
   | 'next-session'
   | 'navigate-back'
@@ -31,7 +30,6 @@ export const shortcuts: Record<ShortcutId, { title: string; chord: Chord }> = {
   'toggle-sidebar': { title: 'Toggle sidebar', chord: { key: 'b', glyph: 'B', mod: true } },
   'open-settings': { title: 'Settings', chord: { key: ',', glyph: ',', mod: true } },
   'toggle-changes': { title: 'Toggle changes', chord: { key: 'd', glyph: 'D', mod: true, shift: true } },
-  'toggle-plan-mode': { title: 'Toggle plan mode', chord: { key: 'p', glyph: 'P', mod: true, shift: true } },
   'previous-session': { title: 'Previous session', chord: { key: 'ArrowUp', glyph: '↑', mod: true } },
   'next-session': { title: 'Next session', chord: { key: 'ArrowDown', glyph: '↓', mod: true } },
   'navigate-back': { title: 'Back', chord: { key: '[', glyph: '[', mod: true } },

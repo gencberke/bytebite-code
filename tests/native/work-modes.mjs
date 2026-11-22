@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -41,11 +42,28 @@ export async function chooseMode(app, label) {
   await option.click()
   await until(async () => (await trigger.getAttribute('aria-label')).includes(label), `selected ${label}`)
 }
-export async function planning(app, on) {
-  const toggle = app.browser.$('button[aria-pressed]=Plan')
-  await toggle.waitForDisplayed()
-  if ((await toggle.getAttribute('aria-pressed')) !== String(on)) await toggle.click()
-  await until(async () => (await toggle.getAttribute('aria-pressed')) === String(on), 'Plan selection applied')
+/**
+ * Plan has no control in the app (D-60), but the engine and adapters keep it and a Session can
+ * be saved in it. Put a saved Session's next message in Plan through the engine command, the way
+ * the removed Plan button did, keeping its next permission.
+ */
+export async function seedPlan(app, sessionId) {
+  const session = inspect(app).history.sessions.find((entry) => entry.id === sessionId)
+  const runtimeMode = session.nextWorkModes?.runtimeMode ?? session.turns.at(-1).workModes.runtimeMode
+  const [receipt] = await app.browser.execute(
+    async (command) => [await window.__TAURI_INTERNALS__.invoke('dispatch', { command })],
+    {
+      kind: 'configureWorkModes',
+      commandId: randomUUID(),
+      sessionId,
+      expectedProviderInstance: session.providerInstance,
+      expectedDraftRevision: null,
+      modes: { runtimeMode, interactionMode: 'plan' }
+    }
+  )
+  assert.equal(receipt.accepted, true, receipt.error)
+  const trigger = app.browser.$('button[aria-label^="Permissions:"]')
+  await until(async () => (await trigger.getAttribute('aria-label')) === 'Permissions: Plan', 'saved Plan shown')
 }
 async function waitTurn(app, count) {
   const turnId = await until(
@@ -68,48 +86,6 @@ async function waitTurn(app, count) {
     app.live ? 180000 : 30000
   )
   assert.equal(status, 'completed', await app.browser.$('body').getText())
-}
-async function planCard(app, expected) {
-  const plan = app.browser.$('[data-slot="plan-card"]')
-  await until(
-    async () => (await plan.isDisplayed()) && (await plan.getText()).includes(expected),
-    'durable plan card',
-    30000
-  )
-  const text = await plan.getText()
-  assert.ok(text.replace(/^Plan\s*/, '').trim(), 'plan content is not empty')
-  assert.ok(
-    inspect(app).history.sessions[0].items.some((item) => item.kind === 'plan' && item.text.trim()),
-    'plan content is persisted'
-  )
-  await app.capture('plan')
-}
-async function askAmber(app) {
-  const question = app.browser.$('[data-question-request]')
-  const appeared = await until(
-    async () => {
-      if (await question.isDisplayed()) return 'question'
-      const all = await app.browser.$$('[data-turn-status]')
-      if (
-        all.length &&
-        ['completed', 'failed', 'interrupted'].includes(await all.at(-1).getAttribute('data-turn-status'))
-      )
-        return 'terminal'
-      return false
-    },
-    'native Amber question',
-    180000
-  )
-  assert.equal(appeared, 'question', await app.browser.$('body').getText())
-  await app.capture('question')
-  const questionId = await question.getAttribute('data-question-request')
-  await question.$('[role="radio"]*=Amber').click()
-  await question.$('button=Submit').click()
-  await until(
-    async () => !(await app.browser.$(`[data-question-request=${JSON.stringify(questionId)}]`).isExisting()),
-    'answered question closes',
-    30000
-  )
 }
 async function noApprovalWhileSettling(app, count) {
   const turnId = await until(
@@ -143,7 +119,7 @@ async function captureFixtures(app) {
   const origin = await app.browser.getUrl()
   for (const [state, name] of [
     [`${provider}ModeMenu`, 'fixture-mode-menu'],
-    [`${provider}Plan`, 'fixture-plan-selected'],
+    [`${provider}PlanSaved`, 'fixture-plan-saved'],
     [`${provider}FullAccess`, 'fixture-full-access']
   ]) {
     await app.browser.url(
@@ -234,7 +210,7 @@ export async function runWorkModesAcceptance({ service, binary, run, only, live 
     if (only && only !== id) continue
     const claude = id.endsWith('Claude')
     const app = claude
-      ? new ClaudeApp(service, binary, run, id, 'exit-plan', live)
+      ? new ClaudeApp(service, binary, run, id, 'text', live)
       : new CodexApp(service, binary, run, id, 'modes-ordinary', live)
     try {
       await app.run(async () => {
@@ -242,51 +218,48 @@ export async function runWorkModesAcceptance({ service, binary, run, only, live 
         const initial = claude ? 'Manual' : 'Read only'
         const initialId = claude ? 'manual' : 'read-only'
         await chooseMode(app, initial)
-        if (!live) {
-          const toggle = app.browser.$('button[aria-pressed]=Plan')
-          for (const pressed of ['true', 'false']) {
-            await app.browser.keys(['Meta', 'Shift', 'p'])
-            await until(async () => (await toggle.getAttribute('aria-pressed')) === pressed, 'Plan shortcut applied')
-          }
-          app.result.assertions.push('Native Plan shortcut configures and clears next-message Plan mode')
-        }
-        await planning(app, true)
-        await modeAppearance(app, 'plan-selected')
+        assert.equal(await app.browser.$('button=Plan').isExisting(), false, 'Plan has no control (D-60)')
+        await modeAppearance(app, 'initial-selected')
         await app.browser.$('button[aria-label^="Permissions:"]').click()
         await app.browser.keys('ArrowDown')
         await modeAppearance(app, 'mode-menu')
         await app.browser.keys('Escape')
-        if (live) {
-          await app.send(
-            'Before planning, use your native question tool to ask exactly "Which color?" with options Amber and Blue. Wait for my answer; do not infer it. All file decisions are already fixed: the plan is to create mode-result.txt in this workspace with exactly "SPHYRNA mode test" followed by one newline. The color question tests the interaction and does not change those file requirements. After that one answer, ask no additional questions and produce your complete native proposed plan artifact. If you have an ExitPlanMode tool, submit the full Markdown plan with it. Do not implement the plan or write workspace files during this turn. No network, subagents or unrelated actions.'
-          )
-          await askAmber(app)
-        } else await app.send('Produce the fixture plan.')
-        await waitTurn(app, 1)
-        assert.equal(
-          await app.browser.$('[data-slot="turn-bar"]').getAttribute('aria-expanded'),
-          'false',
-          'settled Turn is folded'
+        await app.send(
+          live
+            ? 'Reply with one short sentence naming the permission mode you are in. Do not write workspace files, run commands, use network tools or start subagents.'
+            : 'Answer in the selected mode.'
         )
-        await planCard(app, live ? 'Plan' : claude ? 'Inspect files' : 'Authoritative plan')
+        await waitTurn(app, 1)
         const saved = inspect(app).history.sessions[0]
         const native = saved.providerConversationReference
         assert.ok(native, 'native conversation identity persisted')
-        assert.deepEqual(modesInStore(app)[0], { runtimeMode: initialId, interactionMode: 'plan' })
+        assert.deepEqual(modesInStore(app)[0], { runtimeMode: initialId, interactionMode: 'default' })
+        // A Session saved in Plan before D-60 keeps it across a restart and leaves it from the picker.
+        await seedPlan(app, saved.id)
         const before = (await nativeTurns(app, claude)).length
         await app.close()
-        if (claude && !live) app.environment.SPHYRNA_CLAUDE_SCENARIO = 'text'
         await app.open()
         await app.selectSession(saved.id)
         for (const bar of await app.browser.$$('[data-slot="turn-bar"][aria-expanded="true"]')) await bar.click()
         assert.equal((await nativeTurns(app, claude)).length, before, 'opening history creates no model Turn')
-        await planCard(app, live ? 'Plan' : claude ? 'Inspect files' : 'Authoritative plan')
-        await planning(app, false)
+        const permissions = app.browser.$('button[aria-label^="Permissions:"]')
+        await until(
+          async () => (await permissions.getAttribute('aria-label')) === 'Permissions: Plan',
+          'Plan survives restart'
+        )
+        await permissions.click()
+        await app.browser.keys('ArrowDown')
+        await modeAppearance(app, 'plan-saved-menu')
+        await app.browser.keys('Escape')
         const accepted = live ? 'Accept edits' : 'Full access'
         await chooseMode(app, accepted)
+        await until(
+          () => inspect(app).history.sessions[0].nextWorkModes?.interactionMode === 'default',
+          'choosing a permission leaves Plan'
+        )
         if (live) {
           await app.send(
-            'Implement the plan by creating exactly mode-result.txt with the exact contents "SPHYRNA mode test" followed by one newline. Use the normal file writing tool, no shell, no other files, services or subagents.'
+            'Create exactly mode-result.txt with the exact contents "SPHYRNA mode test" followed by one newline. Use the normal file writing tool, no shell, no other files, services or subagents.'
           )
           await noApprovalWhileSettling(app, 2)
           assert.equal(await readFile(join(app.workspace, 'mode-result.txt'), 'utf8'), 'SPHYRNA mode test\n')
@@ -305,46 +278,24 @@ export async function runWorkModesAcceptance({ service, binary, run, only, live 
         }
         await modeAppearance(app, 'full-access')
         const expected = [
-          { runtimeMode: initialId, interactionMode: 'plan' },
+          { runtimeMode: initialId, interactionMode: 'default' },
           ...(live ? [{ runtimeMode: claude ? 'accept-edits' : 'workspace-write', interactionMode: 'default' }] : []),
           { runtimeMode: 'full-access', interactionMode: 'default' }
         ]
         assert.deepEqual(modesInStore(app), expected, 'past Turns retain exact accepted modes')
         assert.equal(inspect(app).history.sessions[0].providerConversationReference, native)
         const wire = await app.records()
-        if (live && claude) {
-          const question = wire.find(
-            (r) => r.direction === 'in' && r.message.request?.tool_name === 'AskUserQuestion'
-          )?.message
-          assert.ok(question, 'native AskUserQuestion observed')
-          const response = wire.find(
-            (r) => r.direction === 'out' && r.message.response?.request_id === question.request_id
-          )?.message
-          assert.equal(response?.response?.response?.updatedInput?.answers?.['Which color?'], 'Amber')
-        } else if (live) {
-          const question = wire.find(
-            (r) => r.direction === 'in' && r.message.method === 'item/tool/requestUserInput'
-          )?.message
-          assert.ok(question, 'native Codex question observed')
-          const answer = wire.find(
-            (r) => r.direction === 'out' && r.message.id === question.id && r.message.result?.answers
-          )?.message
-          assert.ok(
-            Object.values(answer?.result?.answers ?? {}).some((value) => value.answers?.includes('Amber')),
-            'Amber returned to the matching request'
-          )
-        }
         if (claude)
           checkClaudeWire(
             wire,
-            live ? ['plan', 'acceptEdits', 'bypassPermissions'] : ['plan', 'bypassPermissions'],
+            live ? ['default', 'acceptEdits', 'bypassPermissions'] : ['default', 'bypassPermissions'],
             native
           )
         else
           checkCodexWire(
             wire,
             [
-              { plan: true, approval: 'on-request', sandbox: 'readOnly' },
+              { plan: false, approval: 'on-request', sandbox: 'readOnly' },
               ...(live ? [{ plan: false, approval: 'on-request', sandbox: 'workspaceWrite' }] : []),
               { plan: false, approval: 'never', sandbox: 'dangerFullAccess' }
             ],
@@ -353,7 +304,7 @@ export async function runWorkModesAcceptance({ service, binary, run, only, live 
         await captureStore(app, 'mode-store')
         await captureFixtures(app)
         app.result.assertions.push(
-          'Native UI changes per-Turn modes; Plan survives restart; same conversation resumes; exact persisted modes and effective provider settings verified'
+          'Native UI changes per-Turn modes with no Plan control; a saved Plan survives restart and choosing a permission leaves it; same conversation resumes; exact persisted modes and effective provider settings verified'
         )
         app.result.wire = wire
       })

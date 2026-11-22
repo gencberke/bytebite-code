@@ -78,8 +78,9 @@ Live `turnChanged`, Session control and paged history expose the same optional
 saved Turns omit progress. Plan Items remain available through the Plans
 collection and stay visible when the Turn folds.
 
-The selected Session's current Turn supplies the running task dock and context
-indicator. An empty task snapshot clears the task rows. The context indicator
+The selected Session's current Turn supplies the running task tray on the
+composer and the context indicator. The tray is how a model's own roadmap shows
+while it works (D-60); the app asks for no written plan. An empty task snapshot clears the task rows. The context indicator
 shows a percentage only with a reported window size. With just a used count, it
 shows that count and identifies the missing window size. If the latest Turn
 has no context report, the composer omits its indicator.

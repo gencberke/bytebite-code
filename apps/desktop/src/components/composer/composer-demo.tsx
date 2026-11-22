@@ -14,7 +14,6 @@ import type {
   SkillPillView
 } from './composer-view'
 import { ContextUsageRing } from './context-usage-ring'
-import { InteractionModeToggle } from './interaction-mode-toggle'
 import { ModelOptionsPicker } from './model-options-picker'
 import { QueuedMessages } from './queued-messages'
 import { RuntimeModePicker } from './runtime-mode-picker'
@@ -32,7 +31,6 @@ export type ComposerDemoProps = {
   queued?: QueuedMessageView[]
   attachments?: AttachmentView[]
   modeId?: string
-  planning?: boolean
   usage?: ContextUsageView
   disabledReason?: string
   open?: 'modes' | 'models' | 'effort' | 'context'
@@ -48,7 +46,6 @@ export function ComposerDemo(props: ComposerDemoProps) {
   const [queued, setQueued] = useState(props.queued ?? [])
   const [attachments, setAttachments] = useState(props.attachments ?? [])
   const [modeId, setModeId] = useState(props.modeId ?? 'ask')
-  const [planning, setPlanning] = useState(props.planning ?? false)
   const choice = useDemoHarness({
     provider: props.codex ? providers.codex : providers.claude,
     instanceName: props.codex ? 'Work' : undefined,
@@ -97,7 +94,6 @@ export function ComposerDemo(props: ComposerDemoProps) {
             setSkills((current) =>
               current.some((skill) => skill.id === item.id) ? current : [...current, { id: item.id, label: item.label }]
             )
-          if (item.id === 'plan') setPlanning(true)
         }}
         skills={skills}
         onRemoveSkill={(id) => setSkills((current) => current.filter((skill) => skill.id !== id))}
@@ -110,15 +106,12 @@ export function ComposerDemo(props: ComposerDemoProps) {
         }}
         onStop={() => setTurn('stopping')}
         leadingControls={
-          <>
-            <RuntimeModePicker
-              modes={runtimeModes}
-              modeId={modeId}
-              onModeChange={setModeId}
-              defaultOpen={props.open === 'modes'}
-            />
-            <InteractionModeToggle planning={planning} onPlanningChange={setPlanning} shortcut="toggle-plan-mode" />
-          </>
+          <RuntimeModePicker
+            modes={runtimeModes}
+            modeId={modeId}
+            onModeChange={setModeId}
+            defaultOpen={props.open === 'modes'}
+          />
         }
         trailingControls={
           <>
