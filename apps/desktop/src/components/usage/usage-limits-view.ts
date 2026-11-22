@@ -18,8 +18,10 @@ export type UsageMeterView = {
 export type UsageWindowView = {
   /** "Session", "Weekly". */
   label: string
-  /** What is left across its meters. */
+  /** What is left, pooled across accounts of the account-wide scope (or of the only scope). */
   left: number
+  /** The least left on any meter: a nearly spent model-only limit still turns the card red. */
+  lowest: number
   meters: UsageMeterView[]
 }
 
@@ -33,7 +35,7 @@ export type ProviderUsageView = {
   unavailable?: string
 }
 
-/** The plan limits of the providers ByteBite Code runs (GEN-113, from the engine's usage limits). */
+/** The plan limits of the providers Sphyrna runs (GEN-113, from the engine's usage limits). */
 export type UsageView = {
   providers: ProviderUsageView[]
   /** "Updated 2 min ago", or "Updating" while a read runs. */

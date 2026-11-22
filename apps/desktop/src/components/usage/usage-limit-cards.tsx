@@ -41,7 +41,7 @@ function UsageLimitProvider({ entry }: { entry: ProviderUsageView }) {
 }
 
 function UsageLimitWindow({ window }: { window: UsageWindowView }) {
-  const critical = window.left <= CRITICAL_LEFT
+  const critical = window.lowest <= CRITICAL_LEFT
   return (
     <div className="flex flex-col gap-3 rounded-lg bg-inset p-3">
       <div className="flex items-baseline gap-1.5">

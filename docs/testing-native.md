@@ -192,6 +192,14 @@ window bar over the sidebar must hold its toggle and the Activity view toggle. T
 the launch canvas and working composer with the approved designs in light and
 dark and captures the launch glow in the Warm and Cool palettes.
 
+`pnpm test:native --ui-parity --case usage-limits` opens the status bar's
+Usage popover over the scripted Codex peer's plan limits and checks its card,
+meters and Refresh. `--ui-parity --case usage-page` opens Settings → Usage
+over a seeded Codex home (never the machine's own history): Limits shows the
+Codex card, Cost reads the seeded session's exact estimate with an unpriced
+model and a partial source named, Tokens reads its exact total, and 7 days and
+Refresh read again.
+
 `pnpm test:native --ui-parity --case application-settings` saves General and
 Session view preferences, checks that the history opens tool output from the
 saved detail level, and Quits and relaunches the real app. A trigger on the

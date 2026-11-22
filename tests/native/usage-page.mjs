@@ -1,11 +1,54 @@
 import assert from 'node:assert/strict'
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 
 /**
- * Settings → Usage over the engine's real reads (GEN-210). Only the Codex executable is scripted,
- * so the plan limits are known (Session 58% left) but the session history is whatever the test
- * home holds: the case asserts an honest read (figures, an empty period or a named source state)
- * rather than numbers it cannot know.
+ * A Codex home of known history, so the case never reads the machine's own (GEN-210 review): one
+ * session an hour ago with a priced turn (gpt-6.2-sol: 30,000 uncached and 20,000 cached input,
+ * 10,000 output, $0.162 at list price) and an unpriced one (1,100 tokens), beside a file that
+ * cannot be read, which makes the source partial. Claude's home is empty.
+ */
+export async function seedUsageHome(app) {
+  const root = await mkdtemp(join(tmpdir(), 'sphyrna-usage-home-'))
+  const at = new Date(Date.now() - 3_600_000).toISOString()
+  const usage = (input, cached, output) => ({
+    input_tokens: input,
+    cached_input_tokens: cached,
+    output_tokens: output,
+    total_tokens: input + output
+  })
+  const tokenCount = (total, last) => ({
+    timestamp: at,
+    type: 'event_msg',
+    payload: { type: 'token_count', info: { total_token_usage: total, last_token_usage: last } }
+  })
+  const lines = [
+    { timestamp: at, type: 'session_meta', payload: { id: 'usage-page-session' } },
+    { timestamp: at, type: 'turn_context', payload: { model: 'gpt-6.2-sol' } },
+    tokenCount(usage(50_000, 20_000, 10_000), usage(50_000, 20_000, 10_000)),
+    { timestamp: at, type: 'turn_context', payload: { model: 'gpt-sphyrna-unpriced' } },
+    tokenCount(usage(51_000, 20_000, 10_100), usage(1_000, 0, 100))
+  ]
+  const day = join(root, 'codex', 'sessions', '2026', '11', '22')
+  await mkdir(day, { recursive: true })
+  await writeFile(join(day, 'rollout-usage-page.jsonl'), lines.map((line) => JSON.stringify(line)).join('\n'))
+  const locked = join(day, 'rollout-locked.jsonl')
+  await writeFile(locked, '')
+  await chmod(locked, 0o000)
+  await mkdir(join(root, 'claude'), { recursive: true })
+  app.environment = { ...app.environment, CODEX_HOME: join(root, 'codex'), CLAUDE_CONFIG_DIR: join(root, 'claude') }
+  return async () => {
+    await chmod(locked, 0o600)
+    await rm(root, { recursive: true, force: true })
+  }
+}
+
+/**
+ * Settings → Usage over the engine's real reads of a seeded home (GEN-210): the scripted Codex
+ * reports its plan limits (Session 58% left) and `seedUsageHome` its history, so the figures are
+ * known exactly.
  */
 export async function usagePage(app, { shot }) {
   const { browser } = app
@@ -38,7 +81,7 @@ export async function usagePage(app, { shot }) {
       if (text.includes('Reading usage')) return undefined
       return {
         total: page?.querySelector('[data-slot="usage-total"]')?.textContent ?? null,
-        failed: text.includes('could not be read.'),
+        failed: text.includes('Usage history could not be read'),
         empty: text.includes('No provider session history in this period.'),
         sources: [...(page?.querySelectorAll('[data-source-state]') ?? [])].map((item) =>
           item.getAttribute('data-source-state')
@@ -50,21 +93,37 @@ export async function usagePage(app, { shot }) {
   const cost = await settled()
   app.result.usageHistory = cost
   assert.equal(cost.failed, false, 'the history read did not fail')
-  assert.match(cost.total ?? '', /^\$\d[\d,]*\.\d\d$/, `the total is an estimate in dollars: ${cost.total}`)
   assert.equal(cost.period, '30 days')
+  assert.equal(cost.total, '$0.16', 'the priced turn at list price; the unpriced one adds nothing')
+  assert.ok(cost.sources.includes('partial'), `the unreadable file makes Codex partial: ${cost.sources}`)
+  const page = () => browser.execute(() => document.querySelector('[data-slot="usage-page"]')?.textContent ?? '')
+  const costText = await page()
+  assert.match(costText, /1 session/, 'one session')
+  assert.match(costText, /1 file could not be read/, 'the partial source is named')
+  assert.match(costText, /gpt-6\.2-sol/, 'the priced model is in the breakdown')
+  assert.match(costText, /gpt-sphyrna-unpriced.*Unpriced/, 'the unpriced model says so')
+  // Under a dollar the segments' grow factors once summed below 1 and left the bar part-filled.
+  const bar = await browser.execute(() => {
+    const element = document.querySelector('[data-slot="usage-page"] [role="img"][aria-label^="Cost by type"]')
+    if (!element) return null
+    const box = element.getBoundingClientRect()
+    const last = element.lastElementChild?.getBoundingClientRect()
+    return { left: box.left, right: box.right, filledTo: last?.right ?? box.left }
+  })
+  assert.ok(bar && bar.right - bar.filledTo < 1, `the cost-by-type bar fills its width: ${JSON.stringify(bar)}`)
   await shot(app, 'usage-page-cost')
 
   await browser.$('[aria-label="Usage period"]').$('button=7 days').click()
   await until(async () => (await settled())?.period === '7 days', 'the 7-day period was read')
   await tabs.$('button=Tokens').click()
   await until(async () => /^\d/.test((await settled())?.total ?? ''), 'the token total shown')
+  app.result.usageTokens = (await settled()).total
+  assert.equal(app.result.usageTokens, '61.1K', 'priced and unpriced turns, input and output')
   await browser.$('button[aria-label="Refresh usage"]').click()
   await until(async () => Boolean(await settled()), 'Refresh read again', 60000)
   await shot(app, 'usage-page-tokens')
   await browser.$('button[aria-label="Close settings"]').click()
   app.result.assertions.push(
-    `Settings → Usage shows Cost, Tokens and Limits; Limits holds the Codex card (Session 58% left); the history read settled ${
-      cost.empty ? 'on an empty period' : `at ${cost.total}`
-    }${cost.sources.length ? ` with source states ${cost.sources.join(', ')}` : ''}; 7 days and Refresh read again.`
+    'Settings → Usage shows Cost, Tokens and Limits over a seeded Codex home; Limits holds the Codex card (Session 58% left); Cost reads $0.16 for 1 session with gpt-6.2-sol priced, gpt-sphyrna-unpriced Unpriced and the partial source named; Tokens reads 61.1K at 7 days; Refresh reads again.'
   )
 }

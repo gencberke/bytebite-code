@@ -142,18 +142,19 @@ export const sampleLimits: UsageView = {
       provider: codex,
       plan: 'Plus',
       windows: [
-        { label: 'Session', left: 0.58, meters: [{ left: 0.58, resetLabel: '2h 14m', elapsed: 0.55 }] },
-        { label: 'Weekly', left: 0.93, meters: [{ left: 0.93, resetLabel: '5d 3h', elapsed: 0.26 }] }
+        { label: 'Session', left: 0.58, lowest: 0.58, meters: [{ left: 0.58, resetLabel: '2h 14m', elapsed: 0.55 }] },
+        { label: 'Weekly', left: 0.93, lowest: 0.93, meters: [{ left: 0.93, resetLabel: '5d 3h', elapsed: 0.26 }] }
       ]
     },
     {
       provider: claude,
       plan: 'Max',
       windows: [
-        { label: 'Session', left: 0.31, meters: [{ left: 0.31, resetLabel: '1h 38m', elapsed: 0.67 }] },
+        { label: 'Session', left: 0.31, lowest: 0.31, meters: [{ left: 0.31, resetLabel: '1h 38m', elapsed: 0.67 }] },
         {
           label: 'Weekly',
-          left: 0.74,
+          left: 0.81,
+          lowest: 0.67,
           meters: [
             { label: 'All models', left: 0.81, resetLabel: '3d 9h', elapsed: 0.52 },
             { label: 'Opus', left: 0.67, resetLabel: '3d 9h', elapsed: 0.52 }

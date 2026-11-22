@@ -36,7 +36,8 @@ export function UsageShareBar({
             key={segment.key}
             title={`${typeLabels[segment.key]} · ${format(segment.value)} · ${formatPercent(segment.value / total)}`}
             className={`h-full min-w-1 rounded-xs ${ink[segment.key]}`}
-            style={{ flex: `${segment.value} 1 0` }}
+            // Grow by share, never by the raw amount: grow factors summing under 1 leave the bar part-filled.
+            style={{ flex: `${segment.value / total} 1 0` }}
           />
         ))}
       </div>

@@ -71,7 +71,33 @@ test('a model-scoped week names the unscoped one, and an API-key account says it
     ['All models', 'Opus']
   )
   assert.equal(claude.windows[0].meters[0].resetLabel, '3d 9h')
+  assert.equal(Math.round(claude.windows[0].left * 100), 53, 'the card shows the account-wide week, not an average')
   assert.deepEqual(codex.windows, [])
   assert.equal(codex.unavailable, 'No plan limits for this account.')
   assert.equal(codex.plan, undefined)
+})
+
+test('a nearly spent account-wide week is not hidden by an unused model-only week', () => {
+  const view = usageView(
+    [limits('claude', 'Claude', [window('weekly', 92, 81, 10080), window('weekly', 0, 81, 10080, 'Opus')])],
+    instances,
+    now
+  )
+  const [week] = view.providers[0].windows
+  assert.equal(Math.round(week.left * 100), 8)
+  assert.equal(Math.round(week.lowest * 100), 8, 'the card and the status bar icon turn red')
+})
+
+test('two accounts of one model-only window pool together', () => {
+  const view = usageView(
+    [
+      limits('codex-personal', 'Codex', [window('weekly', 20, 24, 10080, 'Spark')]),
+      limits('codex-work', 'Codex', [window('weekly', 60, 24, 10080, 'Spark')])
+    ],
+    instances,
+    now
+  )
+  const [week] = view.providers[0].windows
+  assert.equal(Math.round(week.left * 100), 60)
+  assert.equal(Math.round(week.lowest * 100), 40)
 })

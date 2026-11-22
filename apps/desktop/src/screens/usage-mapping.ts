@@ -31,11 +31,13 @@ export function usageView(
   nowMs: number
 ): UsageView {
   const byProvider = new Map<string, ProviderUsageLimits[]>()
-  for (const entry of limits) byProvider.set(entry.provider, [...(byProvider.get(entry.provider) ?? []), entry])
+  // A stable order: the source moves an entry to the end whenever its read lands.
+  const ordered = [...limits].sort((a, b) => a.providerInstance.localeCompare(b.providerInstance))
+  for (const entry of ordered) byProvider.set(entry.provider, [...(byProvider.get(entry.provider) ?? []), entry])
 
   const providers = [...byProvider].map(([provider, accounts]): ProviderUsageView => {
     const several = accounts.length > 1
-    const windows = new Map<string, { order: number; meters: UsageMeterView[] }>()
+    const windows = new Map<string, { order: number; meters: (UsageMeterView & { scoped: boolean })[] }>()
     for (const account of accounts) {
       const name = instances.find((instance) => instance.id === account.providerInstance)?.name
       for (const window of account.windows) {
@@ -46,6 +48,7 @@ export function usageView(
             ? 1 - (window.resetsAtMs - nowMs) / (window.windowDurationMins * MINUTE)
             : undefined
         card.meters.push({
+          scoped: window.scope !== null,
           label: [several ? name : undefined, window.scope ?? undefined].filter(Boolean).join(' · ') || undefined,
           left: 1 - window.usedPercent / 100,
           resetLabel: window.resetsAtMs !== null ? refillLabel(window.resetsAtMs, nowMs) : undefined,
@@ -63,11 +66,20 @@ export function usageView(
         .sort(([, a], [, b]) => a.order - b.order)
         .map(([label, card]): UsageWindowView => {
           // A window with a model-scoped meter names the unscoped one too.
-          const meters =
-            card.meters.length > 1
-              ? card.meters.map((meter) => ({ ...meter, label: meter.label ?? allModelsLabel }))
-              : card.meters
-          return { label, left: meters.reduce((sum, meter) => sum + meter.left, 0) / meters.length, meters }
+          const meters = card.meters.map(({ scoped: _, ...meter }) =>
+            card.meters.length > 1 ? { ...meter, label: meter.label ?? allModelsLabel } : meter
+          )
+          // The card's figure pools accounts of one scope, the account-wide one when there is one: a
+          // model-only window is a limit of its own, never averaged in (T3 Code pools only accounts).
+          const pooled = card.meters.some((meter) => !meter.scoped)
+            ? card.meters.filter((meter) => !meter.scoped)
+            : card.meters
+          return {
+            label,
+            left: pooled.reduce((sum, meter) => sum + meter.left, 0) / pooled.length,
+            lowest: Math.min(...meters.map((meter) => meter.left)),
+            meters
+          }
         }),
       unavailable:
         unavailable?.kind === 'unsupported'

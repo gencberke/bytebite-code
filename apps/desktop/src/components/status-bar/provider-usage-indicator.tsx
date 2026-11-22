@@ -25,18 +25,26 @@ export function ProviderUsageIndicator({ usage: source, onRefresh, defaultOpen }
   const now = useMinuteClock()
   const usage = typeof source === 'function' ? source(now) : source
   const content = useRef<HTMLDivElement>(null)
+  // Opening asks for fresh limits, which also starts the engine's five-minute refresh
+  // (usage-limits spec); reopening within a minute reuses the last read.
+  const askedAt = useRef(0)
+  const refreshOnOpen = (open: boolean) => {
+    if (!open || !onRefresh || Date.now() - askedAt.current < MINUTE) return
+    askedAt.current = Date.now()
+    onRefresh()
+  }
   const closest = usage.providers
     .flatMap((entry) => entry.windows.map((window) => ({ name: entry.provider.name, window })))
-    .sort((a, b) => a.window.left - b.window.left)[0]
+    .sort((a, b) => a.window.lowest - b.window.lowest)[0]
   return (
-    <Popover defaultOpen={defaultOpen}>
+    <Popover defaultOpen={defaultOpen} onOpenChange={refreshOnOpen}>
       <PopoverTrigger asChild>
         <StatusBarIcon
           label="Usage"
           hint={
-            closest ? `${closest.name} ${closest.window.label.toLowerCase()} ${percent(closest.window.left)}% left` : undefined
+            closest ? `${closest.name} ${closest.window.label.toLowerCase()} ${percent(closest.window.lowest)}% left` : undefined
           }
-          className={cn(closest && closest.window.left <= CRITICAL && 'text-destructive')}
+          className={cn(closest && closest.window.lowest <= CRITICAL && 'text-destructive')}
         >
           <ChartNoAxesColumn />
         </StatusBarIcon>
@@ -70,5 +78,7 @@ export function ProviderUsageIndicator({ usage: source, onRefresh, defaultOpen }
     </Popover>
   )
 }
+
+const MINUTE = 60_000
 
 const stayOpen = (event: Event) => event.preventDefault()

@@ -100,7 +100,9 @@ setup, initializes it and sends the control request
   even for an account known to be `unsupported`, since the account may have
   changed.
 - On `RefreshUsageLimits` for one instance or all of them. The UI sends it
-  when the usage view opens, as T3 Code's usage page does.
+  when the usage view opens, as T3 Code's usage page does: the status bar's
+  popover on open (at most once a minute; its Refresh button always asks) and
+  Settings → Usage on each visit.
 - Every five minutes once a refresh has been requested. T3 Code refreshes
   providers on that interval only while a client watches; the first refresh
   request is the engine's sign that something shows the limits.

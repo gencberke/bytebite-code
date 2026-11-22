@@ -31,7 +31,8 @@ pub(super) fn command_action(native: &Value) -> Option<ToolAction> {
         let path = |key: &str| text(key).map(|p| relative(p, cwd));
         let target = match kind {
             ToolActionKind::Read => path("path").or_else(|| text("name").map(Into::into)),
-            ToolActionKind::List => Some(path("path").unwrap_or_else(|| "the workspace".into())),
+            // A listing without a path names none; the UI shows the command instead.
+            ToolActionKind::List => path("path"),
             _ => match (text("query"), path("path")) {
                 (Some(query), Some(within)) => Some(format!("{query} in {within}")),
                 (Some(query), None) => Some(query.into()),
@@ -77,7 +78,7 @@ mod tests {
     fn listings_and_searches_name_their_folder_and_query() {
         assert_eq!(
             action(json!([{"type":"listFiles","command":"ls"}])),
-            Some((ToolActionKind::List, "the workspace".into()))
+            Some((ToolActionKind::List, String::new()))
         );
         assert_eq!(
             action(

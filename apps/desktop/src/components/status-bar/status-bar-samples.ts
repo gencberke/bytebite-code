@@ -37,6 +37,7 @@ export const providerUsage: UsageView = {
         {
           label: 'Session',
           left: 0.52,
+          lowest: 0.38,
           meters: [
             { label: 'Personal', left: 0.38, resetLabel: '2h 14m', elapsed: 0.55 },
             { label: 'Work', left: 0.66, resetLabel: '4h 52m', elapsed: 0.03 }
@@ -45,6 +46,7 @@ export const providerUsage: UsageView = {
         {
           label: 'Weekly',
           left: 0.69,
+          lowest: 0.69,
           meters: [
             { label: 'Personal', left: 0.69, resetLabel: '6d 12h', elapsed: 0.07 },
             { label: 'Work', left: 0.69, resetLabel: '6d 14h', elapsed: 0.05 }
@@ -56,10 +58,11 @@ export const providerUsage: UsageView = {
       provider: providers.claude,
       plan: 'Max',
       windows: [
-        { label: 'Session', left: 0.22, meters: [{ left: 0.22, resetLabel: '41m', elapsed: 0.86 }] },
+        { label: 'Session', left: 0.22, lowest: 0.22, meters: [{ left: 0.22, resetLabel: '41m', elapsed: 0.86 }] },
         {
           label: 'Weekly',
           left: 0.53,
+          lowest: 0.53,
           meters: [
             { label: 'All models', left: 0.53, resetLabel: '3d 9h', elapsed: 0.52 },
             { label: 'Opus', left: 0.71, resetLabel: '3d 9h', elapsed: 0.52 }
@@ -78,7 +81,7 @@ export const nearLimitUsage: UsageView = {
       ? {
           ...entry,
           windows: entry.windows.map((window, index) =>
-            index === 0 ? { ...window, left: 0.07, meters: [{ left: 0.07, resetLabel: '41m', elapsed: 0.86 }] } : window
+            index === 0 ? { ...window, left: 0.07, lowest: 0.07, meters: [{ left: 0.07, resetLabel: '41m', elapsed: 0.86 }] } : window
           )
         }
       : entry

@@ -84,6 +84,8 @@ export function UsagePage({
   const now = useMinuteClock()
   useEffect(() => {
     onOpen?.()
+    // Fresh limits too: this also starts the engine's five-minute refresh (usage-limits spec).
+    onRefreshLimits?.()
     // Read once per visit to the page.
   }, [])
   const limitsView = typeof limits === 'function' ? limits(now) : limits
