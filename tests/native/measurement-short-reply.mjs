@@ -8,6 +8,7 @@ import { until } from './codex-app.mjs'
 import { withHistoryResources } from './history-resource-sampling.mjs'
 import { macCounters } from './measurement-macos.mjs'
 import { MeasuredApp } from './measurement-app.mjs'
+import { appearanceEnvironment, applyMeasuredAppearance } from './measurement-appearance.mjs'
 import { composerReady, startFrames, stopFrames } from './measurement-page.mjs'
 
 // A reproducible tool-free answer. A local UTF-8 fixture can replay an observed reply
@@ -79,6 +80,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
     scenario: 'measure-reply',
     workspace
   })
+  Object.assign(app.environment, appearanceEnvironment())
   const spec = { reply: text, fragments: 200, perTick: 2, intervalMs: 100 }
   await mkdir(app.control, { recursive: true })
   await writeFile(join(app.control, 'measure-stream.json'), JSON.stringify(spec))
@@ -94,6 +96,9 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
   await app.measure(async () => {
     const browser = app.browser
     await composerReady(browser)
+    raw.appearance = await applyMeasuredAppearance(app)
+    // Let a Settings visit that chose the transparency finish closing before the idle sample.
+    if (raw.appearance.requested.translucency) await sleep(3000)
     raw.idle = await phase(app, sampleCounters, () => sleep(2500))
     await browser.$('textarea[aria-label="Message"]').setValue('Replay the measured short reply')
     await browser.$('button[aria-label="Send"]').click()

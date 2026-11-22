@@ -138,7 +138,18 @@ const record = {
   runnerSource: sourceIdentity(),
   storeGenerator: { binary: generator, sha256: await sha256(generator), command: ['cargo', ...generatorArguments] },
   machine,
-  options: { workloads: options.workloads, runs: options.runs }
+  options: { workloads: options.workloads, runs: options.runs },
+  // Measurement-only window conditions (GEN-228); each workload asserts and records what applied.
+  conditions: Object.fromEntries(
+    [
+      'SPHYRNA_MEASURE_TRANSLUCENCY',
+      'SPHYRNA_MEASURE_BACKDROP',
+      'SPHYRNA_MEASURE_WINDOW_MATERIAL',
+      'SPHYRNA_MEASURE_REPLY'
+    ]
+      .filter((name) => process.env[name] !== undefined)
+      .map((name) => [name, process.env[name]])
+  )
 }
 await writeFile(join(run, 'run.json'), JSON.stringify(record, null, 2))
 

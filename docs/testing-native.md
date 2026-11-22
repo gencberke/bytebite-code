@@ -630,6 +630,17 @@ peer are the only data. Each workload opens its own windows, one at a time:
 | `numbered-output` | Opens a 5 MiB command log of unique numbered lines five times. Compares cold and reopen timings, scroll range and selectable tail. Measures RSS and physical footprint at baseline and after 60 seconds. After sampling, compares scroll geometry with natural layout at several widths and font sizes, tests native selection across block boundaries and checks the full Copy value. |
 | `large-diff` | The 10,003-row Work diff opens, scrolls and closes three times. It records cold open, slower reopen, longest scroll frame, peak mounted rows and WebContent RSS before, during and ten seconds after the last close. |
 
+`idle-window` and `short-reply` measure with transparency Off unless
+`SPHYRNA_MEASURE_TRANSLUCENCY` is `off`, `translucent` or `liquidGlass`. Then the
+window chooses it in the real Settings page before sampling. The run asserts the
+page root, the shell and the native window opacity and records the result as
+`raw.appearance`; `run.json` lists the variables under `conditions`. Two
+diagnostic switches split the transparency cost. `SPHYRNA_MEASURE_BACKDROP=none`
+adds a page style that removes every CSS `backdrop-filter`.
+`SPHYRNA_MEASURE_WINDOW_MATERIAL=none` makes the measurement host keep the window
+transparent without the native material. It exists only in the `measure`
+feature. Neither switch is a product state.
+
 The memory workload verifies the output by counting its text nodes' total
 length and checking a bounded suffix. This avoids allocating a second full copy
 when the output spans multiple nodes. The raw result identifies the readiness check.

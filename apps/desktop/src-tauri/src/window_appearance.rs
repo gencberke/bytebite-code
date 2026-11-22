@@ -50,8 +50,19 @@ pub fn apply(window: &WebviewWindow, preferences: &AppearancePreferences) {
         interactive: false,
     });
     #[cfg(target_os = "macos")]
+    let opaque = effects.is_none();
+    // Measurement builds only (GEN-228): keep the transparent window but drop the native
+    // material, so a run can separate the material's cost from the window's transparency.
+    #[cfg(feature = "measure")]
+    let effects = if std::env::var_os("SPHYRNA_MEASURE_WINDOW_MATERIAL")
+        .is_some_and(|value| value == "none")
     {
-        let opaque = effects.is_none();
+        None
+    } else {
+        effects
+    };
+    #[cfg(target_os = "macos")]
+    {
         let _ = window.with_webview(move |view| {
             use objc2_app_kit::{NSColor, NSWindow};
 
