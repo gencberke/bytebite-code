@@ -1,4 +1,4 @@
-use super::session_preview;
+use super::{live_output::LiveOutputTail, session_preview};
 use sphyrna_contracts::{
     ApprovalRequest, HistoryItem, Item, ItemKind, Session, SessionSummary, Turn,
 };
@@ -13,6 +13,7 @@ pub(super) struct SessionState {
     completed_assistant_position: Option<u32>,
     pub live_headers: HashMap<String, HistoryItem>,
     pub live_revisions: HashMap<String, LiveRevisions>,
+    pub live_outputs: HashMap<String, LiveOutputTail>,
     pub turns: HashMap<String, usize>,
     pub items: HashMap<String, usize>,
     pub item_references: HashMap<(String, String), usize>,
@@ -64,6 +65,7 @@ impl SessionState {
             completed_assistant_position: None,
             live_headers: HashMap::new(),
             live_revisions: HashMap::new(),
+            live_outputs: HashMap::new(),
             turns: HashMap::new(),
             items: HashMap::new(),
             item_references: HashMap::new(),
@@ -107,10 +109,29 @@ impl SessionState {
         if item.completed {
             self.live_headers.remove(&item.id);
             self.live_revisions.remove(&item.id);
+            self.live_outputs.remove(&item.id);
         } else {
             self.live_revisions
                 .insert(item.id.clone(), LiveRevisions::new());
+            if let Some(work) = &item.work {
+                self.live_outputs.insert(
+                    item.id.clone(),
+                    LiveOutputTail::from_string(work.output.clone()),
+                );
+            } else {
+                self.live_outputs.remove(&item.id);
+            }
         }
+        let live_copy = |source: &Item| {
+            let mut copy = source.clone();
+            if !copy.completed
+                && let Some(work) = &mut copy.work
+            {
+                work.output.clear();
+                work.output.shrink_to_fit();
+            }
+            copy
+        };
         if let Some(index) = self
             .items
             .get(&item.id)
@@ -120,10 +141,10 @@ impl SessionState {
             if item.completed && !preserve_work {
                 self.detail.items.remove(index);
             } else {
-                self.detail.items[index] = item.clone();
+                self.detail.items[index] = live_copy(item);
             }
         } else if !item.completed || preserve_work {
-            self.detail.items.push(item.clone());
+            self.detail.items.push(live_copy(item));
         }
         self.reindex_items();
     }
@@ -188,6 +209,8 @@ impl SessionState {
     pub fn discard_completed(&mut self) {
         self.detail.items.retain(|item| !item.completed);
         self.reindex_items();
+        self.live_outputs
+            .retain(|id, _| self.items.contains_key(id));
     }
     pub fn request(&mut self, request: ApprovalRequest) {
         if let Some(index) = self

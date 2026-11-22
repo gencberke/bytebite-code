@@ -711,7 +711,12 @@ fn referenced_item(
             created_at_ms: item.created_at_ms,
             provider_reference: item.provider_reference.clone(),
             work: if preserve_work {
-                item.work.clone()
+                item.work.clone().map(|mut work| {
+                    if let Some(tail) = session.live_outputs.get(&item.id) {
+                        work.output = tail.slice(0, tail.len());
+                    }
+                    work
+                })
             } else {
                 None
             },
@@ -763,15 +768,12 @@ fn append(
         };
     }
     if field == ContentField::Output && trim_start_bytes > 0 {
-        let previous = existing
-            .and_then(|item| item.work.as_ref())
-            .map_or("", |work| work.output.as_str());
-        let trim = trim_start_bytes as usize;
-        let valid = if trim <= previous.len() {
-            previous.is_char_boundary(trim)
-        } else {
-            fragment.is_char_boundary(trim - previous.len())
-                && trim - previous.len() <= fragment.len()
+        let valid = match existing.and_then(|item| session.live_outputs.get(&item.id)) {
+            Some(tail) => tail.valid_trim(&fragment, trim_start_bytes),
+            None => {
+                let trim = trim_start_bytes as usize;
+                trim <= fragment.len() && fragment.is_char_boundary(trim)
+            }
         };
         if !valid {
             return Err("Invalid provider output trim".into());

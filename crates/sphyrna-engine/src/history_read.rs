@@ -1,6 +1,6 @@
 //! Store-side keyset and bounded text reads. Runtime overlays are installed at cutover.
 #![allow(dead_code)]
-use super::{history_index::TurnHeader, history_store::HistoryStore};
+use super::{history_index::TurnHeader, history_store::HistoryStore, live_output::LiveOutputTail};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sphyrna_contracts::{
@@ -300,6 +300,34 @@ impl Epochize for HistoryQuestionAnswer {
 impl Epochize for HistoryQuestionSelection {
     fn epochize(&mut self, epoch: &str) {
         value_epoch(&mut self.label, epoch);
+    }
+}
+
+pub(super) enum LiveText<'a> {
+    Str(&'a str),
+    Output(&'a LiveOutputTail),
+}
+
+impl LiveText<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Str(text) => text.len(),
+            Self::Output(tail) => tail.len(),
+        }
+    }
+
+    fn is_char_boundary(&self, index: usize) -> bool {
+        match self {
+            Self::Str(text) => text.is_char_boundary(index),
+            Self::Output(tail) => tail.is_char_boundary(index),
+        }
+    }
+
+    fn slice(&self, start: usize, end: usize) -> String {
+        match self {
+            Self::Str(text) => text[start..end].to_string(),
+            Self::Output(tail) => tail.slice(start, end),
+        }
     }
 }
 
@@ -1260,7 +1288,7 @@ impl HistoryStore {
         sequence: u32,
         text_ref: HistoryTextRef,
         revision: &str,
-        value: &str,
+        value: LiveText<'_>,
         window: HistoryTextWindow,
     ) -> Result<HistoryTextChunk, HistoryReadError> {
         self.require_session(session)?;
@@ -1359,7 +1387,7 @@ impl HistoryStore {
                 start -= 1;
             }
         }
-        let text = value[start as usize..end as usize].to_string();
+        let text = value.slice(start as usize, end as usize);
         let (before_cursor, after_cursor) = if text.is_empty() {
             (None, None)
         } else {

@@ -1,5 +1,7 @@
 //! Lock-fenced bounded reads merged with the current unsaved provider work.
+use super::history_read::LiveText;
 use super::history_store::HistoryStore;
+use super::live_output::LiveOutputTail;
 use super::{ENGINE_FAILED, Engine, State, session_state};
 use rusqlite::params;
 use sphyrna_contracts::{
@@ -30,6 +32,24 @@ pub(super) fn live_value(
     }
 }
 
+pub(super) fn live_output_value(
+    stored: &HistoryTextValue,
+    output: &LiveOutputTail,
+    epoch: &str,
+    revision: &str,
+) -> HistoryTextValue {
+    let (preview, complete) = output.preview(512);
+    HistoryTextValue {
+        preview,
+        complete,
+        byte_length: output.len().to_string(),
+        text_ref: HistoryTextRef {
+            id: stored.text_ref.id.clone(),
+            revision: format!("{epoch}:{revision}"),
+        },
+    }
+}
+
 pub(super) fn live_item(
     state: &State,
     session_id: &str,
@@ -52,11 +72,18 @@ pub(super) fn live_item(
         .live_revisions
         .get(&header.id)
         .ok_or_else(|| HistoryStore::storage_error(session_id, Some(&header.id)))?;
-    project_live_item(item, versions, header, &state.epoch)
+    project_live_item(
+        item,
+        session.live_outputs.get(&header.id),
+        versions,
+        header,
+        &state.epoch,
+    )
 }
 
 pub(super) fn project_live_item(
     item: &Item,
+    output: Option<&LiveOutputTail>,
     versions: &session_state::LiveRevisions,
     mut header: HistoryItem,
     epoch: &str,
@@ -65,7 +92,10 @@ pub(super) fn project_live_item(
     header.text = live_value(&header.text, &item.text, epoch, &versions.text);
     match (&mut header.work, &item.work) {
         (Some(projected), Some(work)) => {
-            projected.output = live_value(&projected.output, &work.output, epoch, &versions.output);
+            projected.output = match output {
+                Some(tail) => live_output_value(&projected.output, tail, epoch, &versions.output),
+                None => live_value(&projected.output, &work.output, epoch, &versions.output),
+            };
             projected.output_dropped_bytes = work.output_dropped_bytes;
         }
         (None, None) => {}
@@ -94,28 +124,29 @@ pub(super) fn project_live_append(
         .live_revisions
         .get(item_id)
         .ok_or("Live Item revision is missing")?;
-    let (target, text, revision, dropped_bytes) = match (field, &mut header.work, &item.work) {
+    let output_tail = session.live_outputs.get(item_id);
+    let (target, value, dropped_bytes) = match (field, &mut header.work, &item.work) {
         (ContentField::Output, None, _) => return Err("Live work header is missing".into()),
         (_, Some(_), None) | (_, None, Some(_)) => {
             return Err(HistoryStore::storage_error(&item.session_id, Some(item_id)).message);
         }
-        (ContentField::Text, _, _) => (
-            &mut header.text,
-            item.text.as_str(),
-            revisions.text.as_str(),
-            None,
-        ),
+        (ContentField::Text, _, _) => {
+            let value = live_value(&header.text, &item.text, epoch, &revisions.text);
+            (&mut header.text, value, None)
+        }
         (ContentField::Output, Some(projected), Some(work)) => {
             projected.output_dropped_bytes = work.output_dropped_bytes;
+            let value = match output_tail {
+                Some(tail) => live_output_value(&projected.output, tail, epoch, &revisions.output),
+                None => live_value(&projected.output, &work.output, epoch, &revisions.output),
+            };
             (
                 &mut projected.output,
-                work.output.as_str(),
-                revisions.output.as_str(),
+                value,
                 Some(work.output_dropped_bytes),
             )
         }
     };
-    let value = live_value(target, text, epoch, revision);
     let previous = std::mem::replace(target, value.clone()).text_ref.revision;
     Ok((previous, value, dropped_bytes))
 }
@@ -366,17 +397,19 @@ impl Engine {
                         .get(&item_id)
                         .ok_or_else(|| HistoryStore::storage_error(session_id, Some(&item_id)))?;
                     let (value, revision) = match (field.as_str(), file) {
-                        ("text", None) => (item.text.as_str(), versions.text.clone()),
-                        ("output", None) => (
-                            item.work
-                                .as_ref()
-                                .ok_or_else(|| {
-                                    HistoryStore::storage_error(session_id, Some(&item_id))
-                                })?
-                                .output
-                                .as_str(),
-                            versions.output.clone(),
-                        ),
+                        ("text", None) => {
+                            (LiveText::Str(item.text.as_str()), versions.text.clone())
+                        }
+                        ("output", None) => {
+                            let work = item.work.as_ref().ok_or_else(|| {
+                                HistoryStore::storage_error(session_id, Some(&item_id))
+                            })?;
+                            let text = match session.live_outputs.get(&item_id) {
+                                Some(tail) => LiveText::Output(tail),
+                                None => LiveText::Str(work.output.as_str()),
+                            };
+                            (text, versions.output.clone())
+                        }
                         ("diff", Some((file, position))) => {
                             let change = item
                                 .work
@@ -385,7 +418,10 @@ impl Engine {
                                 .ok_or_else(|| {
                                     HistoryStore::storage_error(session_id, Some(&file))
                                 })?;
-                            (change.diff.as_str(), format!("{}:{}", versions.files, file))
+                            (
+                                LiveText::Str(change.diff.as_str()),
+                                format!("{}:{}", versions.files, file),
+                            )
                         }
                         _ => return Err(HistoryStore::storage_error(session_id, Some(&item_id))),
                     };

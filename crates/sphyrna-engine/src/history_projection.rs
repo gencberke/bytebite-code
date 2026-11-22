@@ -1,11 +1,11 @@
 //! Prepare the exact event batch while its candidate rows are still transactional.
 use super::history_store::HistoryStore;
+use super::live_output::LiveOutputTail;
 use super::session_state::LiveRevisions;
 use super::{Engine, State, history_live, id, live_fragments};
 use sphyrna_contracts::{
     ContentField, EngineEvent, EngineUpdate, EntityUpdate, HistoryItem, Item, RequestStatus,
 };
-use sphyrna_provider::protocol::append_output_delta;
 use std::collections::{HashMap, HashSet};
 
 pub(super) struct PreparedEvent {
@@ -23,6 +23,7 @@ struct PreparedLive {
 
 struct PendingLive {
     item: Item,
+    output: Option<LiveOutputTail>,
     revisions: LiveRevisions,
     header: HistoryItem,
 }
@@ -138,10 +139,16 @@ fn append_piece(
             .get(item_id)
             .ok_or("Live Item header is missing")?
             .clone();
+        let output = session.live_outputs.get(item_id).cloned().or_else(|| {
+            item.work
+                .as_ref()
+                .map(|work| LiveOutputTail::from_string(work.output.clone()))
+        });
         pending.insert(
             key.clone(),
             Some(PendingLive {
                 item,
+                output,
                 revisions,
                 header,
             }),
@@ -170,7 +177,8 @@ fn append_piece(
         }
         ContentField::Output => {
             let work = live.item.work.as_mut().ok_or("Live work is missing")?;
-            if !append_output_delta(&mut work.output, &fragment, trim_start_bytes) {
+            let tail = live.output.get_or_insert_with(LiveOutputTail::default);
+            if !tail.append(&fragment, trim_start_bytes) {
                 return Err("Invalid provider output trim".into());
             }
             work.output_dropped_bytes = work.output_dropped_bytes.saturating_add(trim_start_bytes);
@@ -179,6 +187,7 @@ fn append_piece(
     }
     live.header = history_live::project_live_item(
         &live.item,
+        live.output.as_ref(),
         &live.revisions,
         live.header.clone(),
         &state.epoch,
@@ -268,7 +277,10 @@ pub(super) fn continued_live_bodies(
                 (Some(previous), Some(saved), Some(header))
                     if !saved.output.is_empty()
                         && previous.output_dropped_bytes == saved.output_dropped_bytes
-                        && previous.output == saved.output =>
+                        && session.live_outputs.get(&item.id).map_or_else(
+                            || previous.output == saved.output,
+                            |tail| tail.equals_str(&saved.output),
+                        ) =>
                 {
                     Some(header.output.text_ref.revision.clone())
                 }
@@ -389,14 +401,24 @@ pub(super) fn prepare(
                     {
                         revisions.files = current.files.clone();
                     }
-                    let header =
-                        history_live::project_live_item(item, &revisions, header, &state.epoch)
-                            .map_err(|error| error.message)?;
+                    let header = history_live::project_live_item(
+                        item,
+                        None,
+                        &revisions,
+                        header,
+                        &state.epoch,
+                    )
+                    .map_err(|error| error.message)?;
                     if appended.contains(&key) {
+                        let output = item
+                            .work
+                            .as_ref()
+                            .map(|work| LiveOutputTail::from_string(work.output.clone()));
                         pending.insert(
                             key,
                             Some(PendingLive {
                                 item: item.clone(),
+                                output,
                                 revisions: revisions.clone(),
                                 header: header.clone(),
                             }),

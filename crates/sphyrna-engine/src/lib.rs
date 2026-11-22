@@ -14,6 +14,7 @@ mod history_read;
 mod history_recovery;
 mod history_store;
 mod live_fragments;
+mod live_output;
 mod local_errors;
 mod managed_workspace;
 pub mod measurement;
@@ -357,11 +358,12 @@ impl State {
                     }
                     ContentField::Output => {
                         if let Some(work) = &mut item.work {
-                            if !sphyrna_provider::protocol::append_output_delta(
-                                &mut work.output,
-                                fragment,
-                                *trim_start_bytes,
-                            ) {
+                            if !s
+                                .live_outputs
+                                .entry(item_id.clone())
+                                .or_default()
+                                .append(fragment, *trim_start_bytes)
+                            {
                                 return Err("Live output trim is outside the output".into());
                             }
                             work.output_dropped_bytes =
@@ -952,7 +954,14 @@ impl Engine {
                 for item in &current.detail.items {
                     if let Some(saved) = session.items.iter_mut().find(|saved| saved.id == item.id)
                     {
-                        *saved = item.clone();
+                        let mut materialized = item.clone();
+                        if !materialized.completed
+                            && let Some(work) = &mut materialized.work
+                            && let Some(tail) = current.live_outputs.get(&item.id)
+                        {
+                            work.output = tail.materialize();
+                        }
+                        *saved = materialized;
                     }
                 }
                 for request in &current.detail.requests {

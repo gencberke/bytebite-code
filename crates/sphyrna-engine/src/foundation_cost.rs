@@ -246,4 +246,56 @@ fn proportional_cost_with_real_store_and_large_history() {
         super::history_canonical::item(&db, &detail.session.items.last().unwrap().id).unwrap();
     assert_eq!(saved.work.as_ref().unwrap().output_dropped_bytes, 0);
     assert!(saved.work.as_ref().unwrap().output.is_empty());
+
+    // GEN-218: Capped 8 MiB live output must trim in O(delta) without shifting
+    // the full buffer under the engine lock, and keep paged reads exact across wraps.
+    const TAIL_CAP: usize = 8 * 1024 * 1024;
+    let seed_chunk = "a".repeat(64 * 1024);
+    for _ in 0..(TAIL_CAP / seed_chunk.len()) {
+        engine.ingest(
+            &session_id,
+            &turn_id,
+            ProviderEvent::OutputDelta {
+                reference: "capped-8m".into(),
+                text: seed_chunk.clone(),
+                trim_start_bytes: 0,
+            },
+        );
+    }
+    while subscription.events.try_recv().is_ok() {}
+    let capped_started = Instant::now();
+    let delta = "🙂".repeat(256); // 1024 bytes of 4-byte scalars
+    let mut last_ref = None;
+    for _ in 0..500 {
+        engine.ingest(
+            &session_id,
+            &turn_id,
+            ProviderEvent::OutputDelta {
+                reference: "capped-8m".into(),
+                text: delta.clone(),
+                trim_start_bytes: delta.len() as u32,
+            },
+        );
+        while let Ok(event) = subscription.events.try_recv() {
+            if let EngineUpdate::ContentAppended { value, .. } = event.update {
+                last_ref = Some(value.text_ref);
+            }
+        }
+    }
+    let capped_elapsed_ms = capped_started.elapsed().as_secs_f64() * 1000.0;
+    println!("GEN-218 capped 8 MiB x 500 trims: {capped_elapsed_ms:.2} ms");
+    assert!(
+        capped_elapsed_ms < 500.0,
+        "500 capped 8 MiB trims took {capped_elapsed_ms:.1} ms (expected O(delta), not O(8 MiB) shift)"
+    );
+    let text_ref = last_ref.expect("capped output emitted updates");
+    let tail_chunk = engine
+        .read_history_text(&session_id, text_ref.clone(), HistoryTextWindow::Tail)
+        .unwrap();
+    assert_eq!(tail_chunk.total_bytes, TAIL_CAP.to_string());
+    assert!(tail_chunk.text.ends_with(&delta));
+    let head_chunk = engine
+        .read_history_text(&session_id, text_ref, HistoryTextWindow::Head)
+        .unwrap();
+    assert!(head_chunk.text.starts_with(&"a".repeat(128)));
 }
