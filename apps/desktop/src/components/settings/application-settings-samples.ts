@@ -2,6 +2,7 @@ import type { ApplicationSettingsView, ErrorLogView } from './application-settin
 export const applicationSettings = {
   keepRunning: false,
   autoContinue: false,
+  followUpBehavior: 'queue',
   editor: 'system',
   defaultPermissions: [
     {

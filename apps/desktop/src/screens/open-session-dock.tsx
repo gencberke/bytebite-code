@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
-import { WorkControlDock } from '@/components/composer/work-control-dock'
+import { QueueTray, SteerReceipt } from '@/components/composer/work-control-dock'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { QuestionCard } from '@/components/session-requests/question-card'
 import { DockedTaskList } from '@/components/session-timeline/docked-task-list'
@@ -37,39 +37,14 @@ export function OpenSessionDock({
   const activeProgress = turn ? conversation?.progress[turn.id] : undefined
   const activeTasks = turnTaskList(activeProgress?.tasks)
   const native = controller.composer.native
+  const workView = control && selected && !storageError ? workControlView(control, turn, modelLabel) : undefined
   return (
     <>
       {view.historyRead ? <HistoryContent view={view.historyRead} onRetry={controller.reloadHistory} /> : null}
       {controller.source.editor && selected && !view.selectionPending ? (
         <SessionEditorNotice source={controller.source.editor} sessionId={selected} onRetry={controller.retryEditor} />
       ) : null}
-      {control && selected && !storageError ? (
-        <WorkControlDock
-          view={workControlView(control, turn, modelLabel)}
-          onResume={() =>
-            void controller.workAction(() => controller.source.workControl!.resume(selected, controller.commandId()))
-          }
-          onDelete={(id) =>
-            void controller.workAction(() =>
-              controller.source.workControl!.remove(selected, id, controller.commandId())
-            )
-          }
-          onInspectAttachment={
-            native
-              ? (queuedMessageId, attachmentId) =>
-                  onInspect({
-                    kind: 'queue',
-                    sessionId: selected,
-                    queuedMessageId,
-                    attachmentId
-                  })
-              : undefined
-          }
-          onSteer={(id) => {
-            if (turn) void controller.steerQueued(selected, id, turn.id)
-          }}
-        />
-      ) : null}
+      {workView ? <SteerReceipt view={workView} /> : null}
       {!storageError &&
       view.control?.pendingRequests.some((request) => !request.question && request.status === 'pending')
         ? view.control.pendingRequests
@@ -105,8 +80,36 @@ export function OpenSessionDock({
       activeTasks &&
       (turn?.status === 'working' || turn?.status === 'stopping') &&
       !questions.some((q) => q.status === 'pending') ? (
-        // Last, so it sits on the composer as its tray.
+        // On the composer as its tray, above the queue tray.
         <DockedTaskList key={turn.id} list={activeTasks} />
+      ) : null}
+      {workView && selected ? (
+        // Last, so it sits on the composer, under the task tray when both show.
+        <QueueTray
+          view={workView}
+          onResume={() =>
+            void controller.workAction(() => controller.source.workControl!.resume(selected, controller.commandId()))
+          }
+          onDelete={(id) =>
+            void controller.workAction(() =>
+              controller.source.workControl!.remove(selected, id, controller.commandId())
+            )
+          }
+          onInspectAttachment={
+            native
+              ? (queuedMessageId, attachmentId) =>
+                  onInspect({
+                    kind: 'queue',
+                    sessionId: selected,
+                    queuedMessageId,
+                    attachmentId
+                  })
+              : undefined
+          }
+          onSteer={(id) => {
+            if (turn) void controller.steerQueued(selected, id, turn.id)
+          }}
+        />
       ) : null}
     </>
   )

@@ -26,6 +26,7 @@ function Sample({
           view={view}
           onKeepRunning={() => {}}
           onAutoContinue={() => {}}
+          onFollowUpBehavior={() => {}}
           onTitleModel={() => {}}
           onTitleEffort={() => {}}
           onEditor={() => {}}

@@ -145,6 +145,13 @@ or enforce that restriction on arbitrary values.
   modes, offering that provider's own modes and autosaving like the other
   General settings. No secrets.
 
+- `general.followUpBehavior`: what Enter does while a Turn works, `"queue"` or
+  `"steer"`; Mod+Enter does the other for one message
+  ([steer an active Turn](session-continuation.md#steer-an-active-turn)).
+  It follows T3 Code's `followUpBehavior`. A missing or unrecognized value
+  reads as `"queue"`. The window reads it; the engine does not apply it.
+  Settings → General autosaves it like the other General settings. No secrets.
+
 ## Integration and open choices
 
 The engine uses the generic key/value seam. Each setting's owning journey must

@@ -9,6 +9,8 @@ export function sameTitleModel(a: TitleModelSelection | null, b: TitleModelSelec
 }
 
 export type EditorPreference = 'vscode' | 'cursor' | 'system'
+/** What Enter does while a Turn works: queue the message as the next Turn, or steer the running one. */
+export type FollowUpBehavior = 'queue' | 'steer'
 export type SettingsValues = {
   autoContinue: boolean
   keepRunning?: boolean
@@ -19,6 +21,8 @@ export type SettingsValues = {
   editor?: EditorPreference | null
   /** The runtime mode new drafts start in, by provider name (GEN-222); a missing provider uses its default. */
   defaultRuntimeModes?: Record<string, string>
+  /** Absent until supported; Mod+Enter does the other one for a single message. */
+  followUpBehavior?: FollowUpBehavior
 }
 export type SettingsPatch = Partial<Omit<SettingsValues, 'detail' | 'editor'>> & {
   detail?: Partial<SettingsDetail>

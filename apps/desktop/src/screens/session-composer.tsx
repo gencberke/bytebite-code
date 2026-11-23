@@ -1,6 +1,7 @@
-import { useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
+import type { FollowUpBehavior, SettingsSource } from '@/app-source/settings-source'
 import type { WorkModes } from '@/app-source/work-control-source'
 import type { SessionController } from '@/app/session-controller'
 import { AttachmentFeedback } from '@/components/attachments/attachment-details'
@@ -34,6 +35,30 @@ export function shownBlock(sendBlock: Parameters<typeof composerBlock>[0], hasWo
   const queues =
     hasWorkControl && (sendBlock?.kind === 'turn-working' || (sendBlock?.kind === 'turn-finishing' && queueing))
   return queues ? undefined : composerBlock(sendBlock)
+}
+
+/** The saved follow-up behavior; a window without settings queues. */
+function useFollowUpBehavior(settings: SettingsSource | undefined): FollowUpBehavior {
+  const subscribe = useCallback(
+    (listener: () => void) => (settings ? settings.subscribe(listener) : () => {}),
+    [settings]
+  )
+  return useSyncExternalStore(subscribe, () => settings?.read().committed.followUpBehavior ?? 'queue')
+}
+
+/**
+ * What Enter and Mod+Enter do. While a Turn works, Enter follows the setting and Mod+Enter does
+ * the other; a message that cannot steer (attachments, a Turn that is not steerable) only queues.
+ */
+export function followUpModes(
+  followUp: FollowUpBehavior,
+  queueMode: boolean,
+  canSteer: boolean
+): { sendMode: 'send' | 'queue' | 'steer'; alternateMode?: 'queue' | 'steer' } {
+  if (!canSteer) return { sendMode: queueMode ? 'queue' : 'send' }
+  return followUp === 'steer'
+    ? { sendMode: 'steer', alternateMode: 'queue' }
+    : { sendMode: 'queue', alternateMode: 'steer' }
 }
 
 /** The composer of the target in view: its draft, attachments, work modes and model. */
@@ -82,7 +107,13 @@ export function ComposerPane({
         void controller.workAction(() => workSource.configureDraft!(patch, controller.commandId()))
   const workingTurn = turn?.status === 'working' || turn?.status === 'stopping'
   const queueMode = !!control && (workingTurn || control.queue.length > 0)
-  const sendMode = queueMode ? 'queue' : 'send'
+  const followUp = useFollowUpBehavior(controller.source.settings)
+  const attached = controller.draftAttachments
+  const { sendMode, alternateMode } = followUpModes(
+    followUp,
+    queueMode,
+    !attached.length && !!workSource?.steer && canSteerTurn(control, turn)
+  )
   const block = shownBlock(view.block, !!control, queueMode)
   const selection = control?.next.selection ?? (selected ? session?.latestModelSelection : setup?.selection)
   const catalog = controller.source.providers ? (instance?.models ?? []) : (setup?.availability?.models ?? [])
@@ -109,7 +140,6 @@ export function ComposerPane({
   const attachmentSource = controller.source.attachments
   const native = controller.composer.native
   const attachmentTarget = controller.attachmentTarget
-  const attached = controller.draftAttachments
   const attachmentReason = controller.attachmentBlockReason
   const composerContent = (
     <Composer
@@ -140,7 +170,7 @@ export function ComposerPane({
       onDraftChange={setDraft}
       turn={composerTurn(storageError ? undefined : turn)}
       sendMode={sendMode}
-      alternateMode={!attached.length && workSource?.steer && canSteerTurn(control, turn) ? 'steer' : undefined}
+      alternateMode={alternateMode}
       disabledReason={
         configuring
           ? composerBlockText({ kind: 'updating-settings' })
@@ -214,8 +244,10 @@ export function ComposerPane({
         ) : undefined
       }
       onSend={(mode, modifiedEnter) => {
-        // A pending Steer can temporarily remove the alternate action while the same Turn submits it.
-        if (modifiedEnter && turn?.status === 'working' && controller.composer.canRetrySteer(turn.id))
+        // A pending Steer can temporarily remove the steer action while the same Turn submits it;
+        // the key that steers under the setting retries it.
+        const steerKey = followUp === 'steer' ? !modifiedEnter : modifiedEnter
+        if (steerKey && turn?.status === 'working' && controller.composer.canRetrySteer(turn.id))
           return void send('steer', turn.id)
         // A receipt can be missing even as the accepted command changes the live Send/Queue mode.
         void send(mode === sendMode ? (controller.composer.retryPrimaryMode() ?? mode) : mode, turn?.id)

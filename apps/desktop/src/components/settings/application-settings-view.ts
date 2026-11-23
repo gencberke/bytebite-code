@@ -4,6 +4,8 @@ export type DefaultPermissionsView = { provider: string; selected: string; choic
 export type ApplicationSettingsView = {
   keepRunning?: boolean
   autoContinue: boolean
+  /** What Enter does while a Turn works. */
+  followUpBehavior?: 'queue' | 'steer'
   editor?: 'system' | 'vscode' | 'cursor' | null
   defaultPermissions?: DefaultPermissionsView[]
   title?: { selected: string; choices: TitleChoiceView[]; effort: string | null; efforts: string[]; notice?: string }

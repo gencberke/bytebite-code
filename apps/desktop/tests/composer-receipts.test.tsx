@@ -25,10 +25,13 @@ type Engine = {
   changeTurn(turn: TurnOverview): void
   emit(update: EngineUpdate): void
   invoke(name: string, args: { command?: Command }): Promise<unknown>
+  handlers: Map<string, (args: unknown) => unknown>
 }
 type Harness = {
   ScriptedEngine: new () => Engine
-  openRealController(engine: Engine): Promise<{ controller: SessionController; close(): void }>
+  openRealController(
+    engine: Engine
+  ): Promise<{ controller: SessionController; source: { settingsStore: { load(): Promise<unknown> } }; close(): void }>
   settle(): Promise<void>
   turnOverview(id: string, turnId: string, position: number, status: TurnStatus): TurnOverview
 }
@@ -54,7 +57,8 @@ async function withComposer(
     attempted: Command[]
     accepted: Command[]
   }) => Promise<void>,
-  lostReplies = 1
+  lostReplies = 1,
+  settings: Record<string, unknown> = {}
 ) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
@@ -126,7 +130,7 @@ async function withComposer(
     // Persist the receipts before losing their replies. The normal scripted engine still
     // publishes the working Turn created by Send, through the real controller and screen.
     engine.invoke = async (name, args) => {
-      const command = args.command
+      const command = args?.command
       if (command?.kind !== 'sendMessage' && command?.kind !== 'queueMessage' && command?.kind !== 'steerTurn')
         return invoke(name, args)
       attempted.push(command)
@@ -159,7 +163,13 @@ async function withComposer(
       return receipt
     }
 
+    engine.handlers.set('read_settings', () => ({
+      sequence: engine.snapshot.sequence,
+      settings: Object.entries(settings).map(([key, value]) => ({ key, value }))
+    }))
     const app = await openRealController(engine)
+    // As at startup, the window reads the saved settings.
+    await app.source.settingsStore.load()
     const container = document.getElementById('root')!
     const root = createRoot(container)
     const input = () => container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!
@@ -308,4 +318,25 @@ test('Mod+Enter still retries the Steer receipt while the same Turn is submittin
     assert.equal(accepted.length, 1)
     assert.equal(draft(), '')
   })
+})
+
+test('with Steer chosen in Settings, Enter steers the working Turn and Mod+Enter queues', async () => {
+  await withComposer(
+    'working',
+    async ({ enter, editDraft, draft, accepted }) => {
+      await enter()
+      assert.equal(draft(), '')
+      await editDraft('Then update the changelog.')
+      await enter(true)
+      assert.deepEqual(
+        accepted.map((command) => [command.kind, 'text' in command ? command.text : undefined]),
+        [
+          ['steerTurn', 'Check the failing test'],
+          ['queueMessage', 'Then update the changelog.']
+        ]
+      )
+    },
+    0,
+    { 'general.followUpBehavior': 'steer' }
+  )
 })

@@ -1,11 +1,46 @@
-import { CircleAlert, CornerDownRight, Play } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { CircleAlert, CornerDownRight } from 'lucide-react'
 import { Spinner } from '@/components/ui/spinner'
 import { QueuedMessages } from './queued-messages'
 import type { WorkControlView } from './work-control-view'
 
-/** Pending design: captured queue choices, explicit resume and an observable steer receipt. */
-export function WorkControlDock({
+/** The receipt of the latest steer, a card in the dock while the Turn it steered runs. */
+export function SteerReceipt({ view }: { view: WorkControlView }) {
+  const { steer } = view
+  if (!steer) return null
+  return (
+    <section data-slot="work-control" className="flex flex-col gap-2 text-xs text-chat-foreground-faint">
+      <div
+        data-steer-status={steer.status}
+        className="surface-card flex items-start gap-1.5 px-3 py-2 text-chat-foreground-faint"
+        role="status"
+      >
+        {steer.status === 'submitting' ? (
+          <Spinner className="mt-0.5 size-3.5" />
+        ) : steer.status === 'applied' ? (
+          <CornerDownRight className="mt-0.5 size-3.5 shrink-0" />
+        ) : (
+          <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-chat-warning" />
+        )}
+        <div className="min-w-0">
+          <p className="font-medium">
+            {steer.status === 'submitting'
+              ? 'Sending guidance…'
+              : steer.status === 'applied'
+                ? 'Guidance applied to current work'
+                : steer.status === 'uncertain'
+                  ? 'Guidance delivery unconfirmed'
+                  : 'Guidance was not applied'}
+          </p>
+          <p className="truncate">{steer.text}</p>
+          {steer.reason ? <p className="mt-0.5 text-chat-warning">{steer.reason}</p> : null}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/** The queue tray on the composer, with the paused queue's Resume. */
+export function QueueTray({
   view,
   onResume,
   onDelete,
@@ -19,55 +54,17 @@ export function WorkControlDock({
   onInspectAttachment?(messageId: string, attachmentId: string): void
 }) {
   return (
-    <section data-slot="work-control" className="flex flex-col gap-2 text-xs text-chat-foreground-faint">
-      <QueuedMessages
-        messages={view.messages}
-        canSteer={view.canSteer}
-        onDelete={onDelete}
-        onSteer={onSteer}
-        onInspectAttachment={onInspectAttachment}
-      />
-      {(view.paused ?? !!view.pausedReason) && view.messages.length ? (
-        <div className="surface-card flex items-center justify-between gap-3 px-3 py-2" role="status">
-          <div className="min-w-0">
-            <p className="font-medium">Queue paused</p>
-            <p className="mt-0.5 text-muted-foreground">{view.pausedReason ?? 'Resume queued work when ready.'}</p>
-            {view.active ? <p className="mt-0.5 text-muted-foreground">Resume after current work ends.</p> : null}
-          </div>
-          <Button size="sm" variant="outline" onClick={onResume} disabled={view.active}>
-            <Play />
-            Resume
-          </Button>
-        </div>
-      ) : null}
-      {view.steer ? (
-        <div
-          data-steer-status={view.steer.status}
-          className="surface-card flex items-start gap-1.5 px-3 py-2 text-chat-foreground-faint"
-          role="status"
-        >
-          {view.steer.status === 'submitting' ? (
-            <Spinner className="mt-0.5 size-3.5" />
-          ) : view.steer.status === 'applied' ? (
-            <CornerDownRight className="mt-0.5 size-3.5 shrink-0" />
-          ) : (
-            <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-chat-warning" />
-          )}
-          <div className="min-w-0">
-            <p className="font-medium">
-              {view.steer.status === 'submitting'
-                ? 'Sending guidance…'
-                : view.steer.status === 'applied'
-                  ? 'Guidance applied to current work'
-                  : view.steer.status === 'uncertain'
-                    ? 'Guidance delivery unconfirmed'
-                    : 'Guidance was not applied'}
-            </p>
-            <p className="truncate">{view.steer.text}</p>
-            {view.steer.reason ? <p className="mt-0.5 text-chat-warning">{view.steer.reason}</p> : null}
-          </div>
-        </div>
-      ) : null}
-    </section>
+    <QueuedMessages
+      messages={view.messages}
+      canSteer={view.canSteer}
+      onDelete={onDelete}
+      onSteer={onSteer}
+      onInspectAttachment={onInspectAttachment}
+      paused={
+        (view.paused ?? !!view.pausedReason)
+          ? { reason: view.pausedReason, onResume, resumeDisabled: view.active }
+          : undefined
+      }
+    />
   )
 }

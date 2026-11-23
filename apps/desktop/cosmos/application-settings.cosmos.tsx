@@ -32,6 +32,7 @@ function InteractiveSettings() {
         view={settings}
         onKeepRunning={(keepRunning) => setSettings((current) => ({ ...current, keepRunning }))}
         onAutoContinue={(autoContinue) => setSettings((current) => ({ ...current, autoContinue }))}
+        onFollowUpBehavior={(followUpBehavior) => setSettings((current) => ({ ...current, followUpBehavior }))}
         onTitleModel={(selected) => setSettings((current) => ({ ...current, title: { ...current.title, selected } }))}
         onTitleEffort={(effort) => setSettings((current) => ({ ...current, title: { ...current.title, effort } }))}
         onEditor={(editor) => setSettings((current) => ({ ...current, editor }))}

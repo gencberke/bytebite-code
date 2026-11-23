@@ -302,3 +302,23 @@ test('default permissions read string mode ids by provider and save the whole ch
     [['saveSetting', key, { Codex: 'full-access', Claude: 'accept-edits' }]]
   )
 })
+
+test('follow-up behavior reads Steer only when saved as such and saves the choice under its key', async () => {
+  const key = 'general.followUpBehavior'
+  const writes = []
+  const settings = source({
+    read: async () => snapshot(1, { [key]: 'later' }),
+    submit: async (command) => {
+      writes.push(command)
+      return receipt(true)
+    }
+  })
+  await settings.load()
+  assert.equal(settings.read().committed.followUpBehavior, 'queue')
+  settings.update({ followUpBehavior: 'steer' })
+  await setImmediate()
+  assert.deepEqual(
+    writes.map((command) => [command.kind, command.setting?.key, command.setting?.value]),
+    [['saveSetting', key, 'steer']]
+  )
+})

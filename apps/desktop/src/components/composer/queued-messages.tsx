@@ -1,4 +1,4 @@
-import { CornerDownRight, ListEnd, Trash2 } from 'lucide-react'
+import { CornerDownRight, ListEnd, Pause, Play, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { AttachmentChips } from './attachment-chips'
@@ -11,38 +11,76 @@ type QueuedMessagesProps = {
   onSteer: (id: string) => void
   onDelete: (id: string) => void
   onInspectAttachment?: (messageId: string, attachmentId: string) => void
+  /** The queue holds its messages until Resume; `reason` says why it stopped. */
+  paused?: { reason?: string; onResume: () => void; resumeDisabled?: boolean }
 }
 
-/** Messages waiting for the running turn to end, docked above the composer. */
-export function QueuedMessages({ messages, canSteer, onSteer, onDelete, onInspectAttachment }: QueuedMessagesProps) {
+/**
+ * Messages waiting for the running Turn to end, as a thin tray on top of the pill composer. Like
+ * the task tray it shares the composer's surface, is inset by the pill's corner and sits on the
+ * pill with no gap, so it is the dock's last item. Under the task tray it continues that tray.
+ */
+export function QueuedMessages({
+  messages,
+  canSteer,
+  onSteer,
+  onDelete,
+  onInspectAttachment,
+  paused
+}: QueuedMessagesProps) {
   if (messages.length === 0) return null
   return (
-    <section data-slot="queued-messages" aria-label="Queued messages" className="surface-card text-xs">
-      <header className="px-3 pt-2 pb-1 text-muted-foreground">Queued · {messages.length}</header>
-      <ul className="flex max-h-40 flex-col overflow-y-auto pb-1">
+    <section
+      data-slot="queued-messages"
+      aria-label={messages.length === 1 ? '1 queued message' : `${messages.length} queued messages`}
+      className="mx-composer-tray -mb-2 rounded-t-lg rounded-b-none border-b-0 surface-glass pb-1 text-xs text-chat-foreground [[data-slot=docked-task-list]+&]:rounded-t-none"
+    >
+      {paused ? (
+        <div role="status" className="flex h-control-sm min-w-0 items-center gap-2 pr-1 pl-3">
+          <Pause className="size-3.5 shrink-0 text-chat-foreground-faint" />
+          <span className="shrink-0 text-chat-foreground-strong">Queue paused</span>
+          <span className="min-w-0 flex-1 truncate text-chat-foreground-faint">
+            {paused.resumeDisabled
+              ? 'Resume after current work ends.'
+              : (paused.reason ?? 'Resume queued work when ready.')}
+          </span>
+          <Button size="xs" variant="ghost" onClick={paused.onResume} disabled={paused.resumeDisabled}>
+            <Play />
+            Resume
+          </Button>
+        </div>
+      ) : null}
+      <ul className="flex max-h-32 flex-col overflow-y-auto">
         {messages.map((message) => (
-          <li key={message.id} className="flex items-center gap-2 px-3 py-1.5">
-            <ListEnd className="size-3.5 shrink-0 text-muted-foreground" />
-            <div className="flex min-w-0 flex-1 flex-col">
-              {message.text ? <span className="truncate text-sm">{message.text}</span> : null}
-              {message.attachments?.length ? (
+          <li key={message.id} className="flex min-w-0 flex-col">
+            <div className="flex h-control-sm min-w-0 items-center gap-2 pr-1 pl-3">
+              <ListEnd className="size-3.5 shrink-0 text-chat-foreground-faint" />
+              <span className="min-w-0 flex-1 truncate text-chat-foreground-strong">
+                {message.text || (message.attachments?.length ? 'Attachments' : '')}
+              </span>
+              {message.caption ? (
+                <span className="max-w-1/2 shrink-0 truncate text-destructive">{message.caption}</span>
+              ) : message.settingsLabel ? (
+                <span className="max-w-2/5 shrink-0 truncate text-chat-foreground-faint">{message.settingsLabel}</span>
+              ) : null}
+              {canSteer && !message.attachments?.length ? (
+                <Button variant="ghost" size="xs" onClick={() => onSteer(message.id)}>
+                  <CornerDownRight />
+                  Steer
+                </Button>
+              ) : null}
+              <IconButton size="xs" side="top" label="Delete queued message" onClick={() => onDelete(message.id)}>
+                <Trash2 />
+              </IconButton>
+            </div>
+            {message.attachments?.length ? (
+              <div className="pl-8">
                 <AttachmentChips
                   attachments={message.attachments}
                   onInspect={onInspectAttachment ? (id) => onInspectAttachment(message.id, id) : undefined}
                 />
-              ) : null}
-              {message.settingsLabel ? <span className="text-muted-foreground">{message.settingsLabel}</span> : null}
-              {message.caption ? <span className="text-destructive">{message.caption}</span> : null}
-            </div>
-            {canSteer && !message.attachments?.length ? (
-              <Button variant="ghost" size="xs" onClick={() => onSteer(message.id)}>
-                <CornerDownRight />
-                Steer
-              </Button>
+              </div>
             ) : null}
-            <IconButton size="xs" side="top" label="Delete queued message" onClick={() => onDelete(message.id)}>
-              <Trash2 />
-            </IconButton>
           </li>
         ))}
       </ul>

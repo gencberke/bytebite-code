@@ -209,6 +209,7 @@ export function SettingsScreen({
             view={view}
             onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
             onAutoContinue={(autoContinue) => settings.update({ autoContinue })}
+            onFollowUpBehavior={(followUpBehavior) => settings.update({ followUpBehavior })}
             onEditor={(editor) => settings.update({ editor })}
             onDefaultPermissions={(provider, runtimeMode) =>
               settings.update({

@@ -136,7 +136,12 @@ has one durable admission receipt and at most one native write.
 
 While a Turn works, Stop stays in the composer's send position even with a
 draft (D-55). Enter queues the draft, and Mod+Enter steers while a Codex Default
-Turn accepts guidance. The queue shows Steer on an accepted message during the
+Turn accepts guidance. Settings → General → "Messages sent while the agent
+works" (`general.followUpBehavior`, `"queue"` or `"steer"`) swaps the two keys,
+as T3 Code's `followUpBehavior` does: with Steer, Enter steers and Mod+Enter
+queues. A missing or unrecognized value queues, which keeps the behavior from
+before the setting (T3 Code defaults to Steer). A draft that cannot steer
+(attachments, a Turn that accepts no guidance, Stop) still only queues. The queue shows Steer on an accepted message during the
 same window. Claude and Codex Plan use the ordinary queue controls. Steering
 targets the Turn shown when the action is taken. A refused admission keeps the
 composer draft and shows the refusal. The work dock describes the current

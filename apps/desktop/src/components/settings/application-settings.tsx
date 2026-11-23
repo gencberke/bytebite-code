@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
+import { modKeyLabel } from '@/lib/platform-keys'
 import { SettingsChoice, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
 import type { ApplicationSettingsView } from './application-settings-view'
 
@@ -10,6 +11,7 @@ type Props = {
   view: ApplicationSettingsView
   onKeepRunning?(value: boolean): void
   onAutoContinue(value: boolean): void
+  onFollowUpBehavior?(value: NonNullable<ApplicationSettingsView['followUpBehavior']>): void
   onTitleModel?(id: string): void
   onTitleEffort?(effort: string): void
   onEditor?(value: NonNullable<ApplicationSettingsView['editor']>): void
@@ -21,6 +23,7 @@ export function ApplicationSettings({
   view,
   onKeepRunning,
   onAutoContinue,
+  onFollowUpBehavior,
   onTitleModel,
   onTitleEffort,
   onEditor,
@@ -52,6 +55,22 @@ export function ApplicationSettings({
             onCheckedChange={onAutoContinue}
           />
         </SettingsRow>
+        {view.followUpBehavior !== undefined && onFollowUpBehavior ? (
+          <SettingsRow
+            label="Messages sent while the agent works"
+            description={`Queue them for the next turn or steer the current one. Press ${modKeyLabel}Enter to do the other for one message.`}
+          >
+            <SettingsChoice
+              label="Messages sent while the agent works"
+              value={view.followUpBehavior}
+              choices={[
+                { value: 'queue', label: 'Queue' },
+                { value: 'steer', label: 'Steer' }
+              ]}
+              onValueChange={onFollowUpBehavior}
+            />
+          </SettingsRow>
+        ) : null}
       </SettingsGroup>
       {defaultPermissions?.length && onDefaultPermissions ? (
         <SettingsGroup

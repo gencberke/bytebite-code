@@ -62,6 +62,7 @@ type ComposerProps = {
 function messageHint(turn: ComposerTurnState, mode: SendMode, slashMenu?: SlashMenuView) {
   if (mode === 'queue' && turn === 'working') return 'Queue a message'
   if (mode === 'queue' && turn === 'stopping') return 'Queue a message to run after the stop'
+  if (mode === 'steer') return 'Steer the current turn'
   return slashMenu ? 'Ask anything, @ to mention files, / for commands' : 'Ask anything'
 }
 

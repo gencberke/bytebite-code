@@ -1,5 +1,6 @@
 import {
   sameTitleModel,
+  type FollowUpBehavior,
   type SettingsDetail,
   type SettingsPatch,
   type SettingsSource,
@@ -9,9 +10,19 @@ import {
 import type { Command, CommandReceipt, SettingsSnapshot } from '../generated/contracts'
 
 type Values = Required<
-  Pick<SettingsState['draft'], 'autoContinue' | 'detail' | 'titleModel' | 'editor' | 'defaultRuntimeModes'>
+  Pick<
+    SettingsState['draft'],
+    'autoContinue' | 'detail' | 'titleModel' | 'editor' | 'defaultRuntimeModes' | 'followUpBehavior'
+  >
 >
-const keys = ['general.autoContinue', 'sessionView', 'titleModel', 'editor', 'general.defaultRuntimeMode'] as const
+const keys = [
+  'general.autoContinue',
+  'sessionView',
+  'titleModel',
+  'editor',
+  'general.defaultRuntimeMode',
+  'general.followUpBehavior'
+] as const
 type Key = (typeof keys)[number]
 type Write = { key: Key; revision: number; command: Extract<Command, { kind: 'saveSetting' | 'clearSetting' }> }
 
@@ -20,6 +31,7 @@ const defaults: Values = {
   titleModel: null,
   editor: 'system',
   defaultRuntimeModes: {},
+  followUpBehavior: 'queue',
   detail: { reasoning: 'folded', toolCalls: 'folded', commandOutput: 'folded' }
 }
 
@@ -60,6 +72,9 @@ function sameRuntimeModes(a: Record<string, string> = {}, b: Record<string, stri
   return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
 }
 
+/** Steer only when saved as such; anything else, or no value, queues as before the setting existed. */
+const followUpFromSetting = (value: unknown): FollowUpBehavior => (value === 'steer' ? 'steer' : 'queue')
+
 function withSetting(values: SettingsState['draft'], key: Key, value: unknown): SettingsState['draft'] {
   switch (key) {
     case 'editor':
@@ -76,6 +91,8 @@ function withSetting(values: SettingsState['draft'], key: Key, value: unknown): 
       return { ...values, autoContinue: value === true }
     case 'general.defaultRuntimeMode':
       return { ...values, defaultRuntimeModes: runtimeModesFromSetting(value) }
+    case 'general.followUpBehavior':
+      return { ...values, followUpBehavior: followUpFromSetting(value) }
   }
 }
 
@@ -89,6 +106,8 @@ function sameSetting(key: Key, a: SettingsState['draft'], b: SettingsState['draf
       return a.autoContinue === b.autoContinue
     case 'general.defaultRuntimeMode':
       return sameRuntimeModes(a.defaultRuntimeModes, b.defaultRuntimeModes)
+    case 'general.followUpBehavior':
+      return a.followUpBehavior === b.followUpBehavior
     case 'sessionView':
       return (
         a.detail.reasoning === b.detail.reasoning &&
@@ -110,6 +129,8 @@ function settingValue(key: Key, values: SettingsState['draft']) {
       return values.autoContinue
     case 'general.defaultRuntimeMode':
       return values.defaultRuntimeModes ?? {}
+    case 'general.followUpBehavior':
+      return values.followUpBehavior ?? 'queue'
   }
 }
 
@@ -138,6 +159,7 @@ export class RealSettings implements SettingsSource {
   private readonly sequence: Record<Key, number> = {
     'general.autoContinue': -1,
     'general.defaultRuntimeMode': -1,
+    'general.followUpBehavior': -1,
     sessionView: -1,
     titleModel: -1,
     editor: -1
@@ -214,6 +236,7 @@ export class RealSettings implements SettingsSource {
       editor: patch.editor === undefined ? (previous.editor === undefined ? 'system' : previous.editor) : patch.editor,
       titleModel: patch.titleModel === undefined ? (previous.titleModel ?? null) : patch.titleModel,
       defaultRuntimeModes: patch.defaultRuntimeModes ?? previous.defaultRuntimeModes ?? {},
+      followUpBehavior: patch.followUpBehavior ?? previous.followUpBehavior ?? 'queue',
       detail: { ...previous.detail, ...patch.detail }
     }
     let edited = false

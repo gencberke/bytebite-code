@@ -70,7 +70,10 @@ keeps each unsent draft separate, and a refused or transport-uncertain enqueue
 keeps its draft. The source closes with the Session connection and cannot issue
 later work or detail reads.
 
-The dock summarizes each entry's captured settings. Enqueue captures the
+The queue is a thin tray on top of the composer, like the task tray: one row
+per entry with its text and captured settings, Steer and Delete; a paused queue
+adds a row with its reason and Resume. Under the task tray it continues that
+tray. The dock summarizes each entry's captured settings. Enqueue captures the
 next-message model and effort, work modes and any
 [prepared attachments](message-attachments.md). The dock offers
 [Steer](session-continuation.md#steer-an-active-turn) for text-only entries when

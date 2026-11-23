@@ -367,7 +367,7 @@ export async function queuedRecovery(app) {
   )
   assert.deepEqual(stored(app, id).queue.entries, [accepted])
   assert.equal(stored(app, id).queue.paused, true)
-  assert.match(await app.browser.$('[data-slot="work-control"]').getText(), /Queue paused/)
+  assert.match(await queue(app).getText(), /Queue paused/)
   await app.appearance('queue-restarted-paused')
   await app.browser.$('button=Resume').click()
   await lastTurn(app, 2, 'working')
