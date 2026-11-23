@@ -146,7 +146,10 @@ Admission records the guidance as submitting. An acknowledgement for the exact
 native Turn marks it applied, which means the provider accepted the input. A
 native refusal or cancellation before writing marks it rejected. A lost,
 malformed or wrong-Turn acknowledgement marks the delivery uncertain. The
-outcome and original text remain in Session history. Stop, native terminal
+outcome and original text remain in Session history. History shows the guidance as
+the user's own message at its place in the Turn's work, marked sending, not
+delivered or delivery uncertain until applied; it folds with that work when the
+Turn settles. Stop, native terminal
 events and application recovery settle any outstanding request. Stop revokes
 the steer permit together with the Turn's answer permits before Stop is
 recorded: guidance not yet sent is rejected, and guidance the provider is

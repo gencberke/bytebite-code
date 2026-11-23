@@ -40,6 +40,8 @@ export function UserMessage({ message, attachments }: { message: UserMessageView
       ) : null}
       {message.delivery === 'failed' ? (
         <span className="text-xs text-destructive">Not delivered</span>
+      ) : message.delivery === 'uncertain' ? (
+        <span className="text-xs text-chat-foreground-faint">Delivery uncertain</span>
       ) : (
         <div
           className={cn(

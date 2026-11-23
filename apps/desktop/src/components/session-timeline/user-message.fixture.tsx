@@ -9,6 +9,7 @@ export const sentSendingFailed = defineFixture({
       <UserMessage message={prompt} />
       <UserMessage message={{ ...prompt, text: 'Also check the CI logs.', delivery: 'sending' }} />
       <UserMessage message={{ ...prompt, text: 'And open a draft PR.', delivery: 'failed' }} />
+      <UserMessage message={{ ...prompt, text: 'Skip the flaky test for now.', delivery: 'uncertain' }} />
     </ChatFrame>
   )
 })

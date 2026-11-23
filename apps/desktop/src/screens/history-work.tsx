@@ -15,6 +15,7 @@ import { HistoryContent } from '@/components/session-timeline/history-content'
 import { HistoryMessage, HistoryReply } from './history-messages'
 import { HistoryCollection, useHistoryRow } from './history-collection'
 import { providerFileChange } from './timeline-mapping'
+import { isSteerItem } from './steer-mapping'
 
 const hasToolInput = (kind: HistoryItem['kind']) => kind === 'mcpToolCall' || kind === 'webSearch'
 const groupedTool = (item: HistoryItem) =>
@@ -349,7 +350,7 @@ function WorkRows({
   for (const item of rows) {
     if (
       item.kind === 'userMessage' ||
-      item.kind === 'notice' ||
+      (item.kind === 'notice' && !isSteerItem(item)) ||
       item.kind === 'plan' ||
       item.id === turn.finalAssistantMessage?.id
     ) {
@@ -418,11 +419,13 @@ export function HistoryNotices({ history, turn }: { history: SessionHistoryState
   return (
     <HistoryCollection page={page}>
       {(rows) =>
-        rows.map((item) => (
-          <HistoryEntry key={item.id} id={item.id}>
-            <LiveMessage history={history} page={page} item={item} />
-          </HistoryEntry>
-        ))
+        rows
+          .filter((item) => !isSteerItem(item))
+          .map((item) => (
+            <HistoryEntry key={item.id} id={item.id}>
+              <LiveMessage history={history} page={page} item={item} />
+            </HistoryEntry>
+          ))
       }
     </HistoryCollection>
   )

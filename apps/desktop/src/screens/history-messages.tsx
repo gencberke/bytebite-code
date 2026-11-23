@@ -9,6 +9,7 @@ import { PlanCard } from '@/components/session-timeline/plan-card'
 import { PlainNotice } from '@/components/session-timeline/notice-row'
 import type { HistoryPageState } from '@/app/history-page-state'
 import { useHistoryRow } from './history-collection'
+import { steerMessage } from './steer-mapping'
 import { HistoryText } from './history-text'
 
 const time = (stamp: number) => new Date(stamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
@@ -79,6 +80,8 @@ export const HistoryMessage = memo(function HistoryMessage({
             )
           if (item.kind === 'plan') return <PlanCard plan={{ text }} />
           if (item.kind === 'reasoning') return <ReasoningRow reasoning={{ text, label: reasoningLabel }} />
+          const steer = steerMessage(text)
+          if (steer) return <UserMessage message={{ ...steer, timeLabel: time(item.createdAtMs) }} />
           return <PlainNotice>{text}</PlainNotice>
         }}
       </HistoryText>

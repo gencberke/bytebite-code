@@ -5,7 +5,8 @@ export type UserMessageView = {
   text: string
   /** Formatted time ("3:53 PM"). */
   timeLabel: string
-  delivery: 'sending' | 'sent' | 'failed'
+  /** `uncertain`: steering guidance the provider may or may not have received. */
+  delivery: 'sending' | 'sent' | 'failed' | 'uncertain'
 }
 
 export type AssistantMessageView = {
