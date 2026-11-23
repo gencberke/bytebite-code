@@ -1,6 +1,6 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use sphyrna_provider::attached_input::{PreparedAttachment, attached_file_text};
+use sphyrna_provider::attached_input::{PreparedAttachment, attached_file_note};
 
 pub(crate) fn codex_content(text: &str, attachments: &[PreparedAttachment]) -> Vec<Value> {
     let mut blocks = Vec::new();
@@ -8,14 +8,31 @@ pub(crate) fn codex_content(text: &str, attachments: &[PreparedAttachment]) -> V
         blocks.push(json!({"type":"text","text":text,"text_elements":[]}));
     }
     for attachment in attachments {
-        blocks.push(match attachment {
-            PreparedAttachment::Text { name, text } => {
-                json!({"type":"text","text":attached_file_text(name, text),"text_elements":[]})
+        match attachment {
+            PreparedAttachment::File { name, path, .. } => {
+                blocks.push(json!({
+                    "type": "text",
+                    "text": attached_file_note("file", name, path),
+                    "text_elements": []
+                }));
             }
-            PreparedAttachment::Image { mime_type, bytes } => {
-                json!({"type":"image","url":format!("data:{mime_type};base64,{}", STANDARD.encode(bytes))})
+            PreparedAttachment::Image {
+                name,
+                path,
+                mime_type,
+                bytes,
+            } => {
+                blocks.push(json!({
+                    "type": "text",
+                    "text": attached_file_note("image", name, path),
+                    "text_elements": []
+                }));
+                blocks.push(json!({
+                    "type": "image",
+                    "url": format!("data:{mime_type};base64,{}", STANDARD.encode(bytes))
+                }));
             }
-        });
+        }
     }
     blocks
 }

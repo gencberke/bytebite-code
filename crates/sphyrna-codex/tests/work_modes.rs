@@ -393,12 +393,15 @@ async fn sends_native_image_and_document_text_blocks() {
         StartRequest {
             attachments: vec![
                 PreparedAttachment::Image {
+                    name: "screenshot.png".into(),
+                    path: std::path::PathBuf::from("/tmp/attachments/screenshot.png"),
                     mime_type: "image/png".into(),
                     bytes: vec![1, 2, 3],
                 },
-                PreparedAttachment::Text {
+                PreparedAttachment::File {
                     name: "document.pdf".into(),
-                    text: "extracted PDF text".into(),
+                    path: std::path::PathBuf::from("/tmp/attachments/document.pdf"),
+                    mime_type: "application/pdf".into(),
                 },
             ],
             work_modes: Some(WorkModes {
@@ -428,8 +431,9 @@ async fn sends_native_image_and_document_text_blocks() {
         frame["value"]["params"]["input"],
         serde_json::json!([
             {"type":"text","text":"read these files","text_elements":[]},
+            {"type":"text","text":"[Attached image \"screenshot.png\" is saved at: /tmp/attachments/screenshot.png]","text_elements":[]},
             {"type":"image","url":"data:image/png;base64,AQID"},
-            {"type":"text","text":"Attached file: document.pdf\nextracted PDF text","text_elements":[]},
+            {"type":"text","text":"[Attached file \"document.pdf\" is saved at: /tmp/attachments/document.pdf]","text_elements":[]},
         ])
     );
 }

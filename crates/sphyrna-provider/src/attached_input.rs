@@ -1,10 +1,24 @@
-#[derive(Clone)]
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PreparedAttachment {
-    Text { name: String, text: String },
-    Image { mime_type: String, bytes: Vec<u8> },
+    File {
+        name: String,
+        path: PathBuf,
+        mime_type: String,
+    },
+    Image {
+        name: String,
+        path: PathBuf,
+        mime_type: String,
+        bytes: Vec<u8>,
+    },
 }
 
-/// The text block every adapter sends for an attached document.
-pub fn attached_file_text(name: &str, text: &str) -> String {
-    format!("Attached file: {name}\n{text}")
+/// The saved-path reference every adapter sends for an attached file or image.
+pub fn attached_file_note(kind: &str, name: &str, path: &Path) -> String {
+    format!(
+        "[Attached {kind} \"{name}\" is saved at: {}]",
+        path.display()
+    )
 }

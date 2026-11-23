@@ -262,19 +262,31 @@ async fn originals_and_prepared_content_are_claimed_once_and_reopen_with_the_mes
         assert!(request.text.is_empty());
         assert_eq!(request.attachments.len(), 4);
         let document = |index: usize| match &request.attachments[index] {
-            PreparedAttachment::Text { name, text } => (name.as_str(), text.as_str()),
-            PreparedAttachment::Image { .. } => panic!("attachment {index} is not text"),
+            PreparedAttachment::File { name, path, .. } => (name.as_str(), path.as_path()),
+            PreparedAttachment::Image { .. } => panic!("attachment {index} is not a file"),
         };
-        assert!(document(0).1.contains("fn attachment()"));
-        assert!(document(1).1.contains("PDF payload"));
-        assert!(document(2).1.contains("DOCX payload & examples"));
         assert_eq!(document(0).0, "content.rs");
+        assert_eq!(
+            fs::read_to_string(document(0).1).unwrap(),
+            "fn attachment() {}"
+        );
+        assert_eq!(document(1).0, "report.pdf");
+        assert!(document(1).1.is_file());
+        assert_eq!(document(2).0, "notes.docx");
+        assert!(document(2).1.is_file());
         match &request.attachments[3] {
-            PreparedAttachment::Image { mime_type, bytes } => {
+            PreparedAttachment::Image {
+                name,
+                path,
+                mime_type,
+                bytes,
+            } => {
+                assert_eq!(name, "snapshot.png");
+                assert!(path.is_file());
                 assert_eq!(mime_type, "image/png");
                 assert_eq!(bytes, &original_png);
             }
-            PreparedAttachment::Text { .. } => panic!("attachment 3 is not an image"),
+            PreparedAttachment::File { .. } => panic!("attachment 3 is not an image"),
         }
     }
     wait(|| {
@@ -526,7 +538,7 @@ async fn queued_attachment_holds_then_transfers_to_a_followup_in_the_original_se
 }
 
 #[test]
-fn rejects_unsupported_corrupt_scanned_and_oversized_inputs() {
+fn accepts_general_files_large_text_and_downscales_oversized_images() {
     let folder = TempDir::new().unwrap();
     let peer = Arc::new(Peer::default());
     let engine = open(folder.path(), peer);
@@ -544,22 +556,44 @@ fn rejects_unsupported_corrupt_scanned_and_oversized_inputs() {
             mime
         );
     }
+    // Large screenshots (e.g. > 2000px edge) are downscaled instead of rejected.
+    let mut wide = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(2400, 1200)
+        .write_to(&mut wide, image::ImageFormat::Png)
+        .unwrap();
+    let resized = attach(&engine, None, "retina.png", &wide.into_inner());
+    assert_eq!(
+        resized.kind,
+        sphyrna_contracts::MessageAttachmentKind::Image
+    );
+    let saved_image = engine.read_draft_attachment(None, &resized.id).unwrap();
+    let decoded =
+        image::load_from_memory(&STANDARD.decode(&saved_image.data_base64).unwrap()).unwrap();
+    assert!(decoded.width().max(decoded.height()) <= 2000);
+
+    // Spreadsheets, scanned PDFs, large UTF-8 text, ANSI logs and arbitrary binaries are accepted.
     for (name, bytes) in [
-        ("spreadsheet.csv", b"x,y".to_vec()),
-        ("corrupt.pdf", b"%PDF-invalid".to_vec()),
+        ("spreadsheet.csv", b"x,y\n1,2\n".to_vec()),
+        ("workbook.xlsx", b"PK\x03\x04binary-xlsx".to_vec()),
         ("scanned.pdf", pdf(None)),
-        ("bad.docx", b"Not a ZIP".to_vec()),
-        ("bad.png", b"Not an image".to_vec()),
-        ("oversized.txt", vec![b'a'; 128 * 1024 + 1]),
-        ("bad UTF-8.txt", vec![0xff]),
+        ("large.txt", vec![b'a'; 256 * 1024]),
+        ("terminal.log", b"\x1b[32mPASS\x1b[0m\n".to_vec()),
+        ("binary.bin", vec![0x00, 0xff, 0x01, 0x02]),
     ] {
         assert!(
             engine
                 .prepare_message_attachment_bytes(None, name, &STANDARD.encode(bytes))
-                .is_err(),
-            "{name}"
+                .is_ok(),
+            "{name} should be accepted"
         );
     }
+
+    // Invalid names remain rejected.
+    assert!(
+        engine
+            .prepare_message_attachment_bytes(None, "../escape.txt", &STANDARD.encode(b"x"))
+            .is_err()
+    );
 }
 
 #[tokio::test]

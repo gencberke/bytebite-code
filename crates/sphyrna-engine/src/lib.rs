@@ -748,15 +748,17 @@ impl Engine {
             .map(|store| store.join("providers"));
         let descriptor = providers.primary().descriptor();
         let provider_checks = providers.checks().collect();
+        let workspace_text: String = workspace.to_string_lossy().into();
         let draft = descriptor.requires_setup.then(|| DraftState {
             work_mode_revision: id(),
             work_modes: providers
                 .primary()
                 .work_mode_catalog()
                 .map(|c| c.default_modes),
+            checkout: draft::checkout_for(&workspace_text),
             provider_instance: providers.primary_id().to_string(),
             project_id: None,
-            workspace: workspace.to_string_lossy().into(),
+            workspace: workspace_text,
             provider: descriptor.name,
             checking: false,
             availability: None,

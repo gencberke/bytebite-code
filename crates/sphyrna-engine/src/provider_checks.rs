@@ -447,7 +447,15 @@ impl Engine {
             if result.is_ok() {
                 engine.read_usage_limits(&mut state, &job_instance, true);
             }
-            if draft_generation.is_some_and(|expected| state.draft_generation == expected)
+            let draft_matches = match draft_generation {
+                Some(expected) => state.draft_generation == expected,
+                None => state.draft.as_ref().is_some_and(|draft| {
+                    draft.provider_instance == job_instance
+                        && draft.checking
+                        && (draft.workspace.is_empty() || target(draft).is_some())
+                }),
+            };
+            if draft_matches
                 && let Some(mut draft) = state
                     .draft
                     .clone()

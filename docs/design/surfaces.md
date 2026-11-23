@@ -81,8 +81,10 @@ holds round Attach and Send controls. Stop takes Send's place during work.
 The same slot shows a disabled progress control while a send is waiting for
 its receipt or a settled Turn is releasing its runtime. The draft stays visible.
 Below the bar, frameless controls (D-59) select the Project or workspace on the
-left; in an open Session they identify the actual location. On the right, one
-track holds access, and the next holds the model chip and context
+left—followed immediately by its current Git checkout when in a repository; in
+an open Session they identify the Project/folder on the left and its current
+checkout (branch, detached HEAD or worktree) immediately to its right. On the
+right, one track holds access, and the next holds the model chip and context
 ([GEN-191](https://linear.app/gencberke/issue/GEN-191)). The model chip
 shows the whole effort; a long model name shortens first. The harness has no
 chip of its own: the model picker has a narrow strip of harness marks on its

@@ -860,11 +860,12 @@ Existing physical hover/keyboard debt stays open.
 Run `pnpm test:native --built --ui-parity --case attachments` for the scripted
 Codex and Claude peers. The actual WebKit renderer receives browser-synthetic
 file drop and clipboard events and sends their bytes through real IPC and
-preparation. Codex covers an unsupported file, attachments-only Send while a
+preparation. Codex covers CSV intake, attachments-only Send while a
 real preparation command is held before transport, queued attachment preview
 and removal, and saved previews and one queued dispatch after Stop and Quit.
-Claude verifies its native image and named text blocks. The long text paste
-uses the same renderer intake as clipboard text. This run writes light/dark
+Both peers verify native image blocks and saved attachment paths with exact
+file bytes. The long text paste uses the same renderer intake as clipboard
+text. This run writes light/dark
 pairs for the drop overlay, image preview and queued attachment. It does not
 touch the system clipboard or exercise Finder or the native picker.
 

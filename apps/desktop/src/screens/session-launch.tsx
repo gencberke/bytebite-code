@@ -2,6 +2,7 @@ import { useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
+import { ComposerCheckout } from '@/components/composer/composer-location'
 import { LaunchConnectionNotice } from '@/components/new-session/launch-connection'
 import { NewSessionLaunch, newSessionPlaceholder } from '@/components/new-session/new-session-launch'
 import { ProjectPicker } from '@/components/new-session/project-picker'
@@ -68,25 +69,28 @@ export function LaunchPane({
           onInspect={onInspect}
           placeholder={newSessionPlaceholder}
           locationControls={
-            <ProjectPicker
-              projects={views}
-              location={location}
-              managed={managed}
-              onProjectChange={(id) => {
-                const project = allProjects.find((candidate) => candidate.id === id)
-                if (project) void chooseTarget(project.root, id)
-              }}
-              recentFolders={!managed ? recentFolders(allSessions) : undefined}
-              onRecentFolder={(path) => {
-                void chooseTarget(path, null)
-              }}
-              onChooseFolder={() =>
-                managed ? void chooseTarget(workspaceSource.managedWorkspace, null) : void controller.chooseFolder()
-              }
-              onAddProject={() => {
-                void addProject()
-              }}
-            />
+            <>
+              <ProjectPicker
+                projects={views}
+                location={location}
+                managed={managed}
+                onProjectChange={(id) => {
+                  const project = allProjects.find((candidate) => candidate.id === id)
+                  if (project) void chooseTarget(project.root, id)
+                }}
+                recentFolders={!managed ? recentFolders(allSessions) : undefined}
+                onRecentFolder={(path) => {
+                  void chooseTarget(path, null)
+                }}
+                onChooseFolder={() =>
+                  managed ? void chooseTarget(workspaceSource.managedWorkspace, null) : void controller.chooseFolder()
+                }
+                onAddProject={() => {
+                  void addProject()
+                }}
+              />
+              {setup.checkout ? <ComposerCheckout checkout={setup.checkout} /> : null}
+            </>
           }
         />
       }

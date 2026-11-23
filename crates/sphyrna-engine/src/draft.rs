@@ -1,9 +1,81 @@
 use super::{Effect, Engine, State, default_runtime_mode, id, model_memory};
-use sphyrna_contracts::{CommandReceipt, DraftState, EntityUpdate, ModelSelection};
+use sphyrna_contracts::{
+    CommandReceipt, DraftState, EntityUpdate, ModelSelection, WorkspaceCheckout,
+};
+use std::path::Path;
+
 pub(super) struct DraftTarget {
     pub workspace: String,
     pub project_id: Option<String>,
 }
+
+pub(super) fn checkout_for(workspace: &str) -> Option<WorkspaceCheckout> {
+    if workspace.is_empty() {
+        return None;
+    }
+    sphyrna_checkpoint::read_workspace_checkout(Path::new(workspace))
+}
+
+/// Hydrates `draft` from the instance's cached or in-flight passive provider check.
+/// Returns `true` when no new `Effect::Inspect` should be spawned.
+fn apply_cached_check(
+    state: &mut State,
+    draft: &mut DraftState,
+    model: Option<String>,
+    effort: Option<String>,
+) -> bool {
+    let Some(check) = state.provider_checks.get(&draft.provider_instance).cloned() else {
+        return false;
+    };
+    if check.checking {
+        draft.checking = true;
+        draft.availability = None;
+        draft.selection = None;
+        draft.error = None;
+        return true;
+    }
+    if let Some(availability) = check.availability {
+        let (recalled_model, recalled_effort) = model_memory::recall(
+            state,
+            &draft.provider_instance,
+            &availability,
+            model,
+            effort,
+        );
+        match select(
+            &availability,
+            &draft.provider,
+            recalled_model,
+            recalled_effort,
+        ) {
+            Ok(selection) => {
+                state.draft_model = Some(selection.model.clone());
+                state.draft_effort = selection.effort.clone();
+                draft.selection = Some(selection);
+                draft.error = None;
+            }
+            Err(error) => {
+                draft.selection = None;
+                draft.error = Some(error);
+            }
+        }
+        draft.checking = false;
+        draft.availability = Some(availability);
+        return true;
+    }
+    if let Some(error) = check.error {
+        if error.starts_with("Choose an existing workspace directory:") {
+            return false;
+        }
+        draft.checking = false;
+        draft.availability = None;
+        draft.selection = None;
+        draft.error = Some(error);
+        return true;
+    }
+    false
+}
+
 impl Engine {
     pub(super) fn select_provider(
         &self,
@@ -39,14 +111,16 @@ impl Engine {
         let path = std::fs::canonicalize(&workspace)
             .ok()
             .filter(|path| path.is_dir());
+        let checkout = checkout_for(&workspace);
         let mut draft = DraftState {
             work_mode_revision: id(),
             work_modes: None,
+            checkout,
             provider_instance: instance.clone(),
             project_id,
             workspace,
             provider: descriptor.name,
-            checking: descriptor.requires_setup,
+            checking: false,
             availability: None,
             selection: None,
             error: None,
@@ -54,14 +128,24 @@ impl Engine {
         };
         default_runtime_mode::start(&mut draft, &state.providers, &state.settings);
         receipt.accepted = true;
+        if !descriptor.requires_setup {
+            changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
+            return None;
+        }
+        if apply_cached_check(state, &mut draft, None, None) {
+            changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
+            return None;
+        }
+        draft.checking = true;
         changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
-        descriptor.requires_setup.then_some(Effect::Inspect {
+        Some(Effect::Inspect {
             generation: state.draft_generation,
             workspace: path,
             model: None,
             effort: None,
         })
     }
+
     pub(super) fn configure(
         &self,
         state: &mut State,
@@ -125,24 +209,41 @@ impl Engine {
             .as_deref()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default();
-        if workspace != draft.workspace || project_id != draft.project_id {
+        let target_changed = workspace != draft.workspace || project_id != draft.project_id;
+        if target_changed {
             draft.work_mode_revision = id();
         }
         draft.project_id = project_id;
-        if workspace == draft.workspace
-            && model.is_some()
+        draft.workspace = workspace;
+        draft.checkout = checkout_for(&draft.workspace);
+
+        let cached_availability = draft.availability.clone().or_else(|| {
+            state
+                .provider_checks
+                .get(&draft.provider_instance)
+                .filter(|check| !check.checking && check.error.is_none())
+                .and_then(|check| check.availability.clone())
+        });
+        if model.is_some()
             && !draft.checking
-            && let Some(availability) = draft.availability.as_ref()
+            && let Some(availability) = cached_availability
         {
-            let (model, effort) =
-                model_memory::recall(state, &draft.provider_instance, availability, model, effort);
-            let selected = select(availability, &draft.provider, model, effort);
+            let (model, effort) = model_memory::recall(
+                state,
+                &draft.provider_instance,
+                &availability,
+                model,
+                effort,
+            );
+            let selected = select(&availability, &draft.provider, model, effort);
             match selected {
                 Ok(selection) => {
                     model_memory::remember(state, changes, &draft.provider_instance, &selection);
                     state.draft_model = Some(selection.model.clone());
                     state.draft_effort = selection.effort.clone();
                     draft.selection = Some(selection);
+                    draft.availability = Some(availability);
+                    draft.error = None;
                     receipt.accepted = true;
                 }
                 Err(e) => receipt.error = Some(e),
@@ -150,11 +251,38 @@ impl Engine {
             changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
             return None;
         }
+
+        // Switching projects/workspaces reuses the cached provider check so composer changes
+        // never re-spawn the provider CLI. An explicit no-model Configure on the same target
+        // still acts as a manual refresh.
+        if target_changed {
+            let preserved_model = model.clone().or_else(|| {
+                draft
+                    .selection
+                    .as_ref()
+                    .map(|selection| selection.model.clone())
+            });
+            let preserved_effort = effort.clone().or_else(|| {
+                if model.is_none() {
+                    draft
+                        .selection
+                        .as_ref()
+                        .and_then(|selection| selection.effort.clone())
+                } else {
+                    None
+                }
+            });
+            if apply_cached_check(state, &mut draft, preserved_model, preserved_effort) {
+                receipt.accepted = true;
+                changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
+                return None;
+            }
+        }
+
         state.draft_generation += 1;
         state.draft_model = model.clone();
         state.draft_effort = effort.clone();
         let generation = state.draft_generation;
-        draft.workspace = workspace;
         draft.checking = true;
         draft.selection = None;
         draft.availability = None;
@@ -168,6 +296,7 @@ impl Engine {
             effort,
         })
     }
+
     fn invalid_target(
         &self,
         state: &mut State,
@@ -198,6 +327,7 @@ impl Engine {
         }
         draft.workspace = workspace;
         draft.project_id = project_id;
+        draft.checkout = None;
         draft.checking = false;
         draft.availability = None;
         draft.selection = None;

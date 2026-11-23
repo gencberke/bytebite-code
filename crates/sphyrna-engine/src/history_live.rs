@@ -206,6 +206,7 @@ impl Engine {
             }
             Ok(SessionControl {
                 restart_continuation: state.restart_view(session_id),
+                checkout: super::draft::checkout_for(&session.summary.workspace),
                 epoch: state.epoch.clone(),
                 sequence: state.sequence,
                 session_id: session_id.into(),

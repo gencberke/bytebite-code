@@ -21,6 +21,51 @@ export type ComposerFlowState = {
   attachments?: AttachmentState
 }
 const idle: ComposerTargetStatus = Object.freeze({})
+const DRAFT_STORAGE_KEY = 'sphyrna.composerDrafts.v1'
+const PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES = 100 * 1024
+
+function browserStorage(): Storage | undefined {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readPersistedDrafts(): Record<string, { text: string }> {
+  try {
+    const raw = browserStorage()?.getItem(DRAFT_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const drafts: Record<string, { text: string }> = {}
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'string' && value.length > 0) drafts[key] = { text: value }
+    }
+    return drafts
+  } catch {
+    return {}
+  }
+}
+
+function persistDrafts(drafts: Record<string, { text: string }>) {
+  try {
+    const storage = browserStorage()
+    if (!storage) return
+    const nonEmpty: Record<string, string> = {}
+    let count = 0
+    for (const [key, entry] of Object.entries(drafts)) {
+      if (entry.text.length > 0) {
+        nonEmpty[key] = entry.text
+        count++
+      }
+    }
+    if (count === 0) storage.removeItem(DRAFT_STORAGE_KEY)
+    else storage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(nonEmpty))
+  } catch {
+    // Storage quota or restricted environments never break in-memory drafting.
+  }
+}
 
 type ComposerContext = {
   target: AttachmentTarget
@@ -64,7 +109,7 @@ export class ComposerFlow {
   constructor(source: ComposerSource, context: () => ComposerContext) {
     this.source = source
     this.context = context
-    this.state = { drafts: {}, targets: {}, attachments: source.attachments?.read() }
+    this.state = { drafts: readPersistedDrafts(), targets: {}, attachments: source.attachments?.read() }
     this.stopAttachments = source.attachments?.subscribe(() => {
       this.update({ attachments: source.attachments?.read() })
     })
@@ -79,6 +124,7 @@ export class ComposerFlow {
   private update(patch: Partial<ComposerFlowState>) {
     if (this.closed) return
     this.state = { ...this.state, ...patch }
+    if (patch.drafts) persistDrafts(this.state.drafts)
     for (const listener of this.listeners) listener()
   }
 
@@ -157,7 +203,12 @@ export class ComposerFlow {
   }
 
   pasteText = (text: string) => {
-    if (!this.native || !text || (text.length < 32 * 1024 && new TextEncoder().encode(text).byteLength < 32 * 1024))
+    if (
+      !this.native ||
+      !text ||
+      (text.length < PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES &&
+        new TextEncoder().encode(text).byteLength < PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES)
+    )
       return false
     const names = new Set(this.draftAttachments.map((item) => item.name.toLowerCase()))
     let name = 'pasted-text.txt'

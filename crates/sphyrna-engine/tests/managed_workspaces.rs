@@ -344,10 +344,9 @@ async fn managed_draft_checks_neutrally_and_starts_with_the_selected_model() {
     assert_eq!(selection.effort.as_deref(), Some("high"));
     assert!(!scratch.exists());
     let check_paths = peer.check_paths.lock().unwrap().clone();
-    assert_eq!(check_paths.len(), 3);
-    assert_eq!(check_paths[1], project_dir);
+    assert_eq!(check_paths.len(), 2);
     assert!(!check_paths[0].exists());
-    assert!(!check_paths[2].exists());
+    assert!(!check_paths[1].exists());
 
     // Filesystem failure must leave no Session or provider work and let a fresh send retry.
     fs::write(&scratch, "occupied").unwrap();

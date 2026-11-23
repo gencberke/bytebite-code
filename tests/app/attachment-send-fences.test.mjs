@@ -46,16 +46,19 @@ test('deleting a Session fences a delayed attachment send and cannot restore its
   }
 })
 
-test('a delayed first send cannot move captured attachments into a newly selected draft', async () => {
+test('a delayed first send cannot submit after the draft target changes, and keeps the draft intact', async () => {
   const engine = new ScriptedEngine({
-    projects: [{ id: 'ledger', name: 'Ledger', root: '/ledger', pinned: false, position: 0 }]
+    projects: [
+      { id: 'ledger', name: 'Ledger', root: '/ledger', pinned: false, position: 0 },
+      { id: 'billing', name: 'Billing', root: '/billing', pinned: false, position: 1 }
+    ]
   })
   const f = await openRealController(engine)
-  const projectDraft = { kind: /** @type {const} */ ('draft'), id: 'project:ledger' }
+  const draftTarget = { kind: /** @type {const} */ ('draft'), id: 'new' }
   let preparing
   try {
-    const project = f.controller.read().snapshot.projects[0]
-    await f.controller.openDraft(project)
+    const [ledger, billing] = f.controller.read().snapshot.projects
+    await f.controller.openDraft(ledger)
     assert.equal(f.controller.block, undefined)
     preparing = engine.hold('prepare_message_attachment')
     f.controller.composer.files('paste', [textFile('project.txt')])
@@ -64,17 +67,14 @@ test('a delayed first send cannot move captured attachments into a newly selecte
     f.controller.setDraft('Send to the ledger project')
     const sending = f.controller.send()
     await settle()
-    await f.controller.openDraft()
+    await f.controller.chooseTarget(billing.root, billing.id)
     preparing.release()
     await sending
     assert.deepEqual(messages(engine), [], 'nothing was sent from the changed draft')
-    // The refusal belongs to the project draft that sent, not to the draft in view.
-    assert.equal(f.controller.composerStatus.error, undefined)
-    await f.controller.openDraft(project)
     assert.match(f.controller.composerStatus.error, /draft changed/i)
     assert.equal(f.controller.draftAttachments[0]?.id, attachment)
     assert.equal(f.controller.draftAttachments[0]?.status, 'ready')
-    assert.equal(f.controller.composer.readDraft(projectDraft), 'Send to the ledger project')
+    assert.equal(f.controller.composer.readDraft(draftTarget), 'Send to the ledger project')
   } finally {
     preparing?.release()
     f.close()

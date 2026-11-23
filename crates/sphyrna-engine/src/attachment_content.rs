@@ -1,19 +1,24 @@
-use image::{ImageFormat, ImageReader, Limits};
+use image::{ImageFormat, ImageReader, Limits, codecs::jpeg::JpegEncoder, imageops::FilterType};
 use quick_xml::{Reader, events::Event};
 use sphyrna_contracts::MessageAttachmentKind;
 use std::io::{Cursor, Read};
 
-pub(super) const FILE_LIMIT: usize = 8 * 1024 * 1024;
-pub(super) const IMAGE_LIMIT: usize = 4 * 1024 * 1024;
-pub(super) const TEXT_LIMIT: usize = 128 * 1024;
+pub(super) const FILE_LIMIT: usize = 50 * 1024 * 1024;
+pub(super) const IMAGE_LIMIT: usize = 10 * 1024 * 1024;
+pub(super) const IMAGE_MAX_EDGE: u32 = 2000;
+pub(super) const PREVIEW_LIMIT: usize = 64 * 1024;
 const XML_LIMIT: usize = 4 * 1024 * 1024;
 const PDF_PAGE_LIMIT: usize = 100;
 const PDF_STREAM_LIMIT: usize = 1024 * 1024;
 
-pub(super) fn prepare(
-    name: &str,
-    bytes: &[u8],
-) -> Result<(MessageAttachmentKind, &'static str, Option<String>), String> {
+pub(super) struct PreparedContent {
+    pub kind: MessageAttachmentKind,
+    pub mime_type: &'static str,
+    pub bytes: Vec<u8>,
+    pub preview_text: Option<String>,
+}
+
+pub(super) fn prepare(name: &str, bytes: Vec<u8>) -> Result<PreparedContent, String> {
     if name.trim().is_empty()
         || name.len() > 255
         || name
@@ -22,83 +27,187 @@ pub(super) fn prepare(
     {
         return Err("Choose a file with a valid name.".into());
     }
-    if bytes.is_empty() || bytes.len() > FILE_LIMIT {
-        return Err("Attachments must contain between one byte and 8 MiB.".into());
+    if bytes.len() > FILE_LIMIT {
+        return Err("Choose a file up to 50 MiB.".into());
     }
     let extension = name
         .rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase());
     let extension = extension.as_deref().unwrap_or("");
-    if matches!(
-        extension,
-        "csv" | "tsv" | "xls" | "xlsx" | "xlsm" | "ods" | "ppt" | "pptx" | "odp"
-    ) {
-        return Err("Spreadsheet and presentation attachments are unsupported.".into());
-    }
-    let image_format = image::guess_format(bytes).ok();
-    if let Some(format) = image_format {
-        let mime = match format {
-            ImageFormat::Gif => "image/gif",
-            ImageFormat::Jpeg => "image/jpeg",
-            ImageFormat::Png => "image/png",
-            ImageFormat::WebP => "image/webp",
-            _ => return Err("Choose a PNG, JPEG, GIF or WebP image.".into()),
-        };
-        if bytes.len() > IMAGE_LIMIT {
-            return Err("The image exceeds 4 MiB.".into());
-        }
-        let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-        let mut limits = Limits::default();
-        limits.max_image_width = Some(4096);
-        limits.max_image_height = Some(4096);
-        limits.max_alloc = Some(64 * 1024 * 1024);
-        reader.limits(limits);
-        reader
-            .decode()
-            .map_err(|_| "The image is unreadable or exceeds the supported dimensions.")?;
-        return Ok((MessageAttachmentKind::Image, mime, None));
+
+    if let Some(format) = image::guess_format(&bytes).ok().filter(|format| {
+        matches!(
+            format,
+            ImageFormat::Gif | ImageFormat::Jpeg | ImageFormat::Png | ImageFormat::WebP
+        )
+    }) && let Some((mime, prepared_bytes)) = prepare_image(format, &bytes)
+    {
+        return Ok(PreparedContent {
+            kind: MessageAttachmentKind::Image,
+            mime_type: mime,
+            bytes: prepared_bytes,
+            preview_text: None,
+        });
     }
 
-    let (kind, mime, text) = if extension == "pdf" || bytes.starts_with(b"%PDF-") {
-        (MessageAttachmentKind::Pdf, "application/pdf", pdf(bytes)?)
-    } else if extension == "docx" {
-        (
-            MessageAttachmentKind::Docx,
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            docx(bytes)?,
-        )
-    } else {
-        if matches!(
-            extension,
-            "png" | "jpg" | "jpeg" | "webp" | "gif" | "doc" | "docm"
-        ) {
-            return Err("The file could not be read in its selected format.".into());
-        }
-        let text = std::str::from_utf8(bytes)
-            .map_err(|_| "Choose a supported attachment or UTF-8 text file.")?;
-        if text
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t' | '\u{000c}'))
-        {
-            return Err("Choose a supported attachment or UTF-8 text file.".into());
-        }
-        if text.len() > TEXT_LIMIT {
-            return Err("The attachment text exceeds 128 KiB.".into());
-        }
-        (MessageAttachmentKind::Text, "text/plain", text.into())
-    };
-    if text.trim().is_empty() {
-        return Err("The attachment contains no readable text. Scanned pages require OCR.".into());
+    if extension == "pdf" || bytes.starts_with(b"%PDF-") {
+        let preview_text = pdf(&bytes).ok().filter(|text| !text.trim().is_empty());
+        return Ok(PreparedContent {
+            kind: MessageAttachmentKind::Pdf,
+            mime_type: "application/pdf",
+            bytes,
+            preview_text,
+        });
     }
-    Ok((kind, mime, Some(text)))
+
+    if extension == "docx" {
+        let preview_text = docx(&bytes).ok().filter(|text| !text.trim().is_empty());
+        return Ok(PreparedContent {
+            kind: MessageAttachmentKind::Docx,
+            mime_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            bytes,
+            preview_text,
+        });
+    }
+
+    if !bytes.contains(&0)
+        && let Ok(text) = std::str::from_utf8(&bytes)
+    {
+        let preview_text = (!text.is_empty()).then(|| truncate_utf8(text, PREVIEW_LIMIT));
+        return Ok(PreparedContent {
+            kind: MessageAttachmentKind::Text,
+            mime_type: text_mime(extension),
+            bytes,
+            preview_text,
+        });
+    }
+
+    Ok(PreparedContent {
+        kind: MessageAttachmentKind::File,
+        mime_type: binary_mime(extension),
+        bytes,
+        preview_text: None,
+    })
 }
 
-fn append(output: &mut String, text: &str) -> Result<(), String> {
-    if output.len() + text.len() > TEXT_LIMIT {
-        return Err("The attachment text exceeds 128 KiB.".into());
+fn prepare_image(format: ImageFormat, bytes: &[u8]) -> Option<(&'static str, Vec<u8>)> {
+    let original_mime = match format {
+        ImageFormat::Gif => "image/gif",
+        ImageFormat::Jpeg => "image/jpeg",
+        ImageFormat::Png => "image/png",
+        ImageFormat::WebP => "image/webp",
+        _ => return None,
+    };
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let decoded = reader.decode().ok()?;
+    let longest = decoded.width().max(decoded.height());
+    if longest <= IMAGE_MAX_EDGE && bytes.len() <= IMAGE_LIMIT {
+        return Some((original_mime, bytes.to_vec()));
     }
-    output.push_str(text);
-    Ok(())
+    let resized = if longest > IMAGE_MAX_EDGE {
+        decoded.resize(IMAGE_MAX_EDGE, IMAGE_MAX_EDGE, FilterType::Triangle)
+    } else {
+        decoded
+    };
+    if format != ImageFormat::Jpeg {
+        let mut png_bytes = Vec::new();
+        if resized
+            .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
+            .is_ok()
+            && png_bytes.len() <= IMAGE_LIMIT
+        {
+            return Some(("image/png", png_bytes));
+        }
+    }
+    for (edge, quality) in [(IMAGE_MAX_EDGE, 88u8), (1280, 82u8)] {
+        let candidate = if resized.width().max(resized.height()) > edge {
+            resized.resize(edge, edge, FilterType::Triangle)
+        } else {
+            resized.clone()
+        };
+        let mut jpg_bytes = Vec::new();
+        let encoder = JpegEncoder::new_with_quality(&mut jpg_bytes, quality);
+        if candidate.to_rgb8().write_with_encoder(encoder).is_ok() && jpg_bytes.len() <= IMAGE_LIMIT
+        {
+            return Some(("image/jpeg", jpg_bytes));
+        }
+    }
+    None
+}
+
+fn truncate_utf8(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+fn text_mime(extension: &str) -> &'static str {
+    match extension {
+        "csv" => "text/csv",
+        "tsv" => "text/tab-separated-values",
+        "json" | "jsonl" => "application/json",
+        "md" | "markdown" => "text/markdown",
+        "html" | "htm" => "text/html",
+        "xml" => "application/xml",
+        "svg" => "image/svg+xml",
+        "yaml" | "yml" => "application/yaml",
+        "toml" => "application/toml",
+        "css" => "text/css",
+        "js" | "mjs" | "cjs" => "text/javascript",
+        "ts" | "tsx" => "text/typescript",
+        _ => "text/plain",
+    }
+}
+
+fn binary_mime(extension: &str) -> &'static str {
+    match extension {
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "xlsm" => "application/vnd.ms-excel.sheet.macroEnabled.12",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odp" => "application/vnd.oasis.opendocument.presentation",
+        "doc" => "application/msword",
+        "zip" => "application/zip",
+        "gz" => "application/gzip",
+        "tar" => "application/x-tar",
+        "sqlite" | "sqlite3" | "db" => "application/vnd.sqlite3",
+        "heic" => "image/heic",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "wasm" => "application/wasm",
+        _ => "application/octet-stream",
+    }
+}
+
+fn append_preview(output: &mut String, text: &str) -> bool {
+    if output.len() >= PREVIEW_LIMIT {
+        return false;
+    }
+    let remaining = PREVIEW_LIMIT - output.len();
+    if text.len() <= remaining {
+        output.push_str(text);
+        true
+    } else {
+        output.push_str(&truncate_utf8(text, remaining));
+        false
+    }
 }
 
 fn pdf(bytes: &[u8]) -> Result<String, String> {
@@ -110,64 +219,62 @@ fn pdf(bytes: &[u8]) -> Result<String, String> {
             ..Default::default()
         },
     )
-    .map_err(|_| "The PDF is unreadable, encrypted or exceeds the extraction limits.")?;
+    .map_err(|_| "unreadable pdf")?;
     if document.is_encrypted() || document.was_encrypted() {
-        return Err("Encrypted PDFs cannot be attached.".into());
+        return Err("encrypted pdf".into());
     }
     if document.objects.len() > 10_000 {
-        return Err("The PDF exceeds the extraction limits.".into());
+        return Err("large pdf".into());
     }
-    let count = document.page_iter().take(PDF_PAGE_LIMIT + 1).count();
-    if count == 0 || count > PDF_PAGE_LIMIT {
-        return Err("The PDF must contain between 1 and 100 pages.".into());
+    let count = document.page_iter().take(PDF_PAGE_LIMIT).count();
+    if count == 0 {
+        return Err("empty pdf".into());
     }
     let mut text = String::new();
     for page in 1..=count as u32 {
-        let page_text = document
-            .extract_text_with_limit(&[page], PDF_STREAM_LIMIT)
-            .map_err(|_| "Some PDF text could not be extracted within the supported limits.")?;
-        append(&mut text, &page_text)?;
+        let Ok(page_text) = document.extract_text_with_limit(&[page], PDF_STREAM_LIMIT) else {
+            break;
+        };
+        if !append_preview(&mut text, &page_text) {
+            break;
+        }
     }
     Ok(text)
 }
 
 fn docx(bytes: &[u8]) -> Result<String, String> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
-        .map_err(|_| "The DOCX archive is unreadable or encrypted.")?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| "unreadable docx")?;
     if archive.len() > 512 {
-        return Err("The DOCX has too many archive entries.".into());
+        return Err("large docx".into());
     }
     let document = archive
         .by_name("word/document.xml")
-        .map_err(|_| "The DOCX is missing readable document text.")?;
+        .map_err(|_| "missing docx xml")?;
     if document.size() > XML_LIMIT as u64 {
-        return Err("The DOCX document XML exceeds 4 MiB.".into());
+        return Err("large docx xml".into());
     }
     let mut xml = Vec::new();
     document
         .take(XML_LIMIT as u64 + 1)
         .read_to_end(&mut xml)
-        .map_err(|_| "The DOCX document XML is unreadable.")?;
+        .map_err(|_| "unreadable docx xml")?;
     if xml.len() > XML_LIMIT {
-        return Err("The DOCX document XML exceeds 4 MiB.".into());
+        return Err("large docx xml".into());
     }
-    let xml = std::str::from_utf8(&xml).map_err(|_| "The DOCX document XML is unreadable.")?;
+    let xml = std::str::from_utf8(&xml).map_err(|_| "invalid utf8 docx xml")?;
     let mut reader = Reader::from_str(xml);
     let mut depth = 0;
     let mut in_text = false;
     let mut text = String::new();
     loop {
-        match reader
-            .read_event()
-            .map_err(|_| "The DOCX contains malformed XML.")?
-        {
+        match reader.read_event().map_err(|_| "malformed docx xml")? {
             Event::Start(node) => {
                 depth += 1;
                 if depth == 1 && node.local_name().as_ref() != "document" {
-                    return Err("The DOCX has no Word document root.".into());
+                    return Err("invalid docx root".into());
                 }
                 if depth > 64 {
-                    return Err("The DOCX XML exceeds the nesting limit.".into());
+                    return Err("deep docx xml".into());
                 }
                 if node.local_name().as_ref() == "t" {
                     in_text = true;
@@ -177,34 +284,43 @@ fn docx(bytes: &[u8]) -> Result<String, String> {
                 depth -= 1;
                 match node.local_name().as_ref() {
                     "t" => in_text = false,
-                    "p" => append(&mut text, "\n")?,
+                    "p" if !append_preview(&mut text, "\n") => break,
                     _ => {}
                 }
             }
             Event::Empty(node) if depth > 0 => match node.local_name().as_ref() {
-                "tab" => append(&mut text, "\t")?,
-                "br" => append(&mut text, "\n")?,
+                "tab" if !append_preview(&mut text, "\t") => break,
+                "br" if !append_preview(&mut text, "\n") => break,
                 _ => {}
             },
-            Event::Text(value) if in_text => append(&mut text, value.as_ref())?,
-            Event::CData(value) if in_text => append(&mut text, value.as_ref())?,
-            Event::GeneralRef(reference) if in_text => {
-                if let Some(character) = reference
-                    .resolve_char_ref()
-                    .map_err(|_| "The DOCX has an invalid text entity.")?
-                {
-                    append(&mut text, character.encode_utf8(&mut [0; 4]))?;
-                } else {
-                    let value = quick_xml::escape::resolve_predefined_entity(reference.as_ref())
-                        .ok_or("The DOCX has an unsupported text entity.")?;
-                    append(&mut text, value)?;
+            Event::Text(value) if in_text => {
+                if !append_preview(&mut text, value.as_ref()) {
+                    break;
                 }
             }
-            Event::DocType(_) => {
-                return Err("The DOCX contains an unsupported XML document type.".into());
+            Event::CData(value) if in_text => {
+                if !append_preview(&mut text, value.as_ref()) {
+                    break;
+                }
             }
+            Event::GeneralRef(reference) if in_text => {
+                let piece = if let Some(character) =
+                    reference.resolve_char_ref().map_err(|_| "invalid entity")?
+                {
+                    let mut buf = [0u8; 4];
+                    append_preview(&mut text, character.encode_utf8(&mut buf))
+                } else {
+                    let value = quick_xml::escape::resolve_predefined_entity(reference.as_ref())
+                        .ok_or("unsupported entity")?;
+                    append_preview(&mut text, value)
+                };
+                if !piece {
+                    break;
+                }
+            }
+            Event::DocType(_) => return Err("unsupported doctype".into()),
             Event::Eof if depth == 0 => break,
-            Event::Eof => return Err("The DOCX contains truncated XML.".into()),
+            Event::Eof => return Err("truncated docx xml".into()),
             _ => {}
         }
     }

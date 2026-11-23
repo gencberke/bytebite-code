@@ -29,8 +29,11 @@ If no workspace has been selected, a check uses a fresh disposable directory,
 removes it after the provider runtime exits, and leaves the workspace draft empty.
 If the host crashes, runtime recovery can reap the process but does not yet track
 or remove that disposable check directory.
-Selecting a workspace rechecks against that workspace, where provider policy may
-differ. A provider check cannot make an invalid workspace valid. Startup waits for
+Switching the New session draft between providers or valid workspaces reuses the
+cached instance check instead of spawning a fresh CLI inspection; explicit
+`RecheckProvider`, startup and provider-profile edits refresh the check, while
+turn admission preflight verifies workspace and provider compatibility on send.
+A provider check cannot make an invalid workspace valid. Startup waits for
 owned-runtime recovery before launching checks. A failed store or failed recovery
 is explained instead of silently starting unowned work.
 For the Codex passive path, the version probe and app-server use the same chosen

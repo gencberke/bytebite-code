@@ -563,6 +563,25 @@ async fn workspace_change_and_instance_recheck_fence_old_and_other_results() {
     assert!(check(&engine, "alpha-id").checking);
     let beta = check(&engine, "beta-id");
     std::fs::write(alpha_dir.join("setup-ready"), "yes").unwrap();
+    // RecheckProvider supersedes the hung check without touching beta-id.
+    assert!(
+        engine
+            .dispatch(Command::RecheckProvider {
+                command_id: "settings-change-alpha".into(),
+                provider_instance: "alpha-id".into()
+            })
+            .accepted
+    );
+    wait(|| {
+        !check(&engine, "alpha-id").checking && check(&engine, "alpha-id").availability.is_some()
+    })
+    .await;
+    assert_eq!(check(&engine, "beta-id"), beta);
+    assert_eq!(
+        engine.snapshot().draft.unwrap().selection.unwrap().model,
+        "scripted-model"
+    );
+    // Switching workspace reuses the cached check without spawning another CLI inspection.
     let workspace = root.path().join("selected-workspace");
     std::fs::create_dir(&workspace).unwrap();
     assert!(
@@ -576,24 +595,11 @@ async fn workspace_change_and_instance_recheck_fence_old_and_other_results() {
             })
             .accepted
     );
-    wait(|| check(&engine, "alpha-id").availability.is_some()).await;
-    assert_eq!(check(&engine, "beta-id"), beta);
+    assert!(!engine.snapshot().draft.unwrap().checking);
     assert_eq!(
         engine.snapshot().draft.unwrap().selection.unwrap().model,
         "scripted-model"
     );
-    assert!(
-        engine
-            .dispatch(Command::RecheckProvider {
-                command_id: "settings-change-alpha".into(),
-                provider_instance: "alpha-id".into()
-            })
-            .accepted
-    );
-    wait(|| {
-        !check(&engine, "alpha-id").checking && check(&engine, "alpha-id").availability.is_some()
-    })
-    .await;
     assert_eq!(check(&engine, "beta-id"), beta);
     assert!(
         !engine
@@ -608,11 +614,7 @@ async fn workspace_change_and_instance_recheck_fence_old_and_other_results() {
     assert_passive(&beta_dir);
     assert_eq!(check_spawns(&beta_dir).len(), 1);
     let spawns = check_spawns(&alpha_dir);
-    assert_eq!(spawns.len(), 3);
-    assert_eq!(
-        spawns[1]["value"]["cwd"],
-        workspace.canonicalize().unwrap().to_string_lossy().as_ref()
-    );
+    assert_eq!(spawns.len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

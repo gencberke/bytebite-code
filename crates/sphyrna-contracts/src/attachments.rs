@@ -8,6 +8,7 @@ pub enum MessageAttachmentKind {
     Image,
     Pdf,
     Docx,
+    File,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

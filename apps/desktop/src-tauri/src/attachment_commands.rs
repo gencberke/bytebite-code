@@ -42,7 +42,7 @@ impl AttachmentSelections {
             .into_iter()
             .filter(|path| path.is_absolute())
             .filter_map(|path| path.into_os_string().into_string().ok())
-            .take(32)
+            .take(100)
             .map(|path| SelectedFile {
                 file: open_selection(Path::new(&path)),
                 path,
@@ -56,7 +56,7 @@ impl AttachmentSelections {
             }
             files.push_back(file);
         }
-        while files.len() > 64 {
+        while files.len() > 256 {
             files.pop_front();
         }
         paths
@@ -139,7 +139,7 @@ fn open_selection(path: &Path) -> Result<File, String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        options.custom_flags(libc::O_NONBLOCK);
     }
     options
         .open(path)

@@ -746,6 +746,133 @@ async fn shutdown_waits_for_cancelled_checks_to_finish_releasing_resources() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn composer_provider_and_workspace_changes_reuse_cached_checks_without_reinspecting() {
+    #[derive(Clone)]
+    struct CountingPeer {
+        name: &'static str,
+        calls: Arc<AtomicUsize>,
+    }
+    #[async_trait]
+    impl Provider for CountingPeer {
+        fn for_turn(&self) -> Arc<dyn Provider> {
+            Arc::new(self.clone())
+        }
+        fn descriptor(&self) -> ProviderDescriptor {
+            ProviderDescriptor {
+                name: self.name.into(),
+                requires_setup: true,
+                runtime_mode: "test".into(),
+                capabilities: ProviderCapabilities::default(),
+            }
+        }
+        async fn inspect(
+            &self,
+            _: PathBuf,
+            _: Option<Arc<dyn RuntimeRegistry>>,
+        ) -> Result<ProviderAvailability, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(ProviderAvailability {
+                executable: self.name.into(),
+                title_unavailable_reason: None,
+                version: "1.0.0".into(),
+                compatibility: Default::default(),
+                models: vec![ModelInfo {
+                    id: format!("{}-model", self.name),
+                    label: format!("{} Model", self.name),
+                    efforts: vec!["medium".into()],
+                    default_effort: "medium".into(),
+                    is_default: true,
+                }],
+            })
+        }
+        async fn run(
+            &self,
+            _: StartRequest,
+            _: mpsc::UnboundedReceiver<ProviderControl>,
+            _: mpsc::UnboundedSender<ProviderEvent>,
+        ) -> Result<(), String> {
+            unreachable!("checks do not start work")
+        }
+    }
+
+    let workspace_a = tempfile::tempdir().unwrap();
+    let workspace_b = tempfile::tempdir().unwrap();
+    let alpha_calls = Arc::new(AtomicUsize::new(0));
+    let beta_calls = Arc::new(AtomicUsize::new(0));
+    let mut providers = ProviderRegistry::new(
+        "alpha",
+        Arc::new(CountingPeer {
+            name: "alpha",
+            calls: alpha_calls.clone(),
+        }),
+    )
+    .unwrap();
+    providers
+        .register(
+            "beta",
+            Arc::new(CountingPeer {
+                name: "beta",
+                calls: beta_calls.clone(),
+            }),
+        )
+        .unwrap();
+    let engine = Engine::new_with_registry(workspace_a.path().into(), providers);
+    engine.start_provider_checks();
+    wait(|| {
+        model(&engine, "alpha").as_deref() == Some("alpha-model")
+            && model(&engine, "beta").as_deref() == Some("beta-model")
+    })
+    .await;
+    assert_eq!(alpha_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(beta_calls.load(Ordering::SeqCst), 1);
+
+    // Switching provider reuses the cached check without spawning another inspect.
+    assert!(
+        engine
+            .dispatch(Command::SelectProvider {
+                command_id: "to-beta".into(),
+                provider_instance: "beta".into(),
+            })
+            .accepted
+    );
+    let draft = engine.snapshot().draft.unwrap();
+    assert!(!draft.checking);
+    assert_eq!(draft.selection.unwrap().model, "beta-model");
+
+    // Switching workspace/project also reuses the cached check immediately.
+    assert!(
+        engine
+            .dispatch(Command::Configure {
+                command_id: "to-workspace-b".into(),
+                workspace: workspace_b.path().to_string_lossy().into_owned(),
+                project_id: None,
+                model: None,
+                effort: None,
+            })
+            .accepted
+    );
+    let draft = engine.snapshot().draft.unwrap();
+    assert!(!draft.checking);
+    assert_eq!(draft.selection.unwrap().model, "beta-model");
+
+    assert!(
+        engine
+            .dispatch(Command::SelectProvider {
+                command_id: "back-to-alpha".into(),
+                provider_instance: "alpha".into(),
+            })
+            .accepted
+    );
+    let draft = engine.snapshot().draft.unwrap();
+    assert!(!draft.checking);
+    assert_eq!(draft.selection.unwrap().model, "alpha-model");
+
+    assert_eq!(alpha_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(beta_calls.load(Ordering::SeqCst), 1);
+    engine.shutdown().await;
+}
+
 #[derive(Default)]
 struct RecoveryGate {
     entered: AtomicBool,

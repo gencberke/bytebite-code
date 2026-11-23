@@ -1,18 +1,20 @@
-use super::attachment_content::{FILE_LIMIT, IMAGE_LIMIT, TEXT_LIMIT};
+use super::attachment_content::{FILE_LIMIT, PREVIEW_LIMIT};
 use super::{Engine, State, attachment_content, id};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Params, params};
 use sphyrna_contracts::{
     AttachedMessageTarget, Command, EntityUpdate, MessageAttachment, MessageAttachmentContent,
     MessageAttachmentKind,
 };
 use sphyrna_provider::attached_input::PreparedAttachment;
 use std::collections::HashSet;
-use std::{borrow::Cow, fs::File, io::Read};
+use std::path::{Path, PathBuf};
+use std::{borrow::Cow, fs, fs::File, io::Read};
 
-const MAX_DRAFTS: u32 = 32;
-const MAX_PER_MESSAGE: usize = 8;
-const MAX_ORIGINAL_BYTES: usize = 16 * 1024 * 1024;
+const MAX_DRAFTS: u32 = 256;
+const MAX_PER_MESSAGE: usize = 100;
+const MAX_TOTAL_IMAGE_BYTES: usize = 80 * 1024 * 1024;
+const INLINE_PREVIEW_BASE64_LIMIT: usize = 2 * 1024 * 1024;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE message_attachments (
@@ -48,6 +50,78 @@ impl LoadAttachments {
     }
 }
 
+pub(super) fn disk_path(attachments_dir: &Path, id: &str, name: &str) -> PathBuf {
+    let safe: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(80)
+        .collect();
+    let safe = safe.trim_matches('.');
+    if safe.is_empty() {
+        attachments_dir.join(id)
+    } else {
+        attachments_dir.join(format!("{id}-{safe}"))
+    }
+}
+
+pub(super) fn collect_rows<P: Params>(
+    connection: &rusqlite::Connection,
+    sql: &str,
+    params: P,
+) -> Result<Vec<(String, String)>, String> {
+    let mut statement = connection.prepare(sql).map_err(|error| error.to_string())?;
+    let rows = statement
+        .query_map(params, |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|error| error.to_string())?;
+    let mut collected = Vec::new();
+    for row in rows {
+        collected.push(row.map_err(|error| error.to_string())?);
+    }
+    Ok(collected)
+}
+
+pub(super) fn remove_disk_files(attachments_dir: &Path, rows: &[(String, String)]) {
+    for (id, raw_metadata) in rows {
+        if let Ok(attachment) = serde_json::from_str::<MessageAttachment>(raw_metadata) {
+            let _ = fs::remove_file(disk_path(attachments_dir, id, &attachment.name));
+        } else {
+            let _ = fs::remove_file(attachments_dir.join(id));
+        }
+    }
+}
+
+fn write_disk_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    fs::write(path, bytes).map_err(|error| error.to_string())
+}
+
+fn read_or_materialize_bytes(
+    attachments_dir: &Path,
+    attachment: &MessageAttachment,
+    legacy_blob: &[u8],
+) -> Result<(PathBuf, Vec<u8>), String> {
+    let path = disk_path(attachments_dir, &attachment.id, &attachment.name);
+    if path.is_file() {
+        let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+        return Ok((path, bytes));
+    }
+    if !legacy_blob.is_empty() || attachment.size_bytes == 0 {
+        write_disk_file(&path, legacy_blob)?;
+        return Ok((path, legacy_blob.to_vec()));
+    }
+    Err("The saved attachment file is missing from disk.".into())
+}
+
 impl Engine {
     /// Filesystem admission belongs to the host's explicit selection grant. This
     /// entry point accepts only an already opened local file.
@@ -61,7 +135,7 @@ impl Engine {
             .metadata()
             .map_err(|_| "The selected file could not be read.")?;
         if !before.is_file() || before.len() > FILE_LIMIT as u64 {
-            return Err("Choose a regular file up to 8 MiB.".into());
+            return Err("Choose a regular file up to 50 MiB.".into());
         }
         let mut bytes = Vec::new();
         (&file)
@@ -87,7 +161,7 @@ impl Engine {
         data_base64: &str,
     ) -> Result<MessageAttachment, String> {
         if data_base64.len() > FILE_LIMIT.div_ceil(3) * 4 {
-            return Err("The attachment exceeds 8 MiB.".into());
+            return Err("The attachment exceeds 50 MiB.".into());
         }
         let bytes = STANDARD
             .decode(data_base64)
@@ -101,29 +175,44 @@ impl Engine {
         name: &str,
         bytes: Vec<u8>,
     ) -> Result<MessageAttachment, String> {
-        let (kind, mime, text) = attachment_content::prepare(name, &bytes)?;
+        let prepared = attachment_content::prepare(name, bytes)?;
         let attachment = MessageAttachment {
             id: id(),
             name: name.into(),
-            mime_type: mime.into(),
-            kind,
-            size_bytes: bytes.len() as u32,
+            mime_type: prepared.mime_type.into(),
+            kind: prepared.kind,
+            size_bytes: prepared.bytes.len() as u32,
         };
-        self.with_attachments(|state, db| {
+        self.with_attachments(|state, db, attachments_dir| {
             if draft_session_id.is_some_and(|session| !state.sessions.contains_key(session)) {
                 return Err("The attachment's Session no longer exists.".into());
             }
-            let count: u32 = db.query_row(
-                "SELECT count(*) FROM message_attachments WHERE item_id IS NULL AND queued_message_id IS NULL",
-                [], |row| row.get(0),
-            ).map_err(|error| error.to_string())?;
+            let count: u32 = db
+                .query_row(
+                    "SELECT count(*) FROM message_attachments WHERE item_id IS NULL AND queued_message_id IS NULL",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
             if count >= MAX_DRAFTS {
                 return Err("Remove an unused draft attachment before preparing another.".into());
             }
-            db.execute(
+            let path = disk_path(attachments_dir, &attachment.id, &attachment.name);
+            write_disk_file(&path, &prepared.bytes)?;
+            let inserted = db.execute(
                 "INSERT INTO message_attachments(id,session_id,metadata,original,prepared_text) VALUES (?1,?2,?3,?4,?5)",
-                params![attachment.id, draft_session_id, encode(&attachment)?, bytes, text],
-            ).map_err(|error| error.to_string())?;
+                params![
+                    attachment.id,
+                    draft_session_id,
+                    encode(&attachment)?,
+                    Vec::<u8>::new(),
+                    prepared.preview_text
+                ],
+            );
+            if let Err(error) = inserted {
+                let _ = fs::remove_file(&path);
+                return Err(error.to_string());
+            }
             Ok(attachment)
         })
     }
@@ -133,11 +222,18 @@ impl Engine {
         draft_session_id: Option<&str>,
         attachment_id: &str,
     ) -> Result<(), String> {
-        self.with_attachments(|_, db| {
+        self.with_attachments(|_, db, attachments_dir| {
+            let rows = collect_rows(
+                db,
+                "SELECT id, metadata FROM message_attachments WHERE id=?1 AND session_id IS ?2 AND item_id IS NULL AND queued_message_id IS NULL",
+                params![attachment_id, draft_session_id],
+            )?;
             db.execute(
                 "DELETE FROM message_attachments WHERE id=?1 AND session_id IS ?2 AND item_id IS NULL AND queued_message_id IS NULL",
                 params![attachment_id, draft_session_id],
-            ).map_err(|error| error.to_string())?;
+            )
+            .map_err(|error| error.to_string())?;
+            remove_disk_files(attachments_dir, &rows);
             Ok(())
         })
     }
@@ -180,37 +276,51 @@ impl Engine {
         queued: Option<&str>,
         id: &str,
     ) -> Result<MessageAttachmentContent, String> {
-        let (raw, bytes, text): (String, Vec<u8>, Option<String>) =
-            self.attachment_store(true, |_, db| {
-                db.query_row(
-                    "SELECT metadata, original, prepared_text FROM message_attachments
+        let (attachment, bytes, text): (MessageAttachment, Vec<u8>, Option<String>) = self
+            .attachment_store(true, |_, db, attachments_dir| {
+                let (raw, legacy_blob, text): (String, Vec<u8>, Option<String>) = db
+                    .query_row(
+                        "SELECT metadata, original, prepared_text FROM message_attachments
                  WHERE id=?1 AND session_id IS ?2 AND item_id IS ?3 AND queued_message_id IS ?4
-                 AND length(original) BETWEEN 1 AND ?5 AND length(CAST(metadata AS BLOB)) <= 2048
-                 AND (prepared_text IS NULL OR length(CAST(prepared_text AS BLOB)) <= ?6)",
-                    params![
-                        id,
-                        session,
-                        item,
-                        queued,
-                        FILE_LIMIT as u32,
-                        TEXT_LIMIT as u32
-                    ],
-                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                )
-                .optional()
-                .map_err(|error| error.to_string())?
-                .ok_or_else(|| "Attachment not found for this message or draft.".into())
+                 AND length(CAST(metadata AS BLOB)) <= 2048
+                 AND (prepared_text IS NULL OR length(CAST(prepared_text AS BLOB)) <= ?5)",
+                        params![
+                            id,
+                            session,
+                            item,
+                            queued,
+                            (PREVIEW_LIMIT.max(128 * 1024)) as u32
+                        ],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()
+                    .map_err(|error| error.to_string())?
+                    .ok_or_else(|| {
+                        String::from("Attachment not found for this message or draft.")
+                    })?;
+                let parsed: MessageAttachment =
+                    serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+                let (_, bytes) = read_or_materialize_bytes(attachments_dir, &parsed, &legacy_blob)?;
+                let attachment = check_metadata(&raw, id, bytes.len())?;
+                Ok((attachment, bytes, text))
             })?;
+        let data_base64 = if attachment.kind == MessageAttachmentKind::Image
+            || bytes.len() <= INLINE_PREVIEW_BASE64_LIMIT
+        {
+            STANDARD.encode(&bytes)
+        } else {
+            String::new()
+        };
         Ok(MessageAttachmentContent {
-            attachment: check_metadata(&raw, id, bytes.len())?,
-            data_base64: STANDARD.encode(bytes),
+            attachment,
+            data_base64,
             text_preview: text.map(|text| text.chars().take(2048).collect()),
         })
     }
 
     fn with_attachments<T>(
         &self,
-        operation: impl FnOnce(&State, &rusqlite::Connection) -> Result<T, String>,
+        operation: impl FnOnce(&State, &rusqlite::Connection, &Path) -> Result<T, String>,
     ) -> Result<T, String> {
         self.attachment_store(false, operation)
     }
@@ -218,7 +328,7 @@ impl Engine {
     fn attachment_store<T>(
         &self,
         read_only: bool,
-        operation: impl FnOnce(&State, &rusqlite::Connection) -> Result<T, String>,
+        operation: impl FnOnce(&State, &rusqlite::Connection, &Path) -> Result<T, String>,
     ) -> Result<T, String> {
         let state = self.0.lock_state()?;
         let usable = if read_only {
@@ -233,7 +343,7 @@ impl Engine {
             .store
             .as_ref()
             .ok_or("Attachment storage is unavailable.")?;
-        operation(&state, &store.connection)
+        operation(&state, &store.connection, &store.attachments_dir)
     }
 }
 
@@ -244,11 +354,7 @@ fn encode(attachment: &MessageAttachment) -> Result<String, String> {
 fn check_metadata(raw: &str, id: &str, size: usize) -> Result<MessageAttachment, String> {
     let attachment: MessageAttachment =
         serde_json::from_str(raw).map_err(|error| error.to_string())?;
-    if attachment.id != id
-        || attachment.size_bytes as usize != size
-        || size == 0
-        || size > FILE_LIMIT
-    {
+    if attachment.id != id || attachment.size_bytes as usize != size || size > FILE_LIMIT {
         return Err("The saved attachment has inconsistent identity or size.".into());
     }
     Ok(attachment)
@@ -259,73 +365,69 @@ pub(super) fn load(
     session: Option<&str>,
     queued_message: Option<&str>,
     ids: &[String],
-    user_text: &str,
+    _user_text: &str,
 ) -> Result<LoadAttachments, String> {
     if ids.is_empty() {
         return Ok(LoadAttachments::new());
     }
     if ids.len() > MAX_PER_MESSAGE || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
-        return Err("Use at most eight distinct attachments per message.".into());
+        return Err("Use at most 100 distinct attachments per message.".into());
     }
-    let db = &state
+    let store = state
         .store
         .as_ref()
-        .ok_or("Attachment storage is unavailable.")?
-        .connection;
+        .ok_or("Attachment storage is unavailable.")?;
+    let db = &store.connection;
+    let attachments_dir = &store.attachments_dir;
     let mut result = LoadAttachments::new();
-    let mut image_bytes = 0;
-    let mut text_bytes = 0;
-    let mut original_bytes = 0;
+    let mut image_bytes = 0usize;
     for id in ids {
-        let (raw, bytes, text, size): (String, Option<Vec<u8>>, Option<String>, u32) = db.query_row(
-            "SELECT metadata, CASE WHEN prepared_text IS NULL THEN original END, prepared_text, length(original)
-             FROM message_attachments WHERE id=?1 AND session_id IS ?2 AND queued_message_id IS ?3 AND item_id IS NULL
-             AND length(original) BETWEEN 1 AND ?4 AND length(CAST(metadata AS BLOB)) <= 2048
-             AND (prepared_text IS NULL OR length(CAST(prepared_text AS BLOB)) <= ?5)",
-            params![id, session, queued_message, FILE_LIMIT as u32, TEXT_LIMIT as u32], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-        ).optional().map_err(|error| error.to_string())?.ok_or("An attachment is missing, not ready, or belongs to another draft.")?;
-        let attachment = check_metadata(&raw, id, size as usize)?;
-        original_bytes += size as usize;
-        match (attachment.kind, bytes, text) {
-            (MessageAttachmentKind::Image, Some(bytes), None)
+        let (raw, legacy_blob): (String, Vec<u8>) = db
+            .query_row(
+                "SELECT metadata, original
+                 FROM message_attachments WHERE id=?1 AND session_id IS ?2 AND queued_message_id IS ?3 AND item_id IS NULL
+                 AND length(CAST(metadata AS BLOB)) <= 2048",
+                params![id, session, queued_message],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or("An attachment is missing, not ready, or belongs to another draft.")?;
+        let parsed: MessageAttachment =
+            serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+        let (path, bytes) = read_or_materialize_bytes(attachments_dir, &parsed, &legacy_blob)?;
+        let attachment = check_metadata(&raw, id, bytes.len())?;
+        match attachment.kind {
+            MessageAttachmentKind::Image
                 if matches!(
                     attachment.mime_type.as_str(),
                     "image/gif" | "image/jpeg" | "image/png" | "image/webp"
                 ) =>
             {
                 image_bytes += bytes.len();
+                if image_bytes > MAX_TOTAL_IMAGE_BYTES {
+                    return Err("Attachments exceed the message limit of 80 MiB of images.".into());
+                }
                 result.input.push(PreparedAttachment::Image {
+                    name: attachment.name.clone(),
+                    path,
                     mime_type: attachment.mime_type.clone(),
                     bytes,
                 });
             }
-            (
-                MessageAttachmentKind::Text
-                | MessageAttachmentKind::Pdf
-                | MessageAttachmentKind::Docx,
-                None,
-                Some(text),
-            ) => {
-                text_bytes += text.len();
-                result.input.push(PreparedAttachment::Text {
+            MessageAttachmentKind::Text
+            | MessageAttachmentKind::Pdf
+            | MessageAttachmentKind::Docx
+            | MessageAttachmentKind::File
+            | MessageAttachmentKind::Image => {
+                result.input.push(PreparedAttachment::File {
                     name: attachment.name.clone(),
-                    text,
+                    path,
+                    mime_type: attachment.mime_type.clone(),
                 });
             }
-            _ => return Err("The saved attachment content does not match its type.".into()),
-        }
-        if image_bytes > IMAGE_LIMIT
-            || text_bytes > TEXT_LIMIT
-            || original_bytes > MAX_ORIGINAL_BYTES
-        {
-            return Err("Attachments exceed the message limit of 4 MiB of images, 128 KiB of text, or 16 MiB of original files.".into());
         }
         result.metadata.push(attachment);
-    }
-    // Escaped JSON text is at most six bytes per input byte. The existing
-    // provider frames top out at 8 MiB before envelope and model options.
-    if image_bytes.div_ceil(3) * 4 + (user_text.len() + text_bytes) * 6 > 7 * 1024 * 1024 {
-        return Err("The message and its attachments exceed the provider input budget.".into());
     }
     Ok(result)
 }
@@ -333,7 +435,8 @@ pub(super) fn load(
 pub(super) fn claim(
     tx: &rusqlite::Transaction<'_>,
     updates: &[EntityUpdate],
-) -> Result<(), String> {
+) -> Result<Vec<(String, String)>, String> {
+    let mut removed_files = Vec::new();
     for update in updates {
         if let EntityUpdate::ItemChanged { session_id, item } = update
             && let Some(attachments) = &item.attachments
@@ -365,14 +468,37 @@ pub(super) fn claim(
                     }
                 }
             }
+            let ids_json = serde_json::to_string(
+                &session
+                    .queue
+                    .entries
+                    .iter()
+                    .map(|entry| &entry.id)
+                    .collect::<Vec<_>>(),
+            )
+            .map_err(|error| error.to_string())?;
+            removed_files.extend(collect_rows(
+                tx,
+                "SELECT id, metadata FROM message_attachments WHERE session_id=?1 AND queued_message_id IS NOT NULL
+                 AND queued_message_id NOT IN (SELECT value FROM json_each(?2))",
+                params![session.id, &ids_json],
+            )?);
             tx.execute(
                 "DELETE FROM message_attachments WHERE session_id=?1 AND queued_message_id IS NOT NULL
                  AND queued_message_id NOT IN (SELECT value FROM json_each(?2))",
-                params![session.id, serde_json::to_string(&session.queue.entries.iter().map(|entry| &entry.id).collect::<Vec<_>>()).map_err(|error| error.to_string())?],
-            ).map_err(|error| error.to_string())?;
+                params![session.id, &ids_json],
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        if let EntityUpdate::SessionRemoved { session_id } = update {
+            removed_files.extend(collect_rows(
+                tx,
+                "SELECT id, metadata FROM message_attachments WHERE session_id=?1",
+                [session_id],
+            )?);
         }
     }
-    Ok(())
+    Ok(removed_files)
 }
 
 pub(super) type AttachedInputs<'a> = (&'a AttachedMessageTarget, &'a [String], &'a str);

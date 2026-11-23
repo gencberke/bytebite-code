@@ -59,8 +59,18 @@ pub(super) struct HistoryStore {
     pub(super) connection: Connection,
     _ownership: Option<File>,
     pub path: PathBuf,
+    pub(super) attachments_dir: PathBuf,
+    temporary_attachments_dir: bool,
     pub(super) epoch: String,
     pub(super) cursor_key: RandomState,
+}
+
+impl Drop for HistoryStore {
+    fn drop(&mut self) {
+        if self.temporary_attachments_dir {
+            let _ = std::fs::remove_dir_all(&self.attachments_dir);
+        }
+    }
 }
 
 pub(super) enum CommitError {
@@ -89,10 +99,14 @@ const RUNTIME_INSTANCE_SCHEMA: &str = "ALTER TABLE owned_runtimes ADD COLUMN pro
 
 impl HistoryStore {
     pub fn memory() -> Result<Self, String> {
+        let attachments_dir =
+            std::env::temp_dir().join(format!("bytebite-code-attachments-{}", super::id()));
         Self::initialize(
             Connection::open_in_memory().map_err(|e| e.to_string())?,
             None,
             PathBuf::from(":memory:"),
+            attachments_dir,
+            true,
         )
     }
     pub fn open(directory: &Path) -> Result<Self, String> {
@@ -110,12 +124,13 @@ impl HistoryStore {
         let file = options.open(&path).map_err(|e| e.to_string())?;
         lock_owner(&file)?;
         let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let attachments_dir = path.parent().unwrap_or(directory).join("attachments");
         let connection = Connection::open(&path).map_err(|e| e.to_string())?;
         #[cfg(feature = "measure")]
         let from_schema: Option<u32> = connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .ok();
-        let store = Self::initialize(connection, Some(file), path);
+        let store = Self::initialize(connection, Some(file), path, attachments_dir, false);
         #[cfg(feature = "measure")]
         if let Ok(store) = &store {
             let to_schema: Option<u32> = store
@@ -142,6 +157,8 @@ impl HistoryStore {
         mut connection: Connection,
         ownership: Option<File>,
         path: PathBuf,
+        attachments_dir: PathBuf,
+        temporary_attachments_dir: bool,
     ) -> Result<Self, String> {
         connection
             .busy_timeout(Duration::from_millis(250))
@@ -307,10 +324,16 @@ impl HistoryStore {
         }
         // Unsent drafts are scoped to an application run. Queued and
         // message-owned files remain durable.
+        let abandoned = super::attachments::collect_rows(
+            &connection,
+            "SELECT id, metadata FROM message_attachments WHERE item_id IS NULL AND queued_message_id IS NULL",
+            [],
+        )?;
         connection.execute(
             "DELETE FROM message_attachments WHERE item_id IS NULL AND queued_message_id IS NULL",
             [],
         ).map_err(|error| error.to_string())?;
+        super::attachments::remove_disk_files(&attachments_dir, &abandoned);
         connection
             .pragma_update(None, "journal_mode", "DELETE")
             .map_err(|e| e.to_string())?;
@@ -321,6 +344,8 @@ impl HistoryStore {
             connection,
             _ownership: ownership,
             path,
+            attachments_dir,
+            temporary_attachments_dir,
             epoch: uuid::Uuid::new_v4().to_string(),
             cursor_key: RandomState::new(),
         })
@@ -474,6 +499,17 @@ impl HistoryStore {
                 _ => None,
             })
             .collect();
+        // Collect disk attachment paths for removed Sessions before ON DELETE CASCADE clears their rows.
+        let mut removed_attachments = Vec::new();
+        for update in &updates {
+            if let EntityUpdate::SessionRemoved { session_id } = update {
+                removed_attachments.extend(super::attachments::collect_rows(
+                    &tx,
+                    "SELECT id, metadata FROM message_attachments WHERE session_id=?1",
+                    [session_id],
+                )?);
+            }
+        }
         // A Session's summary uses the candidate content index. Deletions
         // still remove the references in the current Request table first.
         for update in &updates {
@@ -492,7 +528,7 @@ impl HistoryStore {
                 super::history_index::index_update(&tx, update)?;
             }
         }
-        super::attachments::claim(&tx, &updates)?;
+        removed_attachments.extend(super::attachments::claim(&tx, &updates)?);
         if let Some(receipt) = receipt {
             tx.execute(
                 "INSERT INTO receipts(command_id,payload,session_id) VALUES (?1,?2,?3)",
@@ -504,6 +540,7 @@ impl HistoryStore {
             .map_err(|e| e.to_string())?;
         let projected = project(self, updates).map_err(CommitError::Projection)?;
         tx.commit().map_err(|e| e.to_string())?;
+        super::attachments::remove_disk_files(&self.attachments_dir, &removed_attachments);
         Ok(projected)
     }
     pub fn receipt(&self, command_id: &str) -> Result<Option<CommandReceipt>, String> {

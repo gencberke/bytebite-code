@@ -1,5 +1,12 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { FilePlus } from 'lucide-react'
+import { isMacPlatform } from '@/lib/platform-keys'
+
+function isPasteAsTextShortcut(event: { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }) {
+  const key = event.key.toLowerCase()
+  const isV = /^[a-z]$/.test(key) ? key === 'v' : event.code === 'KeyV'
+  return isV && event.shiftKey && !event.altKey && (isMacPlatform ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+}
 
 /** Routes browser files and paste; the source owns preparation and platform effects. */
 export function AttachmentIntake({
@@ -16,11 +23,15 @@ export function AttachmentIntake({
   preview?: boolean
 }) {
   const depth = useRef(0)
+  const bypassTextAttachment = useRef(false)
   const [dragging, setDragging] = useState(false)
   return (
     <div
       className="relative"
       data-slot="attachment-intake"
+      onKeyDownCapture={(event) => {
+        if (isPasteAsTextShortcut(event)) bypassTextAttachment.current = true
+      }}
       onDragEnter={(event) => {
         if (event.dataTransfer.types.includes('Files')) {
           event.preventDefault()
@@ -49,11 +60,13 @@ export function AttachmentIntake({
         if (files.length) onFiles('drop', files)
       }}
       onPaste={(event) => {
+        const inlineOnly = bypassTextAttachment.current
+        bypassTextAttachment.current = false
         const files = Array.from(event.clipboardData.files)
         if (files.length) {
           event.preventDefault()
           onFiles('paste', files)
-        } else if (onTextPaste?.(event.clipboardData.getData('text/plain'))) {
+        } else if (!inlineOnly && onTextPaste?.(event.clipboardData.getData('text/plain'))) {
           event.preventDefault()
         }
       }}

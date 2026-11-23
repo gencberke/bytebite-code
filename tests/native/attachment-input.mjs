@@ -4,11 +4,10 @@ import { readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 import {
+  assertSavedAttachment,
   closePreview,
   codexImage,
   codexInputs,
-  codexText,
-  documentText,
   imageBase64,
   imagePreview,
   textPreview
@@ -128,7 +127,7 @@ export async function nativeAttachmentInput(app, kind) {
   const text = 'Text carried by a real Finder file drop.'
   const pasteName = 'pasted-text.txt'
   const pasteSample = 'GEN-23 scratch text for a native macOS paste.'
-  const pasteText = Array(800).fill(pasteSample).join(' ')
+  const pasteText = Array(2500).fill(pasteSample).join(' ')
   const picture = join(output, pictureName)
   const dropped = join(output, textName)
   const pasteFile = join(output, 'native-paste-source.txt')
@@ -204,11 +203,16 @@ export async function nativeAttachmentInput(app, kind) {
   await app.browser.$('button[aria-label="Send"]').click()
   await app.terminal('completed', { expand: false })
   const session = (await app.identity()).session
-  const inputs = []
-  if (pick) inputs.push(codexImage)
-  if (drop) inputs.push(codexText(documentText(textName, text)))
-  if (paste) inputs.push(codexText(documentText(pasteName, pasteText)))
-  assert.deepEqual(await codexInputs(app), [inputs])
+  const inputs = await codexInputs(app)
+  assert.equal(inputs.length, 1)
+  const blocks = inputs[0].slice()
+  if (pick) {
+    await assertSavedAttachment(app, blocks.shift(), 'image', pictureName, Buffer.from(imageBase64, 'base64'))
+    assert.deepEqual(blocks.shift(), codexImage)
+  }
+  if (drop) await assertSavedAttachment(app, blocks.shift(), 'file', textName, text)
+  if (paste) await assertSavedAttachment(app, blocks.shift(), 'file', pasteName, pasteText)
+  assert.deepEqual(blocks, [])
   await app.close()
   if (pick) await rm(picture)
   if (drop) await rm(dropped)

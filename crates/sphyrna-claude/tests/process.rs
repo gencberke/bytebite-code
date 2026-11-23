@@ -1077,21 +1077,27 @@ async fn configured_home_reaches_claude_checks_admission_and_turns() {
 #[tokio::test]
 async fn sends_native_image_and_document_text_blocks() {
     let fixture = Fixture::new("text");
-    let (_controls, _events, task) = fixture.start_turn(
-        fixture.provider.clone(),
-        None,
-        None,
-        vec![
-            PreparedAttachment::Image {
-                mime_type: "image/png".into(),
-                bytes: vec![1, 2, 3],
-            },
-            PreparedAttachment::Text {
-                name: "document.docx".into(),
-                text: "extracted DOCX text".into(),
-            },
-        ],
-    );
+    let (_controls, _events, task) =
+        fixture.start_turn(
+            fixture.provider.clone(),
+            None,
+            None,
+            vec![
+                PreparedAttachment::Image {
+                    name: "screenshot.png".into(),
+                    path: std::path::PathBuf::from("/tmp/attachments/screenshot.png"),
+                    mime_type: "image/png".into(),
+                    bytes: vec![1, 2, 3],
+                },
+                PreparedAttachment::File {
+                    name: "document.docx".into(),
+                    path: std::path::PathBuf::from("/tmp/attachments/document.docx"),
+                    mime_type:
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                            .into(),
+                },
+            ],
+        );
     timeout(Duration::from_secs(10), task)
         .await
         .unwrap()
@@ -1104,8 +1110,9 @@ async fn sends_native_image_and_document_text_blocks() {
         content,
         serde_json::json!([
             {"type":"text","text":"Hello"},
+            {"type":"text","text":"[Attached image \"screenshot.png\" is saved at: /tmp/attachments/screenshot.png]"},
             {"type":"image","source":{"type":"base64","media_type":"image/png","data":"AQID"}},
-            {"type":"text","text":"Attached file: document.docx\nextracted DOCX text"},
+            {"type":"text","text":"[Attached file \"document.docx\" is saved at: /tmp/attachments/document.docx]"},
         ])
     );
 }

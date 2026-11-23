@@ -159,6 +159,9 @@ pub struct SessionControl {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub restart_continuation: Option<super::RestartContinuation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checkout: Option<super::WorkspaceCheckout>,
     pub epoch: String,
     pub sequence: u32,
     pub session_id: String,

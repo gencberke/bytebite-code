@@ -117,7 +117,9 @@ export function ComposerPane({
       placeholder={placeholder}
       locationControls={
         locationControls ??
-        (session?.workspace ? <ComposerLocation workspace={session.workspace} projectName={projectName} /> : null)
+        (session?.workspace ? (
+          <ComposerLocation workspace={session.workspace} projectName={projectName} checkout={view.checkout} />
+        ) : null)
       }
       attachments={attached.map(attachmentChip)}
       allowPendingAttachments={!!native}

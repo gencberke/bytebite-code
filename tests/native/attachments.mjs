@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
-import { readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { until } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
 
@@ -9,7 +9,9 @@ export const imageBase64 =
 const mime = 'image/png'
 const imageName = 'reference.png'
 const pastedName = 'pasted-text.txt'
-const pastedText = 'GEN-23 captured plain-text paste\n'.repeat(1100)
+const pastedText = 'GEN-23 captured plain-text paste\n'.repeat(3400)
+const csvName = 'budget.csv'
+const csvText = 'value,amount\nCoffee,3\n'
 const queuedImage = 'queued.png'
 const queuedText = 'Follow up with the queued image'
 const discardedName = 'discard.txt'
@@ -134,7 +136,15 @@ export async function codexInputs(app) {
 
 export const codexImage = { type: 'image', url: `data:${mime};base64,${imageBase64}` }
 export const codexText = (text) => ({ type: 'text', text, text_elements: [] })
-export const documentText = (name, text) => `Attached file: ${name}\n${text}`
+
+export async function assertSavedAttachment(app, block, kind, name, contents) {
+  assert.equal(block.type, 'text')
+  const prefix = `[Attached ${kind} "${name}" is saved at: `
+  assert.ok(block.text.startsWith(prefix) && block.text.endsWith(']'), `provider gets a saved path for ${name}`)
+  const path = await realpath(block.text.slice(prefix.length, -1))
+  assert.equal(dirname(path), await realpath(join(app.dataDir, 'attachments')))
+  assert.deepEqual(await readFile(path), Buffer.from(contents))
+}
 
 const stored = (app, id) => inspect(app).history.sessions.find((session) => session.id === id)
 const queued = (app, name) => app.browser.$(`[data-slot="queued-messages"] > ul > li:has(${inspectButton(name)})`)
@@ -167,24 +177,16 @@ export async function codexAttachments(app, capture) {
   await imagePreview(app, attachmentList, imageName)
   await closePreview(app)
 
-  await browserFiles(app, 'paste', [plainFile('budget.csv', 'value,amount\nCoffee,3\n')])
-  const feedback = app.browser.$('[data-slot="attachment-feedback"]')
-  await until(
-    async () => /Spreadsheet and presentation attachments are unsupported/.test(await feedback.getText()),
-    'unsupported attachment shown'
-  )
-  const retained = 'Keep this draft while the unsupported file is shown.'
+  const retained = 'Keep this draft while adding a spreadsheet.'
   await message(app).setValue(retained)
-  await message(app).click()
-  await app.browser.keys('Enter')
+  await browserFiles(app, 'paste', [plainFile(csvName, csvText)])
+  await textPreview(app, attachmentList, csvName, 'Coffee,3')
+  await closePreview(app)
   assert.equal(await message(app).getValue(), retained)
-  assert.deepEqual(await codexInputs(app), [])
-  assert.equal(await inspection(app, attachmentList, imageName).isExisting(), true)
-  await capture('attachments-unsupported')
-  await app.browser.$('button[aria-label="Remove budget.csv"]').click()
-  await inspection(app, attachmentList, 'budget.csv').waitForExist({ reverse: true })
+  await capture('attachments-csv')
   await message(app).setValue('')
 
+  const feedback = app.browser.$('[data-slot="attachment-feedback"]')
   const release = await holdPreparation(app, pastedName)
   try {
     assert.equal(await browserPlainPaste(app, pastedText), true, 'long plain-text paste is kept as an attachment')
@@ -202,7 +204,12 @@ export async function codexAttachments(app, capture) {
 
   await app.partial()
   const id = (await app.identity()).session
-  assert.deepEqual((await codexInputs(app))[0], [codexImage, codexText(documentText(pastedName, pastedText))])
+  const [firstInput] = await codexInputs(app)
+  assert.equal(firstInput.length, 4)
+  await assertSavedAttachment(app, firstInput[0], 'image', imageName, Buffer.from(imageBase64, 'base64'))
+  assert.deepEqual(firstInput[1], codexImage)
+  await assertSavedAttachment(app, firstInput[2], 'file', csvName, csvText)
+  await assertSavedAttachment(app, firstInput[3], 'file', pastedName, pastedText)
   await app.browser.$(savedList).waitForDisplayed()
   const first = stored(app, id)
   assert.equal(first.turns.length, 1)
@@ -248,14 +255,17 @@ export async function codexAttachments(app, capture) {
   const jump = app.browser.$('button=Jump to latest')
   if (await jump.isExisting()) await jump.click()
   await inspection(app, savedList, queuedImage).waitForDisplayed()
-  assert.deepEqual(await codexInputs(app), [
-    [codexImage, codexText(documentText(pastedName, pastedText))],
-    [codexText(queuedText), codexImage]
-  ])
+  const inputs = await codexInputs(app)
+  assert.equal(inputs.length, 2)
+  const followUp = inputs[1]
+  assert.equal(followUp.length, 3)
+  assert.deepEqual(followUp[0], codexText(queuedText))
+  await assertSavedAttachment(app, followUp[1], 'image', queuedImage, Buffer.from(imageBase64, 'base64'))
+  assert.deepEqual(followUp[2], codexImage)
   assert.deepEqual(stored(app, id).queue.entries, [])
   app.result.attachmentInput = 'WebKit synthetic DragEvent and ClipboardEvent; real renderer, IPC and external peer'
   app.result.assertions.push(
-    'Codex receives attachments-only native image and text blocks, with Send waiting for pending work. A retained queue image survives Stop and Quit and dispatches once; removal does not deliver its sibling. Saved previews decode after reopening without the fixture original.'
+    'Codex receives a native image and saved paths with exact bytes for the image, CSV and long paste. Send waits for preparation. A retained queue image survives Stop and Quit and dispatches once. Saved previews decode after reopening without the fixture original.'
   )
 }
 
@@ -272,12 +282,13 @@ export async function claudeAttachments(app) {
   await app.terminal('completed')
   const user = (await app.records()).filter(({ direction, message }) => direction === 'out' && message.type === 'user')
   assert.equal(user.length, 1)
-  assert.deepEqual(user[0].message.message.content, [
-    { type: 'image', source: { type: 'base64', media_type: mime, data: imageBase64 } },
-    { type: 'text', text: documentText(claudeFile, claudeText) }
-  ])
+  const blocks = user[0].message.message.content
+  assert.equal(blocks.length, 3)
+  await assertSavedAttachment(app, blocks[0], 'image', imageName, Buffer.from(imageBase64, 'base64'))
+  assert.deepEqual(blocks[1], { type: 'image', source: { type: 'base64', media_type: mime, data: imageBase64 } })
+  await assertSavedAttachment(app, blocks[2], 'file', claudeFile, claudeText)
   await textPreview(app, savedList, claudeFile, claudeText)
   await closePreview(app)
   app.result.attachmentInput = 'WebKit synthetic ClipboardEvent and DragEvent; real renderer, IPC and external peer'
-  app.result.assertions.push('Claude receives exact native base64 image and named text blocks without a message body.')
+  app.result.assertions.push('Claude receives a native base64 image and saved paths with exact bytes for both files.')
 }

@@ -31,8 +31,8 @@ type Port = {
   readQueue(sessionId: string, queuedMessageId: string, attachmentId: string): Promise<MessageAttachmentContent>
 }
 
-const fileLimit = 8 * 1024 * 1024
-const maxAttachments = 8
+const fileLimit = 50 * 1024 * 1024
+const maxAttachments = 100
 const owner = (target: AttachmentTarget) => (target.kind === 'session' ? target.id : null)
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : typeof error === 'string' ? error : 'The attachment could not be prepared.'
@@ -41,7 +41,7 @@ async function inputFor(input: IntakeFile): Promise<MessageAttachmentInput> {
   // Native picker/drop paths are one-use selection grants. Arbitrary paths are never read here.
   if (input.kind === 'selectedPath') return input
   const file = input.file
-  if (file.size > fileLimit) throw new Error('Choose a file up to 8 MiB.')
+  if (file.size > fileLimit) throw new Error('Choose a file up to 50 MiB.')
   const bytes = new Uint8Array(await file.arrayBuffer())
   let binary = ''
   for (let offset = 0; offset < bytes.length; offset += 0x8000)
@@ -126,7 +126,7 @@ export class RealAttachments implements NativeAttachmentSource {
       ids.push(id)
     }
     if (ids.length) this.publish(target)
-    return { ids, reason: inputs.length > slots ? 'A message can contain up to eight attachments.' : undefined }
+    return { ids, reason: inputs.length > slots ? 'A message can contain up to 100 attachments.' : undefined }
   }
 
   private async prepare(record: IntakeRecord) {

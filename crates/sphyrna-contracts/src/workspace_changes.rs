@@ -55,6 +55,14 @@ pub enum WorkspaceChangesData {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceCheckout {
+    pub label: String,
+    pub is_worktree: bool,
+    pub detached: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceChangesSnapshot {

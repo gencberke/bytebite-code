@@ -58,15 +58,16 @@ export function composerBlockText(block: ComposerBlock): string {
 }
 
 /**
- * Keep the next draft editable while the current Turn settles or Send awaits its receipt.
+ * Whether typing is pointless while blocked. Only permanent storage or non-continuable
+ * session faults lock the editor; transient target/provider states keep drafting open
+ * and only disable Send.
  */
 export function composerReadOnly(block: ComposerBlock | undefined) {
   return (
     block !== undefined &&
-    block.kind !== 'turn-working' &&
-    block.kind !== 'turn-finishing' &&
-    block.kind !== 'sending' &&
-    block.kind !== 'provider-updating'
+    (block.kind === 'history-unavailable' ||
+      block.kind === 'saving-stopped' ||
+      (block.kind === 'engine' && !block.continuable))
   )
 }
 

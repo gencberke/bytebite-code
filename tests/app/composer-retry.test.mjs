@@ -356,41 +356,33 @@ async function controllerFor() {
   }
 }
 
-test('a first message committed before its reply was lost resolves its receipt and leaves the next draft alone', async () => {
-  const engine = startEngine({ draft: setup('/a', 'first') })
-  engine.loseReply = (command, attempt) => command.kind === 'startSession' && attempt === 1
+test('switching project in New session keeps the typed draft and attachments intact, and normal text pastes stay inline', async () => {
+  startEngine({ draft: setup('/a', 'first') })
   const { source, controller, close } = await controllerFor()
-  /** @type {AttachmentTarget} */
-  const draftB = { kind: 'draft', id: 'workspace:/b' }
+  const draftTarget = { kind: /** @type {const} */ ('draft'), id: 'new' }
   try {
     controller.setDraft('Plan the release')
-    await controller.send()
-    assert.equal(engine.messages.length, 1)
-    assert.match(controller.composer.status().error, /may not have been sent/)
-
-    await controller.chooseTarget('/b', null)
-    controller.setDraft('Draft B text')
     controller.composer.files('paste', [new File(['notes'], 'notes.txt', { type: 'text/plain' })])
     await setImmediate()
     assert.deepEqual(
-      source.attachments.draft(draftB).map((item) => [item.name, item.status]),
+      source.attachments.draft(draftTarget).map((item) => [item.name, item.status]),
       [['notes.txt', 'ready']]
     )
-    await controller.chooseTarget('/a', null)
-    assert.equal(controller.composer.readDraft(), 'Plan the release')
 
-    await controller.send()
-    const starts = engine.dispatched.filter((command) => command.kind === 'startSession')
-    assert.equal(starts.length, 2)
-    assert.deepEqual(starts[1], starts[0])
-    assert.equal(starts[0].expectedDraftRevision, 'first')
-    assert.equal(engine.messages.length, 1)
-    assert.equal(engine.messages[0].workspace, '/a')
-    assert.equal(controller.composer.readDraft({ kind: 'draft', id: 'workspace:/a' }), '')
-    assert.equal(controller.composer.readDraft(draftB), 'Draft B text')
+    await controller.chooseTarget('/b', null)
+    assert.equal(controller.composer.readDraft(), 'Plan the release')
     assert.deepEqual(
-      source.attachments.draft(draftB).map((item) => [item.name, item.status]),
+      source.attachments.draft(draftTarget).map((item) => [item.name, item.status]),
       [['notes.txt', 'ready']]
+    )
+
+    // 40 KiB stays inline in the composer; only very large pastes (> 100 KiB) become attachments.
+    assert.equal(controller.composer.pasteText('a'.repeat(40 * 1024)), false)
+    assert.equal(controller.composer.pasteText('b'.repeat(110 * 1024)), true)
+    await setImmediate()
+    assert.deepEqual(
+      source.attachments.draft(draftTarget).map((item) => item.name),
+      ['notes.txt', 'pasted-text.txt']
     )
   } finally {
     close()

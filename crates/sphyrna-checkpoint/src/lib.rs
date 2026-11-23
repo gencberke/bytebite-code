@@ -1,5 +1,6 @@
 //! Provisional Git snapshot mechanics. This crate is not connected to Turns.
 mod capture;
+mod checkout;
 mod git_process;
 #[cfg(unix)]
 mod git_read;
@@ -16,6 +17,7 @@ mod working_changes;
 mod working_file;
 mod workspace;
 mod workspace_scan;
+pub use checkout::read_workspace_checkout;
 pub use working_changes::{
     read_saved_session_workspace_change_counts, read_saved_session_workspace_changes,
     read_workspace_changes,

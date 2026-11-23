@@ -27,49 +27,38 @@ title generation requires message text.
 Send and Queue capture the text and attachment identities immediately, then
 wait for the captured preparations. If any preparation fails, the composer
 keeps the draft and ready files. A subsequent send waits for a fresh user
-action. Switching the launch target during preparation leaves the original
-draft intact. Pasting plain text of at least 32 KiB creates a prepared text
-attachment named `pasted-text.txt`, with a numbered suffix when needed. Smaller
-plain-text pastes stay in the message editor.
+action. Switching the launch target keeps the New session draft and its
+attachments in place, while refusing an in-flight Send captured before the
+target changed. Plain-text pastes stay inline in the composer up to 100 KiB;
+larger plain-text pastes convert to a prepared `pasted-text.txt` attachment
+(with a numbered suffix when needed), and `⌘⇧V` (or `Ctrl+Shift+V`) pastes
+inline directly.
 
 | Input | Preparation | Provider input |
 | --- | --- | --- |
-| UTF-8 text and source code | Read and validate text. | A named text block. |
-| PNG, JPEG, GIF, WebP | Detect the format and validate that the image can be decoded within size and dimension limits. | A native image block using the saved bytes. |
-| Text-containing PDF | Parse locally and extract page text. | A named text block. |
-| DOCX | Read text from the bounded Word document XML. | A named text block. |
+| PNG, JPEG, GIF, WebP | Detect the format, decode within safety bounds, and automatically downscale images above 2000 px on the longest edge or 10 MiB. | A native image block plus the saved file path reference. |
+| UTF-8 text, source code, CSV/TSV, logs, PDF, DOCX, and any other regular file | Save original bytes to disk under the store's `attachments/` directory; extract a bounded text preview for UTF-8 text, PDF and DOCX when available without rejecting unreadable, encrypted or binary files. | The saved file path reference (`[Attached file "<name>" is saved at: <path>]`). |
 
-PDF and DOCX delivery includes extracted text directly, so the provider can read
-it under the selected workspace policy. T3 also uses paths for some files and
-offers native PDFs on its Claude path. Sphyrna uses the same ready-to-send
-representation for both providers. OCR, encrypted documents, spreadsheets,
-presentations, and per-Question attachments are outside this delivery.
-Preparation rejects unreadable files, empty extraction, and input exceeding
-any bound. Originals and the extracted text remain separate.
-
-The app accepts up to eight attachments and 16 MiB of original bytes per
-message, with up to 8 MiB per file, 4 MiB total images, and 128 KiB total
-prepared text. Images are limited to 4096 pixels on each axis. PDF extraction
-is limited to 100 pages, 10,000 parsed objects, and 1 MiB per decompressed
-object or page stream. DOCX limits are 512 ZIP entries, 4 MiB of XML, and 64 XML
-nesting levels. The message and attachments must fit the existing provider
-transport budget after JSON encoding.
+The app accepts up to 100 attachments per message, up to 50 MiB per file, and
+up to 80 MiB total images per message (matching T3 Code, D-50), with up to 256
+unclaimed draft attachments in an app run. Originals live on disk under the
+engine's store directory so agents can read any file type and size directly
+without hitting JSON-RPC frame limits.
 
 ## Ownership
 
 The desktop issues one-use exact-file grants for the attachment picker and
 native file drops. Preparing via a path requires one of those grants. The
 native host opens the granted file and holds its descriptor through preparation.
-It rejects final path symlinks on Unix.
 Clipboard or browser File input can supply its own bytes. Preparation neither
 fetches URLs nor grants a provider direct access to the source path.
 
-The store retains a snapshot of the original bytes and prepared content,
-independent of the selected file. A staged attachment belongs to the current
-new Session draft or an identified existing Session. Up to 32 unclaimed
-attachments can be staged in an app run. Draft removal releases only an
-unclaimed attachment in that draft. Startup reclaims abandoned draft bytes.
-Accepted attachments belong to the message or queue entry and survive restart.
+The store retains an independent copy of each attachment on disk under
+`attachments/` alongside its SQLite metadata row. A staged attachment belongs
+to the New session draft or an identified existing Session. Draft removal
+releases only an unclaimed attachment in that draft and deletes its disk file.
+Startup reclaims abandoned draft rows and files. Accepted attachments belong to
+the message or queue entry and survive restart.
 
 Each claim commits in the same transaction as the accepted receipt and message
 or queue item. Repeated command IDs return the recorded receipt without

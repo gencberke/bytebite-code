@@ -1118,6 +1118,9 @@ pub struct DraftState {
     pub work_mode_revision: String,
     #[serde(default)]
     pub work_modes: Option<WorkModes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checkout: Option<WorkspaceCheckout>,
     pub provider_instance: String,
     pub project_id: Option<String>,
     pub workspace: String,
@@ -1414,6 +1417,7 @@ pub fn typescript() -> String {
         WorkspacePatchAvailability::decl(&config),
         WorkspaceFileChange::decl(&config),
         WorkspaceChangesData::decl(&config),
+        WorkspaceCheckout::decl(&config),
         WorkspaceChangesSnapshot::decl(&config),
     ];
     format!(

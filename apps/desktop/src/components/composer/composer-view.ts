@@ -3,6 +3,13 @@
 
 export type ComposerTurnState = 'idle' | 'working' | 'stopping'
 
+/** The Git checkout (branch, detached HEAD or linked worktree) shown beside the project. */
+export type ComposerCheckoutView = {
+  label: string
+  isWorktree: boolean
+  detached: boolean
+}
+
 /** How a message is sent: right away, queued as the next turn, or steered into the running one. */
 export type SendMode = 'send' | 'queue' | 'steer'
 

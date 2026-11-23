@@ -68,7 +68,13 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
       assert.equal(container.querySelector('button[aria-label="Queue"]') === null, true, 'no Queue button')
 
       await render({
-        locationControls: <ComposerLocation workspace="/work/agent" projectName="Agent project" />,
+        locationControls: (
+          <ComposerLocation
+            workspace="/work/agent"
+            projectName="Agent project"
+            checkout={{ label: 'feat/composer', isWorktree: false, detached: false }}
+          />
+        ),
         leadingControls: <button>Permissions</button>,
         trailingControls: (
           <>
@@ -82,8 +88,13 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
       const bar = container.querySelector('[data-slot="composer-bar"]')!
       const location = container.querySelector('[data-slot="composer-location"]')!
       const run = container.querySelector('[data-slot="composer-run-controls"]')!
-      assert.equal(location.textContent, 'Agent project')
-      assert.equal(location.querySelector('[title]')?.getAttribute('title'), '/work/agent')
+      assert.equal(location.querySelector('[data-slot="composer-project"]')?.textContent, 'Agent project')
+      assert.equal(location.querySelector('[data-slot="composer-project"]')?.getAttribute('title'), '/work/agent')
+      assert.equal(location.querySelector('[data-slot="composer-checkout"]')?.textContent, 'feat/composer')
+      assert.equal(
+        location.querySelector('[data-slot="composer-checkout"]')?.getAttribute('title'),
+        'Branch · feat/composer'
+      )
       assert.deepEqual(
         [...run.querySelectorAll('button')].map((button) => button.textContent),
         ['Permissions', 'Current model', '43%']

@@ -11,7 +11,8 @@ import type {
   StorageState,
   HistoryTextValue,
   HistoryWindow,
-  TurnOverview
+  TurnOverview,
+  WorkspaceCheckout
 } from '../generated/contracts'
 import { SessionHistoryState } from './session-history-state.ts'
 import { HistoryCacheBudget, HistoryReadPool } from './history-cache-budget.ts'
@@ -97,6 +98,7 @@ export type SelectedSessionView = {
 export type ComposerView = {
   selected?: string
   session?: SessionSummary
+  checkout?: WorkspaceCheckout
   turn?: TurnOverview
   work?: SessionWorkControl
   workDraft?: WorkControlState['draft']
@@ -608,6 +610,7 @@ export class SessionController {
     this.composerView.publish({
       selected,
       session: control?.summary,
+      checkout: selected ? control?.checkout : snapshot?.draft?.checkout,
       turn,
       work,
       workDraft: workControl?.draft,
@@ -899,16 +902,7 @@ export class SessionController {
   }
 
   private composerTarget(): AttachmentTarget {
-    const { selected, draftProjectId, workspaceDraft } = this.state
-    if (selected) return { kind: 'session', id: selected }
-    return {
-      kind: 'draft',
-      id: draftProjectId
-        ? `project:${draftProjectId}`
-        : !this.source.workspaces || !workspaceDraft.value
-          ? 'new'
-          : `workspace:${workspaceDraft.value}`
-    }
+    return this.state.selected ? { kind: 'session', id: this.state.selected } : { kind: 'draft', id: 'new' }
   }
 
   private composerContext = () => {
@@ -1054,12 +1048,11 @@ export class SessionController {
     else if (this.source.workspaces && !this.source.workspaces.fixtureFolder) {
       const { draftProjectId, workspaceDraft, snapshot, configurePending } = this.state
       const workspace = this.source.workspaces.managedWorkspace
+      // Keep the user's chosen draft project when returning to the New session tab;
+      // only fall back to the managed workspace when no project is chosen or recovery is needed.
       if (
-        draftProjectId ||
-        !workspaceDraft.checked ||
-        workspaceDraft.value !== workspace ||
-        configurePending ||
-        snapshot?.draft?.error
+        !draftProjectId &&
+        (!workspaceDraft.checked || workspaceDraft.value !== workspace || configurePending || snapshot?.draft?.error)
       )
         await this.chooseTarget(workspace, null)
     }
