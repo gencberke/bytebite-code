@@ -12,7 +12,12 @@
 //! `tool-error`, `interrupt-no-terminal`, `descendant`, `bad-auth`, and
 //! `catalog-failure`, `interleaved-streams`, `invalid-stream-order`,
 //! `early-permission`, and `orphan-tool-result`. Failure and interruption
-//! frames are synthetic fixtures.
+//! frames are synthetic fixtures. Result correlation: `result-only` answers
+//! with a result alone, `foreign-results` precedes this prompt's result with a
+//! task notification's and another prompt's, `foreign-session` reports another
+//! conversation, and `stop-success` completes as Stop arrives (touch
+//! `omit-terminal-reason` for a result that does not confirm completion).
+//! The received prompt uuid is saved as `prompt-uuid`.
 //! `SPHYRNA_CLAUDE_CONTROL_DIR` names an existing disposable directory. Touch
 //! `withdraw` then `complete` for request cancellation, or `terminal` after an
 //! interrupt receipt, to release those stages. A late withdrawn answer creates
@@ -77,6 +82,10 @@ enum Scenario {
     EnterPlan,
     ExitPlan,
     StatusMismatch,
+    ResultOnly,
+    ForeignResults,
+    ForeignSession,
+    StopSuccess,
 }
 
 impl Scenario {
@@ -119,6 +128,10 @@ impl Scenario {
             Ok("enter-plan") => Ok(Self::EnterPlan),
             Ok("exit-plan") => Ok(Self::ExitPlan),
             Ok("status-mismatch") => Ok(Self::StatusMismatch),
+            Ok("result-only") => Ok(Self::ResultOnly),
+            Ok("foreign-results") => Ok(Self::ForeignResults),
+            Ok("foreign-session") => Ok(Self::ForeignSession),
+            Ok("stop-success") => Ok(Self::StopSuccess),
             _ => Err("set a supported SPHYRNA_CLAUDE_SCENARIO".into()),
         }
     }
@@ -292,7 +305,8 @@ fn result(session: &str, model: &str, text: &str) -> Result<(), String> {
     send(
         json!({"type":"result", "subtype":"success", "uuid":RESULT, "session_id":session,
         "duration_ms":1,"duration_api_ms":1,"num_turns":1,"total_cost_usd":0,
-        "is_error":false, "stop_reason":"end_turn", "result":text,"permission_denials":[],
+        "is_error":false, "stop_reason":"end_turn", "terminal_reason":"completed",
+        "result":text,"permission_denials":[],
         "usage":{"input_tokens":3,"output_tokens":2,
             "cache_creation_input_tokens":0,"cache_read_input_tokens":0},
         "modelUsage":model_usage}),
@@ -353,6 +367,7 @@ struct Peer {
     withdrawn: bool,
     stopping: bool,
     session: String,
+    prompt: Option<String>,
     descendant: Option<Child>,
 }
 
@@ -607,6 +622,10 @@ impl Peer {
                 .map_err(|error| format!("save fixture session: {error}"))?;
         }
         self.active = true;
+        self.prompt = frame["uuid"].as_str().map(str::to_owned);
+        if let Some(prompt) = &self.prompt {
+            fs::write(self.directory.join("prompt-uuid"), prompt).map_err(|e| e.to_string())?;
+        }
         fs::write(
             self.directory.join("disallowed-tools"),
             &self.options.disallowed_tools,
@@ -663,6 +682,64 @@ impl Peer {
             }
             Scenario::TurnProgress => {
                 self.turn_progress()?;
+                self.finished = true;
+            }
+            Scenario::ResultOnly => {
+                if self.directory.join("aborted-result").exists() {
+                    send(json!({"type":"result","subtype":"success","is_error":false,
+                        "terminal_reason":"aborted_streaming","session_id":self.session,"result":""}))?;
+                } else {
+                    let text = if self.directory.join("empty-result").exists() {
+                        ""
+                    } else {
+                        "A reply carried only by result."
+                    };
+                    result(&self.session, &self.options.model, text)?;
+                }
+                self.finished = true;
+            }
+            Scenario::ForeignSession => {
+                result(
+                    "33333333-3333-4333-8333-333333333333",
+                    &self.options.model,
+                    "Another conversation's reply.",
+                )?;
+                self.finished = true;
+            }
+            Scenario::ForeignResults => {
+                let prompt = self.prompt.clone().unwrap_or_default();
+                send(
+                    json!({"type":"command_lifecycle","command_uuid":prompt,"state":"started",
+                    "session_id":self.session}),
+                )?;
+                send(json!({"type":"result","subtype":"success","is_error":false,
+                    "session_id":self.session,"num_turns":0,"origin":{"kind":"task-notification"},
+                    "terminal_reason":"completed","result":"Stale notification text."}))?;
+                send(
+                    json!({"type":"assistant","session_id":self.session,"parent_tool_use_id":null,
+                    "uuid":"77777777-7777-4777-8777-777777777777",
+                    "user_message_uuid":"88888888-8888-4888-8888-888888888888",
+                    "message":{"id":"old","role":"assistant","model":self.options.model,
+                    "content":[{"type":"text","text":"Stale assistant text."}]}}),
+                )?;
+                send(json!({"type":"result","subtype":"success","is_error":false,
+                    "session_id":self.session,"num_turns":2,
+                    "user_message_uuid":"88888888-8888-4888-8888-888888888888",
+                    "terminal_reason":"completed","result":"Another prompt's reply."}))?;
+                text_start(&self.session)?;
+                stream(
+                    &self.session,
+                    json!({"type":"content_block_delta", "index":0,
+                    "delta":{"type":"text_delta", "text":"world."}}),
+                )?;
+                stream(
+                    &self.session,
+                    json!({"type":"content_block_stop", "index":0}),
+                )?;
+                stream(&self.session, json!({"type":"message_stop"}))?;
+                send(json!({"type":"result","subtype":"success","is_error":false,
+                    "session_id":self.session,"num_turns":1,"user_message_uuid":prompt,
+                    "terminal_reason":"completed","result":RESPONSE}))?;
                 self.finished = true;
             }
             Scenario::BlocksEmpty | Scenario::BlocksThinking => {
@@ -806,6 +883,15 @@ impl Peer {
                 }
             }
             Scenario::Interrupt
+                if self.options.resume.is_some()
+                    && self.directory.join("finish-resumed-interrupt").exists() =>
+            {
+                text_start(&self.session)?;
+                finish_text(&self.session, &self.options.model)?;
+                self.finished = true;
+            }
+            Scenario::Interrupt
+            | Scenario::StopSuccess
             | Scenario::MissingTerminal
             | Scenario::InterruptNoTerminal
             | Scenario::Descendant => {
@@ -1012,6 +1098,17 @@ impl Peer {
                     }
                     Some("interrupt") if self.active && !self.finished && !self.stopping => {
                         self.stopping = true;
+                        if self.scenario == Scenario::StopSuccess {
+                            // The turn finished just as the interrupt arrived.
+                            let mut frame = json!({"type":"result","subtype":"success",
+                                "is_error":false,"session_id":self.session,"num_turns":1,
+                                "terminal_reason":"completed","result":"Finished before Stop."});
+                            if self.directory.join("omit-terminal-reason").exists() {
+                                frame.as_object_mut().unwrap().remove("terminal_reason");
+                            }
+                            send(frame)?;
+                            self.finished = true;
+                        }
                         control_response(id, json!({"still_queued":[]}))?;
                     }
                     _ => return Err("unsupported or out-of-order control request".into()),
@@ -1156,6 +1253,7 @@ fn run() -> Result<(), String> {
         finished: false,
         withdrawn: false,
         stopping: false,
+        prompt: None,
         descendant: None,
     };
     let (sender, receiver) = mpsc::channel();

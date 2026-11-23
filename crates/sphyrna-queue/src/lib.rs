@@ -66,6 +66,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
             {
                 return Err("Choose a supported model and reasoning effort");
             }
+            queue = without_stale_pause(&queue);
             queue.entries.push(QueuedMessage {
                 attachments,
                 work_modes: input.work_modes.cloned(),
@@ -90,7 +91,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
         }
         Command::Pause => {
             queue.paused = true;
-            queue.pause_reason = Some("Paused by the user".into());
+            queue.pause_reason = Some(USER_PAUSE.into());
             None
         }
         Command::Resume => {
@@ -141,5 +142,32 @@ pub fn paused(queue: &MessageQueue, reason: String) -> MessageQueue {
     let mut queue = queue.clone();
     queue.paused = true;
     queue.pause_reason = Some(reason);
+    queue
+}
+
+/// The reason the programmatic `PauseQueue` command records. It is the only
+/// pause that holds work the user has not yet queued.
+pub const USER_PAUSE: &str = "Paused by the user";
+
+/// Hold the waiting entries after Stop, failure or recovery. With nothing
+/// waiting there is nothing to hold, so later work is not paused by it, and a
+/// pause already in place keeps its reason.
+pub fn hold_waiting(queue: &MessageQueue, reason: &str) -> MessageQueue {
+    if queue.entries.is_empty() || queue.paused {
+        return queue.clone();
+    }
+    paused(queue, reason.into())
+}
+
+/// An automatic pause left on an empty queue (saved before `hold_waiting`, or
+/// left after its entries were removed) holds nothing; new work clears it.
+/// An explicit pause stays.
+pub fn without_stale_pause(queue: &MessageQueue) -> MessageQueue {
+    let mut queue = queue.clone();
+    if queue.entries.is_empty() && queue.paused && queue.pause_reason.as_deref() != Some(USER_PAUSE)
+    {
+        queue.paused = false;
+        queue.pause_reason = None;
+    }
     queue
 }

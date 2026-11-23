@@ -155,6 +155,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 - Provider compatibility follows T3 Code's version-range behavior in
   `apps/server/src/provider/providerCompatibility.ts`. Sphyrna defines its own
   compatibility floors and known-broken releases under D-54.
+- Claude prompt result correlation, outcome classification and reply recovery, and Codex metadata-only resume follow `ClaudeAdapterV2.ts` and `CodexAdapterV2.ts` at the pinned revision. Sphyrna independently implements the rules in its Rust protocol adapters.
 - The latest-Turn sidebar preview uses the attention precedence of the
   T3 Code sidebar. Sphyrna combines it with the owner's approved second line
   and its own durable preview projection. The Codex command approval uses

@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { hostPid, requestTeardown } from './app-quit.mjs'
+import { captureComposerWait, compareComposerWait } from './composer-wait-parity.mjs'
 import { restoreVisibility } from './window-visibility.mjs'
 
 // These cases run on the test-support fake provider, not a product adapter: their results are
@@ -51,7 +52,7 @@ function alive(pid) {
 }
 
 export async function runAcceptance({ service, binary, run, workspaceRoot, only }) {
-  const ids = ['A2', 'A5'].filter((id) => !only || id === only)
+  const ids = only === 'composer-finishing' ? [only] : ['A2', 'A5'].filter((id) => !only || id === only)
   assert.ok(ids.length, `Unknown walking-skeleton case: ${only}`)
   const results = ids.map((id) => ({ id, status: 'unverified' }))
   const failures = []
@@ -299,6 +300,46 @@ export async function runAcceptance({ service, binary, run, workspaceRoot, only 
       'Renderer-only reload preserved Session/Turn/Item identities and the original provider process; no duplicated or missing text'
     )
   })
+  if (only === 'composer-finishing')
+    await scenario('composer-finishing', 'queue-cleanup', async (test) => {
+      const { browser } = test
+      const first = 'Prepare a follow-up'
+      const draft = 'Are you there?'
+      const waitLabel = 'Cleaning up after the last turn…'
+      const message = browser.$('textarea[aria-label="Message"]')
+      await message.setValue(first)
+      await browser.$('button[aria-label="Send"]').click()
+      await until(async () => (await test.state()) === 'working', 'the first Turn is working')
+      await test.release('hold-native-cleanup')
+      await test.release(`continue-${first}`)
+      let app
+      try {
+        await until(async () => (await test.state()) === 'completed', 'Turn settled while the peer stays alive')
+        await message.setValue(draft)
+        const disabled = browser.$(`button[aria-label="${waitLabel}"]`)
+        await disabled.waitForDisplayed()
+        await message.click()
+        await browser.keys('Enter')
+        assert.equal(await message.getValue(), draft, 'Enter while finishing preserves the draft')
+        assert.equal((await journal(test.control)).filter((entry) => entry.stage === 'input').length, 1)
+        app = await captureComposerWait(browser, test.output, waitLabel, draft)
+      } finally {
+        await test.release('exit')
+      }
+      await until(() => browser.$('button[aria-label="Send"]').isEnabled(), 'Send available after runtime release')
+      await browser.keys('Enter')
+      await test.release(`continue-${draft}`)
+      await until(async () => {
+        const turns = await browser.$$('[data-turn-status]')
+        return turns.length === 2 && (await turns.at(-1).getAttribute('data-turn-status')) === 'completed'
+      }, 'one follow-up completed')
+      assert.deepEqual(
+        (await journal(test.control)).filter((entry) => entry.stage === 'input').map((entry) => entry.text),
+        [first, draft]
+      )
+      await compareComposerWait(browser, test.output, 'codexSessionReleasingTurn', waitLabel, draft, app)
+      test.details.assertions.push('The draft stayed editable and sent once after the finishing runtime was released.')
+    })
   if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
   assert.ok(results.every((result) => result.status === 'passed'))
 }

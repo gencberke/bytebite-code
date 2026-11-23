@@ -12,6 +12,8 @@ export type SendBlock =
   | { kind: 'sending' }
   | { kind: 'loading-session' }
   | { kind: 'turn-working' }
+  /** The latest Turn ended, but its provider is still cleaning up; the next message waits for it. */
+  | { kind: 'turn-finishing' }
   | { kind: 'provider-updating'; provider: string }
   | { kind: 'no-target' }
   | { kind: 'setup-incomplete'; provider: string }

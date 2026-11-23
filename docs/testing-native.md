@@ -137,7 +137,13 @@ separate Resume action.
 The focused Codex case `C1-send-retry` drops an accepted follow-up Send's
 reply at the native command boundary. It checks that Enter in the unchanged
 composer resolves the original command and that typing a new message while
-the Turn runs puts it in the queue.
+the Turn runs puts it in the queue. It also holds the version probe to compare
+the pending Send control with its fixture in both themes.
+
+`pnpm test:native --case composer-finishing` holds process cleanup after a
+terminal event on the test-support adapter. It compares the wait control in
+light and dark and checks that Enter preserves the draft until the runtime is
+released, then sends it once.
 
 ## Local error log
 
@@ -746,6 +752,8 @@ H6/L2 evidence are recorded in [session-foundation-brief.md](archive/session-fou
 `tests/native/session-continuation.mjs` adds T1–T8 to the default aggregate native
 run. `pnpm test:native --continuation --case T5` focuses a deterministic case;
 `pnpm test:native --continuation --live --case LT1` selects an explicit live case.
+`LT1` checks file work and recall of a chat-only tag in an immediate follow-up
+and again after Quit/relaunch on the same provider conversation.
 `--built` reuses the current acceptance binary. No default check starts a model.
 The authoritative results, exact build hash and live count are recorded in
 [session-continuation-brief.md](archive/session-continuation-brief.md).
@@ -762,6 +770,8 @@ of the original conversation and one provider Turn. T7 checks work after dismiss
 continuation on a newer version after relaunch. T1 changes the version after
 setup and checks that the saved conversation can continue. Direct negative commands supplement the
 ordinary UI send path; the tests do not alter the UI's read-only state.
+T4 sends the follow-up with Enter as soon as the composer offers Send after a
+visible failure, and verifies one message on the original conversation.
 
 Headless checks add duplicate follow-up across restart, terminal/cleanup ordering,
 and real process loss after confirmation is enqueued but before its store commit.
@@ -1150,7 +1160,8 @@ use the same setup and run without a live model:
   the provider, the receipt shows them and the Turn completes.
 - CS5: Stop while a Turn streams; the interrupt goes over the native protocol,
   output after it is not shown, the provider processes end, the composer can
-  send again and the interrupted Turn is saved.
+  send again and the interrupted Turn is saved. The first Enter after Stop starts
+  a single follow-up on the same Claude conversation, and that Turn completes.
 - CS6: allow or decline MCP consent in the approval card. The scripted process
   receives the chosen answer and both Turns complete.
 - CS7: Stop while a Write approval is pending; the card gives way to a
@@ -1167,8 +1178,9 @@ never part of default checks. The suite requires the catalog alias `haiku`,
 resolved model `claude-haiku-5-5` and effort `medium`, selected through the UI;
 unavailable values fail rather than selecting another model. Cases:
 
-- CL1: exact file write (answering approvals if requested), Quit/relaunch, passive history read,
-  and follow-up on the same native conversation.
+- CL1: exact file write (answering approvals if requested), recall of a chat-only
+  tag in an immediate follow-up, then Quit/relaunch, passive history read and
+  recall again on the same native conversation.
 - CL2: genuine Write permission denial and absent file effect.
 - CL3: genuine AskUserQuestion and exact answer routing.
 - CL4: Stop during foreground command work, including owned shell/sleep cleanup.

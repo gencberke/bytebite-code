@@ -177,10 +177,17 @@ impl Provider for ProcessProvider {
         // Shutdown/errors kill immediately; a terminal peer gets a bounded graceful exit.
         drop(input);
         if matches!(result, Ok(true)) {
-            if time::timeout(Duration::from_secs(1), child.wait())
-                .await
-                .is_err()
+            let grace = if self.scenario == "queue-cleanup"
+                && self
+                    .control_dir
+                    .as_ref()
+                    .is_some_and(|dir| dir.join("hold-native-cleanup").exists())
             {
+                Duration::from_secs(15)
+            } else {
+                Duration::from_secs(1)
+            };
+            if time::timeout(grace, child.wait()).await.is_err() {
                 let _ = child.kill().await;
             }
         } else {

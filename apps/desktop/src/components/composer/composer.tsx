@@ -31,6 +31,8 @@ type ComposerProps = {
   disabledReason?: string
   /** Typing is pointless: the box shows `disabledReason` in place of the placeholder. */
   readOnly?: boolean
+  /** `disabledReason` is a short wait, such as a message being sent: Send shows progress. */
+  pending?: boolean
   /** Offered in a read-only box whose session can take no more messages. */
   onStartNewSession?: () => void
   attachments?: AttachmentView[]
@@ -75,6 +77,7 @@ export function Composer({
   alternateMode,
   disabledReason,
   readOnly,
+  pending,
   onStartNewSession,
   attachments = [],
   allowPendingAttachments = false,
@@ -255,6 +258,7 @@ export function Composer({
             alternateMode={alternateMode}
             modifierHeld={modifierHeld}
             disabledReason={disabledReason}
+            pending={pending}
             onSend={onSend}
             onStop={onStop}
           />

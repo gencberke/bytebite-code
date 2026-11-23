@@ -563,3 +563,159 @@ async fn persisted_session_rejects_redirected_workspace() {
     restored.shutdown().await;
     fs::remove_file(&saved).unwrap();
 }
+
+/// Panics after its accepted output unless the message says otherwise; with
+/// "stop first" it panics only once Stop reaches it.
+struct PanickingProvider;
+
+#[async_trait::async_trait]
+impl sphyrna_provider::Provider for PanickingProvider {
+    fn for_turn(&self) -> Arc<dyn sphyrna_provider::Provider> {
+        Arc::new(Self)
+    }
+    fn descriptor(&self) -> sphyrna_provider::ProviderDescriptor {
+        sphyrna_provider::ProviderDescriptor {
+            name: "Panicking provider".into(),
+            requires_setup: false,
+            runtime_mode: "test".into(),
+            capabilities: sphyrna_contracts::ProviderCapabilities {
+                interrupt: true,
+                continuation: true,
+                ..Default::default()
+            },
+        }
+    }
+    async fn run(
+        &self,
+        request: sphyrna_provider::StartRequest,
+        mut controls: tokio::sync::mpsc::UnboundedReceiver<sphyrna_provider::ProviderControl>,
+        events: tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<(), String> {
+        use sphyrna_provider::protocol::{Outcome, ProviderEvent};
+        if request.conversation_reference.is_none() {
+            let _ = events.send(ProviderEvent::ConversationConfirmed {
+                reference: "conversation".into(),
+            });
+        }
+        let _ = events.send(ProviderEvent::ItemUpdated {
+            completed: true,
+            reference: format!("reply:{}", request.text),
+            item_kind: ItemKind::AssistantMessage,
+            text: "Accepted before the failure.".into(),
+            work: None,
+        });
+        match request.text.as_str() {
+            "complete" => {
+                let _ = events.send(ProviderEvent::Terminal {
+                    outcome: Outcome::Completed,
+                });
+                Ok(())
+            }
+            "stop first" => {
+                while !matches!(
+                    controls.recv().await,
+                    Some(sphyrna_provider::ProviderControl::Interrupt) | None
+                ) {}
+                panic!("controlled provider panic after Stop");
+            }
+            _ => {
+                tokio::task::yield_now().await;
+                panic!("controlled provider panic");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_panicking_provider_task_settles_once_and_releases_the_session() {
+    let folder = TempDir::new().unwrap();
+    let engine = Engine::open(
+        folder.path().into(),
+        Arc::new(PanickingProvider),
+        folder.path().join("store"),
+    );
+    let settled = |session: &str| {
+        let control = engine.read_session_control(session).unwrap();
+        !control.runtime_present && !control.latest_turn.unwrap().status.is_active()
+    };
+    let wait = |session: String| {
+        let settled = &settled;
+        async move {
+            timeout(Duration::from_secs(5), async {
+                while !settled(&session) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("the Turn settled and released its runtime")
+        }
+    };
+
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "panic".into(),
+        text: "panic".into(),
+        expected_draft_revision: None,
+    });
+    assert!(first.accepted, "{first:?}");
+    let session = first.session_id.unwrap();
+    wait(session.clone()).await;
+    let detail = engine.detail(&session).unwrap().session;
+    assert_eq!(detail.turns[0].status, TurnStatus::Failed);
+    assert!(
+        detail.turns[0]
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("stopped unexpectedly")),
+        "{:?}",
+        detail.turns[0].error
+    );
+    // Output accepted before the panic stays.
+    assert!(
+        detail
+            .items
+            .iter()
+            .any(|item| item.text == "Accepted before the failure.")
+    );
+    // An empty queue is not left paused by the failure.
+    assert!(!detail.queue.paused, "{:?}", detail.queue);
+
+    // Stop reaching a provider that then panics still ends Stopping.
+    let second = engine.dispatch(Command::SendMessage {
+        command_id: "stop-first".into(),
+        session_id: session.clone(),
+        text: "stop first".into(),
+    });
+    assert!(second.accepted, "{second:?}");
+    assert!(
+        engine
+            .dispatch(Command::Interrupt {
+                command_id: "stop".into(),
+                session_id: session.clone(),
+                turn_id: second.turn_id.unwrap(),
+            })
+            .accepted
+    );
+    wait(session.clone()).await;
+    let detail = engine.detail(&session).unwrap().session;
+    assert_eq!(detail.turns[1].status, TurnStatus::Failed);
+
+    // The workspace and Session are free for the next message.
+    let third = engine.dispatch(Command::SendMessage {
+        command_id: "complete".into(),
+        session_id: session.clone(),
+        text: "complete".into(),
+    });
+    assert!(third.accepted, "{third:?}");
+    wait(session.clone()).await;
+    let detail = engine.detail(&session).unwrap().session;
+    assert_eq!(detail.turns[2].status, TurnStatus::Completed);
+    assert_eq!(
+        detail
+            .turns
+            .iter()
+            .filter(|turn| turn.settled_at_ms.is_some())
+            .count(),
+        3
+    );
+    engine.shutdown().await;
+}

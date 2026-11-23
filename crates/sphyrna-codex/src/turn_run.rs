@@ -24,6 +24,7 @@ use tokio::{
 
 /// The outcome a Turn reports, with the usage a completed Turn finalizes.
 pub(crate) type Terminal = (Outcome, Option<TurnUsage>);
+const USAGE_PREDECESSOR_REQUEST: &str = "sphyrna:latest-turn";
 
 /// What Codex confirmed while the Turn started.
 struct Startup {
@@ -177,6 +178,8 @@ async fn start_turn(
     });
     let method = if let Some(reference) = &request.conversation_reference {
         params["threadId"] = json!(reference);
+        // The Turn needs no earlier history; a long conversation's turns can exceed a frame.
+        params["excludeTurns"] = json!(true);
         "thread/resume"
     } else {
         params["ephemeral"] = json!(false);
@@ -214,11 +217,10 @@ async fn start_turn(
         InteractionMode::Default => "default",
         InteractionMode::Plan => "plan",
     };
-    let predecessor = request.conversation_reference.as_ref().and_then(|_| {
-        thread["thread"]["turns"].as_array()?.last()?["id"]
-            .as_str()
-            .map(str::to_owned)
-    });
+    let predecessor = match &request.conversation_reference {
+        Some(_) => latest_turn(runtime, &thread_id).await,
+        None => None,
+    };
     let resumed_mode = &thread["collaborationMode"];
     let settings_confirmed = method == "thread/resume"
         && resumed_mode["mode"] == interaction
@@ -259,6 +261,24 @@ async fn start_turn(
         settings_confirmed,
         predecessor,
     })
+}
+
+/// The resumed conversation's latest Turn, whose usage totals are this Turn's
+/// baseline. Read as one bounded page; this optional usage lookup must not
+/// hold up a follow-up if the provider does not answer.
+async fn latest_turn(runtime: &mut Runtime, thread_id: &str) -> Option<String> {
+    let page = runtime
+        .rpc_with_response_timeout(
+            USAGE_PREDECESSOR_REQUEST,
+            "thread/turns/list",
+            json!({"threadId": thread_id, "limit": 1, "sortDirection": "desc", "itemsView": "notLoaded"}),
+            Duration::from_millis(200),
+        )
+        .await
+        .ok()?;
+    page["data"].as_array()?.first()?["id"]
+        .as_str()
+        .map(str::to_owned)
 }
 
 /// Waits for startup while answering controls that arrive before a live Turn.
@@ -332,6 +352,10 @@ impl TurnLoop<'_> {
                     Wake::Shutdown => return Ok(None),
                 },
             };
+            // A late reply to the optional usage lookup is no longer needed.
+            if message["id"] == USAGE_PREDECESSOR_REQUEST && message.get("method").is_none() {
+                continue;
+            }
             if steering::handle_response(
                 &message,
                 &self.state.turn_id,

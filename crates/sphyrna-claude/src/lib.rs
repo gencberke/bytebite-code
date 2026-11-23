@@ -2,6 +2,7 @@ mod attached_input;
 mod compatibility;
 mod mcp_approval;
 mod model_name;
+mod prompt_result;
 mod request;
 mod runtime;
 mod stream;
@@ -773,7 +774,11 @@ async fn run_turn(
     {
         return Err("Selected Claude effort is unavailable".into());
     }
-    rt.write(&json!({"type":"user","message":{"role":"user","content":attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null})).await?;
+    // A fresh prompt uuid per Turn lets Claude Code echo it on this prompt's frames.
+    let mut prompt = prompt_result::Prompt::new();
+    rt.write(&json!({"type":"user","uuid":prompt.uuid(),"message":{"role":"user","content":attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null})).await?;
+    // Whether a completed root reply reached the Turn; streaming alone is provisional.
+    let mut answered = false;
     let mut verified = false;
     let mut pending = request::Requests::new();
     let mut submitted: HashMap<String, request::Submitted> = HashMap::new();
@@ -903,6 +908,7 @@ async fn run_turn(
                     }
                 };
                 let kind = frame["type"].as_str().unwrap_or("");
+                prompt.observe(&frame);
                 // Account-wide usage, independent of this Turn's verification.
                 if kind == usage_limits::EVENT_TYPE {
                     if let Some(update) = usage_limits::update(&frame) {
@@ -911,10 +917,35 @@ async fn run_turn(
                     continue;
                 }
                 if kind == "result" {
-                    if stopping {
+                    let failed = prompt_result::failure(&frame);
+                    let completed = frame["is_error"] != true
+                        && frame["subtype"] == "success"
+                        && !prompt_result::interrupted(&frame)
+                        && failed.is_none();
+                    match prompt.owner(&frame, reference) {
+                        // A background task notification or another prompt settles nothing here.
+                        prompt_result::Owner::OtherPrompt => continue,
+                        prompt_result::Owner::OtherConversation if stopping => {
+                            return Ok(Some(Outcome::Interrupted.into()));
+                        }
+                        // A launch failure, such as a missing conversation, keeps its own message.
+                        prompt_result::Owner::OtherConversation if verified || completed => {
+                            return Err(format!(
+                                "Claude reported a result for another conversation: expected {reference}, reported {}",
+                                frame["session_id"]
+                            ));
+                        }
+                        _ => {}
+                    }
+                    // A completion racing Stop remains a completion; anything else is the interruption.
+                    if prompt_result::interrupted(&frame)
+                        || (stopping
+                            && !(verified
+                                && completed
+                                && prompt_result::confirmed_completion(&frame)))
+                    {
                         return Ok(Some(Outcome::Interrupted.into()));
                     }
-                    let completed = frame["is_error"] != true && frame["subtype"] == "success";
                     let outcome = if completed {
                         if !verified {
                             return Err(
@@ -933,15 +964,52 @@ async fn run_turn(
                                     .join("; ")
                             })
                             .filter(|s| !s.is_empty())
-                            .or_else(|| frame["result"].as_str().map(String::from))
+                            .or_else(|| failed.map(String::from))
+                            .or_else(|| {
+                                frame["result"]
+                                    .as_str()
+                                    .filter(|text| !text.is_empty())
+                                    .map(String::from)
+                            })
                             .unwrap_or_else(|| "Claude Turn failed".into());
                         Outcome::Failed {
                             message,
                             detail: None,
                         }
                     };
+                    let unfinished = streams.unfinished_root_text();
+                    if completed && (!answered || unfinished.is_some()) {
+                        let (item_kind, text) = match prompt_result::reply(&frame) {
+                            Some(text) => (ItemKind::AssistantMessage, text),
+                            None if answered => {
+                                (ItemKind::Notice, "Claude did not finish its last reply.")
+                            }
+                            None => (
+                                ItemKind::Notice,
+                                frame["result"]
+                                    .as_str()
+                                    .filter(|text| !text.trim().is_empty())
+                                    .unwrap_or("Claude completed without a reply."),
+                            ),
+                        };
+                        let reference = unfinished
+                            .filter(|_| item_kind == ItemKind::AssistantMessage)
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| format!("claude-result:{}", prompt.uuid()));
+                        let _ = events.send(ProviderEvent::ItemUpdated {
+                            completed: true,
+                            reference,
+                            item_kind,
+                            text: text.into(),
+                            work: None,
+                        });
+                    }
                     let mut final_usage = None;
-                    if verified && frame["session_id"].as_str() == Some(reference) {
+                    if verified
+                        && frame["session_id"]
+                            .as_str()
+                            .is_none_or(|session| session == reference)
+                    {
                         // A form reply has no tool id or separate acknowledgement.
                         // A successful result also settles replies that survived withdrawal.
                         if completed {
@@ -969,6 +1037,12 @@ async fn run_turn(
                     }));
                 }
                 if stopping {
+                    continue;
+                }
+                if matches!(kind, "assistant" | "stream_event" | "user")
+                    && turn_progress::root(&frame)
+                    && prompt.owner(&frame, reference) != prompt_result::Owner::Turn
+                {
                     continue;
                 }
                 if kind == "system" && frame["subtype"] == "init" {
@@ -1111,6 +1185,10 @@ async fn run_turn(
                             match block["type"].as_str() {
                                 Some("text") => {
                                     let text = block["text"].as_str().unwrap_or("");
+                                    if root {
+                                        answered |= !text.trim().is_empty();
+                                        streams.finish_root_text(&reference);
+                                    }
                                     let _ = events.send(ProviderEvent::ItemUpdated {
                                         completed: true,
                                         reference,

@@ -267,12 +267,21 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       await app.gate('resume-mismatch')
       await follow(app, 'Policy mismatch', 3)
       await lastState(app, 'failed')
-      value = (await saved(app, 'policy-mismatch')).history.sessions[0]
+      value = inspect(app).history.sessions[0]
       assert.match(value.turns[2].error, /policy|enforcement|conflict/i)
       assert.ok(value.items.some((item) => item.text === 'Policy mismatch'))
       await rm(join(app.control, 'resume-mismatch'))
-      await follow(app, 'Retry after failures', 4)
+      const followUp = 'Retry after failures'
+      const composer = app.browser.$('textarea[aria-label="Message"]')
+      await composer.setValue(followUp)
+      await until(() => app.browser.$('button[aria-label="Send"]').isEnabled(), 'Send enabled after failure')
+      await composer.click()
+      await app.browser.keys('Enter')
+      await until(async () => (await app.browser.$$('[data-turn-status]')).length === 4, 'retry shown')
       await lastState(app, 'completed')
+      const recovered = inspect(app).history.sessions[0]
+      assert.equal(recovered.providerConversationReference, original.providerConversationReference)
+      assert.equal(recovered.items.filter((item) => item.kind === 'userMessage' && item.text === followUp).length, 1)
       const log = await journal(app)
       assert.equal(log.filter((r) => r.stage === 'conversation-started').length, 1)
       assert.equal(log.filter((r) => r.stage === 'turn-started').length, 2)
@@ -298,7 +307,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       assert.equal(inspect(app).history.sessions[0].turns.length, 5)
       assert.equal((await journal(app)).filter((r) => r.stage === 'conversation-started').length, 1)
       app.result.assertions.push(
-        'Missing provider conversation and mismatched enforcement fail their Turns, preserve messages and permit retry; absent workspace creates no Turn'
+        'Missing conversation and enforcement mismatch fail visibly and retain messages. The next Enter after failure starts exactly one Turn on the same conversation. Absent workspace creates no Turn.'
       )
     })
     await scenario('T5', 'continuation-detached', async (app) => {
@@ -478,14 +487,25 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
     })
   } else {
     await scenario('LT1', 'live', async (app) => {
+      const chatTag = 'CEDAR-47'
       await app.setup()
       await app.send(
-        'Create continuation-first.txt containing exactly FIRST-LT1 followed by a newline. Use this disposable workspace only. No subagents. Briefly report when done.'
+        `Remember the chat tag ${chatTag}. Do not write the tag to any file. Create continuation-first.txt containing exactly FIRST-LT1 followed by a newline. Use this disposable workspace only. No subagents. Briefly report when done.`
       )
       await app.terminal('completed')
       assert.equal(await readFile(join(app.workspace, 'continuation-first.txt'), 'utf8'), 'FIRST-LT1\n')
       const first = inspect(app).history.sessions[0]
       assert.ok(first.providerConversationReference)
+      await follow(app, 'Reply with just the chat tag I asked you to remember. Do not use any tools.', 2)
+      await lastState(app, 'completed')
+      const second = inspect(app).history.sessions[0]
+      assert.ok(
+        second.items.some(
+          (item) =>
+            item.turnId === second.turns[1].id && item.kind === 'assistantMessage' && item.text.includes(chatTag)
+        ),
+        'the immediate follow-up recalls the chat tag'
+      )
       await app.close()
       const before = await app.records()
       await app.open()
@@ -494,17 +514,19 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       assert.deepEqual(await app.records(), checked)
       await follow(
         app,
-        'Create continuation-second.txt containing exactly SECOND-LT1 followed by a newline. Use this disposable workspace only. No subagents. Briefly report when done.',
-        2
+        'Create continuation-second.txt containing the chat tag I asked you to remember, followed by a newline. Use this disposable workspace only. No subagents. Briefly report when done.',
+        3
       )
       await lastState(app, 'completed')
-      assert.equal(await readFile(join(app.workspace, 'continuation-second.txt'), 'utf8'), 'SECOND-LT1\n')
+      assert.equal(await readFile(join(app.workspace, 'continuation-second.txt'), 'utf8'), `${chatTag}\n`)
       const records = await app.records()
       const resume = records.filter((r) => r.direction === 'out' && r.message.method === 'thread/resume')
-      assert.equal(resume.length, 1)
-      assert.equal(resume[0].message.params.threadId, first.providerConversationReference)
-      assert.equal(records.filter((r) => r.direction === 'out' && r.message.method === 'turn/start').length, 2)
-      app.result.assertions.push('Two real file-writing Turns across Quit/relaunch use the same resumed conversation')
+      assert.equal(resume.length, 2)
+      assert.ok(resume.every((record) => record.message.params.threadId === first.providerConversationReference))
+      assert.equal(records.filter((r) => r.direction === 'out' && r.message.method === 'turn/start').length, 3)
+      app.result.assertions.push(
+        'Three live Turns recall the chat tag before and after Quit/relaunch on one conversation'
+      )
     })
     await scenario('LT2', 'live', async (app) => {
       await app.setup()

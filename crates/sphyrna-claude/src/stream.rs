@@ -8,6 +8,7 @@ use tokio::sync::mpsc;
 pub struct Streams {
     messages: HashMap<Option<String>, Message>,
     finished: HashMap<(Option<String>, String), Message>,
+    root_text_delta: Option<String>,
 }
 struct Message {
     id: String,
@@ -17,6 +18,16 @@ struct Message {
     snapshots: HashMap<u64, Value>,
 }
 impl Streams {
+    pub fn unfinished_root_text(&self) -> Option<&str> {
+        self.root_text_delta.as_deref()
+    }
+
+    pub fn finish_root_text(&mut self, reference: &str) {
+        if self.root_text_delta.as_deref() == Some(reference) {
+            self.root_text_delta = None;
+        }
+    }
+
     pub fn ingest(
         &mut self,
         frame: &Value,
@@ -100,8 +111,12 @@ impl Streams {
                     .as_str()
                     .ok_or("Claude stream delta missing text")?;
                 if !text.is_empty() {
+                    let reference = format!("{}:{index}", message.id);
+                    if parent.is_none() && item_kind == ItemKind::AssistantMessage {
+                        self.root_text_delta = Some(reference.clone());
+                    }
                     let _ = events.send(ProviderEvent::ItemDelta {
-                        reference: format!("{}:{index}", message.id),
+                        reference,
                         item_kind,
                         text: text.into(),
                     });

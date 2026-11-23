@@ -868,6 +868,14 @@ async fn snapshot_only_child_blocks_keep_distinct_identity() {
         }
     }
     task.await.unwrap().unwrap();
+    // Only a subagent wrote text, so the result's text is the root reply.
+    let root = items
+        .iter()
+        .filter(|(reference, _)| reference.starts_with("claude-result:"))
+        .map(|(_, (_, text))| text.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(root, ["FirstSecond"]);
+    items.retain(|reference, _| !reference.starts_with("claude-result:"));
     assert_eq!(items.len(), 3);
     assert!(
         items.values().any(
@@ -1185,4 +1193,202 @@ async fn a_cleanup_failure_joins_the_first_turn_error() {
         error.contains("simulated record removal failure"),
         "{error}"
     );
+}
+
+/// Every event up to and including the Turn's terminal.
+async fn until_terminal(events: &mut mpsc::UnboundedReceiver<ProviderEvent>) -> Vec<ProviderEvent> {
+    let mut seen = vec![];
+    loop {
+        let event = next(events).await;
+        let terminal = matches!(event, ProviderEvent::Terminal { .. });
+        seen.push(event);
+        if terminal {
+            return seen;
+        }
+    }
+}
+
+fn assistant_texts(events: &[ProviderEvent]) -> Vec<(String, bool)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                item_kind: sphyrna_contracts::ItemKind::AssistantMessage,
+                text,
+                completed,
+                ..
+            } => Some((text.clone(), *completed)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_reply_carried_only_by_the_result_is_shown_once() {
+    let f = Fixture::new("result-only");
+    let (_controls, mut events, task) = f.start();
+    let seen = until_terminal(&mut events).await;
+    assert!(matches!(
+        seen.last(),
+        Some(ProviderEvent::Terminal {
+            outcome: Outcome::Completed
+        })
+    ));
+    assert_eq!(
+        assistant_texts(&seen),
+        [("A reply carried only by result.".to_string(), true)]
+    );
+    task.await.unwrap().unwrap();
+    // The prompt carried a provider-compatible uuid for Claude Code to echo.
+    let prompt = std::fs::read_to_string(f.root.join("prompt-uuid")).unwrap();
+    assert!(uuid::Uuid::parse_str(&prompt).is_ok(), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_streamed_reply_is_not_repeated_from_the_result() {
+    let f = Fixture::new("text");
+    let (_controls, mut events, task) = f.start();
+    let seen = until_terminal(&mut events).await;
+    assert_eq!(
+        assistant_texts(&seen),
+        [("Hello, world.".to_string(), true)]
+    );
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn results_of_other_prompts_neither_settle_nor_add_text() {
+    let f = Fixture::new("foreign-results");
+    let (_controls, mut events, task) = f.start();
+    let seen = until_terminal(&mut events).await;
+    assert!(matches!(
+        seen.last(),
+        Some(ProviderEvent::Terminal {
+            outcome: Outcome::Completed
+        })
+    ));
+    let streamed: String = seen
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemDelta { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    // The Turn waited past both foreign results for its own stream and result.
+    assert_eq!(streamed, "Hello, world.");
+    assert_eq!(assistant_texts(&seen), [("Hello, world.".into(), true)]);
+    let streamed_reference = seen
+        .iter()
+        .find_map(|event| match event {
+            ProviderEvent::ItemDelta { reference, .. } => Some(reference),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        seen.iter()
+            .any(|event| matches!(event, ProviderEvent::ItemUpdated {
+        item_kind: sphyrna_contracts::ItemKind::AssistantMessage,
+        reference, completed: true, ..
+    } if reference == streamed_reference)),
+        "the result completes the original streaming item"
+    );
+    assert_eq!(
+        seen.iter()
+            .filter(|event| matches!(event, ProviderEvent::Terminal { .. }))
+            .count(),
+        1
+    );
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn an_empty_success_is_visible_and_an_abort_is_not_success() {
+    for (gate, interrupted) in [("empty-result", false), ("aborted-result", true)] {
+        let f = Fixture::new("result-only");
+        std::fs::write(f.root.join(gate), "").unwrap();
+        let (_controls, mut events, task) = f.start();
+        let seen = until_terminal(&mut events).await;
+        if interrupted {
+            assert!(matches!(
+                seen.last(),
+                Some(ProviderEvent::Terminal {
+                    outcome: Outcome::Interrupted
+                })
+            ));
+        } else {
+            assert!(
+                seen.iter()
+                    .any(|event| matches!(event, ProviderEvent::ItemUpdated {
+                item_kind: sphyrna_contracts::ItemKind::Notice, text, completed: true, ..
+            } if text == "Claude completed without a reply."))
+            );
+            assert!(matches!(
+                seen.last(),
+                Some(ProviderEvent::Terminal {
+                    outcome: Outcome::Completed
+                })
+            ));
+        }
+        assert!(assistant_texts(&seen).is_empty(), "{seen:?}");
+        task.await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_result_for_another_conversation_fails_the_turn() {
+    let f = Fixture::new("foreign-session");
+    let (_controls, mut events, task) = f.start();
+    let result = timeout(Duration::from_secs(10), task)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut seen = vec![];
+    while let Ok(event) = events.try_recv() {
+        seen.push(event);
+    }
+    let failure = match result {
+        Err(error) => error,
+        Ok(()) => match seen.last() {
+            Some(ProviderEvent::Terminal {
+                outcome: Outcome::Failed { message, .. },
+            }) => message.clone(),
+            other => panic!("expected a failed Turn, got {other:?}"),
+        },
+    };
+    assert!(failure.contains("another conversation"), "{failure}");
+    assert!(assistant_texts(&seen).is_empty(), "{seen:?}");
+}
+
+#[tokio::test]
+async fn a_confirmed_completion_racing_stop_remains_completed() {
+    for (omit_reason, expected_completed) in [(false, true), (true, false)] {
+        let f = Fixture::new("stop-success");
+        if omit_reason {
+            std::fs::write(f.root.join("omit-terminal-reason"), "").unwrap();
+        }
+        let (controls, mut events, task) = f.start();
+        loop {
+            if matches!(next(&mut events).await, ProviderEvent::ItemDelta { .. }) {
+                break;
+            }
+        }
+        controls.send(ProviderControl::Interrupt).unwrap();
+        let seen = until_terminal(&mut events).await;
+        let outcome = match seen.last() {
+            Some(ProviderEvent::Terminal { outcome }) => outcome,
+            other => panic!("{other:?}"),
+        };
+        if expected_completed {
+            assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");
+            assert_eq!(
+                assistant_texts(&seen),
+                [("Finished before Stop.".into(), true)]
+            );
+        } else {
+            // Without a completed terminal reason the result does not prove completion.
+            assert!(matches!(outcome, Outcome::Interrupted), "{outcome:?}");
+            assert!(assistant_texts(&seen).is_empty(), "{seen:?}");
+        }
+        task.await.unwrap().unwrap();
+    }
 }

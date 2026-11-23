@@ -6,7 +6,12 @@ import type { SessionController } from '@/app/session-controller'
 import { AttachmentFeedback } from '@/components/attachments/attachment-details'
 import { AttachmentIntake } from '@/components/attachments/attachment-intake'
 import { Composer } from '@/components/composer/composer'
-import { cannotContinue, composerBlockText, composerReadOnly } from '@/components/composer/composer-availability'
+import {
+  cannotContinue,
+  composerBlockText,
+  composerReadOnly,
+  composerWaiting
+} from '@/components/composer/composer-availability'
 import { ComposerLocation } from '@/components/composer/composer-location'
 import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
 import { ContextUsageRing } from '@/components/composer/context-usage-ring'
@@ -21,9 +26,14 @@ import { providerChoice, providerMark } from './provider-mapping'
 import { providerTarget } from './provider-target'
 import { canSteerTurn, planEffectiveLabel, providerWorkModes } from './work-control-mapping'
 
-/** The send block the composer shows; a working Turn with work control queues instead. */
-export function shownBlock(sendBlock: Parameters<typeof composerBlock>[0], hasWorkControl: boolean) {
-  return sendBlock?.kind === 'turn-working' && hasWorkControl ? undefined : composerBlock(sendBlock)
+/**
+ * The send block the composer shows. A working Turn with work control queues instead, and so does
+ * a finishing one while Enter queues behind waiting entries.
+ */
+export function shownBlock(sendBlock: Parameters<typeof composerBlock>[0], hasWorkControl: boolean, queueing = false) {
+  const queues =
+    hasWorkControl && (sendBlock?.kind === 'turn-working' || (sendBlock?.kind === 'turn-finishing' && queueing))
+  return queues ? undefined : composerBlock(sendBlock)
 }
 
 /** The composer of the target in view: its draft, attachments, work modes and model. */
@@ -73,7 +83,7 @@ export function ComposerPane({
   const workingTurn = turn?.status === 'working' || turn?.status === 'stopping'
   const queueMode = !!control && (workingTurn || control.queue.length > 0)
   const sendMode = queueMode ? 'queue' : 'send'
-  const block = shownBlock(view.block, !!control)
+  const block = shownBlock(view.block, !!control, queueMode)
   const selection = control?.next.selection ?? (selected ? session?.latestModelSelection : setup?.selection)
   const catalog = controller.source.providers ? (instance?.models ?? []) : (setup?.availability?.models ?? [])
   const selectedModel = catalog.find((model) => model.id === selection?.model)
@@ -137,6 +147,7 @@ export function ComposerPane({
             : (attachmentReason ?? (queueMode ? control?.selectionReason : undefined))
       }
       readOnly={composerReadOnly(block)}
+      pending={composerWaiting(block)}
       onStartNewSession={
         cannotContinue(block)
           ? () => {

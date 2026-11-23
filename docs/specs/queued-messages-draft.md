@@ -23,11 +23,16 @@ Removing an entry succeeds only before dispatch. Direct sends cannot pass
 older queued entries. Each accepted command is deduplicated by command ID.
 
 The desktop offers explicit Resume for a paused queue with waiting entries and
-has no separate Pause action. Enqueueing never clears a pause. The engine's
+has no separate Pause action. Enqueueing never clears a pause that holds
+entries or that `PauseQueue` set. The engine's
 programmatic `PauseQueue` command holds waiting work without interrupting the
 active Turn. A Stop accepted while a Turn is working, or after its terminal
 event while that Turn is still the latest and entries remain queued, pauses the
-queue even if completion wins the terminal race. The desktop enables Resume
+queue even if completion wins the terminal race. Stop, failure and restart
+recovery pause only waiting entries: with none waiting they pause nothing, and a
+pause already in place keeps its reason. An automatic pause left on an empty
+queue (by older saved Sessions, or after its entries were removed) holds
+nothing, so the next accepted direct send or enqueue clears it (GEN-243). The desktop enables Resume
 once the current Turn has ended, and the engine refuses Resume during Stopping.
 Dispatch after Resume and normal completion waits for the provider process to
 return and be reaped. Selecting a different Session does not change this.

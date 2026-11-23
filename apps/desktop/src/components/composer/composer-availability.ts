@@ -13,6 +13,8 @@ export type ComposerBlock =
   | { kind: 'sending' }
   | { kind: 'loading-session' }
   | { kind: 'turn-working' }
+  /** The latest turn ended and its agent is still shutting down. */
+  | { kind: 'turn-finishing' }
   | { kind: 'provider-updating'; provider: string }
   | { kind: 'no-target' }
   | { kind: 'setup-incomplete'; provider: string }
@@ -40,6 +42,8 @@ export function composerBlockText(block: ComposerBlock): string {
       return 'Loading session…'
     case 'turn-working':
       return 'Wait for this turn to finish, or stop it'
+    case 'turn-finishing':
+      return 'Cleaning up after the last turn…'
     case 'provider-updating':
       return `${block.provider} is updating`
     case 'no-target':
@@ -54,11 +58,21 @@ export function composerBlockText(block: ComposerBlock): string {
 }
 
 /**
- * Whether typing is pointless while blocked. A working turn only blocks sending: the next
- * message can be drafted meanwhile.
+ * Keep the next draft editable while the current Turn settles or Send awaits its receipt.
  */
 export function composerReadOnly(block: ComposerBlock | undefined) {
-  return block !== undefined && block.kind !== 'turn-working' && block.kind !== 'provider-updating'
+  return (
+    block !== undefined &&
+    block.kind !== 'turn-working' &&
+    block.kind !== 'turn-finishing' &&
+    block.kind !== 'sending' &&
+    block.kind !== 'provider-updating'
+  )
+}
+
+/** A short wait the composer shows as progress in its send slot rather than as a disabled Send. */
+export function composerWaiting(block: ComposerBlock | undefined) {
+  return block?.kind === 'sending' || block?.kind === 'turn-finishing'
 }
 
 /** The engine's reason this Session can take no more messages; a new session is the way on. */

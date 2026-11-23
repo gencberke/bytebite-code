@@ -886,8 +886,9 @@ export class SessionController {
         ? compatibility.message
         : undefined
     if (versionRefusal) return { kind: 'engine', reason: versionRefusal, continuable: true }
-    if (turn?.status === 'working' || turn?.status === 'stopping' || control?.runtimePresent)
-      return { kind: 'turn-working' }
+    if (turn?.status === 'working' || turn?.status === 'stopping') return { kind: 'turn-working' }
+    // A settled Turn whose runtime is still being released: Send waits visibly instead of doing nothing.
+    if (control?.runtimePresent) return { kind: 'turn-finishing' }
     const managedTarget =
       !this.state.draftProjectId && workspaceDraft.value === this.source.workspaces?.managedWorkspace
     if (!selected && setup && !workspaceDraft.value && !managedTarget) return { kind: 'no-target' }

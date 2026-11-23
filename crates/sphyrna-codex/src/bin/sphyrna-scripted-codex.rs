@@ -414,6 +414,9 @@ async fn main() {
             .open(dir.join("version-probes.jsonl"))
             .unwrap();
         writeln!(probes, "{}", json!({"pid":std::process::id()})).unwrap();
+        while dir.join("hold-version-probe").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         println!(
             "codex-cli {}",
             if dir.join("broken-version").exists() {
@@ -570,10 +573,23 @@ async fn main() {
                         }
                         if scenario == "turn-progress" {
                             let previous = std::fs::read_to_string(dir.join("progress-turn")).unwrap();
-                            response["result"]["thread"]["turns"] = json!([{"id":previous,"status":"completed","items":[]}]);
+                            if p["excludeTurns"] != true {
+                                response["result"]["thread"]["turns"] = json!([{"id":previous,"status":"completed","items":[]}]);
+                            }
                             usage(&thread, &previous, (260, 25), (160, 15)).await;
                         }
+                        // A long conversation's full turns exceed one protocol frame.
+                        if dir.join("long-history").exists() && p["excludeTurns"] != true {
+                            response["result"]["thread"]["turns"] = json!([{"id":"old","status":"completed","items":[{"id":"old-item","type":"agentMessage","text":"x".repeat(8 * 1024 * 1024)}]}]);
+                        }
                         send(response).await;
+                    },
+                    Some("thread/turns/list")=>{
+                        assert_eq!(p["threadId"],thread.as_str());
+                        if dir.join("no-turns-list-response").exists() {continue;}
+                        let latest = std::fs::read_to_string(dir.join("progress-turn")).ok();
+                        let data = latest.map(|id| vec![json!({"id":id,"status":"completed","items":[]})]).unwrap_or_default();
+                        send(json!({"id":id,"result":{"data":data,"nextCursor":null}})).await;
                     },
                     Some("turn/start")=>{
                         assert_eq!(p["sandboxPolicy"],sandbox_wire);assert_eq!(p["threadId"],thread.as_str());
@@ -584,6 +600,11 @@ async fn main() {
                         }
                         send(json!({"id":id,"result":{"turn":{"id":turn,"status":if scenario=="question-not-live"{"completed"}else{"inProgress"},"items":[]}}})).await;
                         active=true;journal(&dir,"turn-started",json!({"cwd":workspace,"model":p["model"]}));
+                        if dir.join("stale-turn-notifications").exists() {
+                            // Late output and the terminal of an earlier Turn on this thread.
+                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":"completed-prior-turn","itemId":"old-item","delta":"late unrelated text"})).await;
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":"completed-prior-turn","status":"completed","items":[]}})).await;
+                        }
                         if scenario=="ordinary" && dir.join("emit-stderr").exists() {
                             eprintln!("Error: successful diagnostic sentinel");
                         }

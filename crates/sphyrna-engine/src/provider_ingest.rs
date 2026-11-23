@@ -581,9 +581,10 @@ impl Engine {
                 turn.settled_at_ms = Some(now());
                 let summary = summary.to_mut();
                 if turn.status != TurnStatus::Completed {
-                    summary.queue.paused = true;
-                    summary.queue.pause_reason =
-                        Some("The previous Turn did not complete normally".into());
+                    summary.queue = sphyrna_queue::hold_waiting(
+                        &summary.queue,
+                        "The previous Turn did not complete normally",
+                    );
                 }
                 summary.latest_turn_status = turn.status;
                 summary.steerable_turn_id = None;

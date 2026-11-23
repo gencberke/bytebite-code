@@ -858,7 +858,8 @@ async fn codex_sends_selected_options_and_dispatches_captured_options() {
         saved.next_model_selection,
         Some(selection("alternate", "low"))
     );
-    assert!(saved.queue.paused);
+    // Nothing waits in the queue, so the failure pauses nothing.
+    assert!(!saved.queue.paused);
     let journal: Vec<serde_json::Value> = std::fs::read_to_string(control.join("peer.jsonl"))
         .unwrap()
         .lines()
@@ -1555,5 +1556,83 @@ async fn title_setting_rejects_isolation_failures_without_disabling_codex_work()
             assert!(receipt.accepted, "{id}: {receipt:?}");
         }
     }
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resume_reads_no_old_turns_and_ignores_an_earlier_turns_late_notifications() {
+    let directory = TempDir::new().unwrap();
+    // This scenario completes each Turn without further gates.
+    let (engine, control, _) = fixture_for(directory.path(), "turn-progress");
+    ready(&engine).await;
+    let started = engine.dispatch(Command::StartSession {
+        command_id: "start".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    assert!(started.accepted, "{started:?}");
+    let session = started.session_id.unwrap();
+    let completed = |turns: usize| {
+        engine.detail(&session).is_ok_and(|detail| {
+            detail.session.turns.len() == turns
+                && detail.session.turns[turns - 1].status == TurnStatus::Completed
+        }) && !engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    };
+    wait(|| completed(1)).await;
+    // Full turns of this conversation exceed one frame, and the next Turn
+    // first sees an earlier Turn's late output and terminal.
+    std::fs::write(control.join("long-history"), "").unwrap();
+    std::fs::write(control.join("stale-turn-notifications"), "").unwrap();
+    let follow = engine.dispatch(Command::SendMessage {
+        command_id: "follow".into(),
+        session_id: session.clone(),
+        text: "second".into(),
+    });
+    assert!(follow.accepted, "{follow:?}");
+    wait(|| {
+        engine.detail(&session).is_ok_and(|detail| {
+            detail.session.turns.len() == 2 && !detail.session.turns[1].status.is_active()
+        })
+    })
+    .await;
+    let detail = engine.detail(&session).unwrap().session;
+    assert_eq!(
+        detail.turns[1].status,
+        TurnStatus::Completed,
+        "{:?}",
+        detail.turns[1].error
+    );
+    assert!(
+        detail
+            .items
+            .iter()
+            .all(|item| !item.text.contains("late unrelated text"))
+    );
+    let resume = peer_requests(&control, "thread/resume");
+    assert_eq!(resume[0]["params"]["excludeTurns"], true);
+
+    wait(|| completed(2)).await;
+    std::fs::write(control.join("no-turns-list-response"), "").unwrap();
+    let follow = engine.dispatch(Command::SendMessage {
+        command_id: "follow-without-predecessor".into(),
+        session_id: session.clone(),
+        text: "third".into(),
+    });
+    assert!(follow.accepted, "{follow:?}");
+    wait(|| completed(3)).await;
+    assert_eq!(
+        engine.detail(&session).unwrap().session.turns[2]
+            .progress
+            .as_ref()
+            .unwrap()
+            .usage
+            .as_ref()
+            .unwrap()
+            .coverage,
+        sphyrna_contracts::TurnUsageCoverage::Partial
+    );
     engine.shutdown().await;
 }

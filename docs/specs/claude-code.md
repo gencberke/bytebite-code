@@ -170,11 +170,37 @@ that reports effort levels fails the check.
 | Waiting | User answers and the response is written | Running | Response submitted; a matching tool result confirms a tool response, and a matching successful Turn result settles MCP consent |
 | Waiting or response submitted | `control_cancel_request` for that request | Running | Request cancelled; an accepted answer is retained with uncertain delivery, and later answers are refused |
 | Running or Waiting | Stop | Stopping | Pending answers revoked; `interrupt` written |
-| Stopping | `result` received, or deadline passed | Cleaning | On deadline: stdin closed, then signal escalation |
+| Stopping | `result` received, or deadline passed | Cleaning | On deadline: stdin closed, then signal escalation. A successful result of this Turn with `terminal_reason: completed` settles Completed (a completion racing Stop remains completion); any other result settles Interrupted |
 | Running | `result` success | Cleaning | Completed content persisted |
 | Running | `result` error, or process exit without `result` | Cleaning | Turn will settle as failed with the reported reason |
 | Cleaning | stdin closed, remaining frames drained, owned process tree confirmed gone | Settled | Terminal outcome published; runtime record removed |
 | Cleaning | Cleanup fails | Blocked | Record kept; new work blocked until recovery succeeds |
+
+## Result correlation
+
+Each Turn's user message carries a fresh prompt `uuid`. Claude Code versions
+that support it echo that uuid (`user_message_uuid`, `user_message_uuids` or a
+`command_lifecycle` frame); older ones echo nothing. A `result` settles the Turn
+unless the frame itself proves it belongs elsewhere:
+
+| `result` frame | Handling |
+| --- | --- |
+| `session_id` names another conversation | Fails the Turn ("Claude reported a result for another conversation"); while Stopping it is the interruption. An error result before `system/init` keeps its own message, as for a missing conversation. |
+| Echoes uuids that exclude this prompt | Ignored; the Turn waits for its own result. |
+| No echo, `origin.kind` not `human`, on a Claude Code seen echoing this prompt | Ignored. |
+| No echo, `origin.kind: task-notification`, `num_turns: 0` | Ignored: a notification that ran no model turn cannot be this prompt's answer. |
+| Anything else, including results without `origin`, echo or `session_id` | This Turn's. A `num_turns` of 0 alone never discards a result. |
+
+Root text or user frames identified as belonging to a different prompt or
+conversation are ignored as well. Blocking requests still follow their own
+verification rules.
+
+Source: T3 Code `bbdc7dc`, `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`
+(`isClaudeResultForOtherTurn`, the result-text fallback). Installed Claude
+completed two Turns with only the user's message visible (GEN-243); their raw
+frames were not kept, so the cause is not established. The result-only reply
+and correlation rules cover both a reply carried only by `result` and a foreign
+result settling the Turn.
 
 ## Events and controls
 
@@ -199,7 +225,8 @@ stored headers without this optional field remain readable.
 | Response written to stdin | `ResponseSubmitted` |
 | Matching provider tool result, or a matching successful Turn result for MCP consent, after response submission | `RequestResolved` |
 | Provider explicitly withdraws the request | `RequestCancelled` |
-| `result` | `Terminal` (completed, interrupted or failed). Frames after `result` (observed: `system/task_summary`) are drained and ignored. |
+| `result` | `Terminal` (completed, interrupted or failed). Frames after `result` (observed: `system/task_summary`) are drained and ignored. See [result correlation](#result-correlation). |
+| Successful `result` without a completed root reply | Result text completes the last unfinished root text Item when present, or creates one assistant message. An empty result or a local command summary appears as a notice. A result with an explicit abort or failure reason retains that outcome even when the envelope claims success. |
 | `system/api_retry`, `permission_denied`, `rate_limit_event`, `status`, `thinking_tokens`, `task_summary`, `post_turn_summary`, `ui_invalidate`, unknown frames | Ignored or shown as notices where useful; an unknown blocking request fails the Turn explicitly. |
 
 | Engine control | Native action |

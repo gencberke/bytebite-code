@@ -774,8 +774,8 @@ impl RunState {
     }
 
     /// Decides whether a message belongs to this Turn and should be handled.
-    /// Another thread's messages never change the Turn ("Requests a Turn does
-    /// not own" in the provider registry spec); another Turn's fail it.
+    /// Another thread's messages never change the Turn. Late notifications
+    /// from earlier Turns can be ignored, but mismatched control traffic fails.
     async fn route(
         &self,
         runtime: &mut Runtime,
@@ -821,7 +821,20 @@ impl RunState {
         if let Some(turn) = params.get("turnId").and_then(Value::as_str)
             && turn != self.turn_id
         {
+            // A late item or terminal notification of an earlier Turn on this
+            // thread changes nothing here. A blocking request, or a resolution
+            // of one, that names another Turn is a mismatch and stays fatal.
+            if message.get("id").is_none() && method != "serverRequest/resolved" {
+                return Ok(false);
+            }
             return Err("Codex event belongs to another Turn".into());
+        }
+        if method == "turn/completed"
+            && params["turn"]["id"]
+                .as_str()
+                .is_some_and(|turn| turn != self.turn_id)
+        {
+            return Ok(false);
         }
         Ok(true)
     }

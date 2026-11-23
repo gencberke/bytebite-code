@@ -78,6 +78,8 @@ On New session, the still Turn hammerhead sits above “Welcome back” and
 “What should we work on?” on a canvas with a soft glow and dot texture.
 Sending the first message starts the Session. The pill-shaped message bar
 holds round Attach and Send controls. Stop takes Send's place during work.
+The same slot shows a disabled progress control while a send is waiting for
+its receipt or a settled Turn is releasing its runtime. The draft stays visible.
 Below the bar, frameless controls (D-59) select the Project or workspace on the
 left; in an open Session they identify the actual location. On the right, one
 track holds access, and the next holds the model chip and context

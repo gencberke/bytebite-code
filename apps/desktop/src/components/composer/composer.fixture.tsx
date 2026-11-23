@@ -206,12 +206,14 @@ function CodexSessionComposer({
   turn = 'idle',
   draft: initialDraft = '',
   disabledReason,
+  pending,
   readOnly,
   newSession
 }: {
   turn?: ComposerTurnState
   draft?: string
   disabledReason?: string
+  pending?: boolean
   readOnly?: boolean
   newSession?: boolean
 }) {
@@ -223,6 +225,7 @@ function CodexSessionComposer({
       turn={turn}
       sendMode="send"
       disabledReason={disabledReason}
+      pending={pending}
       readOnly={readOnly}
       onStartNewSession={newSession ? () => undefined : undefined}
       trailingControls={
@@ -261,6 +264,22 @@ export const codexSessionWorkingDraft = defineFixture({
         draft="Also check the dark theme."
         disabledReason="Wait for this turn to finish, or stop it"
       />
+    </ComposerFrame>
+  )
+})
+
+export const codexSessionPendingSend = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <CodexSessionComposer draft="Keep this message once." disabledReason="Sending…" pending />
+    </ComposerFrame>
+  )
+})
+
+export const codexSessionReleasingTurn = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <CodexSessionComposer draft="Are you there?" disabledReason="Cleaning up after the last turn…" pending />
     </ComposerFrame>
   )
 })

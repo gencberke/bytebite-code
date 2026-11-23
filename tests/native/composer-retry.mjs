@@ -2,12 +2,14 @@ import assert from 'node:assert/strict'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { exists, jsonLines, until } from './codex-app.mjs'
+import { captureComposerWait, compareComposerWait } from './composer-wait-parity.mjs'
 import { inspect } from './durable-history.mjs'
 
 export async function composerRetry(app) {
   const { browser } = app
   const draft = 'Keep this message once.'
   const lostReply = 'drop-send-reply'
+  let pendingDesign
   const composer = () => browser.$('[data-slot="composer"]')
   const message = () => composer().$('textarea[aria-label="Message"]')
   const send = () => composer().$('button[aria-label="Send"]')
@@ -19,9 +21,24 @@ export async function composerRetry(app) {
     await message().click()
     await browser.keys('Enter')
   }
-  const enterLosingReply = async () => {
+  const enterLosingReply = async (holdProbe = false) => {
     await app.gate(lostReply)
+    if (holdProbe) await app.gate('hold-version-probe')
     await enter()
+    if (holdProbe) {
+      try {
+        const pending = () => composer().$('button[aria-label="Sending…"][aria-busy="true"]')
+        await pending().waitForDisplayed({ timeout: 3000 })
+        assert.equal(await pending().isEnabled(), false)
+        assert.equal(await message().getValue(), draft, 'the draft stays during the preflight')
+        assert.equal(stored().turns.length, 1, 'a pending send has not yet been accepted')
+        await enter()
+        assert.equal(stored().turns.length, 1, 'a second Enter cannot start a second send')
+        pendingDesign = await captureComposerWait(browser, app.output, 'Sending…', draft)
+      } finally {
+        await rm(join(app.control, 'hold-version-probe'))
+      }
+    }
     await until(
       async () =>
         !(await exists(join(app.control, lostReply))) &&
@@ -52,7 +69,7 @@ export async function composerRetry(app) {
   await message().setValue(draft)
   await until(async () => (await send().isDisplayed()) && (await send().isEnabled()), 'the existing Send slot is ready')
   assert.equal(await stop().isExisting(), false)
-  await enterLosingReply()
+  await enterLosingReply(true)
   const turns = stored().turns.map((turn) => turn.id)
   assert.equal(turns.length, 2)
   await composer().saveScreenshot(join(app.output, 'working-composer.png'))
@@ -83,7 +100,10 @@ export async function composerRetry(app) {
   await until(async () => (await providerTurns()) === 3, 'the queued Turn started')
   await until(async () => (await activeTurns()).length === 0, 'the queued Turn finished')
 
+  assert.ok(pendingDesign, 'the pending app state was captured')
+  await compareComposerWait(browser, app.output, 'codexSessionPendingSend', 'Sending…', draft, pendingDesign)
   app.result.assertions.push(
+    'While the version probe is held, Pending Send is visible, the draft stays and a second Enter does not submit.',
     'The existing Send and Stop controls stayed in their original slots. No retry or replacement submit button appeared.',
     'Enter resolved an accepted Send after two lost replies. There was one follow-up Turn and no queue entry until the user entered a new draft.'
   )

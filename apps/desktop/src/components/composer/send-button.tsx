@@ -15,6 +15,8 @@ type SendButtonProps = {
   /** The modifier is held: the button names the alternate action. */
   modifierHeld: boolean
   disabledReason?: string
+  /** The disabled reason is a short wait: a drafted message shows progress in place of Send. */
+  pending?: boolean
   onSend: (mode: SendMode) => void
   onStop: () => void
 }
@@ -37,6 +39,7 @@ export function SendButton({
   alternateMode,
   modifierHeld,
   disabledReason,
+  pending,
   onSend,
   onStop
 }: SendButtonProps) {
@@ -70,17 +73,20 @@ export function SendButton({
   const alternate = modifierHeld && alternateMode !== undefined && !disabled
   const mode = alternate ? alternateMode : sendMode
   const { label, icon: Icon } = modeLabel[mode]
+  // Whether Enter or a click sent it, the waiting message is named in the slot itself.
+  const waiting = pending && hasDraft && disabledReason !== undefined
 
   const button = (
     <Button
       size="icon"
-      aria-label={label}
+      aria-label={waiting ? disabledReason : label}
+      aria-busy={waiting || undefined}
       className="size-control-lg rounded-full p-0"
       disabled={disabled}
       onClick={() => onSend(mode)}
       onMouseDown={(event) => event.preventDefault()}
     >
-      {alternate ? <Icon className="size-5" /> : <ArrowUp className="size-5" />}
+      {waiting ? <Spinner /> : alternate ? <Icon className="size-5" /> : <ArrowUp className="size-5" />}
     </Button>
   )
 

@@ -268,7 +268,9 @@ export class ComposerFlow {
       fail('Steering is unavailable for this Session.')
       return
     }
-    if (block && !(block.kind === 'turn-working' && mode !== 'send' && work)) return
+    // Queue and Steer reach a working or finishing Turn; a plain Send waits, and the composer shows why.
+    const busyTurn = block?.kind === 'turn-working' || block?.kind === 'turn-finishing'
+    if (block && !(busyTurn && mode !== 'send' && work)) return
     const capturedText = this.state.drafts[key]
     const text = capturedText?.text ?? ''
     const native = this.native

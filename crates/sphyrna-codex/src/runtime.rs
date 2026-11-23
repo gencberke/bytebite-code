@@ -111,9 +111,20 @@ impl Runtime {
         Ok(message)
     }
     pub async fn rpc(&mut self, id: &str, method: &str, params: Value) -> Result<Value, String> {
+        self.rpc_with_response_timeout(id, method, params, Duration::from_secs(15))
+            .await
+    }
+
+    pub(crate) async fn rpc_with_response_timeout(
+        &mut self,
+        id: &str,
+        method: &str,
+        params: Value,
+        response_timeout: Duration,
+    ) -> Result<Value, String> {
         self.write(&json!({"id":id,"method":method,"params":params}))
             .await?;
-        timeout(Duration::from_secs(15), async {
+        timeout(response_timeout, async {
             loop {
                 let message = self.read().await?;
                 if message.get("id").and_then(Value::as_str) == Some(id)

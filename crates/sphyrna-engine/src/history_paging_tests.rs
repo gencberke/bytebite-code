@@ -2402,7 +2402,8 @@ fn indexed_startup_recovery_expires_submitted_questions_without_reading_cold_bod
             assert_eq!(expired.question, original.question);
             assert_eq!(expired.provider_reference, original.provider_reference);
             assert_eq!(summaries[0].latest_turn_status, TurnStatus::Interrupted);
-            assert!(summaries[0].queue.paused && summaries[0].unread);
+            // Nothing waits in the queue, so recovery leaves it unpaused.
+            assert!(!summaries[0].queue.paused && summaries[0].unread);
             let work_status:String=store.connection.query_row("SELECT json_extract(header,'$.work.status') FROM paging_items WHERE completed=0 AND json_type(header,'$.work')='object'",[],|row|row.get(0)).unwrap();
             assert_eq!(work_status, "unconfirmed");
             assert_eq!(store.owned_runtimes().unwrap(), tokens);
@@ -5884,7 +5885,8 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
             let control = recovered.read_session_control(&session).unwrap();
             assert!(control.summary.steerable_turn_id.is_none());
             assert_eq!(control.summary.latest_turn_status, TurnStatus::Interrupted);
-            assert!(control.summary.queue.paused);
+            // The promoted entry left the queue, so nothing remains to hold.
+            assert!(!control.summary.queue.paused);
             assert!(control.summary.queue.entries.is_empty());
             let steer = control.summary.latest_steer.unwrap();
             assert_eq!(steer.status, SteerStatus::Uncertain);

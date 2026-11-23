@@ -394,7 +394,7 @@ try {
       only: process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : undefined
     })
     results.push({ suite: 'live-codex', status: 'passed', results: 'live/results.json' })
-  } else if (/^A[25]$/.test(selectedCase ?? '') && !process.argv.includes('--codex')) {
+  } else if (/^(A[25]|composer-finishing)$/.test(selectedCase ?? '') && !process.argv.includes('--codex')) {
     const { runAcceptance } = await import('../tests/native/walking-skeleton.mjs')
     const directory = join(run, 'skeleton')
     await mkdir(directory, { recursive: true })

@@ -2448,8 +2448,10 @@ impl Engine {
                                 summary.steerable_turn_id = None;
                                 summary.pending_requests = 0;
                                 summary.pending_questions = 0;
-                                summary.queue.paused = true;
-                                summary.queue.pause_reason = Some("Stopped by the user".into());
+                                summary.queue = sphyrna_queue::hold_waiting(
+                                    &summary.queue,
+                                    "Stopped by the user",
+                                );
                                 summary.last_activity_at_ms = now();
                                 changes.push(EntityUpdate::SessionChanged { session: summary });
                                 effect = Some(Effect::Interrupt { session_id });
@@ -2462,8 +2464,10 @@ impl Engine {
                                 && !session.summary.queue.entries.is_empty()
                             {
                                 let mut summary = session.summary.clone();
-                                summary.queue.paused = true;
-                                summary.queue.pause_reason = Some("Stopped by the user".into());
+                                summary.queue = sphyrna_queue::hold_waiting(
+                                    &summary.queue,
+                                    "Stopped by the user",
+                                );
                                 changes.push(EntityUpdate::SessionChanged { session: summary });
                             }
                         } else {
@@ -2641,9 +2645,10 @@ impl Engine {
                         };
                         summary.latest_turn_status = TurnStatus::Failed;
                         summary.last_activity_at_ms = timestamp;
-                        summary.queue.paused = true;
-                        summary.queue.pause_reason =
-                            Some("The previous Turn did not complete normally".into());
+                        summary.queue = sphyrna_queue::hold_waiting(
+                            &summary.queue,
+                            "The previous Turn did not complete normally",
+                        );
                         if state.selected_session.as_deref() != Some(session_id.as_str()) {
                             summary.unread = true;
                         }
@@ -2897,15 +2902,17 @@ impl Engine {
             }
         };
         let result = {
-            let provider = provider.run(request, controls, sender);
-            tokio::pin!(provider);
+            // Its own task, so a panic in the adapter ends this Turn as a failure
+            // below instead of leaving it working with its runtime held.
+            let mut provider =
+                tokio::spawn(async move { provider.run(request, controls, sender).await });
             // Ingest serially, without a provider I/O await in the command path.
             let result = loop {
                 tokio::select! {
                     biased;
                     event = receiver.recv() => match event {
                         Some(event) => ingest(event),
-                        None => break provider.await,
+                        None => break (&mut provider).await,
                     },
                     result = &mut provider => break result,
                 }
@@ -2914,7 +2921,16 @@ impl Engine {
             while let Ok(event) = receiver.try_recv() {
                 ingest(event);
             }
-            result
+            result.unwrap_or_else(|error| {
+                Err(format!(
+                    "The provider stopped unexpectedly ({}).",
+                    if error.is_panic() {
+                        "internal error"
+                    } else {
+                        "cancelled"
+                    }
+                ))
+            })
         };
         if let Err(error) = result {
             ingest(ProviderEvent::Terminal {
@@ -3262,8 +3278,8 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
                 summary.latest_turn_status = TurnStatus::Interrupted;
             }
             summary.steerable_turn_id = None;
-            summary.queue.paused = true;
-            summary.queue.pause_reason = Some("Application restarted or closed".into());
+            summary.queue =
+                sphyrna_queue::hold_waiting(&summary.queue, "Application restarted or closed");
             if state.selected_session.as_deref() != Some(session.summary.id.as_str()) {
                 summary.unread = true;
             }

@@ -61,6 +61,19 @@ async function answerApprovals(app, expected) {
   await app.terminal(expected)
 }
 
+async function waitForFollowUp(app, count) {
+  const turn = await until(() => {
+    const session = inspect(app).history.sessions[0]
+    return session.turns.length === count ? session.turns.at(-1) : undefined
+  }, `Claude Turn ${count} saved`)
+  const latest = app.browser.$('button=Jump to latest')
+  if (await latest.isDisplayed()) await latest.click()
+  await until(async () => {
+    const shown = await app.browser.$$('[data-turn-id]')
+    return shown.length > 0 && (await shown.at(-1).getAttribute('data-turn-id')) === turn.id
+  }, `Claude Turn ${count} is the last one shown`)
+}
+
 async function captureFixtures(app, fixtures) {
   const origin = await app.browser.getUrl()
   for (const [file, state, name] of fixtures) {
@@ -321,23 +334,39 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             'interrupt sent'
           )
           // Release the scripted interruption result; the peer then sends late output.
-          await app.gate('terminal')
-          await app.terminal('interrupted')
-          await nativeInterrupt(app)
-          assert.match(await app.text(), /Hello,/)
-          assert.doesNotMatch(await app.text(), /late output/, 'output after the interruption is not shown')
-          assert.equal((await userMessages(app)).length, 1, 'no further provider work after Stop')
-          assert.equal(await app.browser.$('button[aria-label="Stop the agent"]').isExisting(), false)
           const composer = app.browser.$('textarea[aria-label="Message"]')
+          const followUp = 'Continue after Stop.'
+          await composer.setValue(followUp)
+          await app.gate('finish-resumed-interrupt')
+          await app.gate('terminal')
+          await until(async () => (await app.state()) === 'interrupted', 'Claude Stop is visibly settled')
+          assert.equal(await app.browser.$('button[aria-label="Stop the agent"]').isExisting(), false)
           assert.equal(await composer.getProperty('readOnly'), false)
-          await composer.setValue('Next message')
-          await until(() => app.browser.$('button[aria-label="Send"]').isEnabled(), 'composer can send again')
-          await composer.clearValue()
           const saved = inspect(app).history.sessions[0]
           assert.equal(saved.turns.at(-1).status, 'interrupted')
-          assert.doesNotMatch(JSON.stringify(saved.items), /late output/)
+          assert.equal(await composer.getValue(), followUp)
+          await until(() => app.browser.$('button[aria-label="Send"]').isEnabled(), 'composer can send again')
+          await composer.click()
+          await app.browser.keys('Enter')
+          await waitForFollowUp(app, 2)
+          await app.terminal('completed')
+          await nativeInterrupt(app)
+          const continued = inspect(app).history.sessions[0]
+          assert.equal(continued.id, saved.id)
+          assert.equal(continued.providerConversationReference, saved.providerConversationReference)
+          assert.equal(continued.turns[0].status, 'interrupted')
+          assert.equal(
+            continued.items.filter((item) => item.kind === 'userMessage' && item.text === followUp).length,
+            1
+          )
+          assert.equal((await userMessages(app)).length, 2, 'one provider send per Turn')
+          const stoppedTurn = app.browser.$(`[data-turn-id="${continued.turns[0].id}"]`)
+          assert.match(await stoppedTurn.getText(), /Hello,/, 'the interrupted partial text remains visible')
+          assert.doesNotMatch(await stoppedTurn.getText(), /late output/, 'late text did not reopen the stopped Turn')
+          assert.match(await app.text(), /Hello, world\./)
+          assert.doesNotMatch(JSON.stringify(continued.items), /late output/)
           app.result.assertions.push(
-            'Stop interrupted a busy scripted Turn over the native protocol; late output ignored; processes gone; composer usable; interrupted Turn saved'
+            'Stop interrupted a busy Claude Turn. The first Enter after the composer reopened sent one follow-up on the same conversation, which completed.'
           )
         } else if (id === 'CS7') {
           // Stop while the scripted Write approval is pending; the peer holds its
@@ -421,8 +450,9 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             'A provider-withdrawn approval left the live controls with a Cancelled receipt, nothing was answered, and the Turn completed'
           )
         } else if (id === 'CL1') {
+          const chatTag = 'AMBER-62'
           await app.send(
-            'Read fixture.txt in this disposable workspace, then use Write to create result.txt with exactly "SPHYRNA Claude: SPHYRNA fixture 42" and a newline. Ask for any required permission normally. No external services, subagents or files outside this workspace. Report briefly.'
+            `Remember the chat tag ${chatTag}. Do not write the tag to any file. Read fixture.txt in this disposable workspace, then use Write to create result.txt with exactly "SPHYRNA Claude: SPHYRNA fixture 42" and a newline. Ask for any required permission normally. No external services, subagents or files outside this workspace. Report briefly.`
           )
           await answerApprovals(app, 'completed')
           assert.equal(
@@ -442,17 +472,28 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.equal(saved.modelSelection?.model ?? saved.turns[0].modelSelection.model, 'haiku')
           const native = saved.providerConversationReference
           assert.ok(native)
+          await app.send('Reply with just the chat tag I asked you to remember. Do not use any tools.')
+          await waitForFollowUp(app, 2)
+          await app.terminal('completed')
+          const second = inspect(app).history.sessions[0]
+          assert.ok(
+            second.items.some(
+              (item) =>
+                item.turnId === second.turns[1].id && item.kind === 'assistantMessage' && item.text.includes(chatTag)
+            ),
+            'the immediate follow-up recalls the chat tag'
+          )
           const count = (await userMessages(app)).length
           await app.close()
           await app.open()
           await app.selectSession(saved.id)
           assert.equal((await userMessages(app)).length, count, 'opening saved history sends no model message')
           await app.send(
-            'Continue this same conversation. Read result.txt and write resumed.txt containing exactly "resumed Claude" and a newline. No other files, services or subagents. Ask required permission normally.'
+            'Continue this same conversation. Write resumed.txt containing exactly the chat tag I asked you to remember, followed by a newline. No other files, services or subagents. Ask required permission normally.'
           )
-          await until(() => inspect(app).history.sessions[0].turns.length === 2, 'follow-up Turn created')
+          await waitForFollowUp(app, 3)
           await answerApprovals(app, 'completed')
-          assert.equal(await readFile(join(app.workspace, 'resumed.txt'), 'utf8'), 'resumed Claude\n')
+          assert.equal(await readFile(join(app.workspace, 'resumed.txt'), 'utf8'), `${chatTag}\n`)
           assert.equal(inspect(app).history.sessions[0].providerConversationReference, native)
           assert.ok(
             (await app.records()).some(
@@ -461,7 +502,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           )
           await captureStore(app, 'completed-store')
           app.result.assertions.push(
-            'Live Haiku 5.5 medium wrote exact bytes; Quit/restart read history without a Turn; follow-up resumed original native conversation'
+            'Live Haiku 5.5 medium wrote exact bytes and recalled a chat tag before and after Quit/relaunch on one conversation'
           )
         } else if (id === 'CL2' || id === 'CL5' || id === 'CL6') {
           const filename = id === 'CL6' ? 'allowed.txt' : 'denied.txt'

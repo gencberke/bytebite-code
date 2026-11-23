@@ -1051,3 +1051,111 @@ async fn stop_fences_a_queued_dispatch_still_checking_the_version() {
     .unwrap();
     engine.shutdown().await;
 }
+
+impl Harness {
+    fn settled(&self, session: &str, turns: usize) -> bool {
+        let control = self.engine.read_session_control(session).unwrap();
+        self.session(session).turns.len() == turns
+            && !control.latest_turn.unwrap().status.is_active()
+            && !control.runtime_present
+    }
+    fn stop(&self, command: &str, session: &str) -> CommandReceipt {
+        let turn = self.session(session).turns.last().unwrap().id.clone();
+        self.engine.dispatch(Command::Interrupt {
+            command_id: command.into(),
+            session_id: session.into(),
+            turn_id: turn,
+        })
+    }
+}
+
+#[tokio::test]
+async fn failure_and_stop_pause_only_waiting_entries_so_later_work_runs() {
+    let h = Harness::new("queue");
+    let session = h.start("fail-first").session_id.unwrap();
+    h.release("continue-fail-first");
+    h.wait(|| h.settled(&session, 1)).await;
+    assert_eq!(h.session(&session).turns[0].status, TurnStatus::Failed);
+    // Nothing was waiting, so the failure holds nothing back.
+    assert!(!h.session(&session).queue.paused);
+    let direct = h.engine.dispatch(Command::SendMessage {
+        command_id: "direct-second".into(),
+        session_id: session.clone(),
+        text: "second".into(),
+    });
+    assert!(direct.accepted, "{direct:?}");
+    // Stop with nothing queued pauses nothing either.
+    assert!(h.stop("stop-second", &session).accepted);
+    assert!(!h.session(&session).queue.paused);
+    h.wait(|| h.settled(&session, 2)).await;
+    assert!(h.queue("q-third", &session, "third", "model-a").accepted);
+    h.release("continue-third");
+    h.wait(|| h.settled(&session, 3)).await;
+    assert_eq!(h.session(&session).turns[2].status, TurnStatus::Completed);
+    h.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_stale_pause_on_an_empty_queue_is_cleared_by_new_work_but_an_explicit_pause_stays() {
+    let h = Harness::new("queue");
+    let session = h.start("first").session_id.unwrap();
+    // A waiting entry paused by Stop, then removed, leaves an automatic pause with nothing to
+    // hold, as older saved Sessions also have after a failure, Stop or restart.
+    let leave_stale_pause = |label: &str, turns: usize| {
+        let h = &h;
+        let session = session.clone();
+        let label = label.to_owned();
+        async move {
+            assert!(
+                h.queue(&format!("q-{label}"), &session, &label, "model-a")
+                    .accepted
+            );
+            assert!(h.stop(&format!("stop-{label}"), &session).accepted);
+            h.wait(|| h.settled(&session, turns)).await;
+            let held = h.session(&session).queue.entries[0].id.clone();
+            let removed = h.engine.dispatch(Command::RemoveQueuedMessage {
+                command_id: format!("remove-{label}"),
+                session_id: session.clone(),
+                message_id: held,
+            });
+            assert!(removed.accepted, "{removed:?}");
+            let stale = h.session(&session).queue;
+            assert!(stale.entries.is_empty() && stale.paused, "{stale:?}");
+        }
+    };
+    leave_stale_pause("held", 1).await;
+
+    // A direct send clears it.
+    let direct = h.engine.dispatch(Command::SendMessage {
+        command_id: "direct-second".into(),
+        session_id: session.clone(),
+        text: "second".into(),
+    });
+    assert!(direct.accepted, "{direct:?}");
+    assert!(!h.session(&session).queue.paused);
+    leave_stale_pause("held-again", 2).await;
+
+    // So does a new entry, which then runs.
+    assert!(h.queue("q-third", &session, "third", "model-a").accepted);
+    assert!(!h.session(&session).queue.paused);
+    h.release("continue-third");
+    h.wait(|| h.settled(&session, 3)).await;
+    assert_eq!(h.session(&session).turns[2].status, TurnStatus::Completed);
+
+    // An explicit pause is the user's and stays through new entries.
+    assert!(
+        h.engine
+            .dispatch(Command::PauseQueue {
+                command_id: "pause".into(),
+                session_id: session.clone(),
+            })
+            .accepted
+    );
+    assert!(h.queue("q-fourth", &session, "fourth", "model-a").accepted);
+    sleep(QUEUE_START_WINDOW).await;
+    let detail = h.session(&session);
+    assert!(detail.queue.paused);
+    assert_eq!(detail.turns.len(), 3);
+    assert!(!h.journal().iter().any(|event| event["text"] == "fourth"));
+    h.engine.shutdown().await;
+}

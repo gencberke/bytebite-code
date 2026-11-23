@@ -398,8 +398,8 @@ pub(super) fn startup_with_registry(
             if changed {
                 summary.latest_turn_status = TurnStatus::Interrupted;
             }
-            summary.queue.paused = true;
-            summary.queue.pause_reason = Some("Application restarted or closed".into());
+            summary.queue =
+                sphyrna_queue::hold_waiting(&summary.queue, "Application restarted or closed");
             summary.unread = true;
             summary.pending_requests = 0;
             summary.pending_questions = 0;
