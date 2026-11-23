@@ -129,7 +129,9 @@ Settings → Providers names the action Add account when named profiles are
 available: Name, provider, and for Claude an optional email, with the
 executable and directory under Advanced. Continue saves the profile and opens a
 sign-in step that starts the sign-in once, follows it, and ends at "Signed in"
-when the check succeeds; Finish later leaves a running sign-in going. A
+when the check succeeds. When the sign-in finishes but the check fails, the
+step shows the check's reason with Check again. Finish later leaves a running
+sign-in going. A
 signed-out instance, or one whose sign-in failed, offers Sign in on its row; a
 running one shows its progress with Cancel sign-in. The signed-out check
 reasons point to Settings → Providers. The paste-a-code fallback for a browser

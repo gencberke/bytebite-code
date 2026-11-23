@@ -150,6 +150,12 @@ output. Verification is therefore split:
 The check path (install, version, sign-in, catalog) always uses safe mode, no
 tools and no session persistence; Turns load the user's normal setup.
 
+Because every launch passes an effort, the catalog lists only models that
+report effort levels. A model without them (Claude Code 2.1.311 lists Haiku 4.5
+so) is left out rather than failing the check; T3 Code lists such a model with
+no effort choice, which waits on effortless launches. A catalog with no model
+that reports effort levels fails the check.
+
 ## States and transitions
 
 | State | Trigger | Next state | Side effects |

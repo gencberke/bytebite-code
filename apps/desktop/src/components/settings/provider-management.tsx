@@ -302,6 +302,7 @@ export function ProviderManagement({
           email={added.email}
           onSignIn={onSignIn}
           onCancelSignIn={onCancelSignIn}
+          onCheck={onRetryCheck ?? onCheck}
           onClose={() => setAdded(undefined)}
         />
       ) : null}
@@ -663,12 +664,14 @@ export function AccountSignInDialog({
   email,
   onSignIn,
   onCancelSignIn,
+  onCheck,
   onClose
 }: {
   instance?: ProviderEntryView
   email?: string
   onSignIn(id: string, email?: string): Promise<string | undefined>
   onCancelSignIn?(id: string): void
+  onCheck?(id: string): void
   onClose(): void
 }) {
   const [refusal, setRefusal] = useState<string>()
@@ -685,8 +688,18 @@ export function AccountSignInDialog({
     // Starts once, when the saved account first appears.
   }, [instanceId])
   const signIn = instance?.signIn
+  // The check before the sign-in starts reads signed out; only the one after it counts.
+  const [signedIn, setSignedIn] = useState(false)
+  useEffect(() => {
+    if (signIn?.running) setSignedIn(true)
+  }, [signIn?.running])
   const ready = instance?.status === 'ready' && !signIn
-  const failure = refusal ?? (signIn && !signIn.running ? signIn.error : undefined)
+  // The sign-in finished but the account's check did not pass: say why instead of waiting on.
+  const checkFailure =
+    signedIn && !signIn && instance && !['ready', 'checking', 'unchecked'].includes(instance.status)
+      ? (instance.reason ?? 'The account check failed.')
+      : undefined
+  const failure = refusal ?? (signIn && !signIn.running ? signIn.error : undefined) ?? checkFailure
   const provider = instance?.mark.name ?? 'the provider'
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
@@ -729,7 +742,11 @@ export function AccountSignInDialog({
               Cancel sign-in
             </Button>
           ) : null}
-          {failure && instance ? (
+          {checkFailure && !refusal && instance && onCheck ? (
+            <Button variant="outline" onClick={() => onCheck(instance.id)}>
+              Check again
+            </Button>
+          ) : failure && instance ? (
             <Button variant="outline" onClick={() => start(instance.id)}>
               Try again
             </Button>

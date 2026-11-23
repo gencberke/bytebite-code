@@ -242,7 +242,11 @@ fn models(init: &Value) -> Result<Vec<ModelInfo>, String> {
         .as_array()
         .filter(|v| !v.is_empty() && v.len() <= 1000)
         .ok_or("Claude model catalog is invalid")?;
-    raw.iter()
+    let models = raw
+        .iter()
+        // A model without effort levels (Haiku 4.5 lists none) cannot start: every Claude run
+        // passes an effort. It stays out of the catalog until effortless runs are supported.
+        .filter(|m| !m["supportedEffortLevels"].is_null())
         .map(|m| {
             let id = m["value"].as_str().ok_or("Claude model missing value")?;
             let efforts = m["supportedEffortLevels"]
@@ -276,7 +280,11 @@ fn models(init: &Value) -> Result<Vec<ModelInfo>, String> {
                 is_default: id == "default",
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, String>>()?;
+    if models.is_empty() {
+        return Err("Claude lists no model with effort levels".into());
+    }
+    Ok(models)
 }
 #[async_trait]
 impl Provider for ClaudeProvider {
@@ -1243,5 +1251,36 @@ async fn run_turn(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::models;
+    use serde_json::json;
+
+    #[test]
+    fn a_model_without_effort_levels_leaves_the_rest_of_the_catalog_usable() {
+        // Claude Code 2.1.311 lists Haiku 4.5 with neither supportsEffort nor effort levels.
+        let init = json!({"models": [
+            {"value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)",
+             "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high"]},
+            {"value": "claude-haiku-4-5-20251001", "resolvedModel": "claude-haiku-4-5-20251001",
+             "displayName": "Haiku 4.5", "supportsThinkingOff": true}
+        ]});
+        let catalog = models(&init).expect("the catalog stays usable");
+        assert_eq!(
+            catalog.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["default"]
+        );
+        assert_eq!(catalog[0].default_effort, "medium");
+    }
+
+    #[test]
+    fn a_catalog_with_no_effort_capable_model_is_refused() {
+        let init = json!({"models": [
+            {"value": "claude-haiku-4-5-20251001", "displayName": "Haiku 4.5"}
+        ]});
+        assert!(models(&init).is_err());
     }
 }

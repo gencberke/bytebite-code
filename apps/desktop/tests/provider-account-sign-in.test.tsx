@@ -160,3 +160,74 @@ test('a name-only Claude account saves without paths and signs in once with its 
     }
   })
 })
+
+test('a sign-in whose account check then fails says why and offers the check again', async (t) => {
+  await withDom(t, async () => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { ProviderManagement } = await import('../src/components/settings/provider-management')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const checks: string[] = []
+    const account: ProviderEntryView = {
+      id: 'work',
+      provider: 'Claude',
+      name: 'Work',
+      command: 'claude',
+      configDirectory: '/data/providers/p1',
+      mark: { name: 'Claude', mark: 'claude' },
+      profile: { id: 'p1', revision: '1', executablePath: null },
+      status: 'signed-out',
+      catalog: [],
+      catalogStale: false,
+      identityLocked: false,
+      capabilities: ''
+    }
+    let setInstances: (instances: ProviderEntryView[]) => void = () => undefined
+    function Harness() {
+      const [instances, set] = React.useState<ProviderEntryView[]>([])
+      setInstances = set
+      return (
+        <TooltipProvider>
+          <ProviderManagement
+            namedProfiles
+            instances={instances}
+            onCheck={() => undefined}
+            onRetryCheck={(id) => checks.push(id)}
+            onSave={async () => {
+              set([account])
+              return { profileId: 'p1' }
+            }}
+            onSignIn={async () => {
+              set([{ ...account, signIn: { running: true, url: null, error: null } }])
+              return undefined
+            }}
+          />
+        </TooltipProvider>
+      )
+    }
+    const root = createRoot(document.body.appendChild(document.createElement('div')))
+    try {
+      await React.act(async () => root.render(<Harness />))
+      await React.act(async () => button(document, 'Add account')!.click())
+      const dialog = () => document.querySelector('[role="dialog"]')!
+      await React.act(async () => {
+        type(dialog().querySelector('input[aria-label="Instance name"]')!, 'Work')
+        type(dialog().querySelector('select[aria-label="Instance provider"]')!, 'Claude')
+      })
+      await React.act(async () => button(dialog(), 'Continue')!.click())
+      await React.act(frame)
+      assert.match(dialog().textContent!, /Finish signing in to Claude in your browser/)
+
+      // The browser sign-in finished; the account's check that follows failed.
+      await React.act(async () =>
+        setInstances([{ ...account, status: 'failed', reason: 'Claude model missing efforts' }])
+      )
+      assert.doesNotMatch(dialog().textContent!, /Preparing the account/)
+      assert.match(dialog().querySelector('[role="alert"]')!.textContent!, /Claude model missing efforts/)
+      await React.act(async () => button(dialog(), 'Check again')!.click())
+      assert.deepEqual(checks, ['work'])
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})
