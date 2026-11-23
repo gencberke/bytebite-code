@@ -20,7 +20,7 @@ export function AssistantMessage({ message, showControls, streaming = false }: A
         text={text}
         streaming={streaming}
         coveredSource={coveredSource}
-        className="text-sm text-chat-foreground"
+        className="text-reading text-chat-foreground"
       />
       {showControls && !streaming && (
         <div className="-ml-1 flex items-center gap-1 text-xs text-chat-foreground-faint">

@@ -1,6 +1,6 @@
 import { Check, ChevronDown, Folder, FolderOpen, Plus } from 'lucide-react'
 import { useState } from 'react'
-import { ProjectTile } from '@/components/session-list/project-tile'
+import { ProjectIcon } from '@/components/session-list/project-icon'
 import type { ProjectView } from '@/components/session-list/session-list-view'
 import { Button } from '@/components/ui/button'
 import {
@@ -53,7 +53,7 @@ export function ProjectPicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" className="max-w-56" aria-label="Project">
-          {location.kind === 'project' ? <ProjectTile project={location.project} /> : <Folder />}
+          <Folder />
           <span className="truncate">
             {location.kind === 'project'
               ? location.project.name
@@ -80,7 +80,7 @@ export function ProjectPicker({
                   value={`${project.name} ${project.id}`}
                   onSelect={() => choose(() => onProjectChange(project.id))}
                 >
-                  <ProjectTile project={project} />
+                  <ProjectIcon className="text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate">{project.name}</span>
                   <Check className={cn('ml-auto text-current', project.id !== selectedId && 'invisible')} />
                 </CommandItem>

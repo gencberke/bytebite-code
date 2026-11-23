@@ -23,9 +23,8 @@ Monochrome and quiet. Neutral grays carry the chrome; color is reserved for stat
 - Reach for a CSS variable before a hex value.
 - Reach for a `components/ui/` primitive before custom CSS.
 
-Two identity exceptions to "color is for state":
+One identity exception to "color is for state":
 
-- A project's tile uses that project's color from the project palette tokens, and only on the tile.
 - Use the model maker's original mark (such as OpenAI or Claude), monochrome in the surrounding text color. Treat providers equally.
 
 The hammerhead has two monochrome forms. Both come from the silhouette in
@@ -33,7 +32,7 @@ The hammerhead has two monochrome forms. Both come from the silhouette in
 
 - New session shows the Turn sketch in still characters. The text-colored glow and dot grid fade toward the center. The decorative art gives way on short windows.
 - The app icon uses the bolder Solid silhouette entering from the right. The eyes are cutouts in the foreground layer above a dark tile. On macOS, `node scripts/build-app-icon.mjs` uses Xcode to regenerate the tracked asset catalog, ICNS and PNG from the approved SVG layers. The bundle names the layered AppIcon catalog and the development host uses the static fallback.
-- A project tile's initials are the one text below 12px: a mark drawn to the tile's size, marked `ui-check-ignore`.
+- A Project is marked by a monochrome folder in a secondary text step, open while its group shows its Sessions (after Codex, owner 2026-11-23); Projects carry no color or initials.
 
 ## Layers
 
@@ -114,11 +113,12 @@ The conversation's content uses three sizes and no others. Controls inside the s
 
 | Step             | Size (at the default 14px)   | Use for                                                         |
 | ---------------- | ---------------------------- | --------------------------------------------------------------- |
-| `text-sm`        | the interface size, 14px     | Anything read: message prose, activity rows, cards, composer    |
+| `text-reading`   | one larger, 15px on 24px     | Message prose: replies, the user's messages, plans              |
+| `text-sm`        | the interface size, 14px     | Other reading: activity rows, reasoning, cards, composer        |
 | `text-xs`        | two smaller, 12px            | Labels, timestamps, counters, captions, badges, secondary lines |
 | `text-chat-code` | the code size, 12px          | Code blocks, diffs, commands, tool output (mono)                |
 
-Prose keeps the type's own line height (1.5); do not loosen it with `leading-relaxed`.
+Message prose sits on 24px lines with 16px between paragraphs (owner, 2026-11-23); headings and tables inside it keep its size. Other text keeps its step's line height; do not loosen it with `leading-relaxed`.
 
 ## Typography
 
@@ -127,12 +127,13 @@ One family, few sizes, two weights: hierarchy comes from the text color steps an
 | Role                                                                                        | Size                           | Weight                           |
 | ------------------------------------------------------------------------------------------- | ------------------------------ | -------------------------------- |
 | Interface text: rows, tabs, menus, buttons, fields, card and dialog titles, settings labels | `text-row`, the base           | normal; emphasis `font-medium`   |
-| Reading: message prose, activity rows and cards in the conversation, the composer           | `text-sm`, the base            | normal                           |
+| Message prose: replies, the user's messages, plans                                          | `text-reading`, one larger     | normal                           |
+| Reading: activity rows and cards in the conversation, the composer                          | `text-sm`, the base            | normal                           |
 | Meta: times, model, counts, the project on an Activity card, captions, badges, paths        | `text-xs`, two pixels smaller  | normal, in a secondary text step |
 | The title of an empty surface, including New session; the app's name atop the sidebar       | `text-title`, six pixels larger | medium                          |
 
 - Sans is the system face (SF Pro on macOS) by default; Appearance → Font offers Geist, which adds a little tracking. Mono is `var(--font-mono)` for paths, code, commands and anything literal, at `text-chat-code` in the conversation and `text-xs` elsewhere; never for interface text.
-- `text-row` and `text-sm` are the same size; they stay two names because they are two roles (interface and reading) with different line heights.
+- `text-row` and `text-sm` are the same size; they stay two names because they are two roles (interface and reading) with different line heights. `text-reading` is one pixel larger, for message prose only.
 - Letter-spacing is set globally on `body` from the chosen face; do not override per component.
 - Category labels (sidebar sections, panel titles) use `text-label`: the base size, medium, in sentence case like a heading. Nothing sets letter-spacing.
 - Two weights: normal and medium. Emphasis an author wrote (Markdown bold and headings in a message) keeps its semibold, marked `ui-check-ignore font-weight`; it is content, not interface.
@@ -141,7 +142,7 @@ One family, few sizes, two weights: hierarchy comes from the text color steps an
 
 ## Radius and elevation
 
-- Three radii, 4px apart like the spacing: `rounded-md` 8px for every control and row (buttons of every size, fields, menu items, sidebar rows, tabs, chips); `rounded-lg` 12px for surfaces (menus, popovers, cards, inset wells, code blocks, boxes inside a dialog); `rounded-xl` 16px for the panel, the composer and dialogs. Badges and pills are `rounded-full`; small marks such as project tiles `rounded-xs` (4px). Nothing else; `rounded-sm` is not a step.
+- Three radii, 4px apart like the spacing: `rounded-md` 8px for every control and row (buttons of every size, fields, menu items, sidebar rows, tabs, chips); `rounded-lg` 12px for surfaces (menus, popovers, cards, inset wells, code blocks, boxes inside a dialog); `rounded-xl` 16px for the panel, the composer and dialogs. Badges and pills are `rounded-full`; small marks `rounded-xs` (4px). Nothing else; `rounded-sm` is not a step.
 - Nested shapes are concentric: a surface padded by 4px holds `rounded-md` rows inside `rounded-lg`; padded by 8px, inside `rounded-xl`.
 - Three elevation levels: (1) tone, the default: a surface sits one step off the one beneath it ([Surfaces](#surfaces)); (2) `shadow-xs` with an edge for controls (outline buttons, fields) and raised cards; (3) `shadow-floating` for popovers, menus and dialogs. One card may come forward while it is in use, between (2) and (3): the composer holding the draft (`--elevation-lifted`, through `focus-field-within`). A dialog dims and softly blurs the app behind it (`bg-scrim backdrop-blur-xs`). Nothing else adds a shadow.
 - Two layers: `z-10` inside a surface, `z-50` for floating surfaces.

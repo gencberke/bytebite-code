@@ -33,13 +33,13 @@ import {
   type PreparedMarkdownBlock
 } from './markdown-blocks'
 
-// Headings stay inside the chat type scale (STYLEGUIDE, Chat surface): weight and
-// spacing set them apart, not size.
+// Headings and tables keep the size and line of the text around them (STYLEGUIDE, Chat surface):
+// weight and spacing set a heading apart, not size.
 // ui-check-ignore font-weight: an author's Markdown emphasis
-const heading = 'mt-4 mb-2 text-sm font-semibold text-chat-foreground-strong first:mt-0'
+const heading = 'mt-4 mb-2 font-semibold text-chat-foreground-strong first:mt-0'
 
 const components: Components = {
-  p: ({ node: _node, ...props }) => <p className="my-2 first:mt-0 last:mb-0" {...props} />,
+  p: ({ node: _node, ...props }) => <p className="my-4 first:mt-0 last:mb-0" {...props} />,
   ul: ({ node: _node, ...props }) => <ul className="my-2 ml-6 list-disc space-y-1 [li_&]:my-1" {...props} />,
   ol: ({ node: _node, ...props }) => <ol className="my-2 ml-6 list-decimal space-y-1 [li_&]:my-1" {...props} />,
   h1: ({ node: _node, ...props }) => <h3 className={heading} {...props} />,
@@ -71,7 +71,7 @@ const components: Components = {
   table: ({ node: _node, ...props }) => (
     // A well, not a box: tone sets the table off; only the header keeps a rule over its rows.
     <div className="surface-inset my-3 overflow-x-auto">
-      <table className="w-full border-collapse text-sm" {...props} />
+      <table className="w-full border-collapse" {...props} />
     </div>
   ),
   th: ({ node: _node, ...props }) => (

@@ -2,9 +2,9 @@
 import type { ProjectView, ProviderView, SessionCardView } from './session-list-view'
 
 export const projects = {
-  sphyrna: { id: 'sphyrna', name: 'sphyrna', initials: 'SP', color: 'teal' },
-  ledger: { id: 'ledger-api', name: 'ledger-api', initials: 'LA', color: 'violet' },
-  thesis: { id: 'thesis-notes', name: 'thesis-notes', initials: 'TN', color: 'amber' }
+  sphyrna: { id: 'sphyrna', name: 'sphyrna' },
+  ledger: { id: 'ledger-api', name: 'ledger-api' },
+  thesis: { id: 'thesis-notes', name: 'thesis-notes' }
 } satisfies Record<string, ProjectView>
 
 export const providers = {

@@ -7,7 +7,7 @@ import { extendTailwindMerge } from 'tailwind-merge'
 const twMerge = extendTailwindMerge<'focus-indicator'>({
   extend: {
     theme: {
-      text: ['2xs', '3xs', 'row', 'chat-code', 'label'],
+      text: ['2xs', 'row', 'reading', 'chat-code', 'label'],
       spacing: ['control-2xs', 'control-xs', 'control-sm', 'control-md', 'control-lg', 'bar', 'bar-sm'],
       shadow: ['floating'],
       ease: ['settle']

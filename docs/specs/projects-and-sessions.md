@@ -85,7 +85,7 @@ Codex execution flags follow the
 
 | Entity | Identity and fields |
 | --- | --- |
-| Project | App-owned id. A name, by default the folder's name; a workspace root, which is one existing directory in canonical form; pinned or not; a manual position among Projects. Its tile color and initials are derived in the UI. |
+| Project | App-owned id. A name, by default the folder's name; a workspace root, which is one existing directory in canonical form; pinned or not; a manual position among Projects. The UI marks it with a monochrome folder. |
 | Session | As before, plus: the Project it belongs to, or none; pinned or not; unread or not; a title the user can change. Its workspace is its Project's root, or its own folder when it has no Project. |
 | New-session draft | Starts without a Project and can target an existing Project. A projectless draft gets its own workspace on the first send. |
 

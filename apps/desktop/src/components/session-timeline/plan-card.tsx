@@ -18,7 +18,7 @@ export function PlanCard({ plan, defaultExpanded = false }: { plan: PlanView; de
       </BlockHeader>
       {/* A folded plan fades out at its foot; the well is translucent, so the text itself fades. */}
       <div className={long && !expanded ? 'max-h-60 overflow-hidden history-fade' : undefined}>
-        <ChatMarkdown text={plan.text} className="px-3 py-2 text-sm text-chat-foreground" />
+        <ChatMarkdown text={plan.text} className="px-3 py-2 text-reading text-chat-foreground" />
       </div>
       {long ? (
         <div className="p-1">

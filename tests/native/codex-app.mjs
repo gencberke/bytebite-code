@@ -201,7 +201,7 @@ export class CodexApp {
     const picker = this.browser.$('button[aria-label="Project"]')
     await picker.click()
     const option = await until(async () => {
-      for (const row of await this.browser.$$('[role="option"]:has([data-slot="project-tile"])')) {
+      for (const row of await this.browser.$$('[role="option"]:has([data-slot="project-icon"])')) {
         if ((await row.$('span.truncate').getText()) === name) return row
       }
       return false

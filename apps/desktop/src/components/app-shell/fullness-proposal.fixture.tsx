@@ -3,6 +3,9 @@
 // beside the proposal on the same data. Nothing here is wired into the app, and the approved
 // fixtures stay as they are; an accepted change moves into its composite and the style guide.
 //
+// Adopted 2026-11-23: the folders of 1 and the reading of 4 with its 15px alternative. Today's
+// components already draw them, so "Now" shows them too.
+//
 // 1. Sidebar: one line per Session, its title alone; a mark only when it runs, needs you or has
 //    news. Monochrome folders instead of colored tiles; five Sessions per Project, then Show more.
 // 2. Turn: "Worked for 10m 44s" on the left, without hairlines, so the answer leads. A turn's
@@ -127,12 +130,7 @@ const idle = (title: string, timeLabel: string, preview: string): Row => ({
   preview
 })
 
-const folded = (id: string, name: string, color: ProjectView['color']): ProjectView => ({
-  id,
-  name,
-  initials: name.slice(0, 2).toUpperCase(),
-  color
-})
+const folded = (id: string, name: string): ProjectView => ({ id, name })
 
 /** The same Projects for both sidebars: three open, three folded, as a working day looks. */
 const groups: { project: ProjectView; rows: Row[] }[] = [
@@ -153,9 +151,9 @@ const groups: { project: ProjectView; rows: Row[] }[] = [
     rows: [sessions.idempotency, sessions.flakyTest, sessions.settlementStates]
   },
   { project: projects.thesis, rows: [sessions.outline, sessions.relatedWork] },
-  { project: folded('harness-bridge', 'harness-bridge', 'sky'), rows: [] },
-  { project: folded('quiet-md', 'quiet-md', 'lime'), rows: [] },
-  { project: folded('vault-config', 'vault-config', 'rose'), rows: [] }
+  { project: folded('harness-bridge', 'harness-bridge'), rows: [] },
+  { project: folded('quiet-md', 'quiet-md'), rows: [] },
+  { project: folded('vault-config', 'vault-config'), rows: [] }
 ]
 
 const currentTitle = sessions.idempotency.title

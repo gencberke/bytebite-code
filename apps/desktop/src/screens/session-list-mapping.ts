@@ -1,5 +1,5 @@
 import type { Project, SessionSummary, DraftState } from '@/generated/contracts'
-import type { ProjectColor, ProjectView, SessionRowView } from '@/components/session-list/session-list-view'
+import type { ProjectView, SessionRowView } from '@/components/session-list/session-list-view'
 import { draftTab } from '@/components/session-tabs/session-tabs'
 import type { SessionTabView } from '@/components/session-tabs/session-tab-strip'
 import { draftTabTitle, unknownSessionTabTitle } from '@/components/session-tabs/session-tab-wording'
@@ -36,45 +36,8 @@ export function sessionRow(
   }
 }
 
-const colors: ProjectColor[] = ['teal', 'violet', 'amber', 'rose', 'sky', 'lime', 'orange', 'fuchsia']
-function colorHash(id: string) {
-  let hash = 0
-  for (const letter of id) hash = (hash * 31 + letter.charCodeAt(0)) >>> 0
-  return hash
-}
-/**
- * Each Project keeps its hashed colour unless an earlier Project already holds it; then it takes
- * the next free one, so the groups stay apart by colour as in the design.
- */
 export function projectViews(projects: Project[]): ProjectView[] {
-  const assigned = new Map<string, ProjectColor>()
-  const taken = new Set<ProjectColor>()
-  for (const project of [...projects].sort((a, b) => a.id.localeCompare(b.id))) {
-    const start = colorHash(project.id) % colors.length
-    let index = start
-    if (taken.size < colors.length) {
-      while (taken.has(colors[index]!)) index = (index + 1) % colors.length
-      taken.add(colors[index]!)
-    }
-    assigned.set(project.id, colors[index]!)
-  }
-  return projects.map((project) => projectView(project, assigned.get(project.id)!))
-}
-
-function projectView(project: Project, color: ProjectColor): ProjectView {
-  // "ledger-api" reads as two words, as in the design's tiles (LA).
-  const words = project.name
-    .trim()
-    .split(/[\s._-]+/)
-    .filter(Boolean)
-  const initials =
-    words.length > 1
-      ? words
-          .slice(0, 2)
-          .map((word) => word[0])
-          .join('')
-      : project.name.slice(0, 2)
-  return { id: project.id, name: project.name, initials, color }
+  return projects.map((project) => ({ id: project.id, name: project.name }))
 }
 
 /** The displayed order is based on creation time, never the activity that updates the row. */

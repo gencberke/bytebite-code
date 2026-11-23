@@ -1,6 +1,6 @@
 import { MessageSquare, User } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { ProjectTile } from '@/components/session-list/project-tile'
+import { ProjectIcon } from '@/components/session-list/project-icon'
 import { SessionStateIcon } from '@/components/session-list/session-state-icon'
 import {
   Command,
@@ -90,7 +90,7 @@ function KeyHint({ keys, children }: { keys: string[]; children: ReactNode }) {
 function SessionResultRow({ session, onOpen }: { session: SessionResultView; onOpen: SessionSearchPanelProps['onOpen'] }) {
   return (
     <CommandItem value={`session:${session.sessionId}`} onSelect={() => onOpen(session.sessionId)} className="min-h-control-lg gap-2">
-      <ProjectTile project={session.project} />
+      <ProjectIcon className="text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate text-foreground">
         <HighlightedText text={session.title} matches={session.titleMatches} />
       </span>
@@ -113,7 +113,7 @@ function MessageResultRow({ message, onOpen }: { message: MessageResultView; onO
           <HighlightedText text={message.snippet} matches={message.snippetMatches} />
         </span>
         <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <ProjectTile project={message.project} className="size-3.5" />
+          <ProjectIcon className="size-3.5" />
           <span className="truncate">{message.sessionTitle}</span>
           <span aria-hidden="true">·</span>
           <span className="shrink-0 tabular-nums">{message.timeLabel}</span>

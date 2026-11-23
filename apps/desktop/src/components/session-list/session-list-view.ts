@@ -15,14 +15,9 @@ export const sessionStateLabel: Record<SessionState, string> = {
   idle: 'Idle'
 }
 
-export type ProjectColor = 'teal' | 'violet' | 'amber' | 'rose' | 'sky' | 'lime' | 'orange' | 'fuchsia'
-
 export type ProjectView = {
   id: string
   name: string
-  /** One or two letters shown on the project tile. */
-  initials: string
-  color: ProjectColor
 }
 
 export type ProviderMarkId = 'claude' | 'codex'

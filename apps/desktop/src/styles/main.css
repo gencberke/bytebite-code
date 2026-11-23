@@ -42,18 +42,18 @@
 }
 
 @theme {
-  /* A project tile's initials only: a mark drawn to the tile's size (STYLEGUIDE, Identity). */
-  --text-3xs: 0.625rem;
-  --text-3xs--line-height: calc(0.875 / 0.625);
   /*
    * Every text size derives from the interface size (`--ui-font-size`, 14px unless the owner
-   * changes it in Appearance) and the code size (D-59). Reading and interface text share the base;
-   * meta is two pixels smaller. Line heights are ratios, so they scale with the size.
+   * changes it in Appearance) and the code size (D-59). Interface text sits at the base; message
+   * prose reads one pixel larger on 24px lines (owner, 2026-11-23); meta is two pixels smaller.
+   * Line heights are ratios, so they scale with the size.
    */
   --text-chat-code: var(--code-font-size);
   --text-chat-code--line-height: calc(16 / 12);
   --text-row: var(--ui-font-size);
   --text-row--line-height: calc(20 / 14);
+  --text-reading: calc(var(--ui-font-size) + 1px);
+  --text-reading--line-height: calc(24 / 15);
   --text-sm: var(--ui-font-size);
   --text-sm--line-height: 1.5;
   --text-xs: calc(var(--ui-font-size) - 2px);
@@ -148,14 +148,6 @@
   --color-sidebar-secondary-foreground: var(--sidebar-secondary-foreground);
   --color-sidebar-row-hover: var(--sidebar-row-hover);
   --color-sidebar-row-current: var(--sidebar-row-current);
-  --color-project-teal: var(--project-teal);
-  --color-project-violet: var(--project-violet);
-  --color-project-amber: var(--project-amber);
-  --color-project-rose: var(--project-rose);
-  --color-project-sky: var(--project-sky);
-  --color-project-lime: var(--project-lime);
-  --color-project-orange: var(--project-orange);
-  --color-project-fuchsia: var(--project-fuchsia);
   --color-ai-action-accent: var(--ai-action-accent);
   --color-status-success: var(--status-success);
   --color-status-success-background: var(--status-success-background);
@@ -321,14 +313,6 @@
   --sidebar-row-hover: color-mix(in srgb, var(--sidebar-foreground) 4%, transparent);
   --sidebar-row-current: color-mix(in srgb, var(--sidebar-foreground) 8%, transparent);
   /* Project identity palette: only for project tiles (STYLEGUIDE, Identity). */
-  --project-teal: var(--color-teal-700);
-  --project-violet: var(--color-violet-700);
-  --project-amber: var(--color-amber-700);
-  --project-rose: var(--color-rose-700);
-  --project-sky: var(--color-sky-700);
-  --project-lime: var(--color-lime-700);
-  --project-orange: var(--color-orange-700);
-  --project-fuchsia: var(--color-fuchsia-700);
   --split-divider: #868690;
   --split-divider-hover: #71717a;
 }
@@ -415,14 +399,6 @@
   --sidebar-secondary-foreground: color-mix(in srgb, var(--sidebar-foreground) 80%, var(--sidebar));
   --sidebar-row-hover: color-mix(in srgb, var(--sidebar-foreground) 5%, transparent);
   --sidebar-row-current: color-mix(in srgb, var(--sidebar-foreground) 10%, transparent);
-  --project-teal: var(--color-teal-300);
-  --project-violet: var(--color-violet-300);
-  --project-amber: var(--color-amber-300);
-  --project-rose: var(--color-rose-300);
-  --project-sky: var(--color-sky-300);
-  --project-lime: var(--color-lime-300);
-  --project-orange: var(--color-orange-300);
-  --project-fuchsia: var(--color-fuchsia-300);
   --split-divider: #71717a;
   --split-divider-hover: #a1a1aa;
 }

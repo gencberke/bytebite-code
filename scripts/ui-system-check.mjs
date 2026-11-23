@@ -128,7 +128,7 @@ const rules = [
   },
   {
     id: 'type-scale',
-    why: 'Sizes follow the interface size (14px by default): `text-row` and `text-sm` at the base, `text-xs` two smaller, `text-title` (STYLEGUIDE, Typography).',
+    why: 'Sizes follow the interface size (14px by default): `text-row` and `text-sm` at the base, `text-reading` one larger for message prose, `text-xs` two smaller, `text-title` (STYLEGUIDE, Typography).',
     test: ({ base }) => /^text-(2xs|3xs|base|lg|xl|[2-9]xl)$/.test(base)
   },
   {

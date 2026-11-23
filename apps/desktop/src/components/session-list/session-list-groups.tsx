@@ -10,7 +10,7 @@ import {
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
 import { SessionTitleEditor } from './session-title-editor'
-import { ProjectTile } from './project-tile'
+import { ProjectIcon } from './project-icon'
 import type { ProjectView } from './session-list-view'
 
 /**
@@ -94,8 +94,8 @@ export function ProjectGroup({
     >
       <div className="group/project flex h-control-md items-center gap-1 rounded-md pr-1 text-sidebar-foreground transition-colors can-hover:hover:bg-sidebar-row-hover has-[[data-state=open]]:bg-sidebar-row-hover">
         {renaming && onRenameCommit && onRenameCancel ? (
-          <span className="flex min-w-0 flex-1 items-center gap-1 pl-2">
-            <ProjectTile project={project} />
+          <span className="flex min-w-0 flex-1 items-center gap-2 pl-2">
+            <ProjectIcon open={expanded} className="text-sidebar-secondary-foreground" />
             <SessionTitleEditor
               title={project.name}
               label="Project title"
@@ -113,9 +113,9 @@ export function ProjectGroup({
             disabled={!onToggle}
             onClick={onToggle}
             // ui-check-ignore disabled-opacity: a project that cannot fold is a label, not an unavailable action
-            className="h-full flex-1 gap-1 pl-2 disabled:opacity-100"
+            className="h-full flex-1 gap-2 pl-2 disabled:opacity-100"
           >
-            <ProjectTile project={project} />
+            <ProjectIcon open={expanded} className="text-sidebar-secondary-foreground" />
             <span className="min-w-0 flex-1 truncate text-row">{project.name}</span>
           </RowButton>
         )}
