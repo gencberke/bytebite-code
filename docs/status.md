@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-11-21. A short starting point. Tasks, their state and what waits
+Updated: 2026-11-23. A short starting point. Tasks, their state and what waits
 for the owner are in Linear ([tracking](workflows/tracking.md)); do not repeat
 issue states here.
 
@@ -68,6 +68,23 @@ Two things shape every remaining feature:
   The [release plan](plans/release-0.1.0.md) says what the package contains
   and the order to it ([GEN-28](https://linear.app/gencberke/issue/GEN-28)).
   The package version is now 0.1.2 (2026-11-23).
+
+## Waiting to move into Linear
+
+Linear could not be reached when these notes were written
+([tracking](workflows/tracking.md#when-linear-is-unreachable)). File each one as
+an issue, then delete it here.
+
+- 2026-11-23 · Fullness proposals for the session screen: the owner compared
+  the app with the Codex app and asked for proposals. Six are drawn as a
+  fixture, `components/app-shell/fullness-proposal`, each beside today's
+  approved design on the same data: one-line sidebar rows with folders, a
+  left-aligned turn line with the changes folded into one line, tables out of
+  their well, 24px reading lines, a composer card holding its controls, and the
+  Session's title in place of a lone tab. Nothing in the app changed and no
+  approved fixture moved. File as a `ui` design issue In Review, assigned to
+  the owner, who decides which to adopt. · Claude Opus 5.5, Claude Code ·
+  session 9372cb65-d7d8-4875-9b6a-e8f5d57bc4af
 
 ## Before you work
 
