@@ -1,0 +1,155 @@
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ListWorkspaceDirectoryRequest {
+    pub session_id: String,
+    pub path: String,
+    pub cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceDirectoryPage {
+    pub session_id: String,
+    pub workspace_binding: Option<String>,
+    pub path: String,
+    pub revision: Option<String>,
+    pub entries: Vec<WorkspaceDirectoryEntry>,
+    pub next_cursor: Option<String>,
+    pub total_known: Option<u32>,
+    pub outcome: WorkspaceDirectoryOutcome,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspaceDirectoryOutcome {
+    Ready,
+    SessionUnavailable,
+    WorkspaceUnavailable,
+    Missing,
+    NotDirectory,
+    OutsideWorkspace,
+    FolderLimit,
+    StaleCursor,
+    TimedOut,
+    IoError,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceDirectoryEntry {
+    pub name: String,
+    pub path: String,
+    pub kind: WorkspaceDirectoryEntryKind,
+    pub ignored: WorkspaceIgnoreState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspaceDirectoryEntryKind {
+    Directory,
+    File,
+    Symlink,
+    Deleted,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspaceIgnoreState {
+    Ignored,
+    NotIgnored,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadWorkspaceFileRequest {
+    pub session_id: String,
+    pub path: String,
+    pub line: Option<u32>,
+    pub end_line: Option<u32>,
+    pub cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceFileRead {
+    pub session_id: String,
+    pub workspace_binding: Option<String>,
+    pub path: String,
+    pub revision: Option<String>,
+    #[ts(type = "number | null")]
+    pub size_bytes: Option<u64>,
+    pub content: WorkspaceFileContent,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum WorkspaceFileContent {
+    TextComplete {
+        text: String,
+        start_byte: u32,
+        end_byte: u32,
+        start_line: u32,
+        end_line: u32,
+        total_lines: Option<u32>,
+        eof: bool,
+        clamped_line: Option<u32>,
+        next_cursor: Option<String>,
+    },
+    TextWindow {
+        text: String,
+        start_line: u32,
+        end_line: u32,
+        eof: bool,
+        partial_line: bool,
+        clamped_line: Option<u32>,
+        beyond_scan_limit: bool,
+        limit_reason: WorkspaceTextLimit,
+    },
+    Image {
+        mime_type: String,
+        data_base64: String,
+        width: u32,
+        height: u32,
+        animated: bool,
+    },
+    Binary,
+    UnsupportedEncoding,
+    UnsupportedImage {
+        reason: WorkspaceImageFailure,
+    },
+    Symlink,
+    Missing,
+    OutsideWorkspace,
+    IsDirectory,
+    RestrictedPath,
+    WorkspaceUnavailable,
+    InvalidPosition,
+    StaleCursor,
+    TimedOut,
+    IoError,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspaceTextLimit {
+    SizeLimit,
+    LineLimit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspaceImageFailure {
+    Svg,
+    EncodedLimit,
+    PixelLimit,
+    DecodeFailed,
+}

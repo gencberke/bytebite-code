@@ -7,7 +7,7 @@ use std::{
         fd::{AsRawFd, FromRawFd},
         unix::fs::{MetadataExt, OpenOptionsExt},
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -232,6 +232,120 @@ fn marker(directory: &File, name: &std::ffi::CStr) -> Result<Marker> {
         )));
     }
     Ok(result)
+}
+
+/// Administrative directories for the workspace tree, resolved before Git can
+/// read any configuration. An external Git directory must be a linked
+/// worktree with a matching backlink and common directory.
+pub(crate) struct TreeGitDirectories {
+    pub git_path: PathBuf,
+    pub common_path: PathBuf,
+    pub common: File,
+    identity: (Node, Node),
+    markers: (Marker, Marker, Marker),
+}
+
+impl TreeGitDirectories {
+    pub(crate) fn open(workspace: &Path, root: &File) -> Result<Option<Self>> {
+        let git_marker = marker(root, c".git")?;
+        let local = workspace.join(".git");
+        let git_path = match &git_marker {
+            Marker::Directory(_) => local.clone(),
+            Marker::File(_, bytes) => {
+                let Some(path) = bytes.strip_prefix(b"gitdir: ") else {
+                    return Ok(None);
+                };
+                let path = metadata_path(workspace, path)?;
+                if path
+                    .parent()
+                    .and_then(Path::file_name)
+                    .is_none_or(|name| name != "worktrees")
+                {
+                    return Ok(None);
+                }
+                path
+            }
+            _ => return Ok(None),
+        };
+        let git = open_tree_directory(&git_path)?;
+        let git_id = node(&git)?;
+        let common_marker = marker(&git, c"commondir")?;
+        let backlink = marker(&git, c"gitdir")?;
+        let common_path = if git_path == local {
+            if git_marker != Marker::Directory(git_id.clone()) || common_marker != Marker::Missing {
+                return Ok(None);
+            }
+            git_path.clone()
+        } else {
+            let (Marker::File(_, common), Marker::File(_, link)) = (&common_marker, &backlink)
+            else {
+                return Ok(None);
+            };
+            let common = metadata_path(&git_path, common)?;
+            if git_path.parent() != Some(common.join("worktrees").as_path())
+                || metadata_path(&git_path, link)? != local
+            {
+                return Ok(None);
+            }
+            common
+        };
+        let common = open_tree_directory(&common_path)?;
+        let common_id = node(&common)?;
+        Ok(Some(Self {
+            git_path,
+            common_path,
+            common,
+            identity: (git_id, common_id),
+            markers: (git_marker, common_marker, backlink),
+        }))
+    }
+
+    pub(crate) fn verify(&self, workspace: &Path, root: &File) -> Result<()> {
+        if Self::open(workspace, root)?.is_some_and(|current| {
+            current.git_path == self.git_path
+                && current.common_path == self.common_path
+                && current.identity == self.identity
+                && current.markers == self.markers
+        }) {
+            Ok(())
+        } else {
+            Err(CheckpointError::WorkspaceChanged(changed(
+                "Git directory mapping",
+            )))
+        }
+    }
+}
+
+fn open_tree_directory(path: &Path) -> Result<File> {
+    crate::workspace_tree::OpenWorkspace::open(path)
+        .and_then(|directory| directory.entry(Path::new(""), true))
+        .map(|entry| entry.file)
+        .map_err(|_| CheckpointError::WorkspaceChanged(changed("Git metadata directory")))
+}
+
+fn metadata_path(base: &Path, bytes: &[u8]) -> Result<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+    if bytes.is_empty() || bytes.contains(&0) {
+        return Err(CheckpointError::Invalid("Invalid Git metadata path".into()));
+    }
+    let path = Path::new(std::ffi::OsStr::from_bytes(bytes));
+    let mut resolved = if path.is_absolute() {
+        PathBuf::new()
+    } else {
+        base.to_owned()
+    };
+    for part in path.components() {
+        match part {
+            Component::RootDir => resolved.push("/"),
+            Component::Normal(name) => resolved.push(name),
+            Component::CurDir => {}
+            Component::ParentDir if resolved.pop() => {}
+            _ => return Err(CheckpointError::Invalid("Invalid Git metadata path".into())),
+        }
+    }
+    Ok(resolved)
 }
 
 fn verify_directory(path: &Path, expected: &Node) -> Result<()> {

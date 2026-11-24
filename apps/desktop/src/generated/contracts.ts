@@ -356,3 +356,25 @@ export type WorkspaceChangesData = { "kind": "ready", files: Array<WorkspaceFile
 export type WorkspaceCheckout = { label: string, isWorktree: boolean, detached: boolean, };
 
 export type WorkspaceChangesSnapshot = { epoch: string, sessionId: string, workspace: string, data: WorkspaceChangesData, };
+
+export type ListWorkspaceDirectoryRequest = { sessionId: string, path: string, cursor: string | null, };
+
+export type WorkspaceDirectoryPage = { sessionId: string, workspaceBinding: string | null, path: string, revision: string | null, entries: Array<WorkspaceDirectoryEntry>, nextCursor: string | null, totalKnown: number | null, outcome: WorkspaceDirectoryOutcome, };
+
+export type WorkspaceDirectoryOutcome = "ready" | "sessionUnavailable" | "workspaceUnavailable" | "missing" | "notDirectory" | "outsideWorkspace" | "folderLimit" | "staleCursor" | "timedOut" | "ioError";
+
+export type WorkspaceDirectoryEntry = { name: string, path: string, kind: WorkspaceDirectoryEntryKind, ignored: WorkspaceIgnoreState, };
+
+export type WorkspaceDirectoryEntryKind = "directory" | "file" | "symlink" | "deleted" | "other";
+
+export type WorkspaceIgnoreState = "ignored" | "notIgnored" | "unknown";
+
+export type ReadWorkspaceFileRequest = { sessionId: string, path: string, line: number | null, endLine: number | null, cursor: string | null, };
+
+export type WorkspaceFileRead = { sessionId: string, workspaceBinding: string | null, path: string, revision: string | null, sizeBytes: number | null, content: WorkspaceFileContent, };
+
+export type WorkspaceFileContent = { "kind": "textComplete", text: string, startByte: number, endByte: number, startLine: number, endLine: number, totalLines: number | null, eof: boolean, clampedLine: number | null, nextCursor: string | null, } | { "kind": "textWindow", text: string, startLine: number, endLine: number, eof: boolean, partialLine: boolean, clampedLine: number | null, beyondScanLimit: boolean, limitReason: WorkspaceTextLimit, } | { "kind": "image", mimeType: string, dataBase64: string, width: number, height: number, animated: boolean, } | { "kind": "binary" } | { "kind": "unsupportedEncoding" } | { "kind": "unsupportedImage", reason: WorkspaceImageFailure, } | { "kind": "symlink" } | { "kind": "missing" } | { "kind": "outsideWorkspace" } | { "kind": "isDirectory" } | { "kind": "restrictedPath" } | { "kind": "workspaceUnavailable" } | { "kind": "invalidPosition" } | { "kind": "staleCursor" } | { "kind": "timedOut" } | { "kind": "ioError" };
+
+export type WorkspaceTextLimit = "sizeLimit" | "lineLimit";
+
+export type WorkspaceImageFailure = "svg" | "encodedLimit" | "pixelLimit" | "decodeFailed";

@@ -367,3 +367,28 @@ for visible slices.
    the saved editor destination handle external launches. Omit a separate
    modifier shortcut for now. For outside-workspace feedback, reuse one
    transient tab per Session and keep outside paths out of saved tab state.
+
+### Workspace read protocol
+
+For Slice 2, the reads use the recommended symlink, preview and literal-path
+policies in questions 5–8. Both Tauri commands accept a single `request`
+argument with the corresponding generated contract. The directory response
+uses `outcome`, and the file response uses `content.kind`. A missing Session
+has no workspace binding. A file request with zero or unordered line
+endpoints returns `invalidPosition`.
+
+A positioned complete-text read starts at the requested line. An inclusive
+end line narrows the preview; omitting it reads through EOF. Byte offsets are
+half-open offsets in the original file, including the stripped UTF-8 BOM.
+Line positions are one-based, and a final line terminator starts an empty
+last line. Follow `nextCursor` with the same Session, path and line arguments.
+An absent cursor can also mean the requested range ended before EOF.
+A limited window that cannot locate the requested line within its scan
+budget has empty text, zero line coverage and `beyondScanLimit` set.
+
+Directory pages are snapshots. Continue with the same Session and folder,
+using the returned binding and revision to join pages. A stale cursor needs
+a new first page. Ignore marks use repository-local rules for the saved Git
+worktree; ignore rules configured outside the repository are excluded.
+Unrecognized or redirected Git metadata leaves ignore state unknown.
+An animated preview returns a verified still as PNG with `animated` set.

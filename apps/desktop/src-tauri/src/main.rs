@@ -1,7 +1,6 @@
 use sphyrna_claude::ClaudeProvider;
 use sphyrna_claude::ExecutableSearch as ClaudeExecutableSearch;
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
-use sphyrna_contracts::WorkspaceChangesSnapshot;
 use sphyrna_contracts::{
     BackgroundTaskOutput, BackgroundTasksSnapshot, Command, CommandReceipt, ConnectionEvent,
     EditorOpenRequest, EditorOpenResult, HistoryFileChange, HistoryItem, HistoryItemCollection,
@@ -9,6 +8,10 @@ use sphyrna_contracts::{
     HistoryReadErrorCode, HistoryRequest, HistoryTextChunk, HistoryTextRef, HistoryTextWindow,
     HistoryWindow, LocalErrorLogSnapshot, SessionControl, SettingsSnapshot, Snapshot, TurnOverview,
     UsageHistory, UsageHistoryQuery,
+};
+use sphyrna_contracts::{
+    ListWorkspaceDirectoryRequest, ReadWorkspaceFileRequest, WorkspaceChangesSnapshot,
+    WorkspaceDirectoryPage, WorkspaceFileRead,
 };
 use sphyrna_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
 use sphyrna_provider::Provider;
@@ -103,6 +106,22 @@ async fn open_editor(
         log.record(LocalError::EditorOpen);
     }
     result
+}
+
+#[tauri::command]
+async fn read_workspace_directory(
+    engine: State<'_, Engine>,
+    request: ListWorkspaceDirectoryRequest,
+) -> Result<WorkspaceDirectoryPage, String> {
+    Ok(engine.read_workspace_directory(request).await)
+}
+
+#[tauri::command]
+async fn read_workspace_file(
+    engine: State<'_, Engine>,
+    request: ReadWorkspaceFileRequest,
+) -> Result<WorkspaceFileRead, String> {
+    Ok(engine.read_workspace_file(request).await)
 }
 
 #[tauri::command]
@@ -447,6 +466,8 @@ fn main() {
             attachment_commands::read_queued_attachment,
             dispatch,
             read_workspace_changes,
+            read_workspace_directory,
+            read_workspace_file,
             read_session_control,
             read_session_history,
             read_background_tasks,

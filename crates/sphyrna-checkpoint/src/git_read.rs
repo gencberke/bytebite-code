@@ -91,6 +91,16 @@ pub(crate) fn discover(
     execute(read_command(directory), args, None, limit, deadline)
 }
 
+pub(crate) fn isolated_command(directory: &File) -> Command {
+    let mut command = read_command(directory);
+    command
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CEILING_DIRECTORIES", "/");
+    command
+}
+
 /// Run one bounded Git subprocess in its own process group.
 pub(crate) fn execute(
     command: Command,

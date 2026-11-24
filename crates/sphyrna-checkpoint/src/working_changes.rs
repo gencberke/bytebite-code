@@ -44,6 +44,16 @@ pub fn read_saved_session_workspace_change_counts(
 }
 
 #[cfg(unix)]
+#[derive(Default)]
+pub struct WorkspaceGitMarks {
+    pub ignored: Option<std::collections::HashSet<String>>,
+    pub deleted: Vec<String>,
+}
+
+#[cfg(unix)]
+pub(crate) use current::directory_git_marks;
+
+#[cfg(unix)]
 mod current {
     mod diff_batch;
 
@@ -238,6 +248,100 @@ mod current {
         args.push(scope);
         git_read::checked(git.run(&args, None, META, deadline)?)
     }
+    pub(crate) fn directory_git_marks(
+        root: &File,
+        workspace: &Path,
+        folder: &str,
+        names: impl Iterator<Item = (String, bool)>,
+        deadline: Instant,
+    ) -> Result<WorkspaceGitMarks> {
+        let Some(dirs) = crate::repository_identity::TreeGitDirectories::open(workspace, root)?
+        else {
+            return Ok(WorkspaceGitMarks::default());
+        };
+        let Prepared::Ready(git) = read_context::prepare_tree(root, &dirs, deadline)? else {
+            return Ok(WorkspaceGitMarks::default());
+        };
+        let mut input = Vec::new();
+        const IGNORE_BYTES: usize = 32 * 1024 * 1024;
+        for (mut path, directory) in names {
+            if directory {
+                path.push('/');
+            }
+            if input.len() + path.len() + 3 > IGNORE_BYTES {
+                return Err(invalid("Directory ignore input exceeds its budget"));
+            }
+            // check-ignore does not accept Git's literal-pathspec mode.
+            // Prefix ./ so even a name starting with : cannot introduce magic.
+            input.extend_from_slice(b"./");
+            input.extend_from_slice(path.as_bytes());
+            input.push(0);
+        }
+        let ignored = if input.is_empty() {
+            Some(Default::default())
+        } else {
+            git.run(
+                &[
+                    "--no-literal-pathspecs",
+                    "check-ignore",
+                    "--no-index",
+                    "-z",
+                    "--stdin",
+                ],
+                Some(input),
+                IGNORE_BYTES,
+                deadline,
+            )
+            .ok()
+            .filter(|out| {
+                matches!(out.status.code(), Some(0 | 1)) && out.stderr.is_empty() && !out.limited
+            })
+            .and_then(|out| {
+                Some(
+                    std::str::from_utf8(&out.stdout)
+                        .ok()?
+                        .split_terminator('\0')
+                        .map(|path| {
+                            path.strip_prefix("./")
+                                .unwrap_or(path)
+                                .trim_end_matches('/')
+                                .to_owned()
+                        })
+                        .collect(),
+                )
+            })
+        };
+        // Reuse the Changes parser and row cap. This metadata query loads no patches.
+        let scope = if folder.is_empty() { "." } else { folder };
+        let args = [
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--untracked-files=no",
+            "--no-renames",
+            "--ignore-submodules=all",
+            "--",
+            scope,
+        ];
+        let deleted = git
+            .run(&args, None, META, deadline)
+            .and_then(git_read::checked)
+            .and_then(|bytes| status_entries(&bytes, Path::new("")))
+            .map(|(entries, _)| {
+                entries
+                    .into_iter()
+                    .filter(|entry| {
+                        entry.file.change == Kind::Deleted
+                            && Path::new(&entry.file.path).parent() == Some(Path::new(folder))
+                    })
+                    .map(|entry| entry.file.path)
+                    .collect()
+            })
+            .unwrap_or_default();
+        dirs.verify(workspace, root)?;
+        Ok(WorkspaceGitMarks { ignored, deleted })
+    }
+
     fn sizes(
         git: &ReadContext,
         entries: &[Entry],

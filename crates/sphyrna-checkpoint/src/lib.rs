@@ -30,7 +30,11 @@ mod working_changes;
 mod working_file;
 mod workspace;
 mod workspace_scan;
+#[cfg(unix)]
+pub mod workspace_tree;
 pub use checkout::read_workspace_checkout;
+#[cfg(unix)]
+pub use working_changes::WorkspaceGitMarks;
 pub use working_changes::{
     read_saved_session_workspace_change_counts, read_saved_session_workspace_changes,
     read_workspace_changes,

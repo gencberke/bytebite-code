@@ -144,6 +144,70 @@ pub(crate) fn prepare<'a>(
             settings.insert(key, value);
         }
     }
+    private_context(root, git_dir, common_dir, format, settings, None, deadline)
+}
+
+/// File navigation uses repository-local format and ignores only. Config
+/// includes, user excludes and attribute files can name arbitrary paths.
+pub(crate) fn prepare_tree<'a>(
+    root: &'a File,
+    dirs: &crate::repository_identity::TreeGitDirectories,
+    deadline: Instant,
+) -> Result<Prepared<'a>> {
+    let common = &dirs.common;
+    let Some(config) = crate::working_file::read(common, Path::new("config"), CONFIG_BYTES)?
+        .filter(|config| config.mode != 0o120000)
+    else {
+        return Ok(Prepared::Unsupported(ISOLATION));
+    };
+    let local = pairs(&git_read::checked(git_read::execute(
+        git_read::isolated_command(common),
+        &["config", "--file", "-", "--no-includes", "--null", "--list"],
+        Some(config.bytes),
+        CONFIG_BYTES,
+        deadline,
+    )?)?)?;
+    let Some(format) = repository_format(&local) else {
+        return Ok(Prepared::Unsupported(FORMAT));
+    };
+    let mut settings: BTreeMap<_, _> = local
+        .into_iter()
+        .filter(|(key, _)| {
+            matches!(
+                key.as_str(),
+                "core.ignorecase" | "core.precomposeunicode" | "core.symlinks" | "core.filemode"
+            )
+        })
+        .collect();
+    settings.insert("core.excludesfile".into(), Some("/dev/null".into()));
+    settings.insert("core.attributesfile".into(), Some("/dev/null".into()));
+    // Copy only a bounded regular exclude file into the private context. A
+    // symlink or an unavailable exclude file cannot supply external rules.
+    let exclude = crate::working_file::read(common, Path::new("info/exclude"), CONFIG_BYTES)
+        .ok()
+        .flatten()
+        .filter(|exclude| exclude.mode != 0o120000)
+        .map_or_else(Vec::new, |exclude| exclude.bytes);
+    private_context(
+        root,
+        &dirs.git_path,
+        &dirs.common_path,
+        format,
+        settings,
+        Some(exclude),
+        deadline,
+    )
+}
+
+fn private_context<'a>(
+    root: &'a File,
+    git_dir: &Path,
+    common_dir: &Path,
+    format: Vec<(String, Value)>,
+    settings: BTreeMap<String, Value>,
+    exclude: Option<Vec<u8>>,
+    deadline: Instant,
+) -> Result<Prepared<'a>> {
     let common = tempfile::Builder::new()
         .prefix("bytebite-code-git-read-")
         .tempdir()
@@ -154,11 +218,20 @@ pub(crate) fn prepare<'a>(
     )
     .map_err(|source| io("write private Git config", source))?;
     for name in COMMON_METADATA {
+        if *name == "info" && exclude.is_some() {
+            continue;
+        }
         let original = common_dir.join(name);
         if original.symlink_metadata().is_ok() {
             std::os::unix::fs::symlink(&original, common.path().join(name))
                 .map_err(|source| io("link Git metadata", source))?;
         }
+    }
+    if let Some(exclude) = exclude {
+        let info = common.path().join("info");
+        std::fs::create_dir(&info).map_err(|source| io("create private Git info", source))?;
+        std::fs::write(info.join("exclude"), exclude)
+            .map_err(|source| io("write private Git exclude rules", source))?;
     }
     let context = ReadContext {
         root,

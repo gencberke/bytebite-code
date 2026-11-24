@@ -47,6 +47,7 @@ mod usage_history;
 mod usage_limits;
 mod usage_pricing;
 mod workspace_changes;
+mod workspace_files;
 use admission::{AdmissionPath, AdmissionVerdict, CheckedStart, DraftChanges, Obstacle};
 use history_store::HistoryStore;
 pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
@@ -413,6 +414,7 @@ pub(crate) const ENGINE_FAILED: &str =
 /// A command panicked without holding the engine lock; engine state is intact.
 const COMMAND_FAILED: &str = "An internal error stopped this command; try it again.";
 struct Inner {
+    workspace_reads: workspace_files::WorkspaceReads,
     turn_checkpoint_store: Option<sphyrna_checkpoint::TurnCheckpointStore>,
     state: measurement::EngineLock<State>,
     #[cfg(test)]
@@ -901,6 +903,7 @@ impl Engine {
             .and_then(|store| store.path.parent())
             .and_then(|directory| sphyrna_checkpoint::TurnCheckpointStore::open(directory).ok());
         let engine = Self(Arc::new(Inner {
+            workspace_reads: workspace_files::WorkspaceReads::default(),
             turn_checkpoint_store,
             state: measurement::EngineLock::new(state),
             #[cfg(test)]
