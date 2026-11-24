@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { JSDOM } from 'jsdom'
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import { OpenFileContext } from '../src/components/session-timeline/file-reference'
+import { ToolLine } from '../src/components/session-timeline/tool-line'
+import type { ToolAction } from '../src/generated/contracts'
 import { toolCallPath, toolRunSummary } from '../src/components/session-timeline/tool-call-wording'
 import type { ToolCallView } from '../src/components/session-timeline/timeline-view'
 
@@ -102,14 +108,57 @@ test('unconfirmed outcomes keep a target for single calls and a count for mixed 
   )
 })
 
-test('only a read, edit or create naming one file links to it', () => {
-  assert.equal(toolCallPath({ kind: 'read', target: 'docs/status.md' }), 'docs/status.md')
-  assert.equal(toolCallPath({ kind: 'create', target: '/elsewhere/a.rs' }), '/elsewhere/a.rs')
-  assert.equal(toolCallPath({ kind: 'edit', target: 'README.md' }, 1), 'README.md')
-  assert.equal(toolCallPath({ kind: 'edit', target: '2 files' }, 2), undefined)
-  assert.equal(toolCallPath({ kind: 'read', target: 'docs/a.md, b.md' }), undefined)
-  assert.equal(toolCallPath({ kind: 'read', target: 'https://example.com/a.md' }), undefined)
-  assert.equal(toolCallPath({ kind: 'command', target: 'cat README.md' }), undefined)
-  assert.equal(toolCallPath({ kind: 'search', target: 'x in src' }), undefined)
+test('only an explicit path for a single file can link', () => {
+  assert.equal(toolCallPath({ kind: 'read', path: ' docs/status.md ' }), 'docs/status.md')
+  assert.equal(toolCallPath({ kind: 'create', path: '/elsewhere/a.rs' }), '/elsewhere/a.rs')
+  assert.equal(toolCallPath({ kind: 'edit', path: 'README.md' }, 1), 'README.md')
+  assert.equal(toolCallPath({ kind: 'edit', path: 'README.md' }, 2), undefined)
+  assert.equal(toolCallPath({ kind: 'read', path: '  ' }), undefined)
+  assert.equal(toolCallPath({ kind: 'read', path: 'https://example.com/a.md' }), undefined)
+  assert.equal(toolCallPath({ kind: 'command', path: 'README.md' }), undefined)
+  assert.equal(toolCallPath({ kind: 'search' }), undefined)
   assert.equal(toolCallPath(undefined), undefined)
+})
+
+test('a tool line displays the basename and opens only an explicitly supplied file path', async () => {
+  const { window } = new JSDOM('<!doctype html><div id="root"></div>')
+  const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true }
+  const previous = Object.keys(globals).map(
+    (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const
+  )
+  for (const [name, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  const container = document.querySelector('#root')!
+  const root = createRoot(container)
+  const opened: string[] = []
+  const render = (action: ToolAction) =>
+    React.act(async () =>
+      root.render(
+        <OpenFileContext.Provider value={{ destination: 'side-panel', open: ({ path }) => opened.push(path) }}>
+          <ToolLine call={{ ...action, id: 'edit', status: 'succeeded', verb: 'Edited', path: toolCallPath(action) }} />
+        </OpenFileContext.Provider>
+      )
+    )
+
+  try {
+    const action = { kind: 'edit', target: 'package.json' } as const
+    await render({ ...action, path: 'apps/desktop/package.json' })
+    const link = container.querySelector('button[title^="Open "]')
+    assert.ok(link instanceof window.HTMLButtonElement)
+    assert.equal(link.textContent, 'package.json')
+    await React.act(async () => link.click())
+    assert.deepEqual(opened, ['apps/desktop/package.json'])
+
+    await render(action)
+    assert.match(container.textContent, /package\.json/)
+    assert.equal(container.querySelector('button[title^="Open "]'), null)
+  } finally {
+    await React.act(async () => root.unmount())
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+    window.close()
+  }
 })

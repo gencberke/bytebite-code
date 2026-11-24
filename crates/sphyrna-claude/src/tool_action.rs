@@ -14,6 +14,14 @@ pub(crate) fn describe(
     let text = |key: &str| input[key].as_str().map(str::trim).filter(|s| !s.is_empty());
     let path = |key: &str| text(key).map(|p| relative(p, workspace));
     let action = |kind, target: Option<String>| target.map(|t| ToolAction::new(kind, &t, None));
+    let file_action = |kind, key| {
+        let path = path(key)?;
+        let mut action = ToolAction::new(kind, &path, None);
+        if !path.contains("://") {
+            action.path = Some(path);
+        }
+        Some(action)
+    };
     match name {
         "Bash" => match text("command") {
             Some(command) => (
@@ -26,17 +34,17 @@ pub(crate) fn describe(
             ),
             None => (name.to_owned(), None),
         },
-        "Read" => (name.into(), action(ToolActionKind::Read, path("file_path"))),
+        "Read" => (name.into(), file_action(ToolActionKind::Read, "file_path")),
         "WebFetch" => (
             name.into(),
             action(ToolActionKind::Read, text("url").map(Into::into)),
         ),
         "Write" | "Edit" | "MultiEdit" => {
-            (name.into(), action(ToolActionKind::Edit, path("file_path")))
+            (name.into(), file_action(ToolActionKind::Edit, "file_path"))
         }
         "NotebookEdit" => (
             name.into(),
-            action(ToolActionKind::Edit, path("notebook_path")),
+            file_action(ToolActionKind::Edit, "notebook_path"),
         ),
         "LS" => (name.into(), action(ToolActionKind::List, path("path"))),
         "Grep" | "Glob" => {
@@ -97,6 +105,40 @@ mod tests {
     fn run(name: &str, input: Value) -> (String, Option<(ToolActionKind, String, Option<String>)>) {
         let (title, action) = describe(name, &input, Path::new("/work/app"));
         (title, action.map(|a| (a.kind, a.target, a.intent)))
+    }
+
+    #[test]
+    fn file_actions_keep_a_path_through_completion_but_web_fetch_has_none() {
+        let workspace = Path::new("/work/app");
+        for (name, input, expected) in [
+            (
+                "Read",
+                json!({"file_path": "/work/app/docs/a.md"}),
+                Some("docs/a.md"),
+            ),
+            (
+                "Edit",
+                json!({"file_path": "/elsewhere/a.rs"}),
+                Some("/elsewhere/a.rs"),
+            ),
+            (
+                "Write",
+                json!({"file_path": "/work/app/docs/a.md"}),
+                Some("docs/a.md"),
+            ),
+            (
+                "WebFetch",
+                json!({"url": "https://example.test/a.md"}),
+                None,
+            ),
+        ] {
+            let (_, action) = describe(name, &input, workspace);
+            let action = completed_action(name, action, Some(&json!({"type": "create"}))).unwrap();
+            assert_eq!(action.path.as_deref(), expected);
+            if name == "Write" {
+                assert_eq!(action.kind, ToolActionKind::Create);
+            }
+        }
     }
 
     #[test]

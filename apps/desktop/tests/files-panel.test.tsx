@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import React from 'react'
+import { JSDOM } from 'jsdom'
+import { createRoot } from 'react-dom/client'
 
 import { preloadFile } from '@pierre/diffs/ssr'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -99,7 +101,10 @@ test('complete text clamps the highlight without changing the document', () => {
   assert.match(view.notices?.join(' ') ?? '', /past the end/)
 })
 
-const page = (entries: { name: string; kind: 'file' | 'directory' | 'symlink' }[], nextCursor: string | null = null) => ({
+const page = (
+  entries: { name: string; kind: 'file' | 'directory' | 'symlink' }[],
+  nextCursor: string | null = null
+) => ({
   sessionId: 's',
   path: '',
   workspaceBinding: 'b',
@@ -174,7 +179,10 @@ test('the end of a folder offers Load more, shows more loading, and retries a fa
   const loading = treeOf({ pending: true, page: page(entries, 'next') })
   assert.ok(loading.kind === 'ready')
   assert.equal(loading.rows[1]?.action?.kind, 'loading')
-  assert.match(treeMarkup(loading), /aria-busy="true"[^>]*>(?:(?!<\/div>).)*animate-spin(?:(?!<\/div>).)*Loading files…/)
+  assert.match(
+    treeMarkup(loading),
+    /aria-busy="true"[^>]*>(?:(?!<\/div>).)*animate-spin(?:(?!<\/div>).)*Loading files…/
+  )
 
   const failed = treeOf({ pending: false, error: 'ioError', retryMore: true, page: page(entries, 'next') })
   assert.ok(failed.kind === 'ready')
@@ -191,7 +199,16 @@ test('a folder limit offers no Retry, and an unavailable entry says so on its ro
     scrollTop: 0,
     expanded: new Set(['big']),
     folders: new Map<string, DirectoryRead>([
-      ['', { pending: false, page: page([{ name: 'big', kind: 'directory' }, { name: 'link', kind: 'symlink' }]) }],
+      [
+        '',
+        {
+          pending: false,
+          page: page([
+            { name: 'big', kind: 'directory' },
+            { name: 'link', kind: 'symlink' }
+          ])
+        }
+      ],
       ['big', { pending: false, error: 'folderLimit' }]
     ])
   })
@@ -201,6 +218,75 @@ test('a folder limit offers no Retry, and an unavailable entry says so on its ro
   assert.match(html, /too many entries to list/)
   assert.doesNotMatch(html, />Retry</)
   assert.match(html, /title="Unavailable symlink"[^>]*><span aria-hidden="true">Unavailable<\/span>/)
+})
+
+test('a folder error describes a row whose path contains spaces', () => {
+  const folder = 'field notes'
+  const state = workspaceTreeView({
+    scrollTop: 0,
+    expanded: new Set([folder]),
+    folders: new Map<string, DirectoryRead>([
+      ['', { pending: false, page: page([{ name: folder, kind: 'directory' }]) }],
+      [folder, { pending: false, error: 'folderLimit' }]
+    ])
+  })
+  const { window } = new JSDOM(treeMarkup(state))
+  try {
+    const id = window.document.querySelector('[role="treeitem"]')?.getAttribute('aria-describedby')
+    assert.ok(id && !/\s/.test(id))
+    assert.match(window.document.getElementById(id)?.textContent ?? '', /too many entries to list/)
+  } finally {
+    window.close()
+  }
+})
+
+test('refresh keeps composer focus after a tree blur with no related target', async () => {
+  const { window } = new JSDOM('<!doctype html><div id="root"></div><input aria-label="Composer">')
+  const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true }
+  const previous = Object.keys(globals).map(
+    (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const
+  )
+  for (const [name, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  const container = document.querySelector('#root')!
+  const root = createRoot(container)
+  const render = (names: string[]) =>
+    React.act(async () =>
+      root.render(
+        <FileTree state={treeOf({ pending: false, page: page(names.map((name) => ({ name, kind: 'file' }))) })} />
+      )
+    )
+
+  try {
+    await render(['removed.ts', 'surviving.ts'])
+    const row = container.querySelector('[title="removed.ts"]')
+    assert.ok(row instanceof window.HTMLElement)
+    const composer = document.querySelector('input')!
+    let related: EventTarget | null | undefined
+    row.addEventListener(
+      'focusout',
+      (event) => {
+        related = event.relatedTarget
+      },
+      { once: true }
+    )
+    await React.act(async () => row.focus())
+    assert.equal(document.activeElement, row)
+    await React.act(async () => row.blur())
+    assert.equal(related, null)
+    composer.focus()
+    await render(['surviving.ts'])
+    assert.equal(document.activeElement, composer)
+    assert.equal(container.querySelector('[tabindex="0"]')?.getAttribute('title'), 'surviving.ts')
+  } finally {
+    await React.act(async () => root.unmount())
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+    window.close()
+  }
 })
 
 test('beyond the scan limit the message offers the editor beside it', () => {

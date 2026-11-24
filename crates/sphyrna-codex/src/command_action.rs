@@ -9,10 +9,11 @@ pub(super) fn command_action(
     native: &Value,
     command: &str,
     prior: Option<&ToolAction>,
+    workspace: &Path,
 ) -> Option<ToolAction> {
     let cwd = native["cwd"].as_str().map(Path::new);
     let actions = native["commandActions"].as_array().map(Vec::as_slice);
-    if let Some(action) = classified_action(actions, cwd) {
+    if let Some(action) = classified_action(actions, cwd, workspace) {
         return Some(action);
     }
     if command.is_empty() || actions.is_none_or(<[_]>::is_empty) && prior.is_some() {
@@ -22,7 +23,11 @@ pub(super) fn command_action(
     Some(ToolAction::new(ToolActionKind::Command, &target, None))
 }
 
-fn classified_action(actions: Option<&[Value]>, cwd: Option<&Path>) -> Option<ToolAction> {
+fn classified_action(
+    actions: Option<&[Value]>,
+    cwd: Option<&Path>,
+    workspace: &Path,
+) -> Option<ToolAction> {
     let actions = actions?;
     let action_type = &actions.first()?["type"];
     let kind = match action_type.as_str()? {
@@ -57,7 +62,25 @@ fn classified_action(actions: Option<&[Value]>, cwd: Option<&Path>) -> Option<To
             targets.push(target);
         }
     }
-    Some(ToolAction::new(kind, &targets.join(", "), None))
+    let mut action = ToolAction::new(kind, &targets.join(", "), None);
+    if let [read] = actions
+        && kind == ToolActionKind::Read
+        && let Some(path) = read["path"]
+            .as_str()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+    {
+        let absolute = if Path::new(path).is_absolute() {
+            Some(Path::new(path).to_path_buf())
+        } else {
+            cwd.filter(|cwd| cwd.is_absolute())
+                .map(|cwd| cwd.join(path))
+        };
+        action.path = absolute
+            .and_then(|path| path.into_os_string().into_string().ok())
+            .map(|path| relative(&path, Some(workspace)));
+    }
+    Some(action)
 }
 
 // Shell syntax is only read for display. When the executable is computed or missing,
@@ -220,7 +243,7 @@ fn first_step(line: &str) -> (&str, &str) {
     (line, "")
 }
 
-fn relative(path: &str, cwd: Option<&Path>) -> String {
+pub(super) fn relative(path: &str, cwd: Option<&Path>) -> String {
     match cwd.and_then(|cwd| Path::new(path).strip_prefix(cwd).ok()) {
         Some(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),
         _ => path.to_owned(),
@@ -234,7 +257,35 @@ mod tests {
 
     fn action(actions: Value) -> Option<(ToolActionKind, String)> {
         let native = json!({"cwd": "/work/app", "commandActions": actions});
-        command_action(&native, "", None).map(|a| (a.kind, a.target))
+        command_action(&native, "", None, Path::new("/work/app")).map(|a| (a.kind, a.target))
+    }
+
+    #[test]
+    fn read_links_use_the_workspace_and_require_a_path() {
+        let workspace = Path::new("/work/app");
+        for (path, expected) in [
+            (json!("package.json"), Some("apps/desktop/package.json")),
+            (
+                json!("/work/app/apps/desktop/package.json"),
+                Some("apps/desktop/package.json"),
+            ),
+            (
+                json!("/elsewhere/package.json"),
+                Some("/elsewhere/package.json"),
+            ),
+            (Value::Null, None),
+        ] {
+            let native = json!({
+                "cwd": "/work/app/apps/desktop",
+                "commandActions": [{"type":"read","name":"package.json","path":path}]
+            });
+            let action = command_action(&native, "cat package.json", None, workspace).unwrap();
+            assert_eq!(action.kind, ToolActionKind::Read);
+            assert_eq!(action.path.as_deref(), expected);
+            if path.is_null() {
+                assert_eq!(action.target, "package.json");
+            }
+        }
     }
 
     #[test]
@@ -273,7 +324,13 @@ mod tests {
             ]),
         ] {
             let native = json!({"commandActions": actions});
-            let action = command_action(&native, "pnpm test --filter engine", None).unwrap();
+            let action = command_action(
+                &native,
+                "pnpm test --filter engine",
+                None,
+                Path::new("/work/app"),
+            )
+            .unwrap();
             assert_eq!(
                 (action.kind, action.target.as_str()),
                 (ToolActionKind::Command, "pnpm test")
@@ -307,7 +364,9 @@ mod tests {
             ("\"$PROGRAM\" test", ""),
         ] {
             assert_eq!(
-                command_action(&native, line, None).unwrap().target,
+                command_action(&native, line, None, Path::new("/work/app"))
+                    .unwrap()
+                    .target,
                 expected,
                 "{line}"
             );

@@ -30,7 +30,7 @@ export type ToolCallView = {
   target: string
   /** The provider's own one-line description of the call; shown in place of the verb and target. */
   intent?: string
-  /** The one file a read, edit or create names; its target then opens that file. */
+  /** The explicit path that opens when the reader activates the display target. */
   path?: string
   status: 'running' | 'succeeded' | 'failed' | 'interrupted' | 'declined' | 'unknown'
   exitCode?: number

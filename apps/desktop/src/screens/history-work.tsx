@@ -32,6 +32,7 @@ function callHeader(item: HistoryItem, active: boolean, title = item.work?.title
   const status = item.work?.status
   const outcome = !status || status === 'unconfirmed' || (!active && status === 'running') ? 'unknown' : status
   const action = item.work?.action
+  const fileCount = item.kind === 'fileChange' ? item.work?.changeCount : undefined
   const kind =
     action?.kind ??
     (item.kind === 'fileChange'
@@ -48,9 +49,9 @@ function callHeader(item: HistoryItem, active: boolean, title = item.work?.title
     kind,
     status: outcome,
     verb: toolCallVerb(kind, outcome),
-    target: toolCallTarget(action, title, item.kind === 'fileChange' ? item.work?.changeCount : undefined),
+    target: toolCallTarget(action, title, fileCount),
     intent: action?.intent,
-    path: toolCallPath(action, item.kind === 'fileChange' ? item.work?.changeCount : undefined)
+    path: toolCallPath(action, fileCount)
   }
 }
 const FileChange = memo(function FileChange({

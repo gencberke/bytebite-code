@@ -1,5 +1,14 @@
 // Fixed data for session timeline fixtures.
-import type { AssistantMessageView, ReasoningView, ToolRunView, TurnBarView, UserMessageView, TaskListView, PlanView, TonedNoticeView } from './timeline-view'
+import type {
+  AssistantMessageView,
+  ReasoningView,
+  ToolRunView,
+  TurnBarView,
+  UserMessageView,
+  TaskListView,
+  PlanView,
+  TonedNoticeView
+} from './timeline-view'
 
 export const prompt: UserMessageView = {
   text: 'Run `ls /nope`, then `git log -3`, then read README.md.',
@@ -163,8 +172,8 @@ export const cleanRun: ToolRunView = {
   summary: 'Read 2 files',
   live: false,
   calls: [
-    { id: 'a', kind: 'read', verb: 'Read', target: 'package.json', status: 'succeeded' },
-    { id: 'b', kind: 'read', verb: 'Read', target: 'README.md', status: 'succeeded' }
+    { id: 'a', kind: 'read', verb: 'Read', target: 'package.json', path: 'package.json', status: 'succeeded' },
+    { id: 'b', kind: 'read', verb: 'Read', target: 'README.md', path: 'README.md', status: 'succeeded' }
   ]
 }
 
@@ -240,7 +249,8 @@ export const providerError: TonedNoticeView = {
   tone: 'error',
   title: 'Claude Code stopped with an error.',
   body: 'The turn ended before an answer. Retry sends the same message again.',
-  details: 'Error: API request failed: 529 overloaded_error\n    at stream (cli.js:2210:15)\n    at async runTurn (cli.js:3301:9)'
+  details:
+    'Error: API request failed: 529 overloaded_error\n    at stream (cli.js:2210:15)\n    at async runTurn (cli.js:3301:9)'
 }
 
 export const interruptedTurn: TonedNoticeView = {

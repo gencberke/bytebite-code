@@ -28,6 +28,7 @@ type Preview = FileRead & {
 type ChatImageRead = { pending: boolean; used: number; image?: WorkspaceChatImage }
 type SessionFiles = {
   workspace: string
+  settledTurns: Set<string>
   binding?: string
   unavailable?: boolean
   folders: Map<string, Folder>
@@ -133,6 +134,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     this.sessions.set(id, {
       workspace,
       binding,
+      settledTurns: new Set(),
       folders: new Map(),
       expanded: new Set(),
       files: new Map(),
@@ -169,10 +171,11 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
   event(event: EngineEvent) {
     const update = event.update
     if (update.kind === 'turnChanged' && ['completed', 'failed', 'interrupted'].includes(update.turn.status)) {
-      const workspace = this.sessions.get(update.sessionId)?.workspace
-      if (!workspace) return
+      const origin = this.sessions.get(update.sessionId)
+      if (!origin?.workspace || origin.settledTurns.has(update.turn.id)) return
+      origin.settledTurns.add(update.turn.id)
       for (const [id, session] of this.sessions) {
-        if (session.workspace === workspace) this.invalidateSession(id)
+        if (session.workspace === origin.workspace) this.invalidateSession(id)
       }
     }
   }

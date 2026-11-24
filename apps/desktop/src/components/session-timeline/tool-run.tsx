@@ -53,7 +53,7 @@ export function ToolRun({
           icon={<Icon aria-hidden="true" className="size-3.5" />}
           trailing={
             run.live && latest ? (
-              <span className="max-w-2/5 truncate text-xs">{latest.intent ?? latest.target}</span>
+              <span className="min-w-0 max-w-md truncate text-xs">{latest.intent ?? latest.target}</span>
             ) : undefined
           }
         >

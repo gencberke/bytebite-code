@@ -1380,6 +1380,9 @@ async fn main() {
                 notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":completed_work})).await;
                 let mut reply=item("assistant","agentMessage",&workspace,"completed");
                 if scenario=="large-content" {reply["text"]=json!(std::fs::read_to_string(workspace.join("large-reply-source.md")).unwrap());}
+                if scenario=="workspace-preview" {
+                    reply["text"]=json!("[Field notes](specs/field%20notes%3Aphase%23draft.txt:7:3) and [TypeScript notes](src/notes.ts#L7).");
+                }
                 if scenario=="editor-links" {
                     reply["text"]=json!("[Field notes](specs/field%20notes%3Aphase%23draft.txt:7:3), [Readme](README.md:5), [Documentation](https://example.invalid/guide), and [Blocked](javascript:alert%281%29).");
                 }

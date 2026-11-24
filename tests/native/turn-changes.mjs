@@ -43,6 +43,15 @@ export async function turnChanges(app, capture) {
     await changes.$(`[data-change-path="${path}"]`).waitForDisplayed()
   }
   await capture('turn-changes-opened')
+  await app.expandWork()
+  assert.ok(
+    await browser.execute(() => {
+      const receipt = document.querySelector('[data-slot="request-receipt"]')
+      const detail = [...(receipt?.children ?? [])].find((child) => child.textContent.includes('deleted.txt'))
+      return !!detail && detail.clientHeight > 0 && detail.scrollHeight <= detail.clientHeight
+    }),
+    'the approval receipt displays the entire file list including deleted.txt'
+  )
   app.result.assertions.push(
     'The approved Turn created, edited and deleted real files. Its folded reply shows three files, +3 and −3, and opens Changes with all three paths.'
   )

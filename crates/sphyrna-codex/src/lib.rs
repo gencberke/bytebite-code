@@ -796,6 +796,7 @@ impl ProviderRuntime for AttachedRuntime {
 }
 
 struct RunState {
+    workspace: PathBuf,
     usage: turn_progress::Usage,
     confirmed_sandbox: Option<Value>,
     thread_id: String,
@@ -1330,6 +1331,7 @@ impl RunState {
             native,
             self.items.get(&reference),
             method == "item/completed",
+            &self.workspace,
         )? {
             self.items.insert(
                 reference.clone(),
@@ -1364,7 +1366,7 @@ impl RunState {
             for item in final_items {
                 let reference = str_field(item, "id")?.to_string();
                 if let Some((kind, text, work)) =
-                    normalize_item(item, self.items.get(&reference), false)?
+                    normalize_item(item, self.items.get(&reference), false, &self.workspace)?
                 {
                     let _ = events.send(ProviderEvent::ItemUpdated {
                         completed: if matches!(kind, ItemKind::McpToolCall | ItemKind::WebSearch) {
@@ -1516,7 +1518,7 @@ fn reasoning_text(native: &Value, prior: Option<&RetainedItem>) -> Option<String
         })
 }
 
-fn file_change(native: &Value, status: WorkStatus) -> Result<WorkItem, String> {
+fn file_change(native: &Value, status: WorkStatus, workspace: &Path) -> Result<WorkItem, String> {
     let changes = native["changes"]
         .as_array()
         .ok_or("Codex file changes are invalid")?
@@ -1541,12 +1543,19 @@ fn file_change(native: &Value, status: WorkStatus) -> Result<WorkItem, String> {
             .unwrap_or(&one.path),
         _ => "",
     };
+    let mut action = ToolAction::new(kind, target, None);
+    if let [one] = changes.as_slice()
+        && one.change != "delete"
+        && !one.path.trim().is_empty()
+    {
+        action.path = Some(command_action::relative(&one.path, Some(workspace)));
+    }
     Ok(WorkItem {
         title: target.to_owned(),
         status,
         output: String::new(),
         output_dropped_bytes: 0,
-        action: Some(ToolAction::new(kind, target, None)),
+        action: Some(action),
         changes,
     })
 }
@@ -1555,6 +1564,7 @@ fn normalize_item(
     native: &Value,
     prior: Option<&RetainedItem>,
     completion_event: bool,
+    workspace: &Path,
 ) -> Result<Option<ItemProjection>, String> {
     let kind = str_field(native, "type")?;
     let status = match native["status"].as_str().unwrap_or("inProgress") {
@@ -1589,7 +1599,7 @@ fn normalize_item(
                 }
                 previous_action = action.as_ref();
             }
-            let action = command_action::command_action(native, &title, previous_action);
+            let action = command_action::command_action(native, &title, previous_action, workspace);
             Some((
                 ItemKind::CommandExecution,
                 String::new(),
@@ -1606,7 +1616,7 @@ fn normalize_item(
         "fileChange" => Some((
             ItemKind::FileChange,
             String::new(),
-            Some(file_change(native, status)?),
+            Some(file_change(native, status, workspace)?),
         )),
         "mcpToolCall" => Some(tool_activity::mcp(
             native,
@@ -1632,4 +1642,38 @@ fn normalize_item(
         )),
         _ => Some((ItemKind::Notice, format!("Codex activity: {kind}"), None)),
     })
+}
+
+#[cfg(test)]
+mod file_change_tests {
+    use super::*;
+
+    #[test]
+    fn a_single_change_keeps_its_basename_and_its_openable_path() {
+        let workspace = Path::new("/work/app");
+        for (path, change, expected) in [
+            (
+                "/work/app/apps/desktop/package.json",
+                "update",
+                Some("apps/desktop/package.json"),
+            ),
+            (
+                "apps/desktop/package.json",
+                "add",
+                Some("apps/desktop/package.json"),
+            ),
+            (
+                "/elsewhere/package.json",
+                "update",
+                Some("/elsewhere/package.json"),
+            ),
+            ("/work/app/apps/desktop/package.json", "delete", None),
+        ] {
+            let item = json!({"changes":[{"path":path,"kind":{"type":change}}]});
+            let work = file_change(&item, WorkStatus::Succeeded, workspace).unwrap();
+            let action = work.action.unwrap();
+            assert_eq!(action.target, "package.json");
+            assert_eq!(action.path.as_deref(), expected);
+        }
+    }
 }

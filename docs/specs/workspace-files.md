@@ -97,7 +97,8 @@ is in [Open questions](#open-questions).
   available. Windowing the visible rows is separate from bounding reads and
   retained results.
 - Reopening, regaining window focus, an explicit refresh and Turn settlement
-  for the workspace invalidate loaded entries and the visible file. Refresh
+  for the workspace invalidate loaded entries and the visible file. A Turn
+  invalidates once on settlement, even if its change measurement is republished. Refresh
   the root and expanded folders while Files is on screen and reread the
   currently visible file when its tab is on screen. Hidden tabs become stale
   and reload when activated. Files has Refresh in the header, and reopening
@@ -106,7 +107,7 @@ is in [Open questions](#open-questions).
   Coalesce overlapping triggers and reject stale responses. Preserve the
   position, surviving expansion and selected row by path after a successful
   refresh. Drop confirmed missing rows, and move keyboard focus to the
-  nearest surviving visible parent or row when necessary. A failed otherwise
+  nearest surviving visible parent or row when the tree still owns focus. A failed otherwise
   valid folder refresh may retain its last result with a stale label and
   Retry, scoped to that folder. Restart behavior for the tree is in
   [Open questions](#open-questions).
@@ -166,7 +167,9 @@ spaces, colons and hash signs stay literal. Keep ordinary web links in their cur
 Validate line numbers and paths again at the host. A relative path starts
 from the Session's saved workspace, and the host reduces an admissible
 absolute path to that workspace's relative form. References in provider
-output do nothing until activated. Lookup uses the literal path.
+output do nothing until activated. Lookup uses the literal path. Tool rows
+link a single file when the adapter supplies its path separately from the
+display label. Older tool rows without that path keep their plain label.
 
 With **Side panel**, activation opens or focuses a file tab. A link that
 resolves outside the workspace has the drawn outside-workspace state and an

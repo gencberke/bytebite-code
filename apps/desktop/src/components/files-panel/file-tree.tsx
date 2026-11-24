@@ -1,5 +1,6 @@
 import { ChevronRight, CircleAlert, Ellipsis } from 'lucide-react'
 import {
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -132,6 +133,11 @@ function TreeRows({
     }
   }
   useLayoutEffect(() => {
+    const active = document.activeElement
+    if (active !== document.body && !tree.current?.contains(active)) {
+      ownsFocus.current = false
+      focusRequest.current = undefined
+    }
     if (focusedIndex < 0 && currentId) {
       if (ownsFocus.current) focus(currentId)
       else setFocused(currentId)
@@ -293,7 +299,7 @@ function TreeRow({
 }) {
   const folder = row.kind === 'folder'
   const mark = row.change && row.change !== true ? marks[row.change] : undefined
-  const errorId = `${row.id}-error`
+  const errorId = useId()
   const action = row.action?.kind
   const item = (
     <div

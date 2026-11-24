@@ -12,7 +12,7 @@ export function RequestReceipt({ receipt, answers }: { receipt: RequestReceiptVi
   return (
     <div data-slot="request-receipt" className="flex flex-col gap-0.5 border-l pl-3 text-xs text-chat-foreground-faint">
       <span className="text-chat-foreground">{receipt.title}</span>
-      {receipt.detail && <span className="line-clamp-3 font-mono break-all">{receipt.detail}</span>}
+      {receipt.detail && <span className="font-mono break-all">{receipt.detail}</span>}
       {receipt.answers.map((answer) => (
         <span key={answer}>→ {answer}</span>
       ))}

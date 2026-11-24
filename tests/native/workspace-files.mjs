@@ -5,9 +5,10 @@ import { showChanges, until } from './codex-app.mjs'
 import { commitWorkspaceBaseline } from './workspace-changes.mjs'
 
 const codePath = 'src/nested/hello.ts'
+const positionedCodePath = 'src/notes.ts'
 const linkPath = 'specs/field notes:phase#draft.txt'
 const codeLines = Array.from({ length: 30 }, (_, i) =>
-  i % 2 === 0 ? `// Example ${i + 1}` : `export const example${i + 1}: number = ${i + 1}`
+  i % 2 === 0 && i !== 6 ? `// Example ${i + 1}` : `export const example${i + 1}: number = ${i + 1}`
 )
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOwi6wAAAHoARBc+Oq2AAAAAElFTkSuQmCC',
@@ -20,6 +21,7 @@ async function prepareWorkspace(workspace) {
   const write = (path, content) => writeFile(join(workspace, path), content)
   await Promise.all([
     write(codePath, codeLines.join('\n')),
+    write(positionedCodePath, codeLines.join('\n')),
     write(
       'docs/notes.md',
       '# Workspace notes\n\n- First note\n- Second note\n\n![External](https://example.invalid/blocked.png)\n'
@@ -76,9 +78,23 @@ export async function workspaceFiles(app, capture) {
   await browser.$('button[aria-label="Show side panel"]').click()
   const chooser = browser.$('[data-slot="panel-open-page"]')
   await chooser.waitForDisplayed()
-  await chooser.$('button*=Changes').waitForDisplayed()
+  const changes = chooser.$('button*=Changes')
+  await changes.waitForDisplayed()
+  await until(async () => (await changes.getText()).includes('3 files'), 'Changes tile shows the settled file count')
   const files = chooser.$('button*=Files')
   await until(async () => (await files.getText()).includes(basename(workspace)), 'Files tile names the workspace')
+  await files.moveTo()
+  await browser.execute(() => document.activeElement?.blur())
+  await until(
+    () =>
+      browser.execute(
+        () =>
+          ![...document.querySelectorAll('[role="tooltip"]')].some(
+            (tooltip) => tooltip.textContent.includes('Hide side panel') && tooltip.getClientRects().length
+          )
+      ),
+    'side panel tooltip clears'
+  )
   await capture('workspace-files-open-page')
   await files.click()
   await browser.$(tree).waitForDisplayed()
@@ -162,6 +178,23 @@ export async function workspaceFiles(app, capture) {
   )
   assert.equal(await browser.$('[data-slot="editor-attempt"]').isExisting(), false)
 
+  await browser.$(`button[aria-label="Open ${positionedCodePath}, line 7 in the side panel"]`).click()
+  await displayedFile(browser, positionedCodePath)
+  await until(
+    () =>
+      browser.execute(() => {
+        const root = document.querySelector('[data-slot="file-viewer"] diffs-container')?.shadowRoot
+        const line = root?.querySelector('[data-line="7"][data-selected-line]')
+        return Boolean(
+          line?.textContent.includes('example7') &&
+          line.querySelector('span[style*="--syntax-keyword"]') &&
+          root.querySelector('[data-column-number="7"][data-selected-line]')
+        )
+      }),
+    'Pierre renders syntax tokens and highlights the positioned line and gutter'
+  )
+  await capture('workspace-files-code-positioned')
+
   await browser.$('[data-slot="panel-tabs"] button[aria-label="New tab"]').click()
   await showChanges(browser)
   const change = browser.$('[data-slot="changes-panel"] [data-change-path="approved.txt"]')
@@ -173,7 +206,7 @@ export async function workspaceFiles(app, capture) {
     driver.$$('[data-slot="panel-tabs"] button[data-panel-tab]').map((tab) => tab.getAttribute('data-panel-tab'))
   const expectedTabs = [
     'files',
-    ...[codePath, 'docs/notes.md', 'assets/sample.png', 'binary.bin', 'large.txt', linkPath].map(
+    ...[codePath, 'docs/notes.md', 'assets/sample.png', 'binary.bin', 'large.txt', linkPath, positionedCodePath].map(
       (path) => `file:${path}`
     ),
     'changes',

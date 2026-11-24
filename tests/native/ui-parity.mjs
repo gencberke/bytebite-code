@@ -588,6 +588,13 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await app.approval()
     // The card takes focus when it arrives; its ring is part of the approved state.
     await shot(app, 'approval-pending', { keepFocus: true })
+    const visibleCommand = await app.browser.execute(() => {
+      const detail = [...document.querySelectorAll('[data-slot="tool-run"] span')].find(
+        (span) => span.textContent === 'scripts/read-fixture.sh'
+      )
+      return !!detail && detail.clientWidth > 0 && detail.scrollWidth <= detail.clientWidth
+    })
+    assert.ok(visibleCommand, 'the live run header displays the full short command detail')
     const card = app.browser.$('[data-slot="request-card"]')
     const details = card.$('button=Details')
     const summary = await card.getText()
@@ -1226,7 +1233,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     })
   }
   if (only === 'workspace-files') {
-    await scenario('workspace-files', 'editor-links', async (app) => {
+    await scenario('workspace-files', 'workspace-preview', async (app) => {
       await workspaceFiles(app, (name) => shot(app, name))
       await captureFixtures(app, 'workspace-files')
     })

@@ -99,6 +99,7 @@ pub(crate) async fn drive(
     let stopping = startup_control.stop_deadline.is_some();
     runtime.tasks.active_turn = Some(startup.turn_id.clone());
     let state = RunState {
+        workspace: thread.workspace.clone(),
         usage: turn_progress::Usage::new(!thread.resumed && !thread.sent, startup.predecessor)
             .with_baseline(thread.usage_baseline),
         confirmed_sandbox: startup.confirmed_sandbox,

@@ -331,9 +331,9 @@ test('settlement refreshes a visible file in another Session sharing the workspa
   open({ path: 'file.txt' })
   await tick()
   const panels = settings.sidePanels.read()
-  for (const sessionId of ['c', 'b']) {
+  for (const [index, sessionId] of ['c', 'b', 'b'].entries()) {
     source.event({
-      sequence: 2,
+      sequence: index + 2,
       update: { kind: 'turnChanged', sessionId, turn: turnOverview(sessionId, 't', 1, 'completed') }
     })
     await tick()

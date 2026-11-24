@@ -217,7 +217,7 @@ target: string,
 /**
  * The provider's own one-line description of the call, when it wrote one.
  */
-intent?: string, };
+intent?: string, path?: string, };
 
 export type ApprovalOption = { id: string, label: string, detail: string, };
 

@@ -1289,6 +1289,10 @@ pub struct ToolAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub intent: Option<String>,
+    // The workspace-relative or absolute path of one openable file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub path: Option<String>,
 }
 
 impl ToolAction {
@@ -1300,6 +1304,7 @@ impl ToolAction {
             kind,
             target: display_line(target),
             intent: intent.map(display_line).filter(|line| !line.is_empty()),
+            path: None,
         }
     }
 }
