@@ -41,11 +41,18 @@ export function OpenSessionTimeline({
 }) {
   const { restartContinuation, error } = view
   const session = view.control?.summary
+  const turns = view.timeline?.turns.entries() ?? []
+  const continuedTasks = new Set<string>()
+  for (const turn of turns) {
+    if (turn.origin === 'provider' && turn.backgroundTaskId) continuedTasks.add(turn.backgroundTaskId)
+  }
+  const latest = view.control?.latestTurn
+  if (latest?.origin === 'provider' && latest.backgroundTaskId) continuedTasks.add(latest.backgroundTaskId)
   return (
     <SessionBackgroundTasks.Provider value={controller}>
       {notices}
       {session && managed && !session.projectId ? <WorkspaceSessionNotice workspace={session.workspace} /> : null}
-      {view.timeline?.turns.entries().map((row) => {
+      {turns.map((row) => {
         // Saved status can outlive the runtime after a write fault.
         const active = (row.status === 'working' || row.status === 'stopping') && !view.workEndedUnsaved
         const pending = view.workEndedUnsaved
@@ -62,6 +69,7 @@ export function OpenSessionTimeline({
             history={view.timeline!}
             turn={row}
             active={active}
+            continuedTasks={continuedTasks}
             modelLabel={modelLabel}
             tokensLabel={turnTokensLabel(row.progress?.usage)}
             attachments={row.userMessage ? savedMessageAttachments(row.userMessage) : undefined}

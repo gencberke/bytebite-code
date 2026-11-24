@@ -480,7 +480,7 @@ function WorkRows({
       return <LiveReply key={group.key} history={history} page={page} item={first} active={active} />
     const taskId = taskItems.get(first.id)
     if (taskId && first.work)
-      return liveTasks.has(first.id) ? null : (
+      return !active && liveTasks.has(first.id) ? null : (
         <BackgroundWorkItem key={group.key} history={history} page={page} item={first} taskId={taskId} />
       )
     if (!group.tools)

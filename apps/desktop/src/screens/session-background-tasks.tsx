@@ -41,6 +41,7 @@ function WatchedOutput({
       command={command ?? (task.kind === 'command' && !task.outputWhileRunning ? task.label : undefined)}
       end={end}
       {...backgroundTaskOutput(task, output)}
+      onRetryOutput={() => source.retryOutput(sessionId, task.id)}
     />
   )
 }
@@ -88,4 +89,24 @@ export function SessionBackgroundTaskEnd({
       renderDetails={() => <WatchedOutput source={source} sessionId={sessionId} task={task} />}
     />
   )
+}
+
+/** End lines without a provider Turn to carry them stay with their owning Turn. */
+export function StandaloneBackgroundTaskEnds({
+  sessionId,
+  turnId,
+  continuedTasks
+}: {
+  sessionId: string
+  turnId: string
+  continuedTasks: ReadonlySet<string>
+}) {
+  const source = useContext(SessionBackgroundTasks)?.source.backgroundTasks
+  const tasks = useSyncExternalStore(
+    source?.subscribe ?? subscribeToNothing,
+    () => source?.readSession(sessionId).tasks
+  )
+  return tasks
+    ?.filter((task) => task.turnId === turnId && task.state.kind === 'ended' && !continuedTasks.has(task.id))
+    .map((task) => <SessionBackgroundTaskEnd key={task.id} sessionId={sessionId} taskId={task.id} />)
 }

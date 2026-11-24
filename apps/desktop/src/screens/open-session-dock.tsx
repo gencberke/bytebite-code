@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
+import { heldQueueRestartReason } from '@/components/composer/queued-messages'
 import { QueueTray, SteerReceipt } from '@/components/composer/work-control-dock'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { QuestionCard } from '@/components/session-requests/question-card'
 import { DockedTaskList } from '@/components/session-timeline/docked-task-list'
 import { HistoryContent } from '@/components/session-timeline/history-content'
+import { providerDisplayName } from './provider-mapping'
 import { turnTaskList } from './conversation-mapping'
 import type { ModelLabel } from './model-labels'
 import type { SessionQuestions } from './open-session-timeline'
@@ -87,10 +89,12 @@ export function OpenSessionDock({
       {workView && selected ? (
         // Last, so it sits on the composer, under the task tray when both show.
         <QueueTray
+          key={selected}
           view={workView}
           held={
             backgroundTasks && view.control?.waitingForBackgroundTasks
               ? {
+                  reason: heldQueueRestartReason(providerDisplayName(view.control.summary.provider)),
                   onStopTasksAndSend: () =>
                     controller.workAction(() => backgroundTasks.stopAllTasks(selected, controller.commandId()))
                 }

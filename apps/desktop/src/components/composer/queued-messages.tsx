@@ -1,8 +1,13 @@
 import { CircleStop, Hourglass, CornerDownRight, ListEnd, Pause, Play, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
+import { Spinner } from '@/components/ui/spinner'
 import { AttachmentChips } from './attachment-chips'
 import type { QueuedMessageView } from './composer-view'
+
+export function heldQueueRestartReason(providerName: string) {
+  return `${providerName} needs a restart.`
+}
 
 export type HeldQueue = { reason?: string; onStopTasksAndSend: () => void; busy?: boolean }
 
@@ -59,10 +64,10 @@ export function QueuedMessages({
           <Hourglass aria-hidden="true" className="size-3.5 shrink-0 text-chat-foreground-faint" />
           <span className="shrink-0 text-chat-foreground-strong">Waiting for background tasks</span>
           <span className="min-w-0 flex-1 truncate text-chat-foreground-faint">
-            {held.reason ?? 'Waiting for running tasks to finish.'}
+            {held.reason ?? 'Sends when they end.'}
           </span>
           <Button size="xs" variant="ghost" onClick={held.onStopTasksAndSend} disabled={held.busy}>
-            <CircleStop />
+            {held.busy ? <Spinner /> : <CircleStop />}
             Stop tasks and send
           </Button>
         </div>

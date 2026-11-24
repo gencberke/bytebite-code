@@ -183,12 +183,14 @@ export function BackgroundTaskDetails({
   output,
   outputDroppedBytes,
   end,
-  outputStatus
+  outputStatus,
+  onRetryOutput
 }: {
   command?: string
   output?: string
   outputDroppedBytes?: number
   end?: BackgroundTaskEndView
+  onRetryOutput?: () => void
   outputStatus?: { message: string } | { error: string }
 }) {
   return (
@@ -198,6 +200,7 @@ export function BackgroundTaskDetails({
       outputDroppedBytes={outputDroppedBytes}
       failed={backgroundTaskEndFailed(end)}
       status={outputStatus}
+      onRetryOutput={onRetryOutput}
     />
   )
 }

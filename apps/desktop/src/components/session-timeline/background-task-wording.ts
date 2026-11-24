@@ -2,7 +2,9 @@ import type { BackgroundTaskEndView, BackgroundTaskView } from './background-tas
 
 export const backgroundTaskOutputWording = {
   loading: 'Loading output…',
-  afterFinish: 'Output appears when this command finishes.',
+  afterFinish: (kind: BackgroundTaskView['kind']) =>
+    `Output appears when this ${kind === 'other' ? 'task' : kind} finishes.`,
+  emptyWhileRunning: 'No output yet.',
   empty: 'No output reported.'
 }
 

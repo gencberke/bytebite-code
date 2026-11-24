@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type ComponentProps } from 'react'
 import { cn } from '@/lib/class-names'
 
 /** A header cell: the strong step over the rule that ends the header. */
-// ui-check-ignore font-weight: an author's Markdown emphasis
-const headerCell = 'border-b border-chat-code-border px-3 py-2 text-left font-semibold whitespace-nowrap text-chat-foreground-strong first:pl-0 last:pr-0'
+const headerCell =
+  // ui-check-ignore font-weight: an author's Markdown emphasis
+  'border-b border-chat-code-border px-3 py-2 text-left font-semibold whitespace-nowrap text-chat-foreground-strong first:pl-0 last:pr-0'
 
 /** A body cell: one rule under each row but the last; the value stays on one line. */
 const bodyCell = 'border-b border-chat-code-border px-3 py-2 whitespace-nowrap first:pl-0 last:pr-0'
@@ -47,17 +48,19 @@ export function CanvasTable(props: ComponentProps<'table'>) {
   }, [])
   const scrolls = hidden.start || hidden.end
   return (
-    <div
-      ref={area}
-      data-slot="canvas-table"
-      {...(scrolls ? { tabIndex: 0, role: 'region', 'aria-label': 'Scrollable table' } : {})}
-      className={cn(
-        'my-4 overflow-x-auto focus-ring-inset',
-        hidden.start && 'mask-l-from-90%',
-        hidden.end && 'mask-r-from-90%'
-      )}
-    >
-      <table className="w-full border-collapse tabular-nums [&_tr:last-child>td]:border-b-0" {...props} />
+    <div data-slot="canvas-table" className="my-4 focus-ring-inset has-[>:focus-visible]:outline-ring">
+      <div
+        ref={area}
+        {...(scrolls ? { tabIndex: 0, role: 'region', 'aria-label': 'Scrollable table' } : {})}
+        className={cn(
+          // ui-check-ignore bare-outline-none: the non-masked wrapper draws the inset ring
+          'overflow-x-auto outline-none',
+          hidden.start && 'mask-l-from-90%',
+          hidden.end && 'mask-r-from-90%'
+        )}
+      >
+        <table className="w-full border-collapse tabular-nums [&_tr:last-child>td]:border-b-0" {...props} />
+      </div>
     </div>
   )
 }

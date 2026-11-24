@@ -1,5 +1,5 @@
 import { CircleStop, Folder, GitBranch, GitCompareArrows, Info } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { ContextRingMark } from '@/components/composer/context-usage-ring'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
@@ -17,8 +17,8 @@ type SessionInspectorProps = {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   onOpenChanges?: () => void
-  /** Scrolls the conversation to the row of the task. */
-  onShowTask?: (id: string) => void
+  /** Scrolls to the task and returns its disclosure for focus after closing. */
+  onShowTask?: (id: string) => HTMLButtonElement | undefined
   onStopTask?: (id: string) => void
   /** Fixtures only: render open and stay open when focus moves. */
   defaultOpen?: boolean
@@ -40,6 +40,7 @@ export function SessionInspector({
   onStopTask,
   defaultOpen
 }: SessionInspectorProps) {
+  const taskDisclosure = useRef<HTMLButtonElement | undefined>(undefined)
   const running = view.tasks.live.length
   return (
     <Popover open={open} onOpenChange={onOpenChange} defaultOpen={defaultOpen}>
@@ -65,6 +66,13 @@ export function SessionInspector({
         className="flex w-72 flex-col gap-1 p-1"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
         // A fixture shows the popover at rest; opened from the keyboard, focus moves into it.
+        onCloseAutoFocus={(event) => {
+          const disclosure = taskDisclosure.current
+          taskDisclosure.current = undefined
+          if (!disclosure?.isConnected) return
+          event.preventDefault()
+          disclosure.focus({ preventScroll: true })
+        }}
         onOpenAutoFocus={defaultOpen ? stayOpen : undefined}
       >
         <Section label="Workspace">
@@ -77,7 +85,13 @@ export function SessionInspector({
               <TaskRow
                 key={task.id}
                 task={task}
-                onShow={onShowTask ? () => onShowTask(task.id) : undefined}
+                onShow={
+                  onShowTask &&
+                  (() => {
+                    taskDisclosure.current = onShowTask(task.id)
+                    onOpenChange?.(false)
+                  })
+                }
                 onStop={onStopTask ? () => onStopTask(task.id) : undefined}
               />
             ))}
@@ -121,7 +135,7 @@ function Row({
   children: ReactNode
 }) {
   return (
-    <div className={cn('menu-item select-text text-foreground', className)}>
+    <div className={cn('menu-item select-text! text-foreground', className)}>
       <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">{icon}</span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">{children}</span>
       {trailing}
@@ -184,7 +198,7 @@ function Changes({ view, onOpen }: { view: SessionInspectorView; onOpen?: () => 
       {body}
     </RowButton>
   ) : (
-    <div className="menu-item select-text text-foreground">{body}</div>
+    <div className="menu-item select-text! text-foreground">{body}</div>
   )
 }
 
@@ -197,7 +211,7 @@ function TaskRow({ task, onShow, onStop }: { task: InspectorTaskView; onShow?: (
   const meta = task.state === 'running' ? task.elapsedLabel : task.stopUnconfirmed ? 'stop not confirmed' : 'stopping'
   const spoken = task.state === 'running' ? `running ${meta}` : meta
   return (
-    <div className="group/task relative flex">
+    <div className="group/task relative flex items-center">
       <RowButton
         variant="menu"
         aria-label={`${task.label}, ${spoken}. Show in the conversation`}
@@ -224,7 +238,7 @@ function TaskRow({ task, onShow, onStop }: { task: InspectorTaskView; onShow?: (
           label={`Stop ${task.label}`}
           tooltip="Stop"
           onClick={onStop}
-          className="text-muted-foreground can-hover:absolute can-hover:top-0.5 can-hover:right-0.5 can-hover:opacity-0 can-hover:group-hover/task:opacity-100 can-hover:group-has-[:focus-visible]/task:opacity-100"
+          className="text-muted-foreground can-hover:absolute can-hover:right-2 can-hover:opacity-0 can-hover:group-hover/task:opacity-100 can-hover:group-has-[:focus-visible]/task:opacity-100"
         >
           <CircleStop />
         </IconButton>

@@ -30,10 +30,15 @@ export function backgroundTaskOutput(task: BackgroundTask, output: BackgroundTas
       ? { error: output.error }
       : output.loading || !output.revision
         ? { message: backgroundTaskOutputWording.loading }
-        : task.state.kind !== 'ended' && !task.outputWhileRunning && !output.tail
-          ? { message: backgroundTaskOutputWording.afterFinish }
+        : task.state.kind !== 'ended' && !task.outputWhileRunning && !output.tail && !droppedBytes
+          ? { message: backgroundTaskOutputWording.afterFinish(task.kind) }
           : !output.tail && !droppedBytes
-            ? { message: backgroundTaskOutputWording.empty }
+            ? {
+                message:
+                  task.state.kind === 'ended'
+                    ? backgroundTaskOutputWording.empty
+                    : backgroundTaskOutputWording.emptyWhileRunning
+              }
             : undefined
   }
 }

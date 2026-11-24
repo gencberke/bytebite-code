@@ -2,6 +2,7 @@ import { Eye, FilePen, Folder, Globe, Plug, Search, SquareTerminal, Wrench } fro
 import { useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
+import { Button } from '@/components/ui/button'
 import { CopyButton } from './copy-button'
 import { DisclosureRow } from './disclosure-row'
 import { prepareOutputLayout, type OutputLayoutKey } from './repeated-output-layout'
@@ -156,7 +157,8 @@ export function ToolDetailContent({
   copyDisabled = false,
   layoutKey,
   settledOutput = false,
-  status
+  status,
+  onRetryOutput
 }: {
   command?: string
   input?: string
@@ -166,6 +168,7 @@ export function ToolDetailContent({
   copyDisabled?: boolean
   layoutKey?: OutputLayoutKey
   settledOutput?: boolean
+  onRetryOutput?: () => void
   status?: { message: string } | { error: string }
 }) {
   const prefix = outputDroppedBytes
@@ -208,9 +211,16 @@ export function ToolDetailContent({
         ) : null}
       </div>
       {status ? (
-        <p role="status" className="px-3 py-2 text-xs text-chat-foreground-faint">
-          {'error' in status ? `Could not read output. ${status.error}` : status.message}
-        </p>
+        <div className="flex items-center gap-2 px-3 py-2">
+          <p role="status" className="min-w-0 text-xs text-chat-foreground-faint">
+            {'error' in status ? `Could not read output. ${status.error}` : status.message}
+          </p>
+          {'error' in status && onRetryOutput ? (
+            <Button variant="ghost" size="xs" onClick={onRetryOutput}>
+              Retry
+            </Button>
+          ) : null}
+        </div>
       ) : null}
       {displayed && (
         <pre

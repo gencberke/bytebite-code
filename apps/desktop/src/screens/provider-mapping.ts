@@ -7,6 +7,10 @@ import type { ProviderView } from '@/components/session-list/session-list-view'
 import { providerCapabilitiesLabel } from '../components/settings/provider-management-wording.ts'
 import { providerInstanceName } from '../components/status-bar/provider-update-wording.ts'
 
+export function providerDisplayName(provider: string) {
+  return provider === 'Claude' ? 'Claude Code' : provider
+}
+
 export function providerMark(name: string): ProviderView {
   return { name, mark: name === 'Codex' ? 'codex' : name === 'Claude' ? 'claude' : undefined }
 }

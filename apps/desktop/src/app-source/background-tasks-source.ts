@@ -22,6 +22,7 @@ export interface BackgroundTasksSource {
   ensureForItem(sessionId: string, itemId: string): Promise<void>
   ensureForTask(sessionId: string, taskId: string): Promise<void>
   readOutput(sessionId: string, taskId: string): BackgroundTaskOutputState
+  retryOutput(sessionId: string, taskId: string): void
   watchOutput(sessionId: string, taskId: string): () => void
   stopTask(sessionId: string, taskId: string, commandId: string): Promise<CommandReceipt>
   stopAllTasks(sessionId: string, commandId: string): Promise<CommandReceipt>

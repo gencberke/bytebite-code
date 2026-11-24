@@ -8,8 +8,10 @@ import { AnswerReplySlot, ReplyPlacement } from '@/components/session-timeline/r
 import { useHistoryText } from '@/app/use-history-text'
 import { HistoryMessage, HistoryReply } from './history-messages'
 import { HistoryNotices, HistoryOpeningNotice, HistoryPlans, HistoryWork, KeptBackgroundTasks } from './history-work'
-import { SessionBackgroundTaskEnd } from './session-background-tasks'
+import { SessionBackgroundTaskEnd, StandaloneBackgroundTaskEnds } from './session-background-tasks'
 import { HistoryReceipts } from './history-receipts'
+
+const noContinuedTasks: ReadonlySet<string> = new Set()
 
 export function HistoryTurn({
   history,
@@ -18,6 +20,7 @@ export function HistoryTurn({
   modelLabel,
   tokensLabel,
   attachments,
+  continuedTasks = noContinuedTasks,
   workFooter,
   artifacts,
   kept
@@ -28,6 +31,7 @@ export function HistoryTurn({
   modelLabel(id: string): string
   tokensLabel?: string
   attachments?: ReactNode
+  continuedTasks?: ReadonlySet<string>
   workFooter?: ReactNode
   artifacts?: ReactNode
   kept?: ReactNode
@@ -91,7 +95,7 @@ export function HistoryTurn({
           }
           kept={
             <>
-              <KeptBackgroundTasks sessionId={history.scope.sessionId} turnId={turn.id} />
+              {!active && <KeptBackgroundTasks sessionId={history.scope.sessionId} turnId={turn.id} />}
               {artifacts}
               <HistoryPlans history={history} turn={turn} />
               <HistoryNotices history={history} turn={turn} />
@@ -108,6 +112,15 @@ export function HistoryTurn({
                 </HistoryContent>
               ) : null}
             </>
+          }
+          footer={
+            !unsettled && (
+              <StandaloneBackgroundTaskEnds
+                sessionId={history.scope.sessionId}
+                turnId={turn.id}
+                continuedTasks={continuedTasks}
+              />
+            )
           }
           answer={
             final ? (

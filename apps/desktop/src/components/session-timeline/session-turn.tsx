@@ -14,11 +14,22 @@ type SessionTurnProps = {
   answer?: ReactNode
   /** The Turn's changes as one line under the reply (pending design; the app passes none yet). */
   changes?: ReactNode
+  /** Work outcomes shown below the answer and changes, even when folded. */
+  footer?: ReactNode
   defaultExpanded?: boolean
 }
 
 /** One Turn in the timeline. A running turn shows all its work; a settled one folds it. */
-export function SessionTurn({ user, bar, work, kept, answer, changes, defaultExpanded = false }: SessionTurnProps) {
+export function SessionTurn({
+  user,
+  bar,
+  work,
+  kept,
+  answer,
+  changes,
+  footer,
+  defaultExpanded = false
+}: SessionTurnProps) {
   const [expanded, setExpanded] = useState(defaultExpanded)
   const live = bar.status === 'working' || bar.status === 'stopping'
   const showWork = live || expanded
@@ -35,6 +46,7 @@ export function SessionTurn({ user, bar, work, kept, answer, changes, defaultExp
       {kept}
       {answer}
       {changes}
+      {footer}
     </section>
   )
 }

@@ -7,6 +7,7 @@ import type { SessionController } from '../src/app/session-controller'
 import type {
   BackgroundTask,
   Command,
+  EngineUpdate,
   HistoryItem,
   HistoryTextValue,
   SessionControl,
@@ -20,9 +21,12 @@ const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', i
 type CallArgs = { sessionId?: string; taskId?: string; countsOnly?: boolean }
 type Engine = {
   snapshot: Snapshot
-  addSession(id: string, options: { summary: Partial<SessionSummary> }): SessionSummary
+  addSession(id: string, options: { summary: Partial<SessionSummary>; status?: TurnOverview['status'] }): SessionSummary
   latestTurn(id: string): TurnOverview | null
   changeTurn(turn: TurnOverview): void
+  emit(update: EngineUpdate): void
+  items: Map<string, HistoryItem[]>
+  hold(name: string): { release(): void }
   handlers: Map<string, (args: CallArgs) => unknown>
   calls: { name: string; args: CallArgs }[]
   dispatched: Command[]
@@ -51,10 +55,10 @@ registerHooks({
 
 async function renderApp(t: TestContext) {
   const { window } = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
-  const scrolled: string[] = []
+  const scrolled: Array<{ id: string; block?: ScrollLogicalPosition }> = []
   window.HTMLElement.prototype.scrollTo = () => {}
-  window.HTMLElement.prototype.scrollIntoView = function () {
-    if (this.dataset.backgroundTaskId) scrolled.push(this.dataset.backgroundTaskId)
+  window.HTMLElement.prototype.scrollIntoView = function (options?: ScrollIntoViewOptions) {
+    if (this.dataset.backgroundTaskId) scrolled.push({ id: this.dataset.backgroundTaskId, block: options?.block })
   }
   window.matchMedia = (media) => ({
     matches: false,
@@ -124,7 +128,10 @@ test('the selected Session shows, opens, stops and follows background tasks thro
     harnessUrl
   )) as Harness
   const engine = new ScriptedEngine({ backgroundTaskSessions: ['server'] })
-  const server = engine.addSession('server', { summary: { workspace: '/projects/server' } })
+  const server = engine.addSession('server', {
+    status: 'working',
+    summary: { workspace: '/projects/server', provider: 'Claude' }
+  })
   engine.addSession('folder', { summary: { workspace: '/projects/folder' } })
   const stateFor = (patch: Partial<typeof server>, hasBackgroundTasks = true) =>
     sessionRow({ ...server, ...patch }, (id) => id, hasBackgroundTasks).state
@@ -133,7 +140,7 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   assert.equal(stateFor({ latestTurnStatus: 'failed' }), 'background')
   assert.equal(stateFor({ latestTurnStatus: 'working', pendingRequests: 1 }), 'needs-approval')
   assert.equal(stateFor({ latestTurnStatus: 'working', pendingRequests: 1, pendingQuestions: 1 }), 'needs-answer')
-  assert.equal(stateFor({}, false), 'done')
+  assert.equal(stateFor({ latestTurnStatus: 'completed' }, false), 'done')
   const job: BackgroundTask = {
     id: 'job',
     turnId: 'server-t1',
@@ -145,6 +152,19 @@ test('the selected Session shows, opens, stops and follows background tasks thro
     outputRevision: 'running',
     outputWhileRunning: false
   }
+  const owningTurn = engine.latestTurn(server.id)!
+  const start = historyItem(server.id, owningTurn.id, job.itemId!, 1, {
+    kind: 'commandExecution',
+    work: {
+      title: textValue('start:title', job.label),
+      status: 'running',
+      output: textValue('start:output', ''),
+      outputDroppedBytes: 0,
+      changeCount: 0
+    }
+  })
+  engine.items.set(owningTurn.id, [start])
+  engine.changeTurn({ ...owningTurn, itemCount: 2 })
   const ended: BackgroundTask = {
     ...job,
     id: 'older',
@@ -195,11 +215,12 @@ test('the selected Session shows, opens, stops and follows background tasks thro
     sessionId,
     tasks: sessionId !== server.id ? [] : taskId === ended.id ? [ended] : [job]
   }))
-  engine.handlers.set('read_background_task_output', ({ taskId }) =>
-    taskId === job.id
-      ? { tail: '', revision: 'running', droppedBytes: '0' }
-      : { tail: 'build failed', revision: 'ended', droppedBytes: '4' }
-  )
+  let failJobOutput = true
+  engine.handlers.set('read_background_task_output', ({ taskId }) => {
+    if (taskId !== job.id) return { tail: 'build failed', revision: 'ended', droppedBytes: '4' }
+    if (failJobOutput) throw new Error('Read interrupted')
+    return { tail: '', revision: 'running', droppedBytes: '0' }
+  })
   engine.handlers.set(
     'read_workspace_changes',
     ({ sessionId }) =>
@@ -245,19 +266,46 @@ test('the selected Session shows, opens, stops and follows background tasks thro
       target.click()
       await settle()
     })
+  const owningTurnElement = ui.container.querySelector('[data-turn-id="server-t1"]')!
+  const work = owningTurnElement.querySelector('[data-slot="turn-work"]')!
+  const running = work.querySelector('[data-background-task-id="job"]')!
+  const workingLine = work.querySelector('[data-slot="turn-activity-line"]')!
+  assert.ok(running && workingLine && running.compareDocumentPosition(workingLine) & 4)
+  assert.equal(owningTurnElement.querySelectorAll('[data-background-task-id="job"]').length, 1)
+  await ui.act(async () => {
+    engine.changeTurn({ ...engine.latestTurn(server.id)!, status: 'completed', settledAtMs: Date.now() })
+    engine.emit({ kind: 'sessionChanged', session: { ...queued, latestTurnStatus: 'completed' } })
+    await settle()
+  })
   const activeRow = ui.container.querySelector('[data-background-task-id="job"]')!
   assert.ok(activeRow, 'the task stays visible below the folded Turn')
+  assert.equal(activeRow.closest('[data-slot="turn-work"]'), null)
   assert.match(activeRow.textContent!, /running\s*\d+s/)
   assert.match(ui.container.querySelector('[data-session-row-id="server"]')!.textContent!, /Background tasks running/)
   assert.match(ui.container.textContent!, /Waiting for background tasks/)
-  await click(button('Stop tasks and send'))
+  assert.match(ui.container.textContent!, /Claude Code needs a restart\./)
+  const gate = engine.hold('dispatch')
+  t.after(() => gate.release())
+  const stopAndSend = button('Stop tasks and send')
+  await click(stopAndSend)
   assert.equal(engine.dispatched.at(-1)?.kind, 'stopAllBackgroundTasks')
+  assert.ok(stopAndSend.disabled)
+  assert.ok(stopAndSend.querySelector('[data-slot="spinner"]'))
+  await ui.act(async () => {
+    gate.release()
+    await settle()
+  })
+  assert.equal(stopAndSend.disabled, false)
 
   const readOutput = () => engine.calls.filter(({ name }) => name === 'read_background_task_output')
   assert.equal(readOutput().length, 0)
   const reveal = activeRow.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!
   await click(reveal)
   assert.equal(readOutput().at(-1)?.args.taskId, job.id)
+  assert.match(activeRow.textContent!, /Could not read output\. Read interrupted/)
+  failJobOutput = false
+  await click(button('Retry', activeRow))
+  assert.equal(readOutput().length, 2)
   assert.match(activeRow.textContent!, /Output appears when this command finishes/)
   assert.equal(activeRow.querySelector('[aria-label="Copy output"]'), null)
   await click(reveal)
@@ -294,7 +342,7 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   const inspector = () => ui.document.querySelector('[role="dialog"][aria-label="Session details"]')!
   const workspace = inspector().querySelector('[aria-label="Workspace"]')!
   assert.equal(workspace.querySelector('[title="/projects/server"]')?.textContent, 'server')
-  assert.ok(workspace.querySelector('[title="main"]')?.closest('.select-text'))
+  assert.ok(workspace.querySelector('[title="main"]')?.closest('[class~="select-text!"]'))
   assert.match(inspector().textContent!, /1 ended/)
   assert.match(inspector().textContent!, /A · High/)
   assert.match(inspector().textContent!, /Context not reported yet/)
@@ -304,8 +352,28 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   assert.equal(engine.dispatched.filter((command) => command.kind === 'stopBackgroundTask').length, 2)
   const show = inspector().querySelector<HTMLButtonElement>('button[aria-label$="Show in the conversation"]')!
   await click(show)
-  assert.deepEqual(ui.scrolled, [job.id])
-  await click(inspectorTrigger())
+  assert.deepEqual(ui.scrolled, [{ id: job.id, block: 'center' }])
+  await ui.act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  assert.ok(
+    ui.document.activeElement === reveal,
+    `focus landed on ${ui.document.activeElement?.outerHTML.slice(0, 200)}`
+  )
+  assert.ok(!inspector(), 'inspector closed')
+  await ui.act(async () => {
+    engine.emit({
+      kind: 'backgroundTaskChanged',
+      sessionId: server.id,
+      task: { ...job, id: 'off-window', label: 'off-window task', turnId: 'unloaded' }
+    })
+    await settle()
+  })
+  await click(button('Session details, 2 background tasks'))
+  await click(inspector().querySelector<HTMLButtonElement>('button[aria-label^="off-window task"]')!)
+  assert.ok(!inspector(), 'inspector closed')
+  assert.equal(ui.scrolled.length, 1)
+  await click(button('Session details, 2 background tasks'))
   await ui.act(async () => {
     engine.changeTurn({
       ...engine.latestTurn(server.id)!,
@@ -322,6 +390,36 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   assert.ok(engine.calls.some(({ name, args }) => name === 'read_workspace_changes' && args.countsOnly === false))
 
   await ui.act(async () => {
+    engine.emit({
+      kind: 'backgroundTaskChanged',
+      sessionId: server.id,
+      task: { ...job, state: { kind: 'ended', reason: 'exited', exitCode: 0, atMs: Date.now() } }
+    })
+    await settle()
+  })
+  const standalone = owningTurnElement.querySelector('[data-slot="background-task-end-line"]')!
+  assert.match(standalone.textContent!, /npm run dev exited with code 0/)
+  assert.equal(owningTurnElement.querySelector('[data-slot="turn-work"]'), null)
+  assert.ok(owningTurnElement.querySelector('[data-slot="session-turn"]')?.lastElementChild === standalone)
+  await ui.act(async () => {
+    engine.changeTurn(
+      turnOverview(server.id, 'job-continuation', 3, 'working', {
+        origin: 'provider',
+        userMessage: null,
+        backgroundTaskId: job.id
+      })
+    )
+    await settle()
+  })
+  assert.ok(
+    !owningTurnElement.querySelector('[data-slot="background-task-end-line"]'),
+    'the owning Turn omits the duplicate'
+  )
+  const continued = ui.container.querySelector('[data-turn-id="job-continuation"] [data-slot="session-turn"]')
+  assert.match(continued?.firstElementChild?.textContent ?? '', /npm run dev exited with code 0/)
+  assert.equal(ui.container.querySelectorAll('[data-slot="background-task-end-line"]').length, 2)
+
+  await ui.act(async () => {
     await app.controller.select('folder')
     await settle()
   })
@@ -334,7 +432,7 @@ test('the held queue preserves attachment inspection, captions, settings and del
   const ui = await renderApp(t)
   const { QueuedMessages } = await import('../src/components/composer/queued-messages')
   const actions: string[] = []
-  const render = (busy: boolean) =>
+  const render = (busy: boolean, reason?: string) =>
     ui.render(
       <QueuedMessages
         messages={[
@@ -350,10 +448,10 @@ test('the held queue preserves attachment inspection, captions, settings and del
         onSteer={() => assert.fail('held messages cannot steer after the Turn settles')}
         onDelete={(id) => actions.push(id)}
         onInspectAttachment={(id, attachment) => actions.push(`${id}:${attachment}`)}
-        held={{ reason: 'Codex needs a restart.', busy, onStopTasksAndSend: () => actions.push('stop') }}
+        held={{ reason, busy, onStopTasksAndSend: () => actions.push('stop') }}
       />
     )
-  await render(false)
+  await render(false, 'Codex needs a restart.')
   assert.match(ui.container.textContent!, /Waiting for background tasks/)
   assert.match(ui.container.textContent!, /Codex needs a restart/)
   assert.match(ui.container.textContent!, /Please reviewAttachment unavailable/)
@@ -369,4 +467,44 @@ test('the held queue preserves attachment inspection, captions, settings and del
   assert.deepEqual(actions, ['note:file', 'note', 'stop'])
   await render(true)
   assert.ok(stop.disabled)
+  assert.ok(stop.querySelector('[data-slot="spinner"]'))
+  assert.match(ui.container.textContent!, /Sends when they end\./)
+})
+
+test('empty background output describes when each kind can report output', async () => {
+  const { backgroundTaskOutput } = await import('../src/screens/background-task-mapping')
+  const task: BackgroundTask = {
+    id: 'task',
+    turnId: null,
+    itemId: null,
+    kind: 'command',
+    label: 'task',
+    startedAtMs: 0,
+    state: { kind: 'running' },
+    outputRevision: '1',
+    outputWhileRunning: false
+  }
+  const output = { tail: '', revision: '1', droppedBytes: '0', loading: false }
+  for (const [kind, noun] of [
+    ['command', 'command'],
+    ['agent', 'agent'],
+    ['other', 'task']
+  ] as const) {
+    assert.deepEqual(backgroundTaskOutput({ ...task, kind }, output).outputStatus, {
+      message: `Output appears when this ${noun} finishes.`
+    })
+  }
+  assert.deepEqual(backgroundTaskOutput({ ...task, outputWhileRunning: true }, output).outputStatus, {
+    message: 'No output yet.'
+  })
+  assert.deepEqual(
+    backgroundTaskOutput(
+      {
+        ...task,
+        state: { kind: 'ended', reason: 'exited', atMs: 0, exitCode: 0 }
+      },
+      output
+    ).outputStatus,
+    { message: 'No output reported.' }
+  )
 })

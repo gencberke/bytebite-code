@@ -1,6 +1,3 @@
-// Pending GEN-250 composites (not approved): background tasks in the conversation and a Turn the
-// provider began by itself, after the runtime spec (docs/specs/provider-runtime-lifetime.md).
-// Running tasks also show in the sidebar row and the Session popover, not above the composer.
 import type { ReactNode } from 'react'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'

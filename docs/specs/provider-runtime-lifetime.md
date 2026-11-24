@@ -107,6 +107,13 @@ settings the provider reports for the Turn are still verified as today.
 | Task running | The provider no longer lists it and reported no end | It ends as `unknown`. |
 | Turn active | The user stops the Turn | The Turn is interrupted. Running tasks are not stopped. |
 
+The conversation shows a running task at its original work item while its Turn
+is active. After the Turn settles, the row stays visible below the Turn line.
+When the task ends, its work row folds with the rest of the work. Its end line
+opens the provider-origin continuation, when present in the timeline, or sits
+below the owning Turn's answer and changes. Expanded task output can be retried
+after a read error.
+
 ### Continuation
 
 | State | Trigger | Result |

@@ -209,6 +209,11 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     return true
   }
 
+  retryOutput = (sessionId: string, taskId: string) => {
+    const watch = this.outputs.get(outputKey(sessionId, taskId))
+    if (this.epoch && watch?.count && watch.state.error !== undefined) this.refreshOutput(watch)
+  }
+
   watchOutput = (sessionId: string, taskId: string) => {
     if (this.closed) return () => {}
     const key = outputKey(sessionId, taskId)

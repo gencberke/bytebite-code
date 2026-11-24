@@ -51,13 +51,12 @@ export function SessionInspectorPane({
         })
       }
       onShowTask={(id) => {
-        const row = document.querySelector(`[data-background-task-id="${CSS.escape(id)}"]`)
-        if (!row) return
-        row.scrollIntoView({
+        const row = document.querySelector<HTMLElement>(`[data-background-task-id="${CSS.escape(id)}"]`)
+        row?.scrollIntoView({
           behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-          block: 'nearest'
+          block: 'center'
         })
-        onOpenChange(false)
+        return row?.querySelector<HTMLButtonElement>('button[aria-expanded]') ?? undefined
       }}
       onStopTask={
         backgroundTasks &&
