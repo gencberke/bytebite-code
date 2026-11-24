@@ -1,5 +1,6 @@
 mod approval;
 mod attached_input;
+mod background_task;
 mod command_output_tail;
 mod mcp_approval;
 #[cfg(feature = "measure")]
@@ -644,6 +645,13 @@ struct AttachedRuntime {
 
 #[async_trait]
 impl ProviderRuntime for AttachedRuntime {
+    fn set_background_channel(
+        &mut self,
+        channel: sphyrna_provider::background_task::BackgroundChannel,
+    ) {
+        self.runtime.tasks.channel = Some(channel);
+    }
+
     async fn attach(
         &mut self,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
@@ -658,7 +666,7 @@ impl ProviderRuntime for AttachedRuntime {
             )
             .await?;
         Ok(if self.thread.is_some() {
-            self.runtime.start_idle().await;
+            self.runtime.idle_without_task_owner().await;
             AttachmentStatus::Ready
         } else {
             AttachmentStatus::Ended(None)
@@ -684,7 +692,10 @@ impl ProviderRuntime for AttachedRuntime {
             events,
         )
         .await;
-        self.runtime.start_idle().await;
+        if matches!(result, Ok(Some(_))) {
+            self.runtime.tasks.schedule_scan();
+        }
+        self.runtime.idle_without_task_owner().await;
         result
     }
 

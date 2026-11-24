@@ -16,6 +16,11 @@ Entity updates identify their Session and carry one changed entity. Text and com
 
 A provider terminal event settles a Turn exactly once. Stop requests interruption and shows Stopping until terminal evidence; a completion racing Stop remains completion. Late output and repeated Stop cannot reopen or overwrite a terminal Turn. Launch, protocol or process failure settles failed with a useful error and retains accepted live output; no transport failure may leave a Turn indefinitely active. An adapter task that panics or is cancelled settles its Turn failed ("The provider stopped unexpectedly"), after the output it already passed on, and releases the Session's runtime, also while Stopping. While a settled Turn's runtime is still being released, the composer keeps the draft editable and shows "Cleaning up after the last turn…" in the send slot instead of offering a Send that does nothing; Queue stays available behind waiting entries. A Send waiting for its receipt shows "Sending…" with progress in the same slot at once, by keyboard or pointer, and does not imply acceptance. Requests become unanswerable when their live response path closes. [Codex](codex.md) describes approval and protocol behavior.
 
+Turn Stop leaves tracked background tasks running. Their state and output are
+Session-owned and remain readable after the originating Turn leaves the history
+window. Task Stop, runtime loss and Quit follow the
+[background task lifecycle](provider-runtime-lifetime.md#background-tasks).
+
 A healthy attachment stays ready across Turns under the [runtime lifetime
 rules](provider-runtime-lifetime.md#runtime-and-attachment). A quiet attachment
 allows Send. Quiet runtimes close without a notice

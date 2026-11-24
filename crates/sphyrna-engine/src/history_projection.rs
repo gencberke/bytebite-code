@@ -535,6 +535,12 @@ pub(super) fn prepare(
                 }
                 continue;
             }
+            EntityUpdate::BackgroundTaskChanged { session_id, record } => {
+                EngineUpdate::BackgroundTaskChanged {
+                    session_id: session_id.clone(),
+                    task: Box::new(record.task.clone()),
+                }
+            }
             EntityUpdate::DraftChanged { draft } => EngineUpdate::DraftChanged {
                 draft: draft.clone(),
             },

@@ -374,6 +374,7 @@ struct Peer {
     prompt: Option<String>,
     prompt_count: usize,
     settings_ack: Option<(String, String)>,
+    background_live: bool,
     descendant: Option<Child>,
 }
 
@@ -712,6 +713,41 @@ impl Peer {
                 std::process::exit(23);
             }
             eprintln!("Error: successful diagnostic sentinel");
+        }
+        if self.directory.join("background-tasks").exists() {
+            if self.prompt_count == 1 && self.options.resume.is_none() {
+                let tool = json!({"type":"tool_use","id":TOOL,"name":"Bash","input":{
+                    "command":"fixture job","description":"Fixture background command","run_in_background":true
+                }});
+                send(
+                    json!({"type":"assistant","uuid":INIT,"session_id":self.session,"parent_tool_use_id":null,
+                        "message":{"id":"background-origin","role":"assistant","content":[tool]}
+                    }),
+                )?;
+                send(
+                    json!({"type":"system","subtype":"background_tasks_changed","session_id":self.session,
+                        "tasks":[{"task_id":"background-1","task_type":"local_bash","description":"Fixture background command"}]
+                    }),
+                )?;
+                send(
+                    json!({"type":"system","subtype":"task_started","session_id":self.session,
+                        "task_id":"background-1","task_type":"local_bash","description":"Fixture background command",
+                        "is_backgrounded":true,"tool_use_id":TOOL
+                    }),
+                )?;
+                send(
+                    json!({"type":"user","session_id":self.session,"parent_tool_use_id":null,
+                        "message":{"role":"user","content":[{"type":"tool_result","tool_use_id":TOOL,"content":"Background task started"}]}
+                    }),
+                )?;
+                self.background_live = true;
+            }
+            if !self.directory.join("leave-turn-active").exists() {
+                text_start(&self.session)?;
+                finish_text(&self.session, &self.options.model)?;
+                self.finished = true;
+            }
+            return Ok(true);
         }
         match self.scenario {
             Scenario::Text | Scenario::Resume | Scenario::BadAuth | Scenario::CatalogFailure => {
@@ -1221,6 +1257,29 @@ impl Peer {
                             )?;
                         }
                     }
+                    Some("get_task_output") if self.directory.join("background-tasks").exists() => {
+                        assert_eq!(frame["request"]["task_id"], "background-1");
+                        self.turn_wire(json!({"event":"task-output","id":id}))?;
+                        if self.background_live {
+                            control_response(
+                                id,
+                                json!({"output":"running fixture","total_bytes":15}),
+                            )?;
+                        } else {
+                            let output = "é".repeat(140_000) + " finished in Claude";
+                            let size = output.len();
+                            control_response(id, json!({"output":output,"total_bytes":size}))?;
+                        }
+                    }
+                    Some("stop_task") if self.directory.join("background-tasks").exists() => {
+                        assert_eq!(frame["request"]["task_id"], "background-1");
+                        self.turn_wire(json!({"event":"task-stop","id":id}))?;
+                        if self.directory.join("ignore-task-stop").exists() {
+                            return Ok(true);
+                        }
+                        self.end_background("stopped")?;
+                        control_response(id, json!({}))?;
+                    }
                     Some("interrupt") if self.active && !self.finished && !self.stopping => {
                         self.stopping = true;
                         if self.scenario == Scenario::StopSuccess {
@@ -1246,7 +1305,27 @@ impl Peer {
         Ok(true)
     }
 
+    fn end_background(&mut self, status: &str) -> Result<(), String> {
+        self.background_live = false;
+        send(
+            json!({"type":"system","subtype":"background_tasks_changed","session_id":self.session,"tasks":[]}),
+        )?;
+        send(
+            json!({"type":"system","subtype":"task_notification","session_id":self.session,
+                "task_id":"background-1","status":status,"exit_code":if status == "completed" {Some(0)} else {None},
+                "tool_use_id":TOOL
+            }),
+        )
+    }
+
     fn release_gates(&mut self) -> Result<(), String> {
+        if self.background_live && self.directory.join("finish-background").exists() {
+            self.end_background("completed")?;
+        }
+        if self.background_live && self.directory.join("lose-background").exists() {
+            std::process::exit(23);
+        }
+
         if let Some((_, kind)) = &self.settings_ack
             && self.directory.join(format!("release-{kind}")).exists()
         {
@@ -1391,6 +1470,7 @@ fn run() -> Result<(), String> {
         prompt: None,
         prompt_count: 0,
         settings_ack: None,
+        background_live: false,
         descendant: None,
     };
     let (sender, receiver) = mpsc::channel();

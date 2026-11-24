@@ -1507,3 +1507,346 @@ async fn a_claude_account_without_plan_limits_reports_none() {
     assert!(limits.windows.is_empty());
     engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn background_output_and_end_are_routed_while_claude_acknowledges_settings() {
+    use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState, EngineUpdate};
+
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("background-tasks"), "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let first = engine.detail(&session).unwrap().session.turns.remove(0);
+    assert_eq!(first.status, TurnStatus::Completed, "{:?}", first.error);
+    let mut subscription = engine.subscribe();
+    let snapshot = engine.read_background_tasks(&session).unwrap();
+    assert_eq!(snapshot.tasks.len(), 1);
+    let task = &snapshot.tasks[0];
+    assert_eq!(task.state, BackgroundTaskState::Running);
+    assert_eq!(
+        task.turn_id.as_deref(),
+        Some(
+            engine.detail(&session).unwrap().session.turns[0]
+                .id
+                .as_str()
+        )
+    );
+    let item = task.item_id.as_ref().expect("task origin Item");
+    assert_eq!(
+        engine
+            .read_background_tasks_for_item(&session, item)
+            .unwrap()
+            .tasks,
+        snapshot.tasks
+    );
+    assert!(
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .has_background_tasks
+            .unwrap()
+    );
+
+    let task_id = task.id.clone();
+    let output = || {
+        engine
+            .read_background_task_output(&session, &task_id)
+            .unwrap()
+    };
+    let initial = output();
+    wait(|| output().tail == "running fixture").await;
+    assert_ne!(initial.revision, output().revision);
+    assert_eq!(
+        journal(&fixture.control, "turn-wire.jsonl")
+            .iter()
+            .filter(|event| event["event"] == "task-output")
+            .count(),
+        1
+    );
+
+    fs::write(fixture.control.join("hold-settings-acks"), "").unwrap();
+    select_model(&engine, &session, "background-settings", "haiku", "high");
+    follow(&engine, &session, "background-settings-follow-up");
+    wait(|| {
+        journal(&fixture.control, "turn-wire.jsonl")
+            .iter()
+            .any(|e| e["event"] == "settings-request")
+    })
+    .await;
+    assert_eq!(prompts(&fixture.control).len(), 1);
+    fs::write(fixture.control.join("finish-background"), "").unwrap();
+    wait(|| output().tail.ends_with(" finished in Claude")).await;
+    let final_output = output();
+    assert!(final_output.tail.len() <= 256 * 1024);
+    assert_eq!(
+        final_output.dropped_bytes.parse::<usize>().unwrap() + final_output.tail.len(),
+        280_000 + " finished in Claude".len()
+    );
+    let ended = engine.read_background_tasks(&session).unwrap();
+    assert!(matches!(
+        ended.tasks[0].state,
+        BackgroundTaskState::Ended {
+            reason: BackgroundTaskEnd::Exited,
+            exit_code: Some(0),
+            ..
+        }
+    ));
+    assert_eq!(ended.tasks[0].output_revision, final_output.revision);
+    assert!(
+        !engine
+            .read_session_control(&session)
+            .unwrap()
+            .has_background_tasks
+            .unwrap()
+    );
+    let mut task_sequences = Vec::new();
+    while let Ok(event) = subscription.events.try_recv() {
+        if matches!(event.update, EngineUpdate::BackgroundTaskChanged { .. }) {
+            task_sequences.push(event.sequence);
+        }
+    }
+    assert!(task_sequences.len() >= 3);
+    assert!(
+        task_sequences
+            .windows(2)
+            .all(|window| window[0] < window[1])
+    );
+    assert!(
+        task_sequences
+            .iter()
+            .all(|sequence| *sequence > snapshot.sequence)
+    );
+    assert!(
+        engine
+            .read_background_task_output("another-session", &task_id)
+            .is_err()
+    );
+
+    fs::write(fixture.control.join("release-apply_flag_settings"), "").unwrap();
+    wait_turn(&engine, &session, 2).await;
+    assert_eq!(
+        prompts(&fixture.control)[0]["pid"],
+        prompts(&fixture.control)[1]["pid"]
+    );
+    engine.shutdown().await;
+    drop(engine);
+    let reopened = fixture.open("claude");
+    assert_eq!(
+        reopened
+            .read_background_task_output(&session, &task_id)
+            .unwrap(),
+        final_output
+    );
+    assert_eq!(
+        reopened.read_background_tasks(&session).unwrap().tasks[0],
+        ended.tasks[0]
+    );
+    reopened.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unconfirmed_task_stop_keeps_claude_pinned_until_stop_all_releases_it() {
+    use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState};
+
+    let fixture = Fixture::new();
+    for file in ["background-tasks", "ignore-task-stop"] {
+        fs::write(fixture.control.join(file), "").unwrap();
+    }
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let task = || {
+        engine
+            .read_background_tasks(&session)
+            .unwrap()
+            .tasks
+            .remove(0)
+    };
+    let running = task();
+    assert!(
+        engine
+            .dispatch(Command::StopBackgroundTask {
+                command_id: "first-task-stop".into(),
+                session_id: session.clone(),
+                task_id: running.id,
+            })
+            .accepted
+    );
+    wait(|| task().state == BackgroundTaskState::Stopping { timed_out: true }).await;
+    assert!(
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .has_background_tasks
+            .unwrap()
+    );
+    assert_eq!(prompts(&fixture.control).len(), 1);
+    assert!(
+        engine
+            .dispatch(Command::StopAllBackgroundTasks {
+                command_id: "all-task-stop".into(),
+                session_id: session.clone(),
+            })
+            .accepted
+    );
+    wait(|| {
+        matches!(
+            task().state,
+            BackgroundTaskState::Ended {
+                reason: BackgroundTaskEnd::Stopped,
+                ..
+            }
+        )
+    })
+    .await;
+    assert!(
+        !engine
+            .read_session_control(&session)
+            .unwrap()
+            .has_background_tasks
+            .unwrap()
+    );
+    assert!(engine.detail(&session).unwrap().session.turns[0].status == TurnStatus::Completed);
+    follow(&engine, &session, "after-stop-all");
+    wait_turn(&engine, &session, 2).await;
+    assert_ne!(
+        prompts(&fixture.control)[0]["pid"],
+        prompts(&fixture.control)[1]["pid"]
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_claude_exit_marks_background_work_lost_across_relaunch() {
+    use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState};
+
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("background-tasks"), "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    assert_eq!(
+        engine.read_background_tasks(&session).unwrap().tasks[0].state,
+        BackgroundTaskState::Running
+    );
+    fs::write(fixture.control.join("lose-background"), "").unwrap();
+    let ended = || {
+        engine
+            .read_background_tasks(&session)
+            .unwrap()
+            .tasks
+            .remove(0)
+    };
+    wait(|| {
+        matches!(
+            ended().state,
+            BackgroundTaskState::Ended {
+                reason: BackgroundTaskEnd::Lost,
+                ..
+            }
+        )
+    })
+    .await;
+    let lost = ended();
+    assert_eq!(engine.detail(&session).unwrap().session.turns.len(), 1);
+    assert_eq!(
+        engine.detail(&session).unwrap().session.turns[0].status,
+        TurnStatus::Completed
+    );
+    engine.shutdown().await;
+    drop(engine);
+
+    let reopened = fixture.open("claude");
+    assert_eq!(
+        reopened.read_background_tasks(&session).unwrap().tasks,
+        vec![lost]
+    );
+    assert_eq!(
+        reopened
+            .read_session_control(&session)
+            .unwrap()
+            .has_background_tasks,
+        Some(false)
+    );
+    follow(&reopened, &session, "resume-after-loss");
+    wait_turn(&reopened, &session, 2).await;
+    assert_eq!(
+        reopened.detail(&session).unwrap().session.turns[1].status,
+        TurnStatus::Completed
+    );
+    reopened.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_holds_a_launch_setting_change_until_its_task_and_final_output_finish() {
+    use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState};
+
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("background-tasks"), "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let task = engine
+        .read_background_tasks(&session)
+        .unwrap()
+        .tasks
+        .remove(0);
+
+    select_mode(
+        &engine,
+        &session,
+        "background-plan",
+        "manual",
+        InteractionMode::Plan,
+    );
+    let receipt = engine.dispatch(Command::SendMessage {
+        command_id: "held-plan-turn".into(),
+        session_id: session.clone(),
+        text: "Plan the next change".into(),
+    });
+    assert!(receipt.accepted && receipt.turn_id.is_none(), "{receipt:?}");
+    let control = engine.read_session_control(&session).unwrap();
+    assert_eq!(control.waiting_for_background_tasks, Some(true));
+    assert_eq!(control.summary.queue.entries.len(), 1);
+    assert_eq!(prompts(&fixture.control).len(), 1);
+
+    fs::write(fixture.control.join("finish-background"), "").unwrap();
+    wait_turn(&engine, &session, 2).await;
+    let all = prompts(&fixture.control);
+    assert_ne!(all[0]["pid"], all[1]["pid"]);
+    assert_ne!(all[0]["disallowedTools"], all[1]["disallowedTools"]);
+    assert_eq!(all[0]["session"], all[1]["session"]);
+    let record = engine
+        .read_background_tasks(&session)
+        .unwrap()
+        .tasks
+        .remove(0);
+    assert!(matches!(
+        record.state,
+        BackgroundTaskState::Ended {
+            reason: BackgroundTaskEnd::Exited,
+            exit_code: Some(0),
+            ..
+        }
+    ));
+    assert!(
+        engine
+            .read_background_task_output(&session, &task.id)
+            .unwrap()
+            .tail
+            .ends_with(" finished in Claude")
+    );
+    assert_eq!(
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .waiting_for_background_tasks,
+        Some(false)
+    );
+    engine.shutdown().await;
+}

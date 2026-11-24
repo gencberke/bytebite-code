@@ -1,4 +1,5 @@
 mod attached_input;
+mod background_task;
 mod compatibility;
 mod mcp_approval;
 mod model_name;
@@ -668,6 +669,14 @@ struct AttachedRuntime {
 
 #[async_trait]
 impl ProviderRuntime for AttachedRuntime {
+    fn set_background_channel(
+        &mut self,
+        channel: sphyrna_provider::background_task::BackgroundChannel,
+    ) {
+        self.runtime.tasks.channel = Some(channel);
+        self.runtime.tasks.conversation = Some(self.reference.clone());
+    }
+
     async fn attach(
         &mut self,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
@@ -684,7 +693,7 @@ impl ProviderRuntime for AttachedRuntime {
         verify_mode(&init, self.launch_mode)?;
         self.catalog = init["models"].take();
         turn_settings::resolve(&self.catalog, &self.launch.model_selection)?;
-        self.runtime.start_idle().await;
+        self.runtime.idle_without_task_owner().await;
         Ok(AttachmentStatus::Ready)
     }
 
@@ -700,8 +709,7 @@ impl ProviderRuntime for AttachedRuntime {
                 mode.reported()
             )));
         }
-        let result = self
-            .settings
+        self.settings
             .apply(
                 &mut self.runtime,
                 &self.catalog,
@@ -709,11 +717,7 @@ impl ProviderRuntime for AttachedRuntime {
                 mode,
                 controls,
             )
-            .await;
-        if !matches!(result, Ok(FollowupSettings::Ready)) {
-            self.runtime.start_idle().await;
-        }
-        result
+            .await
     }
 
     async fn send_turn(
@@ -723,8 +727,9 @@ impl ProviderRuntime for AttachedRuntime {
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Option<TurnEnd>, String> {
         let result = run_turn(self, &request, controls, events).await;
+        self.runtime.task_origin_active = false;
+        self.runtime.idle_without_task_owner().await;
         self.prompted = true;
-        self.runtime.start_idle().await;
         result
     }
 
@@ -813,9 +818,10 @@ async fn run_turn(
         return Err("Claude settings were not acknowledged before this Turn".into());
     }
     // A fresh prompt uuid per Turn lets Claude Code echo it on this prompt's frames.
-    rt.discard_before_prompt().await?;
+    rt.drain_before_prompt().await?;
     let mut prompt = prompt_result::Prompt::new();
     rt.write(&json!({"type":"user","uuid":prompt.uuid(),"message":{"role":"user","content":attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null})).await?;
+    rt.task_origin_active = true;
     // Whether a completed root reply reached the Turn; streaming alone is provisional.
     let mut answered = false;
     let mut verified = false;
@@ -931,7 +937,13 @@ async fn run_turn(
                     }
                 }
             },
-            Incoming::Deadline => return Ok(Some(TurnEnd::closing(Outcome::Interrupted))),
+            Incoming::Deadline => {
+                return Ok(Some(if rt.tasks.retire() {
+                    Outcome::Interrupted.into()
+                } else {
+                    TurnEnd::closing(Outcome::Interrupted)
+                }));
+            }
             Incoming::StartupDeadline => {
                 let _ = rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await;
                 return Err("Claude did not confirm the workspace and model in time".into());

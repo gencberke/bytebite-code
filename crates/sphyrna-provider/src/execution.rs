@@ -97,6 +97,8 @@ pub enum FollowupSettings {
 
 #[async_trait]
 pub trait ProviderRuntime: Send {
+    fn set_background_channel(&mut self, _channel: crate::background_task::BackgroundChannel) {}
+
     /// Bind the Session's conversation before writing its first input.
     /// Startup uses the impending Turn's control path.
     async fn attach(

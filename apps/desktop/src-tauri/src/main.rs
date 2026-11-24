@@ -3,11 +3,12 @@ use sphyrna_claude::ExecutableSearch as ClaudeExecutableSearch;
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::WorkspaceChangesSnapshot;
 use sphyrna_contracts::{
-    Command, CommandReceipt, ConnectionEvent, EditorOpenRequest, EditorOpenResult,
-    HistoryFileChange, HistoryItem, HistoryItemCollection, HistoryPage, HistoryQuestionAnswer,
-    HistoryQuestionSelection, HistoryReadError, HistoryReadErrorCode, HistoryRequest,
-    HistoryTextChunk, HistoryTextRef, HistoryTextWindow, HistoryWindow, LocalErrorLogSnapshot,
-    SessionControl, SettingsSnapshot, Snapshot, TurnOverview, UsageHistory, UsageHistoryQuery,
+    BackgroundTaskOutput, BackgroundTasksSnapshot, Command, CommandReceipt, ConnectionEvent,
+    EditorOpenRequest, EditorOpenResult, HistoryFileChange, HistoryItem, HistoryItemCollection,
+    HistoryPage, HistoryQuestionAnswer, HistoryQuestionSelection, HistoryReadError,
+    HistoryReadErrorCode, HistoryRequest, HistoryTextChunk, HistoryTextRef, HistoryTextWindow,
+    HistoryWindow, LocalErrorLogSnapshot, SessionControl, SettingsSnapshot, Snapshot, TurnOverview,
+    UsageHistory, UsageHistoryQuery,
 };
 use sphyrna_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
 use sphyrna_provider::Provider;
@@ -178,6 +179,33 @@ async fn read_session_control(
     let session = session_id.clone();
     history_worker(session_id, move || engine.read_session_control(&session)).await
 }
+#[tauri::command]
+async fn read_background_tasks(
+    engine: State<'_, Engine>,
+    session_id: String,
+    item_id: Option<String>,
+) -> Result<BackgroundTasksSnapshot, HistoryReadError> {
+    let engine = engine.inner().clone();
+    history_worker(session_id.clone(), move || match item_id {
+        Some(item) => engine.read_background_tasks_for_item(&session_id, &item),
+        None => engine.read_background_tasks(&session_id),
+    })
+    .await
+}
+
+#[tauri::command]
+async fn read_background_task_output(
+    engine: State<'_, Engine>,
+    session_id: String,
+    task_id: String,
+) -> Result<BackgroundTaskOutput, HistoryReadError> {
+    let engine = engine.inner().clone();
+    history_worker(session_id.clone(), move || {
+        engine.read_background_task_output(&session_id, &task_id)
+    })
+    .await
+}
+
 #[tauri::command]
 async fn read_session_history(
     engine: State<'_, Engine>,
@@ -419,6 +447,8 @@ fn main() {
             read_workspace_changes,
             read_session_control,
             read_session_history,
+            read_background_tasks,
+            read_background_task_output,
             read_turn_items,
             read_turn_requests,
             read_request_questions,

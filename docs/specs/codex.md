@@ -283,6 +283,11 @@ native light/dark and full/reduced motion, including keyboard focus.
 
 Events that name another Codex thread, such as one of Codex's own subagents, do not belong to the Turn: notifications are ignored and blocking requests receive a JSON-RPC error, and the Turn continues (T3 Code `bbdc7dc`, `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`, which ignores item events without a matching Turn context and answers approval requests without one with a protocol error). On the Session's own thread, a late item, delta, error or `turn/completed` notification that names an earlier Turn is ignored before it changes the current Turn; a blocking request, or a `serverRequest/resolved`, that names another Turn still fails it. Unsupported nonblocking activity becomes a notice and the Turn continues; an unsupported blocking request fails explicitly with bounded cleanup, never silently grants or hangs; how this compares with Claude Code is in [Provider registry](provider-registry.md#requests-a-turn-does-not-own). Command output retains its most recent 8 MiB and a dropped-byte marker. The separate 8 MiB JSON frame guard fails an oversized frame. Long reasoning, commands and human approval waits do not inherit a short output-idle timeout.
 
+Background terminal notifications also update a Session-owned task, including
+after the originating Turn settles. Its output tail and Stop have their own
+bounds and scope. A Turn-scoped native grant retires the attachment for further
+prompts while existing tasks drain. See [runtime lifetime](provider-runtime-lifetime.md#slice-5-engine-and-host).
+
 
 ## Draft question adapter boundary
 

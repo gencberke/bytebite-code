@@ -166,9 +166,9 @@ impl HistoryStore {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 9 {
+        if version > 10 {
             return Err(format!(
-                "History schema {version} is newer than supported schema 9"
+                "History schema {version} is newer than supported schema 10"
             ));
         }
         if version == 0 {
@@ -254,6 +254,8 @@ impl HistoryStore {
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
+            tx.execute_batch(super::background_task_store::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 2 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -269,6 +271,8 @@ impl HistoryStore {
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
+            tx.execute_batch(super::background_task_store::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 3 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -282,6 +286,8 @@ impl HistoryStore {
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
+            tx.execute_batch(super::background_task_store::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 4 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -293,6 +299,8 @@ impl HistoryStore {
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
+            tx.execute_batch(super::background_task_store::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 5 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -302,6 +310,8 @@ impl HistoryStore {
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
+            tx.execute_batch(super::background_task_store::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 6 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -309,16 +319,27 @@ impl HistoryStore {
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
+            tx.execute_batch(super::background_task_store::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 7 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
+            tx.execute_batch(super::background_task_store::SCHEMA)
+                .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 8 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             tx.execute_batch(super::attachments::SCHEMA)
+                .map_err(|e| e.to_string())?;
+            tx.execute_batch(super::background_task_store::SCHEMA)
+                .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 9 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            tx.execute_batch(super::background_task_store::SCHEMA)
                 .map_err(|e| e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
         }
@@ -648,6 +669,11 @@ pub(super) fn write_current_update(
     match update {
         EntityUpdate::TurnChanged { .. } | EntityUpdate::ItemChanged { .. } => Ok(()),
         EntityUpdate::SessionRemoved { session_id } => {
+            tx.execute(
+                "DELETE FROM background_tasks WHERE session_id=?1",
+                [session_id],
+            )
+            .map_err(|e| e.to_string())?;
             tx.execute("DELETE FROM requests WHERE session_id=?1", [session_id])
                 .map_err(|e| e.to_string())?;
             tx.execute("DELETE FROM receipts WHERE session_id=?1", [session_id])
@@ -674,6 +700,7 @@ fn write_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), Strin
             "INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![super::provider_profiles::SETTING_KEY, json(&serde_json::json!({ "active": active, "retired": retired }))?],
         ),
+        EntityUpdate::BackgroundTaskChanged { session_id, record } => return super::background_task_store::write_task(tx, session_id, record),
         EntityUpdate::SettingChanged { setting } => tx.execute("INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![setting.key, json(&setting.value)?]),
         EntityUpdate::SettingRemoved { key } => tx.execute("DELETE FROM settings WHERE key=?1", [key]),
         EntityUpdate::ProjectChanged { project } => tx.execute("INSERT INTO projects VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET root=excluded.root,position=excluded.position,payload=excluded.payload", params![project.id, project.root, project.position, json(project)?]),
@@ -973,7 +1000,7 @@ mod tests {
                     .connection
                     .pragma_query_value(None, "user_version", |r| r.get(0))
                     .unwrap();
-                assert_eq!(version, 9);
+                assert_eq!(version, 10);
             }
         }
     }
@@ -1041,7 +1068,7 @@ mod tests {
                     .connection
                     .pragma_query_value(None, "user_version", |r| r.get(0))
                     .unwrap();
-                assert_eq!(migrated, 9);
+                assert_eq!(migrated, 10);
             }
         }
     }
@@ -1125,7 +1152,7 @@ mod tests {
                 .connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 9);
+            assert_eq!(version, 10);
             for table in ["projection", "events", "effects"] {
                 assert!(
                     store

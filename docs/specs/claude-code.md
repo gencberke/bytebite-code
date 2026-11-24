@@ -189,6 +189,11 @@ are launch arguments.
 | Closing | Owned process tree confirmed gone | Gone | Remove the owned-runtime record. |
 | Cleaning | Cleanup fails | Blocked | Record kept; new work blocked until recovery succeeds |
 
+Claude's background roster and task notifications update a separate Session
+task even during live settings acknowledgement and after the originating Turn
+settles. Turn Stop interrupts the prompt. Task Stop and output use Claude's
+task controls. See [runtime lifetime](provider-runtime-lifetime.md#slice-5-engine-and-host).
+
 ## Result correlation
 
 Each Turn's user message carries a fresh prompt `uuid`. Claude Code versions

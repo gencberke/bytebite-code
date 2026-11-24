@@ -34,6 +34,12 @@ impl Engine {
         generation: Option<RuntimeGeneration>,
         event: ProviderEvent,
     ) {
+        if let ProviderEvent::BackgroundTask { event } = event {
+            if let Some(generation) = generation {
+                self.ingest_background_task(session_id, Some(turn_id), generation, event);
+            }
+            return;
+        }
         let Ok(mut state) = self.0.lock_state() else {
             return;
         };
@@ -206,6 +212,7 @@ impl Engine {
             // Handled before this match; nothing more to record.
             | ProviderEvent::SteerResult { .. }
             | ProviderEvent::UsageLimitsUpdated { .. } => return,
+            ProviderEvent::BackgroundTask { .. } => unreachable!("handled before Turn ingestion"),
             ProviderEvent::TasksUpdated { tasks } => {
                 if !tasks.is_valid()
                     || turn

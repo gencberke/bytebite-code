@@ -1,5 +1,6 @@
 //! Session attachment admission, idle eviction and generation-fenced cleanup.
 
+use super::background_tasks::RuntimeTasks;
 use super::{
     AdmissionResult, Engine, Inner, PreparedVersion, Runtime, RuntimeTurn, State, close_requests,
     revoke,
@@ -7,6 +8,7 @@ use super::{
 use sphyrna_contracts::{EntityUpdate, RequestStatus};
 use sphyrna_provider::{
     Provider, ProviderControl, RuntimeGeneration, RuntimeLaunch, TurnRequest,
+    background_task::BackgroundChannel,
     execution::{FollowupSettings, RuntimeReuseKey, drive_runtime_turn, publish_terminal},
     protocol::{Outcome, ProviderEvent},
 };
@@ -44,12 +46,15 @@ struct LaunchIdentity {
 
 pub(super) struct Attachment {
     identity: Option<LaunchIdentity>,
-    stale: bool,
+    pub(super) stale: bool,
     // Sequence breaks ties when several Turns settle at the same clock instant.
     quiet_since: Option<(Instant, u32)>,
     wake: Arc<Notify>,
     next: Option<AdmittedTurn>,
     pub(super) finished: watch::Receiver<bool>,
+    pub(super) tasks: RuntimeTasks,
+    pub(super) live_tasks: usize,
+    pub(super) queue_waits_for_tasks: bool,
 }
 
 impl State {
@@ -71,14 +76,50 @@ impl State {
         attachment.quiet_since
     }
 
+    fn task_pinned(&self, session: &str) -> bool {
+        self.runtime(session)
+            .and_then(|r| r.attachment.as_ref())
+            .is_some_and(|attachment| {
+                attachment.live_tasks != 0 || !attachment.tasks.final_outputs.is_empty()
+            })
+    }
+
     fn attachment_pinned(&self, session_id: &str) -> bool {
-        self.sessions
-            .get(session_id)
-            .is_some_and(|session| session.summary.pending_requests != 0)
+        self.task_pinned(session_id)
+            || self
+                .sessions
+                .get(session_id)
+                .is_some_and(|session| session.summary.pending_requests != 0)
     }
 }
 
 impl Engine {
+    pub(super) fn must_wait_for_background(
+        &self,
+        state: &State,
+        session: &str,
+        launch: &RuntimeLaunch,
+        prepared: &PreparedVersion,
+    ) -> bool {
+        if !state.task_pinned(session) {
+            return false;
+        }
+        let version = match &prepared.result {
+            AdmissionResult::Completed(Ok(Some(version))) => Some(version.version.clone()),
+            _ => None,
+        };
+        let identity = prepared
+            .provider
+            .runtime_reuse_key(launch)
+            .map(|key| LaunchIdentity { key, version });
+        state
+            .runtime(session)
+            .and_then(|runtime| runtime.attachment.as_ref())
+            .is_some_and(|attachment| {
+                attachment.stale || attachment.identity.is_none() || attachment.identity != identity
+            })
+    }
+
     pub(super) fn admit_runtime_turn(
         &self,
         state: &mut State,
@@ -150,6 +191,7 @@ impl Engine {
         let wake = Arc::new(Notify::new());
         let (shutdown, close) = oneshot::channel();
         let (completion, finished) = watch::channel(false);
+        let (task_controls, receive_tasks) = mpsc::unbounded_channel();
         let title_seed = (admitted.launch.conversation_reference.is_none()
             && !admitted.request.text.trim().is_empty())
         .then(|| admitted.request.text.clone());
@@ -166,6 +208,7 @@ impl Engine {
                 admitted,
                 worker_wake,
                 close,
+                receive_tasks,
             ))
             .await;
             Self::attachment_ended(&engine, &target, generation, result);
@@ -187,6 +230,9 @@ impl Engine {
                     wake,
                     next: None,
                     finished,
+                    tasks: RuntimeTasks::new(task_controls),
+                    live_tasks: 0,
+                    queue_waits_for_tasks: false,
                 }),
             },
         );
@@ -201,6 +247,9 @@ impl Engine {
         first: AdmittedTurn,
         wake: Arc<Notify>,
         mut close: oneshot::Receiver<()>,
+        task_controls: mpsc::UnboundedReceiver<
+            sphyrna_provider::background_task::BackgroundControl,
+        >,
     ) -> Result<(), String> {
         let generation = first.launch.generation;
         let provider = first.provider.clone();
@@ -231,6 +280,14 @@ impl Engine {
                     engine.fail_runtime_turn(&session_id, &first.id, generation, error);
                 }
                 return Ok(());
+            }
+        };
+        runtime.set_background_channel(BackgroundChannel::new(task_controls, sender.clone()));
+        let ingest_idle = |event| {
+            if let ProviderEvent::BackgroundTask { event } = event
+                && let Some(inner) = engine.upgrade()
+            {
+                Self(inner).ingest_background_task(&session_id, None, generation, event);
             }
         };
         let mut turn = (first.id, first.request, first.controls);
@@ -312,6 +369,9 @@ impl Engine {
                     biased;
                     _ = &mut close => break 'turns,
                     _ = wake.notified() => {
+                        while let Ok(event) = receiver.try_recv() {
+                            ingest_idle(event);
+                        }
                         let next = engine.upgrade().and_then(|inner| {
                             let mut state = inner.lock_state().ok()?;
                             let current = state.runtime_mut(&session_id)?;
@@ -324,13 +384,30 @@ impl Engine {
                             let settings = tokio::select! {
                                 biased;
                                 _ = &mut close => break 'turns,
-                                result = runtime.apply_followup_settings(&next.request, &mut next.controls) => result,
+                                result = async {
+                                    let settings = runtime.apply_followup_settings(&next.request, &mut next.controls);
+                                    tokio::pin!(settings);
+                                    loop {
+                                        tokio::select! {
+                                            biased;
+                                            Some(event) = receiver.recv() => ingest_idle(event),
+                                            result = &mut settings => break result,
+                                        }
+                                    }
+                                } => result,
                             };
+                            while let Ok(event) = receiver.try_recv() {
+                                ingest_idle(event);
+                            }
                             let Some(inner) = engine.upgrade() else { break 'turns };
                             let engine = Self(inner);
                             match settings {
                                 Ok(FollowupSettings::Ready) => {
-                                    break 'idle_result (next.id, next.request, next.controls);
+                                    if engine.attachment_ready_to_prompt(&session_id, generation) {
+                                        break 'idle_result (next.id, next.request, next.controls);
+                                    }
+                                    engine.fail_runtime_turn(&session_id, &next.id, generation,
+                                        "The provider changed before this Turn could start. Send the message again.".into());
                                 }
                                 Ok(FollowupSettings::Interrupted) => {
                                     engine.ingest_for_runtime(&session_id, &next.id, Some(generation), ProviderEvent::Terminal { outcome: Outcome::Interrupted });
@@ -348,12 +425,16 @@ impl Engine {
                             }
                         }
                     }
+                    Some(event) = receiver.recv() => ingest_idle(event),
                     _ = quiet_deadline(quiet) => {
                         if let Some(inner) = engine.upgrade() {
                             Self(inner).expire_quiet_attachment(&session_id, generation, quiet);
                         }
                     }
                     _ = runtime.wait_for_exit() => {
+                        while let Ok(event) = receiver.try_recv() {
+                            ingest_idle(event);
+                        }
                         if let Some(inner) = engine.upgrade() {
                             Self(inner).mark_attachment_closing(&session_id, generation, true);
                         }
@@ -364,6 +445,20 @@ impl Engine {
             attach = false;
         }
         runtime.close().await
+    }
+
+    fn attachment_ready_to_prompt(&self, session: &str, generation: RuntimeGeneration) -> bool {
+        self.0.lock_state().is_ok_and(|state| {
+            !state.closing
+                && state.runtime(session).is_some_and(|runtime| {
+                    runtime.generation == generation
+                        && runtime.shutdown.is_some()
+                        && runtime
+                            .attachment
+                            .as_ref()
+                            .is_some_and(|attachment| !attachment.stale)
+                })
+        })
     }
 
     /// A rejected pre-prompt change can retry the same accepted Turn after
@@ -416,6 +511,9 @@ impl Engine {
             return;
         }
         attachment.quiet_since = Some((Instant::now(), sequence));
+        if self.maybe_close_after_stop_all(state, session_id) {
+            return;
+        }
         if state.quiet_since(session_id).is_some()
             && state
                 .runtime(session_id)
@@ -485,12 +583,38 @@ impl Engine {
                 attachment.stale = true;
                 if invalidate_pending && let Some(next) = &mut attachment.next {
                     next.profile_changed = true;
-                    close = true;
+                    close = attachment.live_tasks == 0 && attachment.tasks.final_outputs.is_empty();
                 }
             }
             if close {
                 self.close_attachment(state, &id);
             }
+        }
+    }
+
+    pub(super) fn background_pin_changed(&self, state: &mut State, id: &str) {
+        let present = state.runtime_blocks(id);
+        let sequence = state.sequence;
+        let pinned = state.attachment_pinned(id);
+        let idle = state
+            .runtime(id)
+            .is_some_and(|runtime| runtime.turn.is_none() && runtime.shutdown.is_some());
+        if let Some(attachment) = state.runtime_mut(id).and_then(|r| r.attachment.as_mut()) {
+            if !pinned {
+                attachment.queue_waits_for_tasks = false;
+                if idle {
+                    attachment.quiet_since = Some((Instant::now(), sequence));
+                }
+            }
+            if idle && !pinned && (attachment.stale || attachment.identity.is_none()) {
+                self.close_attachment(state, id);
+                return;
+            }
+        }
+        self.publish_control(state, id.into(), present);
+        if idle && !pinned {
+            self.enforce_quiet_cap(state);
+            self.schedule_queue(state, id.into());
         }
     }
 
@@ -589,7 +713,21 @@ impl Engine {
         {
             return;
         }
+        let reason = state
+            .runtime(id)
+            .and_then(|runtime| runtime.attachment.as_ref())
+            .map(|attachment| attachment.tasks.close_reason)
+            .unwrap_or(sphyrna_contracts::BackgroundTaskEnd::Lost);
         engine.close_attachment(&mut state, id);
+        engine.finish_attachment_tasks(
+            &mut state,
+            id,
+            if error.is_some() {
+                sphyrna_contracts::BackgroundTaskEnd::Lost
+            } else {
+                reason
+            },
+        );
         if cleanup_failed && state.runtime_recovery_error.is_none() {
             engine.publish(&mut state, EntityUpdate::RuntimeRecoveryChanged {
                 error: Some("Provider work could not be cleaned up. Restart the application to retry cleanup.".into()),

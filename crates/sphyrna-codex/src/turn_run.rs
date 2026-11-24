@@ -55,6 +55,7 @@ enum Wake {
     Message(Value),
     Again,
     Shutdown,
+    StopTimedOut(String),
 }
 
 /// Runs the Turn until it reaches a terminal outcome, the engine shuts it
@@ -73,8 +74,23 @@ pub(crate) async fn drive(
         .unwrap_or_else(crate::default_modes);
     let policy = ModePolicy::for_id(&modes.runtime_mode)?;
     let prepare = start_turn(runtime, thread, request, &modes, policy);
-    let Some(startup) = startup_control.wait(prepare, controls, events).await? else {
-        return Ok(None);
+    let startup = match startup_control.wait(prepare, controls, events).await {
+        Ok(Some(startup)) => startup,
+        Ok(None) => return Ok(None),
+        Err(message)
+            if startup_control.stop_deadline.is_some()
+                && runtime.tasks.has_tasks()
+                && runtime.tasks.retire() =>
+        {
+            return Ok(Some(
+                Outcome::Failed {
+                    message,
+                    detail: None,
+                }
+                .into(),
+            ));
+        }
+        Err(message) => return Err(message),
     };
     let stopping = startup_control.stop_deadline.is_some();
     let state = RunState {
@@ -196,6 +212,7 @@ pub(crate) async fn attach(
             })
             .map_err(|_| "Engine is unavailable".to_string())?;
     }
+    runtime.tasks.thread = Some(thread_id.clone());
     let resumed = method == "thread/resume";
     let predecessor = if resumed {
         latest_turn(runtime, &thread_id).await
@@ -280,7 +297,7 @@ async fn start_turn(
         // prove that these settings are still effective. Rejoin the loaded
         // thread for its current snapshot, without overrides or history.
         thread.settings_reads += 1;
-        runtime.discard_before_prompt().await?;
+        runtime.drain_before_prompt().await?;
         let preceding_frames = runtime.early.len();
         let snapshot = runtime
             .rpc_with_response_timeout(
@@ -306,7 +323,7 @@ async fn start_turn(
             })
             .map(|mut snapshot| snapshot["sandbox"].take());
     }
-    runtime.discard_before_prompt().await?;
+    runtime.drain_before_prompt().await?;
     let mut params = requested_settings.clone();
     params["input"] = Value::Array(attached_input::codex_content(
         &request.text,
@@ -434,6 +451,15 @@ impl TurnLoop<'_> {
                     Wake::Message(message) => message,
                     Wake::Again => continue,
                     Wake::Shutdown => return Ok(None),
+                    Wake::StopTimedOut(message) => {
+                        return Ok(Some(
+                            Outcome::Failed {
+                                message,
+                                detail: None,
+                            }
+                            .into(),
+                        ));
+                    }
                 },
             };
             // Late replies to the bounded reads cannot confirm anything.
@@ -452,18 +478,23 @@ impl TurnLoop<'_> {
             ) {
                 continue;
             }
-            if let Some(outcome) = self
+            let origin = self
+                .runtime
+                .tasks
+                .link_origin(&message, &self.state.turn_id);
+            let outcome = self
                 .state
                 .handle(self.runtime, self.events, message, self.stopping)
-                .await?
-            {
+                .await?;
+            self.runtime.tasks.publish_origin(origin);
+            if let Some(outcome) = outcome {
                 let usage = matches!(outcome, Outcome::Completed)
                     .then(|| self.state.usage.final_usage())
                     .flatten();
                 return Ok(Some(TurnEnd {
                     outcome,
                     usage,
-                    retain_runtime: !self.granted_for_turn,
+                    retain_runtime: !self.granted_for_turn || self.runtime.tasks.retire(),
                 }));
             }
         }
@@ -515,7 +546,12 @@ impl TurnLoop<'_> {
                     .as_ref()
                     .map(|e| format!(": {e}"))
                     .unwrap_or_default();
-                Err(format!("Codex did not settle within the control deadline{context}"))
+                let message = format!("Codex did not settle within the control deadline{context}");
+                if self.stopping && self.runtime.tasks.has_tasks() && self.runtime.tasks.retire() {
+                    Ok(Wake::StopTimedOut(message))
+                } else {
+                    Err(message)
+                }
             }
             _ = time::sleep_until(idle_until(steer_deadline)), if steer_deadline.is_some() => {
                 self.pending_steer

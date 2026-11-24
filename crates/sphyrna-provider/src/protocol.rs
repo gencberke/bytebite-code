@@ -7,6 +7,9 @@ use sphyrna_contracts::{
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ProviderEvent {
+    BackgroundTask {
+        event: crate::background_task::BackgroundEvent,
+    },
     SteeringReady,
     SteerResult {
         command_id: String,

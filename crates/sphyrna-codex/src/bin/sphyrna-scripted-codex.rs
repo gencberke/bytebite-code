@@ -469,6 +469,33 @@ impl MeasureStream {
     }
 }
 
+async fn background_item(
+    thread: &str,
+    turn: &str,
+    workspace: &std::path::Path,
+    id: &str,
+    status: &str,
+) {
+    let mut value = item(id, "commandExecution", workspace, status);
+    value["processId"] = json!(id);
+    value["source"] = json!("unifiedExecStartup");
+    value["command"] = json!(format!("fixture background command {id}"));
+    if status != "inProgress" {
+        value["aggregatedOutput"] = json!("é".repeat(140_000) + " finished in Codex");
+        value["exitCode"] = json!(0);
+    }
+    let method = if status == "inProgress" {
+        "item/started"
+    } else {
+        "item/completed"
+    };
+    notify(
+        method,
+        json!({"threadId":thread,"turnId":turn,"item":value}),
+    )
+    .await;
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let scenario = std::env::var("SPHYRNA_CODEX_SCENARIO").unwrap_or_else(|_| "ordinary".into());
@@ -559,6 +586,9 @@ async fn main() {
     let mut streamed_more = false;
     let mut measure: Option<MeasureStream> = None;
     let mut measure_emitted = false;
+    let background = scenario.starts_with("background-");
+    let mut background_tasks = std::collections::BTreeSet::new();
+    let mut background_origin = String::new();
     let approval_kind = if scenario.contains("file") {
         "fileChange"
     } else if scenario.contains("permission") {
@@ -723,6 +753,25 @@ async fn main() {
                         if warm {
                             notify("turn/started",json!({"threadId":thread,"turn":{"id":turn,"status":"inProgress","items":[]}})).await;
                         }
+                        if background {
+                            if prompt_count == 1 && !resumed {
+                                background_origin = turn.into();
+                                for task in ["job-1", "job-2"] {
+                                    if scenario != "background-roster" {
+                                        background_item(&thread, turn, &workspace, task, "inProgress").await;
+                                    }
+                                    background_tasks.insert(task);
+                                }
+                                background_item("foreign-thread", turn, &workspace, "foreign-job", "inProgress").await;
+                                if scenario == "background-grant" {
+                                    send(json!({"id":approval_id,"method":"item/commandExecution/requestApproval","params":{
+                                        "threadId":thread,"turnId":turn,"itemId":"job-1",
+                                        "command":"fixture background command job-1","cwd":workspace,"kind":"command"
+                                    }})).await;
+                                }
+                            }
+                            continue;
+                        }
                         if dir.join("stale-turn-notifications").exists() {
                             // Late output and the terminal of an earlier Turn on this thread.
                             notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":"completed-prior-turn","itemId":"old-item","delta":"late unrelated text"})).await;
@@ -871,6 +920,23 @@ async fn main() {
                             send(json!({"id":id,"result":{"turnId":turn}})).await;
                         }
                     },
+                    Some("thread/backgroundTerminals/list") => {
+                        assert_eq!(p["threadId"],thread.as_str());
+                        let data: Vec<_> = background_tasks.iter().map(|task| json!({
+                            "processId":task,"itemId":task,"command":format!("fixture background command {task}"),"cwd":workspace
+                        })).collect();
+                        send(json!({"id":id,"result":{"data":data,"nextCursor":null}})).await;
+                    },
+                    Some("thread/backgroundTerminals/terminate") if background => {
+                        assert_eq!(p["threadId"],thread.as_str());
+                        if dir.join("ignore-task-stop").exists() { continue; }
+                        let task=p["processId"].as_str().unwrap();
+                        let terminated=background_tasks.remove(task);
+                        send(json!({"id":id,"result":{"terminated":terminated}})).await;
+                        if terminated {
+                            background_item(&thread,&background_origin,&workspace,task,"failed").await;
+                        }
+                    },
                     Some("turn/interrupt")=>{interrupted=true;send(json!({"id":id,"result":{}})).await;journal(&dir,"interrupt",json!({}));},
                     None if message.get("error").is_some()=>{
                         journal(&dir,"refusal",message.clone());refusal_received=true;
@@ -894,7 +960,31 @@ async fn main() {
                     _=>panic!("Unexpected client message: {message}"),
                 }
             },
-            _=ticker.tick(),if active=>{
+            _=ticker.tick(),if active || background=>{
+                if background {
+                if !background_tasks.is_empty() && dir.join("lose-background").exists() {
+                    std::process::exit(23);
+                }
+                if dir.join("drop-from-task-roster").exists() {
+                    background_tasks.remove("job-1");
+                }
+                if dir.join("finish-background").exists() {
+                    for task in std::mem::take(&mut background_tasks) {
+                        background_item(&thread,&background_origin,&workspace,task,"completed").await;
+                    }
+                }
+                if active && (interrupted || (scenario == "background-grant" && answered.is_some())
+                    || dir.join("complete-user-turn").exists()) {
+                    if answered.is_some() {
+                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":approval_id})).await;
+                    }
+                    let status=if interrupted {"interrupted"} else {"completed"};
+                    notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":status,"error":null,"items":[]}})).await;
+                    active=false;
+                    journal(&dir,"terminal",json!(status));
+                }
+                continue;
+                }
                 if dir.join("steer-reply").exists() && let Some(id) = held_steer.take() {
                     send(json!({"id":id,"error":{"code":-32600,"message":"late steer refusal"}})).await;
                 }

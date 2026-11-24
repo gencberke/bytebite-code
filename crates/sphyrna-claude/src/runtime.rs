@@ -1,5 +1,9 @@
+use crate::background_task::TaskFrames;
 use serde_json::{Value, json};
-use sphyrna_provider::{ProviderControl, RuntimeRegistry, execution::FollowupSettings};
+use sphyrna_provider::{
+    ProviderControl, RuntimeRegistry, background_task::BackgroundChannel,
+    execution::FollowupSettings,
+};
 use sphyrna_runtime::{
     Input, Job, JsonlReadFailure, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
     write_jsonl_line,
@@ -15,6 +19,9 @@ pub struct Runtime {
     input: Option<Input>,
     output: RuntimeOutput,
     transport_failed: bool,
+    stdout_closed: bool,
+    pub tasks: TaskFrames,
+    pub task_origin_active: bool,
 }
 impl Runtime {
     pub async fn spawn(
@@ -31,6 +38,9 @@ impl Runtime {
             input: Some(input),
             output: RuntimeOutput::new(output),
             transport_failed: false,
+            stdout_closed: false,
+            tasks: TaskFrames::default(),
+            task_origin_active: false,
         })
     }
     pub async fn write(&mut self, value: &Value) -> Result<(), String> {
@@ -50,12 +60,24 @@ impl Runtime {
             })
     }
     pub async fn read(&mut self) -> Result<Value, String> {
-        let bytes = self
-            .output
-            .read_frame()
-            .await
-            .map_err(|failure| self.read_error(failure))?;
-        serde_json::from_slice(&bytes).map_err(|e| format!("Claude protocol: invalid JSON: {e}"))
+        loop {
+            tokio::select! {
+                biased;
+                control = BackgroundChannel::recv(&mut self.tasks.channel) => {
+                    let request = self.tasks.request(control);
+                    let _ = self.write(&request).await;
+                }
+                result = self.output.read_routed() => {
+                    let (bytes, old) = result.map_err(|failure| self.read_error(failure))?;
+                    let frame: Value = serde_json::from_slice(&bytes)
+                        .map_err(|e| format!("Claude protocol: invalid JSON: {e}"))?;
+                    if self.tasks.observe(&frame, self.task_origin_active && !old) || old {
+                        continue;
+                    }
+                    return Ok(frame);
+                }
+            }
+        }
     }
     fn read_error(&mut self, failure: JsonlReadFailure) -> String {
         match failure {
@@ -65,25 +87,60 @@ impl Runtime {
             }
             JsonlReadFailure::Closed => {
                 self.transport_failed = true;
+                self.stdout_closed = true;
                 "Claude ended without a result".into()
             }
             JsonlReadFailure::Oversized => "Claude protocol frame exceeds 8 MiB".into(),
         }
     }
-    pub async fn discard_before_prompt(&mut self) -> Result<(), String> {
+    pub async fn drain_before_prompt(&mut self) -> Result<(), String> {
+        let tasks = &mut self.tasks;
         self.output
-            .discard_before_prompt()
+            .before_prompt(|bytes| {
+                if let Ok(frame) = serde_json::from_slice(bytes) {
+                    tasks.observe(&frame, false);
+                }
+            })
             .await
             .map_err(|failure| self.read_error(failure))
     }
-    pub async fn start_idle(&mut self) {
-        self.output.start_idle().await;
-    }
-    pub async fn wait_for_exit(&mut self) -> String {
-        match self.output.wait_for_exit(&self.job).await {
-            JsonlReadFailure::Closed => "Claude runtime exited".into(),
-            failure => self.read_error(failure),
+
+    pub async fn idle_without_task_owner(&mut self) {
+        if self.tasks.channel.is_none() {
+            self.output.start_unobserved_idle().await;
         }
+    }
+
+    pub async fn wait_for_exit(&mut self) -> String {
+        let poll = Duration::from_millis(200);
+        let mut monitor = tokio::time::interval_at(tokio::time::Instant::now() + poll, poll);
+        loop {
+            tokio::select! {
+                biased;
+                _ = monitor.tick() => {
+                    if self.job.root_exited() { return "Claude runtime exited".into() }
+                }
+                frame = self.read() => match frame {
+                    Err(_) if self.stdout_closed => return "Claude runtime exited".into(),
+                    Err(error) => return error,
+                    Ok(frame) => {
+                        if let Err(error) = self.refuse_idle_request(&frame).await { return error }
+                    }
+                }
+            }
+        }
+    }
+
+    async fn refuse_idle_request(&mut self, frame: &Value) -> Result<(), String> {
+        if frame["type"] == "control_request"
+            && let Some(id) = frame["request_id"].as_str()
+        {
+            self.write(&json!({"type":"control_response","response":{
+                "subtype":"error","request_id":id,"error":"No active user Turn for this request"
+            }}))
+            .await?;
+        }
+        Ok(())
     }
     pub async fn initialize(&mut self) -> Result<Value, String> {
         self.write(&json!({"type":"control_request","request_id":"sphyrna:init","request":{"subtype":"initialize"}})).await?;
@@ -143,6 +200,7 @@ impl Runtime {
                     }
                     result = self.read() => result?,
                 };
+                self.refuse_idle_request(&frame).await?;
                 let response = &frame["response"];
                 if frame["type"] == "control_response" && response["request_id"] == id {
                     return Ok(if response["subtype"] == "success" {

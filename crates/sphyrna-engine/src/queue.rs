@@ -347,7 +347,7 @@ impl Engine {
             provider,
             result,
             ..
-        } = prepared;
+        } = &prepared;
         let Ok(mut state) = self.0.lock_state() else {
             return;
         };
@@ -359,7 +359,7 @@ impl Engine {
             || session.summary.queue.paused
             || state.runtime_blocks(&session_id)
             || state.deleting_sessions.contains(&session_id)
-            || session.detail.provider_instance != provider_instance
+            || session.detail.provider_instance != *provider_instance
             || session
                 .detail
                 .turns
@@ -404,10 +404,10 @@ impl Engine {
         let obstacle = state
             .obstacle_after_check(&CheckedStart {
                 path: AdmissionPath::QueueHead,
-                fences: &fences,
-                checked_instance: &provider_instance,
-                provider_instance: &provider_instance,
-                result: &result,
+                fences,
+                checked_instance: provider_instance,
+                provider_instance,
+                result,
                 draft: Default::default(),
             })
             .or_else(|| {
@@ -427,7 +427,7 @@ impl Engine {
             // Obstacles only a queued head meets, in the words of its pause.
             let queued = if !Self::valid_work_modes(
                 &state,
-                &provider_instance,
+                provider_instance,
                 session
                     .summary
                     .queue
@@ -452,11 +452,11 @@ impl Engine {
             Some(AdmissionVerdict::Wait) => return,
             Some(AdmissionVerdict::Pause(reason)) => {
                 if self.hold_queue_head(&mut state, &session_id, AdmissionVerdict::Pause(reason))
-                    && let AdmissionResult::Completed(Ok(Some(version))) = &result
+                    && let AdmissionResult::Completed(Ok(Some(version))) = result
                 {
                     self.observe_provider_version(
                         &mut state,
-                        &provider_instance,
+                        provider_instance,
                         fences.check_generation,
                         &version.version,
                     );
@@ -541,6 +541,12 @@ impl Engine {
             },
             EntityUpdate::SessionChanged { session: summary },
         ];
+        if let Effect::Start { launch, .. } = &start
+            && self.must_wait_for_background(&state, &session_id, launch, &prepared)
+        {
+            self.set_waiting_for_background(&mut state, &session_id, true);
+            return;
+        }
         if self.transition(&mut state, changes, None, true) {
             let observed_version = result
                 .as_ref()
@@ -548,18 +554,8 @@ impl Engine {
                 .and_then(Option::as_ref)
                 .map(|version| version.version.clone());
             let check_generation = fences.check_generation;
-            self.execute(
-                &mut state,
-                start,
-                Some(PreparedVersion {
-                    model_selection: None,
-                    work_modes: None,
-                    provider,
-                    provider_instance: provider_instance.clone(),
-                    fences,
-                    result: AdmissionResult::Completed(result),
-                }),
-            );
+            let provider_instance = provider_instance.clone();
+            self.execute(&mut state, start, Some(prepared));
             if let Some(version) = observed_version {
                 self.observe_provider_version(
                     &mut state,

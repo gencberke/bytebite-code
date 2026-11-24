@@ -1,3 +1,5 @@
+mod background_task;
+pub use background_task::*;
 mod attachments;
 pub use attachments::*;
 use serde::{Deserialize, Serialize};
@@ -439,6 +441,9 @@ pub struct RestartContinuation {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub background_task_sessions: Option<Vec<String>>,
     pub provider_updates: ProviderUpdates,
     #[serde(default)]
     pub provider_profiles: Vec<ProviderProfile>,
@@ -511,6 +516,10 @@ pub enum EntityUpdate {
     RequestChanged {
         session_id: String,
         request: ApprovalRequest,
+    },
+    BackgroundTaskChanged {
+        session_id: String,
+        record: Box<BackgroundTaskRecord>,
     },
     ContentAppended {
         session_id: String,
@@ -588,6 +597,10 @@ pub enum EngineUpdate {
         request: Option<Box<ApprovalRequest>>,
         history: Box<HistoryRequest>,
     },
+    BackgroundTaskChanged {
+        session_id: String,
+        task: Box<BackgroundTask>,
+    },
     ContentAppended {
         session_id: String,
         item_id: String,
@@ -605,6 +618,12 @@ pub enum EngineUpdate {
     SessionControlChanged {
         session_id: String,
         runtime_present: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        has_background_tasks: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        waiting_for_background_tasks: Option<bool>,
     },
     DraftChanged {
         draft: Option<DraftState>,
@@ -846,6 +865,15 @@ pub enum Command {
         text: String,
         expected_draft_revision: Option<String>,
     },
+    StopBackgroundTask {
+        command_id: String,
+        session_id: String,
+        task_id: String,
+    },
+    StopAllBackgroundTasks {
+        command_id: String,
+        session_id: String,
+    },
     Interrupt {
         command_id: String,
         session_id: String,
@@ -897,6 +925,8 @@ impl Command {
             | Self::SubmitAttachedMessage { command_id, .. }
             | Self::SendMessage { command_id, .. }
             | Self::StartSession { command_id, .. }
+            | Self::StopBackgroundTask { command_id, .. }
+            | Self::StopAllBackgroundTasks { command_id, .. }
             | Self::Interrupt { command_id, .. } => command_id,
         }
     }
@@ -916,6 +946,8 @@ impl Command {
             | Self::SendMessage { session_id, .. }
             | Self::ContinueInterruptedTurn { session_id, .. }
             | Self::CancelRestartContinuation { session_id, .. }
+            | Self::StopBackgroundTask { session_id, .. }
+            | Self::StopAllBackgroundTasks { session_id, .. }
             | Self::Interrupt { session_id, .. }
             | Self::RenameSession { session_id, .. }
             | Self::PinSession { session_id, .. }
@@ -1293,6 +1325,12 @@ pub struct ApprovalRequest {
 pub fn typescript() -> String {
     let config = ts_rs::Config::default();
     let declarations = [
+        BackgroundTaskKind::decl(&config),
+        BackgroundTaskEnd::decl(&config),
+        BackgroundTaskState::decl(&config),
+        BackgroundTask::decl(&config),
+        BackgroundTaskOutput::decl(&config),
+        BackgroundTasksSnapshot::decl(&config),
         MessageAttachmentKind::decl(&config),
         MessageAttachment::decl(&config),
         MessageAttachmentInput::decl(&config),

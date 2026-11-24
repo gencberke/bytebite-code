@@ -152,7 +152,7 @@ pub(super) fn project_live_append(
 }
 
 impl Engine {
-    fn history_read<T>(
+    pub(super) fn history_read<T>(
         &self,
         session_id: &str,
         read: impl FnOnce(&State, &HistoryStore) -> Result<T, HistoryReadError>,
@@ -213,6 +213,8 @@ impl Engine {
                 summary: session.visible_summary(),
                 latest_turn: Some(latest_turn),
                 runtime_present: state.runtime_blocks(session_id),
+                has_background_tasks: Some(state.has_background_tasks(session_id)),
+                waiting_for_background_tasks: Some(state.waiting_for_background_tasks(session_id)),
                 pending_requests: session.detail.requests.clone(),
             })
         })

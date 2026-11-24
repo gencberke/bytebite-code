@@ -1,6 +1,8 @@
 mod admission;
 mod attachment_content;
 mod attachments;
+mod background_task_store;
+mod background_tasks;
 mod continuation;
 mod default_runtime_mode;
 mod directory_identity;
@@ -225,6 +227,13 @@ impl State {
     }
     fn snapshot(&self) -> Snapshot {
         Snapshot {
+            background_task_sessions: Some(
+                self.order
+                    .iter()
+                    .filter(|session| self.has_background_tasks(session))
+                    .cloned()
+                    .collect(),
+            ),
             provider_updates: self.provider_updates(),
             restart_continuations: self
                 .order
@@ -372,6 +381,7 @@ impl State {
                     }
                 }
             }
+            EntityUpdate::BackgroundTaskChanged { .. } => {}
             EntityUpdate::DraftChanged { draft } => self.draft = draft.clone(),
             EntityUpdate::StorageChanged { storage } => self.storage = Some(storage.clone()),
             EntityUpdate::RuntimeRecoveryChanged { error } => {
@@ -832,7 +842,7 @@ impl Engine {
             state.projects=projects;
             state.settings=settings;
             if let Some(draft) = state.draft.as_mut() { default_runtime_mode::start(draft, &state.providers, &state.settings); }
-            state.sequence=sequence;
+            state.sequence=background_task_store::recover(&store, sequence)?;
             for (session_id, offer) in restart_offers { state.live_mut(&session_id).restart_offer = Some(offer); }
             owned=runtimes;
             for (summary,(next_turn,next_item)) in summaries.into_iter().zip(positions) {
@@ -1246,6 +1256,12 @@ impl Engine {
                         output_dropped_bytes,
                     }
                 }
+                EntityUpdate::BackgroundTaskChanged { session_id, record } => {
+                    EngineUpdate::BackgroundTaskChanged {
+                        session_id,
+                        task: Box::new(record.task),
+                    }
+                }
                 EntityUpdate::DraftChanged { draft } => EngineUpdate::DraftChanged { draft },
                 EntityUpdate::StorageChanged { storage } => {
                     EngineUpdate::StorageChanged { storage }
@@ -1275,6 +1291,8 @@ impl Engine {
         let _ = self.0.updates.send(EngineEvent {
             sequence: state.sequence,
             update: EngineUpdate::SessionControlChanged {
+                has_background_tasks: Some(state.has_background_tasks(&session_id)),
+                waiting_for_background_tasks: Some(state.waiting_for_background_tasks(&session_id)),
                 session_id,
                 runtime_present,
             },
@@ -1705,6 +1723,11 @@ impl Engine {
         } else {
             Ok(None)
         };
+        let queued_attachment_summaries = prepared_attachments
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .and_then(attachments::LoadAttachments::summaries);
         match prepared_attachments {
             Err(error) => receipt.error = Some(error),
             Ok(prepared_attachments) => match operation.as_ref().clone() {
@@ -2407,6 +2430,28 @@ impl Engine {
                         }
                     }
                 }
+                Command::StopBackgroundTask {
+                    session_id,
+                    task_id,
+                    ..
+                } => {
+                    effect = self.decide_background_stop(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        session_id,
+                        Some(&task_id),
+                    );
+                }
+                Command::StopAllBackgroundTasks { session_id, .. } => {
+                    effect = self.decide_background_stop(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        session_id,
+                        None,
+                    );
+                }
                 Command::Interrupt {
                     session_id,
                     turn_id,
@@ -2684,6 +2729,40 @@ impl Engine {
                 ));
             }
         }
+        if let (
+            Some(preflight),
+            Some(Effect::Start {
+                session_id,
+                launch,
+                request,
+                ..
+            }),
+            Command::SendMessage { text, .. },
+        ) = (prepared.as_ref(), effect.as_ref(), operation.as_ref())
+            && self.must_wait_for_background(&state, session_id, launch, preflight)
+        {
+            let session_id = session_id.clone();
+            let selection = request.model_selection.clone();
+            changes.clear();
+            receipt.accepted = false;
+            receipt.turn_id = None;
+            effect = self.decide_queue_command(
+                &state,
+                &mut receipt,
+                &mut changes,
+                session_id.clone(),
+                sphyrna_queue::Command::Enqueue {
+                    attachments: queued_attachment_summaries,
+                    entry_id: id(),
+                    text: text.clone(),
+                    selection,
+                    timestamp: now(),
+                },
+            );
+            if receipt.accepted {
+                effect = Some(Effect::HoldQueueForTasks { session_id });
+            }
+        }
         if !self.transition(&mut state, changes, Some(&receipt), true) {
             receipt.accepted = false;
             receipt.provider_profile_id = None;
@@ -2822,11 +2901,21 @@ impl Engine {
                     self.admit_runtime_turn(state, session_id, turn_id, launch, request, prepared);
                 }
             }
+            Effect::HoldQueueForTasks { session_id } => {
+                self.set_waiting_for_background(state, &session_id, true)
+            }
             Effect::KickQueue { session_id } => self.schedule_queue(state, session_id),
             Effect::Steer {
                 session_id,
                 control,
             } => self.execute_steer(state, session_id, control),
+            Effect::StopBackgroundTasks {
+                session_id,
+                tasks,
+                all,
+            } => {
+                self.send_background_stops(state, session_id, tasks, all);
+            }
             Effect::Interrupt { session_id } => {
                 revoke(state, &session_id);
                 self.stop_steer(state, &session_id);
@@ -2904,11 +2993,18 @@ impl Engine {
             }
             state.clear_restart_offers();
             if !failed && !Self::storage_failed(&state) {
-                let changes = recovery(
+                let mut changes = recovery(
                     &state,
                     "Application closed during this Turn. Unfinished content was not saved; work outcome is unconfirmed.",
                 );
-                if !changes.is_empty() {
+                match background_task_store::finish_all(
+                    &state,
+                    sphyrna_contracts::BackgroundTaskEnd::Closed,
+                ) {
+                    Ok(task_changes) => changes.extend(task_changes),
+                    Err(error) => self.fail_storage_read(&mut state, &error),
+                }
+                if !changes.is_empty() && !Self::storage_failed(&state) {
                     self.transition(&mut state, changes, None, true);
                 }
             }
@@ -3056,7 +3152,15 @@ enum Effect {
         launch: Box<RuntimeLaunch>,
         request: TurnRequest,
     },
+    StopBackgroundTasks {
+        session_id: String,
+        tasks: Vec<String>,
+        all: bool,
+    },
     Interrupt {
+        session_id: String,
+    },
+    HoldQueueForTasks {
         session_id: String,
     },
     KickQueue {

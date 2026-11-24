@@ -1,9 +1,10 @@
+use crate::background_task::{TaskFrames, when};
 use crate::runtime_job::{
     Input, Job, JsonlReadFailure, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
     write_jsonl_line,
 };
 use serde_json::{Value, json};
-use sphyrna_provider::RuntimeRegistry;
+use sphyrna_provider::{RuntimeRegistry, background_task::BackgroundChannel};
 use std::sync::Arc;
 use std::{
     collections::HashMap,
@@ -21,6 +22,8 @@ pub(crate) struct Runtime {
     input: Input,
     output: RuntimeOutput,
     transport_failed: bool,
+    stdout_closed: bool,
+    pub tasks: TaskFrames,
     pub early: std::collections::VecDeque<Value>,
     descendants: HashMap<u32, String>,
 }
@@ -62,6 +65,8 @@ impl Runtime {
             output: RuntimeOutput::new(output),
             job,
             transport_failed: false,
+            stdout_closed: false,
+            tasks: TaskFrames::default(),
             early: Default::default(),
             descendants: HashMap::new(),
         };
@@ -90,15 +95,35 @@ impl Runtime {
         Ok(())
     }
     pub async fn read(&mut self) -> Result<Value, String> {
-        let bytes = self
-            .output
-            .read_frame()
-            .await
-            .map_err(|failure| self.read_error(failure))?;
-        let message = serde_json::from_slice(&bytes)
-            .map_err(|e| format!("Codex protocol: invalid JSON: {e}"))?;
-        self.trace("in", &message);
-        Ok(message)
+        loop {
+            if let Some(request) = self.tasks.pop_outbound() {
+                let _ = self.write(&request).await;
+            }
+            let poll_at = self.tasks.poll_at();
+            tokio::select! {
+                biased;
+                control = BackgroundChannel::recv(&mut self.tasks.channel) => {
+                    if let Some(request) = self.tasks.stop(control) {
+                        let _ = self.write(&request).await;
+                    }
+                }
+                _ = when(poll_at) => {
+                    if let Some(request) = self.tasks.poll() {
+                        let _ = self.write(&request).await;
+                    }
+                }
+                result = self.output.read_routed() => {
+                    let (bytes, old) = result.map_err(|failure| self.read_error(failure))?;
+                    let message: Value = serde_json::from_slice(&bytes)
+                        .map_err(|e| format!("Codex protocol: invalid JSON: {e}"))?;
+                    self.trace("in", &message);
+                    if self.tasks.observe(&message) || old {
+                        continue;
+                    }
+                    return Ok(message);
+                }
+            }
+        }
     }
     fn read_error(&mut self, failure: JsonlReadFailure) -> String {
         match failure {
@@ -108,24 +133,53 @@ impl Runtime {
             }
             JsonlReadFailure::Closed => {
                 self.transport_failed = true;
+                self.stdout_closed = true;
                 "Codex exited before the turn finished.".into()
             }
             JsonlReadFailure::Oversized => "Codex protocol frame exceeds 8 MiB".into(),
         }
     }
-    pub async fn discard_before_prompt(&mut self) -> Result<(), String> {
+    pub async fn drain_before_prompt(&mut self) -> Result<(), String> {
+        let tasks = &mut self.tasks;
         self.output
-            .discard_before_prompt()
+            .before_prompt(|bytes| {
+                if let Ok(frame) = serde_json::from_slice(bytes) {
+                    tasks.observe(&frame);
+                }
+            })
             .await
             .map_err(|failure| self.read_error(failure))
     }
-    pub async fn start_idle(&mut self) {
-        self.output.start_idle().await;
+
+    pub async fn idle_without_task_owner(&mut self) {
+        if self.tasks.channel.is_none() {
+            self.output.start_unobserved_idle().await;
+        }
     }
+
     pub async fn wait_for_exit(&mut self) -> String {
-        match self.output.wait_for_exit(&self.job).await {
-            JsonlReadFailure::Closed => "Codex runtime exited".into(),
-            failure => self.read_error(failure),
+        let poll = Duration::from_millis(200);
+        let mut monitor = tokio::time::interval_at(tokio::time::Instant::now() + poll, poll);
+        loop {
+            tokio::select! {
+                biased;
+                _ = monitor.tick() => {
+                    if self.job.root_exited() { return "Codex runtime exited".into() }
+                }
+                frame = self.read() => match frame {
+                    Err(_) if self.stdout_closed => return "Codex runtime exited".into(),
+                    Err(error) => return error,
+                    Ok(frame) => {
+                        if let (Some(id), Some(_)) = (frame.get("id"), frame.get("method"))
+                            && let Err(error) = self.write(&json!({"id":id,"error":{
+                                "code":-32600,"message":"No active user Turn for this request"
+                            }})).await
+                        {
+                            return error;
+                        }
+                    }
+                }
+            }
         }
     }
     pub async fn rpc(&mut self, id: &str, method: &str, params: Value) -> Result<Value, String> {

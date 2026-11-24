@@ -60,6 +60,7 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
     );
     assert_eq!(
         serde_json::to_value(Snapshot {
+            background_task_sessions: None,
             provider_updates: ProviderUpdates {
                 checks_enabled: true,
                 entries: vec![],

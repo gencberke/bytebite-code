@@ -778,3 +778,226 @@ async fn accepted_unsubmitted_answer_is_durable_uncertain_and_never_replayed() {
         journal
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn background_task_stops_and_output_are_scoped_across_sessions_sharing_a_folder() {
+    use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState};
+
+    let h = Harness::new("background-tasks");
+    h.start().await;
+    let first = h.engine.snapshot().sessions[0].id.clone();
+    let other = h.engine.dispatch(Command::StartSession {
+        command_id: "second-session".into(),
+        text: "independent work".into(),
+        expected_draft_revision: None,
+    });
+    assert!(other.accepted, "{other:?}");
+    let second = other.session_id.unwrap();
+    let roster = |session: &str| h.engine.read_background_tasks(session).unwrap().tasks;
+    h.wait(|_| roster(&first).len() == 2 && roster(&second).len() == 2)
+        .await;
+    let first_turn = h.engine.detail(&first).unwrap().session.turns[0].id.clone();
+    h.wait(|_| {
+        roster(&first)
+            .iter()
+            .all(|task| task.turn_id.as_deref() == Some(&first_turn) && task.item_id.is_some())
+    })
+    .await;
+    let a = roster(&first)
+        .into_iter()
+        .find(|task| task.label.ends_with("job-1"))
+        .unwrap();
+    let b = roster(&second)
+        .into_iter()
+        .find(|task| task.label.ends_with("job-1"))
+        .unwrap();
+    assert_ne!(a.id, b.id);
+    assert!(
+        h.engine
+            .read_background_task_output(&second, &a.id)
+            .is_err()
+    );
+    assert!(
+        !h.engine
+            .dispatch(Command::StopBackgroundTask {
+                command_id: "foreign-stop".into(),
+                session_id: second.clone(),
+                task_id: a.id.clone(),
+            })
+            .accepted
+    );
+
+    assert!(
+        h.engine
+            .dispatch(Command::Interrupt {
+                command_id: "turn-stop".into(),
+                session_id: first.clone(),
+                turn_id: first_turn,
+            })
+            .accepted
+    );
+    h.wait(|_| h.engine.detail(&first).unwrap().session.turns[0].status == TurnStatus::Interrupted)
+        .await;
+    assert!(
+        roster(&first)
+            .iter()
+            .all(|task| task.state == BackgroundTaskState::Running)
+    );
+    assert!(
+        h.engine.detail(&second).unwrap().session.turns[0]
+            .status
+            .is_active()
+    );
+    assert!(
+        h.engine
+            .dispatch(Command::StopBackgroundTask {
+                command_id: "one-task-stop".into(),
+                session_id: first.clone(),
+                task_id: a.id.clone(),
+            })
+            .accepted
+    );
+    h.wait(|_| {
+        roster(&first).iter().any(|task| {
+            task.id == a.id
+                && matches!(
+                    task.state,
+                    BackgroundTaskState::Ended {
+                        reason: BackgroundTaskEnd::Stopped,
+                        ..
+                    }
+                )
+        }) && h
+            .engine
+            .read_background_task_output(&first, &a.id)
+            .unwrap()
+            .tail
+            .ends_with(" finished in Codex")
+    })
+    .await;
+    assert_eq!(
+        roster(&first)
+            .iter()
+            .filter(|task| task.state.is_live())
+            .count(),
+        1
+    );
+    assert!(
+        roster(&second)
+            .iter()
+            .all(|task| task.state == BackgroundTaskState::Running)
+    );
+    let output = h.engine.read_background_task_output(&first, &a.id).unwrap();
+    assert!(output.tail.len() <= 256 * 1024);
+    assert_eq!(
+        output.dropped_bytes.parse::<usize>().unwrap() + output.tail.len(),
+        280_000 + " finished in Codex".len()
+    );
+
+    h.engine.shutdown().await;
+    assert!(roster(&second).iter().all(|task| matches!(
+        task.state,
+        BackgroundTaskState::Ended {
+            reason: BackgroundTaskEnd::Closed,
+            ..
+        }
+    )));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_codex_turn_grant_drains_background_work_before_a_fresh_attachment_sends() {
+    use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState};
+
+    let h = Harness::new("background-grant");
+    h.start().await;
+    let snapshot = h
+        .wait(|s| {
+            s.sessions[0]
+                .requests
+                .iter()
+                .any(|request| request.status == RequestStatus::Pending)
+        })
+        .await;
+    let session = snapshot.sessions[0].id.clone();
+    let request = snapshot.sessions[0].requests[0].id.clone();
+    assert!(h.answer("allow-for-turn", &request, "choice-1").accepted);
+    h.wait(|s| s.sessions[0].turns[0].status == TurnStatus::Completed)
+        .await;
+
+    let receipt = h.engine.dispatch(Command::SendMessage {
+        command_id: "after-grant".into(),
+        session_id: session.clone(),
+        text: "follow up after scoped grant".into(),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    assert!(receipt.turn_id.is_none());
+    let held = h.engine.read_session_control(&session).unwrap();
+    assert!(
+        held.has_background_tasks == Some(true) && held.waiting_for_background_tasks == Some(true)
+    );
+    assert_eq!(held.summary.queue.entries.len(), 1);
+    assert_eq!(h.engine.detail(&session).unwrap().session.turns.len(), 1);
+
+    h.gate("finish-background");
+    h.gate("complete-user-turn");
+    h.wait(|s| {
+        s.sessions[0].turns.len() == 2 && s.sessions[0].turns[1].status == TurnStatus::Completed
+    })
+    .await;
+    let tasks = h.engine.read_background_tasks(&session).unwrap().tasks;
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks.iter().all(|task| matches!(
+        task.state,
+        BackgroundTaskState::Ended {
+            reason: BackgroundTaskEnd::Exited,
+            ..
+        }
+    )));
+    assert!(
+        std::fs::read_to_string(h.dir.path().join("peer.jsonl"))
+            .unwrap()
+            .lines()
+            .any(|line| {
+                serde_json::from_str::<serde_json::Value>(line).unwrap()["stage"]
+                    == "conversation-resume"
+            })
+    );
+    h.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_discovers_unseen_background_tasks_and_reconciles_roster_disappearance() {
+    use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState};
+
+    let h = Harness::new("background-roster");
+    h.start().await;
+    let session = h.engine.snapshot().sessions[0].id.clone();
+    h.gate("complete-user-turn");
+    let roster = || h.engine.read_background_tasks(&session).unwrap().tasks;
+    h.wait(|_| roster().len() == 2).await;
+    assert!(
+        roster()
+            .iter()
+            .all(|task| task.turn_id.is_none() && task.item_id.is_none())
+    );
+    h.gate("drop-from-task-roster");
+    h.wait(|_| {
+        roster().iter().any(|task| {
+            task.label.ends_with("job-1")
+                && matches!(
+                    task.state,
+                    BackgroundTaskState::Ended {
+                        reason: BackgroundTaskEnd::Unknown,
+                        ..
+                    }
+                )
+        })
+    })
+    .await;
+    assert!(
+        roster()
+            .iter()
+            .any(|task| task.label.ends_with("job-2") && task.state.is_live())
+    );
+    h.engine.shutdown().await;
+}

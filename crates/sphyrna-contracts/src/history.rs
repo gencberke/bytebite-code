@@ -168,6 +168,12 @@ pub struct SessionControl {
     pub summary: SessionSummary,
     pub latest_turn: Option<TurnOverview>,
     pub runtime_present: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub has_background_tasks: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub waiting_for_background_tasks: Option<bool>,
     pub pending_requests: Vec<ApprovalRequest>,
 }
 

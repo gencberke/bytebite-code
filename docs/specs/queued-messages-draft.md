@@ -63,6 +63,11 @@ for older saved histories. The scripted peer exercises ordering and recovery.
 Queue continuation with an installed provider remains outside the recorded
 queue verification.
 
+
+If a follow-up requires a fresh attachment while existing tasks pin the old
+one, it waits in the queue. It can dispatch when the tasks end and cleanup is
+confirmed. The [runtime lifetime spec](provider-runtime-lifetime.md#runtime-and-attachment)
+owns this hold.
 ## Desktop queue
 
 The desktop projects durable queue entries from the sequence-fenced Session

@@ -1,4 +1,5 @@
 pub mod attached_input;
+pub mod background_task;
 pub mod compatibility;
 pub mod maintenance;
 pub mod protocol;

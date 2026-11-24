@@ -245,9 +245,30 @@ changes them ([Session continuation](session-continuation.md),
    Codex.
 7. **One Codex runtime per provider instance.**
 
-Between slices 3 and 5 a background command survives its Turn untracked and
-ends when its runtime closes as quiet; that is already more than today and is
-not yet the behavior of this spec.
+### Slice 5 engine and host
+
+The engine and host expose task headers through `read_background_tasks` and
+sequenced `backgroundTaskChanged` updates. A Session roster contains the live
+tasks and the 20 most recently ended. An optional Item filter looks up the
+task when its historical row is loaded later. The output read is scoped by
+Session and task, and its revision matches the header. Re-reading live Claude
+output requests a refresh at most once per second per task. A separate final
+read is attempted when a Claude task ends.
+
+Codex uses its thread-scoped terminal roster and termination RPCs and command
+Item notifications. It can deliver output deltas and a final aggregate, but
+the inspected protocol has no direct live-output read for these terminals.
+Claude tracks the background roster and task lifecycle, and uses its task
+control requests for Stop and output.
+
+A Codex native Turn-scoped grant can persist on the attachment. The inspected
+protocol has no grant-revocation RPC. When a Turn has used such a grant, the
+attachment is retired for prompting. Its existing tasks can finish, be read,
+or be stopped. Queued user work starts after cleanup on a fresh attachment.
+This uses the scopes already approved by the user and does not add a grant.
+
+Provider-origin Turns, the shared Codex process and the task interface close in
+their own slices.
 
 ## Open questions
 

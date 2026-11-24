@@ -74,7 +74,7 @@ impl Applied {
             .as_deref()
             .expect("selection was validated");
         let permission_mode = mode.reported();
-        runtime.discard_before_prompt().await?;
+        runtime.drain_before_prompt().await?;
         for (applied, requested, setting, request) in [
             (
                 &mut self.model,

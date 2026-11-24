@@ -1,4 +1,4 @@
-use crate::{FRAME_LIMIT, Job};
+use crate::FRAME_LIMIT;
 use serde_json::Value;
 use std::{
     future::{Future, poll_fn},
@@ -11,7 +11,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
     sync::{mpsc, oneshot},
     task::JoinHandle,
-    time::{interval, timeout},
+    time::timeout,
 };
 
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -72,51 +72,57 @@ impl<R: AsyncRead + Unpin> JsonlReader<R> {
     }
 }
 
-enum FrameRouting {
-    Idle,
-    Protocol,
+/// A bounded stdout reader shared by idle, settings and active Turn handling.
+/// A prompt fence sends already readable frames to the attachment. It tags a
+/// partial earlier frame so the adapter can handle it without feeding a Turn.
+type RoutedFrame = Result<(Vec<u8>, bool), JsonlReadFailure>;
+
+enum ReaderCommand {
+    Fence(oneshot::Sender<()>),
+    UnobservedIdle(oneshot::Sender<()>),
 }
 
-/// A runtime's stdout reader runs independently of its protocol and stdin.
-/// Keep at most one queued frame and one in flight, with pipe backpressure.
 pub struct RuntimeOutput {
-    frames: mpsc::Receiver<Result<Vec<u8>, JsonlReadFailure>>,
-    routing: mpsc::Sender<(FrameRouting, oneshot::Sender<()>)>,
+    frames: mpsc::Receiver<RoutedFrame>,
+    reader_commands: mpsc::Sender<ReaderCommand>,
     reader: JoinHandle<()>,
 }
 
 impl RuntimeOutput {
     pub fn new(output: impl AsyncRead + Unpin + Send + 'static) -> Self {
         let (send, frames) = mpsc::channel(1);
-        let (routing, mut routes) = mpsc::channel::<(FrameRouting, oneshot::Sender<()>)>(1);
+        let (reader_commands, mut commands) = mpsc::channel(1);
         let reader = tokio::spawn(async move {
             let mut output = JsonlReader::new(output);
-            let mut idle = false;
-            let mut discard_partial = false;
-            let mut frame = None;
+            let mut old_partial = false;
+            let mut discard = false;
+            let mut frame: Option<RoutedFrame> = None;
             loop {
                 tokio::select! {
                     biased;
-                    route = routes.recv() => {
-                        let Some((route, ack)) = route else { break };
-                        if matches!(frame, Some(Err(_))) {
-                            // The waiting caller can take the failure from stdout.
-                            continue;
-                        }
-                        frame = None;
-                        idle = matches!(route, FrameRouting::Idle);
-                        if idle {
-                            let _ = ack.send(());
-                        } else {
-                            if !discard_ready(&mut output, ack, &send).await {
-                                break;
+                    command = commands.recv() => match command {
+                        Some(ReaderCommand::Fence(ack)) => {
+                            discard = false;
+                            if let Some(frame) = frame.take() {
+                                let failed = frame.is_err();
+                                if send.send(frame).await.is_err() || failed { break }
                             }
-                            discard_partial = !output.bytes.is_empty();
+                            if !drain_ready(&mut output, &send).await { break }
+                            old_partial = !output.bytes.is_empty();
+                            let _ = ack.send(());
                         }
-                    }
+                        Some(ReaderCommand::UnobservedIdle(ack)) => {
+                            discard = true;
+                            if frame.as_ref().is_some_and(Result::is_ok) {
+                                frame = None;
+                            }
+                            let _ = ack.send(());
+                        }
+                        None => break,
+                    },
                     result = output.read_frame(), if frame.is_none() => {
-                        if result.is_err() || (!idle && !std::mem::take(&mut discard_partial)) {
-                            frame = Some(result);
+                        if result.is_err() || !discard {
+                            frame = Some(result.map(|bytes| (bytes, std::mem::take(&mut old_partial))));
                         }
                     }
                     permit = send.reserve(), if frame.is_some() => {
@@ -124,45 +130,37 @@ impl RuntimeOutput {
                         let next = frame.take().expect("a frame to send");
                         let failed = next.is_err();
                         permit.send(next);
-                        if failed {
-                            break;
-                        }
+                        if failed { break }
                     }
                 }
             }
         });
         Self {
             frames,
-            routing,
+            reader_commands,
             reader,
         }
     }
 
-    pub async fn read_frame(&mut self) -> Result<Vec<u8>, JsonlReadFailure> {
+    pub async fn read_routed(&mut self) -> RoutedFrame {
         self.frames
             .recv()
             .await
             .unwrap_or(Err(JsonlReadFailure::Closed))
     }
 
-    /// Drain stdout without delivering frames to a Turn or attachment.
-    /// An EOF or frame-limit failure stays available to the runtime owner.
-    pub async fn start_idle(&mut self) {
-        let (ack, received) = oneshot::channel();
-        if self.routing.send((FrameRouting::Idle, ack)).await.is_ok() {
-            let _ = received.await;
-        }
+    pub async fn read_frame(&mut self) -> Result<Vec<u8>, JsonlReadFailure> {
+        self.read_routed().await.map(|(bytes, _)| bytes)
     }
 
-    /// Consume frames already available before a prompt can produce output.
-    /// The reader acknowledges after dropping its in-flight frame and any
-    /// immediately readable data. A partial old frame stays subject to the
-    /// frame limit and is discarded when its newline arrives.
-    pub async fn discard_before_prompt(&mut self) -> Result<(), JsonlReadFailure> {
+    pub async fn before_prompt(
+        &mut self,
+        mut attachment_frame: impl FnMut(&[u8]),
+    ) -> Result<(), JsonlReadFailure> {
         let (acknowledge, acknowledged) = oneshot::channel();
         let _ = self
-            .routing
-            .send((FrameRouting::Protocol, acknowledge))
+            .reader_commands
+            .send(ReaderCommand::Fence(acknowledge))
             .await;
         tokio::pin!(acknowledged);
         loop {
@@ -170,43 +168,35 @@ impl RuntimeOutput {
                 biased;
                 result = &mut acknowledged => {
                     if result.is_err() {
-                        return self.discard_until_eof().await;
+                        loop { attachment_frame(&self.read_frame().await?); }
                     }
-                    // The bounded queue may still contain a frame from before
-                    // the acknowledgment. No prompt has been written yet.
-                    if let Ok(frame) = self.frames.try_recv() {
-                        frame?;
+                    while let Ok(frame) = self.frames.try_recv() {
+                        attachment_frame(&frame?.0);
                     }
                     return Ok(());
                 }
-                frame = self.read_frame() => { frame?; }
+                frame = self.read_frame() => attachment_frame(&frame?),
             }
+        }
+    }
+
+    /// Standalone adapter callers may leave the runtime idle without a task
+    /// owner. Drain their stdout without requiring a consumer in that mode.
+    pub async fn start_unobserved_idle(&mut self) {
+        let (ack, received) = oneshot::channel();
+        if self
+            .reader_commands
+            .send(ReaderCommand::UnobservedIdle(ack))
+            .await
+            .is_ok()
+        {
+            let _ = received.await;
         }
     }
 
     pub async fn discard_until_eof(&mut self) -> Result<(), JsonlReadFailure> {
         loop {
             self.read_frame().await?;
-        }
-    }
-
-    /// A descendant may still hold stdout after the provider root exits.
-    pub async fn wait_for_exit(&mut self, job: &Job) -> JsonlReadFailure {
-        let mut monitor = interval(Duration::from_millis(200));
-        loop {
-            tokio::select! {
-                biased;
-                _ = monitor.tick() => {
-                    if job.root_exited() {
-                        return JsonlReadFailure::Closed;
-                    }
-                }
-                result = self.read_frame() => {
-                    if let Err(error) = result {
-                        return error;
-                    }
-                }
-            }
         }
     }
 }
@@ -217,10 +207,9 @@ impl Drop for RuntimeOutput {
     }
 }
 
-async fn discard_ready<R: AsyncRead + Unpin>(
+async fn drain_ready<R: AsyncRead + Unpin>(
     output: &mut JsonlReader<R>,
-    acknowledge: oneshot::Sender<()>,
-    frames: &mpsc::Sender<Result<Vec<u8>, JsonlReadFailure>>,
+    frames: &mpsc::Sender<RoutedFrame>,
 ) -> bool {
     loop {
         let result = {
@@ -233,16 +222,15 @@ async fn discard_ready<R: AsyncRead + Unpin>(
             })
             .await
         };
-        match result {
-            Some(Ok(_)) => {}
-            Some(Err(error)) => {
-                let _ = frames.send(Err(error)).await;
-                return false;
-            }
-            None => {
-                let _ = acknowledge.send(());
-                return true;
-            }
+        let Some(result) = result else { return true };
+        let failed = result.is_err();
+        if frames
+            .send(result.map(|bytes| (bytes, true)))
+            .await
+            .is_err()
+            || failed
+        {
+            return false;
         }
     }
 }
