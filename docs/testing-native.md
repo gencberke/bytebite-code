@@ -361,7 +361,7 @@ Run from the repository root:
 | `pnpm test:native --foundation` | Session foundation cases N1-completed, N1-pending, N1-failure, N2–N5 and N7-hidden-window (`--case N1` selects the three N1 cases). No live cases. |
 | `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
 | `pnpm test:native --projects` | Project and session cases PJ1–PJ6, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
-| `pnpm test:native --claude` | Scripted Claude cases CS1–CS10, which run without a live model; `--claude --live` runs CL1–CL6 against installed Claude. |
+| `pnpm test:native --claude` | Scripted Claude cases CS1–CS10, which run without a live model; `--claude --live` runs CL1–CL7 against installed Claude. |
 | `pnpm test:native --work-modes` | Scripted WM-Codex and WM-Claude; `--live` runs WML-Codex, WML-Claude and, by `--case`, WML-Claude-restrictions. |
 | `pnpm test:native --paged-history` | Paged-history cases PH1–PH9. No live cases. |
 | `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |
@@ -1196,6 +1196,7 @@ unavailable values fail rather than selecting another model. Cases:
 - CL4: Stop during foreground command work, including owned shell/sleep cleanup.
 - CL5: Stop while a native permission request is pending, without a file effect.
 - CL6: genuine Write permission allowed once, with exact file bytes afterward.
+- CL7-background-continuation: a real Bash task outlives its user Turn. After release, Claude starts a provider-origin Turn and reports a task-notification result on the same Session.
 
 `--built` reuses a matching native build. The acceptance-only transparent Python
 proxy records protocol frames and process identities for the installed executable;

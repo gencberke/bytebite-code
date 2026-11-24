@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { CodexApp, until } from './codex-app.mjs'
+import { CodexApp, until, waitForPopoverControl } from './codex-app.mjs'
 import { ClaudeApp } from './claude-app.mjs'
 import { inspect, captureStore } from './durable-history.mjs'
 
@@ -38,15 +38,7 @@ export async function chooseMode(app, label) {
   await trigger.click()
   await app.browser.keys('ArrowDown')
   const option = app.browser.$(`//*[@role="menuitemradio"][.//span[normalize-space(.)=${JSON.stringify(label)}]]`)
-  await option.waitForExist()
-  await app.browser.execute(() => {
-    if (document.hidden) {
-      const menu = document.querySelector('[role="menu"][data-state="open"]')
-      for (const animation of menu?.getAnimations({ subtree: true }) ?? [])
-        if (animation.effect?.getTiming().iterations !== Infinity) animation.finish()
-    }
-  })
-  await option.waitForDisplayed()
+  await waitForPopoverControl(app.browser, option)
   await option.click()
   await until(async () => (await trigger.getAttribute('aria-label')).includes(label), `selected ${label}`)
 }

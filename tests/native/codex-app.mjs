@@ -21,6 +21,18 @@ export async function until(check, description, timeout = 15000) {
   }
   throw new Error(`Timed out: ${description}${last ? ` (${last})` : ''}`)
 }
+// Hidden WebKit can pause an open picker at zero opacity until its window is shown.
+export async function waitForPopoverControl(browser, control) {
+  await control.waitForExist()
+  await browser.execute(() => {
+    if (!document.hidden) return
+    const surface = document.querySelector('[role="menu"][data-state="open"], [role="dialog"][data-state="open"]')
+    for (const animation of surface?.getAnimations({ subtree: true }) ?? [])
+      if (animation.effect?.getTiming().iterations !== Infinity) animation.finish()
+  })
+  await control.waitForDisplayed({ timeout: 5000 })
+}
+
 /** The composer's model picker trigger; its label names the harness, e.g. "Model and options, Claude". */
 export const modelPickerSelector = '[data-slot="composer"] button[aria-label^="Model and options"]'
 
@@ -276,7 +288,7 @@ export class CodexApp {
         45000
       )
       const slider = this.browser.$('[role="slider"][aria-label="Effort"]')
-      await slider.waitForDisplayed({ timeout: 5000 })
+      await waitForPopoverControl(this.browser, slider)
       await slider.click()
       await this.browser.keys('Home')
       const effortIndex = model.supportedReasoningEfforts.findIndex((entry) => entry.reasoningEffort === wanted.effort)

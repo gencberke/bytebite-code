@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { CodexApp, until, jsonLines, alive, exists, chooseHarness } from './codex-app.mjs'
+import { CodexApp, until, jsonLines, alive, exists, chooseHarness, waitForPopoverControl } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
 
 export class ClaudeApp extends CodexApp {
@@ -68,7 +68,7 @@ export class ClaudeApp extends CodexApp {
     }, 'Haiku 5.5 model option')
     await option.click()
     const slider = this.browser.$('[role="slider"][aria-label="Effort"]')
-    await slider.waitForDisplayed()
+    await waitForPopoverControl(this.browser, slider)
     await slider.click()
     await this.browser.keys('Home')
     for (let i = 0; i < model.supportedEffortLevels.indexOf('medium'); i++) await this.browser.keys('ArrowRight')

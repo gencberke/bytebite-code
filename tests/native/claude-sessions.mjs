@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile, access } from 'node:fs/promises'
 import { join } from 'node:path'
+import { installedClaudeBackgroundContinuation } from './background-tasks.mjs'
 import { ClaudeApp } from './claude-app.mjs'
 import { until, alive, showChanges, modelPickerSelector } from './codex-app.mjs'
 import { inspect, captureStore } from './durable-history.mjs'
@@ -102,7 +103,7 @@ const scripted = {
 }
 
 export async function runClaudeAcceptance({ service, binary, run, only, live }) {
-  const cases = live ? ['CL1', 'CL2', 'CL3', 'CL4', 'CL5', 'CL6'] : Object.keys(scripted)
+  const cases = live ? ['CL1', 'CL2', 'CL3', 'CL4', 'CL5', 'CL6', 'CL7-background-continuation'] : Object.keys(scripted)
   assert.ok(!only || cases.includes(only), `Unknown Claude case ${only}`)
   const results = []
   const failures = []
@@ -501,6 +502,8 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           app.result.assertions.push(
             'A provider-withdrawn approval left the live controls with a Cancelled receipt, nothing was answered, and the Turn completed'
           )
+        } else if (id === 'CL7-background-continuation') {
+          await installedClaudeBackgroundContinuation(app, answerApprovals)
         } else if (id === 'CL1') {
           const chatTag = 'AMBER-62'
           await app.send(
@@ -535,6 +538,11 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             ),
             'the immediate follow-up recalls the chat tag'
           )
+          const launches = async () =>
+            (await app.records()).filter((r) => r.direction === 'spawn' && r.message.args.includes(native))
+          const warm = await launches()
+          assert.equal(warm.length, 1, 'both user Turns used one Claude process')
+          assert.ok(warm[0].message.args.includes('--session-id') && alive(warm[0].message.pid))
           const count = (await userMessages(app)).length
           await app.close()
           await app.open()
@@ -547,11 +555,10 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await answerApprovals(app, 'completed')
           assert.equal(await readFile(join(app.workspace, 'resumed.txt'), 'utf8'), `${chatTag}\n`)
           assert.equal(inspect(app).history.sessions[0].providerConversationReference, native)
-          assert.ok(
-            (await app.records()).some(
-              (r) => r.direction === 'spawn' && r.message.args.includes('--resume') && r.message.args.includes(native)
-            )
-          )
+          const resumed = await launches()
+          assert.equal(resumed.length, 2)
+          assert.notEqual(resumed[1].message.pid, warm[0].message.pid)
+          assert.ok(resumed[1].message.args.includes('--resume'))
           await captureStore(app, 'completed-store')
           app.result.assertions.push(
             'Live Haiku 5.5 medium wrote exact bytes and recalled a chat tag before and after Quit/relaunch on one conversation'

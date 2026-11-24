@@ -271,13 +271,16 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   failed because the provider omitted a redundant settings notification. After
   `c61370a`, GPT-6 Luna at medium completed the immediate follow-up on the
   same process and recalled the conversation on a fresh process after Quit.
-  Installed Claude conversation verification is open after its account hit
-  the usage limit.
+  After quota renewal, installed Claude Haiku 5.5 at medium recalled the chat
+  tag on its original process and after Quit on a fresh process. A real Bash
+  task outlived its user Turn and triggered one visible automatic reply.
+  In the installed permission case, the same conversation resumed with
+  Accept edits. Claude refused a live switch to Full access, so the engine
+  resumed the conversation on a fresh process with that permission. Both
+  Writes completed with the requested file contents.
 
 ## Next step
 
-1. Engine: verify installed Claude continuation when available
-   ([GEN-248](https://linear.app/gencberke/issue/GEN-248)).
-2. Interface: finish the Turn line and tables on top of the tool-row changes,
+1. Interface: finish the Turn line and tables on top of the tool-row changes,
    compare the assembled timeline with the accepted drawings, then build the
    tabbed panel with Files.

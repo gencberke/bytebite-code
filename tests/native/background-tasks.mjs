@@ -112,7 +112,7 @@ export async function installedBackgroundTask(app) {
   )
 }
 
-export async function installedBackgroundContinuation(app) {
+async function prepareGatedCommand(app) {
   const script = 'finish-task.sh'
   const marker = 'Workspace task completed with receipt 81472.'
   await writeFile(
@@ -129,6 +129,11 @@ export async function installedBackgroundContinuation(app) {
       ''
     ].join('\n')
   )
+  return { script, marker, release: () => writeFile(join(app.workspace, 'release-task'), '') }
+}
+
+export async function installedBackgroundContinuation(app) {
+  const { script, marker, release } = await prepareGatedCommand(app)
   await app.setup()
   await app.send(
     'Use exec_command twice in order, with separate calls. First run exactly /bin/sleep 3 with yield_time_ms=10000 and wait for it to exit. Then run exactly /bin/sh finish-task.sh with yield_time_ms=1000. Leave the second command running without polling. Reply STARTED immediately. When its completion arrives later, briefly report the receipt from its output, without tools. No other work.'
@@ -151,7 +156,7 @@ export async function installedBackgroundContinuation(app) {
   assert.equal(roster.length, 1, 'only the yielded command became a background task')
   assert.ok(roster[0].state.kind === 'running' && roster[0].label.includes(script))
   assert.equal(await app.browser.$('[data-turn-origin="provider"]').isExisting(), false)
-  await writeFile(join(app.workspace, 'release-task'), '')
+  await release()
   const followUp = app.browser.$('[data-turn-origin="provider"]')
   await until(
     async () => (await followUp.getAttribute('data-turn-status')) === 'completed',
@@ -172,5 +177,50 @@ export async function installedBackgroundContinuation(app) {
   await app.capture('provider-origin-completed')
   app.result.assertions.push(
     'A foreground command exited without creating a task or Turn. A gated command exited after its user Turn. Its single follow-up received exit 0 and the receipt in its output. It showed a task notice and answer in the same Session.'
+  )
+}
+
+export async function installedClaudeBackgroundContinuation(app, answerApprovals) {
+  const { release } = await prepareGatedCommand(app)
+  await app.send(
+    'Use Bash exactly once to run /bin/sh finish-task.sh with run_in_background=true. Leave it running and reply STARTED without polling. When notified that it finished, reply DONE without tools.'
+  )
+  await answerApprovals(app, 'completed')
+  const { session } = await app.identity()
+  const { tasks } = hostTaskControls(app)
+  const running = await until(async () => {
+    const roster = await tasks(session)
+    return roster.length === 1 && roster[0].state.kind === 'running' && roster[0]
+  }, 'installed Claude task still running after its user Turn')
+  const wake = app.browser.$('[data-turn-origin="provider"]')
+  assert.equal(await wake.isExisting(), false)
+  await release()
+  await wake.waitForExist({ timeout: 120000 })
+  await until(
+    async () => (await wake.getAttribute('data-turn-status')) === 'completed',
+    'Claude finished its automatic Turn',
+    120000
+  )
+  assert.equal(await wake.getAttribute('data-session-id'), session)
+  assert.equal(await wake.$('[data-slot="user-message"]').isExisting(), false)
+  assert.ok((await wake.$('[data-slot="plain-notice"]').getText()).includes(running.label))
+  assert.ok((await wake.$('[data-slot="assistant-message"]').getText()).trim())
+  assert.equal((await app.browser.$$('[data-turn-origin="provider"]')).length, 1)
+  const wire = await app.records()
+  assert.equal(wire.filter((r) => r.direction === 'out' && r.message.type === 'user').length, 1)
+  assert.ok(
+    wire.some(
+      (r) =>
+        r.direction === 'in' &&
+        r.message.type === 'result' &&
+        r.message.origin?.kind === 'task-notification' &&
+        r.message.num_turns > 0
+    )
+  )
+  const ended = (await tasks(session)).find((task) => task.id === running.id)?.state
+  assert.ok(ended?.kind === 'ended' && ended.reason === 'exited')
+  await app.capture('installed-claude-task-continuation')
+  app.result.assertions.push(
+    'Installed Claude started one automatic Turn after its task exited and reported a task-notification result. The user sent one prompt, the task remained on its Session, and its reply had a task notice and no user bubble.'
   )
 }
