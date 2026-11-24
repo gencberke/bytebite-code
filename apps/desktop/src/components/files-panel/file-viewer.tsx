@@ -155,6 +155,15 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
             <ViewerMessage>Binary file, {state.detail}.</ViewerMessage>
           ) : state.kind === 'outside' ? (
             <ViewerMessage>Outside this Session's workspace.</ViewerMessage>
+          ) : state.kind === 'message' && state.editor ? (
+            <ViewerMessage>
+              <span>{state.message}</span>
+              {canOpen ? (
+                <Button variant="ghost" size="sm" onClick={onOpenInEditor}>
+                  Open in {editor}
+                </Button>
+              ) : null}
+            </ViewerMessage>
           ) : state.kind === 'message' && !state.retry ? (
             <ViewerMessage>{state.message}</ViewerMessage>
           ) : (

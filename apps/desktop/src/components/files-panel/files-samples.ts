@@ -1,6 +1,15 @@
-// Fixed data for the pending Files tab fixtures (GEN-250).
-import desktopBackdrop from '@/fixtures/assets/desktop-backdrop.svg'
+// Fixed data for the Files tab fixtures (GEN-250, accepted at `7c427ac`).
 import type { FileLineView, FileTreeRowView, FileViewerView } from './files-view'
+import {
+  folderLimit,
+  loadingFiles,
+  loadMore,
+  pageReadFailed,
+  scanLimitNotice,
+  staleFolder,
+  unavailableEntry,
+  unavailableSymlink
+} from './files-wording'
 
 type Row = Omit<FileTreeRowView, 'position' | 'siblings'>
 
@@ -27,6 +36,17 @@ const file = (id: string, depth: number, extra: Partial<Row> = {}): Row => ({
   name: id.slice(id.lastIndexOf('/') + 1),
   depth,
   kind: 'file',
+  ...extra
+})
+
+type Listing = NonNullable<Row['action']>['kind']
+/** A row for a folder's listing; a stale refresh's message sits first in the folder. */
+const listing = (folder: string, depth: number, kind: Listing, name: string, extra: Partial<Row> = {}): Row => ({
+  id: `${folder ? folder + '/' : ''}\0${kind}`,
+  name,
+  depth,
+  kind: 'file',
+  action: { folder, kind },
   ...extra
 })
 
@@ -58,6 +78,30 @@ export const treeRows: FileTreeRowView[] = positioned([
   file('Cargo.lock', 0, { change: 'modified' }),
   file('README.md', 0),
   file('old-notes.md', 0, { change: 'deleted' })
+])
+
+/**
+ * The listing's own rows: a stale refresh under its folder, more loading, a failed page, a folder
+ * limit Retry cannot change, Load more, and entries the panel does not open.
+ */
+export const listingRows: FileTreeRowView[] = positioned([
+  folder('apps', 0, { expanded: true }),
+  listing('apps', 1, 'error', staleFolder, { retry: true }),
+  folder('apps/desktop', 1),
+  file('apps/package.json', 1),
+  folder('docs', 0, { expanded: true }),
+  file('docs/architecture.md', 1),
+  file('docs/glossary.md', 1),
+  listing('docs', 1, 'loading', loadingFiles),
+  folder('fixtures', 0, { expanded: true }),
+  file('fixtures/entry-0001.json', 1),
+  file('fixtures/entry-0002.json', 1),
+  listing('fixtures', 1, 'error', pageReadFailed, { retry: true }),
+  folder('generated', 0, { expanded: true, children: 'error', errorMessage: folderLimit, retry: false }),
+  file('latest-build', 0, { unavailable: unavailableSymlink }),
+  file('agent.sock', 0, { unavailable: unavailableEntry }),
+  file('README.md', 0),
+  listing('', 0, 'more', loadMore)
 ])
 
 /** Deep nesting: the indent keeps going and the names keep their room by truncating. */
@@ -138,6 +182,14 @@ Stop sends the provider's own stop for that one task.`
 
 const path = 'apps/desktop/src/components/side-panel/side-panels.ts'
 
+/** Highlighted complete text, as most files open; it ends with a line break, so an empty last line. */
+export const highlightedFile: FileViewerView = {
+  path,
+  wrap: false,
+  editor: 'VS Code',
+  state: { kind: 'complete', text: source + '\n', total: source.split('\n').length + 1, highlight: { from: 18, to: 20 } }
+}
+
 /** A file link in chat opened at lines 18–20. */
 export const textFile: FileViewerView = {
   path,
@@ -179,10 +231,18 @@ export const failedFile: FileViewerView = {
   ...textFile,
   state: { kind: 'error', message: 'Could not read this file.' }
 }
+/** A 192 × 108 grayscale PNG: the app previews PNG, JPEG, GIF and WebP, not SVG. */
+const gradientPng =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAMAAAABsCAAAAAAZaeJOAAABiklEQVR42tXZR2rDUBQFUP39b8C9yr13ucslcXblOIQMRWYhBwQfze7jfe5BKHw8o2f0/ZBneMDhv87w0Dfwbud/DWDfoCi82flfA9g36Bnudv7oNYBdQ+Gu1+hNh+ymb+CqQ3bVIbvokF10yFIdslSHLNVr9KxDdtY3cNIhO+mQHXXIjjpkBx2ygw7ZQa/RvQ7ZXt/ATodsp0O21SHb6pAlOmSJDlmi1+hGh2yjb2CtQ7bWIVvpkK10yJY6ZEsdsuU/z/nzklmjCx2yhQ7ZXIdsrkM20yGb6ZBNdcimOmRTJG8WaGGiQzbRIRvrkI11yEY6ZCMdsqEO2VCHbKhDNtAhG+iQ9XXI+jpkPR2yng5ZV4esq0PW1SHr6JB1dMjaOmRtHbKWDllLhyzWIYt1yOI/BigLpN/+hWVC1tQha+qQNXTIGjpkdR2yug5ZTYespkNW02u0qkNW1TdQ0SGr6JCVdcjKOmQlHbKSDlkJ+SLLrNGiDllRh6ygQ1bQIcvrkOV1yHI6ZDkcsk9uSWobwHYZrQAAAABJRU5ErkJggg=='
 export const imageFile: FileViewerView = {
   ...textFile,
-  path: 'apps/desktop/src/fixtures/assets/desktop-backdrop.svg',
-  state: { kind: 'image', url: desktopBackdrop, detail: 'SVG · 2 KB' }
+  path: 'apps/desktop/src/fixtures/assets/gradient.png',
+  state: { kind: 'image', url: gradientPng, detail: 'PNG · 192 × 108 · 451 B' }
+}
+/** A line past the preview's scan limit: the file opens in the editor, offered beside the message. */
+export const beyondScanLimitFile: FileViewerView = {
+  ...largeFile,
+  state: { kind: 'message', message: scanLimitNotice, editor: true }
 }
 export const markdownPreview: FileViewerView = {
   ...textFile,

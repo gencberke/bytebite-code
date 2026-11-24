@@ -406,7 +406,7 @@ test('the Session panel, conversation file links, and workspace images work thro
     })
     assert.equal(active(), 'changes')
 
-    await click(button('Open file'))
+    await click(button('Open details.md'))
     assert.equal(active(), 'file:details.md')
     assert.ok(find('[data-slot="file-viewer"]').textContent?.includes('details.md'))
     const code = find('diffs-container')
@@ -438,7 +438,7 @@ test('the Session panel, conversation file links, and workspace images work thro
     assert.ok(tree.querySelectorAll('[role="treeitem"]').length < 30)
     assert.match(row('added.ts').textContent ?? '', /Added/)
     assert.match(row('deleted.txt').textContent ?? '', /Deleted/)
-    assert.match(row('link').textContent ?? '', /unavailable symlink/)
+    assert.match(row('link').textContent ?? '', /Unavailable symlink/)
     assert.match(row('nested').textContent ?? '', /contains changes/)
     await click(row('link'))
     assert.equal(active(), 'files')

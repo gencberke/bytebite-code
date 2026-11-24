@@ -1,5 +1,5 @@
-// Pending GEN-250 composite (D-62): where file links open, in General settings. The approved
-// Settings fixtures stay as they are; this page shows the Editor group as it would become.
+// GEN-250 composite, accepted for now at `7c427ac` (D-62): where file links open, in General
+// settings. This page shows the Editor group first so the picture includes it.
 import { defineFixture } from '@/fixtures/define-fixture'
 import { ApplicationSettings, SettingsSaveStatus } from './application-settings'
 import { applicationSettings } from './application-settings-samples'

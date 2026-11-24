@@ -55,8 +55,8 @@ export function SidePanelPane({
   const preview = active?.kind === 'file' ? source?.file(selected, active.path) : undefined
   const openRow = (row: FileTreeRowView) => {
     if (row.action) {
-      if (row.action.kind === 'retry') source?.refreshFolder(selected, row.action.folder)
-      else source?.loadMore(selected, row.action.folder)
+      if (row.action.kind === 'error') source?.refreshFolder(selected, row.action.folder)
+      else if (row.action.kind === 'more') source?.loadMore(selected, row.action.folder)
     } else {
       source?.selectPath(selected, row.id)
       sidePanel.showFile({ path: row.id, deleted: row.change === 'deleted' })

@@ -46,7 +46,7 @@ function fileState(
       }
     }
     case 'textWindow': {
-      if (content.beyondScanLimit) return { kind: 'message', message: scanLimitNotice }
+      if (content.beyondScanLimit) return { kind: 'message', message: scanLimitNotice, editor: true }
       if (content.partialLine) notices.push(partialLineNotice)
       if (content.clampedLine !== null) notices.push(endOfFileNotice(content.clampedLine))
       if (content.eof && file.anchor && file.anchor.line > content.endLine) notices.push(shrankNotice)

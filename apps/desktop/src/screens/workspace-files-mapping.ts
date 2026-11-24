@@ -7,12 +7,14 @@ import {
   loadingFiles,
   loadMore,
   pageReadFailed,
-  retry,
   staleFolder,
   unavailableEntry,
   unavailableSymlink,
   unavailableWorkspace
 } from '@/components/files-panel/files-wording'
+
+/** A row for a folder's listing: Load more, loading, or a failed read. */
+type Listing = { kind: NonNullable<FileTreeRowView['action']>['kind']; name: string; retry?: boolean }
 
 export function workspaceTreeView(
   { folders, expanded, selected, unavailable }: ReturnType<WorkspaceFilesSource['tree']>,
@@ -20,7 +22,7 @@ export function workspaceTreeView(
 ): FileTreeState {
   const root = folders.get('')
   if (!root?.page) {
-    if (unavailable && !root?.pending) return { kind: 'error', message: unavailableWorkspace }
+    if (unavailable && !root?.pending) return { kind: 'error', message: unavailableWorkspace, retry: true }
     if (root?.error)
       return {
         kind: 'error',
@@ -29,7 +31,9 @@ export function workspaceTreeView(
             ? unavailableWorkspace
             : root.error === 'folderLimit'
               ? folderLimit
-              : folderReadFailed
+              : folderReadFailed,
+        // A folder limit stays the same on another read.
+        retry: root.error !== 'folderLimit'
       }
     return { kind: 'loading' }
   }
@@ -49,10 +53,38 @@ export function workspaceTreeView(
   }
 
   const rows: FileTreeRowView[] = []
+  const listing = (path: string, depth: number, at: number, of: number, row: Listing, id = `\0${path}`) =>
+    rows.push({
+      id,
+      kind: 'file',
+      name: row.name,
+      depth,
+      position: at,
+      siblings: of,
+      action: { folder: path, kind: row.kind },
+      retry: row.retry
+    })
   const visit = (path: string, depth: number) => {
     const folder = folders.get(path)
     const entries = folder?.page?.entries ?? []
-    const hasAction = Boolean(folder?.error || folder?.page?.nextCursor || (folder?.pending && !entries.length))
+    const error = folder?.error
+    const limited = error === 'folderLimit'
+    // A refresh that failed keeps the previous entries under its message; a failed page ends them.
+    const stale: Listing | undefined =
+      error && !folder.retryMore
+        ? { kind: 'error', name: limited ? folderLimit : staleFolder, retry: !limited }
+        : undefined
+    const tail: Listing | undefined =
+      folder?.pending && (folder.page?.nextCursor || !entries.length)
+        ? { kind: 'loading', name: loadingFiles }
+        : error && folder.retryMore
+          ? { kind: 'error', name: limited ? folderLimit : pageReadFailed, retry: !limited }
+          : folder?.page?.nextCursor
+            ? { kind: 'more', name: loadMore }
+            : undefined
+    const first = Number(!!stale)
+    const siblings = first + entries.length + Number(!!tail)
+    if (stale) listing(path, depth, 1, siblings, stale, `\0${path}\0stale`)
     entries.forEach((entry, index) => {
       const isFolder = entry.kind === 'directory'
       const open = isFolder && expanded.has(entry.path)
@@ -64,10 +96,11 @@ export function workspaceTreeView(
         depth,
         kind: isFolder ? 'folder' : 'file',
         expanded: open,
-        position: index + 1,
-        siblings: entries.length + Number(hasAction),
+        position: first + index + 1,
+        siblings,
         children: initialError ? 'error' : open && child?.pending && !child.page ? 'loading' : undefined,
         errorMessage: initialError ? (initialError === 'folderLimit' ? folderLimit : folderReadFailed) : undefined,
+        retry: initialError ? initialError !== 'folderLimit' : undefined,
         ignored: entry.ignored === 'ignored',
         selected: entry.path === selected,
         unavailable:
@@ -80,25 +113,7 @@ export function workspaceTreeView(
       })
       if (open && child?.page) visit(entry.path, depth + 1)
     })
-    if (hasAction) {
-      const failed = folder?.error
-      const pending = folder?.pending
-      const name = pending
-        ? loadingFiles
-        : failed
-          ? `${folder.retryMore ? pageReadFailed : staleFolder} ${retry}`
-          : loadMore
-      rows.push({
-        id: `\0${path}`,
-        kind: 'file',
-        name,
-        depth,
-        position: entries.length + 1,
-        siblings: entries.length + 1,
-        unavailable: pending ? loadingFiles : undefined,
-        action: { folder: path, kind: failed ? 'retry' : 'more' }
-      })
-    }
+    if (tail) listing(path, depth, siblings, siblings, tail)
   }
   visit('', 0)
   return rows.length ? { kind: 'ready', rows } : { kind: 'empty' }

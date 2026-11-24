@@ -9,8 +9,9 @@ export const staleFolder = 'Could not refresh this folder. Showing its previous 
 export const loadMore = 'Load more'
 export const retry = 'Retry'
 export const loadingFiles = 'Loading files…'
-export const unavailableSymlink = 'unavailable symlink'
-export const unavailableEntry = 'unavailable entry'
+export const unavailable = 'Unavailable'
+export const unavailableSymlink = 'Unavailable symlink'
+export const unavailableEntry = 'Unavailable entry'
 
 export const fileMessages = {
   missing: 'This file could not be found.',

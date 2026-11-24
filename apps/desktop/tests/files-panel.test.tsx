@@ -2,9 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import React from 'react'
 
+import { preloadFile } from '@pierre/diffs/ssr'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { TooltipProvider } from '../src/components/ui/tooltip'
+import { codeFile, codeTheme } from '../src/components/files-panel/file-code-view'
+import { FileTree } from '../src/components/files-panel/file-tree'
 import { FileViewer } from '../src/components/files-panel/file-viewer'
+import type { DirectoryRead } from '../src/app-source/workspace-files-source'
 import { workspaceFileView } from '../src/screens/file-viewer-mapping'
 import { workspaceTreeView } from '../src/screens/workspace-files-mapping'
 import type { FileRead } from '../src/app-source/workspace-files-source'
@@ -95,32 +99,119 @@ test('complete text clamps the highlight without changing the document', () => {
   assert.match(view.notices?.join(' ') ?? '', /past the end/)
 })
 
-test('an expired folder refresh keeps the previous rows and offers Retry', () => {
-  const state = workspaceTreeView({
+const page = (entries: { name: string; kind: 'file' | 'directory' | 'symlink' }[], nextCursor: string | null = null) => ({
+  sessionId: 's',
+  path: '',
+  workspaceBinding: 'b',
+  revision: 'r',
+  nextCursor,
+  totalKnown: entries.length,
+  outcome: 'ready' as const,
+  entries: entries.map((entry) => ({ ...entry, path: entry.name, ignored: 'ignored' as const }))
+})
+const treeOf = (root: DirectoryRead) =>
+  workspaceTreeView({ scrollTop: 0, expanded: new Set(), folders: new Map([['', root]]) })
+const treeMarkup = (state: ReturnType<typeof treeOf>) =>
+  renderToStaticMarkup(<FileTree state={state} onRetry={() => {}} onRetryFolder={() => {}} />)
+
+test('the highlighted view numbers lines as the engine counts them, in the monochrome theme', async () => {
+  // The engine's totals: LF, CRLF and a lone CR each end a line; a final break starts an empty line.
+  const cases: [string, number][] = [
+    ['', 1],
+    ['one', 1],
+    ['one\n', 2],
+    ['one\ntwo', 2],
+    ['one\ntwo\n', 3],
+    ['one\r\ntwo\r\n', 3],
+    ['one\rtwo', 2],
+    ['\r', 2]
+  ]
+  for (const [text, total] of cases) {
+    const { prerenderedHTML } = await preloadFile({
+      file: codeFile('code.ts', text),
+      options: { theme: codeTheme, disableFileHeader: true, preferredHighlighter: 'shiki-js' }
+    })
+    assert.equal(prerenderedHTML.match(/data-line="/g)?.length, total, JSON.stringify(text))
+  }
+  const { prerenderedHTML } = await preloadFile({
+    file: codeFile('code.ts', '// note\nconst value = 1\n'),
+    options: { theme: codeTheme, disableFileHeader: true, preferredHighlighter: 'shiki-js' }
+  })
+  assert.match(prerenderedHTML, /<span style="color:var\(--chat-foreground-faint\)">\/\/ note<\/span>/)
+  assert.match(prerenderedHTML, /<span style="color:var\(--chat-code-foreground\)">const value = 1<\/span>/)
+})
+
+test('a failed refresh keeps the previous rows under its message and Retry', () => {
+  const state = treeOf({ pending: false, error: 'timedOut', page: page([{ name: 'retained', kind: 'file' }]) })
+  assert.equal(state.kind, 'ready')
+  assert.match(state.rows[0]?.name ?? '', /Showing its previous contents/)
+  assert.deepEqual([state.rows[0]?.action?.kind, state.rows[0]?.retry], ['error', true])
+  assert.equal(state.rows[1]?.ignored, true)
+  assert.deepEqual(
+    state.rows.map((row) => [row.position, row.siblings]),
+    [
+      [1, 2],
+      [2, 2]
+    ]
+  )
+  const html = treeMarkup(state)
+  // Retry is its own button beside the message, never text inside a row.
+  assert.match(html, /role="treeitem"[^>]*data-action="error"[^>]*>(?:(?!<\/div>).)*Showing its previous contents/)
+  assert.match(html, /<button[^>]*>Retry<\/button>/)
+  assert.doesNotMatch(html, /previous contents\. Retry/)
+})
+
+test('the end of a folder offers Load more, shows more loading, and retries a failed page', () => {
+  const entries = [{ name: 'a.ts', kind: 'file' as const }]
+  const more = treeOf({ pending: false, page: page(entries, 'next') })
+  assert.ok(more.kind === 'ready')
+  assert.deepEqual([more.rows[1]?.name, more.rows[1]?.action?.kind], ['Load more', 'more'])
+  assert.match(treeMarkup(more), /data-action="more"/)
+
+  const loading = treeOf({ pending: true, page: page(entries, 'next') })
+  assert.ok(loading.kind === 'ready')
+  assert.equal(loading.rows[1]?.action?.kind, 'loading')
+  assert.match(treeMarkup(loading), /aria-busy="true"[^>]*>(?:(?!<\/div>).)*animate-spin(?:(?!<\/div>).)*Loading files…/)
+
+  const failed = treeOf({ pending: false, error: 'ioError', retryMore: true, page: page(entries, 'next') })
+  assert.ok(failed.kind === 'ready')
+  assert.deepEqual([failed.rows[1]?.name, failed.rows[1]?.retry], ['Could not load more files.', true])
+  assert.match(treeMarkup(failed), /<button[^>]*>Retry<\/button>/)
+})
+
+test('a folder limit offers no Retry, and an unavailable entry says so on its row', () => {
+  const root = treeOf({ pending: false, error: 'folderLimit' })
+  assert.deepEqual(root, { kind: 'error', message: 'This folder has too many entries to list.', retry: false })
+  assert.doesNotMatch(treeMarkup(root), />Retry</)
+
+  const limited = workspaceTreeView({
     scrollTop: 0,
-    expanded: new Set(),
-    folders: new Map([
-      [
-        '',
-        {
-          pending: false,
-          error: 'timedOut',
-          page: {
-            sessionId: 's',
-            path: '',
-            workspaceBinding: 'b',
-            revision: 'r',
-            nextCursor: null,
-            totalKnown: 1,
-            outcome: 'ready',
-            entries: [{ name: 'retained', path: 'retained', kind: 'file', ignored: 'ignored' }]
-          }
-        }
-      ]
+    expanded: new Set(['big']),
+    folders: new Map<string, DirectoryRead>([
+      ['', { pending: false, page: page([{ name: 'big', kind: 'directory' }, { name: 'link', kind: 'symlink' }]) }],
+      ['big', { pending: false, error: 'folderLimit' }]
     ])
   })
-  assert.equal(state.kind, 'ready')
-  assert.equal(state.rows[0]?.ignored, true)
-  assert.match(state.rows[1]?.name ?? '', /Showing its previous contents/)
-  assert.equal(state.rows[1]?.action?.kind, 'retry')
+  assert.ok(limited.kind === 'ready')
+  assert.deepEqual([limited.rows[0]?.children, limited.rows[0]?.retry], ['error', false])
+  const html = treeMarkup(limited)
+  assert.match(html, /too many entries to list/)
+  assert.doesNotMatch(html, />Retry</)
+  assert.match(html, /title="Unavailable symlink"[^>]*><span aria-hidden="true">Unavailable<\/span>/)
+})
+
+test('beyond the scan limit the message offers the editor beside it', () => {
+  const html = markup({
+    kind: 'textWindow',
+    text: '',
+    startLine: 1,
+    endLine: 1,
+    eof: false,
+    partialLine: false,
+    clampedLine: null,
+    beyondScanLimit: true,
+    limitReason: 'lineLimit'
+  })
+  assert.match(html, /beyond the preview scan limit/)
+  assert.match(html, /<button[^>]*>Open in (<!-- -->)?Cursor<\/button>/)
 })

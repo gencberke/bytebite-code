@@ -1,4 +1,4 @@
-import { ChevronRight, CircleAlert } from 'lucide-react'
+import { ChevronRight, CircleAlert, Ellipsis } from 'lucide-react'
 import {
   useLayoutEffect,
   useMemo,
@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import type { FileChangeMark, FileTreeRowView, FileTreeState } from './files-view'
+import { folderReadFailed, loadingFiles, retry, unavailable } from './files-wording'
 
 /** The letters and colors of the Changes tab, so a file reads the same in both. */
 const marks: Record<FileChangeMark, { letter: string; label: string; tone: string }> = {
@@ -46,7 +47,7 @@ export function FileTree({
     return (
       <TreeMessage>
         <Spinner />
-        Loading files
+        {loadingFiles}
       </TreeMessage>
     )
   }
@@ -56,9 +57,9 @@ export function FileTree({
       <TreeMessage>
         <CircleAlert className="size-4 text-destructive" />
         <span>{state.message}</span>
-        {onRetry ? (
+        {onRetry && state.retry ? (
           <Button variant="ghost" size="sm" onClick={onRetry}>
-            Retry
+            {retry}
           </Button>
         ) : null}
       </TreeMessage>
@@ -143,7 +144,7 @@ function TreeRows({
     }
   })
   const activate = (row: FileTreeRowView) => {
-    if (row.unavailable) return
+    if (row.unavailable || row.action?.kind === 'loading' || (row.action?.kind === 'error' && !row.retry)) return
     if (row.kind === 'folder') onToggle?.(row)
     else onOpen?.(row)
   }
@@ -251,7 +252,20 @@ function TreeRows({
               focusable={row.id === currentId}
               onFocus={() => setFocused(row.id)}
               onActivate={() => activate(row)}
-              onRetry={onRetryFolder ? () => onRetryFolder(row) : undefined}
+              onRetry={
+                row.action
+                  ? () => {
+                      // Focus stays in the tree when the row gives way to the read it starts.
+                      focus(row.id)
+                      activate(row)
+                    }
+                  : onRetryFolder
+                    ? () => {
+                        focus(row.id)
+                        onRetryFolder(row)
+                      }
+                    : undefined
+              }
             />
           </div>
         ))}
@@ -280,61 +294,90 @@ function TreeRow({
   const folder = row.kind === 'folder'
   const mark = row.change && row.change !== true ? marks[row.change] : undefined
   const errorId = `${row.id}-error`
+  const action = row.action?.kind
+  const item = (
+    <div
+      role="treeitem"
+      data-row-id={row.id}
+      data-current={row.selected ? 'true' : undefined}
+      data-action={action}
+      aria-level={row.depth + 1}
+      aria-setsize={row.siblings}
+      aria-posinset={row.position}
+      aria-disabled={!!row.unavailable || action === 'loading' || (action === 'error' && !row.retry) || undefined}
+      aria-expanded={folder ? !!row.expanded : undefined}
+      aria-selected={row.selected ? true : undefined}
+      aria-busy={row.children === 'loading' || action === 'loading' || undefined}
+      aria-describedby={row.children === 'error' ? errorId : undefined}
+      tabIndex={focusable ? 0 : -1}
+      title={row.name}
+      onFocus={onFocus}
+      // A failed read's message is not a control; Enter on it or its Retry reads again.
+      onClick={action === 'error' ? undefined : onActivate}
+      style={indent(row.depth)}
+      // The Changes row's shape: its height, inline padding, gap and text step, washed as a RowButton.
+      className={cn(
+        'flex h-control-md cursor-default items-center gap-2 text-xs transition-control select-none focus-ring-inset',
+        action === 'error'
+          ? 'min-w-0'
+          : 'shrink-0 pr-3 hover:bg-accent active:bg-accent-pressed data-[current=true]:bg-accent'
+      )}
+    >
+      <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
+        {row.children === 'loading' || action === 'loading' ? (
+          <Spinner className="size-3.5" />
+        ) : action === 'more' ? (
+          <Ellipsis className="size-3.5" />
+        ) : folder ? (
+          <ChevronRight
+            className={cn('size-3.5 transition-transform motion-reduce:transition-none', row.expanded && 'rotate-90')}
+          />
+        ) : null}
+      </span>
+      <span
+        className={cn(
+          'min-w-0 truncate',
+          action !== 'error' && 'flex-1',
+          action || row.ignored || row.unavailable ? 'text-muted-foreground' : 'text-foreground',
+          row.change === 'deleted' && 'line-through'
+        )}
+      >
+        {row.name}
+      </span>
+      {mark ? (
+        <span title={mark.label} className={cn('w-3 shrink-0 text-center font-mono font-medium', mark.tone)}>
+          {mark.letter}
+          <span className="sr-only">, {mark.label}</span>
+        </span>
+      ) : row.change === true ? (
+        // A folder holding changes: one small neutral dot in the letters' column.
+        <span title="Contains changes" className="flex w-3 shrink-0 justify-center">
+          <span className="size-1 rounded-full bg-muted-foreground" />
+          <span className="sr-only">, contains changes</span>
+        </span>
+      ) : null}
+      {row.unavailable ? (
+        // Says on the row why it does not open; the tooltip names what it is.
+        <span title={row.unavailable} className="shrink-0 text-muted-foreground">
+          <span aria-hidden="true">{unavailable}</span>
+          <span className="sr-only">, {row.unavailable}</span>
+        </span>
+      ) : null}
+      {row.ignored ? <span className="sr-only">, ignored</span> : null}
+    </div>
+  )
+  if (action === 'error') {
+    // A failed read of the folder's listing: the folder error row, its message the row itself.
+    return (
+      <div role="none" className="flex h-control-md shrink-0 items-center gap-2 pr-3">
+        {item}
+        {row.retry && onRetry ? <RetryButton onRetry={onRetry} /> : null}
+      </div>
+    )
+  }
   return (
     <>
-      <div
-        role="treeitem"
-        data-row-id={row.id}
-        data-current={row.selected ? 'true' : undefined}
-        aria-level={row.depth + 1}
-        aria-setsize={row.siblings}
-        aria-posinset={row.position}
-        aria-disabled={!!row.unavailable || undefined}
-        aria-expanded={folder ? !!row.expanded : undefined}
-        aria-selected={row.selected ? true : undefined}
-        aria-busy={row.children === 'loading' || undefined}
-        aria-describedby={row.children === 'error' ? errorId : undefined}
-        tabIndex={focusable ? 0 : -1}
-        title={row.name}
-        onFocus={onFocus}
-        onClick={onActivate}
-        style={indent(row.depth)}
-        // The Changes row's shape: its height, inline padding, gap and text step, washed as a RowButton.
-        className="flex h-control-md shrink-0 cursor-default items-center gap-2 pr-3 text-xs transition-control select-none focus-ring-inset hover:bg-accent active:bg-accent-pressed data-[current=true]:bg-accent"
-      >
-        <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
-          {row.children === 'loading' ? (
-            <Spinner className="size-3.5" />
-          ) : folder ? (
-            <ChevronRight
-              className={cn('size-3.5 transition-transform motion-reduce:transition-none', row.expanded && 'rotate-90')}
-            />
-          ) : null}
-        </span>
-        <span
-          className={cn(
-            'min-w-0 flex-1 truncate',
-            row.ignored || row.unavailable ? 'text-muted-foreground' : 'text-foreground',
-            row.change === 'deleted' && 'line-through'
-          )}
-        >
-          {row.name}
-        </span>
-        {mark ? (
-          <span title={mark.label} className={cn('w-3 shrink-0 text-center font-mono font-medium', mark.tone)}>
-            {mark.letter}
-            <span className="sr-only">, {mark.label}</span>
-          </span>
-        ) : row.change === true ? (
-          // A folder holding changes: one small neutral dot in the letters' column.
-          <span title="Contains changes" className="flex w-3 shrink-0 justify-center">
-            <span className="size-1 rounded-full bg-muted-foreground" />
-            <span className="sr-only">, contains changes</span>
-          </span>
-        ) : null}
-        {row.unavailable ? <span className="sr-only">, {row.unavailable}</span> : null}
-        {row.ignored ? <span className="sr-only">, ignored</span> : null}
-      </div>
+      {item}
       {row.children === 'error' ? (
         <div
           role="none"
@@ -343,16 +386,20 @@ function TreeRow({
         >
           <span aria-hidden="true" className="size-3.5 shrink-0" />
           <span id={errorId} className="min-w-0 truncate text-muted-foreground">
-            {row.errorMessage ?? 'Could not read this folder.'}
+            {row.errorMessage ?? folderReadFailed}
           </span>
-          {onRetry ? (
-            <Button variant="ghost" size="2xs" onClick={onRetry}>
-              Retry
-            </Button>
-          ) : null}
+          {row.retry !== false && onRetry ? <RetryButton onRetry={onRetry} /> : null}
         </div>
       ) : null}
     </>
+  )
+}
+
+function RetryButton({ onRetry }: { onRetry: () => void }) {
+  return (
+    <Button variant="ghost" size="2xs" onClick={onRetry}>
+      {retry}
+    </Button>
   )
 }
 

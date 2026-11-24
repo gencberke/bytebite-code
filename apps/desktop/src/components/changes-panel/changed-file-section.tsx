@@ -53,7 +53,7 @@ export function ChangedFileSection({
       // An opened diff ends with a rule under which the next file's sticky header passes; closed files are a plain list.
       className="data-expanded:border-b data-expanded:border-border"
     >
-      <div className="sticky top-0 z-10 flex items-center bg-editor-surface">
+      <div className="group/row sticky top-0 z-10 flex items-center bg-editor-surface">
         <RowButton
           aria-expanded={expanded}
           onClick={() => onExpandedChange(!expanded)}
@@ -77,7 +77,13 @@ export function ChangedFileSection({
           {!file.availability ? <ChangeCounts additions={file.additions} deletions={file.deletions} /> : null}
         </RowButton>
         {onOpenFile ? (
-          <IconButton size="xs" label="Open file" onClick={onOpenFile} className="mr-1 shrink-0 text-muted-foreground">
+          <IconButton
+            size="xs"
+            label={`Open ${name}`}
+            onClick={onOpenFile}
+            // Shown with the row's hover or focus, so a narrow list keeps its room for names.
+            className="mr-1 shrink-0 text-muted-foreground can-hover:opacity-0 can-hover:group-hover/row:opacity-100 can-hover:group-focus-within/row:opacity-100"
+          >
             <FileText />
           </IconButton>
         ) : null}

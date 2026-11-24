@@ -1,6 +1,33 @@
+import { registerCustomTheme } from '@pierre/diffs'
 import { CodeView, type CodeViewHandle } from '@pierre/diffs/react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FileCodePosition } from './files-view'
+
+/**
+ * The monochrome syntax theme the plain-text lines draw (`CodeLines`): code in the code
+ * foreground, comments a step back. Both are tokens, so light and dark follow the app's theme.
+ */
+export const codeTheme = 'sphyrna-monochrome'
+registerCustomTheme(
+  codeTheme,
+  async () => ({
+    name: codeTheme,
+    type: 'dark',
+    colors: { 'editor.foreground': 'var(--chat-code-foreground)', 'editor.background': 'transparent' },
+    tokenColors: [
+      { settings: { foreground: 'var(--chat-code-foreground)' } },
+      { scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: 'var(--chat-foreground-faint)' } }
+    ]
+  }),
+  'textmate'
+)
+
+/**
+ * Pierre counts lines as the engine does (LF, CRLF and a lone CR each end one; a final line
+ * break starts an empty last line), so the text passes unchanged apart from lone CRs, which the
+ * highlighter would not split.
+ */
+export const codeFile = (path: string, text: string) => ({ name: path, contents: text.replace(/\r(?!\n)/g, '\n') })
 
 const skin = `
   :host {
@@ -11,14 +38,15 @@ const skin = `
     --diffs-light: var(--chat-code-foreground);
     --diffs-dark: var(--chat-code-foreground);
     --diffs-fg-number: var(--chat-foreground-faint);
+    --diffs-selection-number-fg: var(--chat-foreground);
     --diffs-font-family: var(--font-mono);
     --diffs-font-size: var(--text-chat-code);
     --diffs-line-height: calc(var(--text-chat-code) * var(--text-chat-code--line-height));
   }
   pre, [data-code], [data-gutter] { background: transparent; }
   [data-selected-line] { background: var(--accent) !important; }
+  [data-column-number][data-selected-line] { color: var(--chat-foreground); }
   [data-line] { padding-inline: calc(var(--spacing) * 2) calc(var(--spacing) * 3); }
-  [data-line] span { filter: grayscale(1); }
   [data-overflow=wrap] { --diffs-scrollbar-gutter-override: 0px; }
   [data-overflow=wrap] [data-code] { overflow: clip; scrollbar-gutter: auto; }
 `
@@ -50,15 +78,14 @@ export function FileCodeView({
     const height = Number.parseFloat(getComputedStyle(node).lineHeight)
     if (Number.isFinite(height) && height > 0) setLineHeight(height)
   }, [])
-  const items = useMemo(() => {
-    // Pierre splits after LF and suppresses a final empty row. Keep the engine's line positions.
-    const lines = text.replace(/\r(?!\n)/g, '\n')
-    const contents = lines === '' || lines.endsWith('\n') ? lines + '\n' : lines
-    return [{ id: path, type: 'file' as const, file: { name: path, contents }, version: ++version.current }]
-  }, [path, text])
+  const items = useMemo(
+    () => [{ id: path, type: 'file' as const, file: codeFile(path, text), version: ++version.current }],
+    [path, text]
+  )
   const options = useMemo(
     () => ({
       disableFileHeader: true,
+      theme: codeTheme,
       preferredHighlighter: 'shiki-js' as const,
       overflow: wrap ? ('wrap' as const) : ('scroll' as const),
       unsafeCSS: skin,

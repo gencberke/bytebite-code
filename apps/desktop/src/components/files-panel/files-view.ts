@@ -18,9 +18,16 @@ export type FileTreeRowView = {
   children?: 'loading' | 'error'
   /** Git ignores it: shown quieter, still openable. */
   ignored?: boolean
+  /** A symlink or other entry the panel does not open: the reason, named in its tooltip. */
   unavailable?: string
   errorMessage?: string
-  action?: { folder: string; kind: 'more' | 'retry' }
+  /**
+   * A row for its folder's listing rather than an entry in it: more to load, more loading, or a
+   * failed read (`name` is the message; a stale refresh sits first, a failed page last).
+   */
+  action?: { folder: string; kind: 'more' | 'loading' | 'error' }
+  /** A failed read (`children: 'error'` or an error action): false when Retry cannot help. */
+  retry?: boolean
   /** Files: uncommitted changes. Folders: true when something inside has changes. */
   change?: FileChangeMark | true
   selected?: boolean
@@ -33,7 +40,7 @@ export type FileTreeState =
   | { kind: 'ready'; rows: FileTreeRowView[] }
   | { kind: 'loading' }
   | { kind: 'empty' }
-  | { kind: 'error'; message: string }
+  | { kind: 'error'; message: string; retry: boolean }
 
 /** The external editor named in Settings: "Open in VS Code". */
 export type EditorName = 'VS Code' | 'Cursor' | 'default app'
@@ -57,7 +64,8 @@ export type FileViewerState =
       mode?: 'source' | 'preview'
       highlight?: { from: number; to: number }
     }
-  | { kind: 'message'; message: string; retry?: boolean }
+  /** `editor`: the file opens in the editor instead, offered beside the message. */
+  | { kind: 'message'; message: string; retry?: boolean; editor?: boolean }
   | { kind: 'image'; url: string; detail: string }
   | { kind: 'loading' }
   | { kind: 'deleted' }
