@@ -355,13 +355,13 @@ Run from the repository root:
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
 | `pnpm test:codex:native` | Build and run only C1, C1-stream, C1-titled-work, C1-send-retry, C2-command, C2-file, C2-permission, C3, C4, C4-background-tasks, C5-exit, C5-capability, C5-reported, C5-silent-exit, C6 and C6-menu with the production Codex adapter and external native-protocol peer. `--codex --case <id>` runs one; C6-menu drives the native application menu and needs Accessibility permission. |
 | `pnpm test:native --case A2` / `--case A5` | One walking-skeleton case on the test-support fake provider; test-adapter evidence, not product-adapter evidence. |
-| `pnpm test:codex:live` | Explicit L1–L4 and L5-background-task against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
+| `pnpm test:codex:live` | Explicit L1–L4, L5-background-task and L6-background-continuation against installed Codex and existing sign-in; bounded model calls in disposable folders. `--built` reuses the acceptance binary for a matched deterministic/live delivery. |
 | `pnpm test:native --history` | Only deterministic H cases: H1, H2, H3-pending, H3-submitted, H4, H5-corrupt, H5-newer, H5-unusable, H5-transaction. `--case <exact id>` focuses one; bare `H3` and `H5` select nothing and fail with "No history case selected". |
 | `pnpm test:native --history --live --case H6` | One actual gpt-6-luna / medium file-writing Turn, Quit/relaunch and zero-replay trace. Explicit only; never part of `pnpm check`. |
 | `pnpm test:native --foundation` | Session foundation cases N1-completed, N1-pending, N1-failure, N2–N5 and N7-hidden-window (`--case N1` selects the three N1 cases). No live cases. |
 | `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
 | `pnpm test:native --projects` | Project and session cases PJ1–PJ6, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
-| `pnpm test:native --claude` | Scripted Claude cases CS1–CS9, which run without a live model; `--claude --live` runs CL1–CL6 against installed Claude. |
+| `pnpm test:native --claude` | Scripted Claude cases CS1–CS10, which run without a live model; `--claude --live` runs CL1–CL6 against installed Claude. |
 | `pnpm test:native --work-modes` | Scripted WM-Codex and WM-Claude; `--live` runs WML-Codex, WML-Claude and, by `--case`, WML-Claude-restrictions. |
 | `pnpm test:native --paged-history` | Paged-history cases PH1–PH9. No live cases. |
 | `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |
@@ -405,7 +405,7 @@ started beyond the one passive startup check (D-24) and the plan limits read tha
 each chunk appears exactly once and one provider process served the Turn. C1-titled-work opens a compact command title to its full shell line and opens both nonempty reasoning rows after the peer also sent a whitespace-only one. Per-scenario result JSON records the observed visible text in addition
 to engine-state diagnostics.
 
-C4-background-tasks drives the composer Stop with two Sessions in the same Project, then uses the production host commands to stop one task and read its bounded output. It checks that the sibling task and the other Session keep running. L5-background-task verifies that an installed Codex command survives its Turn and that task Stop ends its OS process. The task-specific Stop button belongs to the later interface checks.
+C4-background-tasks drives the composer Stop with two Sessions in the same Project, then uses the production host commands to stop one task and read its bounded output. It checks that the sibling task and the other Session keep running. L5-background-task verifies that an installed Codex command survives its Turn and that task Stop ends its OS process. L6-background-continuation first checks a foreground command creates no task, then releases an installed background command after its Turn and inspects the follow-up prompt, visible notice and reply. CS10-background-continuation answers a scripted Claude permission request on its provider-origin Turn and checks that the same Turn returns on reopening the Session. The task-specific Stop button belongs to the later interface checks.
 
 The scenarios create temporary workspaces and gate only the external peer.
 They wait for visible state/text or a peer stage, with 12s (test-adapter skeleton) or 15s (Codex suites) condition bounds,

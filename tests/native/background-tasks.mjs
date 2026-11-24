@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile, realpath } from 'node:fs/promises'
+import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { alive, until } from './codex-app.mjs'
@@ -109,5 +109,68 @@ export async function installedBackgroundTask(app) {
   }, 'provider confirmed Stop and the owned process exited')
   app.result.assertions.push(
     'Installed Codex left the task process alive after its Turn. The Session task Stop ended that process and recorded its stopped state.'
+  )
+}
+
+export async function installedBackgroundContinuation(app) {
+  const script = 'finish-task.sh'
+  const marker = 'Workspace task completed with receipt 81472.'
+  await writeFile(
+    join(app.workspace, script),
+    [
+      'for i in $(seq 1 90); do',
+      '  if test -f release-task; then',
+      `    echo "${marker}"`,
+      '    exit 0',
+      '  fi',
+      '  sleep 1',
+      'done',
+      'exit 1',
+      ''
+    ].join('\n')
+  )
+  await app.setup()
+  await app.send(
+    'Use exec_command twice in order, with separate calls. First run exactly /bin/sleep 3 with yield_time_ms=10000 and wait for it to exit. Then run exactly /bin/sh finish-task.sh with yield_time_ms=1000. Leave the second command running without polling. Reply STARTED immediately. When its completion arrives later, briefly report the receipt from its output, without tools. No other work.'
+  )
+  await app.terminal('completed', { expand: false })
+  const { session } = await app.identity()
+  const { tasks } = hostTaskControls(app)
+  const foreground = (await app.records()).find(({ direction, message }) => {
+    const item = message.params?.item
+    return (
+      direction === 'in' &&
+      message.method === 'item/completed' &&
+      item?.type === 'commandExecution' &&
+      item.command.includes('/bin/sleep 3') &&
+      item.exitCode === 0
+    )
+  })
+  assert.ok(foreground, 'the separate foreground command actually ran and exited')
+  const roster = await tasks(session)
+  assert.equal(roster.length, 1, 'only the yielded command became a background task')
+  assert.ok(roster[0].state.kind === 'running' && roster[0].label.includes(script))
+  assert.equal(await app.browser.$('[data-turn-origin="provider"]').isExisting(), false)
+  await writeFile(join(app.workspace, 'release-task'), '')
+  const followUp = app.browser.$('[data-turn-origin="provider"]')
+  await until(
+    async () => (await followUp.getAttribute('data-turn-status')) === 'completed',
+    'installed Codex completed its automatic follow-up',
+    180000
+  )
+  assert.equal(await followUp.getAttribute('data-session-id'), session)
+  assert.equal(await followUp.$('[data-slot="user-message"]').isExisting(), false)
+  assert.match(await followUp.$('[data-slot="plain-notice"]').getText(), /finish-task\.sh/)
+  await until(
+    async () => (await followUp.$('[data-slot="assistant-message"]').getText()).trim().length > 0,
+    'provider-origin reply visible'
+  )
+  const starts = (await app.records()).filter((r) => r.direction === 'out' && r.message.method === 'turn/start')
+  assert.equal(starts.length, 2)
+  const prompt = starts[1].message.params.input[0].text
+  assert.ok(prompt.includes('Exit code: 0') && prompt.includes(marker), 'follow-up received the actual exit and output')
+  await app.capture('provider-origin-completed')
+  app.result.assertions.push(
+    'A foreground command exited without creating a task or Turn. A gated command exited after its user Turn. Its single follow-up received exit 0 and the receipt in its output. It showed a task notice and answer in the same Session.'
   )
 }

@@ -246,6 +246,11 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   app, installed GPT-6 Luna at medium left a command alive after its Turn.
   Stopping the task through the host ended the OS process and recorded it as
   stopped. The Session popover and timeline still need those controls.
+  With provider-origin Turns assembled (`4468dfc`), installed Codex opened one
+  follow-up with the exited task's output. Scripted Claude attached a permission
+  request to its own continuation and restored the Turn after renderer reload.
+  Both showed the task notice without an extra user message. The current notice
+  and Turn summary still differ from the accepted timeline composite.
 - **Last review:** an independent design review of the drawings on
   2026-11-24; its broken and inconsistent states were fixed in `7c427ac`. No
   independent review of the engine slices yet.
@@ -264,8 +269,7 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 ## Next step
 
 1. Engine: verify installed Claude continuation when available
-   ([GEN-248](https://linear.app/gencberke/issue/GEN-248)). Build provider-origin
-   Turns on the Session's background task records ([GEN-71](https://linear.app/gencberke/issue/GEN-71)).
+   ([GEN-248](https://linear.app/gencberke/issue/GEN-248)). Assemble and verify a shared Codex process for Sessions using one provider instance ([GEN-71](https://linear.app/gencberke/issue/GEN-71)).
 2. Interface: finish the Turn line and tables on top of the tool-row changes,
    compare the assembled timeline with the accepted drawings, then build the
    tabbed panel with Files.

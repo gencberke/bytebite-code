@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { installedBackgroundTask } from './background-tasks.mjs'
+import { installedBackgroundTask, installedBackgroundContinuation } from './background-tasks.mjs'
 import { CodexApp, until, exists } from './codex-app.mjs'
 
 export async function runLiveAcceptance({ service, binary, run, only }) {
-  const cases = ['L1', 'L2', 'L3', 'L4', 'L5-background-task']
+  const cases = ['L1', 'L2', 'L3', 'L4', 'L5-background-task', 'L6-background-continuation']
   assert.ok(!only || cases.includes(only), `Unknown live Codex case ${only}`)
   const results = cases.map((id) => ({ id, status: 'unverified' }))
   const scenario = async (id, body) => {
@@ -104,6 +104,7 @@ export async function runLiveAcceptance({ service, binary, run, only }) {
       )
     })
   await scenario('L5-background-task', installedBackgroundTask)
+  await scenario('L6-background-continuation', installedBackgroundContinuation)
   await scenario('L4', async (app) => {
     await app.setup()
     await app.send(

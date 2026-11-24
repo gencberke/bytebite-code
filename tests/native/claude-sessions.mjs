@@ -97,7 +97,8 @@ const scripted = {
   CS6: 'mcp-approval',
   CS7: 'approval',
   CS8: 'descendant',
-  CS9: 'approval-cancel'
+  CS9: 'approval-cancel',
+  'CS10-background-continuation': 'text'
 }
 
 export async function runClaudeAcceptance({ service, binary, run, only, live }) {
@@ -111,7 +112,40 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
     try {
       await app.run(async () => {
         await app.setup()
-        if (id === 'CS1') {
+        if (id === 'CS10-background-continuation') {
+          for (const gate of ['background-tasks', 'wake-background', 'wake-approval']) await app.gate(gate)
+          await app.send('Start the fixture background command.')
+          await app.terminal('completed')
+          const { session } = await app.identity()
+          await app.gate('finish-background')
+          const wake = app.browser.$('[data-turn-origin="provider"]')
+          await wake.waitForExist({ timeout: 15000 })
+          await app.approval()
+          assert.equal(await wake.getAttribute('data-session-id'), session)
+          assert.equal(await wake.$('[data-slot="user-message"]').isExisting(), false)
+          assert.match(await wake.$('[data-slot="plain-notice"]').getText(), /Fixture background command/)
+          const turn = await wake.getAttribute('data-turn-id')
+          await app.capture('provider-origin-approval')
+          await app.choose('Allow once')
+          await until(
+            async () => (await wake.getAttribute('data-turn-status')) === 'completed',
+            'Claude continuation completed'
+          )
+          await app.browser.refresh()
+          await app.selectSession(session, { expand: false })
+          await until(async () => (await wake.getAttribute('data-turn-id')) === turn, 'same provider Turn restored')
+          assert.equal((await app.browser.$$('[data-turn-origin="provider"]')).length, 1)
+          assert.equal((await userMessages(app)).length, 1)
+          assert.equal(await wake.$('[data-slot="user-message"]').isExisting(), false)
+          assert.match(await wake.$('[data-slot="plain-notice"]').getText(), /Fixture background command/)
+          await app.capture('provider-origin-settled')
+          await captureFixtures(app, [
+            ['session-timeline/background-task', 'providerOriginSettled', 'design-provider-origin']
+          ])
+          app.result.assertions.push(
+            'Claude initiated the second Turn itself. Its request was answerable and its task notice returned once after reloading, without a user bubble.'
+          )
+        } else if (id === 'CS1') {
           await app.selectProvider('Codex')
           await until(
             async () => await app.browser.$('button[aria-label="Model and options, Codex"]').isExisting(),
