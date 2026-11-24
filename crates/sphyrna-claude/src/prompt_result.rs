@@ -63,6 +63,13 @@ impl Prompt {
                 Owner::OtherPrompt
             };
         }
+        let origin = &result["origin"];
+        if origin["kind"] == "task-notification"
+            && origin["producer"] == "session-task"
+            && origin["runId"].as_str().is_some_and(|id| !id.is_empty())
+        {
+            return Owner::OtherPrompt;
+        }
         match result["origin"]["kind"].as_str() {
             None | Some("human") => Owner::Turn,
             Some(_) if self.echoes => Owner::OtherPrompt,

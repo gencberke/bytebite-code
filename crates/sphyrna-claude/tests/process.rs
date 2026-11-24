@@ -1376,7 +1376,7 @@ async fn results_of_other_prompts_neither_settle_nor_add_text() {
             _ => None,
         })
         .collect();
-    // The Turn waited past both foreign results for its own stream and result.
+    // The Turn waited past the foreign results for its own stream and result.
     assert_eq!(streamed, "Hello, world.");
     assert_eq!(assistant_texts(&seen), [("Hello, world.".into(), true)]);
     let streamed_reference = seen

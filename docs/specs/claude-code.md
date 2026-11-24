@@ -206,6 +206,7 @@ unless the frame itself proves it belongs elsewhere:
 | `session_id` names another conversation | Fails the Turn ("Claude reported a result for another conversation"); while Stopping it is the interruption. An error result before `system/init` keeps its own message, as for a missing conversation. |
 | Echoes uuids that exclude this prompt | Ignored; the Turn waits for its own result. |
 | No echo, `origin.kind` not `human`, on a Claude Code seen echoing this prompt | Ignored. |
+| No echo, `origin.kind: task-notification`, `producer: session-task`, and a run ID | Ignored by the user Turn. The provider identified a separate task run. |
 | No echo, `origin.kind: task-notification`, `num_turns: 0` | Ignored: a notification that ran no model turn cannot be this prompt's answer. |
 | Anything else, including results without `origin`, echo or `session_id` | This Turn's. A `num_turns` of 0 alone never discards a result. |
 

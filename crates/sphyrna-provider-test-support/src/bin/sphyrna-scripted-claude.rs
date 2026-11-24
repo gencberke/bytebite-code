@@ -798,6 +798,12 @@ impl Peer {
                 self.finished = true;
             }
             Scenario::ForeignResults => {
+                // A real task wake carries its own run ID even before the
+                // provider echoes the user's prompt UUID.
+                send(json!({"type":"result","subtype":"success","is_error":false,
+                    "session_id":self.session,"num_turns":2,
+                    "origin":{"kind":"task-notification","producer":"session-task","runId":"background-run"},
+                    "terminal_reason":"completed","result":"A task's autonomous result."}))?;
                 let prompt = self.prompt.clone().unwrap_or_default();
                 send(
                     json!({"type":"command_lifecycle","command_uuid":prompt,"state":"started",
