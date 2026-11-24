@@ -18,8 +18,8 @@ pub(crate) fn check(
         fs::File,
         io,
         os::{
-            fd::{AsRawFd, FromRawFd},
-            unix::ffi::OsStrExt,
+            fd::AsRawFd,
+            unix::{ffi::OsStrExt, fs::MetadataExt},
         },
         path::{Path, PathBuf},
     };
@@ -39,14 +39,33 @@ pub(crate) fn check(
         (exact, descendant)
     }
 
-    fn walk(
+    struct Entry {
+        path: PathBuf,
+        directory: bool,
+        tracked: bool,
+        parent_ignored: bool,
+        identity: (u64, u64),
+    }
+
+    impl Entry {
+        fn ignore_path(&self) -> Vec<u8> {
+            // A leading ./ also makes paths beginning with ':' literal.
+            let mut path = b"./".to_vec();
+            path.extend_from_slice(self.path.as_os_str().as_bytes());
+            if self.directory {
+                path.push(b'/');
+            }
+            path
+        }
+    }
+
+    fn scan(
         repository: &GitRepository,
-        index: &Path,
         directory: &File,
         relative: &Path,
-        ignored: IgnoredFiles,
         tracked: &BTreeSet<&[u8]>,
         parent_ignored: bool,
+        pending: &mut Vec<Entry>,
     ) -> Result<()> {
         // Ask the filesystem for `.git` rather than folding names ourselves:
         // a differently cased entry is an alias only on filesystems that say so.
@@ -162,78 +181,107 @@ pub(crate) fn check(
                     source,
                 });
             }
-            match stat.st_mode & libc::S_IFMT {
-                libc::S_IFREG | libc::S_IFLNK => {}
-                libc::S_IFDIR => {
-                    let child_ignored = parent_ignored
-                        || (ignored == IgnoredFiles::RespectGitExcludes
-                            && git_process::ignored(repository, index, &path, true)?);
-                    if child_ignored && !tracked_descendant {
-                        continue;
-                    }
-                    // SAFETY: the live directory fd and name are valid; a
-                    // successful owned fd is immediately wrapped in File.
-                    let fd = unsafe {
-                        libc::openat(
-                            directory.as_raw_fd(),
-                            name.as_ptr(),
-                            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                        )
-                    };
-                    if fd < 0 {
-                        return Err(CheckpointError::Io {
-                            operation: format!("open directory {}", path.display()),
-                            source: io::Error::last_os_error(),
-                        });
-                    }
-                    let child = unsafe { File::from_raw_fd(fd) };
-                    walk(
-                        repository,
-                        index,
-                        &child,
-                        &path,
-                        ignored,
-                        tracked,
-                        child_ignored,
-                    )?;
-                }
-                _ => {
-                    if !tracked_exact
-                        && (parent_ignored
-                            || (ignored == IgnoredFiles::RespectGitExcludes
-                                && git_process::ignored(repository, index, &path, false)?))
-                    {
-                        continue;
-                    }
-                    return Err(CheckpointError::Unsupported(format!(
-                        "Cannot capture non-file workspace entry {}",
-                        path.display()
-                    )));
-                }
+            let kind = stat.st_mode & libc::S_IFMT;
+            if !matches!(kind, libc::S_IFREG | libc::S_IFLNK) {
+                let directory = kind == libc::S_IFDIR;
+                pending.push(Entry {
+                    path,
+                    directory,
+                    tracked: if directory {
+                        tracked_descendant
+                    } else {
+                        tracked_exact
+                    },
+                    parent_ignored,
+                    identity: (stat.st_dev as u64, stat.st_ino),
+                });
             }
         }
         Ok(())
     }
 
+    fn open_directory(root: &File, entry: &Entry) -> Result<File> {
+        use rustix::fs::{Mode, OFlags, openat};
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let mut components = entry.path.components();
+        let first = components.next().expect("non-root directory");
+        let failure = |source: std::io::Error| CheckpointError::Io {
+            operation: format!("open workspace directory {}", entry.path.display()),
+            source,
+        };
+        let mut directory = File::from(
+            openat(root, first.as_os_str(), flags, Mode::empty())
+                .map_err(|source| failure(source.into()))?,
+        );
+        for component in components {
+            crate::turn_budget::visit()?;
+            directory = File::from(
+                openat(&directory, component.as_os_str(), flags, Mode::empty())
+                    .map_err(|source| failure(source.into()))?,
+            );
+        }
+        let metadata = directory.metadata().map_err(failure)?;
+        if (metadata.dev(), metadata.ino()) != entry.identity {
+            return Err(CheckpointError::WorkspaceChanged(format!(
+                "Directory changed while capturing: {}",
+                entry.path.display()
+            )));
+        }
+        Ok(directory)
+    }
+
     repository.identity.verify()?;
-    let directory =
-        repository
-            .identity
-            .root_fd
-            .try_clone()
-            .map_err(|source| CheckpointError::Io {
-                operation: format!("open workspace {}", repository.root.display()),
-                source,
-            })?;
-    walk(
+    let root = &repository.identity.root_fd;
+    let tracked = tracked.iter().copied().collect();
+    let mut pending = Vec::new();
+    scan(
         repository,
-        index,
-        &directory,
-        &PathBuf::new(),
-        ignored,
-        &tracked.iter().copied().collect(),
+        root,
+        Path::new(""),
+        &tracked,
         false,
-    )
+        &mut pending,
+    )?;
+    while !pending.is_empty() {
+        let mut input = Vec::new();
+        if ignored == IgnoredFiles::RespectGitExcludes {
+            for entry in &pending {
+                if !entry.parent_ignored && (entry.directory || !entry.tracked) {
+                    input.extend(entry.ignore_path());
+                    input.push(0);
+                }
+            }
+        }
+        let excluded = if input.is_empty() {
+            BTreeSet::new()
+        } else {
+            git_process::ignored_paths(repository, index, input)?
+        };
+        let mut children = Vec::new();
+        for entry in pending {
+            let excluded = entry.parent_ignored || excluded.contains(&entry.ignore_path());
+            if excluded && !entry.tracked {
+                continue;
+            }
+            if !entry.directory {
+                return Err(CheckpointError::Unsupported(format!(
+                    "Cannot capture non-file workspace entry {}",
+                    entry.path.display()
+                )));
+            }
+            let directory = open_directory(root, &entry)?;
+            scan(
+                repository,
+                &directory,
+                &entry.path,
+                &tracked,
+                excluded,
+                &mut children,
+            )?;
+        }
+        pending = children;
+    }
+    repository.identity.verify()
 }
 
 #[cfg(not(unix))]

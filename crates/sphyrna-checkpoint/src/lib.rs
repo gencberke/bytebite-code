@@ -15,6 +15,8 @@ mod repository_identity;
 #[cfg(unix)]
 mod turn_budget;
 #[cfg(unix)]
+mod turn_capture;
+#[cfg(unix)]
 mod turn_checkpoint;
 #[cfg(unix)]
 pub use turn_budget::TurnCheckpointBudget;

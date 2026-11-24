@@ -209,6 +209,94 @@ fn staging_content_does_not_change_the_worktree_measurement() {
 }
 
 #[test]
+fn capture_includes_empty_intent_to_add_files() {
+    let f = Fixture::new();
+    let before = f.snapshot();
+    f.put("pending", b"");
+    f.git(&["add", "--intent-to-add", "pending"]);
+    let state = f.user_state(&["pending"]);
+    assert_eq!(
+        f.summary(&before),
+        summary(1, 0, 0, TurnChangesKind::Added, Some("pending"))
+    );
+    assert_eq!(f.user_state(&["pending"]), state);
+}
+
+#[test]
+fn git_clean_contents_can_still_have_a_raw_worktree_change() {
+    let f = Fixture::new();
+    f.git(&["config", "core.autocrlf", "false"]);
+    f.put(".gitattributes", "tracked text eol=crlf\n");
+    f.put("tracked", b"content\r\n");
+    f.commit("normalize content", OLD);
+    let before = f.snapshot();
+
+    f.put("tracked", b"content\n");
+    f.git(&["update-index", "--assume-unchanged", "tracked"]);
+    assert!(f.git(&["diff-files", "--name-only"]).is_empty());
+    let state = f.user_state(&["tracked"]);
+    assert_eq!(
+        f.summary(&before),
+        summary(1, 1, 1, TurnChangesKind::Edited, Some("tracked"))
+    );
+    assert_eq!(f.user_state(&["tracked"]), state);
+}
+
+#[test]
+fn case_only_rename_replaces_the_index_spelling() {
+    let f = Fixture::new();
+    f.put("tracked", "content\n");
+    f.commit("initial", OLD);
+    let before = f.snapshot();
+
+    fs::rename(f.root.join("tracked"), f.root.join("TRaCked")).unwrap();
+    let state = f.user_state(&["TRaCked"]);
+    assert_eq!(
+        f.summary(&before),
+        summary(2, 1, 1, TurnChangesKind::Edited, None)
+    );
+    assert_eq!(f.user_state(&["TRaCked"]), state);
+}
+
+#[test]
+fn replacing_a_tracked_parent_with_a_symlink_removes_its_children() {
+    let f = Fixture::new();
+    fs::create_dir(f.root.join("folder")).unwrap();
+    f.put("folder/tracked", "inside\n");
+    f.commit("initial", OLD);
+    let before = f.snapshot();
+
+    let outside = f.root.parent().unwrap().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("tracked"), "outside\nsecret\n").unwrap();
+    fs::remove_dir_all(f.root.join("folder")).unwrap();
+    std::os::unix::fs::symlink(&outside, f.root.join("folder")).unwrap();
+    assert_eq!(
+        f.summary(&before),
+        summary(2, 1, 1, TurnChangesKind::Edited, None)
+    );
+}
+
+#[test]
+fn many_clean_tracked_paths_leave_room_for_changes() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.root.join("deep/tree")).unwrap();
+    for index in 0..4200 {
+        f.put(&format!("deep/tree/file-{index}"), "original\n");
+    }
+    f.commit("large index", OLD);
+    let before = f.snapshot();
+
+    f.put("deep/tree/file-900", "staged\n");
+    f.git(&["add", "deep/tree/file-900"]);
+    f.put("deep/tree/file-900", "working\ntree\n");
+    assert_eq!(
+        f.summary(&before),
+        summary(1, 2, 1, TurnChangesKind::Edited, Some("deep/tree/file-900"))
+    );
+}
+
+#[test]
 fn binaries_modes_symlinks_and_renames_use_git_tree_semantics() {
     let f = Fixture::new();
     f.put("binary", b"one\0two");

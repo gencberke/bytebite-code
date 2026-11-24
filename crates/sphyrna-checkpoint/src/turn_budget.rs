@@ -16,7 +16,7 @@ use std::{
 
 const READ_BYTES: usize = 64 * 1024 * 1024;
 const OUTPUT_BYTES: usize = 16 * 1024 * 1024;
-const VISITS: usize = 24_000;
+const VISITS: usize = 96_000;
 const MAX_WORKERS: usize = 2;
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
 
@@ -172,10 +172,26 @@ pub(crate) fn git(command: Command, args: &[&str], input: Option<Vec<u8>>) -> Re
 }
 
 pub(crate) fn git_with_merge_scratch(
+    command: Command,
+    args: &[&str],
+    input: Option<Vec<u8>>,
+    scratch: Option<&Path>,
+) -> Result<Output> {
+    git_with_output(command, args, input, scratch, false)
+}
+
+// The caller bounds the aggregate uncompressed blob bytes independently
+// from Git's path and metadata output budget.
+pub(crate) fn git_blob_batch(command: Command, input: Vec<u8>) -> Result<Output> {
+    git_with_output(command, &["cat-file", "--batch"], Some(input), None, true)
+}
+
+fn git_with_output(
     mut command: Command,
     args: &[&str],
     input: Option<Vec<u8>>,
     scratch: Option<&Path>,
+    blob_batch: bool,
 ) -> Result<Output> {
     if input
         .as_ref()
@@ -216,7 +232,11 @@ pub(crate) fn git_with_merge_scratch(
             command,
             args,
             input,
-            operation.output_left.get().min(4 * 1024 * 1024),
+            if blob_batch {
+                4 * 1024 * 1024
+            } else {
+                operation.output_left.get().min(4 * 1024 * 1024)
+            },
             operation.budget.deadline,
             || {
                 if let Some(scratch) = scratch {
@@ -236,7 +256,7 @@ pub(crate) fn git_with_merge_scratch(
         }
         charge(
             &operation.output_left,
-            output.stdout.len() + output.stderr.len(),
+            if blob_batch { 0 } else { output.stdout.len() } + output.stderr.len(),
             "Git output",
         )?;
         Ok(Output {

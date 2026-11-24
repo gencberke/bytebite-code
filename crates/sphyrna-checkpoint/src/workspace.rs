@@ -75,7 +75,9 @@ pub(crate) fn read_entry<T>(
             path.display()
         )));
     }
-    repository.identity.verify()?;
+    if !crate::turn_budget::active() {
+        repository.identity.verify()?;
+    }
     let mut directory = repository
         .identity
         .root_fd

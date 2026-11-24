@@ -154,10 +154,6 @@ pub(crate) fn checked_with_objects(
     objects: &Path,
     args: &[&str],
 ) -> Result<Vec<u8>> {
-    #[cfg(unix)]
-    if crate::turn_budget::active() {
-        return bounded_with_objects(repository, Some(index), objects, args, None);
-    }
     let output = command(repository, Location::Database, Some(index))?
         .env("GIT_OBJECT_DIRECTORY", objects)
         .args(args)
@@ -179,12 +175,26 @@ pub(crate) fn with_input(
     args: &[&str],
     input: &[u8],
 ) -> Result<Vec<u8>> {
+    let input_file = spool_input(index, input)?;
+    let output = command(repository, Location::Database, Some(index))?
+        .env("GIT_OBJECT_DIRECTORY", objects)
+        .args(args)
+        .stdin(Stdio::from(input_file))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|source| CheckpointError::Io {
+            operation: format!("run git {}", args.join(" ")),
+            source,
+        })?;
     #[cfg(unix)]
-    if crate::turn_budget::active() {
-        return bounded_with_objects(repository, Some(index), objects, args, Some(input.to_vec()));
-    }
-    // Spool index entries to the private temp directory so a failing Git
-    // process cannot deadlock against a full stderr pipe while we write stdin.
+    repository.identity.verify()?;
+    check(args.join(" "), output)
+}
+
+fn spool_input(index: &Path, input: &[u8]) -> Result<std::fs::File> {
+    // Spool input in the private directory before starting Git so a large
+    // input and a full output pipe cannot block each other.
     let mut input_file = tempfile::tempfile_in(index.parent().expect("index has a parent"))
         .map_err(|source| CheckpointError::Io {
             operation: "create private Git input".into(),
@@ -202,35 +212,7 @@ pub(crate) fn with_input(
             operation: "rewind private Git input".into(),
             source,
         })?;
-    let output = command(repository, Location::Database, Some(index))?
-        .env("GIT_OBJECT_DIRECTORY", objects)
-        .args(args)
-        .stdin(Stdio::from(input_file))
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|source| CheckpointError::Io {
-            operation: format!("run git {}", args.join(" ")),
-            source,
-        })?;
-    #[cfg(unix)]
-    repository.identity.verify()?;
-    check(args.join(" "), output)
-}
-
-#[cfg(unix)]
-pub(crate) fn bounded_with_objects(
-    repository: &GitRepository,
-    index: Option<&Path>,
-    objects: &Path,
-    args: &[&str],
-    input: Option<Vec<u8>>,
-) -> Result<Vec<u8>> {
-    let mut command = command(repository, Location::Database, index)?;
-    command.env("GIT_OBJECT_DIRECTORY", objects);
-    let output = crate::turn_budget::git(command, args, input)?;
-    repository.identity.verify()?;
-    checked_turn(args, output)
+    Ok(input_file)
 }
 
 #[cfg(unix)]
@@ -246,45 +228,24 @@ pub(crate) fn checked_turn(args: &[&str], output: Output) -> Result<Vec<u8>> {
 }
 
 #[cfg(unix)]
-pub(crate) fn ignored(
+pub(crate) fn ignored_paths(
     repository: &GitRepository,
     index: &Path,
-    path: &Path,
-    directory: bool,
-) -> Result<bool> {
-    use std::os::unix::ffi::OsStrExt;
-    let mut input = path.as_os_str().as_bytes().to_vec();
-    if directory {
-        input.push(b'/');
-    }
-    input.push(0);
+    input: Vec<u8>,
+) -> Result<std::collections::BTreeSet<Vec<u8>>> {
     let args = ["check-ignore", "--no-index", "-z", "--stdin"];
     let mut command = command(repository, Location::Worktree, Some(index))?;
     let output = if crate::turn_budget::active() {
         crate::turn_budget::git(command, &args, Some(input))?
     } else {
-        let mut child = command
+        command
             .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+            .stdin(Stdio::from(spool_input(index, &input)?))
+            .output()
             .map_err(|source| CheckpointError::Io {
                 operation: "run git check-ignore".into(),
                 source,
-            })?;
-        let written = child.stdin.take().expect("piped stdin").write_all(&input);
-        let output = child
-            .wait_with_output()
-            .map_err(|source| CheckpointError::Io {
-                operation: "wait for git check-ignore".into(),
-                source,
-            })?;
-        written.map_err(|source| CheckpointError::Io {
-            operation: "write to git check-ignore".into(),
-            source,
-        })?;
-        output
+            })?
     };
     repository.identity.verify()?;
     let warning = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -292,8 +253,12 @@ pub(crate) fn ignored(
         Some(0 | 1) if !warning.is_empty() => Err(CheckpointError::Incomplete(format!(
             "Git could not evaluate ignore rules without warnings: {warning}"
         ))),
-        Some(0) => Ok(true),
-        Some(1) => Ok(false),
+        Some(0 | 1) => Ok(output
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect()),
         status => Err(CheckpointError::Git {
             operation: "check-ignore".into(),
             status,

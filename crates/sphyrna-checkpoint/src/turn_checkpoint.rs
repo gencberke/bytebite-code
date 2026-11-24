@@ -142,10 +142,8 @@ impl TurnCheckpointStore {
                     "HEAD moved while capturing a Turn checkpoint".into(),
                 ));
             }
-            for name in ["read-index", "index"] {
-                fs::remove_file(directory.path().join(name))
-                    .map_err(|source| io("remove private Turn index", source))?;
-            }
+            fs::remove_file(directory.path().join("read-index"))
+                .map_err(|source| io("remove private Turn index", source))?;
             Ok(TurnCheckpoint {
                 directory,
                 slot,
@@ -597,7 +595,7 @@ fn isolated_git(directory: &Path) -> std::process::Command {
     command
 }
 
-fn quote_alternates<'a>(paths: impl IntoIterator<Item = &'a OsStr>) -> OsString {
+pub(crate) fn quote_alternates<'a>(paths: impl IntoIterator<Item = &'a OsStr>) -> OsString {
     let mut value = Vec::new();
     for path in paths {
         if !value.is_empty() {

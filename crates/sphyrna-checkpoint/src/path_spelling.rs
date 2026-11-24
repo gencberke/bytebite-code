@@ -54,18 +54,11 @@ fn same_entry(left: &libc::stat, right: &libc::stat) -> bool {
         && left.st_mode & libc::S_IFMT == right.st_mode & libc::S_IFMT
 }
 
-fn unresolved(
-    mut physical: PathBuf,
-    remaining: &[Component<'_>],
-    tracked: bool,
-) -> Option<Vec<u8>> {
-    if !tracked {
-        return None;
-    }
+fn unresolved(mut physical: PathBuf, remaining: &[Component<'_>]) -> (Vec<u8>, bool) {
     for component in remaining {
         physical.push(component.as_os_str());
     }
-    Some(physical.into_os_string().into_vec())
+    (physical.into_os_string().into_vec(), false)
 }
 
 impl<'a> PathSpellings<'a> {
@@ -96,7 +89,7 @@ impl<'a> PathSpellings<'a> {
         Ok(&self.directories.get(relative).expect("directory cached")[..])
     }
 
-    pub(crate) fn resolve(&mut self, path: &[u8], tracked: bool) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn resolve(&mut self, path: &[u8]) -> Result<(Vec<u8>, bool)> {
         let path = PathBuf::from(OsString::from_vec(path.to_vec()));
         let components: Vec<_> = path.components().collect();
         if components.is_empty()
@@ -112,7 +105,9 @@ impl<'a> PathSpellings<'a> {
                 path.display()
             )));
         }
-        self.repository.identity.verify()?;
+        if !crate::turn_budget::active() {
+            self.repository.identity.verify()?;
+        }
         let mut directory = self
             .repository
             .identity
@@ -126,7 +121,7 @@ impl<'a> PathSpellings<'a> {
             let requested_name = CString::new(requested)
                 .map_err(|_| CheckpointError::Invalid("Invalid NUL in Git path".into()))?;
             let Some(requested_stat) = stat(&directory, &requested_name, &path)? else {
-                return Ok(unresolved(physical, &components[position..], tracked));
+                return Ok(unresolved(physical, &components[position..]));
             };
             let names = self.names(&directory, &physical)?;
             let spelling = if let Ok(exact) =
@@ -181,7 +176,7 @@ impl<'a> PathSpellings<'a> {
             physical.push(&spelling);
             if position + 1 < components.len() {
                 if actual_stat.st_mode & libc::S_IFMT != libc::S_IFDIR {
-                    return Ok(unresolved(physical, &components[position + 1..], tracked));
+                    return Ok(unresolved(physical, &components[position + 1..]));
                 }
                 // SAFETY: spelling_name and the parent directory are live;
                 // O_NOFOLLOW prevents traversal through a symlink.
@@ -195,13 +190,13 @@ impl<'a> PathSpellings<'a> {
                 if fd < 0 {
                     let source = io::Error::last_os_error();
                     if matches!(source.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) {
-                        return Ok(unresolved(physical, &components[position + 1..], tracked));
+                        return Ok(unresolved(physical, &components[position + 1..]));
                     }
                     return Err(failure("open workspace directory", &physical, source));
                 }
                 directory = unsafe { File::from_raw_fd(fd) };
             }
         }
-        Ok(Some(physical.into_os_string().into_vec()))
+        Ok((physical.into_os_string().into_vec(), true))
     }
 }
