@@ -458,11 +458,13 @@ async fn main() {
     let mut thread = String::new();
     let mut resumed = false;
     let progress_turn = format!("native-turn-{}", std::process::id());
-    let turn = if scenario == "turn-progress" {
+    let mut turn = if scenario == "turn-progress" {
         progress_turn.as_str()
     } else {
         "native-turn"
     };
+    let mut prompt_count = 0;
+    let mut next_turn;
     let mut workspace = std::env::current_dir().unwrap();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut ticker = tokio::time::interval(Duration::from_millis(10));
@@ -598,9 +600,22 @@ async fn main() {
                         send(json!({"id":id,"result":{"data":data,"nextCursor":null}})).await;
                     },
                     Some("turn/start")=>{
-                        assert_eq!(p["sandboxPolicy"],sandbox_wire);assert_eq!(p["threadId"],thread.as_str());
+                        assert!(!active, "second prompt before the first Turn settled");
+                        if prompt_count == 0 {
+                            assert_eq!(p["sandboxPolicy"],sandbox_wire);
+                        } else {
+                            next_turn = format!("native-turn-{}-{}", std::process::id(), prompt_count + 1);
+                            turn = &next_turn;
+                        }
+                        prompt_count += 1;
+                        approval_sent = false;
+                        answered = None;
+                        interrupted = false;
+                        streamed_more = false;
+                        held_steer = None;
+                        assert_eq!(p["threadId"],thread.as_str());
                         if scenario != "modes-no-settings" && !(resumed && scenario.starts_with("modes-resume-") && scenario != "modes-resume-changed") {
-                            let mut settings=json!({"collaborationMode":p["collaborationMode"],"model":p["model"],"effort":p["effort"],"cwd":workspace,"approvalPolicy":approval,"approvalsReviewer":"user","sandboxPolicy":sandbox_wire});
+                            let mut settings=json!({"collaborationMode":p["collaborationMode"],"model":p["model"],"effort":p["effort"],"cwd":workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandboxPolicy":p["sandboxPolicy"]});
                             if scenario=="modes-settings-conflict" { settings["collaborationMode"]["mode"]=json!("default"); }
                             notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":settings})).await;
                         }
@@ -626,8 +641,10 @@ async fn main() {
                             notify("turn/plan/updated",json!({"threadId":thread,"turnId":turn,"explanation":"Reported tasks","plan":steps(false)})).await;
                             // A sparse account update: the five-hour window moved, nothing else is known.
                             notify("account/rateLimits/updated",json!({"rateLimits":{"limitId":"codex","planType":null,"primary":{"usedPercent":55,"windowDurationMins":null,"resetsAt":null},"secondary":null}})).await;
-                            let reports = if resumed {
-                                [((310,31),(50,6)), ((340,39),(30,8))]
+                            let reports = if prompt_count > 1 || resumed {
+                                let prior = 80 * (prompt_count as u32 - 1 + u32::from(resumed));
+                                let prior_output = 14 * (prompt_count as u32 - 1 + u32::from(resumed));
+                                [((230 + prior,17 + prior_output),(50,6)), ((260 + prior,25 + prior_output),(30,8))]
                             } else {
                                 [((100,10),(100,10)), ((260,25),(160,15))]
                             };

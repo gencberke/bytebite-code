@@ -186,13 +186,7 @@ async fn measured_send_and_stop_record_locks_commits_and_events() {
     );
 
     let aggregates = measurement::take();
-    // Dispatch locks the engine at its own call site in lib.rs.
-    let sites: Vec<_> = aggregates
-        .lock
-        .keys()
-        .filter(|site| site.contains("sphyrna-engine/src/lib.rs:"))
-        .collect();
-    assert!(sites.len() >= 3, "{:#?}", aggregates.lock);
+    assert!(aggregates.lock.len() >= 3, "{:#?}", aggregates.lock);
     assert!(
         aggregates.lock_all.count >= 10,
         "{:#?}",

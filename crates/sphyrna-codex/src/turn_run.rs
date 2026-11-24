@@ -4,7 +4,7 @@ use crate::{
     ModePolicy, RunState, attached_input, runtime::Runtime, steering, str_field, turn_progress,
 };
 use serde_json::{Value, json};
-use sphyrna_contracts::{InteractionMode, WorkModes};
+use sphyrna_contracts::{InteractionMode, TokenCounts, WorkModes};
 use sphyrna_provider::{
     ProviderControl, RuntimeLaunch, TurnEnd, TurnRequest,
     protocol::{Outcome, ProviderEvent},
@@ -37,6 +37,8 @@ pub(crate) struct Conversation {
     predecessor: Option<String>,
     settings: Value,
     workspace: PathBuf,
+    sent: bool,
+    usage_baseline: Option<TokenCounts>,
 }
 
 /// What woke the control loop when no early message was waiting.
@@ -50,9 +52,8 @@ enum Wake {
 /// down (`Ok(None)`), or it fails.
 pub(crate) async fn drive(
     runtime: &mut Runtime,
-    thread: &Conversation,
+    thread: &mut Conversation,
     request: &TurnRequest,
-    policy: ModePolicy,
     startup_control: &mut StartupControl,
     controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
     events: &mpsc::UnboundedSender<ProviderEvent>,
@@ -61,13 +62,15 @@ pub(crate) async fn drive(
         .work_modes
         .clone()
         .unwrap_or_else(crate::default_modes);
+    let policy = ModePolicy::for_id(&modes.runtime_mode)?;
     let prepare = start_turn(runtime, thread, request, &modes, policy);
     let Some(startup) = startup_control.wait(prepare, controls, events).await? else {
         return Ok(None);
     };
     let stopping = startup_control.stop_deadline.is_some();
     let state = RunState {
-        usage: turn_progress::Usage::new(!thread.resumed, startup.predecessor),
+        usage: turn_progress::Usage::new(!thread.resumed && !thread.sent, startup.predecessor)
+            .with_baseline(thread.usage_baseline),
         settings_confirmed: startup.settings_confirmed,
         thread_id: startup.thread_id,
         turn_id: startup.turn_id,
@@ -84,7 +87,7 @@ pub(crate) async fn drive(
         control_error: None,
         stop_deadline: None,
     };
-    TurnLoop {
+    let mut run = TurnLoop {
         runtime,
         controls,
         events,
@@ -94,9 +97,13 @@ pub(crate) async fn drive(
         stop_queued: stopping,
         pending_steer: None,
         steering_ready: false,
-    }
-    .run()
-    .await
+        granted_for_turn: false,
+    };
+    let end = run.run().await;
+    thread.sent = true;
+    thread.predecessor = Some(run.state.turn_id);
+    thread.usage_baseline = run.state.usage.last_total();
+    end
 }
 
 /// Initialize the connection and open or resume the Session's conversation.
@@ -184,6 +191,8 @@ pub(crate) async fn attach(
         predecessor,
         settings: thread,
         workspace: request.workspace.clone(),
+        sent: false,
+        usage_baseline: None,
     })
 }
 
@@ -204,6 +213,7 @@ async fn start_turn(
     let predecessor = thread.predecessor.clone();
     let resumed_mode = &thread.settings["collaborationMode"];
     let settings_confirmed = thread.resumed
+        && !thread.sent
         && resumed_mode["mode"] == interaction
         && resumed_mode["settings"]["model"] == request.model_selection.model
         && resumed_mode["settings"].get("reasoning_effort")
@@ -218,6 +228,12 @@ async fn start_turn(
                 .as_deref()
                 .is_some_and(|turn| message["params"]["turnId"].as_str() == Some(turn))
     });
+    let sandbox = &thread.settings["sandbox"];
+    let sandbox = if policy.verify_sandbox(sandbox) {
+        sandbox.clone()
+    } else {
+        policy.turn_sandbox()
+    };
     runtime.discard_before_prompt().await?;
     let turn = runtime
         .rpc(
@@ -230,7 +246,7 @@ async fn start_turn(
                 "effort": request.model_selection.effort,
                 "approvalPolicy": policy.approval,
                 "approvalsReviewer": "user",
-                "sandboxPolicy": thread.settings["sandbox"],
+                "sandboxPolicy": sandbox,
                 "collaborationMode": {
                     "mode": interaction,
                     "settings": {
@@ -326,10 +342,11 @@ struct TurnLoop<'a> {
     stop_queued: bool,
     pending_steer: Option<steering::PendingSteer>,
     steering_ready: bool,
+    granted_for_turn: bool,
 }
 
 impl TurnLoop<'_> {
-    async fn run(mut self) -> Result<Option<TurnEnd>, String> {
+    async fn run(&mut self) -> Result<Option<TurnEnd>, String> {
         loop {
             self.announce_steering();
             if self.stop_queued {
@@ -363,7 +380,11 @@ impl TurnLoop<'_> {
                 let usage = matches!(outcome, Outcome::Completed)
                     .then(|| self.state.usage.final_usage())
                     .flatten();
-                return Ok(Some(TurnEnd { outcome, usage }));
+                return Ok(Some(TurnEnd {
+                    outcome,
+                    usage,
+                    retain_runtime: !self.granted_for_turn,
+                }));
             }
         }
     }
@@ -491,6 +512,9 @@ impl TurnLoop<'_> {
                     // Claim where the write begins: a Stop recorded first leaves
                     // the approval untouched and nothing is written.
                     if permit.try_submit() {
+                        // Codex can retain this native grant on the attachment.
+                        // The option promises that it ends with this Turn.
+                        self.granted_for_turn |= response["decision"] == "acceptForSession";
                         self.runtime
                             .write(&json!({"id": id, "result": response}))
                             .await?;

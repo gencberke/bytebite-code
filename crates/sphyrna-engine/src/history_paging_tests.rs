@@ -3094,6 +3094,7 @@ fn b2_corrupt_turn_projection_rolls_back_stop_receipt_and_effect() {
             state.insert_runtime(
                 session.clone(),
                 Runtime {
+                    attachment: None,
                     generation: RuntimeGeneration::next(),
                     shutdown: Some(shutdown),
                     task: None,
@@ -3201,6 +3202,7 @@ fn b2_corrupt_later_request_projection_publishes_no_partial_stop() {
         state.insert_runtime(
             session.clone(),
             Runtime {
+                attachment: None,
                 generation: RuntimeGeneration::next(),
                 shutdown: Some(shutdown),
                 task: None,
@@ -3767,7 +3769,18 @@ fn b2_control_keeps_live_questions_and_cleanup_separate_from_history_pages() {
     assert!(removed);
     {
         let mut state = engine.0.state.lock().unwrap();
-        state.finishing_sessions.insert(session.clone());
+        state.insert_runtime(
+            session.clone(),
+            Runtime {
+                attachment: None,
+                generation: RuntimeGeneration::next(),
+                shutdown: None,
+                task: None,
+                check_generation: 0,
+                provider_instance: "default".into(),
+                turn: None,
+            },
+        );
     }
     assert!(
         engine
@@ -3777,7 +3790,7 @@ fn b2_control_keeps_live_questions_and_cleanup_separate_from_history_pages() {
     );
     {
         let mut state = engine.0.state.lock().unwrap();
-        state.finishing_sessions.remove(&session);
+        state.take_runtime(&session);
     }
     assert!(
         !engine
@@ -5834,6 +5847,7 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
             state.insert_runtime(
                 session.clone(),
                 Runtime {
+                    attachment: None,
                     generation: RuntimeGeneration::next(),
                     shutdown: None,
                     task: None,
@@ -5937,6 +5951,7 @@ fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
     engine.0.state.lock().unwrap().insert_runtime(
         session.clone(),
         Runtime {
+            attachment: None,
             generation: RuntimeGeneration::next(),
             shutdown: None,
             task: None,
@@ -5994,6 +6009,7 @@ fn late_events_and_end_from_an_old_runtime_leave_its_replacement_live() {
     engine.0.state.lock().unwrap().insert_runtime(
         session.clone(),
         Runtime {
+            attachment: None,
             generation,
             shutdown: None,
             task: None,
@@ -6020,7 +6036,7 @@ fn late_events_and_end_from_an_old_runtime_leave_its_replacement_live() {
         turn.status
     };
     engine.ingest_for_runtime(&session, &turn_id, Some(stale), terminal());
-    Engine::finish_runtime(&Arc::downgrade(&engine.0), session.clone(), stale);
+    Engine::attachment_ended(&Arc::downgrade(&engine.0), &session, stale, Ok(Ok(())));
     assert_eq!(status(), TurnStatus::Working);
     assert_eq!(
         engine
@@ -6095,12 +6111,13 @@ async fn an_idle_runtime_ends_without_changing_the_settled_turn() {
                     },
                 )
                 .await;
-                Engine::finish_runtime(&inner, target, generation);
+                Engine::attachment_ended(&inner, &target, generation, Ok(cleanup.clone()));
                 ended.send((loss, cleanup)).unwrap();
             });
             state.insert_runtime(
                 session.clone(),
                 Runtime {
+                    attachment: None,
                     generation,
                     shutdown: Some(shutdown),
                     task: Some(task),

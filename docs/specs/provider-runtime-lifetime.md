@@ -225,9 +225,13 @@ changes them ([Session continuation](session-continuation.md),
 2. **A runtime is read for its whole life**, with generation fences, process
    loss outside a Turn, and Quit closing every runtime.
 3. **A follow-up uses the live runtime**, with the 30 minutes and the cap; one
-   runtime per Session for both providers.
-4. **Settings are applied live**, and a stale or unsuitable runtime is
-   replaced.
+   runtime per Session for both providers. Until slice 7, every Codex runtime
+   is also its own process, so the cap counts every quiet runtime of either
+   provider. A Claude Turn that changes a launch setting closes the attachment
+   and resumes on a new runtime. Codex also closes an attachment after a
+   native session grant that the approval UI promises will end with the Turn.
+4. **Settings are applied live**, including acknowledgement and replacement
+   when live application fails.
 5. **Background tasks**: detection, the durable record, output, Stop, and the
    truth after Quit and loss.
 6. **Provider-origin Turns**: Claude's own continuation and the engine's for

@@ -148,6 +148,11 @@ pub trait Provider: Send + Sync + 'static {
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
         None
     }
+    /// After a successful admission probe, return the identity of the settings
+    /// this adapter fixes at launch. A one-shot adapter has no reuse key.
+    fn runtime_reuse_key(&self, _launch: &RuntimeLaunch) -> Option<execution::RuntimeReuseKey> {
+        None
+    }
     /// Freeze verified configuration for an accepted Turn, independent of later draft inspection.
     fn for_turn(&self) -> Arc<dyn Provider>;
     /// Inspect only the executable version on a Turn-bound provider, before accepting

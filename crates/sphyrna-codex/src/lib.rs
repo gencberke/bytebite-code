@@ -230,6 +230,16 @@ impl ModePolicy {
             _ => Err(format!("Unsupported Codex work mode: {id}")),
         }
     }
+    fn turn_sandbox(self) -> Value {
+        match self.wire_type {
+            "readOnly" => json!({"type": self.wire_type, "networkAccess": false}),
+            "workspaceWrite" => {
+                json!({"type": self.wire_type, "networkAccess": false, "writableRoots": []})
+            }
+            _ => json!({"type": self.wire_type}),
+        }
+    }
+
     fn verify_config(self, result: &Value) -> Result<(), String> {
         let c = &result["config"];
         if c["approval_policy"] != self.approval
@@ -293,6 +303,17 @@ impl Provider for CodexProvider {
             ".codex",
             workspace,
         )
+    }
+
+    fn runtime_reuse_key(
+        &self,
+        _launch: &RuntimeLaunch,
+    ) -> Option<sphyrna_provider::execution::RuntimeReuseKey> {
+        Some(sphyrna_provider::execution::RuntimeReuseKey {
+            executable: self.executable.lock().unwrap().path.clone(),
+            model_selection: None,
+            work_modes: None,
+        })
     }
 
     fn for_turn(&self) -> Arc<dyn Provider> {
@@ -653,14 +674,13 @@ impl ProviderRuntime for AttachedRuntime {
     ) -> Result<Option<TurnEnd>, String> {
         let thread = self
             .thread
-            .as_ref()
+            .as_mut()
             .ok_or("Codex conversation is not attached")?;
         let result = turn_run::drive(
             &mut self.runtime,
             thread,
             &request,
-            self.policy,
-            &mut self.startup,
+            &mut std::mem::take(&mut self.startup),
             controls,
             events,
         )

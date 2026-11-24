@@ -299,6 +299,17 @@ impl Provider for ClaudeProvider {
         )
     }
 
+    fn runtime_reuse_key(
+        &self,
+        launch: &RuntimeLaunch,
+    ) -> Option<sphyrna_provider::execution::RuntimeReuseKey> {
+        Some(sphyrna_provider::execution::RuntimeReuseKey {
+            executable: self.selected.lock().unwrap().path.clone(),
+            model_selection: Some(launch.model_selection.clone()),
+            work_modes: launch.work_modes.clone(),
+        })
+    }
+
     fn for_turn(&self) -> Arc<dyn Provider> {
         let mut p = self.clone();
         p.selected = Arc::new(Mutex::new(self.selected.lock().unwrap().clone()));
@@ -632,6 +643,7 @@ impl Provider for ClaudeProvider {
             mode,
             version: v,
             resolved: None,
+            prompted: false,
         }))
     }
 }
@@ -643,6 +655,7 @@ struct AttachedRuntime {
     mode: Mode,
     version: String,
     resolved: Option<String>,
+    prompted: bool,
 }
 
 #[async_trait]
@@ -697,6 +710,7 @@ impl ProviderRuntime for AttachedRuntime {
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Option<TurnEnd>, String> {
         let result = run_turn(self, &request, controls, events).await;
+        self.prompted = true;
         self.runtime.start_idle().await;
         result
     }
@@ -773,8 +787,10 @@ async fn run_turn(
         reference,
         mode,
         resolved,
+        prompted,
         ..
     } = attached;
+    let fresh = !*prompted && launch.conversation_reference.is_none();
     let mode = *mode;
     let reference = reference.as_str();
     let resolved = resolved
@@ -828,7 +844,7 @@ async fn run_turn(
             }
             Incoming::ExitDeadline => {
                 if stopping {
-                    return Ok(Some(Outcome::Interrupted.into()));
+                    return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                 }
                 return Err("Claude ended without a result".into());
             }
@@ -899,7 +915,7 @@ async fn run_turn(
                     }
                 }
             },
-            Incoming::Deadline => return Ok(Some(Outcome::Interrupted.into())),
+            Incoming::Deadline => return Ok(Some(TurnEnd::closing(Outcome::Interrupted))),
             Incoming::StartupDeadline => {
                 let _ = rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await;
                 return Err("Claude did not confirm the workspace and model in time".into());
@@ -909,7 +925,7 @@ async fn run_turn(
                     Ok(v) => v,
                     Err(e) => {
                         if stopping {
-                            return Ok(Some(Outcome::Interrupted.into()));
+                            return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                         }
                         return Err(e);
                     }
@@ -933,7 +949,7 @@ async fn run_turn(
                         // A background task notification or another prompt settles nothing here.
                         prompt_result::Owner::OtherPrompt => continue,
                         prompt_result::Owner::OtherConversation if stopping => {
-                            return Ok(Some(Outcome::Interrupted.into()));
+                            return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                         }
                         // A launch failure, such as a missing conversation, keeps its own message.
                         prompt_result::Owner::OtherConversation if verified || completed => {
@@ -1032,15 +1048,12 @@ async fn run_turn(
                         if let Some(event) = usage.reported_context_window(&frame) {
                             let _ = events.send(event);
                         }
-                        final_usage = turn_progress::result_usage(
-                            &frame,
-                            launch.conversation_reference.is_none(),
-                            completed,
-                        );
+                        final_usage = turn_progress::result_usage(&frame, fresh, completed);
                     }
                     return Ok(Some(TurnEnd {
                         outcome,
                         usage: final_usage,
+                        retain_runtime: verified,
                     }));
                 }
                 if stopping {
@@ -1064,7 +1077,7 @@ async fn run_turn(
                     let _ = events.send(ProviderEvent::ModelResolved {
                         model: resolved.to_owned(),
                     });
-                    if launch.conversation_reference.is_none() {
+                    if fresh {
                         let _ = events.send(ProviderEvent::ConversationConfirmed {
                             reference: reference.into(),
                         });

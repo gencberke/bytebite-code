@@ -406,7 +406,7 @@ export async function historyResync(app) {
   await until(
     async () =>
       (await app.records()).filter((r) => r.direction === 'out' && r.message.method === 'turn/start').length === 7,
-    'one resumed follow-up'
+    'one same-conversation follow-up'
   )
   await app.browser.$('button[aria-label="Stop the agent"]').waitForEnabled()
   await app.browser.$('button[aria-label="Stop the agent"]').click()

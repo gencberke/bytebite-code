@@ -1,5 +1,5 @@
 use super::{Engine, State, id};
-use sphyrna_contracts::{CommandReceipt, EntityUpdate, Project};
+use sphyrna_contracts::{Command, CommandReceipt, EntityUpdate, Project};
 
 pub(super) enum ProjectChange {
     Rename(String),
@@ -18,6 +18,22 @@ impl State {
         projects
             .sort_by(|a, b| (!a.pinned, a.position, &a.id).cmp(&(!b.pinned, b.position, &b.id)));
         projects
+    }
+}
+
+struct DeletingSession {
+    engine: Engine,
+    id: String,
+}
+
+impl Drop for DeletingSession {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.engine.0.lock_state() {
+            state.deleting_sessions.remove(&self.id);
+            if state.sessions.contains_key(&self.id) && !state.runtime_blocks(&self.id) {
+                self.engine.schedule_queue(&mut state, self.id.clone());
+            }
+        }
     }
 }
 
@@ -188,6 +204,59 @@ impl Engine {
         receipt.accepted = true;
     }
 
+    /// Close an idle attachment before committing the deletion and its receipt.
+    /// The host uses this async route so cleanup can finish on the engine executor.
+    pub async fn dispatch_delete(&self, command_id: String, session_id: String) -> CommandReceipt {
+        let command = Command::DeleteSession {
+            command_id: command_id.clone(),
+            session_id: session_id.clone(),
+        };
+        let wait = {
+            let Ok(mut state) = self.0.lock_state() else {
+                return Self::refused(command_id, super::ENGINE_FAILED);
+            };
+            if state.closing
+                || Self::storage_failed(&state)
+                || state.runtime_recovery_error.is_some()
+                || state
+                    .store
+                    .as_ref()
+                    .is_some_and(|store| matches!(store.receipt(&command_id), Ok(Some(_))))
+                || state
+                    .sessions
+                    .get(&session_id)
+                    .is_none_or(|session| session.summary.latest_turn_status.is_active())
+            {
+                None
+            } else if state.deleting_sessions.contains(&session_id) {
+                return Self::refused(command_id, "This Session is already being deleted");
+            } else if let Some(finished) = state
+                .runtime(&session_id)
+                .and_then(|runtime| runtime.attachment.as_ref())
+                .map(|attachment| attachment.finished.clone())
+            {
+                state.deleting_sessions.insert(session_id.clone());
+                self.close_attachment(&mut state, &session_id);
+                Some((
+                    DeletingSession {
+                        engine: self.clone(),
+                        id: session_id,
+                    },
+                    finished,
+                ))
+            } else {
+                None
+            }
+        };
+        let _reservation = if let Some((reservation, mut finished)) = wait {
+            while !*finished.borrow_and_update() && finished.changed().await.is_ok() {}
+            Some(reservation)
+        } else {
+            None
+        };
+        self.dispatch(command)
+    }
+
     pub(super) fn delete_session(
         &self,
         state: &State,
@@ -206,10 +275,7 @@ impl Engine {
             ));
             return;
         }
-        if session.summary.latest_turn_status.is_active()
-            || state.has_runtime(&session_id)
-            || state.finishing_sessions.contains(&session_id)
-        {
+        if session.summary.latest_turn_status.is_active() || state.has_runtime(&session_id) {
             receipt.error = Some(
                 "Stop the active Turn and wait for cleanup before deleting this Session".into(),
             );

@@ -100,8 +100,7 @@ impl Engine {
             .turns
             .last()
             .is_some_and(|t| t.status.is_active())
-            || state.has_runtime(&session_id)
-            || state.finishing_sessions.contains(&session_id)
+            || state.deleting_sessions.contains(&session_id)
         {
             receipt.error = Some("This Session is still working or cleaning up".into());
             return None;

@@ -115,7 +115,6 @@ export class ClaudeApp extends CodexApp {
     await this.expandWork()
     this.result.finalText = await this.text()
     this.result.history = inspect(this).history
-    await this.gone()
     await this.capture(expected)
   }
 }

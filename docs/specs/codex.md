@@ -4,7 +4,7 @@ Status: implemented for the normal macOS provider. Historical acceptance and its
 
 Codex uses the installed CLI and existing sign-in. Setup detects missing CLI, sign-in or incompatible protocol and reports actionable errors; it neither installs the CLI nor copies credentials or launches a login flow. Passive checks do not create a conversation or launch hooks/MCP work. Setup can be retried. Workspace selection accepts ordinary non-Git folders; the live model catalog and supported effort options determine the effective selection recorded on each Turn, without sending a fixture name or a wire value of `default`. Provider file changes are not checkpoint-derived diffs.
 
-A first send requests a durable provider conversation and stores its reference when the provider confirms it; without confirmation the Session remains readable but cannot continue. A later send starts a fresh runtime and resumes that reference, with workspace, model and policy verified; it never substitutes a new conversation. Resume asks for no earlier Turns (`excludeTurns: true`, as T3 Code `bbdc7dc` does), since a long conversation's full Turns can exceed one protocol frame; one `thread/turns/list` page of a single latest Turn (`limit: 1`, `itemsView: notLoaded`) names the predecessor whose usage totals are the new Turn's baseline. The optional read waits at most 200 ms for a response. If it fails or times out, the Turn still starts and its usage stays partial. See [continuation](session-continuation.md) for recovery and sends. Before accepting a first or follow-up message, a release marked broken is refused without creating a Session, Turn or message Item, preserving the draft (D-54). The version probe happens outside the engine lock and receipt/setup state is revalidated before acceptance.
+A first send requests a durable provider conversation and stores its reference when the provider confirms it; without confirmation the Session remains readable but cannot continue. A later send uses the ready attachment when available. Otherwise a fresh runtime resumes that reference, with workspace, model and policy verified. The reference stays the same. Resume asks for no earlier Turns (`excludeTurns: true`, as T3 Code `bbdc7dc` does), since a long conversation's full Turns can exceed one protocol frame; one `thread/turns/list` page of a single latest Turn (`limit: 1`, `itemsView: notLoaded`) names the predecessor whose usage totals are the new Turn's baseline. The optional read waits at most 200 ms for a response. If it fails or times out, the Turn still starts and its usage stays partial. On a reused attachment, the preceding Turn’s last valid cumulative counters provide the next baseline. See [continuation](session-continuation.md) for recovery and sends. Before accepting a first or follow-up message, a release marked broken is refused without creating a Session, Turn or message Item, preserving the draft (D-54). The version probe happens outside the engine lock and receipt/setup state is revalidated before acceptance.
 
 ## Runtime mode
 
@@ -13,8 +13,9 @@ extended the selectable modes on 2026-11-16 (GEN-19): **Read only** maps to
 `read-only` / `on-request`, **Accept edits** to `workspace-write` / `on-request`,
 and **Full access** to `danger-full-access` / `never`. The approvals reviewer is
 explicitly `user`. Apply the selected policy consistently to process overrides,
-config verification, thread start/resume and turn start, rather than inheriting
-a possibly broader user default. Do not edit the user's global configuration or replace managed
+config verification and thread start/resume on launch. Send the selected
+sandbox and approval policy with every Turn, including a later Turn on the
+same attachment. Do not edit the user's global configuration or replace managed
 policy. If the requested mode cannot be enforced, show the conflict and do not
 silently broaden access or run in another mode.
 
@@ -37,6 +38,8 @@ Provider-supplied option ids/order survive normalization; where the wire supplie
 a decision variant rather than an option id, the adapter retains an exact mapping
 from the displayed option reference to its valid native response. Labels are not
 protocol values. A permission grant cannot exceed the requested permission set.
+A native session grant submitted for “Allow for this turn” closes the attachment
+at settlement so the next Turn starts without that grant.
 
 Planning is a separate native collaboration setting. Every Turn explicitly sends
 `plan` or `default`, including when resuming, with the selected model and effort.
@@ -121,7 +124,7 @@ Source: pinned T3 Code `CodexAdapterV2.ts` and the
 | Pending Request | User declines | Send the native denial; do not perform the denied operation. The provider may continue its Turn. Denial is not automatically a failed Turn. |
 | Pending Request | User chooses a native cancel option | Send that option with its native semantics; keep the Turn active until terminal evidence. |
 | Active Turn, including approval waiting | Stop | Stop accepting Request answers, show Stopping and request native interruption. Pending approvals become cancelled/unanswerable; do not send a granting response as cleanup. |
-| Active/Stopping Turn | Provider terminal evidence | Flush accepted updates, settle once with the reported outcome and retire remaining live response paths. Completion racing Stop remains completion. |
+| Active/Stopping Turn | Provider terminal evidence | Flush accepted updates, settle once with the reported outcome, publish final usage and retire remaining live response paths. Completion racing Stop remains completion. A healthy attachment remains available under the [runtime lifetime rules](provider-runtime-lifetime.md#runtime-and-attachment). |
 | Pending Request without a submitted answer | Provider clears its response path / runtime is lost | Make it unanswerable; show an expired receipt ("No longer answerable"), or cancelled when caused by explicit cancellation. Do not claim the user approved it. |
 | Any response path | Duplicate response / wrong Request / answer after closure | Return the existing receipt for the same command; reject a new invalid or competing response without another native write. |
 | Active Turn | Protocol/process/launch failure | Fail usefully, retain accepted text and reported work, expire live Requests, and clean up the owned runtime. Do not imply disk changes were reverted. |
@@ -199,9 +202,9 @@ contracts into view types; composites receive no provider protocol objects.
    command execution or a human's pending approval must not inherit the fake
    provider's 30-second output-idle failure rule. Observe process loss separately;
    Stop remains usable during legitimate silence and while waiting on approval.
-7. Explicit quit and terminal/error cleanup leave no owned provider or launched
-   work behind and never terminate unrelated user Codex processes. Verify process
-   ownership rather than killing by executable name.
+7. Explicit Quit and runtime cleanup own the provider process and the work it
+   launched. Cleanup is confirmed before discarding the owned-runtime record.
+   Identify processes by ownership to protect unrelated Codex processes.
 8. Declining or stopping does not roll back already-performed allowed edits. UI
    claims about changed files and test assertions distinguish proposed from
    completed work and inspect actual disk effects where required.

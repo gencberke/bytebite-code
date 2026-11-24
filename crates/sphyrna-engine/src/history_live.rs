@@ -212,8 +212,7 @@ impl Engine {
                 session_id: session_id.into(),
                 summary: session.visible_summary(),
                 latest_turn: Some(latest_turn),
-                runtime_present: state.has_runtime(session_id)
-                    || state.finishing_sessions.contains(session_id),
+                runtime_present: state.runtime_blocks(session_id),
                 pending_requests: session.detail.requests.clone(),
             })
         })

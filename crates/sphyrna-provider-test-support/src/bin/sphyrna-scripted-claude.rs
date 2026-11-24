@@ -139,6 +139,7 @@ impl Scenario {
 
 struct Options {
     model: String,
+    effort: String,
     permission_mode: String,
     permission_prompts: String,
     disallowed_tools: String,
@@ -161,6 +162,7 @@ fn valid_uuid(value: &str) -> bool {
 
 fn options(args: &[String]) -> Result<Options, String> {
     let mut model = "scripted-model".to_owned();
+    let mut effort = String::new();
     let mut permission_mode = "default".to_owned();
     let mut permission_prompts = "host".to_owned();
     let mut disallowed_tools = String::new();
@@ -185,6 +187,7 @@ fn options(args: &[String]) -> Result<Options, String> {
                 let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 match arg.as_str() {
                     "--model" => model.clone_from(value),
+                    "--effort" => effort.clone_from(value),
                     "--permission-mode" => {
                         permission_mode = if value == "manual" {
                             "default".to_owned()
@@ -222,6 +225,7 @@ fn options(args: &[String]) -> Result<Options, String> {
     }
     Ok(Options {
         model,
+        effort,
         permission_mode,
         permission_prompts,
         disallowed_tools,
@@ -368,6 +372,7 @@ struct Peer {
     stopping: bool,
     session: String,
     prompt: Option<String>,
+    prompt_count: usize,
     descendant: Option<Child>,
 }
 
@@ -600,9 +605,12 @@ impl Peer {
     }
 
     fn user_message(&mut self, frame: &Value) -> Result<bool, String> {
-        if !self.initialized || self.active || self.finished {
+        if !self.initialized || (self.active && !self.finished) {
             return Err("user message outside initialized idle state".into());
         }
+        self.finished = false;
+        self.withdrawn = false;
+        self.stopping = false;
         if frame["message"]["role"] != "user"
             || !(frame["message"]["content"].is_string() || frame["message"]["content"].is_array())
         {
@@ -610,17 +618,42 @@ impl Peer {
         }
         // Checked per Turn, so a catalog probe that disables tools still initializes.
         validate_scenario_options(self.scenario, &self.options)?;
-        if let Some(reference) = &self.options.resume {
+        if self.prompt_count == 0
+            && let Some(reference) = &self.options.resume
+        {
             let saved = fs::read_to_string(self.directory.join("session"));
             if saved.as_deref().ok().map(str::trim) != Some(reference.as_str()) {
                 error_result(reference, "scripted session not found", None)?;
                 return Err("scripted session not found".into());
             }
             self.session.clone_from(reference);
-        } else if self.options.persist {
+        } else if self.prompt_count == 0 && self.options.persist {
             fs::write(self.directory.join("session"), &self.session)
                 .map_err(|error| format!("save fixture session: {error}"))?;
         }
+        if let Ok(old) = fs::read_to_string(self.directory.join("require-exited-before-prompt")) {
+            let pid = old.trim().parse().map_err(|_| "invalid old Claude pid")?;
+            if sphyrna_provider_test_support::liveness::process_alive(pid) {
+                return Err(format!(
+                    "old Claude process {pid} was alive at the new prompt"
+                ));
+            }
+        }
+        let mut prompts = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.directory.join("prompts.jsonl"))
+            .map_err(|error| error.to_string())?;
+        writeln!(
+            prompts,
+            "{}",
+            json!({
+                "pid": std::process::id(), "uuid": frame["uuid"],
+                "session": self.session, "model": self.options.model, "effort": self.options.effort,
+            })
+        )
+        .map_err(|error| error.to_string())?;
+        self.prompt_count += 1;
         self.active = true;
         self.prompt = frame["uuid"].as_str().map(str::to_owned);
         if let Some(prompt) = &self.prompt {
@@ -899,7 +932,7 @@ impl Peer {
                 }
             }
             Scenario::Interrupt
-                if self.options.resume.is_some()
+                if (self.prompt_count > 1 || self.options.resume.is_some())
                     && self.directory.join("finish-resumed-interrupt").exists() =>
             {
                 text_start(&self.session)?;
@@ -1165,6 +1198,10 @@ impl Peer {
             && self.scenario != Scenario::InterruptNoTerminal
             && self.directory.join("terminal").exists()
         {
+            if let Some(mut foreground) = self.descendant.take() {
+                let _ = foreground.kill();
+                let _ = foreground.wait();
+            }
             // This interruption result is a fixture, not an observed native result shape.
             error_result(&self.session, "scripted interruption", Some("interrupted"))?;
             stream(
@@ -1277,6 +1314,7 @@ fn run() -> Result<(), String> {
         withdrawn: false,
         stopping: false,
         prompt: None,
+        prompt_count: 0,
         descendant: None,
     };
     let (sender, receiver) = mpsc::channel();

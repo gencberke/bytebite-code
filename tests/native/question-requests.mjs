@@ -91,7 +91,6 @@ export async function questionAnswers(app) {
   await until(() => stored(app, id).turns[0].status === 'completed', 'Turn completes while Settings is open')
   await app.browser.$('button[aria-label="Close settings"]').click()
   await app.terminal('completed')
-  await app.gone()
   assert.equal(await card(app).isExisting(), false)
   assert.equal((await app.browser.$$('[data-question-receipt]')).length, 1)
   const text = await receipt(app).getText()
@@ -124,7 +123,6 @@ export async function questionStop(app) {
   await app.appearance('question-stopping-uncertain')
   await app.gate('interrupt-terminal')
   await app.terminal('interrupted')
-  await app.gone()
   await app.close()
   const before = await app.records()
   await app.open()
@@ -197,7 +195,6 @@ export async function questionOpenLifecycle(app, capture) {
   assert.match(await receipt(app).getText(), /The answer may not have reached the provider/)
   await app.gate('continue')
   await app.terminal('completed', { expand: false })
-  await app.gone()
   for (const gate of ['resolution', 'continue']) await rm(join(app.control, gate))
 
   await app.newSession()
@@ -212,7 +209,6 @@ export async function questionOpenLifecycle(app, capture) {
   assert.equal((await replies(app)).length, 1, 'Stop sends no answer for the open question')
   await app.gate('interrupt-terminal')
   await app.terminal('interrupted', { expand: false })
-  await app.gone()
   await rm(join(app.control, 'interrupt-terminal'))
 
   await app.newSession()

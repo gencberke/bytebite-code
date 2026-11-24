@@ -59,13 +59,20 @@ async fn dispatch(
     #[cfg(feature = "acceptance")]
     let send_message = matches!(command, Command::SendMessage { .. });
     let engine = engine.inner().clone();
-    let result = background_worker::run("Command worker failed", move || engine.dispatch(command))
-        .await
-        .inspect_err(|_| {
-            if let Some(log) = errors.inner() {
-                log.record(LocalError::HostOperation);
-            }
-        });
+    let result = match command {
+        Command::DeleteSession {
+            command_id,
+            session_id,
+        } => Ok(engine.dispatch_delete(command_id, session_id).await),
+        command => {
+            background_worker::run("Command worker failed", move || engine.dispatch(command)).await
+        }
+    }
+    .inspect_err(|_| {
+        if let Some(log) = errors.inner() {
+            log.record(LocalError::HostOperation);
+        }
+    });
     #[cfg(feature = "acceptance")]
     if send_message && result.as_ref().is_ok_and(|receipt| receipt.accepted) {
         acceptance::send_reply()?;

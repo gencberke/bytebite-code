@@ -213,7 +213,9 @@ An updating provider refuses new messages and retains the draft. That
 includes queuing and steering new text. Previously queued messages wait
 without pausing the queue, and the head starts once after the update.
 Existing Turns continue with their launched processes, with Stop and request
-responses available. A profile's installation cannot change or be removed
+responses available. The update closes quiet attachments as soon as it starts.
+A busy attachment closes after its Turn settles. A profile change that alters
+a launch target follows the same lifetime rules. A profile's installation cannot change or be removed
 while that provider is updating. One installer runs at a time. Quit waits
 for an installer that has started; an accepted update whose installer has
 not started does not start after Quit and is reported as Failed because the

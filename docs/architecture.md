@@ -258,7 +258,8 @@ folder-only and keep their history, receipts and provider references. No Project
 is inferred from a workspace. Promotion and Project removal update all affected
 summaries in one transaction. Session deletion removes its Items, Requests, Turns
 and associated receipts before removing the Session, then stores the deletion
-receipt; active or still-cleaning runtimes prevent deletion. Legacy receipts
+receipt. An active Turn prevents deletion. The delete command closes a settled
+Session’s attachment and waits for confirmed cleanup before committing. Legacy receipts
 without a recorded Session association cannot be attributed retroactively.
 
 Selection remains ephemeral but is ordered through an engine command so selecting
@@ -341,8 +342,8 @@ and limits.
 All engine state is one `State` behind one lock in `lib.rs`. Its fields are
 grouped as store, shared data, per-Session data, live handles and fences.
 A Session's live resources (runtime, steer and answer permits, title job,
-restart offer) have one owner, `SessionLive`; workspace claims, finishing
-Sessions, admissions and engine-wide jobs stay in `State`.
+restart offer) have one owner, `SessionLive`. Workspace claims, deletion
+reservations, admissions and engine-wide jobs stay in `State`.
 Every saved or published change goes through `Engine::transition`,
 `Engine::publish` or, for an unsaved projection such as usage limits,
 `Engine::publish_projection` in `lib.rs`; a module proposes changes and never writes
@@ -352,18 +353,18 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 
 | Module | Owns | Reads | Writes directly |
 | --- | --- | --- | --- |
-| `lib.rs` | `State`, the lock, the command function, running the version check and its fences, `transition`/`publish`, effects, runtime end by generation, shutdown and its ordering, stopping all live work | everything | everything |
+| `lib.rs` | `State`, the lock, the command function, running the version check and its fences, `transition`/`publish`, effects, shutdown and its ordering, stopping all live work | everything | everything |
 | `admission` | Whether new work may start: each obstacle's words and what a first message, follow-up, restart continuation or queue head does with it (refuse, keep a failed Turn, pause or wait) | draft, fences, recovery state, the updating gate | nothing |
 | `session_state` | One Session's loaded detail and its Turn/Item/Request indexes | its own Session | its own Session |
 | `session_live` | A Session's live resources and stopping that Session's live work (`SessionLive::stop`), used by stop-all and shutdown | live handles | live handles |
-| `continuation` | Building a follow-up Turn (`SendMessage`, continue) | sessions, runtimes, finishing Sessions, recovery state | nothing; proposes changes |
+| `continuation` | Building a follow-up Turn (`SendMessage`, continue) | sessions, deletion reservations, recovery state | nothing; proposes changes |
 | `queue` | Queue commands, the queue kick and finding queue-only obstacles for its head | sessions, runtimes, providers, recovery state | queue kicks |
 | `turn_start` | Building a new Turn, its user message and the provider start, shared by a first message, a follow-up and a queue head | providers | nothing; returns the Turn, Item and start effect |
 | `steering` | Steer commands and settling a steer | sessions, Session runtimes and steer permits | Session steer permits |
 | `question` | Answering approval Requests and questions | sessions, runtimes | nothing; proposes changes |
 | `restart_continuation` | Restart offers, their countdown and automatic continuation | sessions, settings, providers, closing | Session restart offers, restart readiness |
 | `session_title` | Generated Session titles and their jobs | sessions, settings, providers | Session title jobs, finishing title jobs |
-| `organization` | Projects, Session order, pin and delete | sessions, projects, runtimes, recovery state | nothing; proposes changes |
+| `organization` | Projects, Session order, pin and deletion after attachment cleanup | sessions, projects, runtimes, recovery state | deletion reservations |
 | `draft` | The draft target, model choice and draft inspection | draft, projects, providers, provider checks | draft generation, draft model/effort |
 | `default_runtime_mode` | The runtime mode a new draft starts in, from the per-provider setting, and moving an untouched draft when it changes | draft, providers, settings | nothing; proposes changes |
 | `provider_checks` | Provider checks, startup checks, version observation | providers, checks, draft, fences, recovery state | check jobs, check fences, startup waiter |
@@ -373,6 +374,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `provider_registry` | Provider instances, adapters and profile bindings | its own registry | its own registry |
 | `usage_limits` | Provider plan usage limits: reads after checks and on request, the refresh interval, merging Turn updates | providers, checks, maintenance, closing | its own entries, reads and interval |
 | `usage_history`, `usage_pricing` | The read-only usage history query: listing, caching, deduplicating, bucketing and pricing provider session history | providers | its transcript cache |
+| `provider_runtime` | Attaching and replacing runtimes, supervising Turn execution and process loss, applying idle expiry and the quiet cap | Sessions, runtimes, provider launch identity | Session runtimes, finishing jobs |
 | `provider_ingest` | Fencing Turn events by Session, runtime generation and active Turn, then turning them into entity changes | sessions, Session runtimes, providers | Session runtimes (usage, Turn start and settlement) and answer permits, via `transition` otherwise |
 | `attachments`, `attachment_content` | Attachment intake, storage rows and prepared content | sessions, providers, closing | its own rows inside the commit |
 | `managed_workspace` | Engine-created workspace folders for first messages | draft, providers | nothing |
@@ -438,7 +440,7 @@ its public entry and the modules listed after it.
 | Module | Owns |
 | --- | --- |
 | `lib.rs` | `CodexProvider`: executable choice, version check, provider messages |
-| `turn_run` | One Turn on a spawned app-server: startup, control loop, terminal report |
+| `turn_run` | Conversation attachment and Turn startup, control loop, terminal report and baseline for a reused runtime |
 | `runtime` | The app-server process, its JSON-RPC and logging sink |
 | `approval`, `mcp_approval`, `question` | Turning native approval, MCP elicitation and question requests into Requests and answers |
 | `steering` | Sending steers and settling their responses |

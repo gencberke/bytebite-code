@@ -118,7 +118,7 @@ async fn duplicate_followup_is_not_replayed_after_restart() {
 }
 
 #[tokio::test]
-async fn terminal_does_not_allow_send_until_runtime_cleanup_returns() {
+async fn a_send_accepted_after_terminal_waits_for_runtime_cleanup() {
     let workspace = tempfile::tempdir().unwrap();
     let provider = Arc::new(Scripted::default());
     provider.mode.store(1, Ordering::SeqCst);
@@ -126,13 +126,12 @@ async fn terminal_does_not_allow_send_until_runtime_cleanup_returns() {
     let session = start(&engine).session_id.unwrap();
     wait_for(|| engine.detail(&session).unwrap().session.turns[0].status == TurnStatus::Completed)
         .await;
-    assert!(!send(&engine, "too-early", &session).accepted);
+    assert!(send(&engine, "during-cleanup", &session).accepted);
     assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
     provider.mode.store(0, Ordering::SeqCst);
     provider.release.notify_one();
     settled(&engine, &session).await;
-    assert!(send(&engine, "after-cleanup", &session).accepted);
-    settled(&engine, &session).await;
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
     engine.shutdown().await;
 }
 

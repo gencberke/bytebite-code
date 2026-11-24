@@ -230,6 +230,12 @@ impl Engine {
             .ok_or("Provider profile not found")?
             .id
             .clone();
+        let launch_changed = previous.as_ref().is_some_and(|prior| {
+            profile.as_ref().is_none_or(|next| {
+                prior.provider_instance != next.provider_instance
+                    || prior.executable_path != next.executable_path
+            })
+        });
         let prior_binding = previous
             .as_ref()
             .map(|prior| prior.provider_instance.clone());
@@ -268,6 +274,7 @@ impl Engine {
             Some(Effect::RefreshProviderProfile {
                 previous: prior_binding,
                 current: next_binding,
+                launch_changed,
             }),
         ))
     }
@@ -277,8 +284,12 @@ impl Engine {
         state: &mut State,
         previous: Option<String>,
         current: Option<String>,
+        launch_changed: bool,
     ) {
         if let Some(previous) = &previous {
+            if launch_changed {
+                self.stale_attachments(state, true, |instance, _| instance == previous);
+            }
             // A label-only edit keeps the update bound to the same installation.
             if Some(previous) != current.as_ref() || !state.provider_is_updating(previous) {
                 self.forget_installation(state, previous);

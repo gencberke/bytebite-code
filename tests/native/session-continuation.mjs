@@ -125,28 +125,35 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
   if (!live) {
     await scenario('T1', 'ordinary', async (app) => {
       const original = await first(app)
-      // A newly installed executable version takes effect on the next Turn.
+      await follow(app, 'A follow-up message', 2)
+      await lastState(app, 'completed')
+      const warm = (await journal(app)).filter((r) => r.stage === 'turn-started')
+      assert.equal(warm.length, 2)
+      assert.equal(warm[0].pid, warm[1].pid, 'the compatible follow-up uses the live runtime')
+      assert.ok(alive(warm[0].pid), 'the runtime remains alive after the terminal result')
+      await app.capture('two-turns')
+
       await app.gate('newer-version')
-      const message = app.browser.$('textarea[aria-label="Message"]')
-      await message.setValue('A follow-up message')
-      await app.browser.$('button[aria-label="Send"]').click()
-      await until(async () => (await app.browser.$$('[data-turn-status]')).length === 2, 'two visible Turns')
+      await follow(app, 'A follow-up after a provider update', 3)
       await lastState(app, 'completed')
       assert.equal(await app.browser.$('[data-slot="provider-version-notice"]').isExisting(), false)
-      const updated = (await saved(app, 'two-turns')).history.sessions[0]
+      const updated = (await saved(app, 'three-turns')).history.sessions[0]
       assert.equal(updated.id, original.id)
       assert.equal(updated.turns[0].id, original.turns[0].id)
-      assert.notEqual(updated.turns[1].id, original.turns[0].id)
+      assert.equal(new Set(updated.turns.map((turn) => turn.id)).size, 3)
       const log = await journal(app)
       assert.equal(log.filter((r) => r.stage === 'conversation-started').length, 1)
       const resumes = log.filter((r) => r.stage === 'conversation-resume')
       assert.equal(resumes.length, 1)
       assert.equal(resumes[0].value.id, original.providerConversationReference)
-      assert.equal(log.filter((r) => r.stage === 'turn-started').length, 2)
+      const starts = log.filter((r) => r.stage === 'turn-started')
+      assert.equal(starts.length, 3)
+      assert.notEqual(starts[2].pid, warm[0].pid)
+      assert.equal(alive(warm[0].pid), false)
       app.result.assertions.push(
-        'A second visible Turn resumes the same durable provider conversation without creating another'
+        'The compatible follow-up keeps its provider process. A changed version resumes the same conversation on a new process after the old one closes.'
       )
-      await app.capture('two-turns')
+      await app.capture('three-turns')
     })
     await scenario('T2', 'approval-command', async (app) => {
       await app.setup()
@@ -256,6 +263,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
     )
     await scenario('T4', 'ordinary', async (app) => {
       const original = await first(app)
+      await app.gate('newer-version')
       await app.gate('resume-missing')
       await follow(app, 'Missing conversation', 2)
       await lastState(app, 'failed')
@@ -312,6 +320,7 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
     })
     await scenario('T5', 'continuation-detached', async (app) => {
       const original = await first(app)
+      await app.gate('newer-version')
       await app.gate('hold-resume')
       await follow(app, 'Work that outlives host loss', 2)
       await lastState(app, 'working')

@@ -78,8 +78,9 @@ variant is exposed. Empty valid content returns an explicit empty complete chunk
 ### Session control state
 
 `SessionControl` contains `epoch`, `sequence`, `sessionId`, the current
-`SessionSummary`, `latestTurn` as a `TurnOverview` or null, `runtimePresent` (including
-cleanup), and the current pending `ApprovalRequest` records. Existing global
+`SessionSummary`, `latestTurn` as a `TurnOverview` or null, `runtimePresent`, and
+the current pending `ApprovalRequest` records. `runtimePresent` signals a runtime
+with active work or cleanup in progress. A ready, idle attachment leaves it false. Existing global
 setup, storage and runtime-recovery state remains in `Snapshot`. The wire
 shape permits a null latest Turn. The desktop's real store requires and
 validates a latest Turn, and reports missing or inconsistent history as an
@@ -366,7 +367,7 @@ The wire projection changes together with generated contracts:
   removes it from actionable control state. This active-control payload is
   measured outside historical budgets; original durable Requests remain intact.
 - Existing Session/Project/setup/storage/recovery events retain their role. Add
-  `SessionControlChanged {sessionId, runtimePresent}` for cleanup occupancy
+  `SessionControlChanged {sessionId, runtimePresent}` for runtime admission
   changes that cannot be inferred from terminal Turn status alone.
 - `ContentAppended` identifies the text source, previous/new revisions, fragment,
   retained byte length and existing UTF-8 trim count; it remains sequenced. The

@@ -16,6 +16,14 @@ Entity updates identify their Session and carry one changed entity. Text and com
 
 A provider terminal event settles a Turn exactly once. Stop requests interruption and shows Stopping until terminal evidence; a completion racing Stop remains completion. Late output and repeated Stop cannot reopen or overwrite a terminal Turn. Launch, protocol or process failure settles failed with a useful error and retains accepted live output; no transport failure may leave a Turn indefinitely active. An adapter task that panics or is cancelled settles its Turn failed ("The provider stopped unexpectedly"), after the output it already passed on, and releases the Session's runtime and workspace, also while Stopping. While a settled Turn's runtime is still being released, the composer keeps the draft editable and shows "Cleaning up after the last turn…" in the send slot instead of offering a Send that does nothing; Queue stays available behind waiting entries. A Send waiting for its receipt shows "Sending…" with progress in the same slot at once, by keyboard or pointer, and does not imply acceptance. Requests become unanswerable when their live response path closes. [Codex](codex.md) describes approval and protocol behavior.
 
+A healthy attachment stays ready across Turns under the [runtime lifetime
+rules](provider-runtime-lifetime.md#runtime-and-attachment). A quiet attachment
+allows Send and occupies no workspace. Quiet runtimes close without a notice
+after 30 minutes or when the cap of five quiet processes evicts the least
+recently used one. A pending Request pins its attachment until it settles.
+When an idle process is lost, its pending Requests expire and the Session
+stays continuable. Deletion closes the attachment before removing the Session.
+
 The owned launcher starts in the workspace and must connect within 5 seconds.
 If it does not, the launch fails with "Provider runtime launcher did not
 connect. macOS may be asking for access to this folder: allow it and send
@@ -38,7 +46,7 @@ Source: T3 Code `bbdc7dc`,
 `packages/effect-codex-app-server/src/_internal/stdio.ts` and
 `packages/effect-codex-app-server/src/client.ts`.
 
-Renderer reload restores the same state and continues streaming without relaunching the provider. Explicit Quit (⌘Q or the macOS application menu) rejects new work and awaits owned runtime cleanup and in-flight provider updates, saving truthful interrupted state. Owned runtime cleanup is bounded: Quit waits for it at most 10 seconds, extended while accepted installer work runs, then exits, and the next launch reaps what is left as after application loss. On application loss, startup recovery interrupts active Turns and expires live Requests across Sessions, idempotently; completed history remains readable. Owned-runtime recovery precedes new provider work, but does not block reading history. See [durable history](durable-history.md) for persistence and failure guarantees. Prior workspace effects are not undone.
+Renderer reload restores the same state and continues streaming without relaunching the provider. Explicit Quit (⌘Q or the macOS application menu) rejects new work and awaits cleanup of active and idle runtimes and in-flight provider updates, saving truthful interrupted state. Owned runtime cleanup is bounded: Quit waits for it at most 10 seconds, extended while accepted installer work runs, then exits, and the next launch reaps what is left as after application loss. On application loss, startup recovery interrupts active Turns and expires live Requests across Sessions, idempotently; completed history remains readable. Owned-runtime recovery precedes new provider work, but does not block reading history. See [durable history](durable-history.md) for persistence and failure guarantees. Prior workspace effects are not undone.
 
 ## Invariants and boundaries
 

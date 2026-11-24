@@ -73,6 +73,9 @@ impl Engine {
         {
             return;
         }
+        self.stale_attachments(state, false, |id, launched| {
+            id == instance && launched.is_some_and(|launched| launched != version)
+        });
         let Some(check) = state.provider_checks.get(instance) else {
             return;
         };
@@ -354,6 +357,7 @@ impl Engine {
         check.error = None;
         self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         let Some(provider) = state.providers.get(&instance) else {
+            self.stale_attachments(state, true, |id, _| id == instance);
             let error = "The provider configuration directory no longer exists or has changed";
             if let Some(mut check) = state.provider_checks.get(&instance).cloned() {
                 check.checking = false;
@@ -416,6 +420,12 @@ impl Engine {
                     })
             {
                 result = Err("Provider version changed during the check; retry".into());
+            }
+            if let Ok(availability) = &result {
+                engine.stale_attachments(&mut state, false, |instance, launched| {
+                    instance == job_instance
+                        && launched.is_some_and(|version| version != availability.version)
+                });
             }
             let Some(mut check) = state.provider_checks.get(&job_instance).cloned() else {
                 return;

@@ -16,7 +16,7 @@ use std::{
 use tokio::sync::mpsc;
 
 /// An identity for one launch attempt, unique within this application process.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct RuntimeGeneration(u64);
 
 impl RuntimeGeneration {
@@ -35,8 +35,16 @@ pub struct RuntimeLaunch {
     pub workspace: PathBuf,
     pub runtime_registry: Option<Arc<dyn RuntimeRegistry>>,
     pub conversation_reference: Option<String>,
-    // Both adapters currently commit some of these settings before sending input.
+    // Settings available to the adapter as it opens and verifies the attachment.
     pub model_selection: ModelSelection,
+    pub work_modes: Option<WorkModes>,
+}
+
+/// Adapter-defined launch settings that must match to reuse an attachment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeReuseKey {
+    pub executable: Option<PathBuf>,
+    pub model_selection: Option<ModelSelection>,
     pub work_modes: Option<WorkModes>,
 }
 
@@ -50,6 +58,17 @@ pub struct TurnRequest {
 pub struct TurnEnd {
     pub outcome: Outcome,
     pub usage: Option<TurnUsage>,
+    /// False when the Turn leaves the attachment unsuitable for another prompt.
+    pub retain_runtime: bool,
+}
+
+impl TurnEnd {
+    pub fn closing(outcome: Outcome) -> Self {
+        Self {
+            retain_runtime: false,
+            ..outcome.into()
+        }
+    }
 }
 
 impl From<Outcome> for TurnEnd {
@@ -57,6 +76,7 @@ impl From<Outcome> for TurnEnd {
         Self {
             outcome,
             usage: None,
+            retain_runtime: true,
         }
     }
 }
@@ -69,8 +89,8 @@ pub enum AttachmentStatus {
 
 #[async_trait]
 pub trait ProviderRuntime: Send {
-    /// Bind the Session's conversation before writing Turn input. In the
-    /// one-Turn lifecycle, startup uses the impending Turn's control path.
+    /// Bind the Session's conversation before writing its first input.
+    /// Startup uses the impending Turn's control path.
     async fn attach(
         &mut self,
         _controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
@@ -148,7 +168,7 @@ pub async fn run_runtime_turn(
     provider: &dyn Provider,
     launch: RuntimeLaunch,
     request: TurnRequest,
-    mut controls: mpsc::UnboundedReceiver<ProviderControl>,
+    controls: mpsc::UnboundedReceiver<ProviderControl>,
     close: impl Future<Output = ()> + Send,
     events: mpsc::UnboundedSender<ProviderEvent>,
 ) -> (Option<RuntimeClosed>, Result<(), String>) {
@@ -157,6 +177,29 @@ pub async fn run_runtime_turn(
         Ok(runtime) => runtime,
         Err(error) => return (None, Err(error)),
     };
+    let (result, _) =
+        drive_runtime_turn(runtime.as_mut(), true, request, controls, close, &events).await;
+    // Close on settlement in the current lifetime. A retained runtime can
+    // instead wait here for its own close signal or a process exit.
+    let (_, cleanup) = end_runtime(runtime, std::future::ready(())).await;
+    let closed = RuntimeClosed {
+        generation,
+        cleanup,
+    };
+    let result = publish_terminal_after_close(result, &closed.cleanup, &events);
+    (Some(closed), result)
+}
+
+/// Run attachment startup when required, then drive the Turn's own controls.
+pub async fn drive_runtime_turn(
+    runtime: &mut dyn ProviderRuntime,
+    attach: bool,
+    request: TurnRequest,
+    mut controls: mpsc::UnboundedReceiver<ProviderControl>,
+    close: impl Future<Output = ()> + Send,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) -> (Result<Option<TurnEnd>, String>, bool) {
+    let mut attached_ready = false;
     let result = {
         let (turn_controls, mut turn_rx) = mpsc::unbounded_channel();
         let relay = async move {
@@ -180,9 +223,15 @@ pub async fn run_runtime_turn(
             }
         };
         let turn = async {
-            match runtime.attach(&mut turn_rx, &events).await {
+            let attached = if attach {
+                runtime.attach(&mut turn_rx, events).await
+            } else {
+                Ok(AttachmentStatus::Ready)
+            };
+            match attached {
                 Ok(AttachmentStatus::Ready) => {
-                    runtime.send_turn(request, &mut turn_rx, &events).await
+                    attached_ready = true;
+                    runtime.send_turn(request, &mut turn_rx, events).await
                 }
                 Ok(AttachmentStatus::Ended(terminal)) => Ok(terminal),
                 Err(error) => Err(error),
@@ -195,6 +244,8 @@ pub async fn run_runtime_turn(
             result = &mut turn => result,
         }
     };
+    let reusable =
+        attached_ready && matches!(&result, Ok(Some(terminal)) if terminal.retain_runtime);
     let result = match result {
         Err(message) => match runtime.failure_detail().await {
             Some(detail) => Ok(Some(
@@ -208,19 +259,19 @@ pub async fn run_runtime_turn(
         },
         ok => ok,
     };
-    // Close on settlement in the current lifetime. A retained runtime can
-    // instead wait here for its own close signal or a process exit.
-    let (_, cleanup) = end_runtime(runtime, std::future::ready(())).await;
-    let closed = RuntimeClosed {
-        generation,
-        cleanup,
-    };
-    let result = publish_terminal_after_close(result, &closed.cleanup, &events);
-    (Some(closed), result)
+    (result, reusable)
 }
 
-/// Slice 3 removes this delay when a Turn can settle with its runtime open.
-/// Keep finalized usage and the terminal behind owned-process cleanup today.
+pub fn publish_terminal(terminal: TurnEnd, events: &mpsc::UnboundedSender<ProviderEvent>) {
+    if let Some(usage) = terminal.usage {
+        let _ = events.send(ProviderEvent::UsageFinalized { usage });
+    }
+    let _ = events.send(ProviderEvent::Terminal {
+        outcome: terminal.outcome,
+    });
+}
+
+/// The single-Turn adapter harness confirms owned-process cleanup before returning.
 fn publish_terminal_after_close(
     result: Result<Option<TurnEnd>, String>,
     cleanup: &Result<(), String>,
@@ -240,11 +291,8 @@ fn publish_terminal_after_close(
     } else {
         cleanup.clone()?;
     }
-    if let Some(TurnEnd { outcome, usage }) = terminal {
-        if let Some(usage) = usage {
-            let _ = events.send(ProviderEvent::UsageFinalized { usage });
-        }
-        let _ = events.send(ProviderEvent::Terminal { outcome });
+    if let Some(terminal) = terminal {
+        publish_terminal(terminal, events);
     }
     Ok(())
 }

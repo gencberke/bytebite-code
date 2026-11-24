@@ -10,7 +10,9 @@ use sphyrna_contracts::{
 };
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry,
+    Provider, ProviderControl, ProviderDescriptor, ProviderRuntime, ProviderVersion, RuntimeLaunch,
+    RuntimeRegistry, TurnEnd, TurnRequest,
+    execution::RuntimeReuseKey,
     maintenance::ProviderInstallation,
     protocol::{Outcome, ProviderEvent},
 };
@@ -34,6 +36,7 @@ struct Controls {
     installed: AtomicU32,
     finish_update: Notify,
     runs: AtomicU32,
+    closed: AtomicU32,
 }
 
 #[derive(Clone)]
@@ -84,6 +87,14 @@ impl ProviderInstallation for Peer {
 impl Provider for Peer {
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
+    }
+
+    fn runtime_reuse_key(&self, _: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
+        Some(RuntimeReuseKey {
+            executable: None,
+            model_selection: None,
+            work_modes: None,
+        })
     }
 
     fn descriptor(&self) -> ProviderDescriptor {
@@ -138,44 +149,50 @@ impl Provider for Peer {
 
     async fn open_runtime(
         &self,
-        launch: sphyrna_provider::RuntimeLaunch,
-        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
-    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
-        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
-            launch,
-            move |request, mut controls, events| async move {
-                self.0.runs.fetch_add(1, SeqCst);
-                if request.conversation_reference.is_none() {
-                    let _ = events.send(ProviderEvent::ConversationConfirmed {
-                        reference: "gate-conversation".into(),
-                    });
-                }
-                if request.text == "hold" {
-                    // Observed provider work makes a crashed Turn eligible to continue.
-                    let _ = events.send(ProviderEvent::Text {
-                        text: "working".into(),
-                    });
-                    let _ = events.send(ProviderEvent::SteeringReady);
-                    while let Some(control) = controls.recv().await {
-                        match control {
-                            ProviderControl::Interrupt => {
-                                let _ = events.send(ProviderEvent::Terminal {
-                                    outcome: Outcome::Interrupted,
-                                });
-                                return Ok(());
-                            }
-                            ProviderControl::Shutdown => return Ok(()),
-                            _ => {}
-                        }
-                    }
-                    return Ok(());
-                }
-                let _ = events.send(ProviderEvent::Terminal {
-                    outcome: Outcome::Completed,
-                });
-                Ok(())
-            },
-        ))
+        launch: RuntimeLaunch,
+        events: &tokio::sync::mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+        if launch.conversation_reference.is_none() {
+            let _ = events.send(ProviderEvent::ConversationConfirmed {
+                reference: "gate-conversation".into(),
+            });
+        }
+        Ok(Box::new(UpdateRuntime(self.0.clone())))
+    }
+}
+
+struct UpdateRuntime(Arc<Controls>);
+
+#[async_trait]
+impl ProviderRuntime for UpdateRuntime {
+    async fn send_turn(
+        &mut self,
+        request: TurnRequest,
+        controls: &mut tokio::sync::mpsc::UnboundedReceiver<ProviderControl>,
+        events: &tokio::sync::mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Option<TurnEnd>, String> {
+        self.0.runs.fetch_add(1, SeqCst);
+        if request.text != "hold" {
+            return Ok(Some(Outcome::Completed.into()));
+        }
+        // Observed provider work makes a crashed Turn eligible to continue.
+        let _ = events.send(ProviderEvent::Text {
+            text: "working".into(),
+        });
+        let _ = events.send(ProviderEvent::SteeringReady);
+        while let Some(control) = controls.recv().await {
+            match control {
+                ProviderControl::Interrupt => return Ok(Some(Outcome::Interrupted.into())),
+                ProviderControl::Shutdown => break,
+                _ => {}
+            }
+        }
+        Ok(None)
+    }
+
+    async fn close(self: Box<Self>) -> Result<(), String> {
+        self.0.closed.fetch_add(1, SeqCst);
+        Ok(())
     }
 }
 
@@ -297,7 +314,10 @@ async fn every_guarded_command_waits_for_the_update_and_stop_does_not() {
         .prepare_message_attachment_bytes(Some(&idle), "session.txt", &STANDARD.encode(b"file"))
         .unwrap();
 
+    assert_eq!(peer.0.closed.load(SeqCst), 0, "quiet runtime was retained");
     start_update(&engine).await;
+    wait(|| peer.0.closed.load(SeqCst) == 1).await;
+    assert!(detail(&engine, &busy).turns[0].status.is_active());
     let sessions_before = engine.subscribe().snapshot.sessions;
     let idle_before = detail(&engine, &idle);
     let busy_before = detail(&engine, &busy);
@@ -412,6 +432,7 @@ async fn every_guarded_command_waits_for_the_update_and_stop_does_not() {
     });
     assert!(stop.accepted, "{stop:?}");
     wait(|| detail(&engine, &busy).turns[0].status == TurnStatus::Interrupted).await;
+    wait(|| peer.0.closed.load(SeqCst) == 2).await;
 
     peer.0.finish_update.notify_one();
     wait(|| update_state(&engine).is_none_or(|(state, _)| state != ProviderUpdateState::Updating))

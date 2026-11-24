@@ -586,6 +586,9 @@ impl Engine {
                 continue;
             };
             state.maintenance.active.insert(target.kind.clone());
+            self.stale_attachments(state, false, |instance, _| {
+                target.instances.iter().any(|affected| affected == instance)
+            });
             *state
                 .maintenance
                 .revisions

@@ -415,7 +415,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.equal(inspect(app).history.sessions[0].turns.at(-1).status, 'interrupted')
           app.result.descendantPids = [pid]
           app.result.assertions.push(
-            'Stop during work with a child process interrupted the Turn; the recorded child and the provider processes are gone'
+            'Stop during work with a child process interrupted the Turn and ended the foreground child'
           )
         } else if (id === 'CS9') {
           // The peer withdraws its pending approval on `withdraw` and ends the Turn on `complete`.
@@ -530,7 +530,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           if (id === 'CL6') assert.equal(await readFile(target, 'utf8'), 'approval probe\n')
           assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
           app.result.assertions.push(
-            `${id === 'CL5' ? 'Stop revoked' : id === 'CL6' ? 'Allow once answered' : 'Deny answered'} a genuine native permission request; exact file effect verified; owned processes gone`
+            `${id === 'CL5' ? 'Stop revoked' : id === 'CL6' ? 'Allow once answered' : 'Deny answered'} a genuine native permission request; exact file effect verified`
           )
         } else if (id === 'CL3') {
           await app.send(
@@ -576,9 +576,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             (await app.records()).some((r) => r.direction === 'out' && r.message.request?.subtype === 'interrupt')
           )
           app.result.descendantPids = pids
-          app.result.assertions.push(
-            'Stop interrupted actual foreground work; shell, sleep, CLI and wrapper processes are gone'
-          )
+          app.result.assertions.push('Stop interrupted actual foreground work and ended its shell and sleep processes')
         }
         app.result.wire = await app.records()
       })

@@ -933,7 +933,7 @@ export class SessionController {
         : undefined
     if (versionRefusal) return { kind: 'engine', reason: versionRefusal, continuable: true }
     if (turn?.status === 'working' || turn?.status === 'stopping') return { kind: 'turn-working' }
-    // A settled Turn whose runtime is still being released: Send waits visibly instead of doing nothing.
+    // Session control reports a close in progress here. Quiet attachments allow Send.
     if (control?.runtimePresent) return { kind: 'turn-finishing' }
     const managedTarget =
       !this.state.draftProjectId && workspaceDraft.value === this.source.workspaces?.managedWorkspace

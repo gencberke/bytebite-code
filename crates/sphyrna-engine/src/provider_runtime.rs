@@ -1,0 +1,602 @@
+//! Session attachment admission, idle eviction and generation-fenced cleanup.
+
+use super::{
+    AdmissionResult, Engine, Inner, PreparedVersion, Runtime, RuntimeTurn, State, close_requests,
+    revoke,
+};
+use sphyrna_contracts::{EntityUpdate, RequestStatus};
+use sphyrna_provider::{
+    Provider, ProviderControl, RuntimeGeneration, RuntimeLaunch, TurnRequest,
+    execution::{RuntimeReuseKey, drive_runtime_turn, publish_terminal},
+    protocol::{Outcome, ProviderEvent},
+};
+use std::{
+    future::pending,
+    sync::{Arc, Weak},
+    time::Duration,
+};
+use tokio::{
+    sync::{Notify, mpsc, oneshot, watch},
+    time::{Instant, sleep_until},
+};
+
+const QUIET_LIMIT: Duration = Duration::from_secs(30 * 60);
+const QUIET_CAP: usize = 5;
+
+/// Everything the next generation needs if the attached runtime cannot take
+/// the Turn. Admission has already committed the Turn and its user message.
+struct AdmittedTurn {
+    id: String,
+    launch: Box<RuntimeLaunch>,
+    request: TurnRequest,
+    provider: Arc<dyn Provider>,
+    check_generation: u64,
+    identity: Option<LaunchIdentity>,
+    profile_changed: bool,
+    controls: mpsc::UnboundedReceiver<ProviderControl>,
+}
+
+#[derive(PartialEq)]
+struct LaunchIdentity {
+    key: RuntimeReuseKey,
+    version: Option<String>,
+}
+
+pub(super) struct Attachment {
+    identity: Option<LaunchIdentity>,
+    stale: bool,
+    // Sequence breaks ties when several Turns settle at the same clock instant.
+    quiet_since: Option<(Instant, u32)>,
+    wake: Arc<Notify>,
+    next: Option<AdmittedTurn>,
+    pub(super) finished: watch::Receiver<bool>,
+}
+
+impl State {
+    pub(super) fn runtime_blocks(&self, session_id: &str) -> bool {
+        self.runtime(session_id).is_some_and(|runtime| {
+            runtime.turn.is_some() || runtime.shutdown.is_none() || runtime.attachment.is_none()
+        })
+    }
+
+    fn quiet_since(&self, session_id: &str) -> Option<(Instant, u32)> {
+        let runtime = self.runtime(session_id)?;
+        let attachment = runtime.attachment.as_ref()?;
+        if runtime.turn.is_some()
+            || runtime.shutdown.is_none()
+            || self.sessions.get(session_id)?.summary.pending_requests != 0
+        {
+            return None;
+        }
+        attachment.quiet_since
+    }
+}
+
+impl Engine {
+    pub(super) fn admit_runtime_turn(
+        &self,
+        state: &mut State,
+        session_id: String,
+        id: String,
+        launch: Box<RuntimeLaunch>,
+        request: TurnRequest,
+        prepared: PreparedVersion,
+    ) {
+        let version = match prepared.result {
+            AdmissionResult::Completed(Ok(Some(version))) => Some(version.version),
+            _ => None,
+        };
+        let identity = prepared
+            .provider
+            .runtime_reuse_key(&launch)
+            .map(|key| LaunchIdentity { key, version });
+        let (controls, receive) = mpsc::unbounded_channel();
+        let turn = RuntimeTurn {
+            id: id.clone(),
+            controls,
+            final_usage: None,
+            started: false,
+        };
+        let admitted = AdmittedTurn {
+            id,
+            launch,
+            request,
+            provider: prepared.provider,
+            check_generation: prepared.fences.check_generation,
+            identity,
+            profile_changed: false,
+            controls: receive,
+        };
+
+        if let Some(runtime) = state.runtime_mut(&session_id) {
+            // The lock orders admission against idle expiry, staleness and
+            // process loss. The same Turn can wait across a generation change.
+            let attachment = runtime.attachment.as_mut().expect("live attachment");
+            let reuse = runtime.shutdown.is_some()
+                && !attachment.stale
+                && attachment.identity.is_some()
+                && attachment.identity == admitted.identity;
+            attachment.quiet_since = None;
+            attachment.next = Some(admitted);
+            if reuse {
+                attachment.wake.notify_one();
+            } else {
+                runtime.request_close();
+            }
+            runtime.turn = Some(turn);
+        } else {
+            self.open_attachment(state, session_id.clone(), admitted, turn);
+        }
+        self.publish_control(state, session_id, true);
+    }
+
+    fn open_attachment(
+        &self,
+        state: &mut State,
+        session_id: String,
+        mut admitted: AdmittedTurn,
+        turn: RuntimeTurn,
+    ) {
+        let generation = admitted.launch.generation;
+        let provider_instance = admitted.launch.provider_instance.clone();
+        let check_generation = admitted.check_generation;
+        let wake = Arc::new(Notify::new());
+        let (shutdown, close) = oneshot::channel();
+        let (completion, finished) = watch::channel(false);
+        let title_seed = (admitted.launch.conversation_reference.is_none()
+            && !admitted.request.text.trim().is_empty())
+        .then(|| admitted.request.text.clone());
+        let identity = admitted.identity.take();
+        let engine = Arc::downgrade(&self.0);
+        let target = session_id.clone();
+        let worker_wake = wake.clone();
+        let task = tokio::spawn(async move {
+            // A panic in the adapter cannot strand the Turn or its attachment.
+            // Await the worker so all provider and registry handles drop first.
+            let result = tokio::spawn(Self::drive_attachment(
+                engine.clone(),
+                target.clone(),
+                admitted,
+                worker_wake,
+                close,
+            ))
+            .await;
+            Self::attachment_ended(&engine, &target, generation, result);
+            completion.send_replace(true);
+        });
+        state.insert_runtime(
+            session_id.clone(),
+            Runtime {
+                generation,
+                shutdown: Some(shutdown),
+                task: Some(task),
+                check_generation,
+                provider_instance,
+                turn: Some(turn),
+                attachment: Some(Attachment {
+                    identity,
+                    stale: false,
+                    quiet_since: None,
+                    wake,
+                    next: None,
+                    finished,
+                }),
+            },
+        );
+        if let Some(seed) = title_seed {
+            self.schedule_title(state, session_id, seed);
+        }
+    }
+
+    async fn drive_attachment(
+        engine: Weak<Inner>,
+        session_id: String,
+        first: AdmittedTurn,
+        wake: Arc<Notify>,
+        mut close: oneshot::Receiver<()>,
+    ) -> Result<(), String> {
+        let generation = first.launch.generation;
+        let provider = first.provider.clone();
+        #[cfg(feature = "measure")]
+        let workspace = first.launch.workspace.clone();
+        let (sender, mut receiver) = mpsc::unbounded_channel();
+        #[cfg(feature = "measure")]
+        let first_id = first.id.clone();
+        #[cfg(feature = "measure")]
+        let mut first_observer = Some(super::measurement::TurnObserver::new(
+            &session_id,
+            &first_id,
+            &workspace,
+        ));
+        let mut runtime = match provider.open_runtime(*first.launch, &sender).await {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                if let Some(inner) = engine.upgrade() {
+                    let engine = Self(inner);
+                    engine.mark_attachment_closing(&session_id, generation, false);
+                    while let Ok(event) = receiver.try_recv() {
+                        #[cfg(feature = "measure")]
+                        if let Some(observer) = &first_observer {
+                            observer.observe(&event);
+                        }
+                        engine.ingest_for_runtime(&session_id, &first.id, Some(generation), event);
+                    }
+                    engine.fail_runtime_turn(&session_id, &first.id, generation, error);
+                }
+                return Ok(());
+            }
+        };
+        let mut turn = (first.id, first.request, first.controls);
+        let mut attach = true;
+        let mut close_received = false;
+        'turns: loop {
+            let (turn_id, request, controls) = turn;
+            #[cfg(feature = "measure")]
+            let observer = first_observer.take().unwrap_or_else(|| {
+                super::measurement::TurnObserver::new(&session_id, &turn_id, &workspace)
+            });
+            let ingest = |event| {
+                #[cfg(feature = "measure")]
+                observer.observe(&event);
+                if let Some(inner) = engine.upgrade() {
+                    Self(inner).ingest_for_runtime(&session_id, &turn_id, Some(generation), event);
+                }
+            };
+            let (end, reusable) = {
+                let drive = drive_runtime_turn(
+                    runtime.as_mut(),
+                    attach,
+                    request,
+                    controls,
+                    async {
+                        let _ = (&mut close).await;
+                        close_received = true;
+                    },
+                    &sender,
+                );
+                tokio::pin!(drive);
+                loop {
+                    tokio::select! {
+                        biased;
+                        Some(event) = receiver.recv() => ingest(event),
+                        end = &mut drive => break end,
+                    }
+                }
+            };
+            if !reusable && let Some(inner) = engine.upgrade() {
+                Self(inner).mark_attachment_closing(&session_id, generation, false);
+            }
+            match end {
+                Ok(Some(terminal)) => publish_terminal(terminal, &sender),
+                Ok(None) => {
+                    let _ = sender.send(ProviderEvent::Terminal {
+                        outcome: Outcome::Failed {
+                            message: "Provider ended without a terminal event".into(),
+                            detail: None,
+                        },
+                    });
+                }
+                Err(message) => publish_terminal(
+                    Outcome::Failed {
+                        message,
+                        detail: None,
+                    }
+                    .into(),
+                    &sender,
+                ),
+            }
+            while let Ok(event) = receiver.try_recv() {
+                ingest(event);
+            }
+
+            if !reusable || close_received {
+                break;
+            }
+
+            // The reader keeps draining even while the owner waits. A turn
+            // notification and the timer both re-check the generation under
+            // the engine lock before they may affect the attachment.
+            turn = 'idle_result: loop {
+                let quiet = engine.upgrade().and_then(|inner| {
+                    let state = inner.lock_state().ok()?;
+                    state.quiet_since(&session_id)
+                });
+                tokio::select! {
+                    biased;
+                    _ = &mut close => break 'turns,
+                    _ = wake.notified() => {
+                        let next = engine.upgrade().and_then(|inner| {
+                            let mut state = inner.lock_state().ok()?;
+                            let current = state.runtime_mut(&session_id)?;
+                            if current.generation != generation || current.shutdown.is_none() {
+                                return None;
+                            }
+                            current.attachment.as_mut()?.next.take()
+                        });
+                        if let Some(next) = next {
+                            break 'idle_result (next.id, next.request, next.controls);
+                        }
+                    }
+                    _ = quiet_deadline(quiet) => {
+                        if let Some(inner) = engine.upgrade() {
+                            Self(inner).expire_quiet_attachment(&session_id, generation, quiet);
+                        }
+                    }
+                    _ = runtime.wait_for_exit() => {
+                        if let Some(inner) = engine.upgrade() {
+                            Self(inner).mark_attachment_closing(&session_id, generation, true);
+                        }
+                        break 'turns;
+                    }
+                }
+            };
+            attach = false;
+        }
+        runtime.close().await
+    }
+
+    pub(super) fn settle_runtime_turn(&self, state: &mut State, session_id: &str, turn_id: &str) {
+        let sequence = state.sequence;
+        let Some(runtime) = state.runtime_mut(session_id) else {
+            return;
+        };
+        if runtime.turn.as_ref().is_none_or(|turn| turn.id != turn_id) {
+            return;
+        }
+        runtime.turn = None;
+        let Some(attachment) = &mut runtime.attachment else {
+            return;
+        };
+        if runtime.shutdown.is_none() {
+            return;
+        }
+        attachment.quiet_since = Some((Instant::now(), sequence));
+        if state.quiet_since(session_id).is_some()
+            && state
+                .runtime(session_id)
+                .and_then(|runtime| runtime.attachment.as_ref())
+                .is_some_and(|attachment| attachment.stale || attachment.identity.is_none())
+        {
+            self.close_attachment(state, session_id);
+            return;
+        }
+        self.publish_control(state, session_id.into(), false);
+        self.enforce_quiet_cap(state);
+        self.schedule_queue(state, session_id.into());
+    }
+
+    fn enforce_quiet_cap(&self, state: &mut State) {
+        let mut quiet: Vec<_> = state
+            .runtimes()
+            .filter_map(|(id, _)| state.quiet_since(id).map(|since| (since, id.clone())))
+            .collect();
+        quiet.sort_unstable();
+        let excess = quiet.len().saturating_sub(QUIET_CAP);
+        for (_, session) in quiet.into_iter().take(excess) {
+            self.close_attachment(state, &session);
+        }
+    }
+
+    fn expire_quiet_attachment(
+        &self,
+        id: &str,
+        generation: RuntimeGeneration,
+        quiet: Option<(Instant, u32)>,
+    ) {
+        if let Ok(mut state) = self.0.lock_state()
+            && state
+                .runtime(id)
+                .is_some_and(|runtime| runtime.generation == generation)
+            && quiet.is_some_and(|(since, _)| since + QUIET_LIMIT <= Instant::now())
+            && state.quiet_since(id) == quiet
+        {
+            self.close_attachment(&mut state, id);
+        }
+    }
+
+    pub(super) fn stale_attachments(
+        &self,
+        state: &mut State,
+        invalidate_pending: bool,
+        matches: impl Fn(&str, Option<&str>) -> bool,
+    ) {
+        let sessions: Vec<_> = state
+            .runtimes()
+            .filter_map(|(id, runtime)| {
+                let attachment = runtime.attachment.as_ref()?;
+                let version = attachment
+                    .identity
+                    .as_ref()
+                    .and_then(|identity| identity.version.as_deref());
+                matches(&runtime.provider_instance, version).then(|| id.clone())
+            })
+            .collect();
+        for id in sessions {
+            let mut close = state.quiet_since(&id).is_some();
+            if let Some(attachment) = state
+                .runtime_mut(&id)
+                .and_then(|runtime| runtime.attachment.as_mut())
+            {
+                attachment.stale = true;
+                if invalidate_pending && let Some(next) = &mut attachment.next {
+                    next.profile_changed = true;
+                    close = true;
+                }
+            }
+            if close {
+                self.close_attachment(state, &id);
+            }
+        }
+    }
+
+    pub(super) fn close_attachment(&self, state: &mut State, session_id: &str) {
+        if let Some(runtime) = state.runtime_mut(session_id)
+            && runtime.shutdown.is_some()
+        {
+            runtime.request_close();
+            self.publish_control(state, session_id.into(), true);
+        }
+    }
+
+    fn mark_attachment_closing(&self, id: &str, generation: RuntimeGeneration, lost: bool) {
+        if let Ok(mut state) = self.0.lock_state()
+            && state
+                .runtime(id)
+                .is_some_and(|runtime| runtime.generation == generation)
+        {
+            self.close_attachment(&mut state, id);
+            if lost && !state.closing && !Self::storage_failed(&state) {
+                self.expire_attachment_requests(&mut state, id);
+            }
+        }
+    }
+
+    fn expire_attachment_requests(&self, state: &mut State, id: &str) {
+        let Some(session) = state.sessions.get(id) else {
+            return;
+        };
+        if session.summary.pending_requests == 0 {
+            return;
+        }
+        let mut changes = Vec::new();
+        for turn in &session.detail.turns {
+            close_requests(session, &turn.id, RequestStatus::Expired, &mut changes);
+        }
+        let mut summary = session.summary.clone();
+        summary.pending_requests = 0;
+        summary.pending_questions = 0;
+        changes.push(EntityUpdate::SessionChanged { session: summary });
+        if self.transition(state, changes, None, true) {
+            revoke(state, id);
+        }
+    }
+
+    fn fail_runtime_turn(
+        &self,
+        id: &str,
+        turn: &str,
+        generation: RuntimeGeneration,
+        message: String,
+    ) {
+        self.ingest_for_runtime(
+            id,
+            turn,
+            Some(generation),
+            ProviderEvent::Terminal {
+                outcome: Outcome::Failed {
+                    message,
+                    detail: None,
+                },
+            },
+        );
+    }
+
+    pub(super) fn attachment_ended(
+        engine: &Weak<Inner>,
+        id: &str,
+        generation: RuntimeGeneration,
+        result: Result<Result<(), String>, tokio::task::JoinError>,
+    ) {
+        let Some(inner) = engine.upgrade() else {
+            return;
+        };
+        let engine = Self(inner.clone());
+        let cleanup_failed = matches!(result, Ok(Err(_)));
+        let error = match result {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(error),
+            Err(error) => Some(format!(
+                "The provider stopped unexpectedly ({}).",
+                if error.is_panic() {
+                    "internal error"
+                } else {
+                    "cancelled"
+                },
+            )),
+        };
+        let Ok(mut state) = inner.lock_state() else {
+            return;
+        };
+        if state.closing
+            || state
+                .runtime(id)
+                .is_none_or(|runtime| runtime.generation != generation)
+        {
+            return;
+        }
+        engine.close_attachment(&mut state, id);
+        if cleanup_failed && state.runtime_recovery_error.is_none() {
+            engine.publish(&mut state, EntityUpdate::RuntimeRecoveryChanged {
+                error: Some("Provider work could not be cleaned up. Restart the application to retry cleanup.".into()),
+            });
+        }
+
+        // Retire a dead generation atomically with promoting its waiting Turn.
+        // If it failed with accepted work, settle that Turn while it is still
+        // registered so terminal events remain fenced.
+        loop {
+            let Some(runtime) = state.runtime(id) else {
+                return;
+            };
+            if state.closing || runtime.generation != generation {
+                return;
+            }
+            let failure = runtime.turn.as_ref().and_then(|turn| {
+                let next = runtime.attachment.as_ref().and_then(|attachment| attachment.next.as_ref());
+                let reason = match next {
+                    _ if error.is_some() => error.clone(),
+                    None => Some("Provider ended without a terminal event".into()),
+                    Some(next) if next.profile_changed => {
+                        Some("The Session's provider profile changed while this Turn was waiting. Send the message again.".into())
+                    }
+                    Some(_) => state.runtime_recovery_error.as_ref().map(ToString::to_string),
+                };
+                reason.map(|reason| (turn.id.clone(), reason))
+            });
+            let Some((turn, reason)) = failure else { break };
+            if Self::storage_failed(&state) {
+                break;
+            }
+            drop(state);
+            engine.fail_runtime_turn(id, &turn, generation, reason);
+            let Ok(current) = inner.lock_state() else {
+                return;
+            };
+            state = current;
+            // The same Turn can still be in memory when the history transition
+            // failed. In that case, release the runtime and retain the fault.
+            if state
+                .runtime_turn(id)
+                .is_some_and(|current| current.id == turn)
+            {
+                break;
+            }
+        }
+        let mut runtime = state.take_runtime(id).expect("generation was checked");
+        state.finishing_runtimes.retain(|task| !task.is_finished());
+        state.finishing_runtimes.extend(runtime.task.take());
+        let next = runtime
+            .attachment
+            .take()
+            .and_then(|attachment| attachment.next);
+        if let (Some(next), Some(turn)) = (next, runtime.turn.take())
+            && !Self::storage_failed(&state)
+        {
+            engine.open_attachment(&mut state, id.into(), next, turn);
+            return;
+        }
+        engine.publish_control(&mut state, id.into(), false);
+        engine.schedule_queue(&mut state, id.into());
+    }
+}
+
+async fn quiet_deadline(quiet: Option<(Instant, u32)>) {
+    match quiet {
+        Some((since, _)) => sleep_until(since + QUIET_LIMIT).await,
+        None => pending().await,
+    }
+}
+
+#[cfg(test)]
+#[path = "provider_runtime_tests.rs"]
+mod tests;

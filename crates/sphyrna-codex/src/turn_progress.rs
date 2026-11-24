@@ -115,6 +115,18 @@ impl Usage {
         }
     }
 
+    pub fn with_baseline(mut self, baseline: Option<TokenCounts>) -> Self {
+        if let Some(baseline) = baseline {
+            self.baseline = Some(baseline);
+            self.complete = true;
+        }
+        self
+    }
+
+    pub fn last_total(&self) -> Option<TokenCounts> {
+        self.latest_total_valid.then_some(self.last_total).flatten()
+    }
+
     pub fn preceding(&mut self, turn_id: &str, value: &Value) {
         if !self.started
             && self.predecessor.as_deref() == Some(turn_id)

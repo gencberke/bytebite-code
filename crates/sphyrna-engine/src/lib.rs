@@ -27,6 +27,7 @@ mod provider_ingest;
 mod provider_maintenance;
 mod provider_profiles;
 mod provider_registry;
+mod provider_runtime;
 mod provider_sign_in;
 mod question;
 mod queue;
@@ -49,10 +50,11 @@ pub use provider_registry::ProviderRegistry;
 use rusqlite::{OptionalExtension, params};
 use session_state::SessionState;
 use sphyrna_contracts::*;
+#[cfg(test)]
+use sphyrna_provider::protocol::{Outcome, ProviderEvent};
 use sphyrna_provider::{
     Provider, ProviderControl, ProviderVersion, ResponsePermit, RuntimeGeneration, RuntimeLaunch,
     RuntimeRegistry, TurnRequest,
-    protocol::{Outcome, ProviderEvent},
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -96,6 +98,7 @@ struct Runtime {
     check_generation: u64,
     provider_instance: String,
     turn: Option<RuntimeTurn>,
+    attachment: Option<provider_runtime::Attachment>,
 }
 
 struct RuntimeTurn {
@@ -180,7 +183,7 @@ struct State {
     // by admission, not Session: a direct first message has no Session yet.
     live: HashMap<String, session_live::SessionLive>,
     finishing_runtimes: Vec<JoinHandle<()>>,
-    finishing_sessions: HashSet<String>,
+    deleting_sessions: HashSet<String>,
     active_workspaces: HashMap<String, String>,
     finishing_title_jobs: Vec<JoinHandle<()>>,
     admissions: HashMap<String, Admission>,
@@ -223,15 +226,6 @@ impl State {
     }
     fn workspace_busy(&self, workspace: &str) -> bool {
         self.active_workspaces.contains_key(workspace)
-            || self
-                .runtimes()
-                .map(|(id, _)| id)
-                .chain(self.finishing_sessions.iter())
-                .any(|id| {
-                    self.sessions
-                        .get(id)
-                        .is_some_and(|session| session.detail.workspace == workspace)
-                })
     }
     fn snapshot(&self) -> Snapshot {
         Snapshot {
@@ -828,7 +822,7 @@ impl Engine {
             }),
             live: HashMap::new(),
             finishing_runtimes: vec![],
-            finishing_sessions: HashSet::new(),
+            deleting_sessions: HashSet::new(),
             closing: false,
             draft_generation: 0,
             runtime_recovery_error: None,
@@ -2794,8 +2788,12 @@ impl Engine {
             Effect::DismissProviderUpdate { provider_instance } => {
                 self.dismiss_provider_update(state, &provider_instance)
             }
-            Effect::RefreshProviderProfile { previous, current } => {
-                self.refresh_provider_profile(state, previous, current);
+            Effect::RefreshProviderProfile {
+                previous,
+                current,
+                launch_changed,
+            } => {
+                self.refresh_provider_profile(state, previous, current, launch_changed);
             }
             Effect::InvalidateTarget => {
                 state.draft_generation += 1;
@@ -2836,54 +2834,8 @@ impl Engine {
                 launch,
                 request,
             } => {
-                let generation = launch.generation;
-                let provider_instance = launch.provider_instance.clone();
-                let title_seed = (launch.conversation_reference.is_none()
-                    && !request.text.trim().is_empty())
-                .then(|| request.text.clone());
-                let (controls, control_rx) = mpsc::unbounded_channel();
-                let (shutdown, close) = tokio::sync::oneshot::channel();
-                let engine = Arc::downgrade(&self.0);
-                // Start returns before commit when it has no preflight, so this
-                // holds; without one nothing is started rather than panicking.
-                let Some(prepared) = prepared else {
-                    return;
-                };
-                let provider = prepared.provider;
-                let check_generation = prepared.fences.check_generation;
-                let target = session_id.clone();
-                let runtime_turn = turn_id.clone();
-                let task = tokio::spawn(async move {
-                    Self::run_provider(
-                        engine,
-                        provider,
-                        target,
-                        turn_id,
-                        *launch,
-                        request,
-                        (control_rx, close),
-                    )
-                    .await;
-                });
-                state.insert_runtime(
-                    session_id.clone(),
-                    Runtime {
-                        generation,
-                        shutdown: Some(shutdown),
-                        task: Some(task),
-                        check_generation,
-                        provider_instance,
-                        turn: Some(RuntimeTurn {
-                            controls,
-                            final_usage: None,
-                            started: false,
-                            id: runtime_turn,
-                        }),
-                    },
-                );
-                self.publish_control(state, session_id.clone(), true);
-                if let Some(seed) = title_seed {
-                    self.schedule_title(state, session_id, seed);
+                if let Some(prepared) = prepared {
+                    self.admit_runtime_turn(state, session_id, turn_id, launch, request, prepared);
                 }
             }
             Effect::KickQueue { session_id } => self.schedule_queue(state, session_id),
@@ -2914,138 +2866,6 @@ impl Engine {
             }
         }
     }
-    async fn run_provider(
-        engine: Weak<Inner>,
-        provider: Arc<dyn Provider>,
-        session_id: String,
-        turn_id: String,
-        launch: RuntimeLaunch,
-        request: TurnRequest,
-        (controls, close): (
-            mpsc::UnboundedReceiver<ProviderControl>,
-            tokio::sync::oneshot::Receiver<()>,
-        ),
-    ) {
-        let generation = launch.generation;
-        let (sender, mut receiver) = mpsc::unbounded_channel();
-        #[cfg(feature = "measure")]
-        let observer = measurement::TurnObserver::new(&session_id, &turn_id, &launch.workspace);
-        let ingest = |event| {
-            #[cfg(feature = "measure")]
-            observer.observe(&event);
-            if let Some(inner) = engine.upgrade() {
-                Self(inner).ingest_for_runtime(&session_id, &turn_id, Some(generation), event);
-            }
-        };
-        let (closed, result) = {
-            // Its own task, so a panic in the adapter ends this Turn as a failure
-            // below instead of leaving it working with its runtime held.
-            let mut provider = tokio::spawn(async move {
-                sphyrna_provider::execution::run_runtime_turn(
-                    provider.as_ref(),
-                    launch,
-                    request,
-                    controls,
-                    async {
-                        let _ = close.await;
-                    },
-                    sender,
-                )
-                .await
-            });
-            // Ingest serially, without a provider I/O await in the command path.
-            let result = loop {
-                tokio::select! {
-                    biased;
-                    event = receiver.recv() => match event {
-                        Some(event) => ingest(event),
-                        None => break (&mut provider).await,
-                    },
-                    result = &mut provider => break result,
-                }
-            };
-            // Drain frames accepted before process completion before detecting missing terminal.
-            while let Ok(event) = receiver.try_recv() {
-                ingest(event);
-            }
-            result.unwrap_or_else(|error| {
-                (
-                    None,
-                    Err(format!(
-                        "The provider stopped unexpectedly ({}).",
-                        if error.is_panic() {
-                            "internal error"
-                        } else {
-                            "cancelled"
-                        }
-                    )),
-                )
-            })
-        };
-        if let Err(error) = result {
-            ingest(ProviderEvent::Terminal {
-                outcome: Outcome::Failed {
-                    message: error,
-                    detail: None,
-                },
-            });
-        } else {
-            let closing = engine
-                .upgrade()
-                .is_none_or(|inner| inner.lock_state().is_ok_and(|state| state.closing));
-            if !closing {
-                ingest(ProviderEvent::Terminal {
-                    outcome: Outcome::Failed {
-                        message: "Provider ended without a terminal event".into(),
-                        detail: None,
-                    },
-                });
-            }
-        }
-        Self::finish_runtime(
-            &engine,
-            session_id,
-            closed.map_or(generation, |end| end.generation),
-        );
-    }
-
-    fn finish_runtime(engine: &Weak<Inner>, session_id: String, generation: RuntimeGeneration) {
-        if let Some(inner) = engine.upgrade()
-            && let Ok(mut state) = inner.lock_state()
-            && !state.closing
-            && state
-                .runtime(&session_id)
-                .is_some_and(|runtime| runtime.generation == generation)
-        {
-            // Removing a runtime inside its own task must not detach the
-            // remaining task tail from shutdown's cleanup boundary.
-            state.finishing_runtimes.retain(|task| !task.is_finished());
-            if let Some(mut runtime) = state.take_runtime(&session_id)
-                && let Some(task) = runtime.task.take()
-            {
-                state.finishing_sessions.insert(session_id.clone());
-                let engine = Arc::downgrade(&inner);
-                let waiter = tokio::spawn(async move {
-                    let _ = task.await;
-                    if let Some(inner) = engine.upgrade()
-                        && let Ok(mut state) = inner.lock_state()
-                    {
-                        state.finishing_sessions.remove(&session_id);
-                        if !state.closing {
-                            Self(inner.clone()).publish_control(
-                                &mut state,
-                                session_id.clone(),
-                                false,
-                            );
-                            Self(inner.clone()).schedule_queue(&mut state, session_id);
-                        }
-                    }
-                });
-                state.finishing_runtimes.push(waiter);
-            }
-        }
-    }
-
     /// Shut down, but stop waiting once `limit` passes with no accepted
     /// installer work running: Quit waits for that work (provider-checks spec),
     /// and anything else left is reaped by startup recovery, as after a crash.
@@ -3074,7 +2894,7 @@ impl Engine {
     }
     pub async fn shutdown(&self) {
         let (
-            mut runtimes,
+            runtimes,
             finishing_runtimes,
             check_jobs,
             finishing_check_jobs,
@@ -3110,7 +2930,10 @@ impl Engine {
             }
             // Runtimes move out first, so stopping each Session sends them
             // nothing here; they are shut down and awaited below, in order.
-            let runtimes = state.take_runtimes();
+            let mut runtimes = state.take_runtimes();
+            for runtime in runtimes.values_mut() {
+                runtime.request_close();
+            }
             state.stop_sessions_live_work();
             let check_jobs = std::mem::take(&mut state.provider_check_jobs);
             for job in check_jobs.values() {
@@ -3166,9 +2989,6 @@ impl Engine {
         }
         for job in title_jobs {
             let _ = job.await;
-        }
-        for runtime in runtimes.values_mut() {
-            runtime.request_close();
         }
         for mut runtime in runtimes.into_values() {
             if let Some(task) = runtime.task.take() {
@@ -3226,6 +3046,7 @@ enum Effect {
     RefreshProviderProfile {
         previous: Option<String>,
         current: Option<String>,
+        launch_changed: bool,
     },
     Steer {
         session_id: String,

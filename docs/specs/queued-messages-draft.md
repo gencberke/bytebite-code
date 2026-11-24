@@ -34,8 +34,9 @@ pause already in place keeps its reason. An automatic pause left on an empty
 queue (by older saved Sessions, or after its entries were removed) holds
 nothing, so the next accepted direct send or enqueue clears it (GEN-243). The desktop enables Resume
 once the current Turn has ended, and the engine refuses Resume during Stopping.
-Dispatch after Resume and normal completion waits for the provider process to
-return and be reaped. Selecting a different Session does not change this.
+After Resume or normal completion, dispatch uses the ready runtime if it can
+apply the head’s captured settings. When replacement is needed, the new prompt
+waits for confirmed cleanup. Selecting a different Session does not change this.
 
 Queue dispatch atomically removes the head and creates its Turn and user message
 before starting the provider. A crash after this transaction is represented as

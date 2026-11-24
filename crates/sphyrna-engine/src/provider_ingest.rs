@@ -663,12 +663,8 @@ impl Engine {
                 );
             }
             if terminal {
-                if let Some(runtime) = state.runtime_mut(session_id)
-                    && runtime.turn.as_ref().is_some_and(|turn| turn.id == turn_id)
-                {
-                    runtime.turn = None;
-                }
                 revoke(&mut state, session_id);
+                self.settle_runtime_turn(&mut state, session_id, turn_id);
             }
             if let Some(request_id) = revoke_request.take()
                 && let Some(permit) = state

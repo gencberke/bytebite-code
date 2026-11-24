@@ -31,6 +31,10 @@ impl Engine {
             receipt.error = Some("Session not found".into());
             return None;
         };
+        if state.deleting_sessions.contains(&session_id) {
+            receipt.error = Some("This Session is being deleted".into());
+            return None;
+        }
         if matches!(&command, sphyrna_queue::Command::Enqueue { .. })
             && let Err(error) = state.admit_while_updating(&session.summary.provider_instance)
         {
@@ -188,8 +192,8 @@ impl Engine {
                     .turns
                     .last()
                     .is_some_and(|turn| turn.status.is_active())
-                || state.has_runtime(&session_id)
-                || state.finishing_sessions.contains(&session_id)
+                || state.runtime_blocks(&session_id)
+                || state.deleting_sessions.contains(&session_id)
             {
                 return;
             }
@@ -353,8 +357,8 @@ impl Engine {
         if state.closing
             || Self::storage_failed(&state)
             || session.summary.queue.paused
-            || state.has_runtime(&session_id)
-            || state.finishing_sessions.contains(&session_id)
+            || state.runtime_blocks(&session_id)
+            || state.deleting_sessions.contains(&session_id)
             || session.detail.provider_instance != provider_instance
             || session
                 .detail

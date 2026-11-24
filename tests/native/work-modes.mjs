@@ -155,13 +155,13 @@ function checkCodexWire(wire, expectedModes, native) {
   const threadRequests = wire.filter(
     (r) => r.direction === 'out' && ['thread/start', 'thread/resume'].includes(r.message.method)
   )
-  assert.equal(threadRequests.length, expectedModes.length)
+  assert.equal(threadRequests.length, 2, 'one fresh attachment and one after restarting the app')
   for (const [i, mode] of expectedModes.entries()) {
     const p = requests[i].message.params
     assert.equal(p.collaborationMode.mode, mode.plan ? 'plan' : 'default')
     assert.equal(p.approvalPolicy, mode.approval)
     assert.equal(p.sandboxPolicy.type, mode.sandbox)
-    if (i) assert.equal(threadRequests[i].message.params.threadId, native)
+    assert.equal(p.threadId, native)
   }
   const acks = wire.filter((r) => r.direction === 'in' && r.message.method === 'thread/settings/updated')
   assert.ok(acks.length, 'effective settings acknowledgements observed')
@@ -172,10 +172,17 @@ function checkCodexWire(wire, expectedModes, native) {
       .slice(requestIndex + 1, end)
       .find((r) => r.direction === 'in' && r.message.method === 'thread/settings/updated')
     if (!ack) {
-      assert.equal(threadRequests[i].message.method, 'thread/resume')
+      const previousTurnIndex = i > 0 ? wire.indexOf(requests[i - 1]) : -1
+      const resume = threadRequests.find(
+        (row) =>
+          row.message.method === 'thread/resume' &&
+          wire.indexOf(row) > previousTurnIndex &&
+          wire.indexOf(row) < requestIndex
+      )
+      assert.ok(resume, 'a matching resume can verify the settings of its first Turn')
       const resumed = wire
-        .slice(wire.indexOf(threadRequests[i]) + 1, requestIndex)
-        .find((r) => r.direction === 'in' && r.message.id === threadRequests[i].message.id)?.message.result
+        .slice(wire.indexOf(resume) + 1, requestIndex)
+        .find((r) => r.direction === 'in' && r.message.id === resume.message.id)?.message.result
       assert.equal(resumed?.collaborationMode?.mode, mode.plan ? 'plan' : 'default')
       assert.equal(resumed.collaborationMode.settings.model, requests[i].message.params.model)
       assert.equal(resumed.collaborationMode.settings.reasoning_effort, requests[i].message.params.effort)

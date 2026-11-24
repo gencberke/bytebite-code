@@ -619,7 +619,8 @@ async fn paused_queue_cancels_its_owned_admission_and_can_resume() {
     let child = pid(&control.join("child.pid"));
     let parent = pid(&control.join("parent.pid"));
     let _guards = (PidGuard::new(parent), PidGuard::new(child));
-    assert_eq!(owned_count(root.path()), 1);
+    // The settled attachment and the in-flight version probe are both owned.
+    assert_eq!(owned_count(root.path()), 2);
     assert!(
         engine
             .dispatch(Command::PauseQueue {
@@ -838,6 +839,8 @@ async fn codex_sends_selected_options_and_dispatches_captured_options() {
         assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
     }
     std::fs::write(control.join("resume-model-mismatch"), "").unwrap();
+    // Force a replacement to test enforcement in the cold resume path.
+    std::fs::write(control.join("newer-version"), "").unwrap();
     let refused_model = engine.dispatch(Command::SendMessage {
         command_id: "provider-refused".into(),
         session_id: session.clone(),
@@ -889,12 +892,11 @@ async fn codex_sends_selected_options_and_dispatches_captured_options() {
         .filter(|frame| frame["stage"] == "conversation-resume")
         .map(|frame| &frame["value"])
         .collect();
-    assert_eq!(resumes.len(), 3);
-    for (resume, effort) in resumes.iter().zip(["high", "low", "low"]) {
-        assert_eq!(resume["id"], reference);
-        assert_eq!(resume["params"]["model"], "alternate");
-        assert_eq!(resume["params"]["config"]["model_reasoning_effort"], effort);
-    }
+    assert_eq!(resumes.len(), 1);
+    let resume = resumes[0];
+    assert_eq!(resume["id"], reference);
+    assert_eq!(resume["params"]["model"], "alternate");
+    assert_eq!(resume["params"]["config"]["model_reasoning_effort"], "low");
     engine.shutdown().await;
 }
 
@@ -1440,7 +1442,7 @@ async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_inv
     });
     assert!(second.accepted, "{second:?}");
     let second = second.session_id.unwrap();
-    wait(|| read_calls().len() == 2 && owned_count(root.path()) == 0).await;
+    wait(|| read_calls().len() == 2 && owned_count(root.path()) == 2).await;
     assert_eq!(
         engine.read_session_control(&second).unwrap().summary.title,
         "Ş".repeat(64)
@@ -1582,6 +1584,8 @@ async fn resume_reads_no_old_turns_and_ignores_an_earlier_turns_late_notificatio
             .runtime_present
     };
     wait(|| completed(1)).await;
+    // This test exercises cold resume and its optional predecessor lookup.
+    std::fs::write(control.join("newer-version"), "").unwrap();
     // Full turns of this conversation exceed one frame, and the next Turn
     // first sees an earlier Turn's late output and terminal.
     std::fs::write(control.join("long-history"), "").unwrap();
@@ -1616,6 +1620,7 @@ async fn resume_reads_no_old_turns_and_ignores_an_earlier_turns_late_notificatio
 
     wait(|| completed(2)).await;
     std::fs::write(control.join("no-turns-list-response"), "").unwrap();
+    std::fs::remove_file(control.join("newer-version")).unwrap();
     let follow = engine.dispatch(Command::SendMessage {
         command_id: "follow-without-predecessor".into(),
         session_id: session.clone(),
@@ -1635,4 +1640,167 @@ async fn resume_reads_no_old_turns_and_ignores_an_earlier_turns_late_notificatio
         sphyrna_contracts::TurnUsageCoverage::Partial
     );
     engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_reuses_the_process_for_a_queued_turn_and_finalizes_its_own_usage() {
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture_for(root.path(), "turn-progress");
+    ready(&engine).await;
+    std::fs::write(control.join("hold-progress"), "").unwrap();
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "new-session".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    let session = first.session_id.unwrap();
+    wait(|| {
+        engine
+            .detail(&session)
+            .unwrap()
+            .session
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    let modes = engine.dispatch(Command::ConfigureWorkModes {
+        command_id: "read-only-next".into(),
+        expected_provider_instance: "default".into(),
+        expected_draft_revision: None,
+        session_id: Some(session.clone()),
+        modes: sphyrna_contracts::WorkModes {
+            runtime_mode: "read-only".into(),
+            interaction_mode: sphyrna_contracts::InteractionMode::Default,
+        },
+    });
+    assert!(modes.accepted, "{modes:?}");
+    queue_for_steer(&engine, &session, "second");
+    std::fs::write(control.join("advance-progress"), "").unwrap();
+    wait(|| {
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .latest_turn
+            .is_some_and(|turn| turn.position == 1 && turn.status == TurnStatus::Completed)
+    })
+    .await;
+
+    let rows = std::fs::read_to_string(control.join("peer.jsonl")).unwrap();
+    let prompts: Vec<serde_json::Value> = rows
+        .lines()
+        .filter_map(|line| {
+            let row = serde_json::from_str::<serde_json::Value>(line).ok()?;
+            (row["stage"] == "received" && row["value"]["method"] == "turn/start").then_some(row)
+        })
+        .collect();
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(
+        prompts[0]["value"]["params"]["sandboxPolicy"]["type"],
+        "workspaceWrite"
+    );
+    assert_eq!(
+        prompts[1]["value"]["params"]["sandboxPolicy"]["type"],
+        "readOnly"
+    );
+    assert_eq!(prompts[0]["pid"], prompts[1]["pid"]);
+    let pid = prompts[0]["pid"].as_u64().unwrap() as u32;
+    assert!(
+        alive(pid),
+        "terminal must be published while process is retained"
+    );
+    assert_eq!(owned_count(root.path()), 1);
+    assert!(peer_requests(&control, "thread/resume").is_empty());
+    let state = engine.detail(&session).unwrap().session;
+    assert!(state.queue.entries.is_empty());
+    let usage = state.turns[1].progress.as_ref().unwrap().usage.unwrap();
+    assert_eq!(
+        usage.coverage,
+        sphyrna_contracts::TurnUsageCoverage::Complete
+    );
+    assert_eq!(usage.counts.input_tokens, Some(80));
+    assert_eq!(usage.counts.output_tokens, Some(14));
+    assert!(
+        !engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    );
+    engine.shutdown().await;
+    assert!(!alive(pid));
+    assert_eq!(owned_count(root.path()), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn losing_a_quiet_process_creates_no_turn_and_delete_and_quit_reap_quiet_runtimes() {
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture_for(root.path(), "turn-progress");
+    ready(&engine).await;
+    let start = |engine: &Engine, command: &str| {
+        engine
+            .dispatch(Command::StartSession {
+                command_id: command.into(),
+                text: command.into(),
+                expected_draft_revision: None,
+            })
+            .session_id
+            .unwrap()
+    };
+    let settled = |engine: &Engine, session: &str, position| {
+        engine.read_session_control(session).is_ok_and(|state| {
+            state.latest_turn.is_some_and(|turn| {
+                turn.position == position && turn.status == TurnStatus::Completed
+            })
+        })
+    };
+    let pid = || {
+        std::fs::read_to_string(control.join("peer.jsonl"))
+            .unwrap()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .rfind(|row| row["stage"] == "received" && row["value"]["method"] == "turn/start")
+            .unwrap()["pid"]
+            .as_u64()
+            .unwrap() as u32
+    };
+
+    let session = start(&engine, "first");
+    wait(|| settled(&engine, &session, 0)).await;
+    let lost = pid();
+    assert!(alive(lost));
+    assert_eq!(owned_count(root.path()), 1);
+    assert_eq!(unsafe { libc::kill(lost as i32, libc::SIGKILL) }, 0);
+    wait(|| owned_count(root.path()) == 0).await;
+    assert_eq!(engine.detail(&session).unwrap().session.turns.len(), 1);
+
+    let follow = engine.dispatch(Command::SendMessage {
+        command_id: "after-loss".into(),
+        session_id: session.clone(),
+        text: "again".into(),
+    });
+    assert!(follow.accepted, "{follow:?}");
+    wait(|| settled(&engine, &session, 1)).await;
+    let resumed = pid();
+    assert_ne!(lost, resumed);
+    assert_eq!(peer_requests(&control, "thread/resume").len(), 1);
+    let deleted = engine
+        .dispatch_delete("delete".into(), session.clone())
+        .await;
+    assert!(deleted.accepted, "{deleted:?}");
+    assert!(!alive(resumed));
+    assert_eq!(owned_count(root.path()), 0);
+    assert!(engine.detail(&session).is_err());
+
+    let kept = start(&engine, "keep");
+    wait(|| settled(&engine, &kept, 0)).await;
+    let quiet = pid();
+    assert!(alive(quiet));
+    assert_eq!(owned_count(root.path()), 1);
+    assert!(engine.shutdown_within(Duration::from_secs(10)).await);
+    drop(engine);
+    let (restored, _, _) = fixture_for(root.path(), "turn-progress");
+    assert!(!alive(quiet));
+    assert_eq!(owned_count(root.path()), 0);
+    assert!(settled(&restored, &kept, 0));
+    assert!(restored.detail(&session).is_err());
+    restored.shutdown().await;
 }

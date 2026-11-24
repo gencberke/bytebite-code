@@ -70,6 +70,25 @@ impl Fixture {
             other_executable,
         }
     }
+    fn open_named(&self) -> Engine {
+        let registry = ProviderRegistry::new(
+            "claude",
+            Arc::new(ClaudeProvider::new(self.executable.clone())),
+        )
+        .unwrap()
+        .with_named_provider_factory(|profile| {
+            Arc::new(
+                ClaudeProvider::new(PathBuf::from(profile.executable_path.as_ref().unwrap()))
+                    .with_home(PathBuf::from(&profile.config_home)),
+            )
+        });
+        Engine::open_with_registry(
+            self.workspace.clone(),
+            registry,
+            self.root.path().join("store"),
+        )
+    }
+
     fn open(&self, primary: &str) -> Engine {
         let original = Arc::new(ClaudeProvider::new(self.executable.clone()));
         let other = Arc::new(ClaudeProvider::new(self.other_executable.clone()));
@@ -144,6 +163,164 @@ fn follow(engine: &Engine, session: &str, id: &str) {
     assert!(receipt.accepted, "{receipt:?}");
 }
 
+fn prompts(control: &Path) -> Vec<serde_json::Value> {
+    fs::read_to_string(control.join("prompts.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_reuses_its_runtime_and_replaces_it_before_a_changed_effort() {
+    let fixture = Fixture::new();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    assert!(
+        !engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    );
+
+    follow(&engine, &session, "same-settings");
+    wait_turn(&engine, &session, 2).await;
+    let first = prompts(&fixture.control);
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0]["pid"], first[1]["pid"]);
+    assert_eq!(first[0]["session"], first[1]["session"]);
+    assert_ne!(first[0]["uuid"], first[1]["uuid"]);
+    assert_eq!(
+        engine.detail(&session).unwrap().session.turns[1].status,
+        TurnStatus::Completed
+    );
+
+    let revision = engine
+        .subscribe()
+        .snapshot
+        .provider_checks
+        .into_iter()
+        .find(|check| check.provider_instance == "claude")
+        .unwrap()
+        .catalog_revision
+        .unwrap();
+    let adjusted = engine.dispatch(Command::ConfigureSessionModel {
+        command_id: "raise-effort".into(),
+        session_id: session.clone(),
+        expected_provider_instance: "claude".into(),
+        expected_catalog_revision: revision,
+        model_selection: ModelSelection {
+            provider: "Claude".into(),
+            model: "haiku".into(),
+            effort: Some("high".into()),
+        },
+    });
+    assert!(adjusted.accepted, "{adjusted:?}");
+    fs::write(
+        fixture.control.join("require-exited-before-prompt"),
+        first[0]["pid"].to_string(),
+    )
+    .unwrap();
+    follow(&engine, &session, "new-settings");
+    wait_turn(&engine, &session, 3).await;
+    let all = prompts(&fixture.control);
+    assert_eq!(all.len(), 3);
+    assert_ne!(all[2]["pid"], all[0]["pid"]);
+    assert_eq!(all[2]["session"], all[0]["session"]);
+    assert_eq!(all[2]["effort"], "high");
+    assert_eq!(
+        engine.detail(&session).unwrap().session.turns[2].status,
+        TurnStatus::Completed
+    );
+    let invocations = fs::read_to_string(fixture.control.join("invocations")).unwrap();
+    assert_eq!(
+        invocations
+            .lines()
+            .filter(|line| line.contains("--session-id") || line.contains("--resume"))
+            .count(),
+        2
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn editing_a_profile_executable_closes_its_quiet_attachment_before_a_followup() {
+    use sphyrna_contracts::{ProviderDriver, ProviderProfileConfig};
+    let fixture = Fixture::new();
+    let home = fixture.root.path().join("profile-home");
+    fs::create_dir(&home).unwrap();
+    let engine = fixture.open_named();
+    ready(&engine, &fixture.workspace).await;
+    let mut config = ProviderProfileConfig {
+        driver: ProviderDriver::Claude,
+        display_name: "Claude profile".into(),
+        config_home: home.to_str().unwrap().into(),
+        executable_path: Some(fixture.executable.to_str().unwrap().into()),
+    };
+    let added = engine.dispatch(Command::AddProviderProfile {
+        command_id: "add-profile".into(),
+        config: config.clone(),
+    });
+    assert!(added.accepted, "{added:?}");
+    let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
+    let selected = engine.dispatch(Command::SelectProvider {
+        command_id: "select-profile".into(),
+        provider_instance: profile.provider_instance.clone(),
+    });
+    assert!(selected.accepted, "{selected:?}");
+    wait(|| {
+        engine
+            .snapshot()
+            .draft
+            .is_some_and(|draft| !draft.checking && draft.selection.is_some())
+    })
+    .await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let original = prompts(&fixture.control);
+    let pid = original[0]["pid"].to_string();
+    let alive = || {
+        std::process::Command::new("/bin/kill")
+            .args(["-0", &pid])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(
+        alive(),
+        "quiet process should still be alive before the edit"
+    );
+
+    config.executable_path = Some(fixture.other_executable.to_str().unwrap().into());
+    let edited = engine.dispatch(Command::EditProviderProfile {
+        command_id: "edit-profile".into(),
+        profile_id: profile.id,
+        expected_revision: profile.revision,
+        config,
+    });
+    assert!(edited.accepted, "{edited:?}");
+    wait(|| !alive()).await;
+    fs::copy(
+        fixture.control.join("session"),
+        fixture.other_control.join("session"),
+    )
+    .unwrap();
+    follow(&engine, &session, "after-profile-edit");
+    wait_turn(&engine, &session, 2).await;
+    let replacement = prompts(&fixture.other_control);
+    assert_eq!(replacement.len(), 1);
+    assert_ne!(replacement[0]["pid"], original[0]["pid"]);
+    assert_eq!(replacement[0]["session"], original[0]["session"]);
+    assert_eq!(
+        engine.detail(&session).unwrap().session.turns[1].status,
+        TurnStatus::Completed
+    );
+    engine.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_moved_newer_install_runs_the_next_turn_and_refreshes_the_catalog() {
     let fixture = Fixture::new();
@@ -176,6 +353,15 @@ async fn a_moved_newer_install_runs_the_next_turn_and_refreshes_the_catalog() {
         .session
         .provider_conversation_reference;
 
+    let first = prompts(&fixture.control);
+    assert_eq!(first.len(), 1);
+    let pid = &first[0]["pid"];
+    fs::write(
+        fixture.control.join("require-exited-before-prompt"),
+        pid.to_string(),
+    )
+    .unwrap();
+
     let moved = fixture.root.path().join("updated-claude");
     fs::rename(&fixture.executable, &moved).unwrap();
     let script = fs::read_to_string(&moved).unwrap().replacen(
@@ -192,6 +378,10 @@ async fn a_moved_newer_install_runs_the_next_turn_and_refreshes_the_catalog() {
     let detail = engine.detail(&session).unwrap().session;
     assert_eq!(detail.turns[1].status, TurnStatus::Completed);
     assert_eq!(detail.provider_conversation_reference, reference);
+    let prompts = prompts(&fixture.control);
+    assert_eq!(prompts.len(), 2);
+    assert_ne!(prompts[1]["pid"], *pid);
+    assert_eq!(prompts[1]["session"], first[0]["session"]);
     let moved = moved.canonicalize().unwrap().to_str().unwrap().to_owned();
     wait(|| {
         engine
@@ -777,25 +967,7 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     let home = fixture.root.path().join("named account");
     fs::create_dir(&home).unwrap();
     let home = home.canonicalize().unwrap();
-    let open = || {
-        let registry = ProviderRegistry::new(
-            "claude",
-            Arc::new(ClaudeProvider::new(fixture.executable.clone())),
-        )
-        .unwrap()
-        .with_named_provider_factory(|profile| {
-            Arc::new(
-                ClaudeProvider::new(PathBuf::from(profile.executable_path.as_ref().unwrap()))
-                    .with_home(PathBuf::from(&profile.config_home)),
-            )
-        });
-        Engine::open_with_registry(
-            fixture.workspace.clone(),
-            registry,
-            fixture.root.path().join("store"),
-        )
-    };
-    let engine = open();
+    let engine = fixture.open_named();
     ready(&engine, &fixture.workspace).await;
     let added = engine.dispatch(Command::AddProviderProfile {
         command_id: "add-title-account".into(),
@@ -926,10 +1098,9 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
                 .runtime_present
     })
     .await;
-    let removed = engine.dispatch(Command::DeleteSession {
-        command_id: "delete".into(),
-        session_id: deleted.clone(),
-    });
+    let removed = engine
+        .dispatch_delete("delete".into(), deleted.clone())
+        .await;
     assert!(removed.accepted, "{removed:?}");
     fs::remove_file(fixture.other_control.join("hold-title")).unwrap();
     fs::remove_file(fixture.other_control.join("title-call")).unwrap();
@@ -941,10 +1112,15 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     });
     assert!(shutdown.accepted, "{shutdown:?}");
     let shutdown = shutdown.session_id.unwrap();
-    wait(|| fixture.other_control.join("title-call").exists()).await;
-    let call: serde_json::Value =
-        serde_json::from_slice(&fs::read(fixture.other_control.join("title-call")).unwrap())
-            .unwrap();
+    let mut call: Option<serde_json::Value> = None;
+    wait(|| {
+        call = fs::read(fixture.other_control.join("title-call"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        call.is_some()
+    })
+    .await;
+    let call = call.unwrap();
     let title_workspace = Path::new(call["workspace"].as_str().unwrap());
     assert!(title_workspace.is_dir());
     timeout(Duration::from_secs(5), engine.shutdown())
@@ -954,7 +1130,7 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     drop(engine);
     fs::remove_file(fixture.other_control.join("hold-title")).unwrap();
 
-    let recovered = open();
+    let recovered = fixture.open_named();
     assert_eq!(
         recovered
             .read_session_control(&shutdown)

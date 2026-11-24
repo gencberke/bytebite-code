@@ -345,7 +345,6 @@ export async function queuedRecovery(app) {
   await app.appearance('queue-stopping')
   await app.gate('interrupt-terminal')
   await lastTurn(app, 1, 'interrupted')
-  await app.gone()
   await until(async () => app.browser.$('button=Resume').isEnabled(), 'resume after Stop settles')
   assert.equal(await message(app).getValue(), 'Preserve my draft through Stop')
   assert.deepEqual(stored(app, id).queue.entries, [accepted])

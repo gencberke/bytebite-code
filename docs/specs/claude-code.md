@@ -36,8 +36,8 @@ non-interactive mode with newline-delimited JSON on stdin and stdout:
   overridden.
 
 Each launch first sends an `initialize` control request and verifies the reply
-before the user message is written. One runtime serves one Turn and is ended
-when the Turn settles, as with Codex. Wire parsing, native ids and response
+before the first user message is written. A ready attachment serves compatible
+Turns in the same Session under the [runtime lifetime rules](provider-runtime-lifetime.md#runtime-and-attachment). Wire parsing, native ids and response
 payloads stay inside the adapter.
 
 Claude Code 2.1.311 is the floor in the
@@ -82,7 +82,7 @@ following unobserved; the dated verification below supersedes that status:
 - How the mode is requested: `--permission-mode bypassPermissions` (read; the
   docs call `--dangerously-skip-permissions` equivalent). Whether a running
   session can switch into it without `--allow-dangerously-skip-permissions` at
-  launch (read: it cannot), and what that means for one runtime per Turn.
+  launch (read: it cannot), and how the mode is enforced at launch.
 - How it is verified: whether `initialize`'s `current_permission_mode` and
   `system/init`'s `permissionMode` report `bypassPermissions` (unobserved).
 - Whether policy can forbid it: managed settings
@@ -103,8 +103,9 @@ UI labels that effective permission as Plan. The app offers no Plan control
 restores the selected execution permission on the next accepted message. Queued messages retain the
 modes captured when accepted, including across restart.
 
-Full access launches directly with `--permission-mode bypassPermissions`; each
-Turn owns a new process, so dynamic switching flags are unnecessary. Both
+Full access launches directly with `--permission-mode bypassPermissions`. A
+change of model, effort, permission or work mode replaces the runtime and
+resumes the conversation. Both
 initialize and system/init must report the selected native mode, and a later
 reported permissionMode mismatch fails the Turn. Restrictions are never removed
 or retried in a broader mode. Model-driven EnterPlanMode is statically disallowed;
@@ -135,9 +136,8 @@ checks that exercise those restrictions and record installed observations.
 
 ## Launch and verification
 
-`system/init`, which reports workspace and model, arrives only after the first
-user message is written (observed), about 0.1 s later and before any model
-output. Verification is therefore split:
+`system/init` reports workspace and model after a prompt is written and before
+model output, including on a reused process. Verification is therefore split:
 
 | Step | When | Required behavior |
 | --- | --- | --- |
@@ -170,10 +170,11 @@ that reports effort levels fails the check.
 | Waiting | User answers and the response is written | Running | Response submitted; a matching tool result confirms a tool response, and a matching successful Turn result settles MCP consent |
 | Waiting or response submitted | `control_cancel_request` for that request | Running | Request cancelled; an accepted answer is retained with uncertain delivery, and later answers are refused |
 | Running or Waiting | Stop | Stopping | Pending answers revoked; `interrupt` written |
-| Stopping | `result` received, or deadline passed | Cleaning | On deadline: stdin closed, then signal escalation. A successful result of this Turn with `terminal_reason: completed` settles Completed (a completion racing Stop remains completion); any other result settles Interrupted |
-| Running | `result` success | Cleaning | Completed content persisted |
-| Running | `result` error, or process exit without `result` | Cleaning | Turn will settle as failed with the reported reason |
-| Cleaning | stdin closed, remaining frames drained, owned process tree confirmed gone | Settled | Terminal outcome published; runtime record removed |
+| Stopping | A matching `result` arrives | Ready | A confirmed completion racing Stop stays Completed. Other matching results settle Interrupted. The attachment can be reused after the prompt was verified. |
+| Stopping | Deadline passes | Closing | Settle Interrupted, close stdin, then escalate signals if needed. |
+| Running | Matching `result` | Ready | Publish the outcome and final usage. The attachment can take a compatible follow-up. |
+| Running | Protocol failure or process exit without `result` | Closing | Fail the Turn with the reported reason and expire its Requests. |
+| Closing | Owned process tree confirmed gone | Gone | Remove the owned-runtime record. |
 | Cleaning | Cleanup fails | Blocked | Record kept; new work blocked until recovery succeeds |
 
 ## Result correlation
@@ -288,8 +289,8 @@ labels.
    (canonical paths), model and conversation id; a mismatch interrupts and
    fails the Turn and stores no conversation reference.
 3. Every launch passes an explicit runtime mode.
-4. A follow-up or resume starts a new process with `--resume` of the stored
-   reference; it never omits the reference and never accepts a different
+4. A compatible follow-up uses the live process. A fresh process uses
+   `--resume` with the stored reference. Both paths verify the matching
    `session_id` from the provider.
 5. A missing or unreadable conversation fails the Turn with the provider's
    message and keeps the user's text; no new conversation is created.
@@ -300,8 +301,8 @@ labels.
    to a settings file.
 8. Stop never answers a pending approval with allow.
 9. Streamed text plus the completed message produce one copy of the text.
-10. A Turn settles only after a `result` or process exit and confirmed cleanup of
-    the owned process tree; a cleanup failure keeps the runtime record.
+10. A Turn settles on terminal evidence or a failure that ends its response
+    path. A cleanup failure keeps the owned-runtime record.
 11. Checks (install, version, sign-in, catalog) start no Turn, write no
     transcript, and run with customizations disabled.
 12. Saved history is readable without launching Claude Code.
@@ -320,7 +321,7 @@ labels.
 | App quits or crashes mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable. Claude Code leaves that Turn unfinished in its transcript. |
 | Conversation missing on resume | Observed: exit 1, `No conversation found with session ID`, an error `result`. Failed Turn, text kept, no replacement. |
 | Workspace deleted mid-Turn | The provider warns and shell commands fail; the adapter shows the warning; the Turn settles from `result`. |
-| Usage | The engine records reported root usage and context under [Turn progress](turn-progress.md). Resumed-conversation totals are kept out of current Turn usage. Desktop display and native verification are pending. |
+| Usage | The engine records reported root usage and context under [Turn progress](turn-progress.md). The adapter only accepts final result totals for the first Turn of a fresh conversation. Follow-ups use usage attributed to that Turn’s own assistant messages. Desktop display and native verification are pending. |
 
 ## Acceptance scenarios
 
@@ -347,9 +348,9 @@ owned-process cleanup are recorded in the [journey evidence](../journeys.md#gen-
 - T3 Code drives Claude Code through the TypeScript Agent SDK in Node. Sphyrna
   speaks the same stdio protocol directly from Rust (D-1); a Node SDK sidecar
   is the fallback, not the plan.
-- T3 keeps a query alive across a thread and supports steering, rollback via a
-  resume point, and fork. Sphyrna uses one runtime per Turn for M1 and offers
-  none of those yet.
+- T3 applies compatible setting changes to its live query. In this slice,
+  Sphyrna replaces the attachment when a launch setting changes. T3 also
+  supports steering, rollback via a resume point, and fork.
 - Session-scoped approval suggestions are not offered in the first slice.
 
 ## Owner decisions

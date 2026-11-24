@@ -360,7 +360,7 @@ impl Provider for QueueBound {
         Ok(sphyrna_provider_test_support::execution::scripted_runtime(
             launch,
             move |request, _, events| async move {
-                if self.call > 0 {
+                if request.text == "queued" {
                     assert_eq!(request.conversation_reference.as_deref(), Some("thread"));
                 }
                 events
@@ -391,7 +391,7 @@ impl Drop for QueueBound {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn queue_and_new_work_wait_for_the_finishing_provider_task() {
+async fn queue_waits_for_cleanup_and_a_settled_turn_releases_its_workspace() {
     let workspace = tempfile::tempdir().unwrap();
     let gate = Arc::new(FinishGate::default());
     let engine = Engine::new(
@@ -413,11 +413,6 @@ async fn queue_and_new_work_wait_for_the_finishing_provider_task() {
     })
     .await
     .unwrap();
-    let followup = engine.dispatch(Command::SendMessage {
-        command_id: "too-early".into(),
-        session_id: session.clone(),
-        text: "next".into(),
-    });
     let delete = engine.dispatch(Command::DeleteSession {
         command_id: "delete-early".into(),
         session_id: session.clone(),
@@ -437,15 +432,33 @@ async fn queue_and_new_work_wait_for_the_finishing_provider_task() {
             effort: None,
         },
     });
+    let other_settled = timeout(Duration::from_secs(5), async {
+        let Some(other) = other.session_id.as_deref() else {
+            return false;
+        };
+        while engine
+            .read_session_control(other)
+            .unwrap()
+            .latest_turn
+            .unwrap()
+            .status
+            .is_active()
+        {
+            sleep(Duration::from_millis(5)).await;
+        }
+        true
+    })
+    .await;
     sleep(MISBEHAVIOR_WINDOW).await;
     let calls_before_release = gate.calls.load(Ordering::SeqCst);
     let queue_before_release = engine.detail(&session).unwrap().session.queue.entries.len();
     *gate.released.lock().unwrap() = true;
     gate.resume.notify_one();
-    assert!(!followup.accepted && !delete.accepted && !other.accepted);
-    assert!(queued.accepted);
+    assert!(!delete.accepted);
+    assert!(other.accepted && queued.accepted);
+    assert_eq!(other_settled, Ok(true));
     assert_eq!(
-        calls_before_release, 1,
+        calls_before_release, 2,
         "queued work started before provider cleanup"
     );
     assert_eq!(queue_before_release, 1);
@@ -458,6 +471,6 @@ async fn queue_and_new_work_wait_for_the_finishing_provider_task() {
     })
     .await
     .unwrap();
-    assert_eq!(gate.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(gate.calls.load(Ordering::SeqCst), 3);
     engine.shutdown().await;
 }
