@@ -12,6 +12,7 @@ holds the technical detail an issue links to. Historical package assignments are
 | [Paged history](paged-history-brief.md) | draft | Technical scope and acceptance matrix for the built paging ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). |
 | [Hardening the assembled M1 app before M2](structure-revision.md) | active | Fix retry, reconnect and storage recovery first, measure the release build, and consolidate engine and UI ownership before packaging ([GEN-66](https://linear.app/gencberke/issue/GEN-66)). |
 | [Release 0.1.0 as ByteBite Code](release-0.1.0.md) | draft | The cleanup record, what the package contains item by item, the reach of the rename and the order to the first installed release ([GEN-28](https://linear.app/gencberke/issue/GEN-28), [GEN-124](https://linear.app/gencberke/issue/GEN-124)). Awaits the owner's choices. |
+| [Pre-M2 chat flow, runtime lifecycle and right panel consolidation](pre-m2-chat-runtime-panel.md) | draft | Consolidate session-aware runtime lifecycle (warm LRU pool + live background tasks), descriptive adapter activity, Hot/Cold Codex-inspired chat timeline, and a tabbed right panel (`Changes`, `Files`, `Background tasks`) before M2 orchestration. |
 
 Archived plans (engine checks, Claude engine, M1 investigations, UI system
 acceptance, session work controls, Orca reference captures) are listed in the

@@ -85,6 +85,18 @@ an issue, then delete it here.
   approved fixture moved. File as a `ui` design issue In Review, assigned to
   the owner, who decides which to adopt. · Claude Opus 5.5, Claude Code ·
   session 9372cb65-d7d8-4875-9b6a-e8f5d57bc4af
+- 2026-11-24 · Pre-M2 chat flow, runtime lifecycle and right panel
+  consolidation: owner confirmed keeping the Rust engine (D-1) and running a
+  holistic pre-M2 consolidation phase covering warm LRU / background-task-safe
+  runtime lifecycle (revising D-31), descriptive adapter tool labels and
+  truthful reasoning, Codex-inspired Hot/Cold chat timeline (simplifying
+  `session-history-state.ts`), and a tabbed right panel (`Changes`, `Files`
+  tree/viewer with default in-panel file links, `Background tasks`, plus
+  Session Inspector popover). Draft plan written at
+  [pre-m2-chat-runtime-panel.md](plans/pre-m2-chat-runtime-panel.md); file a
+  parent Linear issue and workstream sub-issues once Linear is reachable. ·
+  Gemini 4 Neon, Antigravity · conversation
+  134d216b-4577-4960-8a08-442e5fec4d2c
 
 ## Before you work
 
