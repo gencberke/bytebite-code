@@ -121,10 +121,6 @@ impl Engine {
             ));
             return None;
         }
-        if state.workspace_busy(&session.detail.workspace) {
-            receipt.error = Some(Obstacle::WorkspaceBusy.refusal());
-            return None;
-        }
         let Some(previous) = session.detail.turns.last() else {
             receipt.error = Some("This Session has no Turn to continue.".into());
             return None;

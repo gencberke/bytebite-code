@@ -36,15 +36,16 @@ nothing, so the next accepted direct send or enqueue clears it (GEN-243). The de
 once the current Turn has ended, and the engine refuses Resume during Stopping.
 After Resume or normal completion, dispatch uses the ready runtime if it can
 apply the head’s captured settings. When replacement is needed, the new prompt
-waits for confirmed cleanup. Selecting a different Session does not change this.
+waits for confirmed cleanup in its Session. Selecting a different Session does
+not change this. The queue can advance while another Session in the same
+workspace is working or cleaning up.
 
 Queue dispatch atomically removes the head and creates its Turn and user message
 before starting the provider. A crash after this transaction is represented as
 an interrupted Turn, not replayed automatically; remaining entries are paused.
 The queue is also paused, without removing its head, when dispatch cannot verify
 the Session's original provider instance, continuation identity, workspace
-availability, or the version gate. If another
-Turn owns the workspace, retry requires Resume. An obstacle that refuses a
+availability, or the version gate. An obstacle that refuses a
 direct send keeps the queue head in place with the same sentence as its pause
 reason; the direct refusal may add its next step, such as "Send the message
 again.", where the queue offers Resume instead. While the provider updates,

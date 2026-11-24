@@ -33,37 +33,9 @@ const traffic = async (app) =>
     )
     .map((r) => r.message.method)
 
-const workspaceBusy = (app) =>
-  app.browser.execute(() => /active or cleaning up in this workspace/.test(document.body.innerText))
-
-/**
- * One active Turn per workspace, cleanup included (D-30): a new Session's first message in
- * the same folder is refused while the previous Turn's provider process is still exiting,
- * and the draft stays. Each refusal is answered by sending the kept draft again.
- */
-async function sendInSameWorkspace(app, prompt) {
-  await app.browser.$('textarea[aria-label="Message"]').setValue(prompt)
-  await app.browser.$('button[aria-label="Send"]').click()
-  await until(
-    async () => {
-      if (await app.browser.$('[data-turn-status]').isExisting()) return true
-      if (!(await workspaceBusy(app))) return false
-      await app.browser.$('button[aria-label="Send"]').click()
-      await until(
-        async () => (await app.browser.$('[data-turn-status]').isExisting()) || !(await workspaceBusy(app)),
-        'the resend answered',
-        5000
-      ).catch(() => {})
-      return false
-    },
-    'first Turn created once the workspace is free',
-    45000
-  )
-}
-
-async function completed(app, prompt, { sameWorkspace = false } = {}) {
+async function completed(app, prompt) {
   const before = (await app.records()).filter((r) => r.direction === 'out' && r.message.method === 'turn/start').length
-  await (sameWorkspace ? sendInSameWorkspace(app, prompt) : app.send(prompt))
+  await app.send(prompt)
   await until(
     async () =>
       (await lastStatus(app)) === 'completed' &&
@@ -566,7 +538,7 @@ export async function historySelection(app) {
   const a = (await app.identity()).session
   await app.newSession()
   const sentinel = 'Other Session sentinel'
-  await completed(app, sentinel, { sameWorkspace: true })
+  await completed(app, sentinel)
   const b = (await app.identity()).session
   const baseline = await traffic(app)
   const holdBody = async () => {

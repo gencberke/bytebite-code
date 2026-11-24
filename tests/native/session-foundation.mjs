@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
-import { CodexApp, until, jsonLines } from './codex-app.mjs'
+import { CodexApp, until, jsonLines, showChanges } from './codex-app.mjs'
 import { inspect, crash, passiveStartup, currentHistorySchema } from './durable-history.mjs'
 import { framesWithin, hideHost, restoreVisibility } from './window-visibility.mjs'
 
@@ -249,40 +249,43 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
     }
   )
   await scenario('N4', 'approval-command', async (app) => {
-    const workspaceA = await realpath(app.workspace)
+    const workspace = await realpath(app.workspace)
+    const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
+    execFileSync('git', ['-C', workspace, 'init', '-q'], { env: gitEnv })
+    await app.seedProject(workspace)
+    const project = basename(workspace)
+    await app.chooseProject(project)
     await app.setup()
-    await app.send('Workspace A')
+    await app.send('First Session in the shared Project')
     const a = (await app.identity()).session
     await app.approval()
+    const firstStart = await starts(app)
+    assert.equal(firstStart.length, 1)
     await app.newSession()
-    const before = await starts(app)
-    await app.browser.$('textarea[aria-label="Message"]').setValue('Busy workspace must be rejected')
-    await app.browser.$('button[aria-label="Send"]').click()
-    // The direct-send refusal names the obstacle in the same sentence as a paused queue head (GEN-158).
-    await until(
-      async () =>
-        (await app.browser.$('[role="alert"]').getText()).includes(
-          'Another Turn is active or cleaning up in this workspace.'
-        ),
-      'visible busy folder rejection'
-    )
-    assert.equal(inspect(app).history.sessions.length, 1)
-    assert.deepEqual(await starts(app), before)
-    const workspaceB = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-N4-second-')))
-    await app.seedProject(workspaceB)
-    await app.chooseProject(basename(workspaceB))
+    await app.chooseProject(project)
     await app.setup()
-    await app.send('Workspace B')
+    await app.send('Second Session in the shared Project')
     const b = (await app.identity()).session
+    assert.notEqual(a, b)
     await app.approval()
     await pending(app, a)
+    const firstSession = session(app, a)
+    const secondSession = session(app, b)
+    assert.ok(firstSession.projectId)
+    assert.equal(secondSession.projectId, firstSession.projectId)
+    assert.equal(firstSession.workspace, workspace)
+    assert.equal(secondSession.workspace, workspace)
     const started = await starts(app)
     assert.equal(started.length, 2)
-    const pidA = started.find((r) => r.value.cwd === workspaceA)?.pid
-    const pidB = started.find((r) => r.value.cwd === workspaceB)?.pid
+    assert.deepEqual(
+      started.map((r) => r.value.cwd),
+      [workspace, workspace]
+    )
+    const [pidA, pidB] = started.map((r) => r.pid)
+    assert.equal(pidA, firstStart[0].pid)
     assert.ok(pidA && pidB && pidA !== pidB)
     await app.choose('Run once')
-    await until(async () => (await answers(app)).some((r) => r.pid === pidB), 'answer reached workspace B')
+    await until(async () => (await answers(app)).some((r) => r.pid === pidB), 'answer reached the second Session')
     assert.equal((await answers(app)).filter((r) => r.pid === pidA).length, 0)
     await app.selectSession(a)
     await app.browser.$('button[aria-label="Stop the agent"]').click()
@@ -292,11 +295,26 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
     assert.equal(await app.state(), 'working')
     await app.gate('resolution')
     await app.terminal('completed')
-    assert.equal((await answers(app)).filter((r) => r.pid === pidB).length, 1)
-    assert.equal((await answers(app)).filter((r) => r.pid === pidA).length, 0)
-    app.result.peerCorrelation = { started, answers: await answers(app) }
+    const answered = await answers(app)
+    const interrupted = (await peer(app)).filter((r) => r.stage === 'interrupt')
+    assert.deepEqual(
+      answered.map((r) => r.pid),
+      [pidB]
+    )
+    assert.deepEqual(
+      interrupted.map((r) => r.pid),
+      [pidA]
+    )
+    assert.equal(await readFile(join(workspace, 'approved.txt'), 'utf8'), 'approved\n')
+    const approvedChange = app.browser.$('[data-slot="changes-panel"] [data-change-path="approved.txt"]')
+    for (const id of [b, a]) {
+      await app.selectSession(id)
+      await showChanges(app.browser)
+      await approvedChange.waitForDisplayed()
+    }
+    app.result.peerCorrelation = { started, answers: answered, interrupted }
     app.result.assertions.push(
-      'Busy folder rejects a second start; concurrent workspaces keep approvals and Stop scoped to their own runtimes'
+      'Concurrent Sessions in one Project folder have distinct provider processes and scoped approvals and Stop. Both Changes panels show the edit from the second Session.'
     )
   })
   await scenario(

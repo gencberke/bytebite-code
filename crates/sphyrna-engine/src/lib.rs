@@ -184,7 +184,6 @@ struct State {
     live: HashMap<String, session_live::SessionLive>,
     finishing_runtimes: Vec<JoinHandle<()>>,
     deleting_sessions: HashSet<String>,
-    active_workspaces: HashMap<String, String>,
     finishing_title_jobs: Vec<JoinHandle<()>>,
     admissions: HashMap<String, Admission>,
     queue_kicks: Vec<watch::Receiver<bool>>,
@@ -223,9 +222,6 @@ impl State {
             self.finishing_check_jobs.retain(|job| !job.is_finished());
             self.finishing_check_jobs.push(job);
         }
-    }
-    fn workspace_busy(&self, workspace: &str) -> bool {
-        self.active_workspaces.contains_key(workspace)
     }
     fn snapshot(&self) -> Snapshot {
         Snapshot {
@@ -315,13 +311,6 @@ impl State {
                     .sessions
                     .get_mut(session_id)
                     .ok_or("Session is missing")?;
-                if turn.status.is_active() {
-                    self.active_workspaces
-                        .insert(session.detail.workspace.clone(), session_id.clone());
-                } else if self.active_workspaces.get(&session.detail.workspace) == Some(session_id)
-                {
-                    self.active_workspaces.remove(&session.detail.workspace);
-                }
                 session.turn(turn.clone());
                 if !turn.status.is_active() {
                     session.discard_completed();
@@ -811,7 +800,6 @@ impl Engine {
             startup_check_waiter: None,
             selected_session: None,
             order: vec![],
-            active_workspaces: HashMap::new(),
             draft,
             draft_model: None,
             draft_effort: None,
@@ -2292,10 +2280,6 @@ impl Engine {
                             &text,
                             &mut managed_workspace,
                         ) {
-                            Ok(workspace) if state.workspace_busy(&workspace) => {
-                                receipt.error = Some(Obstacle::WorkspaceBusy.refusal());
-                                None
-                            }
                             Ok(workspace) => Some(workspace),
                             Err(error) => {
                                 receipt.error = Some(error);

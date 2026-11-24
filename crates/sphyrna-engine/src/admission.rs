@@ -24,7 +24,6 @@ pub(super) enum Obstacle {
     /// The provider kind is updating; carries the one updating refusal.
     ProviderUpdating(String),
     UpdatedDuringCheck,
-    WorkspaceBusy,
     ProviderInstanceUnavailable,
     RecoveryFailed(String),
     SetupChanged,
@@ -87,9 +86,6 @@ impl Obstacle {
             | Self::Incompatible(message) => message.clone(),
             Self::UpdatedDuringCheck => {
                 "The provider was updated while this message was preparing. Send again.".into()
-            }
-            Self::WorkspaceBusy => {
-                "Another Turn is active or cleaning up in this workspace.".into()
             }
             Self::ProviderInstanceUnavailable => {
                 "The original provider instance is unavailable".into()

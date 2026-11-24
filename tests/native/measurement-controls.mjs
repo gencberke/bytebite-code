@@ -47,7 +47,7 @@ export async function controls({ service, binary, root, fixtures, index }) {
   await app.measure(async () => {
     const browser = app.browser
     await composerReady(browser)
-    // One Turn may be active per folder: each stream gets its own Project.
+    // Use separate Projects to keep the measurement fixture consistent across revisions.
     const folders = []
     for (let session = 1; session <= 3; session++) {
       folders.push(await fixtures.workspace(`controls-${session}`))

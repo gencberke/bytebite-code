@@ -83,8 +83,8 @@ async fn duplicate_delivery_and_snapshot_handoff_keep_one_ordered_history() {
     let receipt = h.submit("same-command");
     assert!(receipt.accepted);
     assert_eq!(h.submit("same-command"), receipt);
-    assert!(!h.submit("second-command").accepted);
     let partial = h.partial().await;
+    assert_eq!(partial.sessions.len(), 1);
     let item_id = partial.sessions[0].items[1].id.clone();
     let mut handoff = h.engine.subscribe();
     // Do not read the receiver until all remaining provider updates have happened.

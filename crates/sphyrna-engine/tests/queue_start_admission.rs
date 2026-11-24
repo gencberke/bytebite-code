@@ -1,6 +1,4 @@
-//! Pins how one obstacle meets a direct send and the start of a queue head.
-//! A direct send is refused with a receipt; the queue keeps its head and either
-//! pauses with a reason or, while the provider updates, waits unpaused.
+//! Checks admission for first messages, direct sends, and queue heads.
 
 use async_trait::async_trait;
 use sphyrna_contracts::{
@@ -9,7 +7,7 @@ use sphyrna_contracts::{
 };
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
-    Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry,
+    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry,
     maintenance::ProviderInstallation,
     protocol::{Outcome, ProviderEvent},
 };
@@ -174,15 +172,20 @@ impl Provider for Peer {
                         reference: "queue-conversation".into(),
                     });
                 }
-                if request.text == "hold" {
+                let outcome = if request.text == "hold" {
                     tokio::select! {
-                        _ = controls.recv() => return Ok(()),
-                        _ = self.controls.release_turn.notified() => {}
+                        control = controls.recv() => {
+                            if !matches!(control, Some(ProviderControl::Interrupt)) {
+                                return Ok(());
+                            }
+                            Outcome::Interrupted
+                        }
+                        _ = self.controls.release_turn.notified() => Outcome::Completed,
                     }
-                }
-                let _ = events.send(ProviderEvent::Terminal {
-                    outcome: Outcome::Completed,
-                });
+                } else {
+                    Outcome::Completed
+                };
+                let _ = events.send(ProviderEvent::Terminal { outcome });
                 Ok(())
             },
         ))
@@ -236,6 +239,25 @@ impl Fixture {
         });
         assert!(start.accepted, "{start:?}");
         start.session_id.unwrap()
+    }
+
+    fn choose_project(&self) -> String {
+        let workspace = self.root.path().canonicalize().unwrap();
+        let project_id = self
+            .dispatch_accepted(Command::AddProject {
+                command_id: "add-project".into(),
+                folder: workspace.to_str().unwrap().into(),
+            })
+            .project_id
+            .unwrap();
+        self.dispatch_accepted(Command::Configure {
+            command_id: "choose-project".into(),
+            workspace: workspace.to_str().unwrap().into(),
+            model: None,
+            effort: None,
+            project_id: Some(project_id.clone()),
+        });
+        project_id
     }
 
     /// A Session whose first Turn completed and whose runtime is gone.
@@ -348,47 +370,108 @@ fn send(id: &str, session: &str) -> Command {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_busy_workspace_refuses_the_direct_send_and_pauses_the_queue_head() {
+async fn two_sessions_start_in_the_same_project_and_stop_independently() {
     let fx = Fixture::open().await;
-    let direct = fx.idle_session("direct-session").await;
-    let queued = fx.idle_session("queued-session").await;
-    let busy = fx.start("busy", "hold");
-    wait(|| fx.peer.controls.runs.lock().unwrap().len() == 3).await;
+    let project = fx.choose_project();
+    let first = fx.start("first", "hold");
+    wait(|| fx.detail(&first).provider_conversation_reference.is_some()).await;
+    let second = fx.start("second", "hold");
+    wait(|| fx.detail(&second).provider_conversation_reference.is_some()).await;
 
-    let command = send("direct", &direct);
+    let first_detail = fx.detail(&first);
+    let second_detail = fx.detail(&second);
+    assert_ne!(first, second);
+    assert_eq!(first_detail.project_id.as_deref(), Some(project.as_str()));
+    assert_eq!(second_detail.project_id, first_detail.project_id);
+    assert_eq!(second_detail.workspace, first_detail.workspace);
+    assert_eq!(first_detail.turns[0].status, TurnStatus::Working);
+    assert_eq!(second_detail.turns[0].status, TurnStatus::Working);
+
+    let command = send("second-turn-too-soon", &first);
     let receipt = fx.engine.dispatch(command.clone());
     fx.assert_send_refused(
         command,
         &receipt,
-        "Another Turn is active or cleaning up in this workspace.",
+        "This Session is still working or cleaning up",
     );
 
-    fx.enqueue(&queued, "queued");
-    fx.assert_queue_paused(
-        &queued,
-        "queued",
-        "Another Turn is active or cleaning up in this workspace.",
-    )
-    .await;
-
-    // Freeing the workspace does not restart the queue; that takes Resume.
+    fx.dispatch_accepted(Command::Interrupt {
+        command_id: "stop-first".into(),
+        session_id: first.clone(),
+        turn_id: first_detail.turns[0].id.clone(),
+    });
+    wait(|| fx.detail(&first).turns[0].status == TurnStatus::Interrupted).await;
+    assert_eq!(fx.detail(&second).turns[0].status, TurnStatus::Working);
     fx.peer.controls.release_turn.notify_one();
+    wait(|| fx.detail(&second).turns[0].status == TurnStatus::Completed).await;
+    assert_eq!(fx.detail(&first).turns[0].status, TurnStatus::Interrupted);
+    fx.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_follow_up_runs_while_another_session_works_in_the_same_project() {
+    let fx = Fixture::open().await;
+    fx.choose_project();
+    let direct = fx.idle_session("direct-session").await;
+    let working = fx.start("working", "hold");
     wait(|| {
-        fx.detail(&busy).turns[0].status == TurnStatus::Completed
-            && !fx
-                .engine
-                .read_session_control(&busy)
-                .unwrap()
-                .runtime_present
+        fx.detail(&working)
+            .provider_conversation_reference
+            .is_some()
     })
     .await;
-    assert!(fx.detail(&queued).queue.paused);
-    fx.resume("resume", &queued);
+
+    let follow_up = fx.dispatch_accepted(send("direct", &direct));
     wait(|| {
-        let detail = fx.detail(&queued);
+        let detail = fx.detail(&direct);
         detail.turns.len() == 2 && detail.turns[1].status == TurnStatus::Completed
     })
     .await;
+    assert_eq!(
+        follow_up.turn_id.as_deref(),
+        Some(fx.detail(&direct).turns[1].id.as_str())
+    );
+    assert_eq!(fx.detail(&working).turns[0].status, TurnStatus::Working);
+    fx.peer.controls.release_turn.notify_one();
+    wait(|| fx.detail(&working).turns[0].status == TurnStatus::Completed).await;
+    fx.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queue_drains_while_another_session_works_in_the_same_project() {
+    let fx = Fixture::open().await;
+    fx.choose_project();
+    let queued = fx.idle_session("queued-session").await;
+    fx.pause(&queued);
+    fx.enqueue(&queued, "first queued");
+    fx.enqueue(&queued, "second queued");
+    let working = fx.start("working", "hold");
+    wait(|| {
+        fx.detail(&working)
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+
+    fx.resume("resume", &queued);
+    wait(|| {
+        let detail = fx.detail(&queued);
+        detail.queue.paused
+            || detail.turns.len() == 3 && detail.turns[2].status == TurnStatus::Completed
+    })
+    .await;
+    let detail = fx.detail(&queued);
+    assert!(!detail.queue.paused, "{:?}", detail.queue.pause_reason);
+    assert!(detail.queue.entries.is_empty());
+    assert_eq!(detail.turns[1].status, TurnStatus::Completed);
+    assert_eq!(
+        *fx.peer.controls.runs.lock().unwrap(),
+        ["queued-session", "hold", "first queued", "second queued"]
+            .map(|text| (text.to_string(), 1))
+    );
+    assert_eq!(fx.detail(&working).turns[0].status, TurnStatus::Working);
+    fx.peer.controls.release_turn.notify_one();
+    wait(|| fx.detail(&working).turns[0].status == TurnStatus::Completed).await;
     fx.engine.shutdown().await;
 }
 

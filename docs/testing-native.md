@@ -722,6 +722,9 @@ check. `pnpm test:native --foundation` focuses that suite; `--case N1` through
 relaunch/reload cases select a Session from the real sidebar before inspecting
 history. H5 uses a receipts trigger after entity writes and a schema greater than
 the current schema for the newer-store rejection.
+N4 (`pnpm test:native --foundation --case N4`) starts two Sessions in one Project
+folder, checks approval and Stop against the corresponding provider PIDs, and
+checks that both Sessions show the same edit in Changes.
 N7-hidden-window relaunches a completed Session, hides the owned host, shows that
 a two-frame wait stalls (ended by a page timer, not the WebDriver timeout), then
 restores the host by its PID and checks that frames and the hydrated history

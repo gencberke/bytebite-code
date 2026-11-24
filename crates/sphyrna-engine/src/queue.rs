@@ -444,19 +444,8 @@ impl Engine {
                 None
             };
             queued
+                .or_else(|| attached.as_ref().err().cloned())
                 .map(AdmissionVerdict::Pause)
-                .or_else(|| {
-                    state
-                        .workspace_busy(&session.detail.workspace)
-                        .then(|| AdmissionPath::QueueHead.decide(Obstacle::WorkspaceBusy))
-                })
-                .or_else(|| {
-                    attached
-                        .as_ref()
-                        .err()
-                        .cloned()
-                        .map(AdmissionVerdict::Pause)
-                })
         };
         match verdict {
             None => {}
