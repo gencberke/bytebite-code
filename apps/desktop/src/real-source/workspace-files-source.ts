@@ -1,0 +1,550 @@
+import type {
+  DirectoryRead,
+  FileRead,
+  MarkdownMode,
+  ReadingAnchor,
+  VisibleWorkspaceFiles,
+  WorkspaceFilesSource
+} from '../app-source/workspace-files-source'
+import type { SidePanelSource } from '../app-source/side-panel-source'
+import type {
+  EngineEvent,
+  ListWorkspaceDirectoryRequest,
+  SessionSummary,
+  Snapshot,
+  WorkspaceDirectoryPage
+} from '../generated/contracts'
+import { readFile, type FileQuery } from './workspace-file-read.ts'
+
+type Folder = DirectoryRead & { stale?: boolean; pages: number }
+type Preview = FileRead & {
+  stale?: boolean
+  loaded?: boolean
+  used: number
+  target?: Extract<VisibleWorkspaceFiles, { kind: 'file' }>
+}
+type SessionFiles = {
+  workspace: string
+  binding?: string
+  unavailable?: boolean
+  folders: Map<string, Folder>
+  expanded: Set<string>
+  files: Map<string, Preview>
+  selected?: string
+  scrollTop: number
+}
+
+const emptyTree = { folders: new Map<string, DirectoryRead>(), expanded: new Set<string>(), scrollTop: 0 }
+const inactiveBudget = 10 * 1024 * 1024
+const ancestors = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
+
+export class RealWorkspaceFiles implements WorkspaceFilesSource {
+  private sessions = new Map<string, SessionFiles>()
+  private epoch?: string
+  private visible?: VisibleWorkspaceFiles
+  private listeners = new Set<() => void>()
+  private revision = 0
+  private clock = 0
+  private inFlight = new Set<string>()
+  private waiting = new Map<string, () => Promise<void>>()
+  private closed = false
+  private syncing = false
+
+  private readonly directory: (request: ListWorkspaceDirectoryRequest) => Promise<WorkspaceDirectoryPage>
+  private readonly query: FileQuery
+  private readonly panels: SidePanelSource
+  private readonly markdown: { read(): MarkdownMode; save(mode: MarkdownMode): void }
+
+  constructor(
+    directory: (request: ListWorkspaceDirectoryRequest) => Promise<WorkspaceDirectoryPage>,
+    query: FileQuery,
+    panels: SidePanelSource,
+    markdown: { read(): MarkdownMode; save(mode: MarkdownMode): void }
+  ) {
+    this.directory = directory
+    this.query = query
+    this.panels = panels
+    this.markdown = markdown
+  }
+
+  version = () => this.revision
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  private publish() {
+    this.revision++
+    for (const listener of this.listeners) listener()
+  }
+  tree: WorkspaceFilesSource['tree'] = (id) => this.sessions.get(id) ?? emptyTree
+  file = (id: string, path: string) => this.sessions.get(id)?.files.get(path)
+
+  snapshot(snapshot: Pick<Snapshot, 'epoch'> & { sessions: readonly Pick<SessionSummary, 'id' | 'workspace'>[] }) {
+    const epochChanged = this.epoch !== undefined && this.epoch !== snapshot.epoch
+    this.epoch = snapshot.epoch
+    let changed = false
+    const ids = new Set(snapshot.sessions.map(({ id }) => id))
+    for (const [id, session] of this.sessions) {
+      if (!ids.has(id)) {
+        this.sessions.delete(id)
+        changed = true
+      } else {
+        for (const path of session.files.keys()) {
+          if (!this.panels.read()[id]?.tabs.some((tab) => tab.kind === 'file' && tab.path === path))
+            session.files.delete(path)
+        }
+      }
+    }
+    for (const { id, workspace } of snapshot.sessions) {
+      const before = this.sessions.get(id)
+      if (before && !epochChanged && before.workspace === workspace) continue
+      this.sessions.set(id, { workspace, folders: new Map(), expanded: new Set(), files: new Map(), scrollTop: 0 })
+      if (before && before.workspace !== workspace) this.clearFileTabs(id)
+      changed = true
+    }
+    if (changed || this.syncing) {
+      this.syncing = false
+      this.publish()
+      this.activate()
+    }
+  }
+
+  private clearFileTabs(id: string) {
+    const all = this.panels.read()
+    const panel = all[id]
+    if (!panel?.tabs.some((tab) => tab.kind === 'file')) return
+    const tabs = panel.tabs.filter((tab) => tab.kind !== 'file')
+    if (!tabs.length) tabs.push({ kind: 'new', id: 'new' })
+    this.panels.save({
+      ...all,
+      [id]: { ...panel, tabs, activeTabId: tabs.find((tab) => tab.id === panel.activeTabId)?.id ?? tabs[0]!.id }
+    })
+    if (this.visible?.sessionId === id && this.visible.kind === 'file') this.visible = undefined
+  }
+
+  start() {
+    return this.panels.subscribe(() => {
+      for (const [id, session] of this.sessions) {
+        const tabs = this.panels.read()[id]?.tabs
+        for (const path of session.files.keys()) {
+          if (!tabs?.some((tab) => tab.kind === 'file' && tab.path === path)) session.files.delete(path)
+        }
+      }
+    })
+  }
+
+  event(event: EngineEvent) {
+    const update = event.update
+    if (update.kind === 'turnChanged' && ['completed', 'failed', 'interrupted'].includes(update.turn.status)) {
+      this.invalidateSession(update.sessionId)
+    }
+  }
+  resync() {
+    this.syncing = true
+    this.waiting.clear()
+    for (const [id, session] of this.sessions) {
+      this.sessions.set(id, {
+        ...session,
+        binding: undefined,
+        folders: new Map(
+          [...session.folders].map(([path, folder]) => [path, { ...folder, pending: false, stale: true }])
+        ),
+        files: new Map([...session.files].map(([path, file]) => [path, { ...file, pending: false, stale: true }]))
+      })
+    }
+    this.publish()
+  }
+  close() {
+    this.closed = true
+    this.waiting.clear()
+    this.sessions.clear()
+    this.listeners.clear()
+  }
+
+  setVisible = (target?: VisibleWorkspaceFiles) => {
+    const previous = this.visible
+    this.visible = target
+    if (
+      !target ||
+      previous?.sessionId !== target.sessionId ||
+      previous.kind !== target.kind ||
+      (target.kind === 'file' &&
+        previous.kind === 'file' &&
+        (previous.path !== target.path || previous.reveal !== target.reveal || previous.deleted !== target.deleted))
+    ) {
+      this.trim()
+      this.activate()
+    }
+  }
+
+  private activate() {
+    const target = this.visible
+    if (!target || this.syncing) return
+    const session = this.sessions.get(target.sessionId)
+    if (!session) return
+    if (target.kind === 'files') {
+      for (const path of ['', ...session.expanded]) {
+        if (!this.expandedPath(session, path)) continue
+        const folder = session.folders.get(path)
+        if (!folder || folder.stale) this.readFolder(target.sessionId, path)
+      }
+    } else {
+      const previous = session.files.get(target.path)
+      const positioned =
+        target.line !== undefined &&
+        (!previous ||
+          previous.target?.line !== target.line ||
+          previous.target?.endLine !== target.endLine ||
+          previous.target?.reveal !== target.reveal)
+      if (previous) previous.used = ++this.clock
+      if (!previous || previous.stale || positioned || previous.target?.deleted !== target.deleted)
+        this.readPreview(target, positioned)
+    }
+  }
+
+  private expandedPath(session: SessionFiles, path: string) {
+    while (path) {
+      if (!session.expanded.has(path)) return false
+      path = ancestors(path)
+    }
+    return true
+  }
+
+  invalidateSession = (id: string) => {
+    const session = this.sessions.get(id)
+    if (!session) return
+    for (const folder of session.folders.values()) folder.stale = true
+    for (const file of session.files.values()) file.stale = true
+    if (this.visible?.sessionId === id) this.activate()
+  }
+  refreshFiles = (id: string) => {
+    if (this.visible?.sessionId === id && this.visible.kind === 'files') this.invalidateSession(id)
+  }
+  refreshFolder = (id: string, path: string) =>
+    this.readFolder(id, path, this.sessions.get(id)?.folders.get(path)?.retryMore)
+  loadMore = (id: string, path: string) => this.readFolder(id, path, true)
+  refreshFile = (id: string, path: string) => {
+    if (this.visible?.kind === 'file' && this.visible.sessionId === id && this.visible.path === path)
+      this.readPreview(this.visible)
+  }
+
+  toggleFolder = (id: string, path: string) => {
+    const session = this.sessions.get(id)
+    if (!session) return
+    if (session.expanded.has(path)) session.expanded.delete(path)
+    else {
+      session.expanded.add(path)
+      for (const folder of [path, ...session.expanded]) {
+        if (
+          (folder === path || folder.startsWith(path + '/')) &&
+          this.expandedPath(session, folder) &&
+          (!session.folders.has(folder) || session.folders.get(folder)?.stale)
+        )
+          this.readFolder(id, folder)
+      }
+    }
+    this.publish()
+  }
+  collapseFolders = (id: string) => {
+    this.sessions.get(id)?.expanded.clear()
+    this.publish()
+  }
+  selectPath = (id: string, path: string) => {
+    const session = this.sessions.get(id)
+    if (session) {
+      session.selected = path
+      this.publish()
+    }
+  }
+  rememberTreeScroll = (id: string, top: number) => {
+    const session = this.sessions.get(id)
+    if (session) session.scrollTop = top
+  }
+  setWrap = (id: string, path: string, wrap: boolean) => {
+    const file = this.file(id, path)
+    if (file) {
+      file.wrap = wrap
+      this.publish()
+    }
+  }
+  setMode = (id: string, path: string, mode: MarkdownMode) => {
+    const file = this.file(id, path)
+    if (file) {
+      file.mode = mode
+      this.markdown.save(mode)
+      this.publish()
+    }
+  }
+  rememberFilePosition = (id: string, path: string, anchor: ReadingAnchor | undefined, reveal?: number) => {
+    const file = this.file(id, path)
+    if (file) {
+      file.anchor = anchor
+      if (reveal !== undefined) file.handledReveal = reveal
+    }
+  }
+
+  private schedule(key: string, run: () => Promise<void>) {
+    this.waiting.set(key, run)
+    this.pump()
+  }
+  private pump() {
+    if (this.closed) return
+    for (const [key, run] of this.waiting) {
+      if (this.inFlight.size >= 4) break
+      if (this.inFlight.has(key)) continue
+      this.waiting.delete(key)
+      this.inFlight.add(key)
+      void run().finally(() => {
+        this.inFlight.delete(key)
+        this.pump()
+      })
+    }
+  }
+
+  private check(id: string, session: SessionFiles, response: { sessionId: string; workspaceBinding: string | null }) {
+    if (this.sessions.get(id) !== session || response.sessionId !== id) throw new Error()
+    const binding = response.workspaceBinding
+    if (!binding || (session.binding && session.binding !== binding)) throw new Error()
+    session.binding = binding
+  }
+  private unavailable(session: SessionFiles) {
+    session.unavailable = true
+    session.folders.clear()
+    session.expanded.clear()
+    session.selected = undefined
+    session.scrollTop = 0
+    for (const [path, file] of session.files) {
+      session.files.set(path, { ...file, result: undefined, pending: false, stale: true, failed: false })
+    }
+  }
+
+  private readFolder(id: string, path: string, append = false) {
+    const session = this.sessions.get(id)
+    if (!session || this.syncing) return
+    const previous = session.folders.get(path)
+    if (append && (!previous?.page?.nextCursor || previous.pending)) return
+    const folder: Folder = {
+      ...previous,
+      pages: previous?.pages ?? 1,
+      pending: true,
+      error: undefined,
+      stale: false,
+      retryMore: false
+    }
+    session.folders.set(path, folder)
+    const current = () => this.sessions.get(id) === session && session.folders.get(path) === folder
+    this.publish()
+    this.schedule(JSON.stringify([id, 'folder', path]), async () => {
+      if (!current()) return
+      try {
+        let page = append ? previous?.page : undefined
+        let remaining = append ? 1 : folder.pages
+        let pages = append ? folder.pages : 0
+        let restarted = false
+        while (remaining-- > 0) {
+          const next = await this.directory({ sessionId: id, path, cursor: page?.nextCursor ?? null })
+          if (!current()) return
+          this.check(id, session, next)
+          if (next.path !== path) throw new Error()
+          if (next.outcome === 'workspaceUnavailable') {
+            this.unavailable(session)
+            session.folders.set('', { pending: false, pages: 1, error: next.outcome })
+            return
+          }
+          if (next.outcome === 'staleCursor' || (page && next.outcome === 'ready' && next.revision !== page.revision)) {
+            if (restarted) {
+              folder.error = 'staleCursor'
+              return
+            }
+            restarted = true
+            remaining = folder.pages + Number(append)
+            page = undefined
+            pages = 0
+            continue
+          }
+          if (next.outcome !== 'ready') {
+            folder.error = next.outcome
+            return
+          }
+          page = { ...next, entries: [...(page?.entries ?? []), ...next.entries] }
+          pages++
+          if (!page.nextCursor) break
+        }
+        folder.page = page
+        folder.pages = pages
+        session.unavailable = false
+        for (const entry of page?.entries ?? []) {
+          const preview = session.files.get(entry.path)
+          if (entry.kind === 'deleted' && preview) {
+            session.files.set(entry.path, { ...preview, result: undefined, deleted: true, stale: true, pending: false })
+            if (this.visible?.kind === 'file' && this.visible.sessionId === id && this.visible.path === entry.path)
+              this.activate()
+          }
+        }
+        if (page && !page.nextCursor) {
+          const paths = new Set(page.entries.map((entry) => entry.path))
+          for (const child of session.folders.keys()) {
+            if (!child) continue
+            const prefix = path ? path + '/' : ''
+            if (!child.startsWith(prefix)) continue
+            const immediate = prefix + child.slice(prefix.length).split('/')[0]
+            if (!paths.has(immediate)) {
+              session.folders.delete(child)
+              session.expanded.delete(child)
+            }
+          }
+          if (session.selected && ancestors(session.selected) === path && !paths.has(session.selected))
+            session.selected = undefined
+        }
+      } catch {
+        if (current()) folder.error = 'ioError'
+      } finally {
+        folder.pending = false
+        folder.retryMore = append && !!folder.error
+        if (this.sessions.get(id) === session) this.publish()
+      }
+    })
+  }
+
+  private readPreview(target: Extract<VisibleWorkspaceFiles, { kind: 'file' }>, positioned = false) {
+    const { sessionId: id, path } = target
+    const session = this.sessions.get(id)
+    if (!session || this.syncing) return
+    const before = session.files.get(path)
+    const file: Preview = {
+      ...before,
+      target,
+      wrap: before?.wrap ?? false,
+      used: ++this.clock,
+      mode: positioned || (!before && target.line !== undefined) ? 'source' : (before?.mode ?? this.markdown.read()),
+      pending: true,
+      stale: false,
+      failed: false
+    }
+    session.files.set(path, file)
+    this.publish()
+    const current = () => this.sessions.get(id) === session && session.files.get(path) === file
+    this.schedule(JSON.stringify([id, 'file', path]), async () => {
+      if (!current()) return
+      try {
+        const result = await readFile(
+          async (request) => {
+            if (!current()) throw new Error()
+            const response = await this.query(request)
+            if (!current()) throw new Error()
+            this.check(id, session, response)
+            return response
+          },
+          { sessionId: id, path, line: target.line ?? null, endLine: target.endLine ?? null, cursor: null }
+        )
+        if (!current()) return
+        file.result = result
+        file.positionedReveal = target.line === undefined ? undefined : (target.reveal ?? 0)
+        const kind = result.content.kind
+        file.deleted = kind === 'missing' && (target.deleted || file.loaded || file.deleted)
+        file.loaded ||= [
+          'textComplete',
+          'textWindow',
+          'image',
+          'binary',
+          'unsupportedEncoding',
+          'unsupportedImage'
+        ].includes(kind)
+        if (kind === 'workspaceUnavailable') {
+          this.unavailable(session)
+          this.publish()
+        } else {
+          session.unavailable = false
+          this.reconcileFileTab(id, session, path, file, kind === 'outsideWorkspace', result.path)
+        }
+      } catch {
+        if (current()) {
+          file.result = undefined
+          file.failed = true
+        }
+      } finally {
+        if (current()) {
+          file.pending = false
+          this.trim()
+          this.publish()
+        }
+      }
+    })
+  }
+
+  private reconcileFileTab(
+    id: string,
+    session: SessionFiles,
+    path: string,
+    file: Preview,
+    outside: boolean,
+    normalized: string
+  ) {
+    const all = this.panels.read()
+    const panel = all[id]
+    const tab = panel?.tabs.find((tab) => tab.kind === 'file' && tab.path === path)
+    if (!panel || tab?.kind !== 'file') return
+
+    // A path that the host normalized is now safe to persist as workspace-relative.
+    const newPath = outside ? path : normalized || path
+    if (!outside && newPath === path) return
+    const idForPath = `file:${newPath}`
+    const canonical = newPath !== path && panel.tabs.find((item) => item.id === idForPath)
+    const replace = canonical ? canonical.id : tab.id
+    const tabs = panel.tabs.flatMap<(typeof panel.tabs)[number]>((item) => {
+      if (item.id === replace) return [{ ...tab, id: idForPath, path: newPath, transient: outside }]
+      if (item.id === tab.id) return []
+      if (item.kind !== 'file') return [item]
+      if (outside && session.files.get(item.path)?.result?.content.kind === 'outsideWorkspace') return []
+      return [item]
+    })
+    const activeTabId =
+      panel.activeTabId !== tab.id && tabs.some((item) => item.id === panel.activeTabId) ? panel.activeTabId : idForPath
+    if (newPath !== path) {
+      const prior = session.files.get(newPath)
+      if (prior) {
+        file.wrap = prior.wrap
+        file.anchor = prior.anchor
+        if (tab.line === undefined) file.mode = prior.mode
+      }
+      session.files.delete(path)
+      session.files.set(newPath, file)
+      file.pending = false
+      if (file.target) file.target = { ...file.target, path: newPath }
+      if (this.visible?.sessionId === id && this.visible.kind === 'file' && this.visible.path === path)
+        this.visible = { ...this.visible, path: newPath }
+    }
+    this.panels.save({ ...all, [id]: { ...panel, tabs, activeTabId } })
+    this.trim()
+    this.publish()
+  }
+
+  private trim() {
+    const inactive = [...this.sessions].flatMap(([id, session]) =>
+      [...session.files]
+        .filter(
+          ([path, file]) =>
+            file.result &&
+            !(this.visible?.kind === 'file' && this.visible.sessionId === id && this.visible.path === path)
+        )
+        .map(([, file]) => file)
+    )
+    let bytes = 0
+    for (const file of inactive.sort((a, b) => b.used - a.used)) {
+      const content = file.result?.content
+      if (!content) continue
+      bytes +=
+        content.kind === 'image'
+          ? content.dataBase64.length * 2
+          : content.kind === 'textComplete' || content.kind === 'textWindow'
+            ? content.text.length * 2
+            : 0
+      if (bytes > inactiveBudget) {
+        file.result = undefined
+        file.stale = true
+      }
+    }
+  }
+}

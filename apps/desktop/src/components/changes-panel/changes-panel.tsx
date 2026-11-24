@@ -43,6 +43,7 @@ type ChangesPanelProps = {
   onInspectRevert?: (scopeId: string) => void
   onInitializeGit?: () => void
   onRetry?: () => void
+  onOpenFile?: (path: string, deleted: boolean) => void
   onLoadDiff?: (path: string) => void
   /** The side panel's tab strip supplies the header and its actions. */
   inTab?: boolean
@@ -64,6 +65,7 @@ export function ChangesPanel({
   onInitializeGit,
   onRetry,
   onLoadDiff,
+  onOpenFile,
   workspace = false,
   refreshing = false,
   onRefresh,
@@ -224,6 +226,7 @@ export function ChangesPanel({
                       expanded ? current.filter((id) => id !== identity(file)) : [...current, identity(file)]
                     )
               }
+              onOpenFile={onOpenFile ? () => onOpenFile(file.path, file.change === 'deleted') : undefined}
               onLoadDiff={onLoadDiff ? () => onLoadDiff(file.path) : undefined}
             />
           ))

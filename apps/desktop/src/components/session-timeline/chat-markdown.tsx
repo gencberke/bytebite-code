@@ -39,7 +39,7 @@ import {
 // ui-check-ignore font-weight: an author's Markdown emphasis
 const heading = 'mt-4 mb-2 font-semibold text-chat-foreground-strong first:mt-0'
 
-const components: Components = {
+export const markdownDocumentComponents: Components = {
   p: ({ node: _node, ...props }) => <p className="my-4 first:mt-0 last:mb-0" {...props} />,
   ul: ({ node: _node, ...props }) => <ul className="my-2 ml-6 list-disc space-y-1 [li_&]:my-1" {...props} />,
   ol: ({ node: _node, ...props }) => <ol className="my-2 ml-6 list-decimal space-y-1 [li_&]:my-1" {...props} />,
@@ -140,7 +140,7 @@ type ChatMarkdownProps = {
 
 const remarkPlugins = [remarkGfm]
 const renderDocument = (text: string) =>
-  Markdown({ children: text, remarkPlugins, components, urlTransform: chatUrlTransform })
+  Markdown({ children: text, remarkPlugins, components: markdownDocumentComponents, urlTransform: chatUrlTransform })
 /** Parses only when its text changes, and not at all when the boundary parse already did. */
 const MarkdownSource = memo(function MarkdownSource({
   text,
@@ -152,7 +152,7 @@ const MarkdownSource = memo(function MarkdownSource({
   return (
     <Markdown
       remarkPlugins={prepared ? [[restoreParsedMarkdownBlock, prepared]] : remarkPlugins}
-      components={components}
+      components={markdownDocumentComponents}
       urlTransform={chatUrlTransform}
     >
       {prepared ? '' : text}
@@ -281,7 +281,9 @@ function StreamedMarkdown({ text, streaming, coveredSource }: ChatMarkdownProps)
   blocks.current = advanceMarkdownBlocks(
     resume ? pending : blocks.current,
     text,
-    firstNew === undefined ? undefined : { firstBlock: firstNew, components, urlTransform: chatUrlTransform }
+    firstNew === undefined
+      ? undefined
+      : { firstBlock: firstNew, components: markdownDocumentComponents, urlTransform: chatUrlTransform }
   )
   const current = blocks.current
   const groups = useMemo(() => markdownBlockGroups(current), [current])

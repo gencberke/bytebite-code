@@ -1,5 +1,12 @@
 export type PanelTool = 'changes' | 'files'
-export type FileTabTarget = { path: string; line?: number; endLine?: number }
+export type FileTabTarget = {
+  path: string
+  line?: number
+  endLine?: number
+  reveal?: number
+  deleted?: boolean
+  transient?: boolean
+}
 export type SidePanelTab =
   { id: PanelTool; kind: PanelTool } | ({ id: string; kind: 'file' } & FileTabTarget) | { id: 'new'; kind: 'new' }
 
@@ -9,6 +16,7 @@ export type SidePanels = Record<string, SidePanel>
 export const newPanelTab = { id: 'new', kind: 'new' } as const
 export const fileTabId = (path: string) => `file:${path}`
 export const fileTabLimit = 32
+let revealSequence = 0
 
 const closed: SidePanel = { open: false, tabs: [], activeTabId: '' }
 
@@ -48,7 +56,10 @@ function showContentTab(panels: SidePanels, sessionId: string, target: SidePanel
 
   const tabs = panel.tabs.flatMap((tab) => {
     if (consumeNew && tab.kind === 'new') return existing ? [] : [target]
-    if (tab.id === target.id && target.kind === 'file' && target.line !== undefined) return [target]
+    if (tab.id === target.id && tab.kind === 'file' && target.kind === 'file') {
+      if (target.line !== undefined) return [target]
+      if (target.deleted !== undefined && target.deleted !== tab.deleted) return [{ ...tab, deleted: target.deleted }]
+    }
     return [tab]
   })
   if (!existing && !consumeNew) tabs.push(target)
@@ -68,12 +79,27 @@ export function togglePanelTool(panels: SidePanels, sessionId: string, tool: Pan
 
 export function canOpenFileTab(tabs: readonly SidePanelTab[], path: string): boolean {
   const files = tabs.filter((tab) => tab.kind === 'file')
-  return files.length < fileTabLimit || files.some((tab) => tab.path === path)
+  return (
+    files.some((tab) => tab.path === path) ||
+    files.filter((tab) => tab.kind === 'file' && !tab.transient).length < fileTabLimit
+  )
 }
 
 export function showFileTab(panels: SidePanels, sessionId: string, file: FileTabTarget): SidePanels {
   if (!canOpenFileTab(sidePanelOf(panels, sessionId).tabs, file.path)) return panels
-  return showContentTab(panels, sessionId, { ...file, id: fileTabId(file.path), kind: 'file' })
+  return showContentTab(panels, sessionId, {
+    ...file,
+    transient:
+      file.transient ||
+      file.path.startsWith('/') ||
+      file.path.startsWith('\\\\') ||
+      file.path.includes('://') ||
+      file.path.includes('\0') ||
+      file.path.split('/').includes('..'),
+    ...(file.line === undefined ? {} : { reveal: ++revealSequence }),
+    id: fileTabId(file.path),
+    kind: 'file'
+  })
 }
 
 export function closePanelTab(panels: SidePanels, sessionId: string, id: string): SidePanels {

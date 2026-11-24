@@ -1,6 +1,7 @@
 import type { Command, CommandReceipt, EngineEvent, SettingsSnapshot } from '../generated/contracts'
 import { appearanceKey, RealAppearance } from './appearance-source.ts'
 import { firstRunKey, RealFirstRun } from './first-run-source.ts'
+import { MarkdownModeSetting, markdownModeKey } from './markdown-mode-setting.ts'
 import { RealSettings } from './settings-source.ts'
 import { RealSidePanels, sidePanelsKey } from './side-panel-source.ts'
 
@@ -13,6 +14,7 @@ export class SettingsStore {
   readonly appearance: RealAppearance
   readonly sidePanels: RealSidePanels
   readonly settings: RealSettings
+  readonly markdownMode: MarkdownModeSetting
   readonly firstRun: RealFirstRun
   private generation = 0
   private latestRead?: Promise<number | undefined>
@@ -26,6 +28,7 @@ export class SettingsStore {
     this.readSettings = readSettings
     this.appearance = new RealAppearance(submit, commandId)
     this.sidePanels = new RealSidePanels(submit, commandId)
+    this.markdownMode = new MarkdownModeSetting(submit, commandId)
     this.firstRun = new RealFirstRun(submit, commandId)
     this.settings = new RealSettings(submit, readSettings, () => void this.load(), commandId)
   }
@@ -59,6 +62,7 @@ export class SettingsStore {
     this.appearance.snapshot(snapshot)
     this.sidePanels.snapshot(snapshot)
     this.firstRun.snapshot(snapshot)
+    this.markdownMode.setting(snapshot.sequence, snapshot.settings.find(({ key }) => key === markdownModeKey)?.value)
     if (generation === this.generation) this.settings.loaded(snapshot)
     return snapshot.sequence
   }
@@ -71,6 +75,7 @@ export class SettingsStore {
     if (key === appearanceKey) this.appearance.setting(event.sequence, value)
     else if (key === sidePanelsKey) this.sidePanels.setting(event.sequence, value)
     else if (key === firstRunKey) this.firstRun.setting(event.sequence, value)
+    else if (key === markdownModeKey) this.markdownMode.setting(event.sequence, value)
     else this.settings.setting(key, event.sequence, value)
   }
 

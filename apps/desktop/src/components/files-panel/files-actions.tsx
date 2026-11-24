@@ -1,0 +1,46 @@
+import { ChevronsDownUp, RefreshCw } from 'lucide-react'
+import { IconButton } from '@/components/ui/icon-button'
+import { Spinner } from '@/components/ui/spinner'
+
+export function FilesActions({
+  refreshing,
+  canCollapse,
+  refresh,
+  collapse
+}: {
+  refreshing: boolean
+  canCollapse: boolean
+  refresh: () => void
+  collapse: () => void
+}) {
+  return (
+    <>
+      <IconButton
+        size="sm"
+        label="Refresh files"
+        disabled={refreshing}
+        onClick={refresh}
+        className="text-muted-foreground"
+      >
+        {refreshing ? <Spinner /> : <RefreshCw />}
+      </IconButton>
+      <IconButton
+        size="sm"
+        label="Collapse all folders"
+        disabled={!canCollapse}
+        onClick={collapse}
+        className="text-muted-foreground"
+      >
+        <ChevronsDownUp />
+      </IconButton>
+    </>
+  )
+}
+
+export function FileTabNotice({ message }: { message: string }) {
+  return (
+    <p role="status" className="px-3 py-2 text-xs text-muted-foreground">
+      {message}
+    </p>
+  )
+}

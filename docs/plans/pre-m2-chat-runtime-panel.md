@@ -230,6 +230,12 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 
 ## Implementation review
 
+- **Review required for Files and file viewer.** The renderer connects Slice 3
+  to the workspace reads and opens current files from Changes. Complete source
+  uses Pierre Diffs and Files uses fixed-height row windowing. Native WebKit
+  interaction, comparison and performance evidence are outstanding. The scope
+  and checks for the next slice remain in [workspace files](../specs/workspace-files.md#implementation-slices-and-checks).
+
 - **State:** `no blocking findings` for engine slices 1–7 (`d76d8b7..5461b15`);
   parts 4, 6, 7, 8 and the remaining timeline parity check are not yet built or
   reviewed. On `main`: the history repairs (`46b75be`, `8702b51`), engine slices

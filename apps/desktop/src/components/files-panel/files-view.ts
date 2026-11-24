@@ -1,6 +1,3 @@
-// Pending design (GEN-250, D-62): the side panel's Files tab, a Project file tree with an
-// in-panel, read-only file viewer. Views describe presentation only.
-
 /** A file's uncommitted state, as the Changes tab marks it. */
 export type FileChangeMark = 'modified' | 'added' | 'deleted' | 'untracked'
 
@@ -21,6 +18,9 @@ export type FileTreeRowView = {
   children?: 'loading' | 'error'
   /** Git ignores it: shown quieter, still openable. */
   ignored?: boolean
+  unavailable?: string
+  errorMessage?: string
+  action?: { folder: string; kind: 'more' | 'retry' }
   /** Files: uncommitted changes. Folders: true when something inside has changes. */
   change?: FileChangeMark | true
   selected?: boolean
@@ -50,6 +50,14 @@ export type FileViewerState =
       plain?: { from: number; to: number }
     }
   | { kind: 'markdown'; source: FileLineView[]; text: string; mode: 'source' | 'preview' }
+  | {
+      kind: 'complete'
+      text: string
+      total: number
+      mode?: 'source' | 'preview'
+      highlight?: { from: number; to: number }
+    }
+  | { kind: 'message'; message: string; retry?: boolean }
   | { kind: 'image'; url: string; detail: string }
   | { kind: 'loading' }
   | { kind: 'deleted' }
@@ -63,4 +71,11 @@ export type FileViewerView = {
   state: FileViewerState
   wrap: boolean
   editor: EditorName
+  notices?: string[]
+}
+
+export type FileCodePosition = {
+  anchor?: { line: number; offset: number; left: number }
+  reveal?: number
+  remember(anchor: FileCodePosition['anchor'], reveal?: number): void
 }

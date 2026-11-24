@@ -40,8 +40,9 @@ omits MCP servers and Outputs because neither has an engine source. The remainin
 surfaces are compared with this revision when their issues build them.
 The side panel uses the approved `side-panel/panel-tabs` Changes and Open page
 states for Slice 1 of [GEN-253](https://linear.app/gencberke/issue/GEN-253).
-The Open page offers Changes. Workspace reads, Files and the file viewer
-remain pending Slices 2–4. Native comparison of the tabbed panel is outstanding.
+The Open page offers Changes and Files. Files and the read-only viewer use the
+approved `files-panel/files` states. Native WebKit verification and comparison
+against `7c427ac` are outstanding. Conversation file links are Slice 4.
 
 **Composer, New session and app identity (2026-11-21).** [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon)
 pins `17ba7c8` for the pill composer (`composer/pill-composer:session`),

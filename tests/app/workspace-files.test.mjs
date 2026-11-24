@@ -1,0 +1,369 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { turnOverview } from './scripted-engine-connection.ts'
+import { RealWorkspaceFiles } from '../../apps/desktop/src/real-source/workspace-files-source.ts'
+import { SettingsStore } from '../../apps/desktop/src/real-source/settings-store.ts'
+import { showFileTab } from '../../apps/desktop/src/components/side-panel/side-panels.ts'
+
+const tick = () => new Promise(setImmediate)
+const snapshot = (workspace = '/work') => ({ epoch: 'epoch', sessions: [{ id: 's', workspace }] })
+const dir = ({ sessionId, path }, fields = {}) => ({
+  sessionId,
+  path,
+  workspaceBinding: 'binding',
+  revision: 'r',
+  entries: [],
+  nextCursor: null,
+  totalKnown: 0,
+  outcome: 'ready',
+  ...fields
+})
+const result = ({ sessionId, path }, content, fields = {}) => ({
+  sessionId,
+  path,
+  workspaceBinding: 'binding',
+  revision: 'r',
+  sizeBytes: 4,
+  content,
+  ...fields
+})
+const piece = (text, fields = {}) => ({
+  kind: 'textComplete',
+  text,
+  startByte: 0,
+  endByte: text.length,
+  startLine: 1,
+  endLine: 2,
+  totalLines: 2,
+  eof: true,
+  clampedLine: null,
+  nextCursor: null,
+  ...fields
+})
+const entry = (path, kind = 'file') => ({ path, name: path, kind, ignored: 'notIgnored' })
+
+function harness(directory, file, persisted = []) {
+  const writes = []
+  const settings = new SettingsStore(
+    async (command) => {
+      assert.equal(command.kind, 'saveSetting')
+      writes.push(command.setting)
+      return {
+        accepted: true,
+        commandId: command.commandId,
+        projectId: null,
+        sessionId: null,
+        turnId: null,
+        error: null
+      }
+    },
+    async () => ({ sequence: 1, settings: persisted }),
+    () => 'command'
+  )
+  const source = new RealWorkspaceFiles(directory, file, settings.sidePanels, settings.markdownMode)
+  const unsub = source.start()
+  source.snapshot(snapshot())
+  const open = (target) => {
+    settings.sidePanels.save(showFileTab(settings.sidePanels.read(), 's', target))
+    const tab = settings.sidePanels.read().s.tabs.findLast((tab) => tab.kind === 'file' && tab.path === target.path)
+    assert.ok(tab?.kind === 'file')
+    source.setVisible({ ...tab, sessionId: 's' })
+  }
+  return {
+    source,
+    settings,
+    writes,
+    open,
+    close: () => {
+      unsub()
+      source.close()
+    }
+  }
+}
+
+/** @param {RealWorkspaceFiles} source @param {string} path */
+function completeText(source, path) {
+  const content = source.file('s', path)?.result?.content
+  assert.equal(content?.kind, 'textComplete')
+  return content.text
+}
+
+test('a positioned complete read assembles the whole file after a revision changes between pieces', async () => {
+  const calls = []
+  const { source, open, close } = harness(dir, async (request) => {
+    calls.push(request)
+    if (calls.length === 1) return result(request, piece('old\n', { nextCursor: 'old' }))
+    if (calls.length === 2) return result(request, piece('torn'), { revision: 'new' })
+    if (calls.length === 3) return result(request, piece('one\n', { nextCursor: 'new' }), { revision: 'new' })
+    return result(request, piece('two', { startByte: 4, endByte: 7, startLine: 2 }), { revision: 'new' })
+  })
+  open({ path: 'file.ts', line: 2, endLine: 8 })
+  await tick()
+  assert.deepEqual(
+    calls.map(({ cursor, line, endLine }) => [cursor, line, endLine]),
+    [
+      [null, null, null],
+      ['old', null, null],
+      [null, null, null],
+      ['new', null, null]
+    ]
+  )
+  assert.equal(completeText(source, 'file.ts'), 'one\ntwo')
+  close()
+})
+
+test('large and invalid-position reads use the host position protocol', async () => {
+  const calls = []
+  const { source, open, close } = harness(dir, async (request) => {
+    calls.push(request.line)
+    if (request.line === 0) return result(request, { kind: 'invalidPosition' })
+    return result(request, { kind: 'textWindow', text: 'text', startLine: request.line ?? 1, endLine: 401 })
+  })
+  open({ path: 'large.txt', line: 18 })
+  await tick()
+  assert.deepEqual(calls, [null, 18])
+  const window = source.file('s', 'large.txt')?.result?.content
+  assert.equal(window?.kind, 'textWindow')
+  assert.equal(window.startLine, 18)
+  open({ path: 'invalid.txt', line: -5 })
+  await tick()
+  assert.deepEqual(calls, [null, 18, 0])
+  assert.equal(source.file('s', 'invalid.txt').result.content.kind, 'invalidPosition')
+  close()
+})
+
+test('expired directory cursors restart without mixing pages and a failed refresh retains the listing', async () => {
+  const cursors = []
+  const { source, close } = harness(async (request) => {
+    cursors.push(request.cursor)
+    switch (cursors.length) {
+      case 1:
+        return dir(request, { entries: [entry('old')], nextCursor: 'expired' })
+      case 2:
+        return dir(request, { outcome: 'staleCursor' })
+      case 3:
+        return dir(request, { entries: [entry('first')], nextCursor: 'fresh', revision: 'next' })
+      case 4:
+        return dir(request, { entries: [entry('second')], revision: 'next' })
+      default:
+        return dir(request, { outcome: 'timedOut' })
+    }
+  })
+  source.setVisible({ kind: 'files', sessionId: 's' })
+  await tick()
+  source.loadMore('s', '')
+  await tick()
+  source.refreshFiles('s')
+  await tick()
+  assert.deepEqual(cursors, [null, 'expired', null, 'fresh', null])
+  const folder = source.tree('s').folders.get('')
+  assert.deepEqual(
+    folder.page.entries.map(({ path }) => path),
+    ['first', 'second']
+  )
+  assert.equal(folder.error, 'timedOut')
+  close()
+})
+
+test('retrying a failed Load more requests the same continuation', async () => {
+  const cursors = []
+  const { source, close } = harness(async (request) => {
+    cursors.push(request.cursor)
+    if (!request.cursor) return dir(request, { entries: [entry('first')], nextCursor: 'second' })
+    if (cursors.length === 2) return dir(request, { outcome: 'timedOut' })
+    return dir(request, { entries: [entry('second')] })
+  })
+  source.setVisible({ kind: 'files', sessionId: 's' })
+  await tick()
+  source.loadMore('s', '')
+  await tick()
+  assert.equal(source.tree('s').folders.get('').retryMore, true)
+  source.refreshFolder('s', '')
+  await tick()
+  assert.deepEqual(cursors, [null, 'second', 'second'])
+  assert.deepEqual(
+    source
+      .tree('s')
+      .folders.get('')
+      .page.entries.map(({ path }) => path),
+    ['first', 'second']
+  )
+  close()
+})
+
+test('directory reads cap concurrency and coalesce overlapping refreshes per folder', async () => {
+  const requests = []
+  const paths = Array.from({ length: 7 }, (_, index) => `folder-${index}`)
+  const { source, close } = harness((request) =>
+    request.path
+      ? new Promise((resolve) => requests.push(() => resolve(dir(request))))
+      : Promise.resolve(dir(request, { entries: paths.map((path) => entry(path, 'directory')) }))
+  )
+  source.setVisible({ kind: 'files', sessionId: 's' })
+  await tick()
+  paths.forEach((path) => source.toggleFolder('s', path))
+  assert.equal(requests.length, 4)
+  source.refreshFolder('s', paths[0])
+  source.refreshFolder('s', paths[0])
+  for (let index = 0; index < 8; index++) {
+    assert.ok(requests[index], `request ${index + 1} started`)
+    requests[index]()
+    await tick()
+    assert.ok(requests.length - index - 1 <= 4)
+  }
+  assert.equal(requests.length, 8)
+  close()
+})
+
+test('settlement refreshes the visible file and a workspace change removes file tabs and fences late reads', async () => {
+  const requests = []
+  const { source, open, settings, close } = harness(
+    dir,
+    (request) => new Promise((resolve) => requests.push((content) => resolve(result(request, content))))
+  )
+  settings.sidePanels.save({ s: { open: true, activeTabId: 'files', tabs: [{ id: 'files', kind: 'files' }] } })
+  open({ path: 'file.ts' })
+  requests[0](piece('before'))
+  await tick()
+  source.event({
+    sequence: 2,
+    update: { kind: 'turnChanged', sessionId: 's', turn: turnOverview('s', 't', 1, 'completed') }
+  })
+  assert.equal(requests.length, 2)
+  source.snapshot(snapshot('/new'))
+  assert.deepEqual(settings.sidePanels.read().s.tabs, [{ id: 'files', kind: 'files' }])
+  requests[1](piece('stale'))
+  await tick()
+  assert.equal(source.file('s', 'file.ts'), undefined)
+  close()
+})
+
+test('a different binding during assembly drops all text', async () => {
+  const { source, open, close } = harness(dir, async (request) =>
+    request.cursor
+      ? result(request, piece('second'), { workspaceBinding: 'different' })
+      : result(request, piece('first', { nextCursor: 'second' }))
+  )
+  open({ path: 'file.txt' })
+  await tick()
+  assert.equal(source.file('s', 'file.txt').failed, true)
+  assert.equal(source.file('s', 'file.txt').result, undefined)
+  close()
+})
+
+test('inactive bodies are evicted and a confirmed deletion releases bytes', async () => {
+  const body = 'a'.repeat(1024 * 1024)
+  let missing = false
+  const { source, open, close } = harness(dir, async (request) =>
+    result(request, missing ? { kind: 'missing' } : piece(body))
+  )
+  for (let index = 0; index < 7; index++) {
+    open({ path: `file-${index}` })
+    await tick()
+  }
+  assert.equal(source.file('s', 'file-0').result, undefined)
+  assert.equal(completeText(source, 'file-6').length, body.length)
+  missing = true
+  source.refreshFile('s', 'file-6')
+  await tick()
+  assert.equal(source.file('s', 'file-6').deleted, true)
+  open({ path: 'no-such-file' })
+  await tick()
+  assert.equal(Boolean(source.file('s', 'no-such-file').deleted), false)
+  close()
+})
+
+test('only one outside tab survives and no outside path is sent to settings', async () => {
+  const { open, settings, writes, close } = harness(dir, async (request) =>
+    result(request, { kind: 'outsideWorkspace' })
+  )
+  open({ path: '/other/first' })
+  await tick()
+  open({ path: '/elsewhere/second' })
+  await tick()
+  assert.deepEqual(
+    settings.sidePanels
+      .read()
+      .s.tabs.filter((tab) => tab.kind === 'file')
+      .map(({ path }) => path),
+    ['/elsewhere/second']
+  )
+  await tick()
+  assert.ok(
+    writes.every(
+      (setting) =>
+        !JSON.stringify(setting.value).includes('/other') && !JSON.stringify(setting.value).includes('/elsewhere')
+    )
+  )
+  close()
+})
+
+test('explicit Markdown mode persists while a positioned reveal only changes the tab', async () => {
+  const { source, open, settings, writes, close } = harness(dir, async (request) => result(request, piece('markdown')))
+  await settings.load()
+  open({ path: 'one.md' })
+  await tick()
+  source.setMode('s', 'one.md', 'preview')
+  open({ path: 'one.md', line: 2 })
+  await tick()
+  assert.equal(source.file('s', 'one.md').mode, 'source')
+  open({ path: 'two.md' })
+  await tick()
+  assert.equal(source.file('s', 'two.md').mode, 'preview')
+  const saved = writes.filter((setting) => setting.key === 'workspaceFiles.markdownMode')
+  assert.deepEqual(
+    saved.map(({ value }) => value),
+    ['preview']
+  )
+  const reopened = harness(dir, async (request) => result(request, piece('markdown')), saved)
+  await reopened.settings.load()
+  reopened.open({ path: 'new.md' })
+  await tick()
+  assert.equal(reopened.source.file('s', 'new.md').mode, 'preview')
+  reopened.close()
+  close()
+})
+
+test('an unavailable workspace discards every cached body and Retry revalidates the visible file', async () => {
+  let available = true
+  const { source, open, settings, close } = harness(dir, async (request) =>
+    result(request, available ? piece('available') : { kind: 'workspaceUnavailable' })
+  )
+  open({ path: 'a.txt' })
+  await tick()
+  open({ path: 'b.txt' })
+  await tick()
+  available = false
+  source.refreshFile('s', 'b.txt')
+  await tick()
+  assert.equal(source.tree('s').unavailable, true)
+  assert.equal(source.file('s', 'a.txt').result, undefined)
+  assert.equal(source.file('s', 'b.txt').result, undefined)
+  assert.equal(settings.sidePanels.read().s.tabs.length, 2)
+  available = true
+  source.refreshFile('s', 'b.txt')
+  await tick()
+  assert.equal(source.tree('s').unavailable, false)
+  assert.equal(completeText(source, 'b.txt'), 'available')
+  close()
+})
+
+test('an absolute path inside the workspace becomes the same persisted tab as the relative path', async () => {
+  const { source, open, settings, close } = harness(dir, async (request) =>
+    result(request, piece('available'), { path: 'a.txt' })
+  )
+  open({ path: 'a.txt' })
+  await tick()
+  open({ path: '/work/a.txt', line: 2 })
+  await tick()
+  assert.deepEqual(
+    settings.sidePanels
+      .read()
+      .s.tabs.filter((tab) => tab.kind === 'file')
+      .map(({ path }) => path),
+    ['a.txt']
+  )
+  assert.equal(completeText(source, 'a.txt'), 'available')
+  assert.equal(source.file('s', '/work/a.txt'), undefined)
+  close()
+})

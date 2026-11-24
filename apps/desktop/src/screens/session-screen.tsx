@@ -26,7 +26,7 @@ import { providerUpdatesView } from './provider-mapping'
 import { usageView } from './usage-mapping'
 import { ProviderUpdateRequests } from '@/app/provider-update-requests'
 import { InspectedAttachment, useAttachmentInspection } from './attachment-inspection'
-import { ChangesPane } from './changes-pane'
+import { SidePanelPane } from './side-panel-pane'
 import { modelLabels } from './model-labels'
 import { OpenSession } from './open-session'
 import type { VersionWarnings } from './provider-target'
@@ -253,7 +253,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
           }
           rightPanel={
             !sidePanel.open || !selected || !workspaceChanges ? undefined : (
-              <ChangesPane controller={controller} selected={selected} sidePanel={sidePanel} />
+              <SidePanelPane controller={controller} selected={selected} sidePanel={sidePanel} />
             )
           }
           statusBar={

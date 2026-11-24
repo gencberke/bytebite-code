@@ -1,12 +1,14 @@
 import { CircleAlert, Eye, SquareArrowOutUpRight, TextWrap } from 'lucide-react'
-import type { CSSProperties, ReactNode } from 'react'
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
+import { FileCodeView } from './file-code-view'
+import { FileMarkdownPreview } from './file-markdown-preview'
 import { ChatMarkdownDocument } from '@/components/session-timeline/chat-markdown'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
-import type { FileLineView, FileViewerView } from './files-view'
+import type { FileCodePosition, FileLineView, FileViewerView } from './files-view'
 
 type FileViewerProps = {
   view: FileViewerView
@@ -14,24 +16,40 @@ type FileViewerProps = {
   onModeChange?: (mode: 'source' | 'preview') => void
   onOpenInEditor?: () => void
   onRetry?: () => void
+  position?: FileCodePosition
 }
 
 const thousands = (value: number) => value.toLocaleString('en-US')
 
-/**
- * Pending design (GEN-250): one file, read-only, in its own side panel tab; its name is the
- * tab's. Under the panel's header one quiet row, as Changes has its count row: the path, then
- * icon-only actions (wrap, Markdown preview, copy path, open in the editor from Settings). Lines
- * do not wrap until Wrap is on. A file link opens it at its line, washed. The real body is Pierre
- * Diffs' code view, as in Changes; this fixture draws its lines.
- */
-export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, onRetry }: FileViewerProps) {
+/** Read-only workspace preview with the path and its available file actions. */
+export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, onRetry, position }: FileViewerProps) {
   const { state } = view
   const slash = view.path.lastIndexOf('/')
   const folders = slash < 0 ? '' : view.path.slice(0, slash)
   const name = view.path.slice(slash + 1)
   const canOpen = state.kind !== 'deleted' && state.kind !== 'loading' && !!onOpenInEditor
-  const showsText = state.kind === 'text' || (state.kind === 'markdown' && state.mode === 'source')
+  const mode = state.kind === 'markdown' || state.kind === 'complete' ? state.mode : undefined
+  const code = state.kind === 'complete' && state.mode !== 'preview' ? state : undefined
+  const showsText = !!code || state.kind === 'text' || mode === 'source'
+  const body = useRef<HTMLDivElement>(null)
+  const latest = useRef(position)
+  latest.current = position
+  const plainFrom = state.kind === 'text' ? state.plain?.from : undefined
+  const plainTo = state.kind === 'text' ? state.plain?.to : undefined
+  const plainReveal = position?.reveal
+  const plainLine = state.kind === 'text' && plainReveal !== undefined ? state.highlight?.from : undefined
+  useLayoutEffect(() => {
+    const node = body.current
+    const current = latest.current
+    if (!node || plainFrom === undefined || plainTo === undefined) return
+    const anchor = current?.anchor
+    const line = plainLine ?? anchor?.line
+    if (!line) return
+    const row = node.querySelector<HTMLElement>(`[data-file-line="${Math.min(plainTo, Math.max(plainFrom, line))}"]`)
+    if (row) node.scrollTop = row.offsetTop + (plainLine ? -node.clientHeight / 2 : (anchor?.offset ?? 0))
+    node.scrollLeft = anchor?.left ?? 0
+    if (plainLine) current?.remember(anchor, plainReveal)
+  }, [plainFrom, plainTo, plainLine, plainReveal, view.wrap])
   const editor = view.editor === 'default app' ? 'the default app' : view.editor
 
   return (
@@ -40,7 +58,7 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
         <p title={view.path} className="flex min-w-0 flex-1 items-baseline">
           <span className="min-w-0 truncate text-muted-foreground">{folders}</span>
           <span className="max-w-full shrink-0 truncate text-foreground">
-            {folders ? <span className="text-muted-foreground">/</span> : null}
+            {slash >= 0 ? <span className="text-muted-foreground">/</span> : null}
             {name}
           </span>
         </p>
@@ -55,12 +73,12 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
             <TextWrap />
           </IconButton>
         ) : null}
-        {state.kind === 'markdown' && onModeChange ? (
+        {mode && onModeChange ? (
           <IconButton
             size="xs"
             label="Preview Markdown"
-            aria-pressed={state.mode === 'preview'}
-            onClick={() => onModeChange(state.mode === 'preview' ? 'source' : 'preview')}
+            aria-pressed={mode === 'preview'}
+            onClick={() => onModeChange(mode === 'preview' ? 'source' : 'preview')}
             className="text-muted-foreground"
           >
             <Eye />
@@ -80,43 +98,79 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
         </p>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-auto bg-editor-surface text-foreground">
-        {state.kind === 'text' ? (
-          <CodeLines lines={state.lines} wrap={view.wrap} highlight={state.highlight} plain={!!state.plain} />
-        ) : state.kind === 'markdown' ? (
-          state.mode === 'source' ? (
-            <CodeLines lines={state.source} wrap={view.wrap} />
+      {view.notices?.map((notice) => (
+        <p key={notice} role="status" className="shrink-0 px-3 py-2 text-xs text-muted-foreground">
+          {notice}
+        </p>
+      ))}
+      {code ? (
+        <FileCodeView
+          path={view.path}
+          text={code.text}
+          wrap={view.wrap}
+          highlight={code.highlight}
+          total={code.total}
+          position={position}
+        />
+      ) : (
+        <div
+          ref={body}
+          className="relative min-h-0 flex-1 overflow-auto bg-editor-surface text-foreground"
+          onScroll={(event) => {
+            if (plainFrom === undefined) return
+            const node = event.currentTarget
+            const row = [...node.querySelectorAll<HTMLElement>('[data-file-line]')].find(
+              (line) => line.offsetTop + line.offsetHeight > node.scrollTop
+            )
+            if (row)
+              position?.remember({
+                line: Number(row.dataset.fileLine),
+                offset: node.scrollTop - row.offsetTop,
+                left: node.scrollLeft
+              })
+          }}
+        >
+          {state.kind === 'text' ? (
+            <CodeLines lines={state.lines} wrap={view.wrap} highlight={state.highlight} plain={!!state.plain} />
+          ) : state.kind === 'complete' ? (
+            <FileMarkdownPreview text={state.text} />
+          ) : state.kind === 'markdown' ? (
+            state.mode === 'source' ? (
+              <CodeLines lines={state.source} wrap={view.wrap} />
+            ) : (
+              <ChatMarkdownDocument text={state.text} className="px-4 py-3 text-chat-foreground" />
+            )
+          ) : state.kind === 'image' ? (
+            <figure className="flex flex-col items-center gap-2 p-4">
+              <img src={state.url} alt={name} className="max-h-96 max-w-full rounded-md object-contain" />
+              <figcaption className="text-xs text-muted-foreground tabular-nums">{state.detail}</figcaption>
+            </figure>
+          ) : state.kind === 'loading' ? (
+            <ViewerMessage>
+              <Spinner />
+              Loading file
+            </ViewerMessage>
+          ) : state.kind === 'deleted' ? (
+            <ViewerMessage>Deleted from the workspace.</ViewerMessage>
+          ) : state.kind === 'binary' ? (
+            <ViewerMessage>Binary file, {state.detail}.</ViewerMessage>
+          ) : state.kind === 'outside' ? (
+            <ViewerMessage>Outside this Session's workspace.</ViewerMessage>
+          ) : state.kind === 'message' && !state.retry ? (
+            <ViewerMessage>{state.message}</ViewerMessage>
           ) : (
-            <ChatMarkdownDocument text={state.text} className="px-4 py-3 text-chat-foreground" />
-          )
-        ) : state.kind === 'image' ? (
-          <figure className="flex flex-col items-center gap-2 p-4">
-            <img src={state.url} alt={name} className="max-h-96 max-w-full rounded-md object-contain" />
-            <figcaption className="text-xs text-muted-foreground tabular-nums">{state.detail}</figcaption>
-          </figure>
-        ) : state.kind === 'loading' ? (
-          <ViewerMessage>
-            <Spinner />
-            Loading file
-          </ViewerMessage>
-        ) : state.kind === 'deleted' ? (
-          <ViewerMessage>Deleted from the workspace.</ViewerMessage>
-        ) : state.kind === 'binary' ? (
-          <ViewerMessage>Binary file, {state.detail}.</ViewerMessage>
-        ) : state.kind === 'outside' ? (
-          <ViewerMessage>Outside this Session's workspace.</ViewerMessage>
-        ) : (
-          <ViewerMessage>
-            <CircleAlert className="size-4 text-destructive" />
-            <span>{state.message}</span>
-            {onRetry ? (
-              <Button variant="ghost" size="sm" onClick={onRetry}>
-                Retry
-              </Button>
-            ) : null}
-          </ViewerMessage>
-        )}
-      </div>
+            <ViewerMessage>
+              <CircleAlert className="size-4 text-destructive" />
+              <span>{state.message}</span>
+              {onRetry ? (
+                <Button variant="ghost" size="sm" onClick={onRetry}>
+                  Retry
+                </Button>
+              ) : null}
+            </ViewerMessage>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -146,6 +200,7 @@ function CodeLines({
         return (
           <div
             key={line.number}
+            data-file-line={line.number}
             data-highlighted={marked || undefined}
             aria-current={marked && line.number === highlight?.from ? 'location' : undefined}
             className={cn('flex', marked && 'bg-accent')}

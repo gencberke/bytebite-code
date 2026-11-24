@@ -1,0 +1,158 @@
+import { useCallback, useSyncExternalStore } from 'react'
+import { useWorkspaceFiles } from '@/app-source/use-workspace-files'
+import { FileTree } from '@/components/files-panel/file-tree'
+import { FileViewer } from '@/components/files-panel/file-viewer'
+import { FilesActions, FileTabNotice } from '@/components/files-panel/files-actions'
+import { filesTitle, fileTabLimitNotice, unnamedWorkspace } from '@/components/files-panel/files-wording'
+import type { FileTreeRowView } from '@/components/files-panel/files-view'
+import { workspaceTreeView } from './workspace-files-mapping'
+import { workspaceFileView } from './file-viewer-mapping'
+import type { SessionController } from '@/app/session-controller'
+import { ChangesPanel, ChangesRefreshButton } from '@/components/changes-panel/changes-panel'
+import { PanelOpenPage } from '@/components/side-panel/panel-open-page'
+import { PanelTabs } from '@/components/side-panel/panel-tabs'
+import type { PanelTabView } from '@/components/side-panel/panel-tabs-view'
+import type { useSidePanel } from '@/components/side-panel/use-side-panel'
+import { newTabTitle } from '@/components/side-panel/panel-tool-wording'
+import { changesOpenItem } from './side-panel-mapping'
+import { workspaceChangesCounts, workspaceChangesView } from './workspace-changes-mapping'
+
+const unsubscribe = () => () => undefined
+const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
+
+export function SidePanelPane({
+  controller,
+  selected,
+  sidePanel
+}: {
+  controller: SessionController
+  selected: string
+  sidePanel: ReturnType<typeof useSidePanel>
+}) {
+  const store = controller.selectedSession
+  const changes = useSyncExternalStore(store.subscribe, () => store.read().workspaceChanges)
+  const current = changes?.sessionId === selected ? changes : undefined
+  const workspaceChanges = controller.source.workspaceChanges!
+  const source = controller.source.workspaceFiles
+  const active = sidePanel.tabs.find((tab) => tab.id === sidePanel.activeTabId)
+  useWorkspaceFiles(
+    source,
+    active?.kind === 'files'
+      ? { kind: 'files', sessionId: selected }
+      : active?.kind === 'file'
+        ? { ...active, sessionId: selected }
+        : undefined,
+    selected
+  )
+  useSyncExternalStore(source?.subscribe ?? unsubscribe, () => source?.version())
+  const settings = controller.source.settings
+  const subscribeSettings = useCallback(
+    (listener: () => void) => settings?.subscribe(listener) ?? unsubscribe(),
+    [settings]
+  )
+  const editor = useSyncExternalStore(subscribeSettings, () => settings?.read().committed.editor)
+  const tree = source?.tree(selected)
+  const preview = active?.kind === 'file' ? source?.file(selected, active.path) : undefined
+  const openRow = (row: FileTreeRowView) => {
+    if (row.action) {
+      if (row.action.kind === 'retry') source?.refreshFolder(selected, row.action.folder)
+      else source?.loadMore(selected, row.action.folder)
+    } else {
+      source?.selectPath(selected, row.id)
+      sidePanel.showFile({ path: row.id, deleted: row.change === 'deleted' })
+    }
+  }
+  const item = changesOpenItem(current)
+  const files = workspaceChangesCounts(current)?.files
+  const showingChanges = sidePanel.activeTabId === 'changes'
+  const refreshing = !current || current.pending || Boolean(current.countsOnly)
+  const tabs: PanelTabView[] = sidePanel.tabs.flatMap((tab): PanelTabView[] => {
+    if (tab.kind === 'changes') return [{ id: 'changes', kind: 'changes', title: item.title, files }]
+    if (tab.kind === 'new') return [{ ...tab, title: newTabTitle }]
+    if (source && tab.kind === 'files') return [{ ...tab, kind: 'files', id: 'files', title: filesTitle }]
+    if (source && tab.kind === 'file') return [{ ...tab, title: basename(tab.path) }]
+    return []
+  })
+  const currentId = tabs.some((tab) => tab.id === sidePanel.activeTabId) ? sidePanel.activeTabId : 'new'
+  const hasNew = tabs.some((tab) => tab.kind === 'new')
+  if (currentId === 'new' && !hasNew) tabs.push({ id: 'new', kind: 'new', title: newTabTitle })
+  return (
+    <PanelTabs
+      tabs={tabs}
+      currentId={currentId}
+      onSelect={sidePanel.selectTab}
+      onCloseTab={(id) => (id === 'new' && !hasNew ? sidePanel.close() : sidePanel.closeTab(id))}
+      onMoveTab={sidePanel.moveTab}
+      onNewTab={sidePanel.showNew}
+      onClosePanel={sidePanel.close}
+      actions={
+        showingChanges ? (
+          <ChangesRefreshButton refreshing={refreshing} onRefresh={workspaceChanges.refresh} />
+        ) : source && tree && active?.kind === 'files' ? (
+          <FilesActions
+            refreshing={[...tree.folders.values()].some((folder) => folder.pending)}
+            canCollapse={tree.expanded.size > 0}
+            refresh={() => source.refreshFiles(selected)}
+            collapse={() => source.collapseFolders(selected)}
+          />
+        ) : null
+      }
+    >
+      {sidePanel.fileLimitReached ? <FileTabNotice message={fileTabLimitNotice} /> : null}
+      {showingChanges ? (
+        <ChangesPanel
+          key={selected}
+          workspace
+          inTab
+          state={workspaceChangesView(current)}
+          refreshing={refreshing}
+          onClose={sidePanel.close}
+          onRetry={workspaceChanges.refresh}
+          onOpenFile={source ? (path, deleted) => sidePanel.showFile({ path, deleted }) : undefined}
+        />
+      ) : active?.kind === 'files' && source && tree ? (
+        <FileTree
+          key={selected}
+          state={workspaceTreeView(tree, current)}
+          initialScrollTop={tree.scrollTop}
+          onScrollTop={(top) => source.rememberTreeScroll(selected, top)}
+          onToggle={(row) => source.toggleFolder(selected, row.id)}
+          onOpen={openRow}
+          onRetry={() => source.refreshFiles(selected)}
+        />
+      ) : active?.kind === 'file' && source ? (
+        <FileViewer
+          key={JSON.stringify([selected, active.path])}
+          view={workspaceFileView(active, preview, editor, tree?.unavailable)}
+          position={{
+            anchor: preview?.anchor,
+            reveal:
+              active.line === undefined ||
+              !preview?.result ||
+              preview.pending ||
+              preview.positionedReveal !== (active.reveal ?? 0) ||
+              preview.handledReveal === (active.reveal ?? 0)
+                ? undefined
+                : (active.reveal ?? 0),
+            remember: (anchor, reveal) => source.rememberFilePosition(selected, active.path, anchor, reveal)
+          }}
+          onWrapChange={(wrap) => source.setWrap(selected, active.path, wrap)}
+          onModeChange={(mode) => source.setMode(selected, active.path, mode)}
+          onRetry={() => source.refreshFile(selected, active.path)}
+          onOpenInEditor={
+            controller.source.editor ? () => controller.openEditor({ path: active.path, line: active.line }) : undefined
+          }
+        />
+      ) : (
+        <PanelOpenPage
+          items={
+            tree
+              ? [item, { id: 'files', title: filesTitle, summary: basename(tree.workspace ?? '') || unnamedWorkspace }]
+              : [item]
+          }
+          onOpen={sidePanel.showTool}
+        />
+      )}
+    </PanelTabs>
+  )
+}

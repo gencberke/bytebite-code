@@ -282,21 +282,17 @@ for visible slices.
    affected app contract tests. Cover non-Git and managed workspaces,
    nested paths, hostile path input and redirects, stale workspace and
    revision, large folders, encodings, position coverage and long lines.
-3. **Files and viewer.** Use both slices. Prototype Headless Tree with
-   TanStack Virtual first and Pierre Trees as the fallback. Prototype
-   Pierre Diffs' existing `CodeView` for text. In the real Tauri app on
-   native WebKit, demonstrate a normal tree-to-file journey, correct keyboard
-   and screen-reader focus across windowing and page boundaries, failed
-   folder load and Retry, refresh with a preserved anchor, and a large
-   folder with bounded retained rows. For `CodeView`, show a position,
-   a long line with wrap on and off, a large plain-text window, and content
-   change during refresh without a scroll jump. Compare light, dark and
-   narrow views to GEN-250. Record measured time, memory and bundle impact
-   with the test inputs, versions, licenses, theming fit and integration
-   code required in the [libraries table](../architecture.md#libraries-for-generic-interface-work)
-   before adoption. Run the affected app/component tests and
-   `pnpm check:ui`. Preserve working Changes and editor routes while
-   prototyping.
+3. **Files and viewer.** Files and Changes open workspace files in read-only
+   tabs. Files windows fixed-height rows and loads folders in pages. The
+   viewer uses the installed Pierre Diffs `CodeView` for complete text and
+   plain rows for large windows. For a positioned open, the renderer first
+   queries without a range. It assembles complete text before highlighting
+   the range, or requests a positioned large window. Native WebKit verification
+   is pending for the tree-to-file journey, page-boundary focus and Retry,
+   large folders, position reveals, long lines with wrap on and off, and
+   refresh with a preserved reading anchor. Compare light, dark and narrow
+   views to GEN-250 and record timing, memory and bundle impact with the
+   [library evaluation](../architecture.md#libraries-for-generic-interface-work).
 4. **Conversation links and General settings.** Connect only once the viewer
    works. Test real Codex and Claude Code output fixtures through the native
    conversation path, including absolute and relative references, position,

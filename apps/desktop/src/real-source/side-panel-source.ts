@@ -25,7 +25,7 @@ export class RealSidePanels implements SidePanelSource {
   snapshot(snapshot: SettingsSnapshot) {
     if (snapshot.sequence < this.sequence || this.pending) return
     this.sequence = snapshot.sequence
-    this.set(sidePanelsFromSetting(snapshot.settings.find((setting) => setting.key === key)?.value))
+    this.adopt(snapshot.settings.find((setting) => setting.key === key)?.value)
   }
 
   /** A change of the side panels setting; `undefined` is its removal, which closes every panel. */
@@ -33,6 +33,10 @@ export class RealSidePanels implements SidePanelSource {
     if (sequence <= this.sequence) return
     this.sequence = sequence
     if (this.pending) return
+    this.adopt(value)
+  }
+
+  private adopt(value: unknown) {
     const next = sidePanelsFromSetting(value)
     // A late save echo must not discard a New tab that is still open in this window.
     const current = sidePanelsFromSetting(this.panels)
@@ -60,7 +64,13 @@ export class RealSidePanels implements SidePanelSource {
       this.pending -= 1
     }
     this.saveQueue = this.saveQueue
-      .then(() => this.submit({ kind: 'saveSetting', commandId: this.commandId(), setting: { key, value: panels } }))
+      .then(() =>
+        this.submit({
+          kind: 'saveSetting',
+          commandId: this.commandId(),
+          setting: { key, value: sidePanelsFromSetting(panels) }
+        })
+      )
       .then(settled, settled)
     this.set(panels)
   }

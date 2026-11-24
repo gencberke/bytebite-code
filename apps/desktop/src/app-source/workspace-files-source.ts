@@ -1,0 +1,52 @@
+import type { WorkspaceDirectoryPage, WorkspaceFileRead } from '../generated/contracts'
+
+export type MarkdownMode = 'source' | 'preview'
+export type FileTarget = { path: string; line?: number; endLine?: number; reveal?: number; deleted?: boolean }
+export type VisibleWorkspaceFiles =
+  { sessionId: string; kind: 'files' } | ({ sessionId: string; kind: 'file' } & FileTarget)
+
+export type DirectoryRead = {
+  page?: WorkspaceDirectoryPage
+  pending: boolean
+  error?: WorkspaceDirectoryPage['outcome']
+  retryMore?: boolean
+}
+export type ReadingAnchor = { line: number; offset: number; left: number }
+export type FileRead = {
+  result?: WorkspaceFileRead
+  pending: boolean
+  deleted?: boolean
+  failed?: boolean
+  wrap: boolean
+  mode: MarkdownMode
+  anchor?: ReadingAnchor
+  handledReveal?: number
+  positionedReveal?: number
+}
+
+export interface WorkspaceFilesSource {
+  subscribe(listener: () => void): () => void
+  version(): number
+  tree(sessionId: string): {
+    workspace?: string
+    unavailable?: boolean
+    folders: ReadonlyMap<string, DirectoryRead>
+    expanded: ReadonlySet<string>
+    selected?: string
+    scrollTop: number
+  }
+  file(sessionId: string, path: string): FileRead | undefined
+  setVisible(target?: VisibleWorkspaceFiles): void
+  invalidateSession(sessionId: string): void
+  refreshFiles(sessionId: string): void
+  refreshFile(sessionId: string, path: string): void
+  toggleFolder(sessionId: string, path: string): void
+  collapseFolders(sessionId: string): void
+  loadMore(sessionId: string, path: string): void
+  refreshFolder(sessionId: string, path: string): void
+  selectPath(sessionId: string, path: string): void
+  rememberTreeScroll(sessionId: string, top: number): void
+  setWrap(sessionId: string, path: string, wrap: boolean): void
+  setMode(sessionId: string, path: string, mode: MarkdownMode): void
+  rememberFilePosition(sessionId: string, path: string, anchor: ReadingAnchor | undefined, reveal?: number): void
+}

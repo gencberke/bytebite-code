@@ -1,9 +1,10 @@
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, FileText } from 'lucide-react'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { FileChangeDiff } from '@/components/session-timeline/file-change-diff'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { DiffLines } from '@/components/session-timeline/diff-lines'
 import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
@@ -26,11 +27,19 @@ type ChangedFileSectionProps = {
   expanded: boolean
   onExpandedChange: (expanded: boolean) => void
   wrap: boolean
+  onOpenFile?: () => void
   onLoadDiff?: () => void
 }
 
 /** One file in the changes panel: a sticky header that folds its patch. */
-export function ChangedFileSection({ file, expanded, onExpandedChange, wrap, onLoadDiff }: ChangedFileSectionProps) {
+export function ChangedFileSection({
+  file,
+  expanded,
+  onExpandedChange,
+  wrap,
+  onLoadDiff,
+  onOpenFile
+}: ChangedFileSectionProps) {
   const { name, directory } = splitPath(file.path)
   const mark = status[file.change]
 
@@ -67,6 +76,11 @@ export function ChangedFileSection({ file, expanded, onExpandedChange, wrap, onL
           {file.layerLabel ? <span className="shrink-0 text-muted-foreground">{file.layerLabel}</span> : null}
           {!file.availability ? <ChangeCounts additions={file.additions} deletions={file.deletions} /> : null}
         </RowButton>
+        {onOpenFile ? (
+          <IconButton size="xs" label="Open file" onClick={onOpenFile} className="mr-1 shrink-0 text-muted-foreground">
+            <FileText />
+          </IconButton>
+        ) : null}
         {file.patch ? <CopyButton text={file.patch} label="Copy diff" className="mr-1 shrink-0" /> : null}
       </div>
       {expanded ? (

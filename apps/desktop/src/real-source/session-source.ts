@@ -9,6 +9,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { AttachmentDragEvent } from '@/app-source/attachment-source'
 import { RealAttachments } from './attachment-source'
+import { RealWorkspaceFiles } from './workspace-files-source'
 import { RealWorkspaceChanges } from './workspace-changes-source'
 import { SettingsStore } from './settings-store'
 import { RealDiagnostics } from './diagnostics-source'
@@ -96,6 +97,12 @@ export function createRealSessionSource(): SessionSource & {
     () => invoke('read_settings'),
     () => crypto.randomUUID()
   )
+  const workspaceFiles = new RealWorkspaceFiles(
+    (request) => invoke('read_workspace_directory', { request }),
+    (request) => invoke('read_workspace_file', { request }),
+    settingsStore.sidePanels,
+    settingsStore.markdownMode
+  )
   const diagnostics = new RealDiagnostics(() => invoke('read_local_error_log'))
   const backgroundTasks = new RealBackgroundTasks(
     (sessionId, lookup) => invoke('read_background_tasks', { sessionId, ...lookup }),
@@ -141,11 +148,13 @@ export function createRealSessionSource(): SessionSource & {
       }
     },
     workspaceChanges,
+    workspaceFiles,
     commandId: () => crypto.randomUUID(),
     submit,
     captureAttachedDraft,
     connect(observer) {
       if (closed) throw new Error('Session source is closed.')
+      const unsubscribeFiles = workspaceFiles.start()
       let synchronizeSettings = true
       const connection = connectEngine(
         (snapshot, change) => {
@@ -161,6 +170,7 @@ export function createRealSessionSource(): SessionSource & {
           const workChanged = workControl.update(snapshot, false, change)
           conversation.snapshot(snapshot)
           workspaceChanges.snapshot(snapshot)
+          workspaceFiles.snapshot(snapshot)
           observer.snapshot(snapshot)
           backgroundTasks.snapshot(snapshot)
           if (workChanged) workControl.publish()
@@ -175,12 +185,14 @@ export function createRealSessionSource(): SessionSource & {
           conversation.event(event)
           observer.event(event)
           workspaceChanges.event(event)
+          workspaceFiles.event(event)
           backgroundTasks.event(event)
         },
         () => {
           synchronizeSettings = true
           conversation.resync()
           workspaceChanges.resync()
+          workspaceFiles.resync()
           backgroundTasks.resync()
           observer.resync()
         },
@@ -205,6 +217,8 @@ export function createRealSessionSource(): SessionSource & {
           workControl.close()
           conversation.close()
           workspaceChanges.close()
+          unsubscribeFiles()
+          workspaceFiles.close()
           backgroundTasks.close()
         }
       }

@@ -33,7 +33,18 @@ function tabFromSetting(value: unknown): SidePanelTab | undefined {
   const { kind, path } = tab
   if (kind === 'new') return newPanelTab
   if (kind === 'changes' || kind === 'files') return { id: kind, kind }
-  if (kind !== 'file' || typeof path !== 'string' || !path) return
+  if (
+    kind !== 'file' ||
+    typeof path !== 'string' ||
+    !path ||
+    tab.transient === true ||
+    path.startsWith('/') ||
+    path.startsWith('\\\\') ||
+    path.includes('://') ||
+    path.includes('\0') ||
+    path.split('/').includes('..')
+  )
+    return
   const line = position(tab.line)
   const endLine = position(tab.endLine)
   return {

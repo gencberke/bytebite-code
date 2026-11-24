@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
+import { showFileTab } from '../src/components/side-panel/side-panels'
+import type { ListWorkspaceDirectoryRequest, ReadWorkspaceFileRequest } from '../src/generated/contracts'
 
 registerHooks({
   load(url, context, nextLoad) {
@@ -18,6 +20,8 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
   window.HTMLElement.prototype.scrollIntoView = function () {
     const id = this.querySelector<HTMLElement>('[data-panel-tab]')?.dataset.panelTab ?? this.dataset.panelTab
     if (id) scrolled.push(id)
+    const tree = this.closest('[role=tree]')
+    if (tree && this.parentElement?.style.top) tree.scrollTop = Number.parseInt(this.parentElement.style.top, 10)
   }
   window.HTMLElement.prototype.scrollTo = () => {}
   const resizeObservers = new Map<Element, () => void>()
@@ -26,6 +30,10 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
     observe(target: Element) {
       resizeObservers.set(target, this.callback)
     }
+    unobserve(target: Element) {
+      resizeObservers.delete(target)
+    }
+
     disconnect() {}
   }
   window.matchMedia = ((query: string) => ({
@@ -37,6 +45,12 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
   const globals = Object.entries({
     window,
     document,
+    Document: window.Document,
+    SVGElement: window.SVGElement,
+    CSSStyleSheet: class {
+      replaceSync() {}
+    },
+    IntersectionObserver: ResizeObserverStub,
     navigator: window.navigator,
     HTMLElement: window.HTMLElement,
     Element: window.Element,
@@ -63,8 +77,80 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
   const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
   const { ScriptedEngine, openRealController, settle } = await import(harnessUrl)
   const engine = new ScriptedEngine()
-  engine.addSession('a')
-  engine.addSession('b')
+  engine.addSession('a', { summary: { workspace: '/workspace' } })
+  engine.addSession('b', { summary: { workspace: '/workspace' } })
+  let folderFailed = false
+  const entry = (path: string, kind = 'file') => ({ name: path.split('/').at(-1), path, kind, ignored: 'notIgnored' })
+  engine.handlers.set('read_workspace_directory', ({ request }: { request: ListWorkspaceDirectoryRequest }) => {
+    const { path, cursor, sessionId } = request
+    const ready = path !== 'nested' || folderFailed
+    if (!ready) folderFailed = true
+    const entries =
+      path === 'nested'
+        ? [entry('nested/note.md')]
+        : cursor
+          ? [entry('tail.txt')]
+          : [
+              entry('nested', 'directory'),
+              entry('added.ts'),
+              entry('deleted.txt', 'deleted'),
+              entry('link', 'symlink'),
+              ...Array.from({ length: 100 }, (_, index) => entry(`row-${index}.txt`)),
+              entry('summary.md'),
+              entry('untracked.ts')
+            ]
+    return {
+      sessionId,
+      path,
+      workspaceBinding: 'binding',
+      revision: 'directory',
+      entries: ready ? entries : [],
+      outcome: ready ? 'ready' : 'ioError',
+      nextCursor: path || cursor ? null : 'page-2',
+      totalKnown: entries.length
+    }
+  })
+  engine.handlers.set('read_workspace_file', ({ request }: { request: ReadWorkspaceFileRequest }) => {
+    const text = request.path.endsWith('.md')
+      ? '# File notes\n\n![external](https://example.invalid/image.png)\n\n- [x] done\n\n<img src="https://example.invalid/raw.png">'
+      : 'const value = 1;\n'
+    const { sessionId, path } = request
+    const totalLines = text.split('\n').length
+    return {
+      sessionId,
+      path,
+      workspaceBinding: 'binding',
+      revision: 'file',
+      sizeBytes: text.length,
+      content:
+        path === 'deleted.txt'
+          ? { kind: 'missing' }
+          : path === 'tail.txt'
+            ? {
+                kind: 'textWindow',
+                text: 'partial',
+                startLine: 1,
+                endLine: 1,
+                partialLine: true,
+                eof: false,
+                clampedLine: null,
+                beyondScanLimit: false,
+                limitReason: 'sizeLimit'
+              }
+            : {
+                kind: 'textComplete',
+                text,
+                startByte: 0,
+                endByte: text.length,
+                startLine: 1,
+                endLine: totalLines,
+                totalLines,
+                eof: true,
+                clampedLine: null,
+                nextCursor: null
+              }
+    }
+  })
   engine.handlers.set(
     'read_workspace_changes',
     ({ sessionId, countsOnly }: { sessionId?: string; countsOnly?: boolean }) => ({
@@ -84,7 +170,19 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
             message: null,
             additions: 4,
             deletions: 2
-          }
+          },
+          ...[
+            { path: 'nested/note.md', layer: 'unstaged', change: 'modified' },
+            { path: 'added.ts', layer: 'staged', change: 'added' },
+            { path: 'untracked.ts', layer: 'untracked', change: 'added' }
+          ].map((file) => ({
+            ...file,
+            availability: 'ready',
+            additions: 0,
+            deletions: 0,
+            patch: null,
+            message: null
+          }))
         ]
       }
     })
@@ -130,8 +228,8 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
     assert.equal(active(), undefined, 'first visit starts closed')
     await click(button('Show side panel'))
     const page = find('[data-slot="panel-open-page"]')
-    assert.equal(page.querySelectorAll('button').length, 1)
-    assert.match(page.textContent ?? '', /Changes.*1 file.*4 added, 2 removed/)
+    assert.equal(page.querySelectorAll('button').length, 2)
+    assert.match(page.textContent ?? '', /Changes.*4 files.*4 added, 2 removed.*Files.*workspace/)
     assert.equal(
       engine.calls.find(({ name }: { name: string }) => name === 'read_workspace_changes')?.args.countsOnly,
       true
@@ -144,7 +242,7 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
     await click(tile, 0)
     assert.equal(document.activeElement, tab('changes'))
     assert.deepEqual(order(), ['changes'])
-    assert.equal(tab('changes').getAttribute('aria-label'), 'Changes, 1 file')
+    assert.equal(tab('changes').getAttribute('aria-label'), 'Changes, 4 files')
     assert.match(find('[data-slot="changes-panel"]').textContent ?? '', /details\.md/)
     assert.equal(button('Refresh changes').disabled, false)
     assert.equal(button('Refresh changes').closest('[data-slot="changes-panel"]'), null)
@@ -240,6 +338,86 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
       await settle()
     })
     assert.equal(active(), 'changes')
+
+    await click(button('Open file'))
+    assert.equal(active(), 'file:details.md')
+    assert.ok(find('[data-slot="file-viewer"]').textContent?.includes('details.md'))
+    const code = find('diffs-container')
+    assert.match(code.shadowRoot?.textContent ?? '', /# File notes/)
+    await click(button('Wrap lines'))
+    assert.equal(button('Wrap lines').getAttribute('aria-pressed'), 'true')
+    await click(button('Preview Markdown'))
+    assert.match(find('[data-slot="file-viewer"]').textContent ?? '', /File notes.*external.*done/s)
+    assert.equal(maybe('[data-slot="file-viewer"] img'), null)
+    assert.ok(maybe('[role="checkbox"][disabled]'))
+
+    await interact(() => {
+      const panels = app.source.sidePanels!
+      panels.save(showFileTab(panels.read(), 'b', { path: 'details.md', line: 3, endLine: 4 }))
+    })
+    const highlighted = find('diffs-container').shadowRoot?.querySelectorAll('[data-line][data-selected-line]')
+    assert.deepEqual(
+      [...(highlighted ?? [])].map((line) => line.getAttribute('data-line')),
+      ['3', '4']
+    )
+    assert.equal(button('Preview Markdown').getAttribute('aria-pressed'), 'false')
+    assert.equal(button('Wrap lines').getAttribute('aria-pressed'), 'true')
+
+    await click(button('New tab'))
+    await click(find('[data-slot="panel-open-page"] li:nth-child(2) button'))
+    assert.equal(active(), 'files')
+    const tree = find('[role="tree"]')
+    const row = (id: string) => find(`[data-row-id="${id}"]`)
+    assert.ok(tree.querySelectorAll('[role="treeitem"]').length < 30)
+    assert.match(row('added.ts').textContent ?? '', /Added/)
+    assert.match(row('deleted.txt').textContent ?? '', /Deleted/)
+    assert.match(row('link').textContent ?? '', /unavailable symlink/)
+    assert.match(row('nested').textContent ?? '', /contains changes/)
+    await click(row('link'))
+    assert.equal(active(), 'files')
+    await interact(() => row('nested').focus())
+    await key(row('nested'), 'ArrowRight')
+    const failed = [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((element) =>
+      element.textContent?.includes('Could not read this folder')
+    )
+    assert.ok(failed)
+    await click(failed)
+    assert.match(row('nested/note.md').textContent ?? '', /Modified/)
+    await click(button('Collapse all folders'))
+    assert.equal(maybe('[data-row-id="nested/note.md"]'), null)
+    await click(row('deleted.txt'))
+    assert.match(find('[data-slot="file-viewer"]').textContent ?? '', /Deleted from the workspace/)
+    await click(tab('files'))
+    await interact(() => row('deleted.txt').focus())
+    await key(row('deleted.txt'), 'End')
+    const boundary = document.activeElement as HTMLElement
+    assert.match(boundary.textContent ?? '', /Load more/)
+    await key(boundary, 'ArrowUp')
+    assert.match(document.activeElement?.textContent ?? '', /Untracked/)
+    await key(document.activeElement!, 'End')
+    await key(document.activeElement!, 'Enter')
+    assert.equal(document.activeElement, row('tail.txt'))
+    await key(row('tail.txt'), 'Enter')
+    assert.match(
+      find('[data-slot="file-viewer"]').textContent ?? '',
+      /Lines 1–1 of a large file.*Only part of a long line/s
+    )
+
+    await interact(() => {
+      const panels = app.source.sidePanels!.read()
+      const panel = panels.b!
+      const extra = Array.from({ length: 29 }, (_, index) => ({
+        kind: 'file' as const,
+        id: `file:extra-${index}`,
+        path: `extra-${index}`
+      }))
+      app.source.sidePanels!.save({ ...panels, b: { ...panel, activeTabId: 'files', tabs: [...panel.tabs, ...extra] } })
+    })
+    await click(row('added.ts'))
+    assert.equal(active(), 'files')
+    assert.match(find('[data-slot="panel-tabs"] [role="status"]').textContent ?? '', /Close a file tab/)
+    await click(row('deleted.txt'))
+    assert.equal(active(), 'file:deleted.txt', 'existing files can still be opened at the cap')
   } finally {
     await act(async () => root.unmount())
     app.close()

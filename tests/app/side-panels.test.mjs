@@ -29,7 +29,6 @@ test('visibility, tab order and active tab are independent per Session and survi
   panels = showNewPanelTab(panels, 'b')
 
   const restored = sidePanelsFromSetting(JSON.parse(JSON.stringify(panels)))
-  assert.deepEqual(restored, panels)
   assert.deepEqual(ids(restored.a), ['files', 'changes'])
   assert.equal(restored.a.open, false)
   assert.equal(restored.a.activeTabId, 'files')
@@ -96,11 +95,14 @@ test('the file tab limit lets an existing path reopen and preserves its last pos
   assert.equal(panels.a.activeTabId, 'file:file-0')
   assert.equal(panels.a.tabs[0].line, 1)
   panels = showFileTab(panels, 'a', { path: 'file-0', line: 5, endLine: 6 })
-  assert.deepEqual(panels.a.tabs[0], { id: 'file:file-0', kind: 'file', path: 'file-0', line: 5, endLine: 6 })
+  const first = panels.a.tabs[0].reveal
+  panels = showFileTab(panels, 'a', { path: 'file-0', line: 5, endLine: 6 })
+  assert.notEqual(panels.a.tabs[0].reveal, first, 'opening the same position requests a new reveal')
   const restored = sidePanelsFromSetting({
     a: { ...panels.a, tabs: [...panels.a.tabs, { kind: 'file', path: 'extra' }] }
   })
-  assert.deepEqual(restored, panels)
+  assert.deepEqual(ids(restored.a), ids(panels.a))
+  assert.deepEqual(restored.a.tabs[0], { id: 'file:file-0', kind: 'file', path: 'file-0', line: 5, endLine: 6 })
 })
 
 test('deleting a Session prunes its saved panel even without another tab action', () => {

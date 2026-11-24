@@ -1,3 +1,4 @@
+import type { WorkspaceFilesSource } from './workspace-files-source'
 import type { BackgroundTasksSource } from './background-tasks-source'
 import type { Command, CommandReceipt, EngineEvent, SessionControl, Snapshot } from '../generated/contracts'
 import type { HistoryReader } from './history-reader'
@@ -57,6 +58,7 @@ export interface SessionSource {
   readonly workspaces?: WorkspaceSource
   readonly workControl?: WorkControlSource
   readonly providers?: ProviderSource
+  readonly workspaceFiles?: WorkspaceFilesSource
   readonly workspaceChanges?: WorkspaceChangesSource
   readonly settings?: SettingsSource
   readonly appearance?: AppearanceSource
