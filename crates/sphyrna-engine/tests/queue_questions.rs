@@ -1047,10 +1047,19 @@ async fn stop_fences_a_queued_dispatch_still_checking_the_version() {
 
 impl Harness {
     fn settled(&self, session: &str, turns: usize) -> bool {
-        let control = self.engine.read_session_control(session).unwrap();
-        self.session(session).turns.len() == turns
-            && !control.latest_turn.unwrap().status.is_active()
-            && !control.runtime_present
+        // The count and the latest Turn come from one read, so a queued Turn that starts between
+        // two reads is not taken for a settled one. The runtime is read afterwards.
+        let detail = self.session(session);
+        detail.turns.len() == turns
+            && detail
+                .turns
+                .last()
+                .is_some_and(|turn| !turn.status.is_active())
+            && !self
+                .engine
+                .read_session_control(session)
+                .unwrap()
+                .runtime_present
     }
     fn stop(&self, command: &str, session: &str) -> CommandReceipt {
         let turn = self.session(session).turns.last().unwrap().id.clone();
