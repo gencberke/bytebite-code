@@ -44,6 +44,12 @@ type ChangesPanelProps = {
   onInitializeGit?: () => void
   onRetry?: () => void
   onLoadDiff?: (path: string) => void
+  /**
+   * Pending design (GEN-250): shown in the side panel's Changes tab, whose strip names it and
+   * holds Close and Refresh, so the panel's own header is left out. Everything below it is
+   * unchanged.
+   */
+  inTab?: boolean
 }
 
 /**
@@ -64,7 +70,8 @@ export function ChangesPanel({
   onLoadDiff,
   workspace = false,
   refreshing = false,
-  onRefresh
+  onRefresh,
+  inTab = false
 }: ChangesPanelProps) {
   const scope = scopes.find((candidate) => candidate.id === scopeId) ?? scopes[0]
   const files = state.kind === 'ready' ? state.files : []
@@ -86,49 +93,51 @@ export function ChangesPanel({
 
   return (
     <div data-slot="changes-panel" className="flex min-h-0 flex-1 flex-col">
-      <header
-        data-tauri-drag-region
-        className={cn('flex h-bar shrink-0 items-center gap-1 pr-1.5', onBack ? 'pl-1.5' : 'pl-3')}
-      >
-        {onBack ? (
-          <PanelIconButton size="sm" label="Side panel tools" onClick={onBack}>
-            <ChevronLeft />
+      {inTab ? null : (
+        <header
+          data-tauri-drag-region
+          className={cn('flex h-bar shrink-0 items-center gap-1 pr-1.5', onBack ? 'pl-1.5' : 'pl-3')}
+        >
+          {onBack ? (
+            <PanelIconButton size="sm" label="Side panel tools" onClick={onBack}>
+              <ChevronLeft />
+            </PanelIconButton>
+          ) : null}
+          <span className="text-label text-foreground">Changes</span>
+          {workspace ? <span className="ml-1 text-xs text-muted-foreground">Uncommitted</span> : null}
+          {workspace || state.kind === 'no-git' || !scope || !onScopeChange ? null : (
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="sm" className="ml-1 max-w-48">
+                  <span className="truncate">{scope.label}</span>
+                  <ChevronDown />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="w-56">
+                <DropdownMenuRadioGroup value={scope.id} onValueChange={onScopeChange}>
+                  {scopes.map((candidate) => (
+                    <DropdownMenuRadioItem key={candidate.id} value={candidate.id}>
+                      <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
+                      {candidate.detail ? (
+                        <span className="text-xs text-muted-foreground">{candidate.detail}</span>
+                      ) : null}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <div data-tauri-drag-region className="flex-1 self-stretch" />
+          {onRefresh ? (
+            <PanelIconButton size="sm" label="Refresh changes" disabled={refreshing} onClick={onRefresh}>
+              {refreshing ? <Spinner /> : <RefreshCw />}
+            </PanelIconButton>
+          ) : null}
+          <PanelIconButton size="sm" label="Close changes" onClick={onClose}>
+            <X />
           </PanelIconButton>
-        ) : null}
-        <span className="text-label text-foreground">Changes</span>
-        {workspace ? <span className="ml-1 text-xs text-muted-foreground">Uncommitted</span> : null}
-        {workspace || state.kind === 'no-git' || !scope || !onScopeChange ? null : (
-          <DropdownMenu modal={false}>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="ml-1 max-w-48">
-                <span className="truncate">{scope.label}</span>
-                <ChevronDown />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-56">
-              <DropdownMenuRadioGroup value={scope.id} onValueChange={onScopeChange}>
-                {scopes.map((candidate) => (
-                  <DropdownMenuRadioItem key={candidate.id} value={candidate.id}>
-                    <span className="min-w-0 flex-1 truncate">{candidate.label}</span>
-                    {candidate.detail ? (
-                      <span className="text-xs text-muted-foreground">{candidate.detail}</span>
-                    ) : null}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
-        <div data-tauri-drag-region className="flex-1 self-stretch" />
-        {onRefresh ? (
-          <PanelIconButton size="sm" label="Refresh changes" disabled={refreshing} onClick={onRefresh}>
-            {refreshing ? <Spinner /> : <RefreshCw />}
-          </PanelIconButton>
-        ) : null}
-        <PanelIconButton size="sm" label="Close changes" onClick={onClose}>
-          <X />
-        </PanelIconButton>
-      </header>
+        </header>
+      )}
 
       {notice}
       {state.kind === 'ready' && state.truncated ? (

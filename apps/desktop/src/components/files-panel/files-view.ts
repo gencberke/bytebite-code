@@ -1,0 +1,66 @@
+// Pending design (GEN-250, D-62): the side panel's Files tab, a Project file tree with an
+// in-panel, read-only file viewer. Views describe presentation only.
+
+/** A file's uncommitted state, as the Changes tab marks it. */
+export type FileChangeMark = 'modified' | 'added' | 'deleted' | 'untracked'
+
+/**
+ * One visible row of the tree. The tree is a flat list of rows with a depth, the shape a
+ * headless tree (ARIA tree, arrow keys, type-ahead, windowing) hands to its renderer.
+ */
+export type FileTreeRowView = {
+  /** The path from the workspace root; unique. */
+  id: string
+  name: string
+  /** 0 for the workspace's top level. */
+  depth: number
+  kind: 'folder' | 'file'
+  /** Folders only. */
+  expanded?: boolean
+  /** Folders only: its children are being read, or could not be. */
+  children?: 'loading' | 'error'
+  /** Git ignores it: shown quieter, still openable. */
+  ignored?: boolean
+  /** Files: uncommitted changes. Folders: true when something inside has changes. */
+  change?: FileChangeMark | true
+  selected?: boolean
+  /** ARIA position in its folder, which windowing cannot infer from the DOM. */
+  position: number
+  siblings: number
+}
+
+export type FileTreeState =
+  | { kind: 'ready'; rows: FileTreeRowView[] }
+  | { kind: 'loading' }
+  | { kind: 'empty' }
+  | { kind: 'error'; message: string }
+
+/** The external editor named in Settings: "Open in VS Code". */
+export type EditorName = 'VS Code' | 'Cursor' | 'default app'
+
+export type FileLineView = { number: number; text: string; comment?: boolean }
+
+export type FileViewerState =
+  | {
+      kind: 'text'
+      lines: FileLineView[]
+      /** The line or range the link pointed at. */
+      highlight?: { from: number; to: number }
+      /** Beyond the highlighting limit: shown as plain text around the asked line. */
+      plain?: { from: number; to: number }
+    }
+  | { kind: 'markdown'; source: FileLineView[]; text: string; mode: 'source' | 'preview' }
+  | { kind: 'image'; url: string; detail: string }
+  | { kind: 'loading' }
+  | { kind: 'deleted' }
+  | { kind: 'binary'; detail: string }
+  | { kind: 'outside' }
+  | { kind: 'error'; message: string }
+
+export type FileViewerView = {
+  /** From the workspace root, or absolute when outside it. */
+  path: string
+  state: FileViewerState
+  wrap: boolean
+  editor: EditorName
+}
