@@ -28,7 +28,8 @@ export function OpenSessionTimeline({
   modelLabel,
   questions,
   block,
-  savedMessageAttachments
+  savedMessageAttachments,
+  onOpenChanges
 }: {
   controller: SessionController
   view: SelectedSessionView
@@ -37,6 +38,7 @@ export function OpenSessionTimeline({
   modelLabel: ModelLabel
   questions: SessionQuestions
   block: ReturnType<typeof shownBlock>
+  onOpenChanges?: () => void
   savedMessageAttachments: (message: HistoryItem) => ReactNode
 }) {
   const { restartContinuation, error } = view
@@ -68,6 +70,7 @@ export function OpenSessionTimeline({
             key={row.id}
             history={view.timeline!}
             turn={row}
+            onOpenChanges={onOpenChanges}
             active={active}
             continuedTasks={continuedTasks}
             modelLabel={modelLabel}

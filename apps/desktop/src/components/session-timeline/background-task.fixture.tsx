@@ -140,7 +140,7 @@ export const providerOriginSettled = defineFixture({
         answer={<AssistantMessage message={followUpAnswer} showControls />}
         changes={
           <TurnChangesLine
-            changes={{ files: [{ path: 'src/pty/reader.ts', change: 'modified', additions: 1, deletions: 1 }] }}
+            changes={{ fileCount: 1, kind: 'edited', singlePath: 'src/pty/reader.ts', additions: 1, deletions: 1 }}
             onOpen={noop}
           />
         }

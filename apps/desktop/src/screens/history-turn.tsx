@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import type { TurnOverview } from '@/generated/contracts'
+import { TurnChangesLine } from '@/components/session-timeline/turn-changes-line'
 import { SessionTurn } from '@/components/session-timeline/session-turn'
 import { TurnOutcomeNotice } from '@/components/session-timeline/state-notices'
 import { HistoryContent } from '@/components/session-timeline/history-content'
@@ -10,6 +11,7 @@ import { HistoryMessage, HistoryReply } from './history-messages'
 import { HistoryNotices, HistoryOpeningNotice, HistoryPlans, HistoryWork, KeptBackgroundTasks } from './history-work'
 import { SessionBackgroundTaskEnd, StandaloneBackgroundTaskEnds } from './session-background-tasks'
 import { HistoryReceipts } from './history-receipts'
+import { turnChangesView } from './turn-changes-mapping'
 
 const noContinuedTasks: ReadonlySet<string> = new Set()
 
@@ -23,7 +25,8 @@ export function HistoryTurn({
   continuedTasks = noContinuedTasks,
   workFooter,
   artifacts,
-  kept
+  kept,
+  onOpenChanges
 }: {
   history: SessionHistoryState
   turn: TurnOverview
@@ -35,6 +38,7 @@ export function HistoryTurn({
   workFooter?: ReactNode
   artifacts?: ReactNode
   kept?: ReactNode
+  onOpenChanges?: () => void
 }) {
   const sequence = history.turns.sequenceFor(turn.id) ?? 0
   const { status } = turn
@@ -122,6 +126,7 @@ export function HistoryTurn({
               />
             )
           }
+          changes={onOpenChanges && <TurnChangesLine changes={turnChangesView(turn.changes)} onOpen={onOpenChanges} />}
           answer={
             final ? (
               <AnswerReplySlot key={final.id} id={final.id}>

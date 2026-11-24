@@ -1,24 +1,11 @@
 // Drawn words for the pending GEN-250 Turn designs that are not built. The built wording is in
 // `tool-call-wording.ts` and `turn-line.tsx`; a built drawing moves there.
-import type { CalmToolCallView, TurnChangedFileView } from './pending-turn-view'
+import type { CalmToolCallView } from './pending-turn-view'
 
 /** Whole numbers with thousands separators, so large counts stay readable: "12,408". */
-export const countLabel = (n: number) => n.toLocaleString('en-US')
+const countLabel = (n: number) => n.toLocaleString('en-US')
 
 const plural = (n: number, one: string, many: string) => `${countLabel(n)} ${n === 1 ? one : many}`
-
-/**
- * The verb and object of a Turn's changes line. One file names its path; every file created or
- * every file deleted says so; anything else is "Edited".
- */
-export function turnChangesLabel(files: TurnChangedFileView[]): string {
-  const verb = files.every((file) => file.change === 'added')
-    ? 'Created'
-    : files.every((file) => file.change === 'deleted')
-      ? 'Deleted'
-      : 'Edited'
-  return files.length === 1 ? `${verb} ${files[0]!.path}` : `${verb} ${plural(files.length, 'file', 'files')}`
-}
 
 type Family = 'read' | 'list' | 'search' | 'web' | 'create' | 'edit' | 'command' | 'other'
 

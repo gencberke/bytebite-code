@@ -1,7 +1,4 @@
-// Pending GEN-250 composites the owner accepted for now (D-62) that are not built yet: the Turn's
-// changes line, the remaining run wording, command titles, file and reasoning rows and an image in
-// the reply. The Turn line, tables on the canvas and the comma run sentence are built; their
-// states are in `session-turn`, `chat-markdown` and `tool-run`.
+// GEN-250 drawings for Turn changes and the remaining tool rows and wording.
 import { useState, type ReactNode } from 'react'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
@@ -19,6 +16,7 @@ import {
   speedAnswer,
   speedPrompt
 } from './pending-turn-samples'
+import type { TurnChangesSummaryView } from './pending-turn-view'
 import { calmToolRunSummary, commandTitle } from './pending-turn-wording'
 import { ReasoningRow } from './reasoning-row'
 import { SessionTurn } from './session-turn'
@@ -27,7 +25,7 @@ import type { ToolRunView } from './timeline-view'
 import { toolRunSummary } from './tool-call-wording'
 import { ToolLine } from './tool-line'
 import { ToolRun } from './tool-run'
-import { TurnChangesLine } from './turn-changes-line'
+import { TurnChangesLine, type TurnChangesLineView } from './turn-changes-line'
 import { UserMessage } from './user-message'
 
 const noop = () => undefined
@@ -51,6 +49,22 @@ const work = (
 // ---------------------------------------------------------------------------------------------
 // 2. The Turn's changes as one line
 
+function measured({ files }: TurnChangesSummaryView): TurnChangesLineView | undefined {
+  const fileCount = files.length
+  if (fileCount === 0) return undefined
+  return {
+    fileCount,
+    additions: files.reduce((sum, file) => sum + file.additions, 0),
+    deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+    kind: files.every((file) => file.change === 'added')
+      ? 'added'
+      : files.every((file) => file.change === 'deleted')
+        ? 'deleted'
+        : 'edited',
+    singlePath: fileCount === 1 ? files[0]?.path : undefined
+  }
+}
+
 export const changesLine = defineFixture({
   render: () => (
     <ChatFrame>
@@ -60,20 +74,20 @@ export const changesLine = defineFixture({
           bar={lines.settled}
           work={work}
           answer={<AssistantMessage message={{ ...speedAnswer, text: 'Yes, all on the local `main`.' }} />}
-          changes={<TurnChangesLine changes={changes.none} onOpen={noop} />}
+          changes={<TurnChangesLine changes={measured(changes.none)} onOpen={noop} />}
         />
       </Labeled>
       <Labeled name="One file">
-        <TurnChangesLine changes={changes.one} onOpen={noop} />
+        <TurnChangesLine changes={measured(changes.one)} onOpen={noop} />
       </Labeled>
       <Labeled name="Files created">
-        <TurnChangesLine changes={changes.created} onOpen={noop} />
+        <TurnChangesLine changes={measured(changes.created)} onOpen={noop} />
       </Labeled>
       <Labeled name="Many files">
-        <TurnChangesLine changes={changes.many} onOpen={noop} />
+        <TurnChangesLine changes={measured(changes.many)} onOpen={noop} />
       </Labeled>
       <Labeled name="Large counts">
-        <TurnChangesLine changes={changes.large} onOpen={noop} />
+        <TurnChangesLine changes={measured(changes.large)} onOpen={noop} />
       </Labeled>
     </ChatFrame>
   )

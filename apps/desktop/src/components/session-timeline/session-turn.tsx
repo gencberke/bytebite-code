@@ -12,7 +12,7 @@ type SessionTurnProps = {
   kept?: ReactNode
   /** The final reply, always visible. */
   answer?: ReactNode
-  /** The Turn's changes as one line under the reply (pending design; the app passes none yet). */
+  /** The Turn's measured changes, below the reply. */
   changes?: ReactNode
   /** Work outcomes shown below the answer and changes, even when folded. */
   footer?: ReactNode

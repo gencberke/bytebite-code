@@ -32,7 +32,10 @@ fixtures, and their native fixture/app comparison is outstanding. The sidebar
 background state, held queue, conversation task rows and provider-origin end
 lines ([GEN-71](https://linear.app/gencberke/issue/GEN-71)), and the Session
 inspector ([GEN-255](https://linear.app/gencberke/issue/GEN-255)) are wired to
-real data and await native comparison against `7c427ac`. The M1 inspector
+real data and await native comparison against `7c427ac`. The
+[GEN-251](https://linear.app/gencberke/issue/GEN-251) changed-files line uses
+the approved `session-timeline/pending-turn:changesLine` and opens the
+Session’s current Changes view. Native comparison is outstanding. The M1 inspector
 omits MCP servers and Outputs because neither has an engine source. The remaining
 surfaces are compared with this revision when their issues build them.
 The approved tool list (`app-shell:sidePanelTools`) stays the baseline until

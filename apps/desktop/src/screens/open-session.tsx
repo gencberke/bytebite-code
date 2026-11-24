@@ -21,6 +21,7 @@ export function OpenSession({
   notices,
   modelLabelFor,
   savedMessageAttachments,
+  onOpenChanges,
   onInspect,
   versionWarnings,
   composer
@@ -32,6 +33,7 @@ export function OpenSession({
   managed: boolean
   notices: ReactNode
   modelLabelFor: (defaultInstance?: string) => ModelLabel
+  onOpenChanges?: () => void
   savedMessageAttachments: (message: HistoryItem) => ReactNode
   onInspect: (target: AttachmentPreviewTarget) => void
   versionWarnings: VersionWarnings
@@ -60,6 +62,7 @@ export function OpenSession({
           modelLabel={modelLabel}
           questions={questions}
           block={block}
+          onOpenChanges={onOpenChanges}
           savedMessageAttachments={savedMessageAttachments}
         />
       }

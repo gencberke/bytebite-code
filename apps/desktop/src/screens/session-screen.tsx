@@ -330,6 +330,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                   managed={managed}
                   notices={notices}
                   modelLabelFor={modelLabelFor}
+                  onOpenChanges={workspaceChanges ? () => sidePanel.showTool('changes') : undefined}
                   savedMessageAttachments={inspection.savedMessageAttachments}
                   onInspect={inspection.inspect}
                   versionWarnings={versionWarnings}
