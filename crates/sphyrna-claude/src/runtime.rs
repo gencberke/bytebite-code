@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use sphyrna_provider::RuntimeRegistry;
 use sphyrna_runtime::{
-    Input, Job, JsonlReadFailure, JsonlReader, JsonlWriteFailure, Output, encode_jsonl_line,
+    Input, Job, JsonlReadFailure, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
     write_jsonl_line,
 };
 use std::{path::Path, sync::Arc, time::Duration};
@@ -10,7 +10,7 @@ use tokio::time::timeout;
 pub struct Runtime {
     pub job: Job,
     input: Option<Input>,
-    output: JsonlReader<Output>,
+    output: RuntimeOutput,
     transport_failed: bool,
 }
 impl Runtime {
@@ -26,7 +26,7 @@ impl Runtime {
         Ok(Self {
             job,
             input: Some(input),
-            output: JsonlReader::new(output),
+            output: RuntimeOutput::new(output),
             transport_failed: false,
         })
     }
@@ -51,18 +51,36 @@ impl Runtime {
             .output
             .read_frame()
             .await
-            .map_err(|failure| match failure {
-                JsonlReadFailure::Io(e) => {
-                    self.transport_failed = true;
-                    format!("Claude output: {e}")
-                }
-                JsonlReadFailure::Closed => {
-                    self.transport_failed = true;
-                    "Claude ended without a result".into()
-                }
-                JsonlReadFailure::Oversized => "Claude protocol frame exceeds 8 MiB".into(),
-            })?;
+            .map_err(|failure| self.read_error(failure))?;
         serde_json::from_slice(&bytes).map_err(|e| format!("Claude protocol: invalid JSON: {e}"))
+    }
+    fn read_error(&mut self, failure: JsonlReadFailure) -> String {
+        match failure {
+            JsonlReadFailure::Io(e) => {
+                self.transport_failed = true;
+                format!("Claude output: {e}")
+            }
+            JsonlReadFailure::Closed => {
+                self.transport_failed = true;
+                "Claude ended without a result".into()
+            }
+            JsonlReadFailure::Oversized => "Claude protocol frame exceeds 8 MiB".into(),
+        }
+    }
+    pub async fn discard_before_prompt(&mut self) -> Result<(), String> {
+        self.output
+            .discard_before_prompt()
+            .await
+            .map_err(|failure| self.read_error(failure))
+    }
+    pub async fn start_idle(&mut self) {
+        self.output.start_idle().await;
+    }
+    pub async fn wait_for_exit(&mut self) -> String {
+        match self.output.wait_for_exit(&self.job).await {
+            JsonlReadFailure::Closed => "Claude runtime exited".into(),
+            failure => self.read_error(failure),
+        }
     }
     pub async fn initialize(&mut self) -> Result<Value, String> {
         self.write(&json!({"type":"control_request","request_id":"sphyrna:init","request":{"subtype":"initialize"}})).await?;
@@ -108,8 +126,16 @@ impl Runtime {
     pub fn close(&mut self) {
         self.input.take();
     }
+    pub async fn drain(&mut self) {
+        let _ = self.output.discard_until_eof().await;
+    }
     pub async fn cleanup(&mut self) -> Result<(), String> {
         self.close();
-        self.job.cleanup_async().await
+        let cleanup = self.job.cleanup_async();
+        tokio::pin!(cleanup);
+        tokio::select! {
+            result = &mut cleanup => result,
+            _ = self.output.discard_until_eof() => cleanup.await,
+        }
     }
 }

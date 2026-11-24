@@ -5,6 +5,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use sphyrna_contracts::{ModelSelection, TurnUsage, WorkModes};
+use std::future::Future;
 use std::{
     path::PathBuf,
     sync::{
@@ -86,6 +87,12 @@ pub trait ProviderRuntime: Send {
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Option<TurnEnd>, String>;
 
+    /// Drain runtime-level frames and report a connection or process end.
+    /// Cancel-safe: an explicit close can take over the reader at any time.
+    async fn wait_for_exit(&mut self) -> String {
+        std::future::pending().await
+    }
+
     async fn failure_detail(&mut self) -> Option<String> {
         None
     }
@@ -100,13 +107,49 @@ pub struct RuntimeClosed {
     pub cleanup: Result<(), String>,
 }
 
+/// Wait with no active Turn. Process loss and explicit close share the same
+/// cleanup path, but neither produces a Turn terminal.
+pub async fn end_runtime(
+    mut runtime: Box<dyn ProviderRuntime + '_>,
+    close: impl Future<Output = ()> + Send,
+) -> (Option<String>, Result<(), String>) {
+    let loss = tokio::select! {
+        biased;
+        () = close => None,
+        detail = runtime.wait_for_exit() => Some(detail),
+    };
+    (loss, runtime.close().await)
+}
+
 /// Drive the current open, attach, send and close lifecycle. The caller owns
 /// a dedicated event path bound to one runtime generation and Turn identity.
 pub async fn run_single_turn(
     provider: &dyn Provider,
     launch: RuntimeLaunch,
     request: TurnRequest,
+    controls: mpsc::UnboundedReceiver<ProviderControl>,
+    events: mpsc::UnboundedSender<ProviderEvent>,
+) -> (Option<RuntimeClosed>, Result<(), String>) {
+    run_runtime_turn(
+        provider,
+        launch,
+        request,
+        controls,
+        std::future::pending(),
+        events,
+    )
+    .await
+}
+
+/// The close signal is owned by the runtime. During its Turn, relay it after
+/// controls accepted before admission closed, preserving the adapter's Stop
+/// and response ordering. The relay ends with the Turn.
+pub async fn run_runtime_turn(
+    provider: &dyn Provider,
+    launch: RuntimeLaunch,
+    request: TurnRequest,
     mut controls: mpsc::UnboundedReceiver<ProviderControl>,
+    close: impl Future<Output = ()> + Send,
     events: mpsc::UnboundedSender<ProviderEvent>,
 ) -> (Option<RuntimeClosed>, Result<(), String>) {
     let generation = launch.generation;
@@ -114,10 +157,43 @@ pub async fn run_single_turn(
         Ok(runtime) => runtime,
         Err(error) => return (None, Err(error)),
     };
-    let result = match runtime.attach(&mut controls, &events).await {
-        Ok(AttachmentStatus::Ready) => runtime.send_turn(request, &mut controls, &events).await,
-        Ok(AttachmentStatus::Ended(terminal)) => Ok(terminal),
-        Err(error) => Err(error),
+    let result = {
+        let (turn_controls, mut turn_rx) = mpsc::unbounded_channel();
+        let relay = async move {
+            tokio::pin!(close);
+            loop {
+                let control = tokio::select! {
+                    biased;
+                    control = controls.recv() => control,
+                    () = &mut close => {
+                        controls.close();
+                        while let Ok(control) = controls.try_recv() {
+                            let _ = turn_controls.send(control);
+                        }
+                        let _ = turn_controls.send(ProviderControl::Shutdown);
+                        break;
+                    }
+                };
+                if control.is_none_or(|control| turn_controls.send(control).is_err()) {
+                    break;
+                }
+            }
+        };
+        let turn = async {
+            match runtime.attach(&mut turn_rx, &events).await {
+                Ok(AttachmentStatus::Ready) => {
+                    runtime.send_turn(request, &mut turn_rx, &events).await
+                }
+                Ok(AttachmentStatus::Ended(terminal)) => Ok(terminal),
+                Err(error) => Err(error),
+            }
+        };
+        tokio::pin!(turn);
+        tokio::select! {
+            biased;
+            () = relay => turn.await,
+            result = &mut turn => result,
+        }
     };
     let result = match result {
         Err(message) => match runtime.failure_detail().await {
@@ -132,9 +208,12 @@ pub async fn run_single_turn(
         },
         ok => ok,
     };
+    // Close on settlement in the current lifetime. A retained runtime can
+    // instead wait here for its own close signal or a process exit.
+    let (_, cleanup) = end_runtime(runtime, std::future::ready(())).await;
     let closed = RuntimeClosed {
         generation,
-        cleanup: runtime.close().await,
+        cleanup,
     };
     let result = publish_terminal_after_close(result, &closed.cleanup, &events);
     (Some(closed), result)

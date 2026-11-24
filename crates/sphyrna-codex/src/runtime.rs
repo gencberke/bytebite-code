@@ -1,5 +1,5 @@
 use crate::runtime_job::{
-    Input, Job, JsonlReadFailure, JsonlReader, JsonlWriteFailure, Output, encode_jsonl_line,
+    Input, Job, JsonlReadFailure, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
     write_jsonl_line,
 };
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ pub(crate) struct Runtime {
     root_pid: u32,
     trace_output: Option<TraceOutput>,
     input: Input,
-    output: JsonlReader<Output>,
+    output: RuntimeOutput,
     transport_failed: bool,
     pub early: std::collections::VecDeque<Value>,
     descendants: HashMap<u32, String>,
@@ -59,7 +59,7 @@ impl Runtime {
             root_pid,
             trace_output,
             input,
-            output: JsonlReader::new(output),
+            output: RuntimeOutput::new(output),
             job,
             transport_failed: false,
             early: Default::default(),
@@ -94,21 +94,39 @@ impl Runtime {
             .output
             .read_frame()
             .await
-            .map_err(|failure| match failure {
-                JsonlReadFailure::Io(e) => {
-                    self.transport_failed = true;
-                    format!("Codex output: {e}")
-                }
-                JsonlReadFailure::Closed => {
-                    self.transport_failed = true;
-                    "Codex exited before the turn finished.".into()
-                }
-                JsonlReadFailure::Oversized => "Codex protocol frame exceeds 8 MiB".into(),
-            })?;
+            .map_err(|failure| self.read_error(failure))?;
         let message = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Codex protocol: invalid JSON: {e}"))?;
         self.trace("in", &message);
         Ok(message)
+    }
+    fn read_error(&mut self, failure: JsonlReadFailure) -> String {
+        match failure {
+            JsonlReadFailure::Io(e) => {
+                self.transport_failed = true;
+                format!("Codex output: {e}")
+            }
+            JsonlReadFailure::Closed => {
+                self.transport_failed = true;
+                "Codex exited before the turn finished.".into()
+            }
+            JsonlReadFailure::Oversized => "Codex protocol frame exceeds 8 MiB".into(),
+        }
+    }
+    pub async fn discard_before_prompt(&mut self) -> Result<(), String> {
+        self.output
+            .discard_before_prompt()
+            .await
+            .map_err(|failure| self.read_error(failure))
+    }
+    pub async fn start_idle(&mut self) {
+        self.output.start_idle().await;
+    }
+    pub async fn wait_for_exit(&mut self) -> String {
+        match self.output.wait_for_exit(&self.job).await {
+            JsonlReadFailure::Closed => "Codex runtime exited".into(),
+            failure => self.read_error(failure),
+        }
     }
     pub async fn rpc(&mut self, id: &str, method: &str, params: Value) -> Result<Value, String> {
         self.rpc_with_response_timeout(id, method, params, Duration::from_secs(15))
@@ -178,7 +196,14 @@ impl Runtime {
     }
     pub async fn shutdown(&mut self) -> Result<(), String> {
         self.observe_children();
-        self.job.cleanup_async().await?;
+        {
+            let cleanup = self.job.cleanup_async();
+            tokio::pin!(cleanup);
+            tokio::select! {
+                result = &mut cleanup => result,
+                _ = self.output.discard_until_eof() => cleanup.await,
+            }?;
+        }
         self.trace(
             "reaped",
             &json!({"pid":self.root_pid,"descendants":self.descendants.keys().collect::<Vec<_>>()}),

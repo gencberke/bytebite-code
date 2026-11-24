@@ -352,7 +352,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 
 | Module | Owns | Reads | Writes directly |
 | --- | --- | --- | --- |
-| `lib.rs` | `State`, the lock, the command function, running the version check and its fences, `transition`/`publish`, effects, shutdown and its ordering, stopping all live work | everything | everything |
+| `lib.rs` | `State`, the lock, the command function, running the version check and its fences, `transition`/`publish`, effects, runtime end by generation, shutdown and its ordering, stopping all live work | everything | everything |
 | `admission` | Whether new work may start: each obstacle's words and what a first message, follow-up, restart continuation or queue head does with it (refuse, keep a failed Turn, pause or wait) | draft, fences, recovery state, the updating gate | nothing |
 | `session_state` | One Session's loaded detail and its Turn/Item/Request indexes | its own Session | its own Session |
 | `session_live` | A Session's live resources and stopping that Session's live work (`SessionLive::stop`), used by stop-all and shutdown | live handles | live handles |
@@ -373,7 +373,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `provider_registry` | Provider instances, adapters and profile bindings | its own registry | its own registry |
 | `usage_limits` | Provider plan usage limits: reads after checks and on request, the refresh interval, merging Turn updates | providers, checks, maintenance, closing | its own entries, reads and interval |
 | `usage_history`, `usage_pricing` | The read-only usage history query: listing, caching, deduplicating, bucketing and pricing provider session history | providers | its transcript cache |
-| `provider_ingest` | Turning provider events into entity changes | sessions, Session runtimes, providers | Session runtimes (usage, start) and answer permits, via `transition` otherwise |
+| `provider_ingest` | Fencing Turn events by Session, runtime generation and active Turn, then turning them into entity changes | sessions, Session runtimes, providers | Session runtimes (usage, Turn start and settlement) and answer permits, via `transition` otherwise |
 | `attachments`, `attachment_content` | Attachment intake, storage rows and prepared content | sessions, providers, closing | its own rows inside the commit |
 | `managed_workspace` | Engine-created workspace folders for first messages | draft, providers | nothing |
 | `directory_identity` | Whether a saved directory is unchanged | nothing | nothing |
@@ -412,7 +412,7 @@ its public entry and the modules listed after it.
 | Module | Owns |
 | --- | --- |
 | `lib.rs` | The `Provider` and `RuntimeRegistry` traits, controls and the usage-limits read |
-| `execution` | Runtime generation, launch, attachment, Turn execution and close |
+| `execution` | Runtime generation, launch, attachment, Turn execution, idle loss and independent close |
 | `protocol` | `ProviderEvent` and the outcomes a provider reports |
 | `compatibility` | Version policy: compatibility floor and known-broken ranges |
 | `maintenance` | An adapter-proven install target and the installer interface |
@@ -428,7 +428,7 @@ its public entry and the modules listed after it.
 | `executable_search` | Where to look for a provider CLI |
 | `shell_path` | Background discovery of the login shell's PATH |
 | `probe` | Running an owned, bounded noninteractive probe |
-| `jsonl_transport` | Reading and writing bounded JSON lines |
+| `jsonl_transport` | Reading and writing bounded JSON lines, including stdout draining for live runtimes with no Turn |
 | `stderr_tail` | A bounded tail of a process's stderr |
 | `provider_installation` | Which installer owns a provider's executable |
 | `bin/bytebite-code-launcher` | The launcher binary for owned jobs |

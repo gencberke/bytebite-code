@@ -686,6 +686,7 @@ impl ProviderRuntime for AttachedRuntime {
             return Err("Selected Claude effort is unavailable".into());
         }
         self.resolved = Some(resolved);
+        self.runtime.start_idle().await;
         Ok(AttachmentStatus::Ready)
     }
 
@@ -695,7 +696,13 @@ impl ProviderRuntime for AttachedRuntime {
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Option<TurnEnd>, String> {
-        run_turn(self, &request, controls, events).await
+        let result = run_turn(self, &request, controls, events).await;
+        self.runtime.start_idle().await;
+        result
+    }
+
+    async fn wait_for_exit(&mut self) -> String {
+        self.runtime.wait_for_exit().await
     }
 
     async fn failure_detail(&mut self) -> Option<String> {
@@ -704,10 +711,7 @@ impl ProviderRuntime for AttachedRuntime {
 
     async fn close(mut self: Box<Self>) -> Result<(), String> {
         self.runtime.close();
-        let _ = time::timeout(Duration::from_millis(700), async {
-            while self.runtime.read().await.is_ok() {}
-        })
-        .await;
+        let _ = time::timeout(Duration::from_millis(700), self.runtime.drain()).await;
         self.runtime
             .cleanup()
             .await
@@ -777,6 +781,7 @@ async fn run_turn(
         .as_deref()
         .ok_or("Claude conversation is not attached")?;
     // A fresh prompt uuid per Turn lets Claude Code echo it on this prompt's frames.
+    rt.discard_before_prompt().await?;
     let mut prompt = prompt_result::Prompt::new();
     rt.write(&json!({"type":"user","uuid":prompt.uuid(),"message":{"role":"user","content":attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null})).await?;
     // Whether a completed root reply reached the Turn; streaming alone is provisional.

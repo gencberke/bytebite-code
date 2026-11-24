@@ -11,7 +11,8 @@ mod sign_in;
 mod stderr_tail;
 pub use executable_search::{ExecutableSearch, ProviderExecutable};
 pub use jsonl_transport::{
-    JsonlReadFailure, JsonlReader, JsonlWriteFailure, encode_jsonl_line, write_jsonl_line,
+    JsonlReadFailure, JsonlReader, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
+    write_jsonl_line,
 };
 pub use probe::{ProbeFailure, ProbeOutput, probe};
 pub use shell_path::{prepare_provider_path, provider_path};

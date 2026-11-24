@@ -3088,22 +3088,23 @@ fn b2_corrupt_turn_projection_rolls_back_stop_receipt_and_effect() {
     for corrupt in [true, false] {
         let (_dir, engine, session, turn_id) = live_engine_fixture();
         let (controls, mut received) = mpsc::unbounded_channel();
+        let (shutdown, mut close) = tokio::sync::oneshot::channel();
         {
             let mut state = engine.0.state.lock().unwrap();
             state.insert_runtime(
                 session.clone(),
                 Runtime {
                     generation: RuntimeGeneration::next(),
-                    shutdown: controls.clone(),
+                    shutdown: Some(shutdown),
                     task: None,
                     check_generation: 0,
                     provider_instance: "default".into(),
-                    turn: RuntimeTurn {
+                    turn: Some(RuntimeTurn {
                         controls,
                         id: turn_id.clone(),
                         started: true,
                         final_usage: None,
-                    },
+                    }),
                 },
             );
             if corrupt {
@@ -3148,10 +3149,7 @@ fn b2_corrupt_turn_projection_rolls_back_stop_receipt_and_effect() {
                 matches!(events.try_recv().unwrap().update, EngineUpdate::StorageChanged { storage } if storage.error.as_deref().is_some_and(|error| error.contains("History read failed")))
             );
             assert!(events.try_recv().is_err());
-            assert!(matches!(
-                received.try_recv().unwrap(),
-                ProviderControl::Shutdown
-            ));
+            assert_eq!(close.try_recv(), Ok(()));
             assert!(received.try_recv().is_err());
         } else {
             assert!(receipt.accepted);
@@ -3196,6 +3194,7 @@ fn b2_corrupt_later_request_projection_publishes_no_partial_stop() {
         },
     );
     let (controls, mut received) = mpsc::unbounded_channel();
+    let (shutdown, mut close) = tokio::sync::oneshot::channel();
     {
         let mut state = engine.0.state.lock().unwrap();
         assert_eq!(state.sessions[&session].detail.requests.len(), 1);
@@ -3203,16 +3202,16 @@ fn b2_corrupt_later_request_projection_publishes_no_partial_stop() {
             session.clone(),
             Runtime {
                 generation: RuntimeGeneration::next(),
-                shutdown: controls.clone(),
+                shutdown: Some(shutdown),
                 task: None,
                 check_generation: 0,
                 provider_instance: "default".into(),
-                turn: RuntimeTurn {
+                turn: Some(RuntimeTurn {
                     controls,
                     id: turn_id.clone(),
                     started: true,
                     final_usage: None,
-                },
+                }),
             },
         );
         // Stop projects its Turn first and the cancelled Request second.
@@ -3259,10 +3258,7 @@ fn b2_corrupt_later_request_projection_publishes_no_partial_stop() {
         matches!(events.try_recv().unwrap().update, EngineUpdate::StorageChanged { storage } if storage.error.as_deref().is_some_and(|error| error.contains("History read failed")))
     );
     assert!(events.try_recv().is_err());
-    assert!(matches!(
-        received.try_recv().unwrap(),
-        ProviderControl::Shutdown
-    ));
+    assert_eq!(close.try_recv(), Ok(()));
     assert!(received.try_recv().is_err());
 }
 
@@ -5839,16 +5835,16 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
                 session.clone(),
                 Runtime {
                     generation: RuntimeGeneration::next(),
-                    shutdown: controls.clone(),
+                    shutdown: None,
                     task: None,
                     check_generation: 0,
                     provider_instance: instance.clone(),
-                    turn: RuntimeTurn {
+                    turn: Some(RuntimeTurn {
                         controls,
                         id: turn.clone(),
                         started: true,
                         final_usage: None,
-                    },
+                    }),
                 },
             );
             instance
@@ -5942,16 +5938,16 @@ fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
         session.clone(),
         Runtime {
             generation: RuntimeGeneration::next(),
-            shutdown: controls.clone(),
+            shutdown: None,
             task: None,
             check_generation: 0,
             provider_instance: "default".into(),
-            turn: RuntimeTurn {
+            turn: Some(RuntimeTurn {
                 controls,
                 id: turn_id.clone(),
                 started: true,
                 final_usage: None,
-            },
+            }),
         },
     );
     usage.coverage = TurnUsageCoverage::Complete;
@@ -5963,9 +5959,8 @@ fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
             .state
             .lock()
             .unwrap()
-            .runtime(&session)
+            .runtime_turn(&session)
             .unwrap()
-            .turn
             .final_usage,
         Some(usage),
     );
@@ -5990,7 +5985,7 @@ fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
 }
 
 #[test]
-fn a_terminal_from_an_old_runtime_cannot_settle_the_current_turn() {
+fn late_events_and_end_from_an_old_runtime_leave_its_replacement_live() {
     let (_dir, engine, session, turn_id) = live_engine_fixture();
     let stale = RuntimeGeneration::next();
     let generation = RuntimeGeneration::next();
@@ -6000,16 +5995,16 @@ fn a_terminal_from_an_old_runtime_cannot_settle_the_current_turn() {
         session.clone(),
         Runtime {
             generation,
-            shutdown: controls.clone(),
+            shutdown: None,
             task: None,
             check_generation: 0,
             provider_instance: "default".into(),
-            turn: RuntimeTurn {
+            turn: Some(RuntimeTurn {
                 controls,
                 id: turn_id.clone(),
                 started: false,
                 final_usage: None,
-            },
+            }),
         },
     );
     let terminal = || ProviderEvent::Terminal {
@@ -6025,7 +6020,135 @@ fn a_terminal_from_an_old_runtime_cannot_settle_the_current_turn() {
         turn.status
     };
     engine.ingest_for_runtime(&session, &turn_id, Some(stale), terminal());
+    Engine::finish_runtime(&Arc::downgrade(&engine.0), session.clone(), stale);
     assert_eq!(status(), TurnStatus::Working);
+    assert_eq!(
+        engine
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .runtime(&session)
+            .unwrap()
+            .generation,
+        generation
+    );
     engine.ingest_for_runtime(&session, &turn_id, Some(generation), terminal());
     assert_eq!(status(), TurnStatus::Completed);
+}
+
+#[tokio::test]
+async fn an_idle_runtime_ends_without_changing_the_settled_turn() {
+    struct IdleRuntime {
+        registry: StoreRuntimeRegistry,
+        exit: tokio::sync::oneshot::Receiver<()>,
+    }
+
+    #[async_trait::async_trait]
+    impl sphyrna_provider::ProviderRuntime for IdleRuntime {
+        async fn send_turn(
+            &mut self,
+            _: TurnRequest,
+            _: &mut mpsc::UnboundedReceiver<ProviderControl>,
+            _: &mpsc::UnboundedSender<ProviderEvent>,
+        ) -> Result<Option<sphyrna_provider::TurnEnd>, String> {
+            panic!("the idle runtime received a Turn");
+        }
+
+        async fn wait_for_exit(&mut self) -> String {
+            (&mut self.exit).await.unwrap();
+            "scripted process loss".into()
+        }
+
+        async fn close(self: Box<Self>) -> Result<(), String> {
+            self.registry.remove("idle")
+        }
+    }
+
+    for quit in [false, true] {
+        let (_dir, engine, session, turn_id) = live_engine_fixture();
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::Terminal {
+                outcome: Outcome::Completed,
+            },
+        );
+        let (shutdown, close) = tokio::sync::oneshot::channel();
+        let (exit, exited) = tokio::sync::oneshot::channel();
+        let (ended, end) = tokio::sync::oneshot::channel();
+        let generation = RuntimeGeneration::next();
+        let inner = Arc::downgrade(&engine.0);
+        let registry = StoreRuntimeRegistry::new(inner.clone(), "default".into());
+        registry.store("idle", "owned fixture").unwrap();
+        let target = session.clone();
+        {
+            let mut state = engine.0.state.lock().unwrap();
+            let task = tokio::spawn(async move {
+                let (loss, cleanup) = sphyrna_provider::execution::end_runtime(
+                    Box::new(IdleRuntime {
+                        registry,
+                        exit: exited,
+                    }),
+                    async {
+                        let _ = close.await;
+                    },
+                )
+                .await;
+                Engine::finish_runtime(&inner, target, generation);
+                ended.send((loss, cleanup)).unwrap();
+            });
+            state.insert_runtime(
+                session.clone(),
+                Runtime {
+                    generation,
+                    shutdown: Some(shutdown),
+                    task: Some(task),
+                    check_generation: 0,
+                    provider_instance: "default".into(),
+                    turn: None,
+                },
+            );
+            assert_eq!(
+                state
+                    .store
+                    .as_ref()
+                    .unwrap()
+                    .owned_runtimes()
+                    .unwrap()
+                    .len(),
+                1
+            );
+        }
+        if quit {
+            assert!(
+                engine
+                    .shutdown_within(std::time::Duration::from_secs(2))
+                    .await
+            );
+        } else {
+            exit.send(()).unwrap();
+        }
+        let (loss, cleanup) = tokio::time::timeout(std::time::Duration::from_secs(2), end)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(loss.as_deref(), (!quit).then_some("scripted process loss"));
+        assert_eq!(cleanup, Ok(()));
+        let state = engine.0.state.lock().unwrap();
+        assert!(!state.has_runtime(&session));
+        assert!(
+            state
+                .store
+                .as_ref()
+                .unwrap()
+                .owned_runtimes()
+                .unwrap()
+                .is_empty()
+        );
+        let saved = &state.sessions[&session];
+        assert_eq!(saved.summary.latest_turn_status, TurnStatus::Completed);
+        assert_eq!(saved.detail.turns.last().unwrap().id, turn_id);
+        assert!(saved.detail.turns.last().unwrap().error.is_none());
+    }
 }

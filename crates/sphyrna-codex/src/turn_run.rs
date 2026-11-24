@@ -34,6 +34,7 @@ struct Startup {
 pub(crate) struct Conversation {
     id: String,
     resumed: bool,
+    predecessor: Option<String>,
     settings: Value,
     workspace: PathBuf,
 }
@@ -171,9 +172,16 @@ pub(crate) async fn attach(
             })
             .map_err(|_| "Engine is unavailable".to_string())?;
     }
+    let resumed = method == "thread/resume";
+    let predecessor = if resumed {
+        latest_turn(runtime, &thread_id).await
+    } else {
+        None
+    };
     Ok(Conversation {
         id: thread_id,
-        resumed: method == "thread/resume",
+        resumed,
+        predecessor,
         settings: thread,
         workspace: request.workspace.clone(),
     })
@@ -193,11 +201,7 @@ async fn start_turn(
         InteractionMode::Default => "default",
         InteractionMode::Plan => "plan",
     };
-    let predecessor = if thread.resumed {
-        latest_turn(runtime, thread_id).await
-    } else {
-        None
-    };
+    let predecessor = thread.predecessor.clone();
     let resumed_mode = &thread.settings["collaborationMode"];
     let settings_confirmed = thread.resumed
         && resumed_mode["mode"] == interaction
@@ -205,9 +209,16 @@ async fn start_turn(
         && resumed_mode["settings"].get("reasoning_effort")
             == Some(&json!(request.model_selection.effort))
         && thread.settings.get("reasoningEffort") == Some(&json!(request.model_selection.effort));
-    runtime
-        .early
-        .retain(|message| message["method"] != "thread/settings/updated");
+    // Preserve earlier usage only as a baseline. Other pre-prompt frames
+    // belong to the runtime and cannot satisfy this Turn's protocol.
+    runtime.early.retain(|message| {
+        message["method"] == "thread/tokenUsage/updated"
+            && message["params"]["threadId"].as_str() == Some(thread_id)
+            && predecessor
+                .as_deref()
+                .is_some_and(|turn| message["params"]["turnId"].as_str() == Some(turn))
+    });
+    runtime.discard_before_prompt().await?;
     let turn = runtime
         .rpc(
             "sphyrna:turn",

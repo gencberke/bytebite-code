@@ -91,11 +91,11 @@ pub struct SessionDetail {
 }
 struct Runtime {
     generation: RuntimeGeneration,
-    shutdown: mpsc::UnboundedSender<ProviderControl>,
+    shutdown: Option<tokio::sync::oneshot::Sender<()>>,
     task: Option<JoinHandle<()>>,
     check_generation: u64,
     provider_instance: String,
-    turn: RuntimeTurn,
+    turn: Option<RuntimeTurn>,
 }
 
 struct RuntimeTurn {
@@ -106,8 +106,10 @@ struct RuntimeTurn {
 }
 
 impl Runtime {
-    fn request_close(&self) {
-        let _ = self.shutdown.send(ProviderControl::Shutdown);
+    fn request_close(&mut self) {
+        if let Some(shutdown) = self.shutdown.take() {
+            let _ = shutdown.send(());
+        }
     }
 }
 
@@ -2839,9 +2841,8 @@ impl Engine {
                 let title_seed = (launch.conversation_reference.is_none()
                     && !request.text.trim().is_empty())
                 .then(|| request.text.clone());
-                // Shutdown shares the Turn mailbox in this slice so it keeps
-                // its order relative to already queued Turn controls.
                 let (controls, control_rx) = mpsc::unbounded_channel();
+                let (shutdown, close) = tokio::sync::oneshot::channel();
                 let engine = Arc::downgrade(&self.0);
                 // Start returns before commit when it has no preflight, so this
                 // holds; without one nothing is started rather than panicking.
@@ -2854,7 +2855,13 @@ impl Engine {
                 let runtime_turn = turn_id.clone();
                 let task = tokio::spawn(async move {
                     Self::run_provider(
-                        engine, provider, target, turn_id, *launch, request, control_rx,
+                        engine,
+                        provider,
+                        target,
+                        turn_id,
+                        *launch,
+                        request,
+                        (control_rx, close),
                     )
                     .await;
                 });
@@ -2862,16 +2869,16 @@ impl Engine {
                     session_id.clone(),
                     Runtime {
                         generation,
-                        shutdown: controls.clone(),
+                        shutdown: Some(shutdown),
                         task: Some(task),
                         check_generation,
                         provider_instance,
-                        turn: RuntimeTurn {
+                        turn: Some(RuntimeTurn {
                             controls,
                             final_usage: None,
                             started: false,
                             id: runtime_turn,
-                        },
+                        }),
                     },
                 );
                 self.publish_control(state, session_id.clone(), true);
@@ -2887,8 +2894,8 @@ impl Engine {
             Effect::Interrupt { session_id } => {
                 revoke(state, &session_id);
                 self.stop_steer(state, &session_id);
-                if let Some(runtime) = state.runtime(&session_id) {
-                    let _ = runtime.turn.controls.send(ProviderControl::Interrupt);
+                if let Some(turn) = state.runtime_turn(&session_id) {
+                    let _ = turn.controls.send(ProviderControl::Interrupt);
                 }
             }
             Effect::Answer {
@@ -2901,8 +2908,8 @@ impl Engine {
                     .live_mut(&session_id)
                     .response_permits
                     .insert(request_id, permit);
-                if let Some(runtime) = state.runtime(&session_id) {
-                    let _ = runtime.turn.controls.send(control);
+                if let Some(turn) = state.runtime_turn(&session_id) {
+                    let _ = turn.controls.send(control);
                 }
             }
         }
@@ -2914,7 +2921,10 @@ impl Engine {
         turn_id: String,
         launch: RuntimeLaunch,
         request: TurnRequest,
-        controls: mpsc::UnboundedReceiver<ProviderControl>,
+        (controls, close): (
+            mpsc::UnboundedReceiver<ProviderControl>,
+            tokio::sync::oneshot::Receiver<()>,
+        ),
     ) {
         let generation = launch.generation;
         let (sender, mut receiver) = mpsc::unbounded_channel();
@@ -2931,11 +2941,14 @@ impl Engine {
             // Its own task, so a panic in the adapter ends this Turn as a failure
             // below instead of leaving it working with its runtime held.
             let mut provider = tokio::spawn(async move {
-                sphyrna_provider::execution::run_single_turn(
+                sphyrna_provider::execution::run_runtime_turn(
                     provider.as_ref(),
                     launch,
                     request,
                     controls,
+                    async {
+                        let _ = close.await;
+                    },
                     sender,
                 )
                 .await
@@ -2989,13 +3002,20 @@ impl Engine {
                 });
             }
         }
-        let finished_generation = closed.map_or(generation, |closed| closed.generation);
+        Self::finish_runtime(
+            &engine,
+            session_id,
+            closed.map_or(generation, |end| end.generation),
+        );
+    }
+
+    fn finish_runtime(engine: &Weak<Inner>, session_id: String, generation: RuntimeGeneration) {
         if let Some(inner) = engine.upgrade()
             && let Ok(mut state) = inner.lock_state()
             && !state.closing
             && state
                 .runtime(&session_id)
-                .is_some_and(|runtime| runtime.generation == finished_generation)
+                .is_some_and(|runtime| runtime.generation == generation)
         {
             // Removing a runtime inside its own task must not detach the
             // remaining task tail from shutdown's cleanup boundary.
@@ -3054,7 +3074,7 @@ impl Engine {
     }
     pub async fn shutdown(&self) {
         let (
-            runtimes,
+            mut runtimes,
             finishing_runtimes,
             check_jobs,
             finishing_check_jobs,
@@ -3147,7 +3167,7 @@ impl Engine {
         for job in title_jobs {
             let _ = job.await;
         }
-        for runtime in runtimes.values() {
+        for runtime in runtimes.values_mut() {
             runtime.request_close();
         }
         for mut runtime in runtimes.into_values() {

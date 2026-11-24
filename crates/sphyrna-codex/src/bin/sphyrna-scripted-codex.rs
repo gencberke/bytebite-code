@@ -544,6 +544,12 @@ async fn main() {
                         if p["ephemeral"] == false { std::fs::write(dir.join(format!("conversation-{thread}")), workspace.to_string_lossy().as_bytes()).unwrap(); }
                         journal(&dir,"conversation-started",json!({"id":thread,"ephemeral":p["ephemeral"]}));
                         send(json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":p["ephemeral"],"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":approval,"approvalsReviewer":"user","sandbox":if scenario=="modes-thread-conflict" {json!({"type":"dangerFullAccess"})} else {sandbox_wire.clone()}}})).await;
+                        if dir.join("idle-output").exists() {
+                            for _ in 0..8 {
+                                notify("item/agentMessage/delta", json!({"threadId":thread,"turnId":turn,"itemId":"idle","delta":"outside a Turn","padding":"x".repeat(128 * 1024)})).await;
+                            }
+                            std::fs::write(dir.join("idle-before-prompt"), "").unwrap();
+                        }
                     },
                     Some("thread/resume")=>{
                         thread=p["threadId"].as_str().unwrap().to_owned();
@@ -1109,6 +1115,19 @@ async fn main() {
                 notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
                 notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
                 active=false;journal(&dir,"terminal",json!("completed"));
+                if dir.join("idle-output").exists() {
+                    let delta = "outside a Turn".repeat(8192);
+                    for _ in 0..24 {
+                        notify("item/agentMessage/delta", json!({"threadId":thread,"turnId":turn,"itemId":"idle","delta":delta})).await;
+                    }
+                    std::fs::write(dir.join("idle-after-result"), "").unwrap();
+                    if dir.join("idle-oversized").exists() {
+                        notify("fixture/oversized", json!({"data":"x".repeat(8 * 1024 * 1024)})).await;
+                        continue;
+                    }
+                    // Tokio's blocking stdin read may still be pending.
+                    std::process::exit(0);
+                }
                 if scenario=="closed-input" {std::process::exit(0);}
             }
         }

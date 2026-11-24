@@ -2,7 +2,7 @@
 //! title job and restart offer. One owner per Session, so stopping a Session's
 //! live work happens in one place.
 use super::restart_continuation::Offer;
-use super::{Runtime, State};
+use super::{Runtime, RuntimeTurn, State};
 use sphyrna_provider::{ResponsePermit, SteerPermit};
 use std::collections::HashMap;
 use tokio::task::JoinHandle;
@@ -48,7 +48,7 @@ impl SessionLive {
             job.abort();
         }
         self.revoke_writes();
-        if let Some(runtime) = &self.runtime {
+        if let Some(runtime) = &mut self.runtime {
             runtime.request_close();
         }
         self.restart_offer = None;
@@ -86,6 +86,14 @@ impl State {
 
     pub(super) fn runtime_mut(&mut self, session_id: &str) -> Option<&mut Runtime> {
         self.live.get_mut(session_id)?.runtime.as_mut()
+    }
+
+    pub(super) fn runtime_turn(&self, session_id: &str) -> Option<&RuntimeTurn> {
+        self.runtime(session_id)?.turn.as_ref()
+    }
+
+    pub(super) fn runtime_turn_mut(&mut self, session_id: &str) -> Option<&mut RuntimeTurn> {
+        self.runtime_mut(session_id)?.turn.as_mut()
     }
 
     pub(super) fn has_runtime(&self, session_id: &str) -> bool {

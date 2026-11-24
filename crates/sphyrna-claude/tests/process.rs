@@ -1437,3 +1437,90 @@ async fn a_confirmed_completion_racing_stop_remains_completed() {
         task.await.unwrap().unwrap();
     }
 }
+
+#[tokio::test]
+async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
+    use sphyrna_provider::{
+        AttachmentStatus, RuntimeGeneration, RuntimeLaunch, TurnRequest, execution::end_runtime,
+        protocol::Outcome,
+    };
+    for oversized in [false, true] {
+        let f = Fixture::new("text");
+        let root = f.root.as_path();
+        let provider = f.provider.as_ref();
+        std::fs::write(root.join("idle-output"), "").unwrap();
+        if oversized {
+            std::fs::write(root.join("idle-oversized"), "").unwrap();
+        }
+        let (events, mut received) = mpsc::unbounded_channel();
+        let (_controls, mut controls) = mpsc::unbounded_channel();
+        let model_selection = ModelSelection {
+            provider: "claude".into(),
+            model: "scripted-model".into(),
+            effort: Some("medium".into()),
+        };
+        let launch = RuntimeLaunch {
+            provider_instance: "claude".into(),
+            generation: RuntimeGeneration::next(),
+            workspace: root.join("workspace"),
+            runtime_registry: None,
+            conversation_reference: None,
+            model_selection: model_selection.clone(),
+            work_modes: None,
+        };
+        let mut runtime = provider.open_runtime(launch, &events).await.unwrap();
+        assert!(matches!(
+            runtime.attach(&mut controls, &events).await.unwrap(),
+            AttachmentStatus::Ready
+        ));
+        timeout(Duration::from_secs(5), async {
+            while !root.join("idle-before-prompt").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let turn = runtime
+            .send_turn(
+                TurnRequest {
+                    model_selection,
+                    work_modes: None,
+                    attachments: vec![],
+                    text: "Hello".into(),
+                },
+                &mut controls,
+                &events,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(turn.outcome, Outcome::Completed));
+        // The peer flushes more than the pipe can hold while no caller is reading.
+        timeout(Duration::from_secs(5), async {
+            while !root.join("idle-after-result").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let (loss, cleanup) = timeout(
+            Duration::from_secs(5),
+            end_runtime(runtime, std::future::pending()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(cleanup, Ok(()));
+        assert_eq!(
+            loss.as_deref(),
+            Some(if oversized {
+                "Claude protocol frame exceeds 8 MiB"
+            } else {
+                "Claude runtime exited"
+            })
+        );
+        while let Ok(event) = received.try_recv() {
+            assert!(!format!("{event:?}").contains("outside a Turn"));
+            assert!(!matches!(event, ProviderEvent::Terminal { .. }));
+        }
+    }
+}

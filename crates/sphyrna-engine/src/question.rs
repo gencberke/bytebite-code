@@ -86,8 +86,8 @@ impl Engine {
             return None;
         }
         if state
-            .runtime(&session_id)
-            .is_none_or(|runtime| runtime.turn.id != turn.id)
+            .runtime_turn(&session_id)
+            .is_none_or(|active| active.id != turn.id)
         {
             receipt.error = Some("Provider response path is gone".into());
             return None;

@@ -638,6 +638,7 @@ impl ProviderRuntime for AttachedRuntime {
             )
             .await?;
         Ok(if self.thread.is_some() {
+            self.runtime.start_idle().await;
             AttachmentStatus::Ready
         } else {
             AttachmentStatus::Ended(None)
@@ -654,7 +655,7 @@ impl ProviderRuntime for AttachedRuntime {
             .thread
             .as_ref()
             .ok_or("Codex conversation is not attached")?;
-        turn_run::drive(
+        let result = turn_run::drive(
             &mut self.runtime,
             thread,
             &request,
@@ -663,7 +664,13 @@ impl ProviderRuntime for AttachedRuntime {
             controls,
             events,
         )
-        .await
+        .await;
+        self.runtime.start_idle().await;
+        result
+    }
+
+    async fn wait_for_exit(&mut self) -> String {
+        self.runtime.wait_for_exit().await
     }
 
     async fn failure_detail(&mut self) -> Option<String> {

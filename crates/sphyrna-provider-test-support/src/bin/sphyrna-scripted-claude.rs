@@ -678,6 +678,22 @@ impl Peer {
             Scenario::Text | Scenario::Resume | Scenario::BadAuth | Scenario::CatalogFailure => {
                 text_start(&self.session)?;
                 finish_text(&self.session, &self.options.model)?;
+                if self.directory.join("idle-output").exists() {
+                    let output = "outside a Turn".repeat(8192);
+                    for _ in 0..24 {
+                        send(
+                            json!({"type":"system","subtype":"task_notification","output":output}),
+                        )?;
+                    }
+                    fs::write(self.directory.join("idle-after-result"), "")
+                        .map_err(|e| e.to_string())?;
+                    if self.directory.join("idle-oversized").exists() {
+                        send(json!({"type":"system","output":"x".repeat(8 * 1024 * 1024)}))?;
+                        self.finished = true;
+                        return Ok(true);
+                    }
+                    return Ok(false);
+                }
                 self.finished = true;
             }
             Scenario::TurnProgress => {
@@ -1067,6 +1083,13 @@ impl Peer {
                             "account":{},"output_style":"default","available_output_styles":[],
                             "claude_code_version":"2.1.311"}),
                         )?;
+                        if self.directory.join("idle-output").exists() {
+                            send(
+                                json!({"type":"result","subtype":"success","session_id":self.session,"result":"outside a Turn"}),
+                            )?;
+                            fs::write(self.directory.join("idle-before-prompt"), "")
+                                .map_err(|e| e.to_string())?;
+                        }
                     }
                     // Plan usage as the CLI's `get_usage` reports it, without behaviors.
                     Some("get_usage") if self.initialized => {
