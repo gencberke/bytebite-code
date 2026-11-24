@@ -105,7 +105,7 @@ below. Two Projects never share a workspace root.
 | Any | Add a Project for a folder | Create it at the end of the manual order. If a Project already has that root, select the existing one and create nothing. The folder must exist. |
 | Project | Rename, pin or unpin, move to a position | Stored and shown at once. Pinned Projects come first; within pinned and within unpinned the manual order holds. Activity never reorders Projects. |
 | Draft | Choose a Project or "Without a project" | A Project uses its existing root. A projectless draft uses the provider check's neutral directory and does not create a Session workspace. |
-| Draft ready | Send the first message | The Session is created in the target and selected. Each projectless Session claims a new directory. The busy-workspace rule of the foundation applies (D-30). |
+| Draft ready | Send the first message | The Session is created in the target and selected. Each projectless Session claims a new directory. Sessions in one Project can run concurrently in its shared folder (D-30). |
 | Session without a Project | Promote its folder to a Project | Create the Project for that folder, or use the existing one, and attach every Session that has no Project and uses that folder. Histories, ids and provider conversation references are unchanged. |
 | Session | Rename | The title changes; an empty title is refused. |
 | Session | Pin or unpin | A pinned Session appears in the Pinned section at the top, without its Project shown, and not in its group. |

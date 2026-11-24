@@ -231,10 +231,11 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 ## Implementation review
 
 - **State:** `not reviewed`. On `main`: the history repairs (`46b75be`,
-  `8702b51`) and engine slices 1 to 3 (`d76d8b7`, `73595c9`, `6a89daa`): a
+  `8702b51`) and engine slices 1 to 4 (`d76d8b7`, `73595c9`, `6a89daa`, `b5b1c27`): a
   follow-up now uses the Session's live runtime, kept 30 minutes quiet with at
   most 5 quiet runtimes. Each was read by the lead and passed
-  `pnpm check --quick`; the engine suite passed 512 tests on slice 3's branch.
+  its branch checks. The native Claude case verified an effort change on the
+  original process. Two Sessions can run in one folder (`c049b14`).
 - **Last review:** an independent design review of the drawings on
   2026-11-24; its broken and inconsistent states were fixed in `7c427ac`. No
   independent review of the engine slices yet.
@@ -250,10 +251,9 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 
 ## Next step
 
-1. Engine: live settings (slice 4,
-   [GEN-248](https://linear.app/gencberke/issue/GEN-248)), then the native
-   cases and a run with each installed provider for slices 3 and 4.
-   Shared-folder Sessions (GEN-257) can proceed alongside live settings.
+1. Engine: correct warm Codex follow-ups and verify installed continuation
+   ([GEN-248](https://linear.app/gencberke/issue/GEN-248)). Build Session-owned
+   background tasks, then provider-origin Turns ([GEN-71](https://linear.app/gencberke/issue/GEN-71)).
 2. Interface: the drawings are accepted for now, so the builds start with the
    parts that need no new engine work: the Turn line and tables, then the
    tabbed panel with Files.

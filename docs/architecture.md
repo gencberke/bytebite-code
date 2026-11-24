@@ -342,8 +342,8 @@ and limits.
 All engine state is one `State` behind one lock in `lib.rs`. Its fields are
 grouped as store, shared data, per-Session data, live handles and fences.
 A Session's live resources (runtime, steer and answer permits, title job,
-restart offer) have one owner, `SessionLive`. Workspace claims, deletion
-reservations, admissions and engine-wide jobs stay in `State`.
+restart offer) have one owner, `SessionLive`. Deletion reservations, admissions and
+engine-wide jobs stay in `State`. Sessions sharing a workspace run independently.
 Every saved or published change goes through `Engine::transition`,
 `Engine::publish` or, for an unsaved projection such as usage limits,
 `Engine::publish_projection` in `lib.rs`; a module proposes changes and never writes

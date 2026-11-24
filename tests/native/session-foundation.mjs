@@ -306,11 +306,13 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
       [pidA]
     )
     assert.equal(await readFile(join(workspace, 'approved.txt'), 'utf8'), 'approved\n')
-    const approvedChange = app.browser.$('[data-slot="changes-panel"] [data-change-path="approved.txt"]')
     for (const id of [b, a]) {
       await app.selectSession(id)
       await showChanges(app.browser)
-      await approvedChange.waitForDisplayed()
+      await until(
+        () => app.browser.$('[data-slot="changes-panel"] [data-change-path="approved.txt"]').isDisplayed(),
+        'shared edit visible in the selected Session'
+      )
     }
     app.result.peerCorrelation = { started, answers: answered, interrupted }
     app.result.assertions.push(
