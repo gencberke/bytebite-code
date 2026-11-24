@@ -237,6 +237,10 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   its branch checks. The native Claude case verified an effort change on the
   original process. The native shared-folder case (`c049b14`, `55e3f5a`)
   observed isolated approvals and Stop and the same file in both Changes panels.
+  The native Codex app on `8b0f6d3` showed a compact command title with the
+  full command on expansion, two readable reasoning rows for three provider
+  records (one was blank), and a three-file summary with individual patches.
+  These observations used the scripted peer.
 - **Last review:** an independent design review of the drawings on
   2026-11-24; its broken and inconsistent states were fixed in `7c427ac`. No
   independent review of the engine slices yet.
@@ -257,8 +261,8 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 1. Engine: verify installed Claude continuation when available
    ([GEN-248](https://linear.app/gencberke/issue/GEN-248)). Build Session-owned
    background tasks, then provider-origin Turns ([GEN-71](https://linear.app/gencberke/issue/GEN-71)).
-2. Interface: the drawings are accepted for now, so the builds start with the
-   parts that need no new engine work: the Turn line and tables, then the
+2. Interface: finish the Turn line and tables on top of the tool-row changes,
+   compare the assembled timeline with the accepted drawings, then build the
    tabbed panel with Files.
 3. Close the history repairs
    ([GEN-252](https://linear.app/gencberke/issue/GEN-252)) with their native

@@ -19,6 +19,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
   const results = [
     'C1',
     'C1-stream',
+    'C1-titled-work',
     'C1-send-retry',
     'C2-command',
     'C2-file',
@@ -170,6 +171,31 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     app.result.providerLaunches = { peer: spawned.map((r) => r.pid), adapter: spawns.map((r) => r.message.pid) }
     app.result.assertions.push(
       'Three streamed deltas shown while working; after the completed Item the visible text holds each chunk exactly once; one provider process launched for the Turn'
+    )
+  })
+  await scenario('C1-titled-work', 'titled-work', async (app) => {
+    await app.setup()
+    await app.send()
+    await app.terminal('completed')
+    const command = app.browser.$('[data-slot="tool-run"]').$('[data-slot="tool-line"]').$('button')
+    assert.match(await command.getText(), /^Ran\s*scripts\/check\.mjs$/)
+    assert.doesNotMatch(await command.getText(), /--quick/)
+    await command.click()
+    await until(
+      async () => (await app.browser.$('[data-turn-status]').getText()).includes('node scripts/check.mjs --quick'),
+      'full command visible in detail'
+    )
+    const rows = await app.browser.$$('[data-slot="reasoning-row"]')
+    assert.equal(rows.length, 2)
+    const paragraphs = []
+    for (const row of rows) {
+      await row.$('button').click()
+      paragraphs.push(await row.$('p').getText())
+    }
+    assert.deepEqual(paragraphs, ['Compare the results.', 'Check the output.'])
+    await app.capture('work-details')
+    app.result.assertions.push(
+      'Command detail retained the full shell line. Only the two nonempty reasoning rows appeared.'
     )
   })
   await scenario('C1-send-retry', 'ordinary', composerRetry)
