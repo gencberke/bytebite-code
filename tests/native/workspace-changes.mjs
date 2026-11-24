@@ -98,8 +98,9 @@ async function copy(app, path, layer, expected) {
   app.result.assertions.push(`Exact OS clipboard for ${layer} ${path}`)
 }
 async function quiet(app) {
+  const tab = await app.browser.$('[data-slot="panel-tab"][data-current="true"]').getText()
+  assert.match(tab, /^Changes/)
   const text = await panel(app).getText()
-  assert.match(text, /Uncommitted/)
   assert.doesNotMatch(text, /All changes|Turn \d|Revert|Initialize Git|checkpoint/i)
   assert.equal(await panel(app).$('button[aria-haspopup="menu"]').isExisting(), false)
 }

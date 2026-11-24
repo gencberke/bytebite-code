@@ -9,7 +9,7 @@ const position = ':7:3'
 /** The external Codex peer only supplies genuine assistant Markdown. The host launches System. */
 export async function editorLinks(app, capture) {
   const { browser } = app
-  const pick = (label) => browser.$('[aria-label="Editor"]').$(`button=${label}`)
+  const pick = (label) => browser.$('[data-slot="toggle-group"][aria-label="Editor"]').$(`button=${label}`)
   const chosen = () =>
     browser.execute(async () => {
       const snapshot = await window.__TAURI_INTERNALS__.invoke('read_settings')

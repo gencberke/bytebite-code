@@ -165,7 +165,9 @@ export async function installedBackgroundContinuation(app) {
   )
   assert.equal(await followUp.getAttribute('data-session-id'), session)
   assert.equal(await followUp.$('[data-slot="user-message"]').isExisting(), false)
-  assert.match(await followUp.$('[data-slot="plain-notice"]').getText(), /finish-task\.sh/)
+  const endLine = followUp.$('[data-slot="background-task-end-line"]')
+  await endLine.waitForDisplayed()
+  assert.match(await endLine.getText(), /finish-task\.sh/)
   await until(
     async () => (await followUp.$('[data-slot="assistant-message"]').getText()).trim().length > 0,
     'provider-origin reply visible'
@@ -203,7 +205,9 @@ export async function installedClaudeBackgroundContinuation(app, answerApprovals
   )
   assert.equal(await wake.getAttribute('data-session-id'), session)
   assert.equal(await wake.$('[data-slot="user-message"]').isExisting(), false)
-  assert.ok((await wake.$('[data-slot="plain-notice"]').getText()).includes(running.label))
+  const endLine = wake.$('[data-slot="background-task-end-line"]')
+  await endLine.waitForDisplayed()
+  assert.ok((await endLine.getText()).includes(running.label))
   assert.ok((await wake.$('[data-slot="assistant-message"]').getText()).trim())
   assert.equal((await app.browser.$$('[data-turn-origin="provider"]')).length, 1)
   const wire = await app.records()
