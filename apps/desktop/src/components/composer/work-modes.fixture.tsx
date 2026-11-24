@@ -119,7 +119,9 @@ export const codexModeMenu = defineFixture({ render: () => <WorkModeComposer pro
 export const claudeModeMenu = defineFixture({ render: () => <WorkModeComposer provider="claude" menuOpen /> })
 /** A Session saved in Plan: the permission names Plan, and choosing any permission leaves it. */
 export const codexPlanSaved = defineFixture({ render: () => <WorkModeComposer provider="codex" planSaved menuOpen /> })
-export const claudePlanSaved = defineFixture({ render: () => <WorkModeComposer provider="claude" planSaved menuOpen /> })
+export const claudePlanSaved = defineFixture({
+  render: () => <WorkModeComposer provider="claude" planSaved menuOpen />
+})
 export const codexFullAccess = defineFixture({ render: () => <WorkModeComposer provider="codex" fullAccess /> })
 export const claudeFullAccess = defineFixture({ render: () => <WorkModeComposer provider="claude" fullAccess /> })
 

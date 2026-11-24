@@ -151,10 +151,7 @@ export function ProviderManagement({
               onUpdate && instance.update && !instance.update.manualCommand && instance.update.state !== 'updating'
             const signIn = instance.signIn
             // Any instance can sign in, including the default one in the provider's own directory.
-            const canSignIn =
-              !!onSignIn &&
-              !signIn?.running &&
-              (instance.status === 'signed-out' || !!signIn?.error)
+            const canSignIn = !!onSignIn && !signIn?.running && (instance.status === 'signed-out' || !!signIn?.error)
             return (
               <div key={instance.id} data-provider-instance={instance.id} data-provider-status={instance.status}>
                 <SettingsRow
@@ -707,7 +704,9 @@ export function AccountSignInDialog({
         <DialogHeader>
           <DialogTitle>{instance ? `Sign in to ${instance.mark.name} · ${instance.name}` : 'Sign in'}</DialogTitle>
           <DialogDescription>
-            {email?.trim() ? `Continue as ${email.trim()} on the sign-in page.` : 'Choose the account on the sign-in page.'}
+            {email?.trim()
+              ? `Continue as ${email.trim()} on the sign-in page.`
+              : 'Choose the account on the sign-in page.'}
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-h-control-sm flex-col gap-2 text-row" aria-live="polite">

@@ -13,6 +13,13 @@ type PanelResizeHandleProps = {
 
 const KEY_STEP = 16
 
+/** Keeps text from being selected while a drag sweeps over the page. */
+function setPageSelectable(selectable: boolean) {
+  const style = document.documentElement.style
+  style.userSelect = selectable ? '' : 'none'
+  style.setProperty('-webkit-user-select', selectable ? '' : 'none')
+}
+
 /**
  * A panel's inner edge: an 8 px hit area with a 1 px line on hover, focus and while dragging.
  * Dragging or the arrow keys change the width within its bounds.
@@ -23,8 +30,11 @@ export function PanelResizeHandle({ edge, label, width, min, max, onWidthChange 
   const clamp = (value: number) => Math.min(Math.max(value, min), max)
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    // Without this the drag also starts a text selection across the panels it crosses.
+    event.preventDefault()
     event.currentTarget.setPointerCapture(event.pointerId)
     drag.current = { startX: event.clientX, startWidth: width, lastWidth: width }
+    setPageSelectable(false)
   }
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return
@@ -35,7 +45,9 @@ export function PanelResizeHandle({ edge, label, width, min, max, onWidthChange 
     onWidthChange(next)
   }
   const onPointerUp = () => {
+    if (!drag.current) return
     drag.current = null
+    setPageSelectable(true)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
@@ -57,6 +69,7 @@ export function PanelResizeHandle({ edge, label, width, min, max, onWidthChange 
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onLostPointerCapture={onPointerUp}
       onKeyDown={onKeyDown}
       className={cn(
         // ui-check-ignore bare-outline-none: the line itself turns the focus color

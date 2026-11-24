@@ -26,7 +26,14 @@ type PillComposerProps = {
  * The capsules are 40px with a 4px padding around 32px chips (radii 20 / 16), and the row is
  * inset by the bar's padding, so each capsule's outer edge lines up with the button above it.
  */
-export function PillComposer({ turn = 'idle', draft: initialDraft = '', placeholder, leading, trailing, autoFocus }: PillComposerProps) {
+export function PillComposer({
+  turn = 'idle',
+  draft: initialDraft = '',
+  placeholder,
+  leading,
+  trailing,
+  autoFocus
+}: PillComposerProps) {
   const [draft, setDraft] = useState(initialDraft)
   const textarea = useRef<HTMLTextAreaElement>(null)
 

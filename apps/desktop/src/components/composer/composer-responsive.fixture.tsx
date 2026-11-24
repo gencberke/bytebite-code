@@ -21,17 +21,17 @@ export const readOnlyPanel = defineFixture({
         onStartNewSession={() => {}}
         leadingControls={
           <RuntimeModePicker
-              modes={[
-                {
-                  id: 'workspace-write',
-                  label: 'Workspace write',
-                  description: 'Work in the workspace and ask when approval is needed.',
-                  icon: 'edits'
-                }
-              ]}
-              modeId="workspace-write"
-              onModeChange={() => {}}
-            />
+            modes={[
+              {
+                id: 'workspace-write',
+                label: 'Workspace write',
+                description: 'Work in the workspace and ask when approval is needed.',
+                icon: 'edits'
+              }
+            ]}
+            modeId="workspace-write"
+            onModeChange={() => {}}
+          />
         }
         trailingControls={
           <ModelOptionsPicker

@@ -4,7 +4,17 @@ import { cn } from '@/lib/class-names'
 import type { ChoiceView } from './settings-view'
 
 /** A titled group of settings rows in one inset well. */
-export function SettingsGroup({ title, description, action, children }: { title: string; description?: string; action?: ReactNode; children: ReactNode }) {
+export function SettingsGroup({
+  title,
+  description,
+  action,
+  children
+}: {
+  title: string
+  description?: string
+  action?: ReactNode
+  children: ReactNode
+}) {
   return (
     <section aria-label={title} className="flex flex-col gap-3">
       {/* The title starts where the rows' text starts inside the well. */}
@@ -24,7 +34,17 @@ export function SettingsGroup({ title, description, action, children }: { title:
  * One setting: label and description on the left, its control on the right. A row is 52 px
  * at least, so a row with a switch and a row with a segmented choice stand the same height.
  */
-export function SettingsRow({ label, description, disabled, children }: { label: ReactNode; description?: ReactNode; disabled?: boolean; children?: ReactNode }) {
+export function SettingsRow({
+  label,
+  description,
+  disabled,
+  children
+}: {
+  label: ReactNode
+  description?: ReactNode
+  disabled?: boolean
+  children?: ReactNode
+}) {
   return (
     <div className={cn('flex min-h-13 items-center gap-6 px-4 py-3', disabled && 'opacity-50')}>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">

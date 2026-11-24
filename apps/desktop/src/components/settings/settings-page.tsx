@@ -1,4 +1,14 @@
-import { Bell, ChartNoAxesColumn, ChevronRight, MessagesSquare, Palette, Plug, SlidersHorizontal, X, type LucideIcon } from 'lucide-react'
+import {
+  Bell,
+  ChartNoAxesColumn,
+  ChevronRight,
+  MessagesSquare,
+  Palette,
+  Plug,
+  SlidersHorizontal,
+  X,
+  type LucideIcon
+} from 'lucide-react'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { IconButton } from '@/components/ui/icon-button'

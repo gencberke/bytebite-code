@@ -236,6 +236,10 @@ export function Composer({
             readOnly={readOnly}
             autoFocus={autoFocus}
             aria-label="Message"
+            // A prompt is not prose: macOS autocorrect would rewrite code, paths and other languages.
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
             placeholder={
               readOnly && disabledReason ? disabledReason : (placeholder ?? messageHint(turn, sendMode, slashMenu))
             }
