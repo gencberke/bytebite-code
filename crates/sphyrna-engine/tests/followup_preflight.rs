@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use sphyrna_contracts::{Command, ModelInfo, ModelSelection, ProviderAvailability, TurnStatus};
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
+    Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
@@ -14,7 +14,7 @@ use std::{
 };
 use tempfile::TempDir;
 use tokio::{
-    sync::{Notify, mpsc},
+    sync::Notify,
     time::{Duration, sleep, timeout},
 };
 
@@ -81,24 +81,28 @@ impl Provider for Probe {
         }
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        self.runs.fetch_add(1, Ordering::SeqCst);
-        events
-            .send(ProviderEvent::ConversationConfirmed {
-                reference: "original-conversation".into(),
-            })
-            .unwrap();
-        events
-            .send(ProviderEvent::Terminal {
-                outcome: Outcome::Completed,
-            })
-            .unwrap();
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_, _, events| async move {
+                self.runs.fetch_add(1, Ordering::SeqCst);
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: "original-conversation".into(),
+                    })
+                    .unwrap();
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: Outcome::Completed,
+                    })
+                    .unwrap();
+                Ok(())
+            },
+        ))
     }
 }
 

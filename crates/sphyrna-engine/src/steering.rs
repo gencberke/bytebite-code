@@ -51,7 +51,7 @@ impl Engine {
         };
         if session.summary.provider_instance != provider_instance
             || state.runtime(&session_id).is_none_or(|runtime| {
-                runtime.turn_id != turn_id || runtime.provider_instance != provider_instance
+                runtime.turn.id != turn_id || runtime.provider_instance != provider_instance
             })
             || session.summary.latest_turn_status != TurnStatus::Working
             || session.summary.steerable_turn_id.as_deref() != Some(&turn_id)
@@ -166,8 +166,8 @@ impl Engine {
         state.live_mut(&session_id).steer_permit = Some(permit.clone());
         let sent = match state.runtime(&session_id) {
             Some(runtime) => Some((
-                runtime.turn_id.clone(),
-                runtime.controls.send(control).is_ok(),
+                runtime.turn.id.clone(),
+                runtime.turn.controls.send(control).is_ok(),
             )),
             None => state
                 .sessions

@@ -4,7 +4,7 @@ use sphyrna_contracts::{
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
+    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry,
     protocol::ProviderEvent,
 };
 use std::{
@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tempfile::TempDir;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::Notify;
 
 #[derive(Default)]
 struct Controls {
@@ -78,73 +78,77 @@ impl Provider for Peer {
         Ok(())
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        self.0
-            .inputs
-            .lock()
-            .unwrap()
-            .push((request.conversation_reference.clone(), request.text.clone()));
-        let owned = self.0.owns_runtime.load(Ordering::SeqCst);
-        if owned {
-            request
-                .runtime_registry
-                .as_ref()
-                .unwrap()
-                .store("original runtime", "owned previous runtime")?;
-        }
-        if request.conversation_reference.is_none() {
-            events
-                .send(ProviderEvent::ConversationConfirmed {
-                    reference: "original provider reference".into(),
-                })
-                .unwrap();
-        }
-        if request.text != "no provider work" {
-            events
-                .send(ProviderEvent::Text {
-                    text: "provider started work".into(),
-                })
-                .unwrap();
-        }
-        if request.text == "pending" {
-            events
-                .send(ProviderEvent::Question {
-                    reference: "pending callback".into(),
-                    title: "Question".into(),
-                    questions: vec![Question {
-                        id: "question".into(),
-                        header: None,
-                        prompt: "Choose".into(),
-                        options: vec![QuestionOption {
-                            id: "yes".into(),
-                            label: "Yes".into(),
-                            description: None,
-                        }],
-                        multi_select: false,
-                        allow_free_text: false,
-                        optional: false,
-                    }],
-                })
-                .unwrap();
-        }
-        while let Some(control) = controls.recv().await {
-            if matches!(control, ProviderControl::Shutdown) {
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, mut controls, events| async move {
+                self.0
+                    .inputs
+                    .lock()
+                    .unwrap()
+                    .push((request.conversation_reference.clone(), request.text.clone()));
+                let owned = self.0.owns_runtime.load(Ordering::SeqCst);
                 if owned {
-                    let _ = request
+                    request
                         .runtime_registry
                         .as_ref()
                         .unwrap()
-                        .remove("original runtime");
+                        .store("original runtime", "owned previous runtime")?;
                 }
-                break;
-            }
-        }
-        Ok(())
+                if request.conversation_reference.is_none() {
+                    events
+                        .send(ProviderEvent::ConversationConfirmed {
+                            reference: "original provider reference".into(),
+                        })
+                        .unwrap();
+                }
+                if request.text != "no provider work" {
+                    events
+                        .send(ProviderEvent::Text {
+                            text: "provider started work".into(),
+                        })
+                        .unwrap();
+                }
+                if request.text == "pending" {
+                    events
+                        .send(ProviderEvent::Question {
+                            reference: "pending callback".into(),
+                            title: "Question".into(),
+                            questions: vec![Question {
+                                id: "question".into(),
+                                header: None,
+                                prompt: "Choose".into(),
+                                options: vec![QuestionOption {
+                                    id: "yes".into(),
+                                    label: "Yes".into(),
+                                    description: None,
+                                }],
+                                multi_select: false,
+                                allow_free_text: false,
+                                optional: false,
+                            }],
+                        })
+                        .unwrap();
+                }
+                while let Some(control) = controls.recv().await {
+                    if matches!(control, ProviderControl::Shutdown) {
+                        if owned {
+                            let _ = request
+                                .runtime_registry
+                                .as_ref()
+                                .unwrap()
+                                .remove("original runtime");
+                        }
+                        break;
+                    }
+                }
+                Ok(())
+            },
+        ))
     }
 }
 

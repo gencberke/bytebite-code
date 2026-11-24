@@ -2,10 +2,11 @@
 use sphyrna_claude::{ClaudeProvider, ExecutableSearch};
 use sphyrna_contracts::{InteractionMode, ModelSelection, WorkModes, WorkStatus};
 use sphyrna_provider::{
-    Provider, ProviderControl, ResponsePermit, StartRequest,
+    Provider, ProviderControl, ResponsePermit,
     attached_input::PreparedAttachment,
     protocol::{Outcome, ProviderEvent},
 };
+use sphyrna_provider::{RuntimeGeneration, RuntimeLaunch, TurnRequest, execution::run_single_turn};
 use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::timeout};
 
@@ -90,24 +91,34 @@ exec {} "$@"
     ) {
         let (ct, cr) = mpsc::unbounded_channel();
         let (et, er) = mpsc::unbounded_channel();
-        let request = StartRequest {
-            attachments,
-            work_modes,
+        let model_selection = ModelSelection {
+            provider: "claude".into(),
+            model: "scripted-model".into(),
+            effort: Some("medium".into()),
+        };
+        let launch = RuntimeLaunch {
+            provider_instance: "claude".into(),
+            generation: RuntimeGeneration::next(),
+            model_selection: model_selection.clone(),
+            work_modes: work_modes.clone(),
             workspace: self.root.join("workspace"),
-            text: "Hello".into(),
-            model_selection: ModelSelection {
-                provider: "claude".into(),
-                model: "scripted-model".into(),
-                effort: Some("medium".into()),
-            },
             conversation_reference,
-
             runtime_registry: None,
+        };
+        let request = TurnRequest {
+            model_selection,
+            work_modes,
+            attachments,
+            text: "Hello".into(),
         };
         (
             ct,
             er,
-            tokio::spawn(async move { provider.run(request, cr, et).await }),
+            tokio::spawn(async move {
+                run_single_turn(provider.as_ref(), launch, request, cr, et)
+                    .await
+                    .1
+            }),
         )
     }
 }
@@ -498,21 +509,30 @@ async fn unsupported_effort_is_rejected_before_user_message() {
     let f = Fixture::new("text");
     let (_ct, cr) = mpsc::unbounded_channel();
     let (et, _er) = mpsc::unbounded_channel();
-    let request = StartRequest {
-        attachments: vec![],
+    let model_selection = ModelSelection {
+        provider: "claude".into(),
+        model: "scripted-model".into(),
+        effort: Some("unavailable".into()),
+    };
+    let launch = RuntimeLaunch {
+        provider_instance: "claude".into(),
+        generation: RuntimeGeneration::next(),
+        model_selection: model_selection.clone(),
         work_modes: None,
         workspace: f.root.join("workspace"),
-        text: "Hello".into(),
-        model_selection: ModelSelection {
-            provider: "claude".into(),
-            model: "scripted-model".into(),
-            effort: Some("unavailable".into()),
-        },
         conversation_reference: None,
-
         runtime_registry: None,
     };
-    let error = f.provider.run(request, cr, et).await.unwrap_err();
+    let request = TurnRequest {
+        model_selection,
+        work_modes: None,
+        attachments: vec![],
+        text: "Hello".into(),
+    };
+    let error = run_single_turn(f.provider.as_ref(), launch, request, cr, et)
+        .await
+        .1
+        .unwrap_err();
     assert!(error.contains("effort is unavailable"));
     assert!(!f.root.join("user-received").exists());
 }
@@ -594,22 +614,32 @@ async fn newer_version_starts_without_confirmation() {
     let executable = f.root.join("claude");
     let script=std::fs::read_to_string(&executable).unwrap().replacen("#!/bin/sh\n", "#!/bin/sh\nif [ \"${1:-}\" = '--version' ]; then echo '2.1.999 (Claude Code)'; exit 0; fi\n",1);
     std::fs::write(&executable, script).unwrap();
-    let request = StartRequest {
-        attachments: vec![],
+    let model_selection = ModelSelection {
+        provider: "claude".into(),
+        model: "scripted-model".into(),
+        effort: Some("medium".into()),
+    };
+    let launch = RuntimeLaunch {
+        provider_instance: "claude".into(),
+        generation: RuntimeGeneration::next(),
+        model_selection: model_selection.clone(),
         work_modes: None,
         workspace: f.root.join("workspace"),
-        text: "Hello".into(),
-        model_selection: ModelSelection {
-            provider: "claude".into(),
-            model: "scripted-model".into(),
-            effort: Some("medium".into()),
-        },
         conversation_reference: None,
         runtime_registry: None,
     };
+    let request = TurnRequest {
+        model_selection,
+        work_modes: None,
+        attachments: vec![],
+        text: "Hello".into(),
+    };
     let (_ct, cr) = mpsc::unbounded_channel();
     let (et, mut er) = mpsc::unbounded_channel();
-    f.provider.run(request, cr, et).await.unwrap();
+    run_single_turn(f.provider.as_ref(), launch, request, cr, et)
+        .await
+        .1
+        .unwrap();
     assert!(std::iter::from_fn(|| er.try_recv().ok()).any(|e| matches!(
         e,
         ProviderEvent::Terminal {
@@ -1175,25 +1205,33 @@ async fn a_cleanup_failure_joins_the_first_turn_error() {
     let f = Fixture::new("mode-mismatch");
     let (_controls, controls) = mpsc::unbounded_channel();
     let (events, _received) = mpsc::unbounded_channel();
-    let request = StartRequest {
-        attachments: vec![],
+    let model_selection = ModelSelection {
+        provider: "claude".into(),
+        model: "scripted-model".into(),
+        effort: Some("medium".into()),
+    };
+    let launch = RuntimeLaunch {
+        provider_instance: "claude".into(),
+        generation: RuntimeGeneration::next(),
+        model_selection: model_selection.clone(),
         work_modes: None,
         workspace: f.root.join("workspace"),
-        text: "Hello".into(),
-        model_selection: ModelSelection {
-            provider: "claude".into(),
-            model: "scripted-model".into(),
-            effort: Some("medium".into()),
-        },
         conversation_reference: None,
         runtime_registry: Some(Arc::new(TurnCleanupFails::default())),
     };
+    let request = TurnRequest {
+        model_selection,
+        work_modes: None,
+        attachments: vec![],
+        text: "Hello".into(),
+    };
     let error = timeout(
         Duration::from_secs(10),
-        f.provider.run(request, controls, events),
+        run_single_turn(f.provider.as_ref(), launch, request, controls, events),
     )
     .await
     .unwrap()
+    .1
     .unwrap_err();
     assert!(error.contains("permission mode mismatch"), "{error}");
     assert!(

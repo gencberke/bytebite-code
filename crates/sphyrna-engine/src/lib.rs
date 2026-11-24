@@ -50,7 +50,8 @@ use rusqlite::{OptionalExtension, params};
 use session_state::SessionState;
 use sphyrna_contracts::*;
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderVersion, ResponsePermit, RuntimeRegistry, StartRequest,
+    Provider, ProviderControl, ProviderVersion, ResponsePermit, RuntimeGeneration, RuntimeLaunch,
+    RuntimeRegistry, TurnRequest,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
@@ -89,17 +90,30 @@ pub struct SessionDetail {
     pub session: Session,
 }
 struct Runtime {
-    controls: mpsc::UnboundedSender<ProviderControl>,
+    generation: RuntimeGeneration,
+    shutdown: mpsc::UnboundedSender<ProviderControl>,
     task: Option<JoinHandle<()>>,
-    final_usage: Option<TurnUsage>,
-    started: bool,
-    turn_id: String,
     check_generation: u64,
     provider_instance: String,
+    turn: RuntimeTurn,
 }
+
+struct RuntimeTurn {
+    controls: mpsc::UnboundedSender<ProviderControl>,
+    id: String,
+    final_usage: Option<TurnUsage>,
+    started: bool,
+}
+
+impl Runtime {
+    fn request_close(&self) {
+        let _ = self.shutdown.send(ProviderControl::Shutdown);
+    }
+}
+
 impl Drop for Runtime {
     fn drop(&mut self) {
-        let _ = self.controls.send(ProviderControl::Shutdown);
+        self.request_close();
     }
 }
 /// Cleanup of provider work the previous application run left behind. Only its
@@ -2502,13 +2516,11 @@ impl Engine {
         }
         let start = match &effect {
             Some(Effect::Start {
-                provider_instance,
-                request,
-                ..
+                launch, request, ..
             }) => Some((
-                provider_instance.clone(),
-                request.workspace.clone(),
-                request.runtime_registry.clone(),
+                launch.provider_instance.clone(),
+                launch.workspace.clone(),
+                launch.runtime_registry.clone(),
                 request.work_modes.clone(),
                 request.model_selection.clone(),
                 !request.attachments.is_empty(),
@@ -2819,12 +2831,16 @@ impl Engine {
             Effect::Start {
                 session_id,
                 turn_id,
-                provider_instance,
+                launch,
                 request,
             } => {
-                let title_seed = (request.conversation_reference.is_none()
+                let generation = launch.generation;
+                let provider_instance = launch.provider_instance.clone();
+                let title_seed = (launch.conversation_reference.is_none()
                     && !request.text.trim().is_empty())
                 .then(|| request.text.clone());
+                // Shutdown shares the Turn mailbox in this slice so it keeps
+                // its order relative to already queued Turn controls.
                 let (controls, control_rx) = mpsc::unbounded_channel();
                 let engine = Arc::downgrade(&self.0);
                 // Start returns before commit when it has no preflight, so this
@@ -2837,19 +2853,25 @@ impl Engine {
                 let target = session_id.clone();
                 let runtime_turn = turn_id.clone();
                 let task = tokio::spawn(async move {
-                    Self::run_provider(engine, provider, target, turn_id, request, control_rx)
-                        .await;
+                    Self::run_provider(
+                        engine, provider, target, turn_id, *launch, request, control_rx,
+                    )
+                    .await;
                 });
                 state.insert_runtime(
                     session_id.clone(),
                     Runtime {
-                        controls,
+                        generation,
+                        shutdown: controls.clone(),
                         task: Some(task),
-                        final_usage: None,
-                        started: false,
-                        turn_id: runtime_turn,
                         check_generation,
                         provider_instance,
+                        turn: RuntimeTurn {
+                            controls,
+                            final_usage: None,
+                            started: false,
+                            id: runtime_turn,
+                        },
                     },
                 );
                 self.publish_control(state, session_id.clone(), true);
@@ -2866,7 +2888,7 @@ impl Engine {
                 revoke(state, &session_id);
                 self.stop_steer(state, &session_id);
                 if let Some(runtime) = state.runtime(&session_id) {
-                    let _ = runtime.controls.send(ProviderControl::Interrupt);
+                    let _ = runtime.turn.controls.send(ProviderControl::Interrupt);
                 }
             }
             Effect::Answer {
@@ -2880,7 +2902,7 @@ impl Engine {
                     .response_permits
                     .insert(request_id, permit);
                 if let Some(runtime) = state.runtime(&session_id) {
-                    let _ = runtime.controls.send(control);
+                    let _ = runtime.turn.controls.send(control);
                 }
             }
         }
@@ -2890,24 +2912,34 @@ impl Engine {
         provider: Arc<dyn Provider>,
         session_id: String,
         turn_id: String,
-        request: StartRequest,
+        launch: RuntimeLaunch,
+        request: TurnRequest,
         controls: mpsc::UnboundedReceiver<ProviderControl>,
     ) {
+        let generation = launch.generation;
         let (sender, mut receiver) = mpsc::unbounded_channel();
         #[cfg(feature = "measure")]
-        let observer = measurement::TurnObserver::new(&session_id, &turn_id, &request.workspace);
+        let observer = measurement::TurnObserver::new(&session_id, &turn_id, &launch.workspace);
         let ingest = |event| {
             #[cfg(feature = "measure")]
             observer.observe(&event);
             if let Some(inner) = engine.upgrade() {
-                Self(inner).ingest(&session_id, &turn_id, event);
+                Self(inner).ingest_for_runtime(&session_id, &turn_id, Some(generation), event);
             }
         };
-        let result = {
+        let (closed, result) = {
             // Its own task, so a panic in the adapter ends this Turn as a failure
             // below instead of leaving it working with its runtime held.
-            let mut provider =
-                tokio::spawn(async move { provider.run(request, controls, sender).await });
+            let mut provider = tokio::spawn(async move {
+                sphyrna_provider::execution::run_single_turn(
+                    provider.as_ref(),
+                    launch,
+                    request,
+                    controls,
+                    sender,
+                )
+                .await
+            });
             // Ingest serially, without a provider I/O await in the command path.
             let result = loop {
                 tokio::select! {
@@ -2924,14 +2956,17 @@ impl Engine {
                 ingest(event);
             }
             result.unwrap_or_else(|error| {
-                Err(format!(
-                    "The provider stopped unexpectedly ({}).",
-                    if error.is_panic() {
-                        "internal error"
-                    } else {
-                        "cancelled"
-                    }
-                ))
+                (
+                    None,
+                    Err(format!(
+                        "The provider stopped unexpectedly ({}).",
+                        if error.is_panic() {
+                            "internal error"
+                        } else {
+                            "cancelled"
+                        }
+                    )),
+                )
             })
         };
         if let Err(error) = result {
@@ -2954,9 +2989,13 @@ impl Engine {
                 });
             }
         }
+        let finished_generation = closed.map_or(generation, |closed| closed.generation);
         if let Some(inner) = engine.upgrade()
             && let Ok(mut state) = inner.lock_state()
             && !state.closing
+            && state
+                .runtime(&session_id)
+                .is_some_and(|runtime| runtime.generation == finished_generation)
         {
             // Removing a runtime inside its own task must not detach the
             // remaining task tail from shutdown's cleanup boundary.
@@ -3109,7 +3148,7 @@ impl Engine {
             let _ = job.await;
         }
         for runtime in runtimes.values() {
-            let _ = runtime.controls.send(ProviderControl::Shutdown);
+            runtime.request_close();
         }
         for mut runtime in runtimes.into_values() {
             if let Some(task) = runtime.task.take() {
@@ -3189,8 +3228,8 @@ enum Effect {
     Start {
         session_id: String,
         turn_id: String,
-        provider_instance: String,
-        request: StartRequest,
+        launch: Box<RuntimeLaunch>,
+        request: TurnRequest,
     },
     Interrupt {
         session_id: String,

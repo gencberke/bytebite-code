@@ -1,7 +1,8 @@
 #![cfg(target_os = "macos")]
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::ModelSelection;
-use sphyrna_provider::{Provider, StartRequest};
+use sphyrna_provider::Provider;
+use sphyrna_provider_test_support::execution::StartRequest;
 use sphyrna_provider_test_support::liveness::process_alive as alive;
 use std::{
     os::unix::fs::{PermissionsExt, symlink},
@@ -151,24 +152,21 @@ async fn older_inspection_cannot_replace_a_newer_success_or_resurrect_a_newer_fa
         let (events, _received) = mpsc::unbounded_channel();
         let result = timeout(
             Duration::from_secs(5),
-            provider.run(
-                StartRequest {
-                    attachments: vec![],
-                    work_modes: None,
-                    workspace: root.join("workspace"),
-                    text: "discovery fixture".into(),
-                    conversation_reference: None,
+            StartRequest {
+                attachments: vec![],
+                work_modes: None,
+                workspace: root.join("workspace"),
+                text: "discovery fixture".into(),
+                conversation_reference: None,
 
-                    runtime_registry: None,
-                    model_selection: ModelSelection {
-                        provider: "Codex".into(),
-                        model: "scripted-model".into(),
-                        effort: Some("low".into()),
-                    },
+                runtime_registry: None,
+                model_selection: ModelSelection {
+                    provider: "Codex".into(),
+                    model: "scripted-model".into(),
+                    effort: Some("low".into()),
                 },
-                rx,
-                events,
-            ),
+            }
+            .run(&provider, rx, events),
         )
         .await
         .unwrap();
@@ -253,24 +251,21 @@ async fn accepted_turn_keeps_its_executable_when_the_next_draft_inspection_fails
     let (events, mut received) = mpsc::unbounded_channel();
     timeout(
         Duration::from_secs(5),
-        accepted.run(
-            StartRequest {
-                attachments: vec![],
-                work_modes: None,
-                workspace: root.join("workspace"),
-                text: "accepted before next draft".into(),
-                conversation_reference: None,
+        StartRequest {
+            attachments: vec![],
+            work_modes: None,
+            workspace: root.join("workspace"),
+            text: "accepted before next draft".into(),
+            conversation_reference: None,
 
-                runtime_registry: None,
-                model_selection: ModelSelection {
-                    provider: "Codex".into(),
-                    model: "scripted-model".into(),
-                    effort: Some("low".into()),
-                },
+            runtime_registry: None,
+            model_selection: ModelSelection {
+                provider: "Codex".into(),
+                model: "scripted-model".into(),
+                effort: Some("low".into()),
             },
-            rx,
-            events,
-        ),
+        }
+        .run(accepted.as_ref(), rx, events),
     )
     .await
     .unwrap()

@@ -18,41 +18,45 @@ impl Provider for Scripted {
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        _controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        let call = self.calls.fetch_add(1, Ordering::SeqCst);
-        if call > 0 {
-            assert_eq!(
-                request.conversation_reference.as_deref(),
-                Some("conversation")
-            );
-        }
-        let mode = self.mode.load(Ordering::SeqCst);
-        if mode == 3 {
-            self.release.notified().await;
-        }
-        events
-            .send(ProviderEvent::ConversationConfirmed {
-                reference: "conversation".into(),
-            })
-            .unwrap();
-        if mode == 3 {
-            self.confirmed.store(1, Ordering::SeqCst);
-            std::future::pending::<()>().await;
-        }
-        events
-            .send(ProviderEvent::Terminal {
-                outcome: Outcome::Completed,
-            })
-            .unwrap();
-        if mode == 1 {
-            self.release.notified().await;
-        }
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, _controls, events| async move {
+                let call = self.calls.fetch_add(1, Ordering::SeqCst);
+                if call > 0 {
+                    assert_eq!(
+                        request.conversation_reference.as_deref(),
+                        Some("conversation")
+                    );
+                }
+                let mode = self.mode.load(Ordering::SeqCst);
+                if mode == 3 {
+                    self.release.notified().await;
+                }
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: "conversation".into(),
+                    })
+                    .unwrap();
+                if mode == 3 {
+                    self.confirmed.store(1, Ordering::SeqCst);
+                    std::future::pending::<()>().await;
+                }
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: Outcome::Completed,
+                    })
+                    .unwrap();
+                if mode == 1 {
+                    self.release.notified().await;
+                }
+                Ok(())
+            },
+        ))
     }
 }
 fn start(engine: &Engine) -> CommandReceipt {
@@ -245,20 +249,24 @@ impl Provider for DelayedVersion {
             }],
         })
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _request: StartRequest,
-        _controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        self.started.fetch_add(1, Ordering::SeqCst);
-        self.release.notified().await;
-        events
-            .send(ProviderEvent::VersionDetected {
-                version: "old-unverified".into(),
-            })
-            .unwrap();
-        Err("old-unverified requires acknowledgement".into())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_request, _controls, events| async move {
+                self.started.fetch_add(1, Ordering::SeqCst);
+                self.release.notified().await;
+                events
+                    .send(ProviderEvent::VersionDetected {
+                        version: "old-unverified".into(),
+                    })
+                    .unwrap();
+                Err("old-unverified requires acknowledgement".into())
+            },
+        ))
     }
 }
 
@@ -407,13 +415,12 @@ impl Provider for GatedPreflight {
             compatibility: Default::default(),
         }))
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        self.inner.run(request, controls, events).await
+        launch: sphyrna_provider::RuntimeLaunch,
+        events: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        self.inner.open_runtime(launch, events).await
     }
 }
 
@@ -580,24 +587,28 @@ impl Provider for ModesProvider {
             plan_runtime_label: None,
         })
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        self.seen.lock().unwrap().push(request.work_modes);
-        events
-            .send(ProviderEvent::ConversationConfirmed {
-                reference: "conversation".into(),
-            })
-            .unwrap();
-        events
-            .send(ProviderEvent::Terminal {
-                outcome: Outcome::Completed,
-            })
-            .unwrap();
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, _, events| async move {
+                self.seen.lock().unwrap().push(request.work_modes);
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: "conversation".into(),
+                    })
+                    .unwrap();
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: Outcome::Completed,
+                    })
+                    .unwrap();
+                Ok(())
+            },
+        ))
     }
 }
 #[tokio::test]

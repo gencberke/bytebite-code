@@ -3093,14 +3093,17 @@ fn b2_corrupt_turn_projection_rolls_back_stop_receipt_and_effect() {
             state.insert_runtime(
                 session.clone(),
                 Runtime {
-                    controls,
+                    generation: RuntimeGeneration::next(),
+                    shutdown: controls.clone(),
                     task: None,
-                    final_usage: None,
-                    started: true,
-                    turn_id: turn_id.clone(),
-
                     check_generation: 0,
                     provider_instance: "default".into(),
+                    turn: RuntimeTurn {
+                        controls,
+                        id: turn_id.clone(),
+                        started: true,
+                        final_usage: None,
+                    },
                 },
             );
             if corrupt {
@@ -3199,14 +3202,17 @@ fn b2_corrupt_later_request_projection_publishes_no_partial_stop() {
         state.insert_runtime(
             session.clone(),
             Runtime {
-                controls,
+                generation: RuntimeGeneration::next(),
+                shutdown: controls.clone(),
                 task: None,
-                final_usage: None,
-                started: true,
-                turn_id: turn_id.clone(),
-
                 check_generation: 0,
                 provider_instance: "default".into(),
+                turn: RuntimeTurn {
+                    controls,
+                    id: turn_id.clone(),
+                    started: true,
+                    final_usage: None,
+                },
             },
         );
         // Stop projects its Turn first and the cancelled Request second.
@@ -5832,14 +5838,17 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
             state.insert_runtime(
                 session.clone(),
                 Runtime {
-                    controls,
+                    generation: RuntimeGeneration::next(),
+                    shutdown: controls.clone(),
                     task: None,
-                    turn_id: turn.clone(),
-
                     check_generation: 0,
                     provider_instance: instance.clone(),
-                    final_usage: None,
-                    started: true,
+                    turn: RuntimeTurn {
+                        controls,
+                        id: turn.clone(),
+                        started: true,
+                        final_usage: None,
+                    },
                 },
             );
             instance
@@ -5932,14 +5941,17 @@ fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
     engine.0.state.lock().unwrap().insert_runtime(
         session.clone(),
         Runtime {
-            controls,
+            generation: RuntimeGeneration::next(),
+            shutdown: controls.clone(),
             task: None,
-            final_usage: None,
-            started: true,
-            turn_id: turn_id.clone(),
-
             check_generation: 0,
             provider_instance: "default".into(),
+            turn: RuntimeTurn {
+                controls,
+                id: turn_id.clone(),
+                started: true,
+                final_usage: None,
+            },
         },
     );
     usage.coverage = TurnUsageCoverage::Complete;
@@ -5953,6 +5965,7 @@ fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
             .unwrap()
             .runtime(&session)
             .unwrap()
+            .turn
             .final_usage,
         Some(usage),
     );
@@ -5974,4 +5987,45 @@ fn turn_usage_stays_partial_after_recovery_without_terminal_settlement() {
     let usage = turn.progress.unwrap().usage.unwrap();
     assert_eq!(usage.coverage, TurnUsageCoverage::Partial);
     assert_eq!(usage.counts.output_tokens, Some(3));
+}
+
+#[test]
+fn a_terminal_from_an_old_runtime_cannot_settle_the_current_turn() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let stale = RuntimeGeneration::next();
+    let generation = RuntimeGeneration::next();
+    assert_ne!(stale, generation);
+    let (controls, _received) = mpsc::unbounded_channel();
+    engine.0.state.lock().unwrap().insert_runtime(
+        session.clone(),
+        Runtime {
+            generation,
+            shutdown: controls.clone(),
+            task: None,
+            check_generation: 0,
+            provider_instance: "default".into(),
+            turn: RuntimeTurn {
+                controls,
+                id: turn_id.clone(),
+                started: false,
+                final_usage: None,
+            },
+        },
+    );
+    let terminal = || ProviderEvent::Terminal {
+        outcome: Outcome::Completed,
+    };
+    let status = || {
+        let turn = engine
+            .read_session_control(&session)
+            .unwrap()
+            .latest_turn
+            .unwrap();
+        assert_eq!(turn.id, turn_id);
+        turn.status
+    };
+    engine.ingest_for_runtime(&session, &turn_id, Some(stale), terminal());
+    assert_eq!(status(), TurnStatus::Working);
+    engine.ingest_for_runtime(&session, &turn_id, Some(generation), terminal());
+    assert_eq!(status(), TurnStatus::Completed);
 }

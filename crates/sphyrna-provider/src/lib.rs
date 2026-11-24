@@ -7,8 +7,8 @@ pub mod title;
 pub mod usage_history;
 use async_trait::async_trait;
 use sphyrna_contracts::{
-    ModelSelection, ProviderAvailability, ProviderCapabilities, ProviderCompatibility,
-    QuestionAnswer, UsageLimitsReport, WorkModeCatalog, WorkModes,
+    ProviderAvailability, ProviderCapabilities, ProviderCompatibility, QuestionAnswer,
+    UsageLimitsReport, WorkModeCatalog,
 };
 use std::{
     path::PathBuf,
@@ -19,16 +19,10 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-#[derive(Clone)]
-pub struct StartRequest {
-    pub attachments: Vec<attached_input::PreparedAttachment>,
-    pub work_modes: Option<WorkModes>,
-    pub workspace: PathBuf,
-    pub text: String,
-    pub model_selection: ModelSelection,
-    pub conversation_reference: Option<String>,
-    pub runtime_registry: Option<Arc<dyn RuntimeRegistry>>,
-}
+pub mod execution;
+pub use execution::{
+    AttachmentStatus, ProviderRuntime, RuntimeGeneration, RuntimeLaunch, TurnEnd, TurnRequest,
+};
 
 /// Durable store-owned records fence runtime launch and recovery.
 pub trait RuntimeRegistry: Send + Sync {
@@ -235,13 +229,12 @@ pub trait Provider: Send + Sync + 'static {
     fn reap_runtime(&self, _token: &str) -> Result<(), String> {
         Err("Provider cannot reap owned runtime".into())
     }
-    /// Own and reap the runtime and its work before returning, including errors/shutdown.
-    async fn run(
+    /// Launch using this factory's frozen executable, version and profile.
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<protocol::ProviderEvent>,
-    ) -> Result<(), String>;
+        launch: RuntimeLaunch,
+        events: &mpsc::UnboundedSender<protocol::ProviderEvent>,
+    ) -> Result<Box<dyn ProviderRuntime + '_>, String>;
 }
 
 #[cfg(test)]

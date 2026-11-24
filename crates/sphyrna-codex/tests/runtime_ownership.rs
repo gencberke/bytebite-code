@@ -1,7 +1,8 @@
 #![cfg(target_os = "macos")]
 use sphyrna_codex::CodexProvider;
 use sphyrna_contracts::ModelSelection;
-use sphyrna_provider::{Provider, ProviderControl, StartRequest, protocol::ProviderEvent};
+use sphyrna_provider::{ProviderControl, protocol::ProviderEvent};
+use sphyrna_provider_test_support::execution::StartRequest;
 use sphyrna_provider_test_support::liveness::{process_alive as alive, process_state};
 use std::{
     path::{Path, PathBuf},
@@ -83,7 +84,7 @@ async fn detached_work_is_owned_across_reparenting_for_terminal_stop_and_quit() 
                 effort: Some("low".into()),
             },
         };
-        let task = tokio::spawn(async move { provider.run(request, rx, events).await });
+        let task = tokio::spawn(async move { request.run(&provider, rx, events).await });
         let running = timeout(Duration::from_secs(10), async {
             while let Some(e) = received.recv().await {
                 if matches!(e,ProviderEvent::ItemUpdated{reference,..} if reference=="work") {
@@ -193,26 +194,22 @@ async fn failed_runtime_identity_commit_blocks_provider_execution() {
     let registry = Arc::new(Registry::default());
     let (_controls, rx) = mpsc::unbounded_channel();
     let (events, _received) = mpsc::unbounded_channel();
-    let result = provider
-        .run(
-            StartRequest {
-                attachments: vec![],
-                work_modes: None,
-                workspace: dir.path().into(),
-                text: "must not run".into(),
-                model_selection: ModelSelection {
-                    provider: "Codex".into(),
-                    model: "scripted-model".into(),
-                    effort: Some("low".into()),
-                },
-                conversation_reference: None,
+    let result = StartRequest {
+        attachments: vec![],
+        work_modes: None,
+        workspace: dir.path().into(),
+        text: "must not run".into(),
+        model_selection: ModelSelection {
+            provider: "Codex".into(),
+            model: "scripted-model".into(),
+            effort: Some("low".into()),
+        },
+        conversation_reference: None,
 
-                runtime_registry: Some(registry.clone()),
-            },
-            rx,
-            events,
-        )
-        .await;
+        runtime_registry: Some(registry.clone()),
+    }
+    .run(&provider, rx, events)
+    .await;
     assert!(result.is_err_and(|error| error.contains("simulated durable write failure")));
     let attempts = registry.attempts.lock().unwrap();
     assert_eq!(attempts.len(), 2);
@@ -259,26 +256,23 @@ async fn a_cleanup_failure_joins_the_first_turn_error() {
     let (events, _received) = mpsc::unbounded_channel();
     let error = timeout(
         Duration::from_secs(20),
-        provider.run(
-            StartRequest {
-                attachments: vec![],
-                work_modes: Some(WorkModes {
-                    runtime_mode: "read-only".into(),
-                    interaction_mode: InteractionMode::Plan,
-                }),
-                workspace: dir.path().canonicalize().unwrap(),
-                text: "fixture".into(),
-                model_selection: ModelSelection {
-                    provider: "Codex".into(),
-                    model: "scripted-model".into(),
-                    effort: Some("low".into()),
-                },
-                conversation_reference: None,
-                runtime_registry: Some(std::sync::Arc::new(TurnCleanupFails::default())),
+        StartRequest {
+            attachments: vec![],
+            work_modes: Some(WorkModes {
+                runtime_mode: "read-only".into(),
+                interaction_mode: InteractionMode::Plan,
+            }),
+            workspace: dir.path().canonicalize().unwrap(),
+            text: "fixture".into(),
+            model_selection: ModelSelection {
+                provider: "Codex".into(),
+                model: "scripted-model".into(),
+                effort: Some("low".into()),
             },
-            rx,
-            events,
-        ),
+            conversation_reference: None,
+            runtime_registry: Some(std::sync::Arc::new(TurnCleanupFails::default())),
+        }
+        .run(&provider, rx, events),
     )
     .await
     .expect("provider deadline")

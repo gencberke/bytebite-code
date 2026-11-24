@@ -585,44 +585,48 @@ impl sphyrna_provider::Provider for PanickingProvider {
             },
         }
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: sphyrna_provider::StartRequest,
-        mut controls: tokio::sync::mpsc::UnboundedReceiver<sphyrna_provider::ProviderControl>,
-        events: tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
-    ) -> Result<(), String> {
-        use sphyrna_provider::protocol::{Outcome, ProviderEvent};
-        if request.conversation_reference.is_none() {
-            let _ = events.send(ProviderEvent::ConversationConfirmed {
-                reference: "conversation".into(),
-            });
-        }
-        let _ = events.send(ProviderEvent::ItemUpdated {
-            completed: true,
-            reference: format!("reply:{}", request.text),
-            item_kind: ItemKind::AssistantMessage,
-            text: "Accepted before the failure.".into(),
-            work: None,
-        });
-        match request.text.as_str() {
-            "complete" => {
-                let _ = events.send(ProviderEvent::Terminal {
-                    outcome: Outcome::Completed,
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, mut controls, events| async move {
+                use sphyrna_provider::protocol::{Outcome, ProviderEvent};
+                if request.conversation_reference.is_none() {
+                    let _ = events.send(ProviderEvent::ConversationConfirmed {
+                        reference: "conversation".into(),
+                    });
+                }
+                let _ = events.send(ProviderEvent::ItemUpdated {
+                    completed: true,
+                    reference: format!("reply:{}", request.text),
+                    item_kind: ItemKind::AssistantMessage,
+                    text: "Accepted before the failure.".into(),
+                    work: None,
                 });
-                Ok(())
-            }
-            "stop first" => {
-                while !matches!(
-                    controls.recv().await,
-                    Some(sphyrna_provider::ProviderControl::Interrupt) | None
-                ) {}
-                panic!("controlled provider panic after Stop");
-            }
-            _ => {
-                tokio::task::yield_now().await;
-                panic!("controlled provider panic");
-            }
-        }
+                match request.text.as_str() {
+                    "complete" => {
+                        let _ = events.send(ProviderEvent::Terminal {
+                            outcome: Outcome::Completed,
+                        });
+                        Ok(())
+                    }
+                    "stop first" => {
+                        while !matches!(
+                            controls.recv().await,
+                            Some(sphyrna_provider::ProviderControl::Interrupt) | None
+                        ) {}
+                        panic!("controlled provider panic after Stop");
+                    }
+                    _ => {
+                        tokio::task::yield_now().await;
+                        panic!("controlled provider panic");
+                    }
+                }
+            },
+        ))
     }
 }
 

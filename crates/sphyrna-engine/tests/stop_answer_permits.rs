@@ -10,7 +10,7 @@ use sphyrna_contracts::{
 };
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry, StartRequest,
+    Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
@@ -22,7 +22,7 @@ use std::{
 };
 use tempfile::TempDir;
 use tokio::{
-    sync::{Notify, Semaphore, mpsc},
+    sync::{Notify, Semaphore},
     time::{Duration, sleep, timeout},
 };
 
@@ -104,60 +104,64 @@ impl Provider for Peer {
         }
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        let _ = events.send(ProviderEvent::ConversationConfirmed {
-            reference: "permit-conversation".into(),
-        });
-        let _ = events.send(ProviderEvent::SteeringReady);
-        if request.text == "question" {
-            let _ = events.send(ProviderEvent::Question {
-                reference: "native-question".into(),
-                title: "Question".into(),
-                questions: vec![question()],
-            });
-        }
-        loop {
-            self.0.reads.acquire().await.unwrap().forget();
-            match controls.recv().await {
-                Some(ProviderControl::Steer { permit, .. }) => {
-                    // Submitted steers are never acknowledged here.
-                    self.0.steers.lock().unwrap().push(permit.try_submit());
-                }
-                Some(ProviderControl::AnswerQuestion {
-                    reference, permit, ..
-                }) => {
-                    // Like the adapters: a last read of the permit, then a
-                    // claim exactly where the write begins.
-                    let live = permit.is_live();
-                    if live && self.0.pause_before_write.load(SeqCst) {
-                        self.0.read_permit.notify_one();
-                        self.0.resume_write.notified().await;
-                    }
-                    let claimed = live && permit.try_submit();
-                    self.0.answers.lock().unwrap().push(claimed);
-                    if claimed {
-                        self.0.finish_write.notified().await;
-                        let _ = events.send(ProviderEvent::ResponseSubmitted {
-                            reference: reference.clone(),
-                        });
-                        let _ = events.send(ProviderEvent::RequestResolved { reference });
-                    }
-                }
-                Some(ProviderControl::Interrupt) => {
-                    let _ = events.send(ProviderEvent::Terminal {
-                        outcome: Outcome::Interrupted,
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, mut controls, events| async move {
+                let _ = events.send(ProviderEvent::ConversationConfirmed {
+                    reference: "permit-conversation".into(),
+                });
+                let _ = events.send(ProviderEvent::SteeringReady);
+                if request.text == "question" {
+                    let _ = events.send(ProviderEvent::Question {
+                        reference: "native-question".into(),
+                        title: "Question".into(),
+                        questions: vec![question()],
                     });
-                    return Ok(());
                 }
-                Some(ProviderControl::Shutdown) | None => return Ok(()),
-                Some(ProviderControl::Answer { .. }) => {}
-            }
-        }
+                loop {
+                    self.0.reads.acquire().await.unwrap().forget();
+                    match controls.recv().await {
+                        Some(ProviderControl::Steer { permit, .. }) => {
+                            // Submitted steers are never acknowledged here.
+                            self.0.steers.lock().unwrap().push(permit.try_submit());
+                        }
+                        Some(ProviderControl::AnswerQuestion {
+                            reference, permit, ..
+                        }) => {
+                            // Like the adapters: a last read of the permit, then a
+                            // claim exactly where the write begins.
+                            let live = permit.is_live();
+                            if live && self.0.pause_before_write.load(SeqCst) {
+                                self.0.read_permit.notify_one();
+                                self.0.resume_write.notified().await;
+                            }
+                            let claimed = live && permit.try_submit();
+                            self.0.answers.lock().unwrap().push(claimed);
+                            if claimed {
+                                self.0.finish_write.notified().await;
+                                let _ = events.send(ProviderEvent::ResponseSubmitted {
+                                    reference: reference.clone(),
+                                });
+                                let _ = events.send(ProviderEvent::RequestResolved { reference });
+                            }
+                        }
+                        Some(ProviderControl::Interrupt) => {
+                            let _ = events.send(ProviderEvent::Terminal {
+                                outcome: Outcome::Interrupted,
+                            });
+                            return Ok(());
+                        }
+                        Some(ProviderControl::Shutdown) | None => return Ok(()),
+                        Some(ProviderControl::Answer { .. }) => {}
+                    }
+                }
+            },
+        ))
     }
 
     async fn inspect(

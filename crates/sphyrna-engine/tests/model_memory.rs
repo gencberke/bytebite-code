@@ -3,15 +3,9 @@ use sphyrna_contracts::{
     Command, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities,
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
-use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry, StartRequest,
-    protocol::ProviderEvent,
-};
+use sphyrna_provider::{Provider, ProviderDescriptor, RuntimeRegistry};
 use std::{path::PathBuf, sync::Arc};
-use tokio::{
-    sync::mpsc,
-    time::{Duration, sleep, timeout},
-};
+use tokio::time::{Duration, sleep, timeout};
 
 #[derive(Clone)]
 struct Peer {
@@ -60,12 +54,11 @@ impl Provider for Peer {
             models,
         })
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         unreachable!("drafts do not start work")
     }
 }

@@ -27,11 +27,10 @@ mod tests {
     use serde_json::json;
     use sphyrna_contracts::{Command, Setting};
     use sphyrna_provider::{
-        Provider, ProviderControl, StartRequest,
+        Provider,
         protocol::{Outcome, ProviderEvent},
     };
     use std::sync::Arc;
-    use tokio::sync::mpsc;
 
     struct CompletedProvider;
 
@@ -41,16 +40,20 @@ mod tests {
             Arc::new(Self)
         }
 
-        async fn run(
+        async fn open_runtime(
             &self,
-            _: StartRequest,
-            _: mpsc::UnboundedReceiver<ProviderControl>,
-            events: mpsc::UnboundedSender<ProviderEvent>,
-        ) -> Result<(), String> {
-            let _ = events.send(ProviderEvent::Terminal {
-                outcome: Outcome::Completed,
-            });
-            Ok(())
+            launch: sphyrna_provider::RuntimeLaunch,
+            _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+        ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+            Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+                launch,
+                move |_, _, events| async move {
+                    let _ = events.send(ProviderEvent::Terminal {
+                        outcome: Outcome::Completed,
+                    });
+                    Ok(())
+                },
+            ))
         }
     }
 

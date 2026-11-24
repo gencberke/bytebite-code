@@ -12,10 +12,11 @@ use sphyrna_contracts::{
 };
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry, StartRequest,
+    Provider, ProviderDescriptor, RuntimeRegistry,
     attached_input::PreparedAttachment,
     protocol::{Outcome, ProviderEvent},
 };
+use sphyrna_provider_test_support::execution::StartRequest;
 use std::{
     fs,
     io::{Cursor, Write},
@@ -28,7 +29,7 @@ use std::{
 };
 use tempfile::TempDir;
 use tokio::{
-    sync::{Notify, mpsc},
+    sync::Notify,
     time::{sleep, timeout},
 };
 
@@ -95,29 +96,33 @@ impl Provider for Peer {
         })
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        let first = request.conversation_reference.is_none();
-        self.requests.lock().unwrap().push(request);
-        if first {
-            events
-                .send(ProviderEvent::ConversationConfirmed {
-                    reference: "original conversation".into(),
-                })
-                .unwrap();
-        }
-        let _ = events.send(ProviderEvent::SteeringReady);
-        tokio::select! {
-            _ = self.finish.notified() => {
-                let _ = events.send(ProviderEvent::Terminal { outcome: Outcome::Completed });
-            }
-            _ = controls.recv() => {}
-        }
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, mut controls, events| async move {
+                let first = request.conversation_reference.is_none();
+                self.requests.lock().unwrap().push(request);
+                if first {
+                    events
+                        .send(ProviderEvent::ConversationConfirmed {
+                            reference: "original conversation".into(),
+                        })
+                        .unwrap();
+                }
+                let _ = events.send(ProviderEvent::SteeringReady);
+                tokio::select! {
+                    _ = self.finish.notified() => {
+                        let _ = events.send(ProviderEvent::Terminal { outcome: Outcome::Completed });
+                    }
+                    _ = controls.recv() => {}
+                }
+                Ok(())
+            },
+        ))
     }
 }
 

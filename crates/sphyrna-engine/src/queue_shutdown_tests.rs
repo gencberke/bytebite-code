@@ -12,23 +12,27 @@ impl Provider for CompletedProvider {
         Arc::new(self.clone())
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        events
-            .send(ProviderEvent::ConversationConfirmed {
-                reference: "conversation".into(),
-            })
-            .unwrap();
-        events
-            .send(ProviderEvent::Terminal {
-                outcome: Outcome::Completed,
-            })
-            .unwrap();
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_, _, events| async move {
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: "conversation".into(),
+                    })
+                    .unwrap();
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: Outcome::Completed,
+                    })
+                    .unwrap();
+                Ok(())
+            },
+        ))
     }
 }
 

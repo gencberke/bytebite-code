@@ -523,34 +523,38 @@ impl sphyrna_provider::Provider for CloseBeforeIngest {
     fn reap_runtime(&self, token: &str) -> Result<(), String> {
         self.inner.reap_runtime(token)
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: sphyrna_provider::StartRequest,
-        controls: tokio::sync::mpsc::UnboundedReceiver<sphyrna_provider::ProviderControl>,
-        events: tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
-    ) -> Result<(), String> {
-        use sphyrna_provider::protocol::ProviderEvent;
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let work = self.inner.run(request, controls, tx);
-        tokio::pin!(work);
-        loop {
-            tokio::select! {biased;
-                event=rx.recv()=>match event {
-                    Some(event)=>{
-                        if matches!(event,ProviderEvent::RequestResolved{..}) {
-                            // The real adapter has retired its native response path; its
-                            // closure event has not reached the engine's ingest loop yet.
-                            let engine=self.engine.lock().unwrap().as_ref().unwrap().clone();let snapshot=engine.snapshot();let session=&snapshot.sessions[0];let request=&session.requests[0];
-                            let receipt=engine.dispatch(Command::AnswerRequest {command_id:"racing-selection".into(),session_id:session.id.clone(),request_id:request.id.clone(),option_id:request.options[0].id.clone()});
-                            self.accepted.store(receipt.accepted,std::sync::atomic::Ordering::SeqCst);
-                        }
-                        let _=events.send(event);
-                    },
-                    None=>return work.await,
-                },
-                result=&mut work=>{while let Ok(event)=rx.try_recv(){let _=events.send(event);}return result;}
-            }
-        }
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, controls, events| async move {
+                use sphyrna_provider::protocol::ProviderEvent;
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                let work = request.run(&self.inner, controls, tx);
+                tokio::pin!(work);
+                loop {
+                    tokio::select! {biased;
+                        event=rx.recv()=>match event {
+                            Some(event)=>{
+                                if matches!(event,ProviderEvent::RequestResolved{..}) {
+                                    // The real adapter has retired its native response path; its
+                                    // closure event has not reached the engine's ingest loop yet.
+                                    let engine=self.engine.lock().unwrap().as_ref().unwrap().clone();let snapshot=engine.snapshot();let session=&snapshot.sessions[0];let request=&session.requests[0];
+                                    let receipt=engine.dispatch(Command::AnswerRequest {command_id:"racing-selection".into(),session_id:session.id.clone(),request_id:request.id.clone(),option_id:request.options[0].id.clone()});
+                                    self.accepted.store(receipt.accepted,std::sync::atomic::Ordering::SeqCst);
+                                }
+                                let _=events.send(event);
+                            },
+                            None=>return work.await,
+                        },
+                        result=&mut work=>{while let Ok(event)=rx.try_recv(){let _=events.send(event);}return result;}
+                    }
+                }
+            },
+        ))
     }
 }
 

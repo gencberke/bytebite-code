@@ -16,10 +16,11 @@ use runtime::Runtime;
 use serde_json::{Value, json};
 use sphyrna_contracts::{
     InteractionMode, ItemKind, ModelInfo, ProviderAvailability, ProviderCapabilities, ToolAction,
-    TurnUsage, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
+    WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
 };
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
+    AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
+    ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
     protocol::{Outcome, ProviderEvent},
 };
 use sphyrna_runtime::{Job, ProbeFailure, ProviderExecutable, with_cleanup_error};
@@ -551,12 +552,11 @@ impl Provider for ClaudeProvider {
         }
         Ok(availability)
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        request: RuntimeLaunch,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
         let mode = Mode::selected(request.work_modes.as_ref(), self.mode)?;
         let prepared = self.prepared.lock().unwrap().clone();
         let path = self.resolve_executable().await?;
@@ -617,7 +617,7 @@ impl Provider for ClaudeProvider {
             flag,
             &reference,
         ];
-        let mut rt = Runtime::spawn(
+        let runtime = Runtime::spawn(
             &path,
             &request.workspace,
             &args,
@@ -625,67 +625,98 @@ impl Provider for ClaudeProvider {
             self.home_environment(),
         )
         .await?;
-        let outcome = run_turn(
-            &mut rt,
-            &request,
-            &reference,
+        Ok(Box::new(AttachedRuntime {
+            runtime,
+            launch: request,
+            reference,
             mode,
-            &v,
-            &mut controls,
-            &events,
-        )
-        .await;
-        let outcome = match outcome {
-            Err(message) => match rt.failure_detail().await {
-                Some(detail) => Ok(Some(
-                    Outcome::Failed {
-                        message,
-                        detail: Some(detail),
-                    }
-                    .into(),
-                )),
-                None => Err(message),
-            },
-            ok => ok,
+            version: v,
+            resolved: None,
+        }))
+    }
+}
+
+struct AttachedRuntime {
+    runtime: Runtime,
+    launch: RuntimeLaunch,
+    reference: String,
+    mode: Mode,
+    version: String,
+    resolved: Option<String>,
+}
+
+#[async_trait]
+impl ProviderRuntime for AttachedRuntime {
+    async fn attach(
+        &mut self,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        _: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<AttachmentStatus, String> {
+        let init = tokio::select! {
+            result = self.runtime.initialize() => result.map_err(|e| format!("Claude {}: {e}", self.version))?,
+            control = controls.recv() => {
+                let terminal = matches!(control, Some(ProviderControl::Interrupt))
+                    .then(|| Outcome::Interrupted.into());
+                return Ok(AttachmentStatus::Ended(terminal));
+            }
         };
-        rt.close();
+        verify_mode(&init, self.mode)?;
+        let selected = init["models"]
+            .as_array()
+            .and_then(|models| {
+                models
+                    .iter()
+                    .find(|m| m["value"] == self.launch.model_selection.model)
+            })
+            .ok_or("Selected Claude model is unavailable")?;
+        let resolved = selected["resolvedModel"]
+            .as_str()
+            .ok_or("Claude model has no resolved id")?
+            .to_string();
+        let effort = self
+            .launch
+            .model_selection
+            .effort
+            .as_deref()
+            .ok_or("Claude requires an explicit effort")?;
+        if !selected["supportedEffortLevels"]
+            .as_array()
+            .is_some_and(|levels| levels.iter().any(|v| v.as_str() == Some(effort)))
+        {
+            return Err("Selected Claude effort is unavailable".into());
+        }
+        self.resolved = Some(resolved);
+        Ok(AttachmentStatus::Ready)
+    }
+
+    async fn send_turn(
+        &mut self,
+        request: TurnRequest,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Option<TurnEnd>, String> {
+        run_turn(self, &request, controls, events).await
+    }
+
+    async fn failure_detail(&mut self) -> Option<String> {
+        self.runtime.failure_detail().await
+    }
+
+    async fn close(mut self: Box<Self>) -> Result<(), String> {
+        self.runtime.close();
         let _ = time::timeout(Duration::from_millis(700), async {
-            while rt.read().await.is_ok() {}
+            while self.runtime.read().await.is_ok() {}
         })
         .await;
-        let cleanup = rt
+        self.runtime
             .cleanup()
             .await
-            .map_err(|e| format!("Claude cleanup failed: {e}"));
-        let mut outcome = outcome.map_err(|error| with_cleanup_error(error, &cleanup))?;
-        match (&mut outcome, cleanup) {
-            // A reported failure keeps its message and detail; the cleanup failure joins it.
-            (
-                Some(TurnEnd {
-                    outcome: Outcome::Failed { message, .. },
-                    ..
-                }),
-                cleanup @ Err(_),
-            ) => *message = with_cleanup_error(std::mem::take(message), &cleanup),
-            (_, cleanup) => cleanup?,
-        }
-        match outcome {
-            Some(TurnEnd { outcome, usage }) => {
-                if let Some(usage) = usage {
-                    let _ = events.send(ProviderEvent::UsageFinalized { usage });
-                }
-                events
-                    .send(ProviderEvent::Terminal { outcome })
-                    .map_err(|_| "Engine unavailable".to_string())?;
-                Ok(())
-            }
-            None => Ok(()),
-        }
+            .map_err(|e| format!("Claude cleanup failed: {e}"))
     }
 }
 fn verify_init(
     frame: &Value,
-    request: &StartRequest,
+    request: &RuntimeLaunch,
     reference: &str,
     resolved: &str,
     mode: Mode,
@@ -726,54 +757,25 @@ fn verify_init(
     }
     Ok(())
 }
-struct TurnEnd {
-    outcome: Outcome,
-    usage: Option<TurnUsage>,
-}
-
-impl From<Outcome> for TurnEnd {
-    fn from(outcome: Outcome) -> Self {
-        Self {
-            outcome,
-            usage: None,
-        }
-    }
-}
-
 async fn run_turn(
-    rt: &mut Runtime,
-    request: &StartRequest,
-    reference: &str,
-    mode: Mode,
-    version: &str,
+    attached: &mut AttachedRuntime,
+    request: &TurnRequest,
     controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
     events: &mpsc::UnboundedSender<ProviderEvent>,
 ) -> Result<Option<TurnEnd>, String> {
-    let init = tokio::select! { result=rt.initialize()=>result.map_err(|e|format!("Claude {version}: {e}"))?, control=controls.recv()=>{match control {Some(ProviderControl::Interrupt)=>return Ok(Some(Outcome::Interrupted.into())),_=>return Ok(None)}}};
-    verify_mode(&init, mode)?;
-    let selected = init["models"]
-        .as_array()
-        .and_then(|models| {
-            models
-                .iter()
-                .find(|m| m["value"] == request.model_selection.model)
-        })
-        .ok_or("Selected Claude model is unavailable")?;
-    let resolved = selected["resolvedModel"]
-        .as_str()
-        .ok_or("Claude model has no resolved id")?
-        .to_string();
-    let effort = request
-        .model_selection
-        .effort
+    let AttachedRuntime {
+        runtime: rt,
+        launch,
+        reference,
+        mode,
+        resolved,
+        ..
+    } = attached;
+    let mode = *mode;
+    let reference = reference.as_str();
+    let resolved = resolved
         .as_deref()
-        .ok_or("Claude requires an explicit effort")?;
-    if !selected["supportedEffortLevels"]
-        .as_array()
-        .is_some_and(|levels| levels.iter().any(|v| v.as_str() == Some(effort)))
-    {
-        return Err("Selected Claude effort is unavailable".into());
-    }
+        .ok_or("Claude conversation is not attached")?;
     // A fresh prompt uuid per Turn lets Claude Code echo it on this prompt's frames.
     let mut prompt = prompt_result::Prompt::new();
     rt.write(&json!({"type":"user","uuid":prompt.uuid(),"message":{"role":"user","content":attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null})).await?;
@@ -1027,7 +1029,7 @@ async fn run_turn(
                         }
                         final_usage = turn_progress::result_usage(
                             &frame,
-                            request.conversation_reference.is_none(),
+                            launch.conversation_reference.is_none(),
                             completed,
                         );
                     }
@@ -1046,7 +1048,7 @@ async fn run_turn(
                     continue;
                 }
                 if kind == "system" && frame["subtype"] == "init" {
-                    if let Err(error) = verify_init(&frame, request, reference, &resolved, mode) {
+                    if let Err(error) = verify_init(&frame, launch, reference, resolved, mode) {
                         let _ = rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await;
                         return Err(error);
                     }
@@ -1055,9 +1057,9 @@ async fn run_turn(
                     }
                     verified = true;
                     let _ = events.send(ProviderEvent::ModelResolved {
-                        model: resolved.clone(),
+                        model: resolved.to_owned(),
                     });
-                    if request.conversation_reference.is_none() {
+                    if launch.conversation_reference.is_none() {
                         let _ = events.send(ProviderEvent::ConversationConfirmed {
                             reference: reference.into(),
                         });
@@ -1153,7 +1155,7 @@ async fn run_turn(
                                 let (title, action) = tool_action::describe(
                                     name,
                                     &native["input"],
-                                    &request.workspace,
+                                    &launch.workspace,
                                 );
                                 (title, native["input"].to_string(), action)
                             });
@@ -1228,7 +1230,7 @@ async fn run_turn(
                                     let (title, action) = tool_action::describe(
                                         &name,
                                         &block["input"],
-                                        &request.workspace,
+                                        &launch.workspace,
                                     );
                                     tools.insert(
                                         tool_id.clone(),

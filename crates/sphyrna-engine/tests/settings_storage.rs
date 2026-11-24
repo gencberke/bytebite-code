@@ -5,9 +5,8 @@ use sphyrna_contracts::{
     Setting, ToolDetail,
 };
 use sphyrna_engine::Engine;
-use sphyrna_provider::{Provider, ProviderControl, StartRequest, protocol::ProviderEvent};
+use sphyrna_provider::Provider;
 use std::{path::PathBuf, sync::Arc};
-use tokio::sync::mpsc;
 
 #[derive(Clone)]
 struct UnusedProvider;
@@ -18,12 +17,11 @@ impl Provider for UnusedProvider {
         panic!("settings must not start provider work")
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         panic!("settings must not start provider work")
     }
 }

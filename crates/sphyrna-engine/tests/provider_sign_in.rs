@@ -5,10 +5,7 @@ use sphyrna_contracts::{
     ProviderProfileConfig,
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
-use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry, StartRequest,
-    protocol::ProviderEvent, sign_in::SignInRequest,
-};
+use sphyrna_provider::{Provider, ProviderDescriptor, RuntimeRegistry, sign_in::SignInRequest};
 use std::{
     path::PathBuf,
     sync::{
@@ -17,7 +14,7 @@ use std::{
     },
 };
 use tokio::{
-    sync::{Notify, mpsc},
+    sync::Notify,
     time::{Duration, sleep, timeout},
 };
 
@@ -84,12 +81,11 @@ impl Provider for Peer {
             _ = &mut request.cancel => Err("Sign-in cancelled.".into()),
         }
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         unreachable!("no work is started")
     }
 }

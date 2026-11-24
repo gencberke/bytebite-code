@@ -5,17 +5,14 @@ use sphyrna_contracts::{
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
+    Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use tokio::{
-    sync::mpsc,
-    time::{Duration, sleep, timeout},
-};
+use tokio::time::{Duration, sleep, timeout};
 
 #[derive(Clone)]
 struct ObservedRun {
@@ -124,34 +121,38 @@ impl Provider for Peer {
         self.reaped.lock().unwrap().push(token.into());
         Ok(())
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        self.runs.lock().unwrap().push(ObservedRun {
-            conversation_reference: request.conversation_reference,
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, mut controls, events| async move {
+                self.runs.lock().unwrap().push(ObservedRun {
+                    conversation_reference: request.conversation_reference,
 
-            model_selection: request.model_selection,
-        });
-        events
-            .send(ProviderEvent::ConversationConfirmed {
-                reference: format!("{}-conversation", self.name),
-            })
-            .unwrap();
-        if self.retain_runtime {
-            let registry = request.runtime_registry.unwrap();
-            registry.store("owned-id", "owned-token")?;
-            let _ = controls.recv().await;
-            registry.remove("owned-id")?;
-        }
-        events
-            .send(ProviderEvent::Terminal {
-                outcome: Outcome::Completed,
-            })
-            .unwrap();
-        Ok(())
+                    model_selection: request.model_selection,
+                });
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: format!("{}-conversation", self.name),
+                    })
+                    .unwrap();
+                if self.retain_runtime {
+                    let registry = request.runtime_registry.unwrap();
+                    registry.store("owned-id", "owned-token")?;
+                    let _ = controls.recv().await;
+                    registry.remove("owned-id")?;
+                }
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: Outcome::Completed,
+                    })
+                    .unwrap();
+                Ok(())
+            },
+        ))
     }
 }
 

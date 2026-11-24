@@ -4,10 +4,7 @@ use sphyrna_contracts::{
     RequestStatus, Session, TurnStatus,
 };
 use sphyrna_engine::Engine;
-use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
-    protocol::ProviderEvent,
-};
+use sphyrna_provider::{Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry};
 use sphyrna_provider_test_support::ProcessProvider;
 use std::{
     path::PathBuf,
@@ -18,10 +15,7 @@ use std::{
     time::Duration,
 };
 use tempfile::TempDir;
-use tokio::{
-    sync::mpsc,
-    time::{sleep, timeout},
-};
+use tokio::time::{sleep, timeout};
 
 /// No public signal marks a queue kick that declined to start, so a wrong start gets this long to
 /// appear before the test checks that nothing started. A correct engine cannot fail on a busy
@@ -769,13 +763,12 @@ impl Provider for VersionPeer {
             .await
             .map_err(|error| error.to_string())?
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        self.process.run(request, controls, events).await
+        launch: sphyrna_provider::RuntimeLaunch,
+        events: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        self.process.open_runtime(launch, events).await
     }
 }
 

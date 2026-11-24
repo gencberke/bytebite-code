@@ -5,7 +5,7 @@ use sphyrna_contracts::{
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
+    Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry,
     maintenance::ProviderInstallation,
     protocol::{Outcome, ProviderEvent},
 };
@@ -17,7 +17,7 @@ use std::{
     },
 };
 use tokio::{
-    sync::{Notify, mpsc},
+    sync::Notify,
     time::{Duration, sleep, timeout},
 };
 
@@ -216,30 +216,34 @@ impl Provider for Peer {
         })
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        self.installed.runs.lock().unwrap().push(self.version());
-        events
-            .send(ProviderEvent::ConversationConfirmed {
-                reference: "confirmed-conversation".into(),
-            })
-            .unwrap();
-        if request.text == "hold original Turn" {
-            tokio::select! {
-                _ = controls.recv() => return Ok(()),
-                _ = self.installed.release_turn.notified() => {}
-            }
-        }
-        events
-            .send(ProviderEvent::Terminal {
-                outcome: Outcome::Completed,
-            })
-            .unwrap();
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, mut controls, events| async move {
+                self.installed.runs.lock().unwrap().push(self.version());
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: "confirmed-conversation".into(),
+                    })
+                    .unwrap();
+                if request.text == "hold original Turn" {
+                    tokio::select! {
+                        _ = controls.recv() => return Ok(()),
+                        _ = self.installed.release_turn.notified() => {}
+                    }
+                }
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: Outcome::Completed,
+                    })
+                    .unwrap();
+                Ok(())
+            },
+        ))
     }
 }
 

@@ -9,7 +9,7 @@ use serde_json::Value;
 use sphyrna_contracts::{Command, ProviderCapabilities};
 use sphyrna_engine::{Engine, measurement};
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, StartRequest,
+    Provider, ProviderControl, ProviderDescriptor,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
@@ -17,7 +17,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::mpsc;
 
 /// Streams one fragment, then waits for Stop and confirms it.
 #[derive(Clone)]
@@ -43,27 +42,31 @@ impl Provider for ScriptedPeer {
             },
         }
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _request: StartRequest,
-        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        let _ = events.send(ProviderEvent::Text {
-            text: "first output".into(),
-        });
-        loop {
-            match controls.recv().await {
-                Some(ProviderControl::Interrupt) => {
-                    let _ = events.send(ProviderEvent::Terminal {
-                        outcome: Outcome::Interrupted,
-                    });
-                    return Ok(());
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_request, mut controls, events| async move {
+                let _ = events.send(ProviderEvent::Text {
+                    text: "first output".into(),
+                });
+                loop {
+                    match controls.recv().await {
+                        Some(ProviderControl::Interrupt) => {
+                            let _ = events.send(ProviderEvent::Terminal {
+                                outcome: Outcome::Interrupted,
+                            });
+                            return Ok(());
+                        }
+                        Some(ProviderControl::Shutdown) | None => return Ok(()),
+                        Some(_) => {}
+                    }
                 }
-                Some(ProviderControl::Shutdown) | None => return Ok(()),
-                Some(_) => {}
-            }
-        }
+            },
+        ))
     }
 }
 

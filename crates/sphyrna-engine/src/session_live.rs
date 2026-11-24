@@ -3,7 +3,7 @@
 //! live work happens in one place.
 use super::restart_continuation::Offer;
 use super::{Runtime, State};
-use sphyrna_provider::{ProviderControl, ResponsePermit, SteerPermit};
+use sphyrna_provider::{ResponsePermit, SteerPermit};
 use std::collections::HashMap;
 use tokio::task::JoinHandle;
 
@@ -49,7 +49,7 @@ impl SessionLive {
         }
         self.revoke_writes();
         if let Some(runtime) = &self.runtime {
-            let _ = runtime.controls.send(ProviderControl::Shutdown);
+            runtime.request_close();
         }
         self.restart_offer = None;
         title_job

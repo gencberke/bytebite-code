@@ -9,7 +9,7 @@ use sphyrna_contracts::{
 };
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
+    Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry,
     maintenance::ProviderInstallation,
     protocol::{Outcome, ProviderEvent},
 };
@@ -22,7 +22,7 @@ use std::{
 };
 use tempfile::TempDir;
 use tokio::{
-    sync::{Notify, mpsc},
+    sync::Notify,
     task::JoinHandle,
     time::{Duration, sleep, timeout},
 };
@@ -156,32 +156,36 @@ impl Provider for Peer {
         Ok(Some(self.provider_version()))
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        self.controls
-            .runs
-            .lock()
-            .unwrap()
-            .push((request.text.clone(), self.version()));
-        if request.conversation_reference.is_none() {
-            let _ = events.send(ProviderEvent::ConversationConfirmed {
-                reference: "queue-conversation".into(),
-            });
-        }
-        if request.text == "hold" {
-            tokio::select! {
-                _ = controls.recv() => return Ok(()),
-                _ = self.controls.release_turn.notified() => {}
-            }
-        }
-        let _ = events.send(ProviderEvent::Terminal {
-            outcome: Outcome::Completed,
-        });
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, mut controls, events| async move {
+                self.controls
+                    .runs
+                    .lock()
+                    .unwrap()
+                    .push((request.text.clone(), self.version()));
+                if request.conversation_reference.is_none() {
+                    let _ = events.send(ProviderEvent::ConversationConfirmed {
+                        reference: "queue-conversation".into(),
+                    });
+                }
+                if request.text == "hold" {
+                    tokio::select! {
+                        _ = controls.recv() => return Ok(()),
+                        _ = self.controls.release_turn.notified() => {}
+                    }
+                }
+                let _ = events.send(ProviderEvent::Terminal {
+                    outcome: Outcome::Completed,
+                });
+                Ok(())
+            },
+        ))
     }
 }
 

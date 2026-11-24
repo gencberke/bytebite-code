@@ -3,10 +3,7 @@ use sphyrna_contracts::{
     Command, ModelInfo, ProviderAvailability, ProviderCapabilities, ProviderCheck,
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
-use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry, StartRequest,
-    protocol::ProviderEvent,
-};
+use sphyrna_provider::{Provider, ProviderDescriptor, RuntimeRegistry, protocol::ProviderEvent};
 use std::{
     path::PathBuf,
     sync::{
@@ -15,7 +12,7 @@ use std::{
     },
 };
 use tokio::{
-    sync::{Notify, mpsc},
+    sync::Notify,
     time::{Duration, sleep, timeout},
 };
 
@@ -79,12 +76,11 @@ impl Provider for Peer {
             }],
         })
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         unreachable!("checks do not start work")
     }
 }
@@ -217,23 +213,27 @@ impl Provider for CompatibilityPeer {
         })
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        events
-            .send(ProviderEvent::ConversationConfirmed {
-                reference: "thread".into(),
-            })
-            .unwrap();
-        events
-            .send(ProviderEvent::Terminal {
-                outcome: sphyrna_provider::protocol::Outcome::Completed,
-            })
-            .unwrap();
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_, _, events| async move {
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: "thread".into(),
+                    })
+                    .unwrap();
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: sphyrna_provider::protocol::Outcome::Completed,
+                    })
+                    .unwrap();
+                Ok(())
+            },
+        ))
     }
 }
 
@@ -483,12 +483,11 @@ impl Provider for RefreshPeer {
         })
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         unreachable!("a stale catalog must not start work")
     }
 }
@@ -786,12 +785,11 @@ async fn composer_provider_and_workspace_changes_reuse_cached_checks_without_rei
                 }],
             })
         }
-        async fn run(
+        async fn open_runtime(
             &self,
-            _: StartRequest,
-            _: mpsc::UnboundedReceiver<ProviderControl>,
-            _: mpsc::UnboundedSender<ProviderEvent>,
-        ) -> Result<(), String> {
+            _: sphyrna_provider::RuntimeLaunch,
+            _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+        ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
             unreachable!("checks do not start work")
         }
     }
@@ -923,12 +921,11 @@ impl Provider for RecoveringPeer {
             }],
         })
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         unreachable!()
     }
 }
@@ -1028,33 +1025,37 @@ impl Provider for VersionRacePeer {
             }],
         })
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        events
-            .send(ProviderEvent::ConversationConfirmed {
-                reference: "thread".into(),
-            })
-            .unwrap();
-        events
-            .send(ProviderEvent::VersionDetected {
-                version: if self.0.checks.load(Ordering::SeqCst) > 1 {
-                    "new"
-                } else {
-                    "old"
-                }
-                .into(),
-            })
-            .unwrap();
-        events
-            .send(ProviderEvent::Terminal {
-                outcome: sphyrna_provider::protocol::Outcome::Completed,
-            })
-            .unwrap();
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_, _, events| async move {
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: "thread".into(),
+                    })
+                    .unwrap();
+                events
+                    .send(ProviderEvent::VersionDetected {
+                        version: if self.0.checks.load(Ordering::SeqCst) > 1 {
+                            "new"
+                        } else {
+                            "old"
+                        }
+                        .into(),
+                    })
+                    .unwrap();
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: sphyrna_provider::protocol::Outcome::Completed,
+                    })
+                    .unwrap();
+                Ok(())
+            },
+        ))
     }
 }
 
@@ -1210,12 +1211,11 @@ impl Provider for BoundVersionFactory {
             }],
         })
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         unreachable!()
     }
 }
@@ -1237,28 +1237,32 @@ impl Provider for BoundVersionPeer {
             compatibility: Default::default(),
         }))
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        events
-            .send(ProviderEvent::ConversationConfirmed {
-                reference: "alpha-thread".into(),
-            })
-            .unwrap();
-        events
-            .send(ProviderEvent::VersionDetected {
-                version: self.version.clone(),
-            })
-            .unwrap();
-        events
-            .send(ProviderEvent::Terminal {
-                outcome: sphyrna_provider::protocol::Outcome::Completed,
-            })
-            .unwrap();
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_, _, events| async move {
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: "alpha-thread".into(),
+                    })
+                    .unwrap();
+                events
+                    .send(ProviderEvent::VersionDetected {
+                        version: self.version.clone(),
+                    })
+                    .unwrap();
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: sphyrna_provider::protocol::Outcome::Completed,
+                    })
+                    .unwrap();
+                Ok(())
+            },
+        ))
     }
 }
 

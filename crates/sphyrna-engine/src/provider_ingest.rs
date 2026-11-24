@@ -7,7 +7,7 @@ use sphyrna_contracts::{
     RequestStatus, SessionSummary, TurnProgress, TurnStatus, TurnUsageCoverage, WorkItem,
     WorkStatus,
 };
-use sphyrna_provider::ProviderControl;
+use sphyrna_provider::RuntimeGeneration;
 use sphyrna_provider::protocol::{Outcome, ProviderEvent};
 use std::borrow::Cow;
 
@@ -22,18 +22,36 @@ pub(super) fn valid_resolved_model(model: &str) -> bool {
 }
 
 impl Engine {
+    #[cfg(test)]
     pub(super) fn ingest(&self, session_id: &str, turn_id: &str, event: ProviderEvent) {
+        self.ingest_for_runtime(session_id, turn_id, None, event);
+    }
+
+    pub(super) fn ingest_for_runtime(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        generation: Option<RuntimeGeneration>,
+        event: ProviderEvent,
+    ) {
         let Ok(mut state) = self.0.lock_state() else {
             return;
         };
-        if state.closing || Self::storage_failed(&state) {
+        if state.closing
+            || Self::storage_failed(&state)
+            || generation.is_some_and(|generation| {
+                state.runtime(session_id).is_none_or(|runtime| {
+                    runtime.generation != generation || runtime.turn.id != turn_id
+                })
+            })
+        {
             return;
         }
         if !matches!(event, ProviderEvent::VersionDetected { .. })
             && let Some(runtime) = state.runtime_mut(session_id)
-            && runtime.turn_id == turn_id
+            && runtime.turn.id == turn_id
         {
-            runtime.started = true;
+            runtime.turn.started = true;
         }
         match &event {
             ProviderEvent::SteeringReady => {
@@ -41,7 +59,7 @@ impl Engine {
                     && session.summary.latest_turn_status == TurnStatus::Working
                     && state
                         .runtime(session_id)
-                        .is_some_and(|runtime| runtime.turn_id == turn_id)
+                        .is_some_and(|runtime| runtime.turn.id == turn_id)
                     && session.summary.steerable_turn_id.is_none()
                 {
                     let mut summary = session.summary.clone();
@@ -91,9 +109,9 @@ impl Engine {
         if let ProviderEvent::UsageFinalized { usage } = &event {
             if usage.is_valid()
                 && let Some(runtime) = state.runtime_mut(session_id)
-                && runtime.turn_id == turn_id
+                && runtime.turn.id == turn_id
             {
-                runtime.final_usage = Some(*usage);
+                runtime.turn.final_usage = Some(*usage);
             }
             return;
         }
@@ -102,7 +120,7 @@ impl Engine {
             // belongs to a newer generation and must not be overwritten by it.
             let observed = state
                 .runtime(session_id)
-                .filter(|runtime| runtime.turn_id == turn_id)
+                .filter(|runtime| runtime.turn.id == turn_id)
                 .map(|runtime| (runtime.provider_instance.clone(), runtime.check_generation));
             if let Some((instance, generation)) = observed {
                 self.observe_provider_version(&mut state, &instance, generation, version);
@@ -246,12 +264,13 @@ impl Engine {
                     if existing != &reference {
                         // Never replace a conversation with another provider handle.
                         if let Some(runtime) = state.runtime(session_id) {
-                            let _ = runtime.controls.send(ProviderControl::Shutdown);
+                            runtime.request_close();
                         }
                         drop(state);
-                        self.ingest(
+                        self.ingest_for_runtime(
                             session_id,
                             turn_id,
+                            generation,
                             ProviderEvent::Terminal {
                                 outcome: Outcome::Failed {
                                     message: "Provider confirmed a different conversation".into(),
@@ -457,12 +476,13 @@ impl Engine {
                 }
                 if reference.is_empty() || !question::valid_questions(&questions) {
                     if let Some(runtime) = state.runtime(session_id) {
-                        let _ = runtime.controls.send(ProviderControl::Shutdown);
+                        runtime.request_close();
                     }
                     drop(state);
-                    self.ingest(
+                    self.ingest_for_runtime(
                         session_id,
                         turn_id,
+                        generation,
                         ProviderEvent::Terminal {
                             outcome: Outcome::Failed {
                                 message: "Provider sent an invalid question Request".into(),
@@ -568,8 +588,8 @@ impl Engine {
                 };
                 if let Some(mut usage) = state
                     .runtime(session_id)
-                    .filter(|runtime| runtime.turn_id == turn_id)
-                    .and_then(|runtime| runtime.final_usage)
+                    .filter(|runtime| runtime.turn.id == turn_id)
+                    .and_then(|runtime| runtime.turn.final_usage)
                 {
                     if turn.status != TurnStatus::Completed {
                         usage.coverage = TurnUsageCoverage::Partial;

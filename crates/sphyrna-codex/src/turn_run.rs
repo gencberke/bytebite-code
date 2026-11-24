@@ -1,20 +1,18 @@
-//! One Codex Turn on a spawned app-server: startup until `turn/start`
-//! answers, the control loop that feeds controls and provider messages to
-//! [`RunState`], and the terminal report once the runtime is cleaned up.
+//! Attach a Codex conversation and drive one Turn on it.
 
 use crate::{
-    ModePolicy, RunState, attached_input, runtime::Runtime, runtime_job, steering, str_field,
-    turn_progress,
+    ModePolicy, RunState, attached_input, runtime::Runtime, steering, str_field, turn_progress,
 };
 use serde_json::{Value, json};
-use sphyrna_contracts::{InteractionMode, TurnUsage, WorkModes};
+use sphyrna_contracts::{InteractionMode, WorkModes};
 use sphyrna_provider::{
-    ProviderControl, StartRequest,
+    ProviderControl, RuntimeLaunch, TurnEnd, TurnRequest,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
+    path::PathBuf,
     time::Duration,
 };
 use tokio::{
@@ -22,8 +20,6 @@ use tokio::{
     time::{self, Instant, Interval},
 };
 
-/// The outcome a Turn reports, with the usage a completed Turn finalizes.
-pub(crate) type Terminal = (Outcome, Option<TurnUsage>);
 const USAGE_PREDECESSOR_REQUEST: &str = "sphyrna:latest-turn";
 
 /// What Codex confirmed while the Turn started.
@@ -35,9 +31,11 @@ struct Startup {
     predecessor: Option<String>,
 }
 
-enum StartupEnd {
-    Started { startup: Startup, stopping: bool },
-    Shutdown,
+pub(crate) struct Conversation {
+    id: String,
+    resumed: bool,
+    settings: Value,
+    workspace: PathBuf,
 }
 
 /// What woke the control loop when no early message was waiting.
@@ -51,22 +49,24 @@ enum Wake {
 /// down (`Ok(None)`), or it fails.
 pub(crate) async fn drive(
     runtime: &mut Runtime,
-    request: &StartRequest,
-    modes: WorkModes,
+    thread: &Conversation,
+    request: &TurnRequest,
     policy: ModePolicy,
+    startup_control: &mut StartupControl,
     controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
     events: &mpsc::UnboundedSender<ProviderEvent>,
-) -> Result<Option<Terminal>, String> {
-    let prepare = start_turn(runtime, request, &modes, policy, events);
-    let (startup, stopping) = match await_startup(prepare, controls, events).await? {
-        StartupEnd::Started { startup, stopping } => (startup, stopping),
-        StartupEnd::Shutdown => return Ok(None),
+) -> Result<Option<TurnEnd>, String> {
+    let modes = request
+        .work_modes
+        .clone()
+        .unwrap_or_else(crate::default_modes);
+    let prepare = start_turn(runtime, thread, request, &modes, policy);
+    let Some(startup) = startup_control.wait(prepare, controls, events).await? else {
+        return Ok(None);
     };
+    let stopping = startup_control.stop_deadline.is_some();
     let state = RunState {
-        usage: turn_progress::Usage::new(
-            request.conversation_reference.is_none(),
-            startup.predecessor,
-        ),
+        usage: turn_progress::Usage::new(!thread.resumed, startup.predecessor),
         settings_confirmed: startup.settings_confirmed,
         thread_id: startup.thread_id,
         turn_id: startup.turn_id,
@@ -74,7 +74,7 @@ pub(crate) async fn drive(
         selected_policy: policy,
         modes,
         selection: request.model_selection.clone(),
-        workspace: request.workspace.clone(),
+        workspace: thread.workspace.clone(),
         approvals: HashMap::new(),
         questions: HashMap::new(),
         seen_question_ids: HashSet::new(),
@@ -98,53 +98,13 @@ pub(crate) async fn drive(
     .await
 }
 
-/// Reports the Turn's end after the runtime is cleaned up. A failure with
-/// runtime detail becomes a reported failed Turn; a cleanup failure joins
-/// whichever error or failure is reported.
-pub(crate) async fn finish(
-    mut runtime: Runtime,
-    result: Result<Option<Terminal>, String>,
-    events: &mpsc::UnboundedSender<ProviderEvent>,
-) -> Result<(), String> {
-    let result = match result {
-        Err(message) => match runtime.failure_detail().await {
-            Some(detail) => Ok(Some((
-                Outcome::Failed {
-                    message,
-                    detail: Some(detail),
-                },
-                None,
-            ))),
-            None => Err(message),
-        },
-        ok => ok,
-    };
-    let cleanup = runtime.shutdown().await;
-    let mut terminal = result.map_err(|error| runtime_job::with_cleanup_error(error, &cleanup))?;
-    match (&mut terminal, cleanup) {
-        // A reported failure keeps its message and detail; the cleanup failure joins it.
-        (Some((Outcome::Failed { message, .. }, _)), cleanup @ Err(_)) => {
-            *message = runtime_job::with_cleanup_error(std::mem::take(message), &cleanup);
-        }
-        (_, cleanup) => cleanup?,
-    }
-    if let Some((outcome, usage)) = terminal {
-        if let Some(usage) = usage {
-            let _ = events.send(ProviderEvent::UsageFinalized { usage });
-        }
-        let _ = events.send(ProviderEvent::Terminal { outcome });
-    }
-    Ok(())
-}
-
-/// Signs in, opens or resumes the conversation and starts the Turn.
-async fn start_turn(
+/// Initialize the connection and open or resume the Session's conversation.
+pub(crate) async fn attach(
     runtime: &mut Runtime,
-    request: &StartRequest,
-    modes: &WorkModes,
+    request: &RuntimeLaunch,
     policy: ModePolicy,
     events: &mpsc::UnboundedSender<ProviderEvent>,
-) -> Result<Startup, String> {
+) -> Result<Conversation, String> {
     runtime.initialize(true).await?;
     let account = runtime
         .rpc(
@@ -211,23 +171,40 @@ async fn start_turn(
             })
             .map_err(|_| "Engine is unavailable".to_string())?;
     }
+    Ok(Conversation {
+        id: thread_id,
+        resumed: method == "thread/resume",
+        settings: thread,
+        workspace: request.workspace.clone(),
+    })
+}
+
+async fn start_turn(
+    runtime: &mut Runtime,
+    thread: &Conversation,
+    request: &TurnRequest,
+    modes: &WorkModes,
+    policy: ModePolicy,
+) -> Result<Startup, String> {
+    let thread_id = &thread.id;
     // A matching resume response proves the mode already effective on this
     // exact thread; stale pre-turn notifications do not acknowledge this Turn.
     let interaction = match modes.interaction_mode {
         InteractionMode::Default => "default",
         InteractionMode::Plan => "plan",
     };
-    let predecessor = match &request.conversation_reference {
-        Some(_) => latest_turn(runtime, &thread_id).await,
-        None => None,
+    let predecessor = if thread.resumed {
+        latest_turn(runtime, thread_id).await
+    } else {
+        None
     };
-    let resumed_mode = &thread["collaborationMode"];
-    let settings_confirmed = method == "thread/resume"
+    let resumed_mode = &thread.settings["collaborationMode"];
+    let settings_confirmed = thread.resumed
         && resumed_mode["mode"] == interaction
         && resumed_mode["settings"]["model"] == request.model_selection.model
         && resumed_mode["settings"].get("reasoning_effort")
             == Some(&json!(request.model_selection.effort))
-        && thread.get("reasoningEffort") == Some(&json!(request.model_selection.effort));
+        && thread.settings.get("reasoningEffort") == Some(&json!(request.model_selection.effort));
     runtime
         .early
         .retain(|message| message["method"] != "thread/settings/updated");
@@ -237,12 +214,12 @@ async fn start_turn(
             "turn/start",
             json!({
                 "threadId": thread_id,
-                "cwd": request.workspace,
+                "cwd": thread.workspace,
                 "model": request.model_selection.model,
                 "effort": request.model_selection.effort,
                 "approvalPolicy": policy.approval,
                 "approvalsReviewer": "user",
-                "sandboxPolicy": thread["sandbox"],
+                "sandboxPolicy": thread.settings["sandbox"],
                 "collaborationMode": {
                     "mode": interaction,
                     "settings": {
@@ -255,7 +232,7 @@ async fn start_turn(
         )
         .await?;
     Ok(Startup {
-        thread_id,
+        thread_id: thread_id.clone(),
         turn_id: str_field(&turn["turn"], "id")?.to_string(),
         turn_live: turn["turn"]["status"] == "inProgress",
         settings_confirmed,
@@ -281,42 +258,45 @@ async fn latest_turn(runtime: &mut Runtime, thread_id: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Waits for startup while answering controls that arrive before a live Turn.
-/// Stop during startup is remembered and bounded by its own deadline.
-async fn await_startup(
-    prepare: impl Future<Output = Result<Startup, String>>,
-    controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
-    events: &mpsc::UnboundedSender<ProviderEvent>,
-) -> Result<StartupEnd, String> {
-    tokio::pin!(prepare);
-    let mut stopping = false;
-    let mut startup_stop = None;
-    let startup = loop {
-        tokio::select! {
-            biased;
-            _ = time::sleep_until(idle_until(startup_stop)), if startup_stop.is_some() => {
-                return Err("Codex startup did not settle within the Stop deadline".into());
+/// The Stop deadline spans attachment and Turn startup.
+#[derive(Default)]
+pub(crate) struct StartupControl {
+    stop_deadline: Option<Instant>,
+}
+
+impl StartupControl {
+    pub(crate) async fn wait<T>(
+        &mut self,
+        prepare: impl Future<Output = Result<T, String>>,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Option<T>, String> {
+        tokio::pin!(prepare);
+        loop {
+            tokio::select! {
+                biased;
+                _ = time::sleep_until(idle_until(self.stop_deadline)), if self.stop_deadline.is_some() => {
+                    return Err("Codex startup did not settle within the Stop deadline".into());
+                }
+                control = controls.recv() => match control {
+                    Some(ProviderControl::Shutdown) | None => return Ok(None),
+                    Some(ProviderControl::Interrupt) => {
+                        self.stop_deadline.get_or_insert(Instant::now() + Duration::from_secs(5));
+                    }
+                    Some(ProviderControl::Steer { command_id, .. }) => {
+                        steering::reject(events, command_id, "Codex has no steerable Turn yet")
+                    }
+                    Some(ProviderControl::Answer { .. }) => {
+                        return Err("Codex approval response before a live Turn".into());
+                    }
+                    Some(ProviderControl::AnswerQuestion { .. }) => {
+                        return Err("Codex question response before a live Turn".into());
+                    }
+                },
+                result = &mut prepare => return result.map(Some),
             }
-            control = controls.recv() => match control {
-                Some(ProviderControl::Shutdown) | None => return Ok(StartupEnd::Shutdown),
-                Some(ProviderControl::Interrupt) => {
-                    stopping = true;
-                    startup_stop.get_or_insert(Instant::now() + Duration::from_secs(5));
-                }
-                Some(ProviderControl::Steer { command_id, .. }) => {
-                    steering::reject(events, command_id, "Codex has no steerable Turn yet")
-                }
-                Some(ProviderControl::Answer { .. }) => {
-                    return Err("Codex approval response before a live Turn".into());
-                }
-                Some(ProviderControl::AnswerQuestion { .. }) => {
-                    return Err("Codex question response before a live Turn".into());
-                }
-            },
-            result = &mut prepare => break result?,
         }
-    };
-    Ok(StartupEnd::Started { startup, stopping })
+    }
 }
 
 /// A disabled `select!` timer still needs an instant; it is never polled.
@@ -338,7 +318,7 @@ struct TurnLoop<'a> {
 }
 
 impl TurnLoop<'_> {
-    async fn run(mut self) -> Result<Option<Terminal>, String> {
+    async fn run(mut self) -> Result<Option<TurnEnd>, String> {
         loop {
             self.announce_steering();
             if self.stop_queued {
@@ -372,7 +352,7 @@ impl TurnLoop<'_> {
                 let usage = matches!(outcome, Outcome::Completed)
                     .then(|| self.state.usage.final_usage())
                     .flatten();
-                return Ok(Some((outcome, usage)));
+                return Ok(Some(TurnEnd { outcome, usage }));
             }
         }
     }

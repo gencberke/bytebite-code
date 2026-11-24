@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use sphyrna_contracts::{Command, ModelSelection, TurnStatus};
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderVersion, RuntimeRegistry, StartRequest,
+    Provider, ProviderVersion, RuntimeRegistry,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
@@ -12,10 +12,7 @@ use std::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
-use tokio::{
-    sync::mpsc,
-    time::{Duration, sleep, timeout},
-};
+use tokio::time::{Duration, sleep, timeout};
 
 /// No public signal marks shutdown parked on blocked work, or a queue kick that declined to
 /// start, so a wrong early return or start gets this long to appear. A correct engine cannot fail
@@ -101,12 +98,11 @@ impl Provider for PendingAdmission {
         self.0.entered.store(true, Ordering::SeqCst);
         std::future::pending().await
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         unreachable!("a pending admission cannot start a Turn")
     }
 }
@@ -176,12 +172,11 @@ impl Provider for BlockingReaper {
         }
         Ok(())
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         unreachable!("this test only recovers an owned runtime")
     }
 }
@@ -194,12 +189,11 @@ impl Provider for Factory {
             _engine: self.0.engine.lock().unwrap().take().unwrap(),
         })
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         unreachable!("work must use the bound provider")
     }
 }
@@ -209,18 +203,22 @@ impl Provider for Bound {
     fn for_turn(&self) -> Arc<dyn Provider> {
         unreachable!()
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        events
-            .send(ProviderEvent::Terminal {
-                outcome: Outcome::Completed,
-            })
-            .unwrap();
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_, _, events| async move {
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: Outcome::Completed,
+                    })
+                    .unwrap();
+                Ok(())
+            },
+        ))
     }
 }
 
@@ -341,12 +339,11 @@ impl Provider for QueueFactory {
             call: self.0.calls.fetch_add(1, Ordering::SeqCst),
         })
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         unreachable!("work uses the bound provider")
     }
 }
@@ -355,26 +352,30 @@ impl Provider for QueueBound {
     fn for_turn(&self) -> Arc<dyn Provider> {
         unreachable!()
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        if self.call > 0 {
-            assert_eq!(request.conversation_reference.as_deref(), Some("thread"));
-        }
-        events
-            .send(ProviderEvent::ConversationConfirmed {
-                reference: "thread".into(),
-            })
-            .unwrap();
-        events
-            .send(ProviderEvent::Terminal {
-                outcome: Outcome::Completed,
-            })
-            .unwrap();
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, _, events| async move {
+                if self.call > 0 {
+                    assert_eq!(request.conversation_reference.as_deref(), Some("thread"));
+                }
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: "thread".into(),
+                    })
+                    .unwrap();
+                events
+                    .send(ProviderEvent::Terminal {
+                        outcome: Outcome::Completed,
+                    })
+                    .unwrap();
+                Ok(())
+            },
+        ))
     }
 }
 impl Drop for QueueBound {

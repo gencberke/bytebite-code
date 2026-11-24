@@ -250,7 +250,7 @@ impl State {
 
     fn installer_turns_ready(&self, kind: &str) -> bool {
         self.runtimes().all(|(session, runtime)| {
-            runtime.started
+            runtime.turn.started
                 || self
                     .sessions
                     .get(session)

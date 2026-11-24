@@ -1,10 +1,11 @@
 #![cfg(target_os = "macos")]
+use sphyrna_provider_test_support::execution::StartRequest;
 
 use sphyrna_claude::{ClaudeProvider, ExecutableSearch as ClaudeSearch};
 use sphyrna_codex::{CodexProvider, ExecutableSearch as CodexSearch};
 use sphyrna_contracts::ModelSelection;
 use sphyrna_provider::{
-    Provider, StartRequest,
+    Provider,
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
@@ -119,7 +120,7 @@ async fn inspect_and_run(root: &Path, name: &str, provider: &dyn Provider) -> Re
     let (events, mut received) = mpsc::unbounded_channel();
     tokio::time::timeout(
         std::time::Duration::from_secs(12),
-        provider.run(request, controls, events),
+        request.run(provider, controls, events),
     )
     .await
     .map_err(|e| format!("{name} run timeout: {e}"))?

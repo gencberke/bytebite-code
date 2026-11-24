@@ -6,12 +6,8 @@ use sphyrna_contracts::{
     WorkModeCatalog, WorkModeInfo, WorkModes,
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
-use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry, StartRequest,
-    protocol::ProviderEvent,
-};
+use sphyrna_provider::{Provider, ProviderDescriptor, RuntimeRegistry};
 use std::{path::PathBuf, sync::Arc};
-use tokio::sync::mpsc;
 
 const KEY: &str = "general.defaultRuntimeMode";
 
@@ -65,12 +61,11 @@ impl Provider for Peer {
     ) -> Result<ProviderAvailability, String> {
         Err("not needed".into())
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         unreachable!("drafts do not start work")
     }
 }

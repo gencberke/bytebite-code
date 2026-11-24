@@ -411,7 +411,8 @@ its public entry and the modules listed after it.
 
 | Module | Owns |
 | --- | --- |
-| `lib.rs` | The `Provider` and `RuntimeRegistry` traits, start requests and controls, the usage-limits read |
+| `lib.rs` | The `Provider` and `RuntimeRegistry` traits, controls and the usage-limits read |
+| `execution` | Runtime generation, launch, attachment, Turn execution and close |
 | `protocol` | `ProviderEvent` and the outcomes a provider reports |
 | `compatibility` | Version policy: compatibility floor and known-broken ranges |
 | `maintenance` | An adapter-proven install target and the installer interface |

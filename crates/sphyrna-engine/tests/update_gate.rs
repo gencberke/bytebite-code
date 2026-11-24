@@ -10,7 +10,7 @@ use sphyrna_contracts::{
 };
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
+    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry,
     maintenance::ProviderInstallation,
     protocol::{Outcome, ProviderEvent},
 };
@@ -23,7 +23,7 @@ use std::{
 };
 use tempfile::TempDir;
 use tokio::{
-    sync::{Notify, mpsc},
+    sync::Notify,
     time::{Duration, sleep, timeout},
 };
 
@@ -136,42 +136,46 @@ impl Provider for Peer {
         Ok(Some(self.provider_version()))
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        self.0.runs.fetch_add(1, SeqCst);
-        if request.conversation_reference.is_none() {
-            let _ = events.send(ProviderEvent::ConversationConfirmed {
-                reference: "gate-conversation".into(),
-            });
-        }
-        if request.text == "hold" {
-            // Observed provider work makes a crashed Turn eligible to continue.
-            let _ = events.send(ProviderEvent::Text {
-                text: "working".into(),
-            });
-            let _ = events.send(ProviderEvent::SteeringReady);
-            while let Some(control) = controls.recv().await {
-                match control {
-                    ProviderControl::Interrupt => {
-                        let _ = events.send(ProviderEvent::Terminal {
-                            outcome: Outcome::Interrupted,
-                        });
-                        return Ok(());
-                    }
-                    ProviderControl::Shutdown => return Ok(()),
-                    _ => {}
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, mut controls, events| async move {
+                self.0.runs.fetch_add(1, SeqCst);
+                if request.conversation_reference.is_none() {
+                    let _ = events.send(ProviderEvent::ConversationConfirmed {
+                        reference: "gate-conversation".into(),
+                    });
                 }
-            }
-            return Ok(());
-        }
-        let _ = events.send(ProviderEvent::Terminal {
-            outcome: Outcome::Completed,
-        });
-        Ok(())
+                if request.text == "hold" {
+                    // Observed provider work makes a crashed Turn eligible to continue.
+                    let _ = events.send(ProviderEvent::Text {
+                        text: "working".into(),
+                    });
+                    let _ = events.send(ProviderEvent::SteeringReady);
+                    while let Some(control) = controls.recv().await {
+                        match control {
+                            ProviderControl::Interrupt => {
+                                let _ = events.send(ProviderEvent::Terminal {
+                                    outcome: Outcome::Interrupted,
+                                });
+                                return Ok(());
+                            }
+                            ProviderControl::Shutdown => return Ok(()),
+                            _ => {}
+                        }
+                    }
+                    return Ok(());
+                }
+                let _ = events.send(ProviderEvent::Terminal {
+                    outcome: Outcome::Completed,
+                });
+                Ok(())
+            },
+        ))
     }
 }
 

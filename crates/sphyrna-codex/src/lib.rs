@@ -27,7 +27,8 @@ use sphyrna_contracts::{
     WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
 };
 use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
+    AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
+    ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
     protocol::{Outcome, ProviderEvent},
 };
 use sphyrna_runtime as runtime_job;
@@ -123,7 +124,7 @@ impl CodexProvider {
     /// incompatible one before anything is spawned.
     async fn prepare_run_executable(
         &self,
-        request: &StartRequest,
+        request: &RuntimeLaunch,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<PathBuf, String> {
         let prepared = self.prepared_version.lock().unwrap().clone();
@@ -256,7 +257,7 @@ impl ModePolicy {
                 _ => false,
             }
     }
-    fn verify_thread(self, thread: &Value, request: &StartRequest) -> Result<(), String> {
+    fn verify_thread(self, thread: &Value, request: &RuntimeLaunch) -> Result<(), String> {
         if thread["approvalPolicy"] != self.approval
             || thread["approvalsReviewer"] != "user"
             || !self.verify_sandbox(&thread["sandbox"])
@@ -583,16 +584,15 @@ impl Provider for CodexProvider {
         }
         Ok(availability)
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        let executable = self.prepare_run_executable(&request, &events).await?;
+        request: RuntimeLaunch,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+        let executable = self.prepare_run_executable(&request, events).await?;
         let modes = request.work_modes.clone().unwrap_or_else(default_modes);
         let selected_policy = ModePolicy::for_id(&modes.runtime_mode)?;
-        let mut runtime = Runtime::spawn(
+        let runtime = Runtime::spawn(
             &executable,
             &request.workspace,
             self.trace_output(),
@@ -604,16 +604,74 @@ impl Provider for CodexProvider {
         .await?;
         #[cfg(feature = "measure")]
         measurement::provider_spawned(runtime.pid(), &request.workspace);
-        let result = turn_run::drive(
-            &mut runtime,
+        Ok(Box::new(AttachedRuntime {
+            runtime,
+            launch: request,
+            policy: selected_policy,
+            startup: Default::default(),
+            thread: None,
+        }))
+    }
+}
+
+struct AttachedRuntime {
+    runtime: Runtime,
+    launch: RuntimeLaunch,
+    policy: ModePolicy,
+    startup: turn_run::StartupControl,
+    thread: Option<turn_run::Conversation>,
+}
+
+#[async_trait]
+impl ProviderRuntime for AttachedRuntime {
+    async fn attach(
+        &mut self,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<AttachmentStatus, String> {
+        self.thread = self
+            .startup
+            .wait(
+                turn_run::attach(&mut self.runtime, &self.launch, self.policy, events),
+                controls,
+                events,
+            )
+            .await?;
+        Ok(if self.thread.is_some() {
+            AttachmentStatus::Ready
+        } else {
+            AttachmentStatus::Ended(None)
+        })
+    }
+
+    async fn send_turn(
+        &mut self,
+        request: TurnRequest,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Option<TurnEnd>, String> {
+        let thread = self
+            .thread
+            .as_ref()
+            .ok_or("Codex conversation is not attached")?;
+        turn_run::drive(
+            &mut self.runtime,
+            thread,
             &request,
-            modes,
-            selected_policy,
-            &mut controls,
-            &events,
+            self.policy,
+            &mut self.startup,
+            controls,
+            events,
         )
-        .await;
-        turn_run::finish(runtime, result, &events).await
+        .await
+    }
+
+    async fn failure_detail(&mut self) -> Option<String> {
+        self.runtime.failure_detail().await
+    }
+
+    async fn close(mut self: Box<Self>) -> Result<(), String> {
+        self.runtime.shutdown().await
     }
 }
 

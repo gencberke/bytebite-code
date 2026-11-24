@@ -12,23 +12,27 @@ impl Provider for Peer {
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
     }
-    async fn run(
+    async fn open_runtime(
         &self,
-        _request: StartRequest,
-        mut controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        if self.finish {
-            let _ = events.send(ProviderEvent::ConversationConfirmed {
-                reference: "native-ref".into(),
-            });
-            let _ = events.send(ProviderEvent::Terminal {
-                outcome: Outcome::Completed,
-            });
-        } else {
-            let _ = controls.recv().await;
-        }
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_request, mut controls, events| async move {
+                if self.finish {
+                    let _ = events.send(ProviderEvent::ConversationConfirmed {
+                        reference: "native-ref".into(),
+                    });
+                    let _ = events.send(ProviderEvent::Terminal {
+                        outcome: Outcome::Completed,
+                    });
+                } else {
+                    let _ = controls.recv().await;
+                }
+                Ok(())
+            },
+        ))
     }
 }
 fn repeated(engine: &Engine, command: Command) -> CommandReceipt {

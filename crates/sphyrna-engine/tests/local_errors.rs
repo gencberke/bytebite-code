@@ -1,12 +1,9 @@
 use async_trait::async_trait;
 use sphyrna_contracts::{Command, Setting, TurnStatus};
 use sphyrna_engine::{Engine, ErrorLog, ProviderRegistry};
-use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, RuntimeRegistry, StartRequest,
-    protocol::ProviderEvent,
-};
+use sphyrna_provider::{Provider, ProviderDescriptor, RuntimeRegistry};
 use std::{path::PathBuf, sync::Arc, time::Duration};
-use tokio::{sync::mpsc, time};
+use tokio::time;
 
 const PRIVATE: &str = "fixture-private-prompt-token-and-path";
 
@@ -39,17 +36,21 @@ impl Provider for FailingProvider {
         Err(format!("check failed with {PRIVATE}"))
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        request
-            .runtime_registry
-            .unwrap()
-            .store("unreleased-fixture-runtime", PRIVATE)?;
-        Err(format!("Turn failed with {PRIVATE}"))
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, _, _| async move {
+                request
+                    .runtime_registry
+                    .unwrap()
+                    .store("unreleased-fixture-runtime", PRIVATE)?;
+                Err(format!("Turn failed with {PRIVATE}"))
+            },
+        ))
     }
 
     fn reap_runtime(&self, token: &str) -> Result<(), String> {

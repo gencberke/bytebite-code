@@ -2,10 +2,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use sphyrna_contracts::{Command, CommandReceipt, ModelInfo, ProviderAvailability, TurnStatus};
 use sphyrna_engine::{Engine, ProviderRegistry};
-use sphyrna_provider::{
-    Provider, ProviderControl, ProviderDescriptor, ProviderVersion, RuntimeRegistry, StartRequest,
-    protocol::ProviderEvent,
-};
+use sphyrna_provider::{Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry};
 use sphyrna_provider_test_support::ProcessProvider;
 use std::{
     fs,
@@ -16,10 +13,7 @@ use std::{
     },
 };
 use tempfile::TempDir;
-use tokio::{
-    sync::mpsc,
-    time::{Duration, sleep, timeout},
-};
+use tokio::time::{Duration, sleep, timeout};
 
 fn process_peer(control: &Path) -> ProcessProvider {
     let executable = std::env::var_os("SPHYRNA_FAKE_PROVIDER")
@@ -270,13 +264,12 @@ impl Provider for SetupPeer {
         Ok(None)
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        request: StartRequest,
-        controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        self.process.run(request, controls, events).await
+        launch: sphyrna_provider::RuntimeLaunch,
+        events: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        self.process.open_runtime(launch, events).await
     }
 }
 

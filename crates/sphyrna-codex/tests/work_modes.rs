@@ -1,7 +1,8 @@
 #![cfg(unix)]
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::{InteractionMode, ItemKind, ModelSelection, WorkModes};
-use sphyrna_provider::{Provider, StartRequest, protocol::ProviderEvent};
+use sphyrna_provider::{Provider, protocol::ProviderEvent};
+use sphyrna_provider_test_support::execution::StartRequest;
 use std::{path::Path, time::Duration};
 use tempfile::TempDir;
 use tokio::{sync::mpsc, time::timeout};
@@ -71,7 +72,7 @@ async fn run_request(
     let (events, mut receiver) = mpsc::unbounded_channel();
     let result = timeout(
         Duration::from_secs(20),
-        provider.run(request, controls, events),
+        request.run(provider, controls, events),
     )
     .await
     .expect("provider deadline");

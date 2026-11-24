@@ -5,7 +5,9 @@ use super::{Effect, Engine, State, StoreRuntimeRegistry, id};
 use sphyrna_contracts::{
     Item, ItemKind, MessageAttachment, ModelSelection, Turn, TurnStatus, WorkModes,
 };
-use sphyrna_provider::{StartRequest, attached_input::PreparedAttachment};
+use sphyrna_provider::{
+    RuntimeGeneration, RuntimeLaunch, TurnRequest, attached_input::PreparedAttachment,
+};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -92,18 +94,23 @@ impl Engine {
         let effect = Effect::Start {
             session_id: new.session_id,
             turn_id,
-            provider_instance: new.provider_instance.clone(),
-            request: StartRequest {
-                attachments: new.attachment_input,
-                work_modes: modes,
+            launch: Box::new(RuntimeLaunch {
+                provider_instance: new.provider_instance.clone(),
+                generation: RuntimeGeneration::next(),
                 workspace: new.workspace,
-                text: new.text,
-                model_selection: new.model_selection,
+                model_selection: new.model_selection.clone(),
+                work_modes: modes.clone(),
                 conversation_reference: new.conversation_reference,
                 runtime_registry: Some(Arc::new(StoreRuntimeRegistry::new(
                     Arc::downgrade(&self.0),
                     new.provider_instance,
                 ))),
+            }),
+            request: TurnRequest {
+                attachments: new.attachment_input,
+                work_modes: modes,
+                text: new.text,
+                model_selection: new.model_selection,
             },
         };
         StartedTurn { turn, item, effect }

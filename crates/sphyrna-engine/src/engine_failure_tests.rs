@@ -14,13 +14,15 @@ impl Provider for IdleProvider {
         Arc::new(self.clone())
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _: mpsc::UnboundedReceiver<ProviderControl>,
-        _: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        Ok(())
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_, _, _| async move { Ok(()) },
+        ))
     }
 }
 
@@ -106,17 +108,21 @@ impl Provider for StuckProvider {
         Arc::new(self.clone())
     }
 
-    async fn run(
+    async fn open_runtime(
         &self,
-        _: StartRequest,
-        _controls: mpsc::UnboundedReceiver<ProviderControl>,
-        events: mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<(), String> {
-        let _ = events.send(ProviderEvent::ConversationConfirmed {
-            reference: "conversation".into(),
-        });
-        // Ignores Shutdown and never ends, like a wedged provider cleanup.
-        std::future::pending().await
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |_, _controls, events| async move {
+                let _ = events.send(ProviderEvent::ConversationConfirmed {
+                    reference: "conversation".into(),
+                });
+                // Ignores Shutdown and never ends, like a wedged provider cleanup.
+                std::future::pending().await
+            },
+        ))
     }
 }
 
