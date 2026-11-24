@@ -1,11 +1,14 @@
 use serde_json::{Value, json};
-use sphyrna_provider::RuntimeRegistry;
+use sphyrna_provider::{ProviderControl, RuntimeRegistry, execution::FollowupSettings};
 use sphyrna_runtime::{
     Input, Job, JsonlReadFailure, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
     write_jsonl_line,
 };
 use std::{path::Path, sync::Arc, time::Duration};
-use tokio::time::timeout;
+use tokio::{sync::mpsc, time::timeout};
+use uuid::Uuid;
+
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct Runtime {
     pub job: Job,
@@ -84,7 +87,7 @@ impl Runtime {
     }
     pub async fn initialize(&mut self) -> Result<Value, String> {
         self.write(&json!({"type":"control_request","request_id":"sphyrna:init","request":{"subtype":"initialize"}})).await?;
-        timeout(Duration::from_secs(15), async {
+        timeout(CONTROL_TIMEOUT, async {
             for _ in 0..1024 {
                 let frame = self.read().await?;
                 if frame["type"] == "result" {
@@ -115,6 +118,49 @@ impl Runtime {
         })
         .await
         .map_err(|_| "Claude initialization timed out".to_string())?
+    }
+    pub async fn acknowledge_setting(
+        &mut self,
+        setting: &str,
+        requested: &str,
+        request: Value,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    ) -> Result<FollowupSettings, String> {
+        let id = Uuid::new_v4().to_string();
+        self.write(&json!({"type":"control_request","request_id":id,"request":request}))
+            .await?;
+        let response = timeout(CONTROL_TIMEOUT, async {
+            loop {
+                let frame = tokio::select! {
+                    biased;
+                    control = controls.recv() => {
+                        match control {
+                            Some(ProviderControl::Interrupt | ProviderControl::Shutdown) | None => {
+                                return Ok(FollowupSettings::Interrupted);
+                            }
+                            _ => continue,
+                        }
+                    }
+                    result = self.read() => result?,
+                };
+                let response = &frame["response"];
+                if frame["type"] == "control_response" && response["request_id"] == id {
+                    return Ok(if response["subtype"] == "success" {
+                        FollowupSettings::Ready
+                    } else {
+                        FollowupSettings::Rejected(format!(
+                            "Claude {setting} mismatch: requested {requested}, the live change was refused"
+                        ))
+                    });
+                }
+            }
+        })
+        .await;
+        response.unwrap_or_else(|_| {
+            Ok(FollowupSettings::Rejected(format!(
+                "Claude {setting} mismatch: requested {requested}, the live change timed out"
+            )))
+        })
     }
     pub async fn failure_detail(&mut self) -> Option<String> {
         if self.transport_failed || self.job.root_exited() {

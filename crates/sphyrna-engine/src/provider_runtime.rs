@@ -7,7 +7,7 @@ use super::{
 use sphyrna_contracts::{EntityUpdate, RequestStatus};
 use sphyrna_provider::{
     Provider, ProviderControl, RuntimeGeneration, RuntimeLaunch, TurnRequest,
-    execution::{RuntimeReuseKey, drive_runtime_turn, publish_terminal},
+    execution::{FollowupSettings, RuntimeReuseKey, drive_runtime_turn, publish_terminal},
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
@@ -64,11 +64,17 @@ impl State {
         let attachment = runtime.attachment.as_ref()?;
         if runtime.turn.is_some()
             || runtime.shutdown.is_none()
-            || self.sessions.get(session_id)?.summary.pending_requests != 0
+            || self.attachment_pinned(session_id)
         {
             return None;
         }
         attachment.quiet_since
+    }
+
+    fn attachment_pinned(&self, session_id: &str) -> bool {
+        self.sessions
+            .get(session_id)
+            .is_some_and(|session| session.summary.pending_requests != 0)
     }
 }
 
@@ -114,6 +120,7 @@ impl Engine {
             let attachment = runtime.attachment.as_mut().expect("live attachment");
             let reuse = runtime.shutdown.is_some()
                 && !attachment.stale
+                && runtime.provider_instance == admitted.launch.provider_instance
                 && attachment.identity.is_some()
                 && attachment.identity == admitted.identity;
             attachment.quiet_since = None;
@@ -313,8 +320,32 @@ impl Engine {
                             }
                             current.attachment.as_mut()?.next.take()
                         });
-                        if let Some(next) = next {
-                            break 'idle_result (next.id, next.request, next.controls);
+                        if let Some(mut next) = next {
+                            let settings = tokio::select! {
+                                biased;
+                                _ = &mut close => break 'turns,
+                                result = runtime.apply_followup_settings(&next.request, &mut next.controls) => result,
+                            };
+                            let Some(inner) = engine.upgrade() else { break 'turns };
+                            let engine = Self(inner);
+                            match settings {
+                                Ok(FollowupSettings::Ready) => {
+                                    break 'idle_result (next.id, next.request, next.controls);
+                                }
+                                Ok(FollowupSettings::Interrupted) => {
+                                    engine.ingest_for_runtime(&session_id, &next.id, Some(generation), ProviderEvent::Terminal { outcome: Outcome::Interrupted });
+                                }
+                                Ok(FollowupSettings::Rejected(message)) => {
+                                    if !engine.keep_after_settings_rejection(&session_id, generation, next, message) {
+                                        break 'turns;
+                                    }
+                                }
+                                Err(error) => {
+                                    engine.mark_attachment_closing(&session_id, generation, false);
+                                    engine.fail_runtime_turn(&session_id, &next.id, generation, error);
+                                    break 'turns;
+                                }
+                            }
                         }
                     }
                     _ = quiet_deadline(quiet) => {
@@ -333,6 +364,40 @@ impl Engine {
             attach = false;
         }
         runtime.close().await
+    }
+
+    /// A rejected pre-prompt change can retry the same accepted Turn after
+    /// confirmed cleanup, unless closing the attachment would end pinned work.
+    fn keep_after_settings_rejection(
+        &self,
+        session_id: &str,
+        generation: RuntimeGeneration,
+        next: AdmittedTurn,
+        message: String,
+    ) -> bool {
+        let Ok(mut state) = self.0.lock_state() else {
+            return false;
+        };
+        if state.closing || Self::storage_failed(&state) {
+            return false;
+        }
+        let pinned = state.attachment_pinned(session_id);
+        let Some(runtime) = state.runtime_mut(session_id).filter(|runtime| {
+            runtime.generation == generation
+                && runtime.shutdown.is_some()
+                && runtime.turn.as_ref().is_some_and(|turn| turn.id == next.id)
+        }) else {
+            return false;
+        };
+        let attachment = runtime.attachment.as_mut().expect("live attachment");
+        if pinned || attachment.stale {
+            drop(state);
+            self.fail_runtime_turn(session_id, &next.id, generation, message);
+            return true;
+        }
+        attachment.next = Some(next);
+        self.close_attachment(&mut state, session_id);
+        false
     }
 
     pub(super) fn settle_runtime_turn(&self, state: &mut State, session_id: &str, turn_id: &str) {

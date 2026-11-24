@@ -9,6 +9,7 @@ mod stream;
 mod title;
 mod tool_action;
 mod turn_progress;
+mod turn_settings;
 mod usage_history;
 mod usage_limits;
 use async_trait::async_trait;
@@ -21,6 +22,7 @@ use sphyrna_contracts::{
 use sphyrna_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
+    execution::FollowupSettings,
     protocol::{Outcome, ProviderEvent},
 };
 use sphyrna_runtime::{Job, ProbeFailure, ProviderExecutable, with_cleanup_error};
@@ -93,6 +95,12 @@ impl Mode {
             Self::AcceptEdits => "Accept edits",
             Self::Plan => "Plan",
             Self::FullAccess => "Full access",
+        }
+    }
+    fn tool_restrictions(self) -> &'static str {
+        match self {
+            Self::Plan => "EnterPlanMode",
+            _ => "EnterPlanMode,ExitPlanMode",
         }
     }
 }
@@ -303,10 +311,12 @@ impl Provider for ClaudeProvider {
         &self,
         launch: &RuntimeLaunch,
     ) -> Option<sphyrna_provider::execution::RuntimeReuseKey> {
+        let mode = Mode::selected(launch.work_modes.as_ref(), self.mode).ok()?;
         Some(sphyrna_provider::execution::RuntimeReuseKey {
             executable: self.selected.lock().unwrap().path.clone(),
-            model_selection: Some(launch.model_selection.clone()),
-            work_modes: launch.work_modes.clone(),
+            workspace: Some(launch.workspace.clone()),
+            config_home: self.configuration_directory(&launch.workspace),
+            tool_restrictions: Some(mode.tool_restrictions()),
         })
     }
 
@@ -616,11 +626,7 @@ impl Provider for ClaudeProvider {
             "--permission-mode",
             mode.flag(),
             "--disallowedTools",
-            if matches!(mode, Mode::Plan) {
-                "EnterPlanMode"
-            } else {
-                "EnterPlanMode,ExitPlanMode"
-            },
+            mode.tool_restrictions(),
             "--model",
             &request.model_selection.model,
             "--effort",
@@ -638,11 +644,12 @@ impl Provider for ClaudeProvider {
         .await?;
         Ok(Box::new(AttachedRuntime {
             runtime,
+            settings: turn_settings::Applied::launch(&request.model_selection, mode),
             launch: request,
             reference,
-            mode,
+            launch_mode: mode,
             version: v,
-            resolved: None,
+            catalog: Value::Null,
             prompted: false,
         }))
     }
@@ -652,9 +659,10 @@ struct AttachedRuntime {
     runtime: Runtime,
     launch: RuntimeLaunch,
     reference: String,
-    mode: Mode,
+    launch_mode: Mode,
     version: String,
-    resolved: Option<String>,
+    catalog: Value,
+    settings: turn_settings::Applied,
     prompted: bool,
 }
 
@@ -665,7 +673,7 @@ impl ProviderRuntime for AttachedRuntime {
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
         _: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<AttachmentStatus, String> {
-        let init = tokio::select! {
+        let mut init = tokio::select! {
             result = self.runtime.initialize() => result.map_err(|e| format!("Claude {}: {e}", self.version))?,
             control = controls.recv() => {
                 let terminal = matches!(control, Some(ProviderControl::Interrupt))
@@ -673,34 +681,39 @@ impl ProviderRuntime for AttachedRuntime {
                 return Ok(AttachmentStatus::Ended(terminal));
             }
         };
-        verify_mode(&init, self.mode)?;
-        let selected = init["models"]
-            .as_array()
-            .and_then(|models| {
-                models
-                    .iter()
-                    .find(|m| m["value"] == self.launch.model_selection.model)
-            })
-            .ok_or("Selected Claude model is unavailable")?;
-        let resolved = selected["resolvedModel"]
-            .as_str()
-            .ok_or("Claude model has no resolved id")?
-            .to_string();
-        let effort = self
-            .launch
-            .model_selection
-            .effort
-            .as_deref()
-            .ok_or("Claude requires an explicit effort")?;
-        if !selected["supportedEffortLevels"]
-            .as_array()
-            .is_some_and(|levels| levels.iter().any(|v| v.as_str() == Some(effort)))
-        {
-            return Err("Selected Claude effort is unavailable".into());
-        }
-        self.resolved = Some(resolved);
+        verify_mode(&init, self.launch_mode)?;
+        self.catalog = init["models"].take();
+        turn_settings::resolve(&self.catalog, &self.launch.model_selection)?;
         self.runtime.start_idle().await;
         Ok(AttachmentStatus::Ready)
+    }
+
+    async fn apply_followup_settings(
+        &mut self,
+        request: &TurnRequest,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    ) -> Result<FollowupSettings, String> {
+        let mode = Mode::selected(request.work_modes.as_ref(), self.launch_mode)?;
+        if mode.tool_restrictions() != self.launch_mode.tool_restrictions() {
+            return Ok(FollowupSettings::Rejected(format!(
+                "Claude permission mode mismatch: requested {}, requires different launch restrictions",
+                mode.reported()
+            )));
+        }
+        let result = self
+            .settings
+            .apply(
+                &mut self.runtime,
+                &self.catalog,
+                &request.model_selection,
+                mode,
+                controls,
+            )
+            .await;
+        if !matches!(result, Ok(FollowupSettings::Ready)) {
+            self.runtime.start_idle().await;
+        }
+        result
     }
 
     async fn send_turn(
@@ -734,7 +747,8 @@ impl ProviderRuntime for AttachedRuntime {
 }
 fn verify_init(
     frame: &Value,
-    request: &RuntimeLaunch,
+    workspace: &Path,
+    selected_model: &str,
     reference: &str,
     resolved: &str,
     mode: Mode,
@@ -742,7 +756,7 @@ fn verify_init(
     let cwd = frame["cwd"]
         .as_str()
         .ok_or("Claude init missing workspace")?;
-    let expected = std::fs::canonicalize(&request.workspace)
+    let expected = std::fs::canonicalize(workspace)
         .map_err(|e| format!("Claude workspace unavailable: {e}"))?;
     let reported = std::fs::canonicalize(cwd)
         .map_err(|e| format!("Claude reported invalid workspace {cwd}: {e}"))?;
@@ -754,10 +768,9 @@ fn verify_init(
         ));
     }
     let model = frame["model"].as_str().unwrap_or("");
-    if model != request.model_selection.model && model != resolved {
+    if model != selected_model && model != resolved {
         return Err(format!(
-            "Claude model mismatch: requested {} or {resolved}, reported {model}",
-            request.model_selection.model
+            "Claude model mismatch: requested {selected_model} or {resolved}, reported {model}"
         ));
     }
     let session = frame["session_id"].as_str().unwrap_or("");
@@ -785,17 +798,20 @@ async fn run_turn(
         runtime: rt,
         launch,
         reference,
-        mode,
-        resolved,
+        launch_mode,
+        catalog,
+        settings,
         prompted,
         ..
     } = attached;
     let fresh = !*prompted && launch.conversation_reference.is_none();
-    let mode = *mode;
+    let mode = Mode::selected(request.work_modes.as_ref(), *launch_mode)?;
     let reference = reference.as_str();
-    let resolved = resolved
-        .as_deref()
-        .ok_or("Claude conversation is not attached")?;
+    let selection = &request.model_selection;
+    let resolved = turn_settings::resolve(catalog, selection)?;
+    if !settings.matches(selection, mode) {
+        return Err("Claude settings were not acknowledged before this Turn".into());
+    }
     // A fresh prompt uuid per Turn lets Claude Code echo it on this prompt's frames.
     rt.discard_before_prompt().await?;
     let mut prompt = prompt_result::Prompt::new();
@@ -1066,7 +1082,14 @@ async fn run_turn(
                     continue;
                 }
                 if kind == "system" && frame["subtype"] == "init" {
-                    if let Err(error) = verify_init(&frame, launch, reference, resolved, mode) {
+                    if let Err(error) = verify_init(
+                        &frame,
+                        &launch.workspace,
+                        &selection.model,
+                        reference,
+                        resolved,
+                        mode,
+                    ) {
                         let _ = rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await;
                         return Err(error);
                     }

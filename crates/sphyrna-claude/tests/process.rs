@@ -2,12 +2,20 @@
 use sphyrna_claude::{ClaudeProvider, ExecutableSearch};
 use sphyrna_contracts::{InteractionMode, ModelSelection, WorkModes, WorkStatus};
 use sphyrna_provider::{
+    AttachmentStatus, ProviderRuntime, RuntimeGeneration, RuntimeLaunch, TurnRequest,
+    execution::{FollowupSettings, run_single_turn},
+};
+use sphyrna_provider::{
     Provider, ProviderControl, ResponsePermit,
     attached_input::PreparedAttachment,
     protocol::{Outcome, ProviderEvent},
 };
-use sphyrna_provider::{RuntimeGeneration, RuntimeLaunch, TurnRequest, execution::run_single_turn};
-use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{sync::mpsc, time::timeout};
 
 struct Fixture {
@@ -1523,4 +1531,155 @@ async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
             assert!(!matches!(event, ProviderEvent::Terminal { .. }));
         }
     }
+}
+
+fn settings_turn(model: &str, effort: &str, runtime_mode: &str) -> TurnRequest {
+    TurnRequest {
+        model_selection: ModelSelection {
+            provider: "claude".into(),
+            model: model.into(),
+            effort: Some(effort.into()),
+        },
+        work_modes: Some(WorkModes {
+            runtime_mode: runtime_mode.into(),
+            interaction_mode: InteractionMode::Default,
+        }),
+        attachments: vec![],
+        text: "Hello".into(),
+    }
+}
+
+async fn first_settings_turn<'a>(
+    fixture: &'a Fixture,
+    controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) -> Box<dyn ProviderRuntime + 'a> {
+    let request = settings_turn("scripted-model", "medium", "manual");
+    let launch = RuntimeLaunch {
+        provider_instance: "claude".into(),
+        generation: RuntimeGeneration::next(),
+        workspace: fixture.root.join("workspace"),
+        runtime_registry: None,
+        conversation_reference: None,
+        model_selection: request.model_selection.clone(),
+        work_modes: request.work_modes.clone(),
+    };
+    let mut runtime = fixture.provider.open_runtime(launch, events).await.unwrap();
+    assert!(matches!(
+        runtime.attach(controls, events).await.unwrap(),
+        AttachmentStatus::Ready
+    ));
+    let terminal = runtime
+        .send_turn(request, controls, events)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(terminal.outcome, Outcome::Completed));
+    runtime
+}
+
+fn turn_wire(root: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(root.join("turn-wire.jsonl"))
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str(line).ok())
+        .collect()
+}
+
+#[tokio::test]
+async fn live_settings_wait_for_each_matching_acknowledgement_before_the_prompt() {
+    let fixture = Fixture::new("text");
+    let (events, _received) = mpsc::unbounded_channel();
+    let (_commands, mut controls) = mpsc::unbounded_channel();
+    let mut runtime = first_settings_turn(&fixture, &mut controls, &events).await;
+    std::fs::write(fixture.root.join("hold-settings-acks"), "").unwrap();
+
+    let send = async {
+        for _ in 0..2 {
+            let request = settings_turn("haiku", "high", "accept-edits");
+            assert!(matches!(
+                runtime
+                    .apply_followup_settings(&request, &mut controls)
+                    .await
+                    .unwrap(),
+                FollowupSettings::Ready
+            ));
+            let terminal = runtime
+                .send_turn(request, &mut controls, &events)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(matches!(terminal.outcome, Outcome::Completed));
+        }
+    };
+    let release =
+        async {
+            for (index, expected) in [
+            serde_json::json!({"subtype":"set_model","model":"claude-haiku-5-5"}),
+            serde_json::json!({"subtype":"apply_flag_settings","settings":{"effortLevel":"high"}}),
+            serde_json::json!({"subtype":"set_permission_mode","mode":"acceptEdits"}),
+        ].iter().enumerate() {
+            let waiting = 2 + index * 2;
+            timeout(Duration::from_secs(5), async {
+                loop {
+                    let wire = turn_wire(&fixture.root);
+                    if wire.len() >= waiting {
+                        assert_eq!(wire.len(), waiting, "{wire:?}");
+                        assert_eq!(wire[waiting - 1]["request"], *expected);
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            }).await.unwrap();
+            let kind = expected["subtype"].as_str().unwrap();
+            std::fs::write(fixture.root.join(format!("release-{kind}")), "").unwrap();
+        }
+        };
+    tokio::join!(send, release);
+    runtime.close().await.unwrap();
+
+    let wire = turn_wire(&fixture.root);
+    assert_eq!(wire.len(), 9, "{wire:?}");
+    assert!(wire.iter().all(|event| event["pid"] == wire[0]["pid"]));
+    for pair in wire[1..7].as_chunks::<2>().0 {
+        assert_eq!(pair[0]["event"], "settings-request");
+        assert_eq!(pair[1]["event"], "settings-ack");
+        assert_eq!(pair[0]["id"], pair[1]["id"]);
+    }
+    for index in [0, 7, 8] {
+        assert_eq!(wire[index]["event"], "prompt");
+    }
+}
+
+#[tokio::test]
+async fn refused_and_unacknowledged_settings_never_make_the_next_prompt_ready() {
+    async fn check(behavior: &str, reason: &str) {
+        let fixture = Fixture::new("text");
+        let (events, _received) = mpsc::unbounded_channel();
+        let (_commands, mut controls) = mpsc::unbounded_channel();
+        let mut runtime = first_settings_turn(&fixture, &mut controls, &events).await;
+        std::fs::write(fixture.root.join("settings-response"), behavior).unwrap();
+        let request = settings_turn("scripted-model", "high", "manual");
+        let result = timeout(
+            Duration::from_secs(20),
+            runtime.apply_followup_settings(&request, &mut controls),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let FollowupSettings::Rejected(message) = result else {
+            panic!("live change was not rejected")
+        };
+        assert!(message.contains(reason), "{message}");
+        let wire = turn_wire(&fixture.root);
+        assert_eq!(wire[1]["request"]["subtype"], "apply_flag_settings");
+        assert_eq!(
+            wire.iter()
+                .filter(|entry| entry["event"] == "prompt")
+                .count(),
+            1
+        );
+        runtime.close().await.unwrap();
+    }
+    tokio::join!(check("refuse", "refused"), check("timeout", "timed out"));
 }

@@ -60,11 +60,7 @@ impl Provider for Peer {
     }
 
     fn runtime_reuse_key(&self, _: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
-        Some(RuntimeReuseKey {
-            executable: None,
-            model_selection: None,
-            work_modes: None,
-        })
+        Some(RuntimeReuseKey::default())
     }
 
     async fn open_runtime(
@@ -279,6 +275,45 @@ async fn a_send_at_the_idle_boundary_waits_if_close_won() {
     engine.shutdown().await;
 }
 
+// A Turn's own Requests expire at settlement. Seed a Session with a pending
+// Request after settlement to reach the pin policy before tasks are tracked.
+fn pin_with_pending_request(engine: &Engine, pinned: &str) {
+    let mut state = engine.0.lock_state().unwrap();
+    let session = &state.sessions[pinned];
+    let mut summary = session.summary.clone();
+    summary.pending_requests = 1;
+    let request = ApprovalRequest {
+        id: "pending".into(),
+        turn_id: session.detail.turns.last().unwrap().id.clone(),
+        provider_reference: "pending".into(),
+        item_id: None,
+        question: None,
+        title: "Pending approval".into(),
+        subject: String::new(),
+        is_command: false,
+        reason: String::new(),
+        scope: String::new(),
+        details: String::new(),
+        options: vec![],
+        status: RequestStatus::Pending,
+        selected_option: None,
+        response_submitted: false,
+        uncertain: false,
+    };
+    assert!(engine.transition(
+        &mut state,
+        vec![
+            EntityUpdate::RequestChanged {
+                session_id: pinned.into(),
+                request
+            },
+            EntityUpdate::SessionChanged { session: summary },
+        ],
+        None,
+        true
+    ));
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_cap_evicts_the_least_recently_used_quiet_runtime_and_skips_busy_and_pinned() {
     let workspace = tempfile::tempdir().unwrap();
@@ -291,44 +326,7 @@ async fn the_cap_evicts_the_least_recently_used_quiet_runtime_and_skips_busy_and
 
     let pinned = start(&engine, "pinned");
     completed(&engine, &pinned, 0).await;
-    // Slice 3 expires a Turn's own Requests at settlement. Seed a Session
-    // with a pending Request after settlement to exercise the pin policy.
-    {
-        let mut state = engine.0.lock_state().unwrap();
-        let session = &state.sessions[&pinned];
-        let mut summary = session.summary.clone();
-        summary.pending_requests = 1;
-        let request = ApprovalRequest {
-            id: "pending".into(),
-            turn_id: session.detail.turns.last().unwrap().id.clone(),
-            provider_reference: "pending".into(),
-            item_id: None,
-            question: None,
-            title: "Pending approval".into(),
-            subject: String::new(),
-            is_command: false,
-            reason: String::new(),
-            scope: String::new(),
-            details: String::new(),
-            options: vec![],
-            status: RequestStatus::Pending,
-            selected_option: None,
-            response_submitted: false,
-            uncertain: false,
-        };
-        assert!(engine.transition(
-            &mut state,
-            vec![
-                EntityUpdate::RequestChanged {
-                    session_id: pinned.clone(),
-                    request
-                },
-                EntityUpdate::SessionChanged { session: summary },
-            ],
-            None,
-            true
-        ));
-    }
+    pin_with_pending_request(&engine, &pinned);
     let busy = start(&engine, "busy");
 
     let oldest = start(&engine, "oldest");
@@ -388,4 +386,110 @@ async fn the_cap_evicts_the_least_recently_used_quiet_runtime_and_skips_busy_and
     assert_eq!(saved.turns[0].status, TurnStatus::Completed);
     assert_eq!(saved.requests[0].status, RequestStatus::Expired);
     engine.shutdown().await;
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refused_or_missing_settings_acknowledgement_fails_before_prompt_on_a_pinned_claude() {
+    use sphyrna_claude::ClaudeProvider;
+    use sphyrna_contracts::{InteractionMode, ItemKind, WorkModes};
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    async fn check(behavior: &str, reason: &str) {
+        let root = tempfile::tempdir().unwrap();
+        let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
+        let peer = std::path::PathBuf::from(
+            std::env::var_os("SPHYRNA_TEST_CLAUDE").expect("stage scripted Claude first"),
+        );
+        let executable = root.path().join("claude");
+        fs::write(&executable, format!(
+            "#!/bin/sh\nexport SPHYRNA_CLAUDE_CONTROL_DIR={}\nexport SPHYRNA_CLAUDE_SCENARIO=resume\nexec {} \"$@\"\n",
+            quote(root.path()), quote(&peer),
+        )).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o755)).unwrap();
+        let engine = Engine::new(
+            root.path().into(),
+            Arc::new(ClaudeProvider::new(executable)),
+        );
+        engine.start_provider_checks();
+        until(|| {
+            engine
+                .snapshot()
+                .draft
+                .is_some_and(|draft| !draft.checking && draft.selection.is_some())
+        })
+        .await;
+        let session = start(&engine, "first");
+        completed(&engine, &session, 0).await;
+        pin_with_pending_request(&engine, &session);
+
+        fs::write(root.path().join("settings-response"), behavior).unwrap();
+        let receipt = engine.dispatch(Command::ConfigureWorkModes {
+            command_id: "change-permission".into(),
+            session_id: Some(session.clone()),
+            expected_draft_revision: None,
+            expected_provider_instance: engine
+                .detail(&session)
+                .unwrap()
+                .session
+                .provider_instance
+                .clone(),
+            modes: WorkModes {
+                runtime_mode: "accept-edits".into(),
+                interaction_mode: InteractionMode::Default,
+            },
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+        follow(&engine, &session, "should stay only in history");
+        tokio::time::timeout(Duration::from_secs(23), async {
+            loop {
+                if engine.detail(&session).is_ok_and(|detail| {
+                    detail
+                        .session
+                        .turns
+                        .get(1)
+                        .is_some_and(|turn| !turn.status.is_active())
+                }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        let saved = engine.detail(&session).unwrap().session;
+        let failed = &saved.turns[1];
+        assert_eq!(failed.status, TurnStatus::Failed, "{:?}", failed.error);
+        let error = failed.error.as_deref().unwrap();
+        assert!(
+            error.contains("Claude permission mode mismatch") && error.contains(reason),
+            "{error}"
+        );
+        assert!(saved.items.iter().any(|item| item.turn_id == failed.id
+            && item.kind == ItemKind::UserMessage
+            && item.text == "should stay only in history"));
+        assert_eq!(saved.requests[0].status, RequestStatus::Pending);
+        let wire: Vec<serde_json::Value> = fs::read_to_string(root.path().join("turn-wire.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(wire[0]["event"], "prompt");
+        assert_eq!(wire[1]["event"], "settings-request");
+        assert_eq!(wire[1]["request"]["subtype"], "set_permission_mode");
+        let events: Vec<_> = wire
+            .iter()
+            .map(|entry| entry["event"].as_str().unwrap())
+            .collect();
+        if behavior == "refuse" {
+            assert_eq!(events, ["prompt", "settings-request", "settings-refused"]);
+        } else {
+            assert_eq!(events, ["prompt", "settings-request"]);
+        }
+        let pid = wire[0]["pid"].as_u64().unwrap().try_into().unwrap();
+        assert!(sphyrna_provider_test_support::liveness::process_alive(pid));
+        engine.shutdown().await;
+    }
+    tokio::join!(check("refuse", "refused"), check("timeout", "timed out"));
 }

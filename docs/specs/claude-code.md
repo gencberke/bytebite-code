@@ -28,8 +28,8 @@ non-interactive mode with newline-delimited JSON on stdin and stdout:
 - `--permission-prompt-tool stdio`, so approvals and questions arrive on the
   same pipe as control requests and are answered there;
 - an explicit `--permission-mode`, `--model` and `--effort` on every launch;
-- `--session-id <app-chosen id>` for a Session's first Turn and
-  `--resume <conversation reference>` for every later Turn;
+- `--session-id <app-chosen id>` for the first launch and
+  `--resume <conversation reference>` for a replacement runtime;
 - the user's normal Claude Code setup (CLAUDE.md, skills, plugins, hooks, MCP
   servers) is loaded, as in the terminal; only the permission mode and the
   `--disallowedTools` list for plan transitions (see runtime modes) are always
@@ -103,11 +103,11 @@ UI labels that effective permission as Plan. The app offers no Plan control
 restores the selected execution permission on the next accepted message. Queued messages retain the
 modes captured when accepted, including across restart.
 
-Full access launches directly with `--permission-mode bypassPermissions`. A
-change of model, effort, permission or work mode replaces the runtime and
-resumes the conversation. Both
-initialize and system/init must report the selected native mode, and a later
-reported permissionMode mismatch fails the Turn. Restrictions are never removed
+Full access launches directly with `--permission-mode bypassPermissions`. On
+a compatible live runtime it is requested through `set_permission_mode`, with
+the same acknowledgement and fallback rules as other permission changes.
+`initialize` must report the selected launch mode. `system/init` and later
+permission reports must match the Turn's mode. Restrictions are never removed
 or retried in a broader mode. Model-driven EnterPlanMode is statically disallowed;
 ExitPlanMode is disallowed outside Plan. In Plan its callback produces a durable
 Plan Item and is denied with instructions to await a user-selected later Turn.
@@ -144,7 +144,7 @@ model output, including on a reused process. Verification is therefore split:
 | Executable | Before launch | The executable chosen by the latest successful check; its version is re-read before accepting a message (D-33). |
 | Mode | `initialize` reply, before the message | `current_permission_mode` must equal the selected mode (`default` for Manual). Otherwise fail before writing the message. The user's `defaultMode` (here `auto`) is never inherited. |
 | Workspace | `system/init`, before accepting output | The child's working directory is the Session's workspace. `cwd` must equal it after both are resolved to canonical paths (`/tmp/x` is reported as `/private/tmp/x`). |
-| Model | `system/init`, before accepting output | `model` must equal the requested model or its resolved id. Effort is recorded as requested; the provider does not report the effective value. |
+| Model and mode | `system/init`, before accepting output | `model` must equal the Turn's requested model or its resolved id, and `permissionMode` must equal the Turn's selected mode. Later mode reports must also match. Claude does not report effective effort. |
 | Mismatch after the message | — | Send `interrupt`, discard any output, fail the Turn with the mismatch, keep the user's text, and do not store a conversation reference from that run. |
 
 The check path (install, version, sign-in, catalog) always uses safe mode, no
@@ -156,14 +156,26 @@ so) is left out rather than failing the check; T3 Code lists such a model with
 no effort choice, which waits on effortless launches. A catalog with no model
 that reports effort levels fails the check.
 
+On a compatible live runtime, a follow-up sends a control request for each
+changed setting before writing the prompt. `set_model` carries the resolved
+model id and `apply_flag_settings` carries `settings.effortLevel`, following
+T3 Code at the pinned commit. `set_permission_mode` carries the provider mode
+(`default` for Manual). Each request has its own id and waits up to 15 seconds
+for matching success. An unchanged follow-up sends no settings controls. A
+refused or timed-out value is unconfirmed on that runtime and must be
+acknowledged again before a later prompt can use it. The engine follows the
+[replacement and pin rules](provider-runtime-lifetime.md#settings-on-a-live-runtime).
+Entering or leaving Plan requires a new runtime because the tool restrictions
+are launch arguments.
+
 ## States and transitions
 
 | State | Trigger | Next state | Side effects |
 | --- | --- | --- | --- |
 | Launching | Process started, `initialize` succeeded, mode verified | Ready | Version and mode recorded |
 | Launching | Spawn failure, `initialize` error, mode mismatch, or exit with an error `result` (for example a missing conversation) | Failed | Specific message; no user message written; no replacement conversation |
-| Ready | User message written | Starting | — |
-| Starting | `system/init` matches workspace, model and conversation id | Running | Resolved model recorded; first Turn stores the conversation reference |
+| Ready | Launch checks or live settings acknowledgements complete, user message written | Starting | — |
+| Starting | `system/init` matches workspace, model, permission mode and conversation id | Running | Resolved model recorded; first Turn stores the conversation reference |
 | Starting | `system/init` mismatch | Stopping | `interrupt` written; Turn will fail with the mismatch |
 | Running | Text, thinking, tool use or tool result | Running | Items created or updated with stable identities |
 | Running | `can_use_tool` or supported `elicitation` control request | Waiting | Request created and shown; Stop remains available |
@@ -284,9 +296,10 @@ labels.
 ## Invariants
 
 1. No user message is written before `initialize` succeeded and the reported
-   mode equals the selected one.
+   launch mode matched. On a live runtime, every settings change for the Turn
+   must also be acknowledged before the user message is written.
 2. No model output is accepted before `system/init` confirmed workspace
-   (canonical paths), model and conversation id; a mismatch interrupts and
+   (canonical paths), model, permission mode and conversation id; a mismatch interrupts and
    fails the Turn and stores no conversation reference.
 3. Every launch passes an explicit runtime mode.
 4. A compatible follow-up uses the live process. A fresh process uses
@@ -315,7 +328,8 @@ labels.
 | Not signed in | `auth status` reports `loggedIn: false`, or a run's result reports an authentication error: show the cause; never start a login. |
 | Older release | Dismissible warning. Work proceeds under the normal protocol checks. |
 | `initialize` error or unknown reply shape | Turn fails before any user message; message names the version. |
-| Workspace or model mismatch in `system/init` | Interrupt, fail the Turn with both values, keep the text. |
+| Live setting refused or unacknowledged after 15 seconds | Keep the prompt unsent. Replace an unpinned runtime and resume the Turn, or fail the Turn with the enforcement-conflict message and preserve the pinned runtime. |
+| Workspace, model or permission mode mismatch in `system/init` | Interrupt, fail the Turn with both values, keep the text. |
 | Malformed or oversized frame | Protocol error; Turn fails; process cleaned up. Frame limit as for Codex. |
 | Process exits without `result` | Turn fails ("ended without a result"); pending Requests expire. This holds when a descendant keeps the output open: the Turn fails about a second after the Claude process exits. |
 | App quits or crashes mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable. Claude Code leaves that Turn unfinished in its transcript. |
@@ -348,9 +362,10 @@ owned-process cleanup are recorded in the [journey evidence](../journeys.md#gen-
 - T3 Code drives Claude Code through the TypeScript Agent SDK in Node. Sphyrna
   speaks the same stdio protocol directly from Rust (D-1); a Node SDK sidecar
   is the fallback, not the plan.
-- T3 applies compatible setting changes to its live query. In this slice,
-  Sphyrna replaces the attachment when a launch setting changes. T3 also
-  supports steering, rollback via a resume point, and fork.
+- Both apply model and effort changes to the live runtime. T3 replaces the
+  runtime for permission changes. Sphyrna can apply them live when the launch
+  tool restrictions stay the same. T3 also supports steering, rollback via a
+  resume point, and fork.
 - Session-scoped approval suggestions are not offered in the first slice.
 
 ## Owner decisions

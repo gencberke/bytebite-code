@@ -1,7 +1,9 @@
 #![cfg(target_os = "macos")]
 
 use sphyrna_claude::{ClaudeProvider, ExecutableSearch};
-use sphyrna_contracts::{Command, ModelSelection, TurnStatus};
+use sphyrna_contracts::{
+    Command, InteractionMode, ItemKind, ModelSelection, TurnStatus, WorkModes,
+};
 use sphyrna_engine::{Engine, ProviderRegistry};
 use std::{
     fs,
@@ -110,7 +112,7 @@ impl Fixture {
 }
 
 async fn wait(mut condition: impl FnMut() -> bool) {
-    timeout(Duration::from_secs(15), async {
+    timeout(Duration::from_secs(25), async {
         while !condition() {
             sleep(Duration::from_millis(10)).await;
         }
@@ -164,15 +166,63 @@ fn follow(engine: &Engine, session: &str, id: &str) {
 }
 
 fn prompts(control: &Path) -> Vec<serde_json::Value> {
-    fs::read_to_string(control.join("prompts.jsonl"))
+    journal(control, "prompts.jsonl")
+}
+
+fn journal(control: &Path, name: &str) -> Vec<serde_json::Value> {
+    fs::read_to_string(control.join(name))
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect()
 }
 
+fn select_model(engine: &Engine, session: &str, id: &str, model: &str, effort: &str) {
+    let revision = engine
+        .subscribe()
+        .snapshot
+        .provider_checks
+        .into_iter()
+        .find(|check| check.provider_instance == "claude")
+        .unwrap()
+        .catalog_revision
+        .unwrap();
+    let adjusted = engine.dispatch(Command::ConfigureSessionModel {
+        command_id: id.into(),
+        session_id: session.into(),
+        expected_provider_instance: "claude".into(),
+        expected_catalog_revision: revision,
+        model_selection: ModelSelection {
+            provider: "Claude".into(),
+            model: model.into(),
+            effort: Some(effort.into()),
+        },
+    });
+    assert!(adjusted.accepted, "{adjusted:?}");
+}
+
+fn select_mode(
+    engine: &Engine,
+    session: &str,
+    id: &str,
+    runtime: &str,
+    interaction: InteractionMode,
+) {
+    let adjusted = engine.dispatch(Command::ConfigureWorkModes {
+        command_id: id.into(),
+        expected_provider_instance: "claude".into(),
+        expected_draft_revision: None,
+        session_id: Some(session.into()),
+        modes: WorkModes {
+            runtime_mode: runtime.into(),
+            interaction_mode: interaction,
+        },
+    });
+    assert!(adjusted.accepted, "{adjusted:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn claude_reuses_its_runtime_and_replaces_it_before_a_changed_effort() {
+async fn claude_reuses_its_runtime_and_acknowledges_each_changed_setting() {
     let fixture = Fixture::new();
     let engine = fixture.open("claude");
     ready(&engine, &fixture.workspace).await;
@@ -185,63 +235,210 @@ async fn claude_reuses_its_runtime_and_replaces_it_before_a_changed_effort() {
             .runtime_present
     );
 
-    follow(&engine, &session, "same-settings");
+    select_model(&engine, &session, "raise-effort", "haiku", "high");
+    follow(&engine, &session, "new-effort");
     wait_turn(&engine, &session, 2).await;
-    let first = prompts(&fixture.control);
-    assert_eq!(first.len(), 2);
-    assert_eq!(first[0]["pid"], first[1]["pid"]);
-    assert_eq!(first[0]["session"], first[1]["session"]);
-    assert_ne!(first[0]["uuid"], first[1]["uuid"]);
-    assert_eq!(
-        engine.detail(&session).unwrap().session.turns[1].status,
-        TurnStatus::Completed
-    );
-
-    let revision = engine
-        .subscribe()
-        .snapshot
-        .provider_checks
-        .into_iter()
-        .find(|check| check.provider_instance == "claude")
-        .unwrap()
-        .catalog_revision
-        .unwrap();
-    let adjusted = engine.dispatch(Command::ConfigureSessionModel {
-        command_id: "raise-effort".into(),
-        session_id: session.clone(),
-        expected_provider_instance: "claude".into(),
-        expected_catalog_revision: revision,
-        model_selection: ModelSelection {
-            provider: "Claude".into(),
-            model: "haiku".into(),
-            effort: Some("high".into()),
-        },
-    });
-    assert!(adjusted.accepted, "{adjusted:?}");
-    fs::write(
-        fixture.control.join("require-exited-before-prompt"),
-        first[0]["pid"].to_string(),
-    )
-    .unwrap();
-    follow(&engine, &session, "new-settings");
+    select_model(&engine, &session, "pick-model", "scripted-model", "high");
+    follow(&engine, &session, "new-model");
     wait_turn(&engine, &session, 3).await;
-    let all = prompts(&fixture.control);
-    assert_eq!(all.len(), 3);
-    assert_ne!(all[2]["pid"], all[0]["pid"]);
-    assert_eq!(all[2]["session"], all[0]["session"]);
-    assert_eq!(all[2]["effort"], "high");
-    assert_eq!(
-        engine.detail(&session).unwrap().session.turns[2].status,
-        TurnStatus::Completed
+    select_mode(
+        &engine,
+        &session,
+        "pick-mode",
+        "accept-edits",
+        InteractionMode::Default,
     );
+    follow(&engine, &session, "new-mode");
+    wait_turn(&engine, &session, 4).await;
+    follow(&engine, &session, "same-settings");
+    wait_turn(&engine, &session, 5).await;
+
+    let all = prompts(&fixture.control);
+    assert_eq!(all.len(), 5);
+    for prompt in &all {
+        assert_eq!(prompt["pid"], all[0]["pid"]);
+        assert_eq!(prompt["session"], all[0]["session"]);
+    }
+    assert!(
+        all.windows(2)
+            .all(|pair| pair[0]["uuid"] != pair[1]["uuid"])
+    );
+    assert_eq!(all[1]["effort"], "high");
+    assert_eq!(all[2]["model"], "scripted-model");
+    assert_eq!(all[3]["mode"], "acceptEdits");
+    let wire = journal(&fixture.control, "turn-wire.jsonl");
+    assert_eq!(wire.len(), 11, "{wire:?}");
+    assert_eq!(wire[0]["event"], "prompt");
+    for (triplet, subtype) in wire[1..10].as_chunks::<3>().0.iter().zip([
+        "apply_flag_settings",
+        "set_model",
+        "set_permission_mode",
+    ]) {
+        assert_eq!(triplet[0]["event"], "settings-request");
+        assert_eq!(triplet[0]["request"]["subtype"], subtype);
+        assert_eq!(triplet[1]["event"], "settings-ack");
+        assert_eq!(triplet[1]["id"], triplet[0]["id"]);
+        assert_eq!(triplet[2]["event"], "prompt");
+    }
+    assert_eq!(wire[10]["event"], "prompt");
+    for turn in engine.detail(&session).unwrap().session.turns {
+        assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    }
     let invocations = fs::read_to_string(fixture.control.join("invocations")).unwrap();
     assert_eq!(
         invocations
             .lines()
             .filter(|line| line.contains("--session-id") || line.contains("--resume"))
             .count(),
-        2
+        1
     );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_replaces_an_unpinned_runtime_after_refused_or_missing_settings_acknowledgement() {
+    async fn check(behavior: &str) {
+        let fixture = Fixture::new();
+        let engine = fixture.open("claude");
+        ready(&engine, &fixture.workspace).await;
+        let session = start(&engine);
+        wait_turn(&engine, &session, 1).await;
+        let first = prompts(&fixture.control).remove(0);
+        fs::write(fixture.control.join("settings-response"), behavior).unwrap();
+        fs::write(
+            fixture.control.join("require-exited-before-prompt"),
+            first["pid"].to_string(),
+        )
+        .unwrap();
+
+        select_model(&engine, &session, "pick-model", "scripted-model", "high");
+        follow(&engine, &session, "new-settings");
+        wait_turn(&engine, &session, 2).await;
+
+        let saved = engine.detail(&session).unwrap().session;
+        assert_eq!(
+            saved.turns[1].status,
+            TurnStatus::Completed,
+            "{:?}",
+            saved.turns[1].error
+        );
+        assert_eq!(
+            saved
+                .items
+                .iter()
+                .filter(|item| item.kind == ItemKind::UserMessage)
+                .count(),
+            2
+        );
+        let all = prompts(&fixture.control);
+        assert_eq!(all.len(), 2);
+        assert_ne!(all[1]["pid"], first["pid"]);
+        assert_eq!(all[1]["session"], first["session"]);
+        assert_eq!(all[1]["model"], "scripted-model");
+        assert_eq!(all[1]["effort"], "high");
+        let wire = journal(&fixture.control, "turn-wire.jsonl");
+        assert_eq!(wire[1]["event"], "settings-request");
+        assert_eq!(wire[1]["pid"], first["pid"]);
+        assert_eq!(wire[1]["request"]["subtype"], "set_model");
+        let events: Vec<_> = wire
+            .iter()
+            .map(|entry| entry["event"].as_str().unwrap())
+            .collect();
+        if behavior == "refuse" {
+            assert_eq!(
+                events,
+                ["prompt", "settings-request", "settings-refused", "prompt"]
+            );
+        } else {
+            assert_eq!(events, ["prompt", "settings-request", "prompt"]);
+        }
+        engine.shutdown().await;
+    }
+    tokio::join!(check("refuse"), check("timeout"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_launches_with_plan_restrictions_and_replaces_again_when_leaving_plan() {
+    let fixture = Fixture::new();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+
+    for (index, id, interaction, expected_mode, tools) in [
+        (1, "plan", InteractionMode::Plan, "plan", "EnterPlanMode"),
+        (
+            2,
+            "default",
+            InteractionMode::Default,
+            "default",
+            "EnterPlanMode,ExitPlanMode",
+        ),
+    ] {
+        let old = prompts(&fixture.control).pop().unwrap();
+        fs::write(
+            fixture.control.join("require-exited-before-prompt"),
+            old["pid"].to_string(),
+        )
+        .unwrap();
+        select_mode(
+            &engine,
+            &session,
+            &format!("select-{id}"),
+            "manual",
+            interaction,
+        );
+        follow(&engine, &session, id);
+        wait_turn(&engine, &session, index + 1).await;
+        let all = prompts(&fixture.control);
+        assert_ne!(all[index]["pid"], old["pid"]);
+        assert_eq!(all[index]["session"], old["session"]);
+        assert_eq!(all[index]["mode"], expected_mode);
+        assert_eq!(all[index]["disallowedTools"], tools);
+        assert_eq!(
+            engine.detail(&session).unwrap().session.turns[index].status,
+            TurnStatus::Completed
+        );
+    }
+    assert!(
+        journal(&fixture.control, "turn-wire.jsonl")
+            .iter()
+            .all(|entry| entry["event"] == "prompt")
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_rejects_a_reported_model_mismatch_after_a_live_acknowledgement() {
+    let fixture = Fixture::new();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    fs::write(fixture.control.join("report-model-mismatch"), "").unwrap();
+    select_model(&engine, &session, "pick-model", "scripted-model", "medium");
+    follow(&engine, &session, "new-model");
+    wait_turn(&engine, &session, 2).await;
+    let saved = engine.detail(&session).unwrap().session;
+    let turn = &saved.turns[1];
+    assert_eq!(turn.status, TurnStatus::Failed);
+    assert!(turn.error.as_deref().unwrap().contains("Claude model mismatch: requested scripted-model or scripted-model, reported unexpected-model"));
+    assert!(
+        saved
+            .items
+            .iter()
+            .all(|item| item.turn_id != turn.id || item.kind == ItemKind::UserMessage)
+    );
+    let wire = journal(&fixture.control, "turn-wire.jsonl");
+    let events: Vec<_> = wire
+        .iter()
+        .map(|entry| entry["event"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        events,
+        ["prompt", "settings-request", "settings-ack", "prompt"]
+    );
+    assert!(wire.iter().all(|entry| entry["pid"] == wire[0]["pid"]));
     engine.shutdown().await;
 }
 

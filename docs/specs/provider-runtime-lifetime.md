@@ -84,13 +84,15 @@ another attachment is busy or pinned.
 | Codex | Model, effort, sandbox, approval policy, working folder and collaboration mode, sent with each Turn. | A changed executable, profile or environment. |
 | Claude Code | Model, effort and permission mode, each by its control request before the prompt is written. | A changed executable, profile, environment or workspace, and a change of the tool restrictions that are launch arguments (entering or leaving Plan). |
 
-A live setting counts as applied only when the provider acknowledges it. The
-prompt is written after every acknowledgement. When one is refused or does not
-arrive in time, the prompt is not written: an attachment without tasks is
-replaced and the Turn starts on the new runtime with the settings as launch
-arguments; a pinned one fails the Turn with the existing enforcement-conflict
-message, and the user's message stays in history. The effective settings the
-provider reports for the Turn are still verified as today.
+A live setting counts as applied only when the provider acknowledges it. Claude
+sends only settings whose applied value differs or is unknown and waits up to
+15 seconds per control request for its matching acknowledgement. The prompt is
+written after every acknowledgement. On refusal or timeout the prompt stays
+unsent on that runtime. An unpinned attachment is replaced after confirmed
+cleanup, and the same Turn starts on the new runtime with the settings as launch
+arguments. A pinned attachment stays alive and the Turn fails with the
+enforcement-conflict message. The user's message stays in history. The effective
+settings the provider reports for the Turn are still verified as today.
 
 ### Background tasks
 
@@ -232,8 +234,11 @@ changes them ([Session continuation](session-continuation.md),
    provider. A Claude Turn that changes a launch setting closes the attachment
    and resumes on a new runtime. Codex also closes an attachment after a
    native session grant that the approval UI promises will end with the Turn.
-4. **Settings are applied live**, including acknowledgement and replacement
-   when live application fails.
+4. **Claude applies model, effort and permission changes live** before the
+   prompt. Each change requires a matching acknowledgement within 15 seconds.
+   If that fails, the engine resumes the same Turn on a replacement when the
+   attachment is unpinned, or fails the Turn and keeps the pinned attachment.
+   Entering and leaving Plan still change the launch-time tool restrictions.
 5. **Background tasks**: detection, the durable record, output, Stop, and the
    truth after Quit and loss.
 6. **Provider-origin Turns**: Claude's own continuation and the engine's for

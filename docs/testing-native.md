@@ -802,8 +802,9 @@ still fails the transport guard; this is distinct from cumulative command output
 Codex Session's next model and effort, sends a follow-up, queues a message with
 different effort and confirms the captured selections on the provider wire.
 The next selection survives relaunch. Scripted Claude case CS1 checks the
-selected model and effort in a resumed CLI process. The Codex admission suite
-checks stale catalog rejection at the engine boundary.
+saved model and effort and observes the live effort acknowledgement before the
+follow-up prompt on the same CLI process. The Codex admission suite checks
+stale catalog rejection at the engine boundary.
 
 The `queue` control case steers draft text and a queued message during a
 scripted Codex Default Turn, checks applied and rejected receipts, and verifies

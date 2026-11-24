@@ -121,10 +121,16 @@ keep their own selections.
 
 T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41` separates the next-model
 command from a run's captured selection. Sphyrna's Codex adapter sends the
-requested choices on every Turn and on thread resume when needed. The Claude
-adapter starts a replacement CLI process when the model, effort or work modes
-change, then resumes the same conversation. A provider refusal or mismatch fails the Turn and holds any
-remaining queue. The saved choice remains available to change.
+requested choices on every Turn and on thread resume when needed. A live
+Claude attachment applies changed model, effort and permission settings and
+waits for their acknowledgements before sending the prompt. If a change is
+refused or times out, an unpinned attachment is replaced and the same Turn
+resumes with those settings as launch arguments. A pinned attachment stays
+alive and the Turn fails before sending the prompt. A reported mismatch still
+fails the Turn. A failed Turn holds any remaining queue, and the saved choice
+remains available to change. See the
+[runtime lifetime rules](provider-runtime-lifetime.md#settings-on-a-live-runtime)
+for changes that always require a new process.
 
 ## Steer an active Turn
 
@@ -184,7 +190,7 @@ ownership token, and a way to end a runtime from its token alone.
 
 ## Invariants
 
-1. A follow-up reaches the provider as a resume of the stored conversation followed by one provider turn. It never starts a new conversation, and never sends earlier Items as input.
+1. A follow-up sends one provider Turn on the live attachment or resumes the stored conversation before sending it on a replacement runtime. It never starts a new conversation, and never sends earlier Items as input.
 2. The reference is only ever used with the provider instance that produced it.
 3. A message is accepted once: a repeated command id returns its receipt and starts nothing, also across restart.
 4. Nothing is replayed. Resuming does not re-run earlier work, re-open or re-answer earlier Requests, or duplicate earlier Items in Sphyrna's history.

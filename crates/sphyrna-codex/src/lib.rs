@@ -311,8 +311,7 @@ impl Provider for CodexProvider {
     ) -> Option<sphyrna_provider::execution::RuntimeReuseKey> {
         Some(sphyrna_provider::execution::RuntimeReuseKey {
             executable: self.executable.lock().unwrap().path.clone(),
-            model_selection: None,
-            work_modes: None,
+            ..Default::default()
         })
     }
 

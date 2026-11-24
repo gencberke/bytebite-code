@@ -3758,6 +3758,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sphyrna-checkpoint",
+ "sphyrna-claude",
  "sphyrna-contracts",
  "sphyrna-provider",
  "sphyrna-provider-test-support",

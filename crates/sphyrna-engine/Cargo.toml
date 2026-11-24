@@ -32,6 +32,9 @@ sphyrna-provider-test-support = { path = "../sphyrna-provider-test-support" }
 tempfile = "3"
 async-trait.workspace = true
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+sphyrna-claude = { path = "../sphyrna-claude" }
+
 [[bin]]
 name = "sphyrna-measure-store"
 required-features = ["measure"]

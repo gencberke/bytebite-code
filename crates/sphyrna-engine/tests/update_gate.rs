@@ -90,11 +90,7 @@ impl Provider for Peer {
     }
 
     fn runtime_reuse_key(&self, _: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
-        Some(RuntimeReuseKey {
-            executable: None,
-            model_selection: None,
-            work_modes: None,
-        })
+        Some(RuntimeReuseKey::default())
     }
 
     fn descriptor(&self) -> ProviderDescriptor {

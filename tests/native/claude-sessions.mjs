@@ -160,14 +160,32 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await app.terminal('completed')
           assert.deepEqual(current().turns[0].modelSelection, first.turns[0].modelSelection)
           assert.deepEqual(current().turns[1].modelSelection, current().nextModelSelection)
-          const resumed = (await app.records())
-            .filter((record) => record.direction === 'spawn' && record.message.args.includes('--resume'))
-            .at(-1)?.message.args
-          assert.ok(resumed, 'Claude resumes the original Session')
-          assert.equal(resumed[resumed.indexOf('--resume') + 1], first.providerConversationReference)
-          assert.equal(resumed[resumed.indexOf('--model') + 1], 'haiku')
-          assert.equal(resumed[resumed.indexOf('--effort') + 1], 'high')
-          app.result.assertions.push('Saved Claude model and effort reach the resumed CLI process')
+          const wire = await app.records()
+          const launches = wire.filter(
+            (record) =>
+              record.direction === 'spawn' &&
+              ['--session-id', '--resume'].some((flag) => record.message.args.includes(flag))
+          )
+          assert.equal(launches.length, 1, 'both Turns share one Claude process')
+          const followUp = wire.findLastIndex((r) => r.direction === 'out' && r.message.type === 'user')
+          const change = wire.findIndex(
+            (r) => r.direction === 'out' && r.message.request?.subtype === 'apply_flag_settings'
+          )
+          assert.ok(change >= 0 && change < followUp)
+          assert.equal(wire[change].message.request.settings.effortLevel, 'high')
+          assert.ok(
+            wire
+              .slice(change + 1, followUp)
+              .some(
+                (r) =>
+                  r.direction === 'in' &&
+                  r.message.response?.request_id === wire[change].message.request_id &&
+                  r.message.response.subtype === 'success'
+              ),
+            'Claude acknowledges the live effort before the prompt'
+          )
+          assert.equal(current().providerConversationReference, first.providerConversationReference)
+          app.result.assertions.push('Saved Claude effort is acknowledged on the live CLI before the follow-up')
           await app.newSession()
           await app.browser.$(modelPickerSelector).click()
           await app.browser.$('[role="group"][aria-label="Harness"]').waitForDisplayed()

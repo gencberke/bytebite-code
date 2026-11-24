@@ -132,15 +132,38 @@ async function captureFixtures(app) {
   await app.browser.$('[data-engine-ready="true"]').waitForExist()
 }
 function checkClaudeWire(wire, expectedModes, native) {
-  const work = wire.filter(
-    (r) =>
-      r.direction === 'spawn' && r.message.args.includes('--permission-mode') && !r.message.args.includes('--tools')
-  )
-  assert.equal(work.length, expectedModes.length, 'one native Claude work process per Turn')
-  for (const [i, mode] of expectedModes.entries()) {
-    const args = work[i].message.args
-    assert.equal(args[args.indexOf('--permission-mode') + 1], mode)
-    if (i) assert.equal(args[args.indexOf('--resume') + 1], native)
+  let previous = -1
+  for (const [i, prompt] of wire.filter((r) => r.direction === 'out' && r.message.type === 'user').entries()) {
+    const promptIndex = wire.indexOf(prompt)
+    const beforePrompt = wire.slice(previous + 1, promptIndex)
+    previous = promptIndex
+    const mode = expectedModes[i]
+    const launch = beforePrompt.find(
+      (r) => r.direction === 'spawn' && ['--session-id', '--resume'].some((flag) => r.message.args.includes(flag))
+    )
+    const change = beforePrompt.find(
+      (r) => r.direction === 'out' && r.message.request?.subtype === 'set_permission_mode'
+    )
+    if (i < 2) assert.ok(launch, 'first Turn and first Turn after Quit each launch Claude')
+    else assert.equal(change?.message.request.mode, mode, 'try the permission change live first')
+    if (launch) {
+      const args = launch.message.args
+      assert.equal(args[args.indexOf('--permission-mode') + 1], mode === 'default' ? 'manual' : mode)
+      assert.equal(args[args.indexOf(i ? '--resume' : '--session-id') + 1], native)
+      if (change) assert.ok(beforePrompt.indexOf(change) < beforePrompt.indexOf(launch))
+    } else {
+      assert.ok(
+        beforePrompt
+          .slice(beforePrompt.indexOf(change) + 1)
+          .some(
+            (r) =>
+              r.direction === 'in' &&
+              r.message.response?.request_id === change.message.request_id &&
+              r.message.response.subtype === 'success'
+          ),
+        'live permission change acknowledged before the prompt'
+      )
+    }
   }
   const init = wire.filter((r) => r.direction === 'in' && r.message.type === 'system' && r.message.subtype === 'init')
   assert.equal(init.length, expectedModes.length)

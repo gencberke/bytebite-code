@@ -41,11 +41,12 @@ pub struct RuntimeLaunch {
 }
 
 /// Adapter-defined launch settings that must match to reuse an attachment.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RuntimeReuseKey {
     pub executable: Option<PathBuf>,
-    pub model_selection: Option<ModelSelection>,
-    pub work_modes: Option<WorkModes>,
+    pub workspace: Option<PathBuf>,
+    pub config_home: Option<PathBuf>,
+    pub tool_restrictions: Option<&'static str>,
 }
 
 pub struct TurnRequest {
@@ -87,6 +88,13 @@ pub enum AttachmentStatus {
     Ended(Option<TurnEnd>),
 }
 
+pub enum FollowupSettings {
+    Ready,
+    Interrupted,
+    /// The prompt was never sent. The engine may retry on a new runtime.
+    Rejected(String),
+}
+
 #[async_trait]
 pub trait ProviderRuntime: Send {
     /// Bind the Session's conversation before writing its first input.
@@ -97,6 +105,16 @@ pub trait ProviderRuntime: Send {
         _events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<AttachmentStatus, String> {
         Ok(AttachmentStatus::Ready)
+    }
+
+    /// Apply and acknowledge settings on a reused attachment before sending
+    /// the prompt. An Err means the attachment itself failed.
+    async fn apply_followup_settings(
+        &mut self,
+        _request: &TurnRequest,
+        _controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    ) -> Result<FollowupSettings, String> {
+        Ok(FollowupSettings::Ready)
     }
 
     /// Drive one Turn. Controls and events belong to this invocation.

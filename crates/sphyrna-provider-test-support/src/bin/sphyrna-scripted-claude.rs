@@ -373,6 +373,7 @@ struct Peer {
     session: String,
     prompt: Option<String>,
     prompt_count: usize,
+    settings_ack: Option<(String, String)>,
     descendant: Option<Child>,
 }
 
@@ -385,7 +386,7 @@ impl Peer {
         };
         send(
             json!({"type":"system", "subtype":"init", "uuid":INIT,"session_id":if self.scenario == Scenario::SessionMismatch { "33333333-3333-4333-8333-333333333333" } else { &self.session },
-            "model":if self.scenario == Scenario::ModelMismatch { "unexpected-model" } else if self.options.model == "haiku" { "claude-haiku-5-5" } else { &self.options.model }, "permissionMode":self.options.permission_mode,
+            "model":if self.scenario == Scenario::ModelMismatch || self.directory.join("report-model-mismatch").exists() { "unexpected-model" } else if self.options.model == "haiku" { "claude-haiku-5-5" } else { &self.options.model }, "permissionMode":self.options.permission_mode,
             "claude_code_version":"2.1.311","apiKeySource":"none",
             "cwd":if self.scenario == Scenario::CwdMismatch { self.directory.as_path() } else { self.workspace.as_path() }, "tools":tools, "mcp_servers":[],
             "slash_commands":[],"output_style":"default","skills":[],"plugins":[],
@@ -605,6 +606,10 @@ impl Peer {
     }
 
     fn user_message(&mut self, frame: &Value) -> Result<bool, String> {
+        self.turn_wire(json!({"event":"prompt", "uuid":frame["uuid"]}))?;
+        if self.settings_ack.is_some() {
+            return Err("prompt received before settings acknowledgement".into());
+        }
         if !self.initialized || (self.active && !self.finished) {
             return Err("user message outside initialized idle state".into());
         }
@@ -650,6 +655,7 @@ impl Peer {
             json!({
                 "pid": std::process::id(), "uuid": frame["uuid"],
                 "session": self.session, "model": self.options.model, "effort": self.options.effort,
+                "mode": self.options.permission_mode, "disallowedTools":self.options.disallowed_tools,
             })
         )
         .map_err(|error| error.to_string())?;
@@ -1081,6 +1087,56 @@ impl Peer {
         Ok(())
     }
 
+    fn turn_wire(&self, mut entry: Value) -> Result<(), String> {
+        entry["pid"] = json!(std::process::id());
+        let mut journal = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.directory.join("turn-wire.jsonl"))
+            .map_err(|e| e.to_string())?;
+        writeln!(journal, "{entry}").map_err(|e| e.to_string())
+    }
+
+    fn settings_control(&mut self, id: &str, request: &Value, kind: &str) -> Result<(), String> {
+        self.turn_wire(json!({"event":"settings-request", "id":id, "request":request}))?;
+        if self.settings_ack.is_some() {
+            return Err("settings request received before earlier acknowledgement".into());
+        }
+        if let Ok(behavior) = fs::read_to_string(self.directory.join("settings-response")) {
+            match behavior.trim() {
+                "refuse" => {
+                    send(json!({"type":"control_response","response":{
+                        "subtype":"error","request_id":id,"error":"scripted settings refusal"
+                    }}))?;
+                    return self.turn_wire(json!({"event":"settings-refused", "id":id}));
+                }
+                // An unrelated success must leave the requested change waiting.
+                "timeout" => return control_response("unrelated-settings-id", json!({})),
+                behavior => return Err(format!("unknown settings response {behavior}")),
+            }
+        }
+        let (value, field) = match kind {
+            "set_model" => (&request["model"], &mut self.options.model),
+            "apply_flag_settings" => (
+                &request["settings"]["effortLevel"],
+                &mut self.options.effort,
+            ),
+            "set_permission_mode" => (&request["mode"], &mut self.options.permission_mode),
+            _ => unreachable!(),
+        };
+        *field = value.as_str().ok_or("missing settings value")?.to_owned();
+        if self.directory.join("hold-settings-acks").exists() {
+            self.settings_ack = Some((id.to_owned(), kind.to_owned()));
+            return Ok(());
+        }
+        self.acknowledge_settings(id)
+    }
+
+    fn acknowledge_settings(&self, id: &str) -> Result<(), String> {
+        control_response(id, json!({}))?;
+        self.turn_wire(json!({"event":"settings-ack", "id":id}))
+    }
+
     fn command(&mut self, frame: Value) -> Result<bool, String> {
         match frame["type"].as_str() {
             Some("control_request") => {
@@ -1108,6 +1164,11 @@ impl Peer {
                                 "displayName":"Haiku", "description":"Test fixture",
                                 "supportsEffort":true, "supportedEffortLevels":["low","medium","high","xhigh","max"]}));
                         }
+                        if self.options.model == "haiku" {
+                            models.push(json!({"value":"scripted-model", "resolvedModel":"scripted-model",
+                                "displayName":"Scripted model", "description":"Test fixture",
+                                "supportsEffort":true, "supportedEffortLevels":["low","medium","high","xhigh","max"]}));
+                        }
                         control_response(
                             id,
                             json!({"commands":[],"agents":[],
@@ -1123,6 +1184,11 @@ impl Peer {
                             fs::write(self.directory.join("idle-before-prompt"), "")
                                 .map_err(|e| e.to_string())?;
                         }
+                    }
+                    Some(kind @ ("set_model" | "apply_flag_settings" | "set_permission_mode"))
+                        if self.active && self.finished =>
+                    {
+                        self.settings_control(id, &frame["request"], kind)?;
                     }
                     // Plan usage as the CLI's `get_usage` reports it, without behaviors.
                     Some("get_usage") if self.initialized => {
@@ -1178,6 +1244,12 @@ impl Peer {
     }
 
     fn release_gates(&mut self) -> Result<(), String> {
+        if let Some((_, kind)) = &self.settings_ack
+            && self.directory.join(format!("release-{kind}")).exists()
+        {
+            let (id, _) = self.settings_ack.take().unwrap();
+            self.acknowledge_settings(&id)?;
+        }
         if matches!(
             self.scenario,
             Scenario::ApprovalCancel | Scenario::QuestionCancel
@@ -1315,6 +1387,7 @@ fn run() -> Result<(), String> {
         stopping: false,
         prompt: None,
         prompt_count: 0,
+        settings_ack: None,
         descendant: None,
     };
     let (sender, receiver) = mpsc::channel();
