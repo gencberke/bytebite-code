@@ -2024,7 +2024,7 @@ async fn held_queue_mutations_publish_current_background_waiting_state() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn claude_records_the_idle_wake_before_its_request_in_the_owning_session() {
-    use sphyrna_contracts::{EngineUpdate, TurnOrigin};
+    use sphyrna_contracts::{EngineUpdate, HistoryWindow, TurnOrigin};
 
     let fixture = Fixture::new();
     for file in ["background-tasks", "wake-background", "wake-approval"] {
@@ -2034,6 +2034,25 @@ async fn claude_records_the_idle_wake_before_its_request_in_the_owning_session()
     ready(&engine, &fixture.workspace).await;
     let session = start(&engine);
     wait_turn(&engine, &session, 1).await;
+    let task = engine
+        .read_background_tasks(&session)
+        .unwrap()
+        .tasks
+        .remove(0);
+    assert_eq!(
+        engine
+            .read_background_tasks_for_task(&session, &task.id)
+            .unwrap()
+            .tasks,
+        vec![task.clone()]
+    );
+    assert!(
+        engine
+            .read_background_tasks_for_task(&session, "missing")
+            .unwrap()
+            .tasks
+            .is_empty()
+    );
     let conversation = prompts(&fixture.control)[0]["session"]
         .as_str()
         .unwrap()
@@ -2049,6 +2068,13 @@ async fn claude_records_the_idle_wake_before_its_request_in_the_owning_session()
     assert!(other.accepted, "{other:?}");
     let other = other.session_id.unwrap();
     wait(|| prompts(&fixture.control).len() == 2).await;
+    assert!(
+        engine
+            .read_background_tasks_for_task(&other, &task.id)
+            .unwrap()
+            .tasks
+            .is_empty()
+    );
     let mut subscription = engine.subscribe();
     fs::write(
         fixture
@@ -2066,6 +2092,7 @@ async fn claude_records_the_idle_wake_before_its_request_in_the_owning_session()
                 EngineUpdate::TurnChanged { session_id, turn }
                     if session_id == session && turn.origin == TurnOrigin::Provider =>
                 {
+                    assert_eq!(turn.background_task_id.as_deref(), Some(task.id.as_str()));
                     assert!(turn.user_message.is_none());
                     assert_eq!(turn.status, TurnStatus::Working);
                     assert!(
@@ -2149,6 +2176,23 @@ async fn claude_records_the_idle_wake_before_its_request_in_the_owning_session()
     let saved = reopened.detail(&session).unwrap().session;
     assert_eq!(saved.turns[1].id, wake);
     assert_eq!(saved.turns[1].origin, TurnOrigin::Provider);
+    assert_eq!(
+        saved.turns[1].background_task_id.as_deref(),
+        Some(task.id.as_str())
+    );
+    let history = reopened
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(
+        history
+            .entries
+            .iter()
+            .find(|turn| turn.id == wake)
+            .unwrap()
+            .background_task_id
+            .as_deref(),
+        Some(task.id.as_str())
+    );
     reopened.shutdown().await;
 }
 

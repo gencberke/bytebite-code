@@ -184,11 +184,13 @@ async fn read_background_tasks(
     engine: State<'_, Engine>,
     session_id: String,
     item_id: Option<String>,
+    task_id: Option<String>,
 ) -> Result<BackgroundTasksSnapshot, HistoryReadError> {
     let engine = engine.inner().clone();
-    history_worker(session_id.clone(), move || match item_id {
-        Some(item) => engine.read_background_tasks_for_item(&session_id, &item),
-        None => engine.read_background_tasks(&session_id),
+    history_worker(session_id.clone(), move || match (task_id, item_id) {
+        (Some(task), _) => engine.read_background_tasks_for_task(&session_id, &task),
+        (None, Some(item)) => engine.read_background_tasks_for_item(&session_id, &item),
+        (None, None) => engine.read_background_tasks(&session_id),
     })
     .await
 }

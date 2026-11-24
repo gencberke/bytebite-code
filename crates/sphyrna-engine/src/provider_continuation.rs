@@ -146,6 +146,7 @@ impl Engine {
         let turn = Turn {
             position,
             id: turn_id.clone(),
+            background_task_id: Some(record.task.id.clone()),
             origin: TurnOrigin::Provider,
             automatic_restart_chain: None,
             progress: None,

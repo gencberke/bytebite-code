@@ -1002,6 +1002,7 @@ impl HistoryStore {
             value_epoch(value, &self.epoch);
         }
         Ok(TurnOverview {
+            background_task_id: turn.background_task_id,
             origin: turn.origin,
             id: turn.id,
             session_id: turn.session_id,

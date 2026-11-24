@@ -89,7 +89,7 @@ impl Engine {
         &self,
         session_id: &str,
     ) -> Result<BackgroundTasksSnapshot, HistoryReadError> {
-        self.read_background_task_headers(session_id, None)
+        self.read_background_task_headers(session_id, None, None)
     }
 
     pub fn read_background_tasks_for_item(
@@ -97,13 +97,22 @@ impl Engine {
         session_id: &str,
         item_id: &str,
     ) -> Result<BackgroundTasksSnapshot, HistoryReadError> {
-        self.read_background_task_headers(session_id, Some(item_id))
+        self.read_background_task_headers(session_id, Some(item_id), None)
+    }
+
+    pub fn read_background_tasks_for_task(
+        &self,
+        session_id: &str,
+        task_id: &str,
+    ) -> Result<BackgroundTasksSnapshot, HistoryReadError> {
+        self.read_background_task_headers(session_id, None, Some(task_id))
     }
 
     fn read_background_task_headers(
         &self,
         session_id: &str,
         item_id: Option<&str>,
+        task_id: Option<&str>,
     ) -> Result<BackgroundTasksSnapshot, HistoryReadError> {
         self.history_read(session_id, |state, store| {
             if !state.sessions.contains_key(session_id) {
@@ -114,9 +123,13 @@ impl Engine {
                     "Session not found",
                 ));
             }
-            let tasks = store
-                .background_task_headers(session_id, item_id)
-                .map_err(|_| HistoryStore::storage_error(session_id, None))?;
+            let tasks = match task_id {
+                Some(task_id) => store
+                    .background_task_record(session_id, task_id)
+                    .map(|record| record.into_iter().map(|record| record.task).collect()),
+                None => store.background_task_headers(session_id, item_id),
+            }
+            .map_err(|_| HistoryStore::storage_error(session_id, None))?;
             Ok(BackgroundTasksSnapshot {
                 epoch: state.epoch.clone(),
                 sequence: state.sequence,

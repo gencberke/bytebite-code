@@ -249,8 +249,11 @@ changes them ([Session continuation](session-continuation.md),
 
 The engine and host expose task headers through `read_background_tasks` and
 sequenced `backgroundTaskChanged` updates. A Session roster contains the live
-tasks and the 20 most recently ended. An optional Item filter looks up the
-task when its historical row is loaded later. The output read is scoped by
+tasks and the 20 most recently ended. An optional Item filter finds the tasks
+for a historical row. Claude and Codex continuation Turns and their history
+overviews carry the ending task's ID when known. A task ID filter takes
+precedence over the Item filter and finds a task in its Session even after it
+leaves the roster. Older Turns can omit the ID. The output read is scoped by
 Session and task, and its revision matches the header. Re-reading live Claude
 output requests a refresh at most once per second per task. A separate final
 read is attempted when a Claude task ends.

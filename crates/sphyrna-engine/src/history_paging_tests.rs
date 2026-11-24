@@ -3,6 +3,7 @@ use rusqlite::{Connection, params};
 
 fn turn(session: &str, position: u32) -> Turn {
     Turn {
+        background_task_id: None,
         origin: sphyrna_contracts::TurnOrigin::User,
         automatic_restart_chain: None,
         work_modes: None,
@@ -1565,6 +1566,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
         .unwrap();
     let value = page.entries.into_iter().find(|turn| turn.id == id).unwrap();
     Turn {
+        background_task_id: None,
         origin: sphyrna_contracts::TurnOrigin::User,
         automatic_restart_chain: None,
         work_modes: None,
@@ -6236,4 +6238,97 @@ fn v10_history_migrates_with_implicit_user_origin_and_preserves_missing_message_
         "DELETE FROM paging_items WHERE id='item-0'; UPDATE paging_turns SET user_item_id=NULL WHERE id='turn-0';",
     ).unwrap();
     assert!(store.read_one_turn(&session, "turn-0").is_err());
+}
+
+#[test]
+fn legacy_turns_and_canonical_headers_without_a_background_task_id_decode() {
+    let original = turn("session", 0);
+    let json = serde_json::to_value(&original).unwrap();
+    assert!(json.get("backgroundTaskId").is_none());
+    let legacy: Turn = serde_json::from_value(json).unwrap();
+    assert_eq!(legacy.background_task_id, None);
+
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let page = engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    let overview = page.entries.iter().find(|turn| turn.id == turn_id).unwrap();
+    assert_eq!(overview.background_task_id, None);
+    let header = engine
+        .detail(&session)
+        .unwrap()
+        .session
+        .turns
+        .pop()
+        .unwrap();
+    assert_eq!(header.id, turn_id);
+    assert_eq!(header.background_task_id, None);
+}
+
+#[test]
+fn background_task_lookup_reads_an_ended_task_outside_the_roster() {
+    use sphyrna_contracts::{
+        BackgroundTask, BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutput,
+        BackgroundTaskRecord, BackgroundTaskState,
+    };
+
+    let (_dir, engine, session, _) = live_engine_fixture();
+    let oldest = {
+        let mut state = engine.0.state.lock().unwrap();
+        let tx = state
+            .store
+            .as_mut()
+            .unwrap()
+            .connection
+            .transaction()
+            .unwrap();
+        let mut oldest = None;
+        for index in 0..=20 {
+            let task = BackgroundTask {
+                id: format!("task-{index}"),
+                turn_id: None,
+                item_id: None,
+                kind: BackgroundTaskKind::Command,
+                label: "Background command".into(),
+                started_at_ms: 0,
+                state: BackgroundTaskState::Ended {
+                    reason: BackgroundTaskEnd::Exited,
+                    exit_code: Some(0),
+                    at_ms: index,
+                },
+                output_revision: "revision".into(),
+                output_while_running: false,
+            };
+            super::background_task_store::write_task(
+                &tx,
+                &session,
+                &BackgroundTaskRecord {
+                    generation: "generation".into(),
+                    provider_id: task.id.clone(),
+                    task: task.clone(),
+                    output: BackgroundTaskOutput {
+                        revision: "revision".into(),
+                        tail: String::new(),
+                        dropped_bytes: "0".into(),
+                    },
+                },
+            )
+            .unwrap();
+            if index == 0 {
+                oldest = Some(task);
+            }
+        }
+        tx.commit().unwrap();
+        oldest.unwrap()
+    };
+    let roster = engine.read_background_tasks(&session).unwrap().tasks;
+    assert_eq!(roster.len(), 20);
+    assert!(!roster.contains(&oldest));
+    assert_eq!(
+        engine
+            .read_background_tasks_for_task(&session, &oldest.id)
+            .unwrap()
+            .tasks,
+        vec![oldest]
+    );
 }

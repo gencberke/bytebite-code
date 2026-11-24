@@ -137,6 +137,9 @@ impl TurnStatus {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub background_task_id: Option<String>,
     #[serde(default)]
     pub origin: TurnOrigin,
     // Recent contiguous automatic recovery attempts, in chronological order.

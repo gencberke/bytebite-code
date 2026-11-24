@@ -549,6 +549,7 @@ impl Engine {
         } = self.start_turn(
             &state,
             NewTurn {
+                background_task_id: entry.background_task_id,
                 session_id: session_id.clone(),
                 turn_position,
                 item_position,

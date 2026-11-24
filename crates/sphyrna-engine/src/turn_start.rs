@@ -22,6 +22,7 @@ pub(super) enum RuntimeModeLabel {
 
 /// Everything a new Turn is built from; each command supplies its own values.
 pub(super) struct NewTurn {
+    pub background_task_id: Option<String>,
     pub session_id: String,
     pub turn_position: u32,
     pub item_position: u32,
@@ -69,6 +70,7 @@ impl Engine {
         };
         let turn = Turn {
             origin,
+            background_task_id: new.background_task_id,
             automatic_restart_chain: None,
             work_modes: modes.clone(),
             position: new.turn_position,

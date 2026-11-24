@@ -1373,6 +1373,11 @@ async fn codex_task_completion_queues_once_after_stop_and_survives_relaunch_in_f
         .read_session_history(&session_id, HistoryWindow::Latest)
         .unwrap();
     let wake_overview = history.entries.last().unwrap();
+    assert_eq!(wake.background_task_id.as_deref(), Some(task.id.as_str()));
+    assert_eq!(
+        wake_overview.background_task_id.as_deref(),
+        Some(task.id.as_str())
+    );
     assert!(wake_overview.user_message.is_none());
     assert!(
         wake_overview
@@ -1399,6 +1404,31 @@ async fn codex_task_completion_queues_once_after_stop_and_survives_relaunch_in_f
     assert!(input.ends_with(&output.tail));
     assert!(output.tail.len() <= 256 * 1024);
     h.engine.shutdown().await;
+    let Harness { engine, dir } = h;
+    drop(engine);
+    let reopened = Engine::open(
+        dir.path().into(),
+        Arc::new(CodexProvider::new(dir.path().join("codex"))),
+        dir.path().join("store"),
+    );
+    let saved = reopened.detail(&session_id).unwrap().session;
+    assert_eq!(
+        saved.turns[2].background_task_id.as_deref(),
+        Some(task.id.as_str())
+    );
+    let history = reopened
+        .read_session_history(&session_id, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(
+        history
+            .entries
+            .last()
+            .unwrap()
+            .background_task_id
+            .as_deref(),
+        Some(task.id.as_str())
+    );
+    reopened.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

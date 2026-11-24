@@ -76,6 +76,8 @@ PRAGMA user_version=7;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TurnHeader {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_task_id: Option<String>,
     #[serde(default)]
     pub origin: sphyrna_contracts::TurnOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -489,6 +491,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
         retire_field(tx, session, owner, "error")?;
     }
     let header = TurnHeader {
+        background_task_id: turn.background_task_id.clone(),
         origin: turn.origin,
         automatic_restart_chain: turn.automatic_restart_chain.clone(),
         id: owner.clone(),
