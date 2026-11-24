@@ -7,6 +7,17 @@ pub(crate) fn hash_entry(
     objects: &Path,
     path: &Path,
 ) -> Result<Option<(u32, String)>> {
+    read_entry(repository, path, |reader| {
+        hash_stream(repository, objects, reader)
+    })
+}
+
+#[cfg(unix)]
+pub(crate) fn read_entry<T>(
+    repository: &GitRepository,
+    path: &Path,
+    read: impl FnOnce(&mut dyn io::Read) -> Result<T>,
+) -> Result<Option<(u32, T)>> {
     use std::{
         ffi::{CString, OsStr},
         fs::File,
@@ -121,7 +132,7 @@ pub(crate) fn hash_entry(
                     path.display()
                 )));
             }
-            let object = hash_stream(repository, objects, &mut file)?;
+            let object = read(&mut file)?;
             let end = file
                 .metadata()
                 .map_err(|error| failure("inspect", path, error))?;
@@ -201,10 +212,7 @@ pub(crate) fn hash_entry(
                     path.display()
                 )));
             }
-            Ok(Some((
-                0o120000,
-                hash_stream(repository, objects, &mut &target[..])?,
-            )))
+            Ok(Some((0o120000, read(&mut &target[..])?)))
         }
         _ => Err(CheckpointError::Unsupported(format!(
             "Cannot capture non-file workspace entry {}",
@@ -228,7 +236,7 @@ pub(crate) fn hash_entry(
 fn hash_stream(
     repository: &GitRepository,
     objects: &Path,
-    reader: &mut impl io::Read,
+    reader: &mut dyn io::Read,
 ) -> Result<String> {
     let mut child = git_process::command(repository, git_process::Location::Database, None)?
         .env("GIT_OBJECT_DIRECTORY", objects)

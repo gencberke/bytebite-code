@@ -427,10 +427,7 @@ impl RepositoryIdentity {
                 operation: "create private index snapshot".into(),
                 source,
             })?;
-        io::copy(&mut source, &mut target).map_err(|source| CheckpointError::Io {
-            operation: "copy Git index".into(),
-            source,
-        })?;
+        crate::turn_budget::copy(&mut source, &mut target, "copy Git index")?;
         self.verify()?;
         Ok(true)
     }

@@ -58,6 +58,9 @@ pub(crate) fn at_directory(command: &mut Command, directory: &std::fs::File) {
 pub(crate) fn discovery_output(directory: &std::fs::File, args: &[&str]) -> Result<Output> {
     let mut command = base_command();
     at_directory(&mut command, directory);
+    if crate::turn_budget::active() {
+        return crate::turn_budget::git(command, args, None);
+    }
     command
         .args(args)
         .stdin(Stdio::null())
@@ -116,7 +119,14 @@ pub(crate) fn output(
     index: Option<&Path>,
     args: &[&str],
 ) -> Result<Output> {
-    let output = command(repository, location, index)?
+    let mut command = command(repository, location, index)?;
+    #[cfg(unix)]
+    if crate::turn_budget::active() {
+        let output = crate::turn_budget::git(command, args, None)?;
+        repository.identity.verify()?;
+        return Ok(output);
+    }
+    let output = command
         .args(args)
         .stdin(Stdio::null())
         .output()
@@ -144,6 +154,10 @@ pub(crate) fn checked_with_objects(
     objects: &Path,
     args: &[&str],
 ) -> Result<Vec<u8>> {
+    #[cfg(unix)]
+    if crate::turn_budget::active() {
+        return bounded_with_objects(repository, Some(index), objects, args, None);
+    }
     let output = command(repository, Location::Database, Some(index))?
         .env("GIT_OBJECT_DIRECTORY", objects)
         .args(args)
@@ -165,6 +179,10 @@ pub(crate) fn with_input(
     args: &[&str],
     input: &[u8],
 ) -> Result<Vec<u8>> {
+    #[cfg(unix)]
+    if crate::turn_budget::active() {
+        return bounded_with_objects(repository, Some(index), objects, args, Some(input.to_vec()));
+    }
     // Spool index entries to the private temp directory so a failing Git
     // process cannot deadlock against a full stderr pipe while we write stdin.
     let mut input_file = tempfile::tempfile_in(index.parent().expect("index has a parent"))
@@ -201,6 +219,33 @@ pub(crate) fn with_input(
 }
 
 #[cfg(unix)]
+pub(crate) fn bounded_with_objects(
+    repository: &GitRepository,
+    index: Option<&Path>,
+    objects: &Path,
+    args: &[&str],
+    input: Option<Vec<u8>>,
+) -> Result<Vec<u8>> {
+    let mut command = command(repository, Location::Database, index)?;
+    command.env("GIT_OBJECT_DIRECTORY", objects);
+    let output = crate::turn_budget::git(command, args, input)?;
+    repository.identity.verify()?;
+    checked_turn(args, output)
+}
+
+#[cfg(unix)]
+pub(crate) fn checked_turn(args: &[&str], output: Output) -> Result<Vec<u8>> {
+    if output.status.success() && !output.stderr.is_empty() {
+        return Err(CheckpointError::Incomplete(format!(
+            "Git {} warned: {}",
+            args[0],
+            String::from_utf8_lossy(&output.stderr).trim(),
+        )));
+    }
+    check(args[0].into(), output)
+}
+
+#[cfg(unix)]
 pub(crate) fn ignored(
     repository: &GitRepository,
     index: &Path,
@@ -213,28 +258,35 @@ pub(crate) fn ignored(
         input.push(b'/');
     }
     input.push(0);
-    let mut child = command(repository, Location::Worktree, Some(index))?
-        .args(["check-ignore", "--no-index", "-z", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|source| CheckpointError::Io {
-            operation: "run git check-ignore".into(),
+    let args = ["check-ignore", "--no-index", "-z", "--stdin"];
+    let mut command = command(repository, Location::Worktree, Some(index))?;
+    let output = if crate::turn_budget::active() {
+        crate::turn_budget::git(command, &args, Some(input))?
+    } else {
+        let mut child = command
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|source| CheckpointError::Io {
+                operation: "run git check-ignore".into(),
+                source,
+            })?;
+        let written = child.stdin.take().expect("piped stdin").write_all(&input);
+        let output = child
+            .wait_with_output()
+            .map_err(|source| CheckpointError::Io {
+                operation: "wait for git check-ignore".into(),
+                source,
+            })?;
+        written.map_err(|source| CheckpointError::Io {
+            operation: "write to git check-ignore".into(),
             source,
         })?;
-    let written = child.stdin.take().expect("piped stdin").write_all(&input);
-    let output = child
-        .wait_with_output()
-        .map_err(|source| CheckpointError::Io {
-            operation: "wait for git check-ignore".into(),
-            source,
-        })?;
+        output
+    };
     repository.identity.verify()?;
-    written.map_err(|source| CheckpointError::Io {
-        operation: "write to git check-ignore".into(),
-        source,
-    })?;
     let warning = String::from_utf8_lossy(&output.stderr).trim().to_string();
     match output.status.code() {
         Some(0 | 1) if !warning.is_empty() => Err(CheckpointError::Incomplete(format!(
@@ -284,4 +336,24 @@ pub(crate) fn os_string(bytes: Vec<u8>) -> Result<OsString> {
     String::from_utf8(bytes)
         .map(OsString::from)
         .map_err(|_| CheckpointError::Invalid("Git returned a non-UTF-8 path".into()))
+}
+
+/// Git's C-style path encoding for inputs that use newline or colon delimiters.
+#[cfg(unix)]
+pub(crate) fn quote_path(path: &std::ffi::OsStr, output: &mut Vec<u8>) {
+    use std::os::unix::ffi::OsStrExt;
+    output.push(b'"');
+    for &byte in path.as_bytes() {
+        match byte {
+            b'"' | b'\\' => output.extend_from_slice(&[b'\\', byte]),
+            b' '..=b'~' => output.push(byte),
+            _ => output.extend_from_slice(&[
+                b'\\',
+                b'0' + (byte >> 6),
+                b'0' + ((byte >> 3) & 7),
+                b'0' + (byte & 7),
+            ]),
+        }
+    }
+    output.push(b'"');
 }

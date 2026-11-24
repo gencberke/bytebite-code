@@ -82,6 +82,7 @@ impl<'a> PathSpellings<'a> {
                 .map_err(|source| failure("read workspace directory", relative, source))?;
             let mut names = Vec::new();
             while let Some(entry) = entries.read() {
+                crate::turn_budget::visit()?;
                 let entry = entry
                     .map_err(|source| failure("read workspace directory", relative, source))?;
                 let name = entry.file_name().to_bytes();
@@ -89,6 +90,7 @@ impl<'a> PathSpellings<'a> {
                     names.push(OsString::from_vec(name.to_vec()));
                 }
             }
+            names.sort_unstable();
             self.directories.insert(relative.to_path_buf(), names);
         }
         Ok(&self.directories.get(relative).expect("directory cached")[..])
@@ -119,6 +121,7 @@ impl<'a> PathSpellings<'a> {
             .map_err(|source| failure("open workspace", &path, source))?;
         let mut physical = PathBuf::new();
         for (position, component) in components.iter().enumerate() {
+            crate::turn_budget::visit()?;
             let requested = component.as_os_str().as_bytes();
             let requested_name = CString::new(requested)
                 .map_err(|_| CheckpointError::Invalid("Invalid NUL in Git path".into()))?;
@@ -126,13 +129,14 @@ impl<'a> PathSpellings<'a> {
                 return Ok(unresolved(physical, &components[position..], tracked));
             };
             let names = self.names(&directory, &physical)?;
-            let spelling = if let Some(exact) =
-                names.iter().find(|name| name.as_bytes() == requested)
+            let spelling = if let Ok(exact) =
+                names.binary_search_by(|name| name.as_bytes().cmp(requested))
             {
-                exact.clone()
+                names[exact].clone()
             } else {
                 let mut matches = Vec::new();
                 for name in names {
+                    crate::turn_budget::visit()?;
                     let candidate = CString::new(name.as_bytes())
                         .map_err(|_| CheckpointError::Invalid("Invalid directory entry".into()))?;
                     let current = stat(&directory, &candidate, &path)?.ok_or_else(|| {

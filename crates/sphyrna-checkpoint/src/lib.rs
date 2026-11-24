@@ -12,6 +12,17 @@ mod path_spelling;
 mod read_context;
 #[cfg(unix)]
 mod repository_identity;
+#[cfg(unix)]
+mod turn_budget;
+#[cfg(unix)]
+mod turn_checkpoint;
+#[cfg(unix)]
+pub use turn_budget::TurnCheckpointBudget;
+#[cfg(unix)]
+pub use turn_checkpoint::{
+    TurnChangesKind, TurnChangesSummary, TurnCheckpoint, TurnCheckpointStore,
+    compare_turn_checkpoints, compare_turn_checkpoints_with_budget,
+};
 mod working_changes;
 #[cfg(unix)]
 mod working_file;
@@ -137,6 +148,16 @@ impl GitRepository {
         }
     }
 
+    /// Bounded discovery for a worker preparing a Turn capture.
+    #[cfg(unix)]
+    pub fn discover_for_turn(
+        workspace: &Path,
+        budget: &TurnCheckpointBudget,
+    ) -> Result<Option<Self>> {
+        turn_budget::run(budget, || Self::discover(workspace))
+    }
+
+    /// The canonical Git worktree root, shared by aliases of the same worktree.
     pub fn root(&self) -> &Path {
         &self.root
     }

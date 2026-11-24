@@ -93,12 +93,24 @@ pub(crate) fn discover(
 
 /// Run one bounded Git subprocess in its own process group.
 pub(crate) fn execute(
-    mut command: Command,
+    command: Command,
     args: &[&str],
     input: Option<Vec<u8>>,
     limit: usize,
     deadline: Instant,
 ) -> Result<ReadOutput> {
+    execute_controlled(command, args, input, limit, deadline, || Ok(()))
+}
+
+pub(crate) fn execute_controlled(
+    mut command: Command,
+    args: &[&str],
+    input: Option<Vec<u8>>,
+    limit: usize,
+    deadline: Instant,
+    check: impl Fn() -> Result<()>,
+) -> Result<ReadOutput> {
+    check()?;
     if Instant::now() >= deadline {
         return Err(CheckpointError::Incomplete("Git preview timed out".into()));
     }
@@ -155,6 +167,9 @@ pub(crate) fn execute(
                 source,
             });
         }
+        if let Err(error) = check() {
+            break Err(error);
+        }
         thread::sleep(Duration::from_millis(2));
     };
     // Do not leave an inherited pipe or a descendant alive after the root exits.
@@ -174,12 +189,13 @@ pub(crate) fn execute(
             operation: "read Git errors".into(),
             source,
         })?;
+    let status = status?;
+    check()?;
     if Instant::now() >= command_deadline && !exceeded.load(Ordering::Acquire) {
         return Err(CheckpointError::Incomplete(
             "Git preview timed out. Refresh to try again.".into(),
         ));
     }
-    let status = status?;
     if !exceeded.load(Ordering::Acquire)
         && status.success()
         && let Some(written) = written
@@ -255,11 +271,20 @@ mod tests {
             .trim()
             .parse()
             .unwrap();
-        // SAFETY: signal 0 only checks existence of the PID recorded by this owned fixture.
-        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ESRCH)
-        );
+        // The caller reaps Git. A killed descendant's new parent may take
+        // another scheduling turn to reap its zombie before kill(0) sees ESRCH.
+        let reaped_by = Instant::now() + Duration::from_secs(1);
+        loop {
+            // SAFETY: signal 0 only tests the PID recorded by the fixture.
+            if unsafe { libc::kill(pid, 0) } == -1 {
+                assert_eq!(
+                    std::io::Error::last_os_error().raw_os_error(),
+                    Some(libc::ESRCH)
+                );
+                break;
+            }
+            assert!(Instant::now() < reaped_by, "Git descendant {pid} survived");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 }

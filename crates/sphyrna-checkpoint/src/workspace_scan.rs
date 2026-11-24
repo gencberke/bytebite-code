@@ -13,6 +13,7 @@ pub(crate) fn check(
     use crate::git_process;
     use rustix::fs::Dir;
     use std::{
+        collections::BTreeSet,
         ffi::OsStr,
         fs::File,
         io,
@@ -23,12 +24,18 @@ pub(crate) fn check(
         path::{Path, PathBuf},
     };
 
-    fn selected(path: &Path, tracked: &[&[u8]]) -> (bool, bool) {
+    fn selected(path: &Path, tracked: &BTreeSet<&[u8]>) -> (bool, bool) {
         let bytes = path.as_os_str().as_bytes();
-        let exact = tracked.contains(&bytes);
-        let descendant = tracked.iter().any(|candidate| {
-            candidate.starts_with(bytes) && candidate.get(bytes.len()) == Some(&b'/')
-        });
+        let exact = tracked.contains(bytes);
+        let mut prefix = bytes.to_vec();
+        prefix.push(b'/');
+        let descendant = tracked
+            .range::<[u8], _>((
+                std::ops::Bound::Included(prefix.as_slice()),
+                std::ops::Bound::Unbounded,
+            ))
+            .next()
+            .is_some_and(|candidate| candidate.starts_with(&prefix));
         (exact, descendant)
     }
 
@@ -38,7 +45,7 @@ pub(crate) fn check(
         directory: &File,
         relative: &Path,
         ignored: IgnoredFiles,
-        tracked: &[&[u8]],
+        tracked: &BTreeSet<&[u8]>,
         parent_ignored: bool,
     ) -> Result<()> {
         // Ask the filesystem for `.git` rather than folding names ourselves:
@@ -75,7 +82,11 @@ pub(crate) fn check(
             ),
             source: source.into(),
         })?;
+        if crate::turn_budget::active() && relative.components().count() > 64 {
+            return Err(crate::turn_budget::limit("directory depth"));
+        }
         while let Some(entry) = entries.read() {
+            crate::turn_budget::visit()?;
             let entry = entry.map_err(|source| CheckpointError::Io {
                 operation: format!(
                     "read directory {}",
@@ -220,7 +231,7 @@ pub(crate) fn check(
         &directory,
         &PathBuf::new(),
         ignored,
-        tracked,
+        &tracked.iter().copied().collect(),
         false,
     )
 }
