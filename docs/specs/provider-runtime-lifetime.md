@@ -198,9 +198,12 @@ when each slice lands.
   the runtime for a permission change. The installed CLI accepted the change on
   a live process, so only launch-time tool restrictions need a new runtime
   (D-62).
-- **One task can be stopped from the interface, and tasks have their own tab.**
-  T3 Code's adapters can stop one task but its interface offers only a
-  thread-wide Stop (D-62).
+- **One task can be stopped from the interface.** T3 Code's adapters can stop
+  one task but its interface offers only a thread-wide Stop (D-62).
+- **No strip above the composer.** T3 Code lists running background work in a
+  strip above the composer. The owner decided on 2026-11-24 that the Session
+  popover and the sidebar show it, and the conversation carries a line about
+  it.
 - **Tasks are durable records.** A relaunch shows which tasks ended with the
   application; T3 Code clears its rosters at recovery.
 - **No continuation is queued for lost work.** T3 Code may queue one after a
@@ -245,3 +248,7 @@ not yet the behavior of this spec.
    work when the engine learns of it, so refusing would mean interrupting it.
    Recommended: record and show it as an exception to D-30, and let it occupy
    the workspace for later admissions.
+3. **Is there still a Background tasks tab in the side panel?** D-62 names
+   one. The owner's later choice of the Session popover and the sidebar may
+   replace it; a task's output would then be read on its row in the
+   conversation. Recommended: no tab.

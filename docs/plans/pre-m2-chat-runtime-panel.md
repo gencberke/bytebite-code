@@ -87,10 +87,14 @@ for the evidence; in short:
    Files and Background tasks, per Session. Files is a lazy tree and a
    read-only viewer over two new host commands. A file link opens there by
    default; a setting opens the editor directly.
-7. **The Background tasks tab**, on the entities of part 2.
+7. **Background tasks in the interface**, on the entities of part 2. The owner
+   decided on 2026-11-24 against a strip above the composer: the Session
+   popover and the sidebar show running tasks, and the conversation carries a
+   line about them. Whether the tab D-62 names remains is an
+   [open question](../specs/provider-runtime-lifetime.md#open-questions).
 8. **A Session inspector popover**: environment and branch, context use, the
-   changes summary and running background tasks. What else it shows depends on
-   what the engine can report truthfully.
+   changes summary and the background tasks with their Stop. What else it
+   shows depends on what the engine can report truthfully.
 
 ### Exclusions
 
@@ -208,9 +212,9 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   providers; the history layer is repaired, not replaced; keeping a runtime
   saves real time.
 - **For the owner, with the [runtime spec](../specs/provider-runtime-lifetime.md#open-questions):**
-  whether Stop of a Turn leaves background tasks running, and whether a Turn
-  the provider starts itself may run beside another Session's Turn in one
-  workspace.
+  whether Stop of a Turn leaves background tasks running, whether a Turn the
+  provider starts itself may run beside another Session's Turn in one
+  workspace, and whether the side panel keeps a Background tasks tab.
 - **For the owner, now:** whether "Keep sessions running when the window
   closes" ([GEN-76](https://linear.app/gencberke/issue/GEN-76), M2) joins this
   phase, and the remaining fullness proposals
@@ -218,19 +222,23 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 
 ## Implementation review
 
-- **State:** `not applicable`: no implementation yet.
-- **Last review:** none. The research was read-only; its limits are in the
-  findings.
-- **Open findings:** not assessed.
+- **State:** `not reviewed`. On `main`: the history repairs (`46b75be`) and
+  the first engine slice, which separates process, attachment and Turn with
+  today's lifetime (`d76d8b7`). Each was read by the lead and passed
+  `pnpm check --quick`; the engine suite passed 504 tests on the slice's
+  branch.
+- **Last review:** none independent. The research was read-only; its limits
+  are in the findings.
+- **Open findings:** not assessed. Native paging cases and live provider runs
+  have not been repeated on these commits.
 
 ## Next step
 
-1. The owner answers the two open questions of the runtime spec
+1. The owner answers the three open questions of the runtime spec
    ([GEN-247](https://linear.app/gencberke/issue/GEN-247)).
-2. Review and merge the first engine slice
-   ([GEN-256](https://linear.app/gencberke/issue/GEN-256)) and the fixtures
-   ([GEN-250](https://linear.app/gencberke/issue/GEN-250)), then put the
-   fixtures before the owner.
+2. The first fixtures read as coarse to the owner. Review the revision
+   ([GEN-250](https://linear.app/gencberke/issue/GEN-250)) and put it before
+   the owner.
 3. Finish the history repairs
    ([GEN-252](https://linear.app/gencberke/issue/GEN-252)): the unused
    raw-range mode and the empty pages remain.
