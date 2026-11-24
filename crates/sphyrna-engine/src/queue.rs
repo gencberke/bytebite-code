@@ -152,6 +152,28 @@ impl Engine {
         })
     }
 
+    pub(super) fn publish_queue_waiting_change(
+        &self,
+        state: &mut State,
+        session_id: String,
+        was_waiting: bool,
+    ) {
+        if state
+            .sessions
+            .get(&session_id)
+            .is_some_and(|session| session.summary.queue.entries.is_empty())
+            && let Some(attachment) = state
+                .runtime_mut(&session_id)
+                .and_then(|runtime| runtime.attachment.as_mut())
+        {
+            attachment.queue_waits_for_tasks = false;
+        }
+        if state.waiting_for_background_tasks(&session_id) != was_waiting {
+            let runtime_present = state.runtime_blocks(&session_id);
+            self.publish_control(state, session_id, runtime_present);
+        }
+    }
+
     pub(super) fn schedule_queue(&self, state: &mut State, session_id: String) {
         if state.closing {
             return;

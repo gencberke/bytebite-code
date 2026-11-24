@@ -178,19 +178,24 @@ fn journal(control: &Path, name: &str) -> Vec<serde_json::Value> {
 }
 
 fn select_model(engine: &Engine, session: &str, id: &str, model: &str, effort: &str) {
+    let provider_instance = engine
+        .read_session_control(session)
+        .unwrap()
+        .summary
+        .provider_instance;
     let revision = engine
         .subscribe()
         .snapshot
         .provider_checks
         .into_iter()
-        .find(|check| check.provider_instance == "claude")
+        .find(|check| check.provider_instance == provider_instance)
         .unwrap()
         .catalog_revision
         .unwrap();
     let adjusted = engine.dispatch(Command::ConfigureSessionModel {
         command_id: id.into(),
         session_id: session.into(),
-        expected_provider_instance: "claude".into(),
+        expected_provider_instance: provider_instance,
         expected_catalog_revision: revision,
         model_selection: ModelSelection {
             provider: "Claude".into(),
@@ -442,15 +447,19 @@ async fn claude_rejects_a_reported_model_mismatch_after_a_live_acknowledgement()
     engine.shutdown().await;
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn editing_a_profile_executable_closes_its_quiet_attachment_before_a_followup() {
+async fn select_named_profile(
+    fixture: &Fixture,
+) -> (
+    Engine,
+    sphyrna_contracts::ProviderProfile,
+    sphyrna_contracts::ProviderProfileConfig,
+) {
     use sphyrna_contracts::{ProviderDriver, ProviderProfileConfig};
-    let fixture = Fixture::new();
     let home = fixture.root.path().join("profile-home");
     fs::create_dir(&home).unwrap();
     let engine = fixture.open_named();
     ready(&engine, &fixture.workspace).await;
-    let mut config = ProviderProfileConfig {
+    let config = ProviderProfileConfig {
         driver: ProviderDriver::Claude,
         display_name: "Claude profile".into(),
         config_home: home.to_str().unwrap().into(),
@@ -474,6 +483,13 @@ async fn editing_a_profile_executable_closes_its_quiet_attachment_before_a_follo
             .is_some_and(|draft| !draft.checking && draft.selection.is_some())
     })
     .await;
+    (engine, profile, config)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn editing_a_profile_executable_closes_its_quiet_attachment_before_a_followup() {
+    let fixture = Fixture::new();
+    let (engine, profile, mut config) = select_named_profile(&fixture).await;
     let session = start(&engine);
     wait_turn(&engine, &session, 1).await;
     let original = prompts(&fixture.control);
@@ -514,6 +530,90 @@ async fn editing_a_profile_executable_closes_its_quiet_attachment_before_a_follo
     assert_eq!(
         engine.detail(&session).unwrap().session.turns[1].status,
         TurnStatus::Completed
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn profile_edit_during_claude_initialization_blocks_the_first_prompt() {
+    profile_edit_before_prompt(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn profile_edit_after_claude_settings_ack_blocks_the_followup_prompt() {
+    profile_edit_before_prompt(true).await;
+}
+
+async fn profile_edit_before_prompt(warm: bool) {
+    let fixture = Fixture::new();
+    let (engine, profile, mut config) = select_named_profile(&fixture).await;
+    let (turn_count, pending_request) = if warm {
+        fs::write(fixture.control.join("background-tasks"), "").unwrap();
+        let session = start(&engine);
+        wait_turn(&engine, &session, 1).await;
+        fs::write(fixture.control.join("wake-after-settings-ack"), "").unwrap();
+        let model = engine
+            .read_session_control(&session)
+            .unwrap()
+            .summary
+            .latest_model_selection
+            .model;
+        select_model(&engine, &session, "raise-effort", &model, "high");
+        follow(&engine, &session, "warm-prompt");
+        let read = || engine.read_session_control(&session).unwrap();
+        wait(|| !read().pending_requests.is_empty()).await;
+        assert!(
+            journal(&fixture.control, "turn-wire.jsonl")
+                .iter()
+                .any(|event| event["event"] == "settings-ack")
+        );
+        let request = read().pending_requests[0].id.clone();
+        (2, Some((session, request)))
+    } else {
+        fs::write(fixture.control.join("hold-initialize"), "").unwrap();
+        (1, None)
+    };
+    let session = match &pending_request {
+        Some((session, _)) => session.clone(),
+        None => {
+            let session = start(&engine);
+            wait(|| fixture.control.join("initialize-waiting").exists()).await;
+            session
+        }
+    };
+    config.executable_path = Some(fixture.other_executable.to_str().unwrap().into());
+    let edited = engine.dispatch(Command::EditProviderProfile {
+        command_id: "edit-before-prompt".into(),
+        profile_id: profile.id,
+        expected_revision: profile.revision,
+        config,
+    });
+    assert!(edited.accepted, "{edited:?}");
+    if let Some((_, request_id)) = pending_request {
+        let answer = engine.dispatch(Command::AnswerRequest {
+            command_id: "deny-leading-tool".into(),
+            session_id: session.clone(),
+            request_id,
+            option_id: "deny".into(),
+        });
+        assert!(answer.accepted, "{answer:?}");
+    } else {
+        fs::remove_file(fixture.control.join("hold-initialize")).unwrap();
+    }
+    wait_turn(&engine, &session, turn_count).await;
+    let wire = fixture.control.join("turn-wire.jsonl");
+    let sent = if wire.exists() {
+        journal(&fixture.control, "turn-wire.jsonl")
+            .iter()
+            .filter(|entry| entry["event"] == "prompt")
+            .count()
+    } else {
+        0
+    };
+    assert_eq!(sent, usize::from(warm), "old process received the prompt");
+    assert_eq!(
+        engine.detail(&session).unwrap().session.turns[turn_count - 1].status,
+        TurnStatus::Failed
     );
     engine.shutdown().await;
 }
@@ -1848,6 +1948,77 @@ async fn claude_holds_a_launch_setting_change_until_its_task_and_final_output_fi
             .waiting_for_background_tasks,
         Some(false)
     );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn held_queue_mutations_publish_current_background_waiting_state() {
+    use sphyrna_contracts::EngineUpdate;
+
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("background-tasks"), "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    select_mode(
+        &engine,
+        &session,
+        "plan-after-background",
+        "manual",
+        InteractionMode::Plan,
+    );
+    let held = engine.dispatch(Command::SendMessage {
+        command_id: "held-prompt".into(),
+        session_id: session.clone(),
+        text: "Plan the next change".into(),
+    });
+    assert!(held.accepted && held.turn_id.is_none(), "{held:?}");
+    let read = || engine.read_session_control(&session).unwrap();
+    let control = read();
+    assert_eq!(control.waiting_for_background_tasks, Some(true));
+
+    for (command, waiting) in [
+        (
+            Command::PauseQueue {
+                command_id: "pause-held".into(),
+                session_id: session.clone(),
+            },
+            false,
+        ),
+        (
+            Command::ResumeQueue {
+                command_id: "resume-held".into(),
+                session_id: session.clone(),
+            },
+            true,
+        ),
+        (
+            Command::RemoveQueuedMessage {
+                command_id: "remove-held".into(),
+                session_id: session.clone(),
+                message_id: control.summary.queue.entries[0].id.clone(),
+            },
+            false,
+        ),
+    ] {
+        let mut events = engine.subscribe().events;
+        let receipt = engine.dispatch(command);
+        assert!(receipt.accepted, "{receipt:?}");
+        assert_eq!(read().waiting_for_background_tasks, Some(waiting));
+        assert!(
+            std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(
+                event.update,
+                EngineUpdate::SessionControlChanged {
+                    session_id,
+                    has_background_tasks: Some(true),
+                    waiting_for_background_tasks: Some(actual),
+                    ..
+                } if session_id == session && actual == waiting
+            )),
+            "queue mutation omitted SessionControlChanged with waiting={waiting}"
+        );
+    }
     engine.shutdown().await;
 }
 

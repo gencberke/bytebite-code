@@ -291,7 +291,7 @@ struct Route {
     failed: watch::Sender<Option<String>>,
     space: Arc<Semaphore>,
     release: Option<Release>,
-    clean_tasks: bool,
+    terminals_need_cleanup: bool,
     unsubscribing: bool,
 }
 
@@ -311,6 +311,7 @@ enum ClientMethod {
     Attach,
     Turn,
     Unsubscribe,
+    CleanTerminals,
     Other,
 }
 
@@ -445,7 +446,7 @@ impl Router {
                         space: Arc::new(Semaphore::new(MAILBOX_BYTES)),
                         release: None,
                         unsubscribing: false,
-                        clean_tasks: false,
+                        terminals_need_cleanup: false,
                     },
                 );
                 if reply.send(Ok(())).is_err() {
@@ -475,7 +476,7 @@ impl Router {
                 reply,
             } => {
                 if let Some(route) = self.routes.get_mut(&owner) {
-                    route.clean_tasks = has_tasks;
+                    route.terminals_need_cleanup = has_tasks;
                     route.release = Some(Release {
                         reply,
                         deadline: Instant::now() + RELEASE_DEADLINE,
@@ -784,6 +785,15 @@ impl Router {
                     decline(runtime, &id, &method).await?;
                 }
             }
+            ClientMethod::CleanTerminals => {
+                if let Some(route) = self.routes.get_mut(&owner)
+                    && message.get("error").is_none()
+                    && message.get("result").is_some()
+                {
+                    route.terminals_need_cleanup = false;
+                }
+                return Ok(());
+            }
             ClientMethod::Unsubscribe => {
                 if message["result"]["status"] == "notLoaded" {
                     self.finish_release(owner);
@@ -856,7 +866,7 @@ impl Router {
             return Ok(());
         };
         route.unsubscribing = true;
-        let clean_tasks = route.clean_tasks;
+        let terminals_need_cleanup = route.terminals_need_cleanup;
         let turn = route.turn.clone();
         let requests = self.take_requests_to_decline(owner, |_| true);
         for (id, method) in requests {
@@ -874,9 +884,9 @@ impl Router {
             )
             .await?;
         }
-        if clean_tasks {
+        if terminals_need_cleanup {
             self.send_rpc(runtime, owner, &mut json!({"id":"sphyrna:release-terminals","method":"thread/backgroundTerminals/clean",
-                "params":{"threadId":thread}}), ClientMethod::Other, false, None).await?;
+                "params":{"threadId":thread}}), ClientMethod::CleanTerminals, false, None).await?;
         }
         self.send_rpc(
             runtime,
@@ -920,6 +930,13 @@ impl Router {
             self.client.retain(|_, pending| pending.owner != owner);
             self.server.retain(|_, request| request.owner != owner);
             if let Some(release) = route.release {
+                // Unloading the thread does not confirm that its terminals stopped.
+                // The endpoint reports RuntimeLost while the shared host stays usable.
+                if route.terminals_need_cleanup {
+                    route.failed.send_replace(Some(
+                        "Codex did not confirm background terminal cleanup".into(),
+                    ));
+                }
                 let _ = release.reply.send(Ok(()));
             }
         }

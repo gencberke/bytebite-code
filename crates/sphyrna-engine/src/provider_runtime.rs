@@ -348,16 +348,18 @@ impl Engine {
         let mut close_received = false;
         'turns: loop {
             let (turn_id, input, controls) = turn;
-            if provider.shares_runtime() {
-                let engine = engine.clone();
-                let session = session_id.clone();
-                let id = turn_id.clone();
-                runtime.set_prompt_guard(Arc::new(move || {
-                    engine.upgrade().is_some_and(|inner| {
-                        Self(inner).attachment_ready_to_prompt(&session, generation, &id)
-                    })
-                }));
-            }
+            let prompt_engine = engine.clone();
+            let prompt_session = session_id.clone();
+            let prompt_turn = turn_id.clone();
+            runtime.set_prompt_guard(Arc::new(move || {
+                prompt_engine.upgrade().is_some_and(|inner| {
+                    Self(inner).attachment_ready_to_prompt(
+                        &prompt_session,
+                        generation,
+                        &prompt_turn,
+                    )
+                })
+            }));
             #[cfg(feature = "measure")]
             let observer = first_observer.take().unwrap_or_else(|| {
                 super::measurement::TurnObserver::new(&session_id, &turn_id, &workspace)

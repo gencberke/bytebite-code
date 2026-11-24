@@ -1343,6 +1343,23 @@ impl Engine {
         receipt: Option<&CommandReceipt>,
         durable: bool,
     ) -> bool {
+        let queue_waiting_before: HashMap<_, _> = changes
+            .iter()
+            .filter_map(|change| match change {
+                EntityUpdate::SessionChanged { session }
+                    if state
+                        .runtime(&session.id)
+                        .and_then(|runtime| runtime.attachment.as_ref())
+                        .is_some_and(|attachment| attachment.queue_waits_for_tasks) =>
+                {
+                    Some((
+                        session.id.clone(),
+                        state.waiting_for_background_tasks(&session.id),
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
         let explicit: HashSet<_> = changes
             .iter()
             .filter_map(|update| match update {
@@ -1456,6 +1473,9 @@ impl Engine {
                             return false;
                         }
                     }
+                    for (session_id, was_waiting) in queue_waiting_before {
+                        self.publish_queue_waiting_change(state, session_id, was_waiting);
+                    }
                     return true;
                 }
                 Err(history_store::CommitError::Write(error)) => {
@@ -1505,6 +1525,9 @@ impl Engine {
             if !self.publish_overview(state, session, turn) {
                 return false;
             }
+        }
+        for (session_id, was_waiting) in queue_waiting_before {
+            self.publish_queue_waiting_change(state, session_id, was_waiting);
         }
         true
     }

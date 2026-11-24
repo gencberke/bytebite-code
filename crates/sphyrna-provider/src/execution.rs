@@ -142,7 +142,7 @@ pub enum AttachmentClose {
 pub trait ProviderRuntime: Send {
     fn set_background_channel(&mut self, _channel: crate::background_task::BackgroundChannel) {}
 
-    /// Shared adapters check this when the owning Turn reaches the writer.
+    /// Adapters check this when the owning Turn reaches the prompt writer.
     fn set_prompt_guard(&mut self, _guard: PromptGuard) {}
 
     /// Bind the Session's conversation before writing its first input.

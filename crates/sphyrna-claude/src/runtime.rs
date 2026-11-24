@@ -55,13 +55,25 @@ impl Runtime {
         })
     }
     pub async fn write(&mut self, value: &Value) -> Result<(), String> {
+        self.write_guarded(value, None).await.map(|_| ())
+    }
+
+    pub async fn write_guarded(
+        &mut self,
+        value: &Value,
+        guard: Option<&sphyrna_provider::execution::PromptGuard>,
+    ) -> Result<bool, String> {
         let line = encode_jsonl_line(value).map_err(|failure| match failure {
             JsonlWriteFailure::Encode(error) => error,
             _ => "Claude request exceeds 8 MiB".into(),
         })?;
         let input = self.input.as_mut().ok_or("Claude stdin closed")?;
+        if guard.is_some_and(|guard| !guard()) {
+            return Ok(false);
+        }
         write_jsonl_line(input, &line)
             .await
+            .map(|()| true)
             .map_err(|failure| match failure {
                 JsonlWriteFailure::Io(e) => {
                     self.transport_failed = true;

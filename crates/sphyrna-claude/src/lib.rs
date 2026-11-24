@@ -657,6 +657,7 @@ impl Provider for ClaudeProvider {
             version: v,
             catalog: Value::Null,
             prompted: false,
+            prompt_guard: None,
             verified_settings: None,
         }))
     }
@@ -671,11 +672,16 @@ struct AttachedRuntime {
     catalog: Value,
     settings: turn_settings::Applied,
     prompted: bool,
+    prompt_guard: Option<sphyrna_provider::execution::PromptGuard>,
     verified_settings: Option<(ModelSelection, Mode)>,
 }
 
 #[async_trait]
 impl ProviderRuntime for AttachedRuntime {
+    fn set_prompt_guard(&mut self, guard: sphyrna_provider::execution::PromptGuard) {
+        self.prompt_guard = Some(guard);
+    }
+
     fn set_background_channel(
         &mut self,
         channel: sphyrna_provider::background_task::BackgroundChannel,
@@ -925,7 +931,17 @@ async fn run_turn(
     }
     // A fresh prompt uuid per Turn lets Claude Code echo it on its frames.
     let prompt = prompt_result::Prompt::new();
-    attached.runtime.write(&json!({"type":"user","uuid":prompt.uuid(),"message":{"role":"user","content":attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null})).await?;
+    if !attached.runtime.write_guarded(
+        &json!({"type":"user","uuid":prompt.uuid(),"message":{"role":"user","content":attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null}),
+        attached.prompt_guard.as_ref(),
+    ).await? {
+        // A stale attachment can still own pinned work. The engine closes it
+        // when quiet and excludes it from admission for future prompts.
+        return Ok(Some(Outcome::Failed {
+            message: "The provider changed before this Turn could start. Send the message again.".into(),
+            detail: None,
+        }.into()));
+    }
     attached.runtime.task_origin_active = true;
     read_turn(
         attached,

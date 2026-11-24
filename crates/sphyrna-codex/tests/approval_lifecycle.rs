@@ -984,7 +984,13 @@ async fn background_task_stops_and_output_are_scoped_across_sessions_sharing_a_f
     .await;
 
     let process = starts[0]["pid"].as_u64().unwrap() as u32;
-    let first_thread = starts[0]["value"]["threadId"].as_str().unwrap();
+    let first_thread = h
+        .engine
+        .detail(&first)
+        .unwrap()
+        .session
+        .provider_conversation_reference
+        .unwrap();
     h.gate(&format!("hold-stop-{first_thread}"));
     assert!(
         h.engine
@@ -1027,6 +1033,63 @@ async fn background_task_stops_and_output_are_scoped_across_sessions_sharing_a_f
             ..
         }
     )));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_terminal_cleanup_marks_tasks_lost_and_keeps_the_codex_sibling_alive() {
+    use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState};
+
+    let h = Harness::new("multiplexed-background");
+    h.start().await;
+    let first = h.engine.snapshot().sessions[0].id.clone();
+    let other = h.engine.dispatch(Command::StartSession {
+        command_id: "sibling-session".into(),
+        text: "independent work".into(),
+        expected_draft_revision: None,
+    });
+    assert!(other.accepted, "{other:?}");
+    let sibling = other.session_id.unwrap();
+    let roster = |session: &str| h.engine.read_background_tasks(session).unwrap().tasks;
+    h.wait(|_| roster(&first).len() == 2 && roster(&sibling).len() == 2)
+        .await;
+    let saved = |session| h.engine.detail(session).unwrap().session;
+    let thread = saved(&first).provider_conversation_reference.unwrap();
+    let sibling_thread = saved(&sibling).provider_conversation_reference.unwrap();
+    let starts = journal(h.dir.path(), "turn-started");
+    assert_eq!(starts[0]["pid"], starts[1]["pid"]);
+    let pid = starts[0]["pid"].as_u64().unwrap() as u32;
+
+    h.gate(&format!("complete-{thread}"));
+    h.wait(|_| saved(&first).turns[0].status == TurnStatus::Completed)
+        .await;
+    h.gate(&format!("hold-stop-{thread}"));
+    h.gate(&format!("fail-clean-{thread}"));
+    let receipt = h.engine.dispatch(Command::StopAllBackgroundTasks {
+        command_id: "stop-all-with-cleanup-error".into(),
+        session_id: first.clone(),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    h.wait_with_timeout(Duration::from_secs(8), |_| {
+        roster(&first).iter().all(|task| !task.state.is_live())
+    })
+    .await;
+    assert!(
+        roster(&first).iter().all(|task| matches!(
+            task.state,
+            BackgroundTaskState::Ended {
+                reason: BackgroundTaskEnd::Lost,
+                ..
+            }
+        )),
+        "{:?}",
+        roster(&first)
+    );
+    assert!(process_alive(pid));
+    h.gate(&format!("complete-{sibling_thread}"));
+    h.wait(|_| saved(&sibling).turns[0].status == TurnStatus::Completed)
+        .await;
+    assert!(roster(&sibling).iter().all(|task| task.state.is_live()));
+    h.engine.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

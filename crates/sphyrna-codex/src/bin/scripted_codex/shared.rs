@@ -207,6 +207,10 @@ pub(super) async fn serve(dir: &Path, scenario: &str) {
                         }
                     }
                     Some("thread/backgroundTerminals/clean") => {
+                        if dir.join(format!("fail-clean-{thread}")).exists() {
+                            send(json!({"id":id,"error":{"code":-32603,"message":"scripted terminal cleanup failure"}})).await;
+                            continue;
+                        }
                         conversations.get_mut(thread).unwrap().tasks.clear();
                         send(json!({"id":id,"result":{}})).await;
                     }

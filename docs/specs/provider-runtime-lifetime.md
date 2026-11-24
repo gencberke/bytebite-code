@@ -312,7 +312,9 @@ Codex's default unsubscribe delay retains native thread state and grants
 after the reply. Sphyrna sets `thread_unload_delay_secs` to zero at start and
 resume and waits for `thread/closed` or a `notLoaded` reply before it can
 reattach. A release with known live terminals also sends the thread-scoped
-cleanup request. Job-wide cleanup still owns any descendant that can only
+cleanup request. If the thread unloads before cleanup is confirmed, the
+attachment loses track of those tasks and records them as `lost`. Other
+attachments can keep using the host. Job-wide cleanup still owns any descendant that can only
 be identified by its process coalition. The protocol exposes no Session
 ownership for a detached OS child. This distinction applies even when the
 process stays alive for a sibling.

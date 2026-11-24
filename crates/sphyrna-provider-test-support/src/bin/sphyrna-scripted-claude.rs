@@ -1190,6 +1190,23 @@ impl Peer {
             self.settings_ack = Some((id.to_owned(), kind.to_owned()));
             return Ok(());
         }
+        if self.background_live && self.directory.join("wake-after-settings-ack").exists() {
+            self.end_background("completed")?;
+            self.background_waking = true;
+            self.finished = false;
+            let ack = json!({"type":"control_response","response":{
+                "subtype":"success","request_id":id,"response":{}
+            }});
+            let approval = json!({"type":"control_request","request_id":"background-wake-approval",
+                "request":{"subtype":"can_use_tool","tool_name":"Write",
+                    "tool_use_id":"wake-tool","input":self.tool_input(),"permission_suggestions":[]}});
+            self.turn_wire(json!({"event":"settings-ack", "id":id}))?;
+            io::stdout()
+                .lock()
+                .write_all(format!("{ack}\n{approval}\n").as_bytes())
+                .map_err(|error| error.to_string())?;
+            return Ok(());
+        }
         self.acknowledge_settings(id)
     }
 
@@ -1207,6 +1224,14 @@ impl Peer {
                 match frame["request"]["subtype"].as_str() {
                     Some("initialize") if !self.initialized => {
                         self.initialized = true;
+                        let gate = self.directory.join("hold-initialize");
+                        if self.options.persist && gate.exists() {
+                            fs::write(self.directory.join("initialize-waiting"), "")
+                                .map_err(|error| error.to_string())?;
+                            while gate.exists() {
+                                std::thread::sleep(Duration::from_millis(10));
+                            }
+                        }
                         if matches!(
                             self.scenario,
                             Scenario::InitializeError | Scenario::CatalogFailure
