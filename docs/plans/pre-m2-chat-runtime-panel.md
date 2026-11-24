@@ -90,8 +90,8 @@ for the evidence; in short:
 7. **Background tasks in the interface**, on the entities of part 2. The owner
    decided on 2026-11-24 against a strip above the composer: the Session
    popover and the sidebar show running tasks, and the conversation carries a
-   line about them. Whether the tab D-62 names remains is an
-   [open question](../specs/provider-runtime-lifetime.md#open-questions).
+   line about them. The tab D-62 first named is not drawn, and the owner
+   accepted the set without it for now.
 8. **A Session inspector popover**: environment and branch, context use, the
    changes summary and the background tasks with their Stop. What else it
    shows depends on what the engine can report truthfully.
@@ -213,9 +213,9 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   providers; the history layer is repaired, not replaced; keeping a runtime
   saves real time.
 - **For the owner, with the [runtime spec](../specs/provider-runtime-lifetime.md#open-questions):**
-  whether Stop of a Turn leaves background tasks running, whether a Turn the
-  provider starts itself may run beside another Session's Turn in one
-  workspace, and whether the side panel keeps a Background tasks tab.
+  whether Stop of a Turn leaves background tasks running, and whether a Turn
+  the provider starts itself may run beside another Session's Turn in one
+  workspace.
 - **For the owner, now:** whether "Keep sessions running when the window
   closes" ([GEN-76](https://linear.app/gencberke/issue/GEN-76), M2) joins this
   phase, and the remaining fullness proposals
@@ -223,23 +223,33 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 
 ## Implementation review
 
-- **State:** `not reviewed`. On `main`: the history repairs (`46b75be`) and
-  the first engine slice, which separates process, attachment and Turn with
-  today's lifetime (`d76d8b7`). Each was read by the lead and passed
-  `pnpm check --quick`; the engine suite passed 504 tests on the slice's
-  branch.
-- **Last review:** none independent. The research was read-only; its limits
-  are in the findings.
-- **Open findings:** not assessed. Native paging cases and live provider runs
-  have not been repeated on these commits.
+- **State:** `not reviewed`. On `main`: the history repairs (`46b75be`,
+  `8702b51`) and engine slices 1 to 3 (`d76d8b7`, `73595c9`, `6a89daa`): a
+  follow-up now uses the Session's live runtime, kept 30 minutes quiet with at
+  most 5 quiet runtimes. Each was read by the lead and passed
+  `pnpm check --quick`; the engine suite passed 512 tests on slice 3's branch.
+- **Last review:** an independent design review of the drawings on
+  2026-11-24; its broken and inconsistent states were fixed in `7c427ac`. No
+  independent review of the engine slices yet.
+- **Open findings:** from the design review, left for the builds: the wide
+  table has no keyboard scrolling or edge cue, the popover's static rows
+  cannot be selected, the held queued message drops what the approved tray
+  shows, and hover, focus and motion were not seen in pictures. Engine: the
+  native cases and installed-provider runs have not been repeated on these
+  commits.
 
 ## Next step
 
-1. The owner answers the three open questions of the runtime spec
-   ([GEN-247](https://linear.app/gencberke/issue/GEN-247)).
-2. The first fixtures read as coarse to the owner. Review the revision
-   ([GEN-250](https://linear.app/gencberke/issue/GEN-250)) and put it before
-   the owner.
-3. Finish the history repairs
-   ([GEN-252](https://linear.app/gencberke/issue/GEN-252)): the unused
-   raw-range mode and the empty pages remain.
+1. The owner answers the two open questions of the runtime spec
+   ([GEN-247](https://linear.app/gencberke/issue/GEN-247)); they concern
+   slices 5 and 6.
+2. Engine: live settings (slice 4,
+   [GEN-248](https://linear.app/gencberke/issue/GEN-248)), then the native
+   cases and a run with each installed provider for slices 3 and 4, which need
+   the owner's word because they open windows.
+3. Interface: the drawings are accepted for now, so the builds start with the
+   parts that need no new engine work: the Turn line and tables, then the
+   tabbed panel with Files.
+4. Close the history repairs
+   ([GEN-252](https://linear.app/gencberke/issue/GEN-252)) with their native
+   paging cases.

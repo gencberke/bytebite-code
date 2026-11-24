@@ -11,7 +11,7 @@ The linked entries carry the decision, its status and any later corrections.
 | For work on | Start with |
 | --- | --- |
 | Engine, shell and storage | [Rust (D-1)](#d-1-the-engine-is-written-in-rust), [desktop shell (D-2)](#d-2-desktop-shell-is-tauri-2-ui-is-react-tailwind-4-and-shadcn), [engine boundary (D-3)](#d-3-the-engine-is-a-ui-independent-core-behind-a-typed-protocol), [SQLite (D-14)](#d-14-sqlite-for-local-durable-storage) |
-| Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-31)](#d-31-one-provider-runtime-per-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access), [consolidation before M2 (D-62)](#d-62-daily-one-session-work-is-consolidated-before-m2) |
+| Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-64)](#d-64-a-provider-runtime-outlives-its-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access), [consolidation before M2 (D-62)](#d-62-daily-one-session-work-is-consolidated-before-m2) |
 | Provider setup and work controls | [Claude integration (D-44)](#d-44-claude-code-integration-modes-and-sign-in), [queue (D-51)](#d-51-queued-work-pauses-on-stop-and-recovery), [provider login (D-52)](#d-52-a-provider-login-belongs-to-its-configuration-directory), [versions and updates (D-54)](#d-54-provider-versions-follow-t3-code) |
 | UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade) |
 | Implementation, checks and evidence | [Real-app-first (D-42)](#d-42-real-application-first-development-and-two-stage-recovery), [completion (D-48)](#d-48-agents-carry-work-to-the-end-the-owner-tries-the-app), [evidence (D-49)](#d-49-evidence-is-three-lines-in-the-issue), [T3 Code default (D-50)](#d-50-t3-code-is-the-default-for-unspecified-behavior), [hardening and mock retirement (D-56)](#d-56-hardening-round-choices-before-the-critique), [standing live runs (D-63)](#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission) |
@@ -341,7 +341,7 @@ held is specified with the Session-management package.
 
 ## D-31: One provider runtime per Turn
 
-Status: accepted
+Status: superseded by D-64
 
 Owner accepted on 2026-11-13. A provider runtime is started for a Turn and
 released when that Turn settles; a follow-up starts a new runtime and resumes
@@ -1347,6 +1347,15 @@ Left open, each waiting for evidence rather than for a choice: whether the
 client history layer is simplified, how long a quiet runtime is kept, and
 whether one background task can be stopped on its own.
 
+Amended by the owner on 2026-11-24, on seeing the drawings: background tasks
+get no strip above the composer and, for now, no tab in the right panel (point
+4). The Session popover lists them with their Stop, the sidebar marks the
+Session, and the conversation carries their row and a line when one ends. The
+right panel's tabs are what is open: Changes, Files and one tab per opened
+file, after the Codex desktop app, which the owner named as the reference for
+the panel and the popover. He accepted the drawn set (`7c427ac`) for now, to be
+revised later if needed.
+
 Why: the owner wants one-session work to be a pleasure to use before several
 Sessions are built on top of it, and wants it researched thoroughly rather than
 trimmed.
@@ -1366,13 +1375,14 @@ over the owner's work ([D-48](#d-48-agents-carry-work-to-the-end-the-owner-tries
 
 ## D-64: A provider runtime outlives its Turn
 
-Status: proposed
+Status: accepted
 
-Lead proposal of 2026-11-24 for the owner, carrying out
-[D-62](#d-62-daily-one-session-work-is-consolidated-before-m2); it replaces
-[D-31](#d-31-one-provider-runtime-per-turn) when the
-[runtime spec](specs/provider-runtime-lifetime.md) is agreed. Until then D-31
-describes the built behavior.
+Carries out [D-62](#d-62-daily-one-session-work-is-consolidated-before-m2),
+in which the owner decided on 2026-11-24 that a runtime may outlive its Turn,
+and replaces [D-31](#d-31-one-provider-runtime-per-turn). The
+[runtime spec](specs/provider-runtime-lifetime.md) holds the rules. Points 1,
+2 and 4 are built for one runtime per Session (`6a89daa`); point 3 follows T3
+Code under D-50 and is not built yet.
 
 1. A provider runtime stays after its Turn and takes the Session's next Turn.
    It is closed when it has been quiet for a set time, when too many quiet
@@ -1395,6 +1405,6 @@ Decided by the owner on 2026-11-24: a quiet runtime is kept 30 minutes, and at
 most 5 quiet Claude Code runtimes are kept, the least recently used closing
 first.
 
-Open with the owner: whether Stop of a Turn leaves background tasks running,
-and whether a Turn the provider starts itself may run beside another Session's
-Turn in one workspace.
+Still open with the owner, for the parts not built yet: whether Stop of a Turn
+leaves background tasks running, and whether a Turn the provider starts itself
+may run beside another Session's Turn in one workspace.

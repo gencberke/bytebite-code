@@ -18,6 +18,17 @@ approved baseline ([GEN-130](https://linear.app/gencberke/issue/GEN-130), with
 the GEN-30 checklist). A later visible change is compared with it and needs its
 own acceptance. Existing accepted states retain their baseline.
 
+**Consolidation before M2 (2026-11-24).** The owner accepted the drawings of
+[GEN-250](https://linear.app/gencberke/issue/GEN-250) for now at `7c427ac`, after
+one revision and an independent review whose broken states were fixed: the
+Turn line and changed-files line, canvas tables, background task rows and end
+lines, the held queued message, the sidebar's background state, the Session
+popover, the right panel's open-item tabs, the Files tree and file viewer, and
+the file-link setting ([surfaces](surfaces.md#planned-surfaces-and-choices)).
+None is built; each is compared with this revision when its issue builds it.
+The approved tool list (`app-shell:sidePanelTools`) stays the baseline until
+the tabs replace it.
+
 **Composer, New session and app identity (2026-11-21).** [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon)
 pins `17ba7c8` for the pill composer (`composer/pill-composer:session`),
 the launch canvas (`new-session/pill-new-session:gitProjectReady` and
