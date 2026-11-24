@@ -269,25 +269,31 @@ impl TreeGitDirectories {
         };
         let git = open_tree_directory(&git_path)?;
         let git_id = node(&git)?;
-        let common_marker = marker(&git, c"commondir")?;
-        let backlink = marker(&git, c"gitdir")?;
-        let common_path = if git_path == local {
+        let (common_path, common_marker, backlink) = if git_path == local {
+            let common_marker = marker(&git, c"commondir")?;
             if git_marker != Marker::Directory(git_id.clone()) || common_marker != Marker::Missing {
                 return Ok(None);
             }
-            git_path.clone()
+            (git_path.clone(), common_marker, Marker::Missing)
         } else {
-            let (Marker::File(_, common), Marker::File(_, link)) = (&common_marker, &backlink)
-            else {
+            // A linked worktree must name this exact marker before we read
+            // any common-directory metadata.
+            let backlink = marker(&git, c"gitdir")?;
+            let Marker::File(_, link) = &backlink else {
+                return Ok(None);
+            };
+            if metadata_path(&git_path, link)? != local {
+                return Ok(None);
+            }
+            let common_marker = marker(&git, c"commondir")?;
+            let Marker::File(_, common) = &common_marker else {
                 return Ok(None);
             };
             let common = metadata_path(&git_path, common)?;
-            if git_path.parent() != Some(common.join("worktrees").as_path())
-                || metadata_path(&git_path, link)? != local
-            {
+            if git_path.parent() != Some(common.join("worktrees").as_path()) {
                 return Ok(None);
             }
-            common
+            (common, common_marker, backlink)
         };
         let common = open_tree_directory(&common_path)?;
         let common_id = node(&common)?;
@@ -336,12 +342,18 @@ fn metadata_path(base: &Path, bytes: &[u8]) -> Result<PathBuf> {
     } else {
         base.to_owned()
     };
+    let mut descending = false;
     for part in path.components() {
         match part {
             Component::RootDir => resolved.push("/"),
-            Component::Normal(name) => resolved.push(name),
+            Component::Normal(name) => {
+                descending = true;
+                resolved.push(name);
+            }
             Component::CurDir => {}
-            Component::ParentDir if resolved.pop() => {}
+            // Do not normalize away an unchecked component such as link/..
+            // before the no-follow directory walk.
+            Component::ParentDir if !descending && resolved.pop() => {}
             _ => return Err(CheckpointError::Invalid("Invalid Git metadata path".into())),
         }
     }

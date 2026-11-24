@@ -64,7 +64,7 @@ use sphyrna_provider::{
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -266,6 +266,16 @@ impl State {
             storage: self.storage.clone(),
         }
     }
+    fn forget_turn_workspace(&mut self, workspace: &str) {
+        if !self
+            .sessions
+            .values()
+            .any(|session| session.summary.workspace == workspace)
+        {
+            self.turn_changes.forget_workspace(Path::new(workspace));
+        }
+    }
+
     /// Apply one change to memory. A change for a missing Session or Item is
     /// refused, never indexed, so inconsistent state cannot panic under the lock.
     fn apply(&mut self, update: &EntityUpdate) -> Result<(), String> {
@@ -298,7 +308,10 @@ impl State {
             }
             EntityUpdate::SessionRemoved { session_id } => {
                 self.turn_changes.cancel_session(session_id);
-                self.sessions.remove(session_id);
+                if let Some(session) = self.sessions.remove(session_id) {
+                    self.forget_turn_workspace(&session.summary.workspace);
+                }
+                Engine::prune_turn_changes(self);
                 self.order.retain(|id| id != session_id);
                 if self.selected_session.as_ref() == Some(session_id) {
                     self.selected_session = None;
@@ -306,6 +319,8 @@ impl State {
             }
             EntityUpdate::SessionChanged { session } => {
                 if let Some(state) = self.sessions.get_mut(&session.id) {
+                    let old_workspace = (state.summary.workspace != session.workspace)
+                        .then(|| state.summary.workspace.clone());
                     state.summary = session.clone();
                     state.detail.title = session.title.clone();
                     state.detail.project_id = session.project_id.clone();
@@ -317,6 +332,11 @@ impl State {
                     state.detail.last_activity_at_ms = session.last_activity_at_ms;
                     state.detail.provider_conversation_reference =
                         session.provider_conversation_reference.clone();
+                    if let Some(old_workspace) = old_workspace {
+                        self.turn_changes.cancel_session(&session.id);
+                        self.forget_turn_workspace(&old_workspace);
+                        Engine::prune_turn_changes(self);
+                    }
                 } else {
                     self.order.insert(0, session.id.clone());
                     self.sessions

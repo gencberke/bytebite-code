@@ -577,3 +577,74 @@ async fn a_task_linked_to_the_turn_can_finish_before_the_terminal_boundary() {
     );
     h.engine.shutdown().await;
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn confirmed_roots_match_nested_aliases_for_overlap_and_background_writes() {
+    let _exclusive = CHECKPOINT_TESTS.lock().await;
+    for background in [false, true] {
+        let mut h = Harness::new(true);
+        let nested = h.workspace.join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        let alias = h._root.path().join("alias");
+        std::os::unix::fs::symlink(&nested, &alias).unwrap();
+
+        let (owner, first) = h.start("original worktree").await;
+        let background_work = TurnChanges::Unavailable {
+            reason: TurnChangesUnavailableReason::BackgroundWork,
+        };
+        let first = if background {
+            first.start_task();
+            assert_eq!(finish(&h.engine, &owner, first).await, background_work);
+            None
+        } else {
+            Some(first)
+        };
+        assert!(
+            h.engine
+                .dispatch(Command::SelectProvider {
+                    command_id: "select default".into(),
+                    provider_instance: "default".into(),
+                })
+                .accepted
+        );
+        assert!(
+            h.engine
+                .dispatch(Command::Configure {
+                    command_id: "configure alias".into(),
+                    workspace: alias.to_string_lossy().into_owned(),
+                    project_id: None,
+                    model: None,
+                    effort: None,
+                })
+                .accepted
+        );
+
+        let (other, second) = h.start("nested workspace via alias").await;
+        assert_eq!(
+            PathBuf::from(
+                h.engine
+                    .read_session_control(&other)
+                    .unwrap()
+                    .summary
+                    .workspace
+            ),
+            nested.canonicalize().unwrap()
+        );
+        assert_eq!(
+            finish(&h.engine, &other, second).await,
+            if background {
+                background_work
+            } else {
+                TurnChanges::Ambiguous
+            }
+        );
+        if let Some(first) = first {
+            assert_eq!(
+                finish(&h.engine, &owner, first).await,
+                TurnChanges::Ambiguous
+            );
+        }
+        h.engine.shutdown().await;
+    }
+}

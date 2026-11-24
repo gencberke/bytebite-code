@@ -659,3 +659,53 @@ async fn git_listing_does_not_open_a_symlinked_repository_config() {
     assert_eq!(page.entries[0].ignored, Ignore::Unknown);
     session.engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn git_listing_rejects_foreign_and_redirected_linked_worktree_markers() {
+    let (_temp, root, control) = sandbox();
+    let foreign = control.join("foreign");
+    fs::create_dir(&foreign).unwrap();
+    git(&foreign, &["init", "-q"]);
+    fs::write(foreign.join("foreign-file"), "tracked").unwrap();
+    git(&foreign, &["add", "."]);
+    git(&foreign, &["commit", "-qm", "foreign baseline"]);
+
+    let linked = control.join("linked");
+    git(
+        &foreign,
+        &["worktree", "add", "--detach", linked.to_str().unwrap()],
+    );
+    let foreign_marker = fs::read(linked.join(".git")).unwrap();
+    fs::write(root.join(".git"), &foreign_marker).unwrap();
+    fs::write(root.join("local-only"), "").unwrap();
+    let spoofed = Session::new(&root, &control, false);
+    let page = spoofed.list("", None).await;
+    assert_eq!(page.outcome, Outcome::Ready);
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].name, "local-only");
+    assert_eq!(page.entries[0].ignored, Ignore::Unknown);
+    spoofed.engine.shutdown().await;
+
+    // A path containing a symlink followed by '..' must not be normalized
+    // into the legitimate administration directory before validation.
+    let nested = control.join("nested");
+    fs::create_dir(&nested).unwrap();
+    symlink(&nested, foreign.join("redirect")).unwrap();
+    fs::write(
+        linked.join(".git"),
+        format!(
+            "gitdir: {}/redirect/../.git/worktrees/linked\n",
+            foreign.display()
+        ),
+    )
+    .unwrap();
+    fs::remove_file(linked.join("foreign-file")).unwrap();
+    fs::write(linked.join("local-only"), "").unwrap();
+    let redirected = Session::new(&linked, &control, false);
+    let page = redirected.list("", None).await;
+    assert_eq!(page.outcome, Outcome::Ready);
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].name, "local-only");
+    assert_eq!(page.entries[0].ignored, Ignore::Unknown);
+    redirected.engine.shutdown().await;
+}

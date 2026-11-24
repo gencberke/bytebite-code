@@ -32,12 +32,14 @@ pub(super) fn lost_boundary(changes: Option<TurnChanges>) -> Option<TurnChanges>
 #[derive(Default)]
 pub(super) struct TurnChangesState {
     windows: HashMap<String, Window>,
+    roots: HashMap<PathBuf, PathBuf>,
 }
 
 struct Window {
     session: String,
     workspace: PathBuf,
-    root: PathBuf,
+    root: Option<PathBuf>,
+    discovering: bool,
     start: Instant,
     end: Option<Instant>,
     generation: RuntimeGeneration,
@@ -64,6 +66,7 @@ impl Attempt {
 
 impl Window {
     fn discard_capture(&mut self) {
+        self.discovering = false;
         if let Some(attempt) = self.attempt.take() {
             attempt.cancel();
         }
@@ -79,7 +82,10 @@ impl Window {
 
     fn invalidate(&mut self, outcome: TurnChanges) {
         self.outcome = Some(outcome);
-        self.discard_capture();
+        // Discovery still needs to identify aliases, even when measurement is lost.
+        if !self.discovering {
+            self.discard_capture();
+        }
         if self.terminal {
             self.seal();
         }
@@ -128,24 +134,83 @@ impl TurnChangesState {
         });
     }
 
+    pub(super) fn forget_workspace(&mut self, workspace: &Path) {
+        self.roots.remove(workspace);
+    }
+
     pub(super) fn cancel_all(&mut self) {
         for window in self.windows.values_mut() {
             window.discard_capture();
         }
         self.windows.clear();
+        self.roots.clear();
+    }
+
+    fn prune(&mut self, continuations: &[(PathBuf, Instant)]) {
+        let mut horizons = HashMap::new();
+        let mut discovering = None;
+        for window in self.windows.values().filter(|window| window.end.is_none()) {
+            advance_horizon(&mut horizons, &window.workspace, window.start);
+            if let Some(root) = window.root.as_deref() {
+                advance_horizon(&mut horizons, root, window.start);
+            }
+            if window.discovering {
+                // A pending discovery can still identify another workspace's root.
+                discovering = Some(
+                    discovering.map_or(window.start, |start: Instant| start.min(window.start)),
+                );
+            }
+        }
+        for (workspace, since) in continuations {
+            advance_horizon(&mut horizons, workspace, *since);
+            if let Some(root) = self.roots.get(workspace) {
+                advance_horizon(&mut horizons, root, *since);
+            }
+        }
+        self.windows.retain(|_, window| {
+            window.end.is_none_or(|end| {
+                window.attempt.is_some()
+                    || discovering.is_some_and(|start| start < end)
+                    || horizons
+                        .get(window.workspace.as_path())
+                        .is_some_and(|start| *start < end)
+                    || window
+                        .root
+                        .as_deref()
+                        .and_then(|root| horizons.get(root))
+                        .is_some_and(|start| *start < end)
+            })
+        });
     }
 }
 
-// Reserve the physical key at admission without invoking Git. The bounded
-// discovery confirms it before dispatch and rejects unsupported scopes.
-fn workspace_key(workspace: &Path) -> PathBuf {
-    let physical = workspace
-        .canonicalize()
-        .unwrap_or_else(|_| workspace.to_owned());
-    physical
-        .ancestors()
-        .find(|path| path.join(".git").exists())
-        .map_or_else(|| physical.clone(), Path::to_owned)
+fn advance_horizon(horizons: &mut HashMap<PathBuf, Instant>, key: &Path, since: Instant) {
+    horizons
+        .entry(key.to_owned())
+        .and_modify(|earliest| *earliest = (*earliest).min(since))
+        .or_insert(since);
+}
+
+fn same_workspace(a: &Path, a_root: Option<&Path>, b: &Path, b_root: Option<&Path>) -> bool {
+    a == b || a_root.is_some_and(|root| root == b || Some(root) == b_root) || b_root == Some(a)
+}
+
+fn has_background_writer(state: &State, workspace: &Path, root: Option<&Path>) -> bool {
+    state.runtimes().any(|(id, runtime)| {
+        runtime
+            .attachment
+            .as_ref()
+            .is_some_and(|attachment| attachment.live_tasks > 0)
+            && state.sessions.get(id).is_some_and(|session| {
+                let other = Path::new(&session.summary.workspace);
+                same_workspace(
+                    workspace,
+                    root,
+                    other,
+                    state.turn_changes.roots.get(other).map(PathBuf::as_path),
+                )
+            })
+    })
 }
 
 fn capture_reason(error: CheckpointError) -> Reason {
@@ -165,16 +230,8 @@ impl Engine {
         workspace: PathBuf,
         autonomous_start: Option<Instant>,
     ) {
-        let root = workspace_key(&workspace);
-        let background = state.runtimes().any(|(id, runtime)| {
-            runtime
-                .attachment
-                .as_ref()
-                .is_some_and(|attachment| attachment.live_tasks > 0)
-                && state.sessions.get(id).is_some_and(|session| {
-                    workspace_key(Path::new(&session.summary.workspace)) == root
-                })
-        });
+        let root = state.turn_changes.roots.get(&workspace).cloned();
+        let background = has_background_writer(state, &workspace, root.as_deref());
         let outcome = if background {
             Some(unavailable(Reason::BackgroundWork))
         } else {
@@ -185,6 +242,7 @@ impl Engine {
             Window {
                 session: session.into(),
                 root,
+                discovering: autonomous_start.is_none(),
                 workspace,
                 start: autonomous_start.unwrap_or_else(Instant::now),
                 end: None,
@@ -232,7 +290,12 @@ impl Engine {
             .iter()
             .filter(|(id, window)| {
                 id.as_str() != turn
-                    && window.root == current.root
+                    && same_workspace(
+                        &window.workspace,
+                        window.root.as_deref(),
+                        &current.workspace,
+                        current.root.as_deref(),
+                    )
                     && window.end.is_none_or(|end| end > current.start)
                     && current.end.is_none_or(|end| end > window.start)
             })
@@ -308,11 +371,15 @@ impl Engine {
             }
             // A queued follow-up can reuse its predecessor's generation.
             window.generation = generation;
-            if stopping || window.outcome.is_some() {
+            if stopping {
+                window.discovering = false;
                 return;
             }
             let Some(store) = store else {
-                window.outcome = Some(unavailable(Reason::CaptureFailed));
+                window.discovering = false;
+                window
+                    .outcome
+                    .get_or_insert_with(|| unavailable(Reason::CaptureFailed));
                 return;
             };
             let attempt = super::id();
@@ -325,12 +392,61 @@ impl Engine {
         };
         drop(engine);
         let worker_budget = budget.clone();
+        let worker_scope = (weak.clone(), turn.to_owned(), attempt.clone());
         let mut worker = tokio::task::spawn_blocking(move || {
+            let (weak, turn, attempt) = worker_scope;
             let repo = GitRepository::discover_for_turn(&workspace, &worker_budget)
                 .map_err(capture_reason)?
                 .ok_or(Reason::NonGit)?;
-            let captured = store.capture(&repo, &worker_budget).map_err(capture_reason);
-            Ok::<_, Reason>((repo, captured))
+            {
+                let engine = weak.upgrade().map(Self).ok_or(Reason::CaptureFailed)?;
+                let mut state = engine.0.lock_state().map_err(|_| Reason::CaptureFailed)?;
+                if state.closing {
+                    return Err(Reason::CaptureFailed);
+                }
+                let window = state
+                    .turn_changes
+                    .windows
+                    .get_mut(&turn)
+                    .filter(|window| before_attempt(window, generation, &attempt))
+                    .ok_or(Reason::CaptureFailed)?;
+                let root = repo.root();
+                window.root = Some(root.to_owned());
+                window.discovering = false;
+                state
+                    .turn_changes
+                    .roots
+                    .insert(workspace.clone(), root.to_owned());
+
+                // Publish the physical identity before capture, which can fail or time out.
+                let mut confirmed = vec![turn.clone()];
+                for (id, window) in &mut state.turn_changes.windows {
+                    if window.workspace == workspace && window.root.is_none() {
+                        window.root = Some(root.to_owned());
+                        confirmed.push(id.clone());
+                    }
+                }
+                for id in confirmed {
+                    engine.detect_turn_overlap(&mut state, &id);
+                }
+                if has_background_writer(&state, &workspace, Some(root)) {
+                    let window = state
+                        .turn_changes
+                        .windows
+                        .get_mut(&turn)
+                        .expect("registered window");
+                    if window.outcome != Some(TurnChanges::Ambiguous) {
+                        window.invalidate(unavailable(Reason::BackgroundWork));
+                    }
+                }
+                if state.turn_changes.windows[&turn].outcome.is_some() {
+                    return Err(Reason::CaptureFailed);
+                }
+            }
+            let checkpoint = store
+                .capture(&repo, &worker_budget)
+                .map_err(capture_reason)?;
+            Ok((repo, checkpoint))
         });
         let result = tokio::select! {
             biased;
@@ -357,28 +473,19 @@ impl Engine {
             drop(state);
             return;
         };
-        if window.terminal
-            || window.generation != generation
-            || window
-                .attempt
-                .as_ref()
-                .is_none_or(|current| current.id != attempt)
-        {
+        if !before_attempt(window, generation, &attempt) {
             drop(state);
             return;
         }
         window.attempt = None;
-        match result {
-            Ok((repo, captured)) => {
-                window.root = repo.root().to_owned();
-                match captured {
-                    Ok(checkpoint) => window.before = Some((repo, checkpoint)),
-                    Err(reason) => window.outcome = Some(unavailable(reason)),
-                }
-                engine.detect_turn_overlap(&mut state, turn);
+        window.discovering = false;
+        if window.outcome.is_none() {
+            match result {
+                Ok((repo, checkpoint)) => window.before = Some((repo, checkpoint)),
+                Err(reason) => window.outcome = Some(unavailable(reason)),
             }
-            Err(reason) => window.outcome = Some(unavailable(reason)),
         }
+        drop(state);
     }
 
     pub(super) fn turn_changes_at_terminal(
@@ -504,6 +611,7 @@ impl Engine {
             window.seal();
             window.attempt = None;
             engine.save_turn_changes(&mut state, &session, &turn, outcome);
+            Self::prune_turn_changes(&mut state);
         });
     }
 
@@ -511,12 +619,29 @@ impl Engine {
         state: &mut State,
         session: &str,
         generation: RuntimeGeneration,
+        waiting: Option<&str>,
     ) {
-        for window in state.turn_changes.windows.values_mut() {
-            if window.session == session && window.generation == generation && !window.terminal {
+        for (turn, window) in &mut state.turn_changes.windows {
+            if window.session == session
+                && window.generation == generation
+                && !window.terminal
+                && Some(turn.as_str()) != waiting
+            {
                 window.seal();
             }
         }
+    }
+
+    pub(super) fn prune_turn_changes(state: &mut State) {
+        let continuations: Vec<_> = state
+            .runtimes()
+            .filter_map(|(id, runtime)| {
+                let since = runtime.attachment.as_ref()?.continuation_since?;
+                let session = state.sessions.get(id)?;
+                Some((PathBuf::from(&session.summary.workspace), since))
+            })
+            .collect();
+        state.turn_changes.prune(&continuations);
     }
 
     pub(super) fn background_writer_observed(
@@ -528,11 +653,16 @@ impl Engine {
         let Some(session) = state.sessions.get(session) else {
             return;
         };
-        let root = workspace_key(Path::new(&session.summary.workspace));
+        let workspace = Path::new(&session.summary.workspace);
+        let root = state
+            .turn_changes
+            .roots
+            .get(workspace)
+            .map(PathBuf::as_path);
         let mut pending = Vec::new();
         for (turn, window) in &mut state.turn_changes.windows {
             if window.end.is_none()
-                && window.root == root
+                && same_workspace(workspace, root, &window.workspace, window.root.as_deref())
                 && (turn != origin || window.terminal)
                 && window.outcome != Some(TurnChanges::Ambiguous)
             {
@@ -545,6 +675,7 @@ impl Engine {
         for (session, turn) in pending {
             self.save_turn_changes(state, &session, &turn, unavailable(Reason::BackgroundWork));
         }
+        Self::prune_turn_changes(state);
     }
 
     fn save_turn_changes(
@@ -566,6 +697,15 @@ impl Engine {
             Err(error) => self.fail_storage_read(state, &error),
         }
     }
+}
+
+fn before_attempt(window: &Window, generation: RuntimeGeneration, attempt: &str) -> bool {
+    !window.terminal
+        && window.generation == generation
+        && window
+            .attempt
+            .as_ref()
+            .is_some_and(|current| current.id == attempt)
 }
 
 fn current_attempt<'a>(
@@ -614,4 +754,46 @@ fn turn_update(
         session_id: session.summary.id.clone(),
         turn: saved,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settled_windows_expire_after_the_last_possible_continuation() {
+        let mut state = TurnChangesState::default();
+        let workspace = PathBuf::from("/workspace");
+        let alias = PathBuf::from("/workspace-alias");
+        state.roots.insert(alias.clone(), workspace.clone());
+        let base = Instant::now();
+        let generation = RuntimeGeneration::next();
+
+        for position in 0..10 {
+            let start = base + Duration::from_secs(position * 2);
+            state.windows.insert(
+                position.to_string(),
+                Window {
+                    session: "session".into(),
+                    workspace: workspace.clone(),
+                    root: Some(workspace.clone()),
+                    discovering: false,
+                    start,
+                    end: Some(start + Duration::from_secs(1)),
+                    generation,
+                    terminal: true,
+                    outcome: Some(unavailable(Reason::MissingBaseline)),
+                    before: None,
+                    attempt: None,
+                },
+            );
+            state.prune(&[(alias.clone(), start)]);
+            assert_eq!(state.windows.len(), 1);
+            assert!(state.windows.contains_key(&position.to_string()));
+        }
+
+        // Once the last attachment closes, even its most recent interval can go.
+        state.prune(&[]);
+        assert!(state.windows.is_empty());
+    }
 }

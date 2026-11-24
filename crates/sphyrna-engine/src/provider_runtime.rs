@@ -51,6 +51,8 @@ pub(super) struct Attachment {
     pub(super) identity: Option<LaunchIdentity>,
     pub(super) stale: bool,
     pub(super) last_verified_turn: Option<Turn>,
+    // Only work observed after the previous driven Turn can lead the next one.
+    pub(super) continuation_since: Option<std::time::Instant>,
     // Sequence breaks ties when several Turns settle at the same clock instant.
     pub(super) quiet_since: Option<(Instant, u32)>,
     wake: Arc<Notify>,
@@ -248,6 +250,7 @@ impl Engine {
                     identity,
                     stale: false,
                     last_verified_turn: None,
+                    continuation_since: None,
                     quiet_since: None,
                     wake,
                     next: None,
@@ -622,6 +625,13 @@ impl Engine {
 
     pub(super) fn settle_runtime_turn(&self, state: &mut State, session_id: &str, turn_id: &str) {
         let sequence = state.sequence;
+        let autonomous = state
+            .sessions
+            .get(session_id)
+            .and_then(|session| session.detail.turns.last())
+            .is_some_and(|turn| {
+                turn.id == turn_id && turn.origin == sphyrna_contracts::TurnOrigin::Provider
+            });
         let Some(runtime) = state.runtime_mut(session_id) else {
             return;
         };
@@ -632,10 +642,21 @@ impl Engine {
         let Some(attachment) = &mut runtime.attachment else {
             return;
         };
-        if runtime.shutdown.is_none() {
+        if attachment
+            .last_verified_turn
+            .as_ref()
+            .is_some_and(|turn| autonomous || turn.id == turn_id)
+        {
+            attachment.continuation_since = Some(std::time::Instant::now());
+        }
+        let reusable = runtime.shutdown.is_some();
+        if reusable {
+            attachment.quiet_since = Some((Instant::now(), sequence));
+        }
+        Self::prune_turn_changes(state);
+        if !reusable {
             return;
         }
-        attachment.quiet_since = Some((Instant::now(), sequence));
         if self.maybe_close_after_stop_all(state, session_id) {
             return;
         }
@@ -919,16 +940,20 @@ impl Engine {
                 break;
             }
         }
-        if !cleanup_failed && error.is_none() {
-            Self::close_unconfirmed_change_windows(&mut state, id, generation);
-        }
         let mut runtime = state.take_runtime(id).expect("generation was checked");
-        state.finishing_runtimes.retain(|task| !task.is_finished());
-        state.finishing_runtimes.extend(runtime.task.take());
         let next = runtime
             .attachment
             .take()
             .and_then(|attachment| attachment.next);
+        if !cleanup_failed && error.is_none() {
+            // The admitted follow-up still owns its window when it moves to
+            // a new generation. Only the old generation's completed work ends.
+            let waiting = next.as_ref().map(|turn| turn.id.as_str());
+            Self::close_unconfirmed_change_windows(&mut state, id, generation, waiting);
+        }
+        Self::prune_turn_changes(&mut state);
+        state.finishing_runtimes.retain(|task| !task.is_finished());
+        state.finishing_runtimes.extend(runtime.task.take());
         if let (Some(next), Some(turn)) = (next, runtime.turn.take())
             && !Self::storage_failed(&state)
         {
