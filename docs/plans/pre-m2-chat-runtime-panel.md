@@ -176,9 +176,10 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   current summary of GEN-245. It reviews each part on the assembled app before
   the part goes to the owner.
 - **Assignment by the owner (2026-11-24):** exploration and engine work go to
-  GPT-6.2 Sol at medium effort as subagents; design work goes to Claude Opus
-  5.5 at medium effort, with the lead taking the critical design points
-  itself. This assigns work; it grants no scope beyond D-62.
+  GPT-6.2 Sol as subagents; design work goes to Claude Opus 5.5, with the lead
+  taking the critical design points itself. Both started at medium effort;
+  later the same day the owner raised both to high, after the first fixtures
+  read as coarse. This assigns work; it grants no scope beyond D-62.
 - **Path owners:** engine, runtime and adapters in `crates/sphyrna-runtime/`,
   `crates/sphyrna-engine/`, `crates/sphyrna-codex/`, `crates/sphyrna-claude/`,
   `crates/sphyrna-contracts/` and `apps/desktop/src-tauri/`; interface state,
