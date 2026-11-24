@@ -40,6 +40,9 @@ import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
 import { chatScroll } from './chat-scroll.mjs'
 import { pagingSmoke } from './paging-smoke.mjs'
 import { workspaceChanges } from './workspace-changes.mjs'
+import { workspaceFiles } from './workspace-files.mjs'
+import { turnChanges } from './turn-changes.mjs'
+import { backgroundTasksUi } from './background-tasks-ui.mjs'
 import { largeContent, retainedLargeOutput } from './large-content.mjs'
 import { historyReadRetry } from './history-read-retry.mjs'
 import {
@@ -885,6 +888,11 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         for (const [, state] of titleSettingsFixtures) await fixture(settingsFixture, state)
       } else if (selection === 'editor-links') {
         for (const [, state] of editorFixtures) await fixture('attachments/attachments', state)
+      } else if (selection === 'workspace-files') {
+        for (const state of ['tree', 'fileWrapped', 'fileMarkdownPreview', 'fileImage', 'fileLarge']) {
+          await fixture('files-panel/files', state)
+        }
+        for (const state of ['openPage', 'overflow480']) await fixture('side-panel/panel-tabs', state)
       } else {
         const selectedFixtures =
           comparison?.fixtures ??
@@ -1215,6 +1223,20 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'local-error-log')
       assert.deepEqual(app.result.missingPairs ?? [], [])
     })
+  }
+  if (only === 'workspace-files') {
+    await scenario('workspace-files', 'editor-links', async (app) => {
+      await workspaceFiles(app, (name) => shot(app, name))
+      await captureFixtures(app, 'workspace-files')
+    })
+  }
+  if (only === 'turn-changes') {
+    await scenario('turn-changes', 'approval-file', (app) => turnChanges(app, (name) => shot(app, name)))
+  }
+  if (only === 'background-tasks-ui') {
+    await scenario('background-tasks-ui', 'multiplexed-background', (app) =>
+      backgroundTasksUi(app, (name, options) => shot(app, name, options))
+    )
   }
   if (only === 'editor-links') {
     await scenario('editor-links', 'editor-links', async (app) => {

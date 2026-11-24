@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict'
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
+import { showChanges, until } from './codex-app.mjs'
+import { commitWorkspaceBaseline } from './workspace-changes.mjs'
+
+const codePath = 'src/nested/hello.ts'
+const linkPath = 'specs/field notes:phase#draft.txt'
+const codeLines = Array.from({ length: 30 }, (_, i) =>
+  i % 2 === 0 ? `// Example ${i + 1}` : `export const example${i + 1}: number = ${i + 1}`
+)
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOwi6wAAAHoARBc+Oq2AAAAAElFTkSuQmCC',
+  'base64'
+)
+
+async function prepareWorkspace(workspace) {
+  for (const path of [dirname(codePath), dirname(linkPath), 'docs', 'assets'])
+    await mkdir(join(workspace, path), { recursive: true })
+  const write = (path, content) => writeFile(join(workspace, path), content)
+  await Promise.all([
+    write(codePath, codeLines.join('\n')),
+    write(
+      'docs/notes.md',
+      '# Workspace notes\n\n- First note\n- Second note\n\n![External](https://example.invalid/blocked.png)\n'
+    ),
+    write('assets/sample.png', png),
+    write('binary.bin', Buffer.from([0, 1, 2, 0, 255])),
+    write('large.txt', 'A line in the plain-text workspace preview.\n'.repeat(30000)),
+    write('.gitignore', '.codex/\nignored.log\n'),
+    write('ignored.log', 'Ignored workspace log\n'),
+    write('removed.txt', 'This tracked file will be deleted.\n'),
+    write(linkPath, Array.from({ length: 12 }, (_, i) => `Field note ${i + 1}`).join('\n')),
+    symlink('docs/notes.md', join(workspace, 'shortcut'))
+  ])
+  commitWorkspaceBaseline(workspace)
+  await write(codePath, codeLines.join('\n').replace('// Example 1', '// Modified workspace example'))
+  await rm(join(workspace, 'removed.txt'))
+}
+
+const fileViewer = '[data-slot="file-viewer"]'
+const panelTab = (id) => `[data-slot="panel-tabs"] button[data-panel-tab=${JSON.stringify(id)}]`
+const pathTab = (path) => `[data-slot="panel-tabs"] button[data-panel-tab][title=${JSON.stringify(path)}]`
+const tree = '[role="tree"]'
+
+async function openTreePath(browser, ...parts) {
+  const files = browser.$(panelTab('files'))
+  if ((await files.getAttribute('aria-current')) !== 'page') await files.click()
+  for (const [index, name] of parts.entries()) {
+    const row = treeRow(browser, name)
+    await row.waitForDisplayed()
+    if (index === parts.length - 1 || (await row.getAttribute('aria-expanded')) !== 'true') await row.click()
+  }
+}
+
+const treeRow = (browser, name) => browser.$(tree).$(`[role="treeitem"][title="${name}"]`)
+
+async function displayedFile(browser, path) {
+  await browser.$(`${pathTab(path)}[aria-current="page"]`).waitForDisplayed()
+  const viewer = browser.$(fileViewer)
+  await viewer.$(`[title=${JSON.stringify(path)}]`).waitForDisplayed()
+  return viewer
+}
+
+export async function workspaceFiles(app, capture) {
+  const { browser, workspace } = app
+  await prepareWorkspace(workspace)
+  await app.setup()
+  await app.send('Show the positioned workspace file references')
+  await app.approval()
+  await app.choose('Run once')
+  await app.gate('resolution')
+  await app.terminal('completed', { expand: false })
+  const { session } = await app.identity()
+
+  await browser.$('button[aria-label="Show side panel"]').click()
+  const chooser = browser.$('[data-slot="panel-open-page"]')
+  await chooser.waitForDisplayed()
+  await chooser.$('button*=Changes').waitForDisplayed()
+  const files = chooser.$('button*=Files')
+  await until(async () => (await files.getText()).includes(basename(workspace)), 'Files tile names the workspace')
+  await capture('workspace-files-open-page')
+  await files.click()
+  await browser.$(tree).waitForDisplayed()
+  await openTreePath(browser, 'src')
+  await openTreePath(browser, 'nested')
+  for (const folder of ['src', 'nested'])
+    await treeRow(browser, folder).$('[title="Contains changes"]').waitForDisplayed()
+  for (const [name, status, mark] of [
+    ['hello.ts', 'Modified', 'M'],
+    ['removed.txt', 'Deleted', 'D']
+  ]) {
+    const decoration = treeRow(browser, name).$(`[title="${status}"]`)
+    await decoration.waitForDisplayed()
+    assert.match(await decoration.getText(), new RegExp(`^${mark}`))
+  }
+  const shortcut = treeRow(browser, 'shortcut')
+  assert.match(await shortcut.getText(), /Unavailable/)
+  assert.equal(await shortcut.getAttribute('aria-disabled'), 'true')
+  const ignored = treeRow(browser, 'ignored.log')
+  await ignored.waitForDisplayed()
+  assert.match(await ignored.getProperty('textContent'), /, ignored/)
+  await capture('workspace-files-tree')
+
+  await openTreePath(browser, 'hello.ts')
+  const code = await displayedFile(browser, codePath)
+  const renderedLines = await until(
+    () =>
+      browser.execute(() => {
+        const root = document.querySelector('[data-slot="file-viewer"] diffs-container')?.shadowRoot
+        const rows = [...(root?.querySelectorAll('[data-line]') ?? [])].map((line) => Number(line.dataset.line))
+        return rows.includes(30) && rows
+      }),
+    'Pierre renders the entire 30-line TypeScript file'
+  )
+  assert.deepEqual(
+    renderedLines,
+    codeLines.map((_, i) => i + 1)
+  )
+  const wrap = code.$('button[aria-label="Wrap lines"]')
+  assert.equal(await wrap.getAttribute('aria-pressed'), 'false')
+  await wrap.click()
+  await until(async () => (await wrap.getAttribute('aria-pressed')) === 'true', 'code wrapping enabled')
+  await capture('workspace-files-code')
+
+  await openTreePath(browser, 'docs', 'notes.md')
+  const markdown = await displayedFile(browser, 'docs/notes.md')
+  await markdown.$('button[aria-label="Preview Markdown"]').click()
+  await markdown.$('h3=Workspace notes').waitForDisplayed()
+  assert.deepEqual(await markdown.$$('li').map((item) => item.getText()), ['First note', 'Second note'])
+  assert.match(await markdown.getText(), /External/)
+  assert.equal(await markdown.$('img[src^="http"]').isExisting(), false)
+  await capture('workspace-files-markdown')
+
+  await openTreePath(browser, 'assets', 'sample.png')
+  const image = await displayedFile(browser, 'assets/sample.png')
+  await until(
+    () => browser.execute(() => document.querySelector('[data-slot="file-viewer"] img')?.naturalWidth > 0),
+    'PNG decoded in the file viewer'
+  )
+  assert.match(await image.$('figcaption').getText(), /1 × 1/)
+  await capture('workspace-files-image')
+
+  await openTreePath(browser, 'binary.bin')
+  const binary = await displayedFile(browser, 'binary.bin')
+  await until(async () => (await binary.getText()).includes('Binary file,'), 'binary file notice')
+  await openTreePath(browser, 'large.txt')
+  const large = await displayedFile(browser, 'large.txt')
+  await until(async () => (await large.$('[role="status"]').getText()).includes('as plain text'), 'large-file banner')
+  await capture('workspace-files-large')
+
+  const link = browser.$(`button[aria-label="Open ${linkPath}, line 7, column 3 in the side panel"]`)
+  await link.click()
+  await displayedFile(browser, linkPath)
+  await until(
+    () =>
+      browser.execute(() => {
+        const root = document.querySelector('[data-slot="file-viewer"] diffs-container')?.shadowRoot
+        return root?.querySelector('[data-line="7"][data-selected-line]')?.textContent.includes('Field note 7')
+      }),
+    'assistant link highlights line 7'
+  )
+  assert.equal(await browser.$('[data-slot="editor-attempt"]').isExisting(), false)
+
+  await browser.$('[data-slot="panel-tabs"] button[aria-label="New tab"]').click()
+  await showChanges(browser)
+  const change = browser.$('[data-slot="changes-panel"] [data-change-path="approved.txt"]')
+  await change.waitForDisplayed()
+  await change.$('button[aria-label="Open approved.txt"]').click()
+  await displayedFile(browser, 'approved.txt')
+
+  const tabIds = (driver) =>
+    driver.$$('[data-slot="panel-tabs"] button[data-panel-tab]').map((tab) => tab.getAttribute('data-panel-tab'))
+  const expectedTabs = [
+    'files',
+    ...[codePath, 'docs/notes.md', 'assets/sample.png', 'binary.bin', 'large.txt', linkPath].map(
+      (path) => `file:${path}`
+    ),
+    'changes',
+    'file:approved.txt'
+  ]
+  assert.deepEqual(await tabIds(browser), expectedTabs)
+  await app.close()
+  await app.open()
+  await app.selectSession(session, { expand: false })
+  await displayedFile(app.browser, 'approved.txt')
+  await until(
+    () =>
+      app.browser.execute(() => {
+        const root = document.querySelector('[data-slot="file-viewer"] diffs-container')?.shadowRoot
+        return root?.querySelector('[data-line="1"]')?.textContent.trimEnd() === 'approved'
+      }),
+    'restored active file reopens its real contents'
+  )
+  assert.deepEqual(await tabIds(app.browser), expectedTabs)
+  app.result.assertions.push(
+    'Files shows real Git decorations and unavailable symlinks; previews code, inert Markdown images, a decoded PNG, binary and large text; opens positioned assistant links and Changes rows in tabs; restores the ordered tabs and active file after restart.'
+  )
+}

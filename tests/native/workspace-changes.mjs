@@ -14,6 +14,22 @@ function runGit(workspace, args, input) {
     input
   })
 }
+export function commitWorkspaceBaseline(workspace) {
+  runGit(workspace, ['init', '-q', '-b', 'native-workspace'])
+  runGit(workspace, ['add', '.'])
+  runGit(workspace, [
+    '-c',
+    'user.name=Sphyrna native fixture',
+    '-c',
+    'user.email=test@example.invalid',
+    '-c',
+    'commit.gpgSign=false',
+    'commit',
+    '-qm',
+    'Native disposable baseline'
+  ])
+}
+
 function git(app, ...args) {
   return runGit(app.workspace, args)
 }
