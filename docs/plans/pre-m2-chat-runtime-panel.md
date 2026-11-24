@@ -230,66 +230,69 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 
 ## Implementation review
 
-- **Review required for Files, conversation links and reply images.** The
-  renderer opens Files and Changes paths in the viewer and routes conversation
-  file links to a tab or the committed General editor destination. A failed
-  first folder read has an inline Retry, and an initially missing file can
-  be retried in its tab. Reply images share the confined read boundary and
-  render only verified raster data. Scripted desktop tests cover routing,
-  save failure and Retry, range and column delivery, and image preview.
-  Native WebKit interaction, comparison and performance evidence are
-  outstanding. See [workspace files](../specs/workspace-files.md#implementation-slices-and-checks).
+- **State:** `no blocking findings` across Phases 1–4 (`d76d8b7..15d3e774`) on
+  assembled `main`. All implementation slices of `GEN-245` are built, reviewed
+  independently (code/security and visual design), and fixed on `main`:
+  - History repairs (`46b75be`, `8702b51`) and engine slices 1–7 (`d76d8b7..5461b15`,
+    `GEN-248` Done).
+  - Timeline Turn line, canvas tables and live/settled tool wording (`c7ce104`,
+    `1f226b2`, `GEN-249`).
+  - Background tasks UI and Session inspector (`9c546627`, `4bf0c061`, `21233531`,
+    `1f2f7431`, `861bed5e`, `GEN-71`, `GEN-255`).
+  - Per-Turn changed files spec, incremental checkpoint capture (`<500 ms` on a
+    1,055-file clone), engine coordination and `TurnChangesLine` (`407ac80d`,
+    `d2ae1163`, `a67580d9`, `d9434f0b`, `e44d8058`, `b82377ea`, `GEN-251`).
+  - Tabbed side panel, confined workspace reads, windowed Files tree, monochrome
+    `CodeView` file viewer, conversation file link routing + General `"Open file
+    links in"` setting, and confined reply image previews (`a07ea5d3`, `fb0b2881`,
+    `660a06f5`, `8ba093c7`, `bd2fc02f`, `15d3e774`, `GEN-253`, `GEN-85`).
+- **Reviews completed (2026-11-24 / 2026-11-25):**
+  - **Design drawings:** independent review on 2026-11-24; broken and inconsistent
+    states fixed in `7c427ac` (`GEN-250` Done).
+  - **Engine slices 1–7 (`679a9a28..94784de8`):** independent review by GPT-6.2 Sol
+    (`medium`) found P0 Claude stale-attachment prompt guard, P1 shared Codex
+    Stop-all confirmation, and P2 queue `waitingForBackgroundTasks` staleness; all
+    fixed in `5461b158`.
+  - **Phase 1 & 2 Design Review (`21233531`, `GEN-249`, `GEN-71`, `GEN-255`):**
+    independent review by Claude Opus 5.5 (`high`, headless Chrome light/dark)
+    found 3 must-fix and 5 polish screen-wiring gaps; all fixed in `1f2f7431`,
+    plus owner-approved `failed > background > done` sidebar priority in `861bed5e`.
+  - **Phase 3 & 4 Code & Security Review (`8ba093c7`, `GEN-251`, `GEN-253`, `GEN-85`):**
+    independent review by GPT-6.2 Sol (`medium`) found no P0 issues, 6 P1 issues
+    (off-lock `workspace_key` resolution and settled window pruning in
+    `turn_changes.rs`, foreign linked-worktree `.git` marker hardening, client
+    binding-change reset, cross-Session workspace settlement invalidation, and a
+    20,000-entry LRU directory cache cap) and 1 P2 issue (retrying failed mounted
+    chat images on invalidation); all fixed with regression tests in `b82377ea`
+    and `bd2fc02f`.
+  - **Phase 3 & 4 Design Review (`8ba093c7`, `GEN-251`, `GEN-253`, `GEN-85`):**
+    independent review by Claude Opus 5.5 (`high`, headless Chrome 480/320 px,
+    light/dark) caught low-contrast grayscaled Pierre tokens (`2.74:1`), blue
+    selected gutter numbers, a trailing-newline extra line number, plain-row tree
+    listing actions, invisible symlink unavailable markers, and Retry on
+    `folderLimit`; all fixed with registered monochrome tokens (`5.49:1+` comments,
+    `10.82:1+` code), exact line counts, proper listing/error/unavailable rows,
+    hover/focus Changes Open button, inline scan-limit editor button, and new
+    fixture states in `15d3e774`.
+- **Remaining before M1 acceptance (`GEN-29`):**
+  - Focused native macOS/WebKit behavior and visual parity checks for `GEN-249`,
+    `GEN-71`, `GEN-255`, `GEN-251`, `GEN-253`, and `GEN-85` (awaiting owner
+    window permission under D-48), plus owner review of the new non-`7c427ac`
+    fixture states (`treeListing`, `fileHighlighted`, `fileBeyondScanLimit`).
+  - Release performance measurement (`GEN-62`, needs owner word).
+  - Installed-provider limits recorded on `GEN-248` and installed VS Code/Cursor
+    positioning noted in `docs/specs/editor-links.md`.
 
-- **State:** `no blocking findings` for engine slices 1–7 (`d76d8b7..5461b15`);
-  parts 4, 7, 8 and the remaining timeline parity check are not yet built or
-  reviewed. On `main`: the history repairs (`46b75be`, `8702b51`), engine slices
-  1 to 7 (`d76d8b7`..`7794d3e`), the `GEN-251` spec (`407ac80`), the `GEN-249`
-  timeline Turn line, canvas tables and live/settled tool wording (`c7ce104`,
-  `1f226b2`), and the independent review fixes (`5461b15`): a follow-up uses the
-  Session's live runtime (30 minutes quiet, at most 5 quiet Claude runtimes),
-  Codex shares one app-server per instance, two Sessions can work concurrently
-  in the same folder (`c049b14`, `55e3f5a`), and background tasks plus
-  provider-origin continuations are verified on scripted and installed Codex
-  and Claude.
-- **Last review:**
-  - Design drawings: independent review on 2026-11-24; broken and inconsistent
-    states fixed in `7c427ac`.
-  - Engine slices 1–7 (`679a9a28..94784de8`): independent read-only review on
-    2026-11-24 by GPT-6.2 Sol (`medium`, Codex), coordinated by Gemini 4 Neon
-    (Antigravity, thread `f70a01fe-162b-4c28-b3eb-e422cc0b74d7`). Found three
-    issues: P0 Claude missing write-time prompt guard on stale attachments, P1
-    shared Codex Stop-all fallback reporting `stopped` without confirming
-    `thread/backgroundTerminals/clean`, and P2 queue mutations leaving
-    `waitingForBackgroundTasks` stale in `sessionControlChanged`. All three were
-    fixed with failing-first regression tests in `5461b158` and verified with
-    15/15 quick checks on assembled `main`
-    (`artifacts/check/2026-11-24T19-14-49.002Z`).
-- **Open findings:**
-  - From the design review, left for the UI builds: the wide table now has a
-    focusable scrolling region and an edge cue in source (native check pending);
-    the popover's static rows need selectable text (Phase 2); the held queued
-    message needs to preserve attachments and captions from the approved tray
-    (Phase 2); and hover, focus and motion were not seen in pictures.
-  - Known installed-provider limits recorded on `GEN-248`: switching to a
-    different installed Claude model or effort has scripted coverage only, and
-    shared Codex post-crash startup reaping relies on the shared durable
-    ownership record tests rather than a separate crash-relaunch artifact.
+## Phase progress · 2026-11-25
 
-## Phase progress · 2026-11-24
-
-- **Phase 1 complete on `main` (`5461b158`, 15/15 quick checks at
-  `artifacts/check/2026-11-24T19-14-49.002Z`).** Landed `docs/specs/turn-changes.md`
-  (`407ac80d`, `GEN-251`), finished approved live/settled tool run summary
-  wording (`1f226b2b`, `GEN-249`), completed the independent engine review of
-  slices 1–7 and fixed all three findings (`5461b158`), and closed `GEN-248`.
-- **Phase 2 active (`GEN-71` UI + `GEN-255` Session inspector).** Package 2A
-  wires the engine-to-client background tasks seam (`Turn.backgroundTaskId`,
-  `SessionControlState` checkout/task flags, `BackgroundTasksSource` and
-  scripted app tests); Package 2B follows on top to connect `BackgroundTaskRow`,
-  `BackgroundTaskEndLine`, sidebar `background` state, held `QueuedMessages`
-  and `SessionInspector`.
-- **Conversation and Files.** Phase 3 connects `GEN-251` per-Turn changed
-  files. Phase 4 connects the tabbed side panel, Files, conversation links and
-  the inline image previews (`GEN-253` / `GEN-85`). Phase 5 covers final review,
-  `GEN-62` measurement and `GEN-29` M1 acceptance. Native visual parity comparisons
-  wait for owner window permission (D-48).
+- **Phase 1 complete on `main` (`5461b158`).** `GEN-248` closed Done; `GEN-249`
+  tool run wording complete in code.
+- **Phase 2 complete on `main` (`861bed5e`).** `GEN-71` UI and `GEN-255` Session
+  inspector built, Opus-reviewed and fixed.
+- **Phase 3 complete on `main` (`b82377ea`).** `GEN-251` per-Turn changed files
+  built, optimized to `<500 ms` capture, and hardened off-lock with window pruning.
+- **Phase 4 complete on `main` (`15d3e774`).** `GEN-253` and `GEN-85` Slices 1–4
+  plus reply image previews built, hardened, and Opus-adjusted.
+- **Phase 5 (Verification & Handoff).** Assembled quick check and Linear sync
+  complete; native visual parity windows (D-48), `GEN-62` release measurement,
+  owner visual review, and `GEN-29` M1 acceptance await owner go-ahead.
