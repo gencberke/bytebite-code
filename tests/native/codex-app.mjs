@@ -312,7 +312,9 @@ export class CodexApp {
   }
   async send(prompt = `Read fixture.txt and finish the ${this.id} fixture.`) {
     await this.browser.$('textarea[aria-label="Message"]').setValue(prompt)
-    await this.browser.$('button[aria-label="Send"]').click()
+    const send = this.browser.$('button[aria-label="Send"]')
+    await send.waitForEnabled()
+    await send.click()
     await until(async () => await this.browser.$('[data-turn-status]').isExisting(), 'first Turn created')
   }
   state() {
