@@ -17,6 +17,10 @@ struct Harness {
 }
 impl Harness {
     fn new(scenario: &str) -> Self {
+        Self::with_instances(scenario, false)
+    }
+
+    fn with_instances(scenario: &str, separate_instance: bool) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new().unwrap();
         let executable = dir.path().join("codex");
@@ -35,20 +39,32 @@ impl Harness {
             |path: &std::path::Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
         std::fs::write(&executable,format!("#!/bin/sh\nexport SPHYRNA_CODEX_SCENARIO='{scenario}'\nexport SPHYRNA_CODEX_CONTROL_DIR={}\nexec {} \"$@\"\n",quote(dir.path()),quote(&binary))).unwrap();
         std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let engine = Engine::open(
-            dir.path().into(),
-            Arc::new(CodexProvider::new(executable)),
-            dir.path().join("store"),
-        );
+        let provider = Arc::new(CodexProvider::new(executable));
+        let mut providers =
+            sphyrna_engine::ProviderRegistry::new("default", provider.clone()).unwrap();
+        if separate_instance {
+            providers.register("separate", provider).unwrap();
+        }
+        let engine =
+            Engine::open_with_registry(dir.path().into(), providers, dir.path().join("store"));
         Self { engine, dir }
     }
     async fn wait(&self, predicate: impl Fn(&Snapshot) -> bool) -> Snapshot {
+        self.wait_with_timeout(Duration::from_secs(5), predicate)
+            .await
+    }
+
+    async fn wait_with_timeout(
+        &self,
+        limit: Duration,
+        predicate: impl Fn(&Snapshot) -> bool,
+    ) -> Snapshot {
         let mut subscription = self.engine.subscribe();
         let initial = self.engine.snapshot();
         if predicate(&initial) {
             return initial;
         }
-        timeout(Duration::from_secs(5), async {
+        timeout(limit, async {
             loop {
                 subscription.events.recv().await.unwrap();
                 let s = self.engine.snapshot();
@@ -113,14 +129,18 @@ impl Harness {
         );
     }
     fn answers(&self) -> Vec<serde_json::Value> {
-        std::fs::read_to_string(self.dir.path().join("peer.jsonl"))
-            .unwrap()
-            .split_inclusive('\n')
-            .filter(|line| line.ends_with('\n'))
-            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
-            .filter(|v| v["stage"] == "answer")
-            .collect()
+        journal(self.dir.path(), "answer")
     }
+}
+
+fn journal(dir: &std::path::Path, stage: &str) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(dir.join("peer.jsonl"))
+        .unwrap_or_default()
+        .split_inclusive('\n')
+        .filter(|line| line.ends_with('\n'))
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|event| event["stage"] == stage)
+        .collect()
 }
 
 #[tokio::test]
@@ -219,12 +239,12 @@ async fn mcp_allow_once_overrides_persistent_defaults() {
 #[tokio::test]
 async fn unsupported_mcp_requests_are_declined_and_the_turn_finishes() {
     for (scenario, reason) in [
-        ("mcp-approval-input", "requires form input"),
-        ("mcp-approval-url", "needs a URL"),
-        ("mcp-approval-unnamed", "has no server name"),
-        ("mcp-approval-no-turn", "has no matching live Turn"),
-        ("mcp-approval-wrong-turn", "has no matching live Turn"),
-        ("mcp-approval-wrong-thread", "has no matching live Turn"),
+        ("mcp-approval-input", Some("requires form input")),
+        ("mcp-approval-url", Some("needs a URL")),
+        ("mcp-approval-unnamed", Some("has no server name")),
+        ("mcp-approval-no-turn", None),
+        ("mcp-approval-wrong-turn", None),
+        ("mcp-approval-wrong-thread", None),
     ] {
         let h = Harness::new(scenario);
         h.start().await;
@@ -235,11 +255,18 @@ async fn unsupported_mcp_requests_are_declined_and_the_turn_finishes() {
         let notice = session
             .items
             .iter()
-            .find(|item| item.kind == sphyrna_contracts::ItemKind::Notice)
-            .expect("a visible decline receipt");
-        assert!(notice.completed);
-        assert!(notice.text.starts_with("Codex declined an MCP request."));
-        assert!(notice.text.contains(reason), "{scenario}: {}", notice.text);
+            .find(|item| item.kind == sphyrna_contracts::ItemKind::Notice);
+        if let Some(reason) = reason {
+            let notice = notice.expect("a visible decline receipt for the matching Turn");
+            assert!(notice.completed);
+            assert!(notice.text.starts_with("Codex declined an MCP request."));
+            assert!(notice.text.contains(reason), "{scenario}: {}", notice.text);
+        } else {
+            assert!(
+                notice.is_none(),
+                "{scenario}: unrelated Request reached this Turn"
+            );
+        }
         assert_eq!(h.answers().len(), 1);
         assert_eq!(
             h.answers()[0]["value"],
@@ -783,7 +810,7 @@ async fn accepted_unsubmitted_answer_is_durable_uncertain_and_never_replayed() {
 async fn background_task_stops_and_output_are_scoped_across_sessions_sharing_a_folder() {
     use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState};
 
-    let h = Harness::new("background-tasks");
+    let h = Harness::new("multiplexed-background");
     h.start().await;
     let first = h.engine.snapshot().sessions[0].id.clone();
     let other = h.engine.dispatch(Command::StartSession {
@@ -796,6 +823,14 @@ async fn background_task_stops_and_output_are_scoped_across_sessions_sharing_a_f
     let roster = |session: &str| h.engine.read_background_tasks(session).unwrap().tasks;
     h.wait(|_| roster(&first).len() == 2 && roster(&second).len() == 2)
         .await;
+    let starts = journal(h.dir.path(), "turn-started");
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[0]["pid"], starts[1]["pid"]);
+    assert_eq!(starts[0]["value"]["cwd"], starts[1]["value"]["cwd"]);
+    assert_ne!(
+        starts[0]["value"]["threadId"],
+        starts[1]["value"]["threadId"]
+    );
     let first_turn = h.engine.detail(&first).unwrap().session.turns[0].id.clone();
     h.wait(|_| {
         roster(&first)
@@ -903,11 +938,92 @@ async fn background_task_stops_and_output_are_scoped_across_sessions_sharing_a_f
         280_000 + " finished in Codex".len()
     );
 
+    let second_thread = h
+        .engine
+        .detail(&second)
+        .unwrap()
+        .session
+        .provider_conversation_reference
+        .unwrap();
+    h.gate(&format!("complete-{second_thread}"));
+    h.wait(|_| h.engine.detail(&second).unwrap().session.turns[0].status == TurnStatus::Completed)
+        .await;
+    h.gate(&format!("finish-task-{second_thread}"));
+    h.wait(|_| {
+        h.engine
+            .detail(&second)
+            .unwrap()
+            .session
+            .turns
+            .get(1)
+            .is_some_and(|turn| {
+                turn.origin == sphyrna_contracts::TurnOrigin::Provider
+                    && turn.status == TurnStatus::Completed
+            })
+    })
+    .await;
+    assert_eq!(h.engine.detail(&first).unwrap().session.turns.len(), 1);
+    assert!(
+        h.engine
+            .dispatch(Command::SendMessage {
+                command_id: "after-early-terminal".into(),
+                session_id: second.clone(),
+                text: "another prompt after the task continuation".into(),
+            })
+            .accepted
+    );
+    h.wait(|_| {
+        h.engine
+            .detail(&second)
+            .unwrap()
+            .session
+            .turns
+            .get(2)
+            .is_some_and(|turn| turn.status == TurnStatus::Completed)
+    })
+    .await;
+
+    let process = starts[0]["pid"].as_u64().unwrap() as u32;
+    let first_thread = starts[0]["value"]["threadId"].as_str().unwrap();
+    h.gate(&format!("hold-stop-{first_thread}"));
+    assert!(
+        h.engine
+            .dispatch(Command::StopAllBackgroundTasks {
+                command_id: "stop-all-first".into(),
+                session_id: first.clone(),
+            })
+            .accepted
+    );
+    h.wait_with_timeout(Duration::from_secs(8), |_| {
+        roster(&first).iter().all(|task| {
+            matches!(
+                task.state,
+                BackgroundTaskState::Ended {
+                    reason: BackgroundTaskEnd::Stopped,
+                    ..
+                }
+            )
+        })
+    })
+    .await;
+    assert!(journal(h.dir.path(), "received").iter().any(|event| {
+        event["value"]["method"] == "thread/backgroundTerminals/clean"
+            && event["value"]["params"]["threadId"] == first_thread
+    }));
+    let deletion = h
+        .engine
+        .dispatch_delete("delete-first".into(), first.clone())
+        .await;
+    assert!(deletion.accepted, "{deletion:?}");
+    assert!(process_alive(process));
+    assert!(roster(&second).iter().any(|task| task.state.is_live()));
+
     h.engine.shutdown().await;
+    assert!(!process_alive(process));
     assert!(roster(&second).iter().all(|task| matches!(
         task.state,
         BackgroundTaskState::Ended {
-            reason: BackgroundTaskEnd::Closed,
+            reason: BackgroundTaskEnd::Closed | BackgroundTaskEnd::Exited,
             ..
         }
     )));
@@ -963,9 +1079,9 @@ async fn a_codex_turn_grant_drains_background_work_before_a_fresh_attachment_sen
     );
     let prompts = background_prompts(h.dir.path());
     assert_eq!(prompts.len(), 4);
-    assert_ne!(
+    assert_eq!(
         prompts[0]["pid"], prompts[1]["pid"],
-        "retire the scoped grant"
+        "a confirmed unload retires the scoped grant on the same process"
     );
     assert!(
         prompts[1..]
@@ -1250,5 +1366,220 @@ async fn an_idle_codex_attachment_continues_a_completed_task_without_a_new_user_
     let prompts = background_prompts(h.dir.path());
     assert_eq!(prompts.len(), 2);
     assert_eq!(prompts[0]["pid"], prompts[1]["pid"]);
+    h.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scoped_grant_waits_for_unload_then_shared_process_loss_leaves_another_instance_live() {
+    let h = Harness::with_instances("multiplexed-approval", true);
+    h.start().await;
+    let first = h.engine.snapshot().sessions[0].id.clone();
+    let start = |command: &str| {
+        let receipt = h.engine.dispatch(Command::StartSession {
+            command_id: command.into(),
+            text: command.into(),
+            expected_draft_revision: None,
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+        receipt.session_id.unwrap()
+    };
+    let second = start("second-session");
+    assert!(
+        h.engine
+            .dispatch(Command::SelectProvider {
+                command_id: "choose-separate".into(),
+                provider_instance: "separate".into(),
+            })
+            .accepted
+    );
+    h.wait(|s| {
+        s.draft
+            .as_ref()
+            .is_some_and(|draft| draft.provider_instance == "separate" && draft.selection.is_some())
+    })
+    .await;
+    let separate = start("separate-session");
+    let saved = |session: &str| h.engine.detail(session).unwrap().session;
+    h.wait(|_| {
+        [&first, &second, &separate]
+            .iter()
+            .all(|session| saved(session).requests.len() == 1)
+    })
+    .await;
+    let reference = |id: &str| saved(id).provider_conversation_reference.unwrap();
+    let first_thread = reference(&first);
+    let second_thread = reference(&second);
+    let separate_thread = reference(&separate);
+    let started = journal(h.dir.path(), "turn-started");
+    let pid = |thread: &str| {
+        started
+            .iter()
+            .find(|event| event["value"]["threadId"] == thread)
+            .unwrap()["pid"]
+            .as_u64()
+            .unwrap() as u32
+    };
+    let shared = pid(&first_thread);
+    let isolated = pid(&separate_thread);
+    assert_eq!(pid(&second_thread), shared);
+    assert_ne!(isolated, shared);
+    let database = rusqlite::Connection::open(h.dir.path().join("store/history.sqlite3")).unwrap();
+    let owned = |instance: &str| {
+        database
+            .query_row(
+                "SELECT count(*) FROM owned_runtimes WHERE provider_instance = ?1",
+                [instance],
+                |row| row.get::<_, u32>(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(owned("default"), 1);
+    assert_eq!(owned("separate"), 1);
+
+    let answer = |session: &str, label: &str| {
+        let request = saved(session)
+            .requests
+            .into_iter()
+            .find(|request| request.status == RequestStatus::Pending)
+            .unwrap();
+        let option = request
+            .options
+            .iter()
+            .find(|option| option.label == label)
+            .unwrap();
+        let receipt = h.engine.dispatch(Command::AnswerRequest {
+            command_id: format!("answer-{session}"),
+            session_id: session.into(),
+            request_id: request.id,
+            option_id: option.id.clone(),
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+    };
+    let hold = format!("hold-unload-{first_thread}");
+    h.gate(&hold);
+    answer(&first, "Allow for this turn");
+    h.gate(&format!("resolve-{first_thread}"));
+    h.wait(|_| saved(&first).turns[0].status == TurnStatus::Completed)
+        .await;
+    let follow = h.engine.dispatch(Command::SendMessage {
+        command_id: "after-unload".into(),
+        session_id: first.clone(),
+        text: "after unload".into(),
+    });
+    assert!(follow.accepted, "{follow:?}");
+    let second_request = saved(&second).requests[0].clone();
+    answer(&second, "Run once");
+    h.wait(|_| saved(&second).requests[0].response_submitted)
+        .await;
+    assert_eq!(saved(&second).requests[0].id, second_request.id);
+    let starts = journal(h.dir.path(), "turn-started");
+    assert_eq!(
+        starts.len(),
+        3,
+        "an unsubscribe acknowledgement alone cannot permit a new Turn"
+    );
+    assert!(journal(h.dir.path(), "received").iter().any(|event| {
+        event["value"]["method"] == "thread/unsubscribe"
+            && event["value"]["params"]["threadId"] == first_thread
+    }));
+    assert!(journal(h.dir.path(), "unloaded").is_empty());
+
+    std::fs::remove_file(h.dir.path().join(hold)).unwrap();
+    h.wait(|_| saved(&first).requests.len() == 2).await;
+    let latest = journal(h.dir.path(), "turn-started").pop().unwrap();
+    assert_eq!(latest["value"]["threadId"], first_thread);
+    assert_eq!(latest["pid"], shared);
+    assert_eq!(unsafe { libc::kill(shared as i32, libc::SIGKILL) }, 0);
+    h.wait(|_| {
+        saved(&first).turns[1].status == TurnStatus::Failed
+            && saved(&second).turns[0].status == TurnStatus::Failed
+    })
+    .await;
+    assert_eq!(saved(&first).requests[1].status, RequestStatus::Expired);
+    assert_eq!(saved(&second).requests[0].status, RequestStatus::Expired);
+    assert!(saved(&second).requests[0].uncertain);
+    assert_eq!(saved(&separate).requests[0].status, RequestStatus::Pending);
+    assert!(process_alive(isolated));
+
+    // A fresh launch resumes the original conversation after the dead shared
+    // process record is removed. An answer for its old Request stays expired.
+    let again = h.engine.dispatch(Command::SendMessage {
+        command_id: "after-process-loss".into(),
+        session_id: first.clone(),
+        text: "recover the original conversation".into(),
+    });
+    assert!(again.accepted, "{again:?}");
+    h.wait(|_| saved(&first).requests.len() == 3).await;
+    let latest = journal(h.dir.path(), "turn-started").pop().unwrap();
+    assert_eq!(latest["value"]["threadId"], first_thread);
+    assert_ne!(latest["pid"], shared);
+    assert_eq!(saved(&first).requests[1].status, RequestStatus::Expired);
+
+    h.engine.shutdown().await;
+    assert!(!process_alive(shared));
+    assert!(!process_alive(isolated));
+    assert!(!process_alive(latest["pid"].as_u64().unwrap() as u32));
+    assert_eq!(owned("default"), 0);
+    assert_eq!(owned("separate"), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_codex_version_replaces_the_host_after_its_other_turn_finishes() {
+    let h = Harness::new("multiplexed-approval");
+    h.start().await;
+    let first = h.engine.snapshot().sessions[0].id.clone();
+    let receipt = h.engine.dispatch(Command::StartSession {
+        command_id: "start-sibling".into(),
+        text: "work on the older host".into(),
+        expected_draft_revision: None,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    let sibling = receipt.session_id.unwrap();
+    let saved = |id: &str| h.engine.detail(id).unwrap().session;
+    h.wait(|_| !saved(&first).requests.is_empty() && !saved(&sibling).requests.is_empty())
+        .await;
+    let old_pid = journal(h.dir.path(), "turn-started")[0]["pid"]
+        .as_u64()
+        .unwrap() as u32;
+    let answer = |id: &str| {
+        let request = &saved(id).requests[0];
+        assert!(
+            h.engine
+                .dispatch(Command::AnswerRequest {
+                    command_id: format!("answer-{id}"),
+                    session_id: id.into(),
+                    request_id: request.id.clone(),
+                    option_id: "choice-0".into(),
+                })
+                .accepted
+        );
+    };
+    let first_thread = saved(&first).provider_conversation_reference.unwrap();
+    answer(&first);
+    h.gate(&format!("resolve-{first_thread}"));
+    h.wait(|_| saved(&first).turns[0].status == TurnStatus::Completed)
+        .await;
+
+    h.gate("newer-version");
+    let receipt = h.engine.dispatch(Command::SendMessage {
+        command_id: "on-newer-host".into(),
+        session_id: first.clone(),
+        text: "resume with the new version".into(),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    answer(&sibling);
+    h.wait(|_| saved(&sibling).requests[0].response_submitted)
+        .await;
+    assert_eq!(journal(h.dir.path(), "turn-started").len(), 2);
+    assert!(process_alive(old_pid));
+    let sibling_thread = saved(&sibling).provider_conversation_reference.unwrap();
+    h.gate(&format!("resolve-{sibling_thread}"));
+    h.wait(|_| saved(&first).requests.len() == 2).await;
+
+    assert_eq!(saved(&sibling).turns[0].status, TurnStatus::Completed);
+    let replacement = journal(h.dir.path(), "turn-started").pop().unwrap();
+    assert_eq!(replacement["value"]["threadId"], first_thread);
+    assert_ne!(replacement["pid"], old_pid);
+    assert!(!process_alive(old_pid));
     h.engine.shutdown().await;
 }

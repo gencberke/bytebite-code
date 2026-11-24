@@ -6,7 +6,7 @@ A Session is an app-owned durable conversation in a workspace, with ordered Turn
 
 ## Commands and live state
 
-The draft selects a Project or the managed workspace target and provider setup. The first projectless send claims a dedicated folder under the application data directory. A valid first send accepts once, allocates a Session, Turn and user Item, selects the Session, and starts its owned runtime after durable acceptance. The draft retains its target and selection. The first send requires a valid workspace directory and can proceed while another Session in that folder is working or cleaning up. Command ids make retries return the same durable receipt without repeating effects. A first message carries the draft revision it was written against; the engine refuses it when the draft's target or provider changed since, while a repeated command id still returns its saved receipt. When a message's receipt never arrives, the composer keeps the draft and the next Send of the unchanged draft repeats the same command with its original content and target, so the engine answers from its saved receipt; an edited draft is a new message, and a definite refusal is followed by a new command id. Accepted means accepted, not completed.
+The draft selects a Project or the managed workspace target and provider setup. The first projectless send claims a dedicated folder under the application data directory. A valid first send accepts once, allocates a Session, Turn and user Item, selects the Session, and opens its provider attachment after durable acceptance. The draft retains its target and selection. The first send requires a valid workspace directory and can proceed while another Session in that folder is working or cleaning up. Command ids make retries return the same durable receipt without repeating effects. A first message carries the draft revision it was written against; the engine refuses it when the draft's target or provider changed since, while a repeated command id still returns its saved receipt. When a message's receipt never arrives, the composer keeps the draft and the next Send of the unchanged draft repeats the same command with its original content and target, so the engine answers from its saved receipt; an edited draft is a new message, and a definite refusal is followed by a new command id. Accepted means accepted, not completed.
 
 Connect supplies summaries, draft and storage state at a sequence and subscribes to subsequent changes. The A2 source reads current Session control independently from bounded Turn/Item/Request/text windows, each at its own epoch/sequence. The client fences delayed reads and live updates; no update is lost or applied twice. A stream gap causes reconnect and reread. Selection does not stop other runtimes; on launch the new-session view is shown. Reading history starts no provider work. The [paged-history extension](paged-history.md) remains draft with assembled source and selected first-flow verification, not full paging acceptance.
 
@@ -26,9 +26,10 @@ Its overview has an origin and an opening notice, with no user message.
 
 A healthy attachment stays ready across Turns under the [runtime lifetime
 rules](provider-runtime-lifetime.md#runtime-and-attachment). A quiet attachment
-allows Send. Quiet runtimes close without a notice
-after 30 minutes or when the cap of five quiet processes evicts the least
-recently used one. A pending Request pins its attachment until it settles.
+allows Send. Quiet attachments release without a notice after 30 minutes.
+The cap of five quiet Claude processes evicts the least recently used one.
+Sessions of the same Codex instance can use the same process concurrently
+with separate native threads. A pending Request pins its attachment until it settles.
 When an idle process is lost, its pending Requests expire and the Session
 stays continuable. Deletion closes the attachment before removing the Session.
 
@@ -113,7 +114,7 @@ headless.
 | N1 | Open stores written by the first schema | A completed Turn with an approval receipt shows identical ids, text, order, selection and outcome, with no provider traffic; the file is at the new schema. A store captured with an active Turn and a pending Request migrates and then recovers exactly as H2/H3 expect. A migration forced to fail midway leaves the file byte-identical and shows the error. |
 | N2 | New Session beside old history | From a migrated store: New session, setup, first message. The new Session works while the old one stays readable; selecting each shows its own history. After Quit and relaunch the new-session view is shown and both Sessions are listed and open with the same ids. |
 | N3 | Switching while streaming | During an active Turn, select another Session and return, and reload the renderer once. No Item is missing or duplicated; a pending approval answered after returning reaches the right runtime once. The other row shows that it needs the user while unselected. |
-| N4 | Two Sessions in the same Project folder | Both Sessions start and run at the same time in distinct provider processes. Approvals and Stop reach the selected Session's process, and the other Session can complete after Stop. Both Changes panels show the same workspace edit. |
+| N4 | Two Sessions in the same Project folder | Both Sessions run concurrently on one Codex process with distinct native thread identities. Approvals and Stop reach the selected Session's thread, and the other Session can complete after Stop. Both Changes panels show the same workspace edit. |
 | N5 | Loss with several Sessions | Kill the host with one Turn active and another Session completed. Relaunch interrupts only the active one; a second relaunch is identical. |
 | N6 | Proportional cost (headless, real store) | With a large seeded history, audit INSERT/UPDATE/DELETE across every product table, including receipts, owned runtimes and metadata. Prepared-Item deltas write nothing; completing the measured Item updates only that Item, its Session and sequence metadata. A long stream of deltas produces updates whose size follows the fragment, and finishes within a bound the first implementation misses by a wide margin. Record the measured numbers. |
 

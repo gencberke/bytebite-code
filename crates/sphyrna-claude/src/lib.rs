@@ -401,6 +401,10 @@ impl Provider for ClaudeProvider {
             })
         })
     }
+    fn caps_quiet_runtimes(&self) -> bool {
+        true
+    }
+
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
         Some(WorkModeCatalog {
             default_modes: WorkModes {

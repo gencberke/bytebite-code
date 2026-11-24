@@ -6041,7 +6041,12 @@ fn late_events_and_end_from_an_old_runtime_leave_its_replacement_live() {
         turn.status
     };
     engine.ingest_for_runtime(&session, &turn_id, Some(stale), terminal());
-    Engine::attachment_ended(&Arc::downgrade(&engine.0), &session, stale, Ok(Ok(())));
+    Engine::attachment_ended(
+        &Arc::downgrade(&engine.0),
+        &session,
+        stale,
+        Ok(Ok(sphyrna_provider::execution::AttachmentClose::Released)),
+    );
     assert_eq!(status(), TurnStatus::Working);
     assert_eq!(
         engine
@@ -6116,7 +6121,18 @@ async fn an_idle_runtime_ends_without_changing_the_settled_turn() {
                     },
                 )
                 .await;
-                Engine::attachment_ended(&inner, &target, generation, Ok(cleanup.clone()));
+                Engine::attachment_ended(
+                    &inner,
+                    &target,
+                    generation,
+                    Ok(cleanup.clone().map(|()| {
+                        if loss.is_some() {
+                            sphyrna_provider::execution::AttachmentClose::RuntimeLost
+                        } else {
+                            sphyrna_provider::execution::AttachmentClose::Released
+                        }
+                    })),
+                );
                 ended.send((loss, cleanup)).unwrap();
             });
             state.insert_runtime(

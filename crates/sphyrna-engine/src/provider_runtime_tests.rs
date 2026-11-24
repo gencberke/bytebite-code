@@ -55,6 +55,10 @@ struct Peer(Arc<Script>);
 
 #[async_trait]
 impl Provider for Peer {
+    fn caps_quiet_runtimes(&self) -> bool {
+        true
+    }
+
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
     }
@@ -492,4 +496,132 @@ async fn refused_or_missing_settings_acknowledgement_fails_before_prompt_on_a_pi
         engine.shutdown().await;
     }
     tokio::join!(check("refuse", "refused"), check("timeout", "timed out"));
+}
+
+#[derive(Clone)]
+struct SharedPeer(Arc<Script>);
+
+#[async_trait]
+impl Provider for SharedPeer {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+
+    fn runtime_reuse_key(&self, _: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
+        Some(RuntimeReuseKey::default())
+    }
+
+    fn shares_runtime(&self) -> bool {
+        true
+    }
+
+    async fn open_shared_runtime(
+        &self,
+        launch: sphyrna_provider::execution::SharedRuntimeLaunch,
+    ) -> Result<Arc<dyn sphyrna_provider::execution::SharedProviderRuntime>, String> {
+        self.0.record(Wire::Launch(launch.generation));
+        Ok(Arc::new(Host(launch.generation, self.0.clone())))
+    }
+
+    async fn open_runtime(
+        &self,
+        _: RuntimeLaunch,
+        _: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+        panic!("a shared provider must launch through its host")
+    }
+}
+
+struct Host(RuntimeGeneration, Arc<Script>);
+
+#[async_trait]
+impl sphyrna_provider::execution::SharedProviderRuntime for Host {
+    async fn open_attachment(
+        &self,
+        launch: RuntimeLaunch,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn ProviderRuntime>, String> {
+        if launch.conversation_reference.is_none() {
+            events
+                .send(ProviderEvent::ConversationConfirmed {
+                    reference: super::super::id(),
+                })
+                .unwrap();
+        }
+        Ok(Box::new(Connection {
+            generation: launch.generation,
+            script: self.1.clone(),
+            exit: Arc::new(Notify::new()),
+        }))
+    }
+
+    async fn wait_for_exit(&self) {
+        pending().await
+    }
+
+    async fn close(&self) -> Result<(), String> {
+        self.1.record(Wire::Closed(self.0));
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_shared_host_expires_only_after_its_last_attachment_and_its_own_idle_period() {
+    let workspace = tempfile::tempdir().unwrap();
+    let script = Arc::new(Script::default());
+    let engine = Engine::new(
+        workspace.path().into(),
+        Arc::new(SharedPeer(script.clone())),
+    );
+    let host = || {
+        let launches: Vec<_> = script
+            .wire
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| {
+                if let Wire::Launch(generation) = entry {
+                    Some(*generation)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(launches.len(), 1);
+        launches[0]
+    };
+    let mut generations = Vec::new();
+    for n in 0..7 {
+        let prompt = format!("session {n}");
+        let session = start(&engine, &prompt);
+        completed(&engine, &session, 0).await;
+        generations.push(script.generation(&prompt));
+    }
+    let physical = host();
+    assert!(
+        generations
+            .iter()
+            .all(|attachment| *attachment != physical && !script.saw(Wire::Closed(*attachment)))
+    );
+
+    tokio::task::yield_now().await;
+    advance(QUIET_LIMIT).await;
+    until(|| generations.iter().all(|id| script.saw(Wire::Closed(*id)))).await;
+    // Ensure drop of the last reservation has set the host's idle timer.
+    until(|| engine.0.lock_state().unwrap().runtimes().next().is_none()).await;
+    assert!(!script.saw(Wire::Closed(physical)));
+    advance(QUIET_LIMIT - Duration::from_secs(1)).await;
+
+    let another = start(&engine, "later Session");
+    completed(&engine, &another, 0).await;
+    assert_eq!(host(), physical);
+    let fresh = script.generation("later Session");
+    tokio::task::yield_now().await;
+    advance(QUIET_LIMIT).await;
+    until(|| script.saw(Wire::Closed(fresh))).await;
+    until(|| engine.0.lock_state().unwrap().runtimes().next().is_none()).await;
+    assert!(!script.saw(Wire::Closed(physical)));
+    advance(QUIET_LIMIT).await;
+    until(|| script.saw(Wire::Closed(physical))).await;
+    engine.shutdown().await;
 }

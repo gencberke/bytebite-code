@@ -1,10 +1,9 @@
-use crate::background_task::{TaskFrames, when};
 use crate::runtime_job::{
     Input, Job, JsonlReadFailure, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
     write_jsonl_line,
 };
 use serde_json::{Value, json};
-use sphyrna_provider::{RuntimeRegistry, background_task::BackgroundChannel};
+use sphyrna_provider::RuntimeRegistry;
 use std::sync::Arc;
 use std::{
     collections::HashMap,
@@ -23,8 +22,6 @@ pub(crate) struct Runtime {
     output: RuntimeOutput,
     transport_failed: bool,
     stdout_closed: bool,
-    pub tasks: TaskFrames,
-    pub early: std::collections::VecDeque<Value>,
     descendants: HashMap<u32, String>,
 }
 
@@ -66,8 +63,6 @@ impl Runtime {
             job,
             transport_failed: false,
             stdout_closed: false,
-            tasks: TaskFrames::default(),
-            early: Default::default(),
             descendants: HashMap::new(),
         };
         runtime.trace("spawn", &json!({"pid":root_pid,"executable":executable,"uniqueId":runtime.job.root.unique_id,"pidVersion":runtime.job.root.pid_version,"coalition":runtime.job.root.coalition}));
@@ -85,7 +80,10 @@ impl Runtime {
         result.map_err(|failure| match failure {
             JsonlWriteFailure::Encode(error) => error,
             JsonlWriteFailure::Oversized => "Codex request exceeds 8 MiB".into(),
-            JsonlWriteFailure::TimedOut => "Codex pipe write timed out".into(),
+            JsonlWriteFailure::TimedOut => {
+                self.transport_failed = true;
+                "Codex pipe write timed out".into()
+            }
             JsonlWriteFailure::Io(e) => {
                 self.transport_failed = true;
                 format!("Codex pipe write: {e}")
@@ -95,35 +93,32 @@ impl Runtime {
         Ok(())
     }
     pub async fn read(&mut self) -> Result<Value, String> {
-        loop {
-            if let Some(request) = self.tasks.pop_outbound() {
-                let _ = self.write(&request).await;
-            }
-            let poll_at = self.tasks.poll_at();
-            tokio::select! {
-                biased;
-                control = BackgroundChannel::recv(&mut self.tasks.channel) => {
-                    if let Some(request) = self.tasks.stop(control) {
-                        let _ = self.write(&request).await;
-                    }
-                }
-                _ = when(poll_at) => {
-                    if let Some(request) = self.tasks.poll() {
-                        let _ = self.write(&request).await;
-                    }
-                }
-                result = self.output.read_routed() => {
-                    let (bytes, old) = result.map_err(|failure| self.read_error(failure))?;
-                    let message: Value = serde_json::from_slice(&bytes)
-                        .map_err(|e| format!("Codex protocol: invalid JSON: {e}"))?;
-                    self.trace("in", &message);
-                    if self.tasks.observe(&message) || old {
-                        continue;
-                    }
-                    return Ok(message);
-                }
-            }
-        }
+        self.read_wire().await.map(|(message, _)| message)
+    }
+
+    pub async fn read_wire(&mut self) -> Result<(Value, usize), String> {
+        let (message, bytes, _) = self.read_routed_wire().await?;
+        Ok((message, bytes))
+    }
+
+    pub async fn read_routed_wire(&mut self) -> Result<(Value, usize, bool), String> {
+        let (bytes, old) = self
+            .output
+            .read_routed()
+            .await
+            .map_err(|error| self.read_error(error))?;
+        let message = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("Codex protocol: invalid JSON: {error}"))?;
+        self.trace("in", &message);
+        Ok((message, bytes.len(), old))
+    }
+
+    pub fn transport_failed(&self) -> bool {
+        self.transport_failed
+    }
+
+    pub fn stdout_closed(&self) -> bool {
+        self.stdout_closed
     }
     fn read_error(&mut self, failure: JsonlReadFailure) -> String {
         match failure {
@@ -139,49 +134,17 @@ impl Runtime {
             JsonlReadFailure::Oversized => "Codex protocol frame exceeds 8 MiB".into(),
         }
     }
-    pub async fn drain_before_prompt(&mut self) -> Result<(), String> {
-        let tasks = &mut self.tasks;
+    pub async fn drain_before_prompt(&mut self, observe: impl FnMut(&[u8])) -> Result<(), String> {
         self.output
-            .before_prompt(|bytes| {
-                if let Ok(frame) = serde_json::from_slice(bytes) {
-                    tasks.observe(&frame);
-                }
-            })
+            .before_prompt(observe)
             .await
-            .map_err(|failure| self.read_error(failure))
+            .map_err(|error| self.read_error(error))
     }
 
-    pub async fn idle_without_task_owner(&mut self) {
-        if self.tasks.channel.is_none() {
-            self.output.start_unobserved_idle().await;
-        }
+    pub async fn start_unobserved_idle(&mut self) {
+        self.output.start_unobserved_idle().await;
     }
 
-    pub async fn wait_for_exit(&mut self) -> String {
-        let poll = Duration::from_millis(200);
-        let mut monitor = tokio::time::interval_at(tokio::time::Instant::now() + poll, poll);
-        loop {
-            tokio::select! {
-                biased;
-                _ = monitor.tick() => {
-                    if self.job.root_exited() { return "Codex runtime exited".into() }
-                }
-                frame = self.read() => match frame {
-                    Err(_) if self.stdout_closed => return "Codex runtime exited".into(),
-                    Err(error) => return error,
-                    Ok(frame) => {
-                        if let (Some(id), Some(_)) = (frame.get("id"), frame.get("method"))
-                            && let Err(error) = self.write(&json!({"id":id,"error":{
-                                "code":-32600,"message":"No active user Turn for this request"
-                            }})).await
-                        {
-                            return error;
-                        }
-                    }
-                }
-            }
-        }
-    }
     pub async fn rpc(&mut self, id: &str, method: &str, params: Value) -> Result<Value, String> {
         self.rpc_with_response_timeout(id, method, params, Duration::from_secs(15))
             .await
@@ -197,7 +160,7 @@ impl Runtime {
         self.write(&json!({"id":id,"method":method,"params":params}))
             .await?;
         timeout(response_timeout, async {
-            loop {
+            for _ in 0..1024 {
                 let message = self.read().await?;
                 if message.get("id").and_then(Value::as_str) == Some(id)
                     && message.get("method").is_none()
@@ -210,11 +173,8 @@ impl Runtime {
                         .cloned()
                         .ok_or_else(|| format!("Codex {method}: response has no result"));
                 }
-                if self.early.len() >= 1024 {
-                    return Err("Codex sent excessive notifications before its RPC response".into());
-                }
-                self.early.push_back(message);
             }
+            Err("Codex sent excessive notifications before its RPC response".into())
         })
         .await
         .map_err(|_| format!("Codex {method} timed out"))?
@@ -319,11 +279,21 @@ impl Runtime {
                 *item = json!({"id":item["id"],"type":item["type"],"details":"Outside slice; diagnostic payload omitted"});
             }
         }
-        let id = message
+        let wire_id = message
             .get("id")
             .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
+            .unwrap_or_default();
+        let (id, actual_id) = if wire_id.starts_with("sphyrna:") {
+            wire_id
+                .split_once('@')
+                .map_or((wire_id, None), |(id, _)| (id, Some(wire_id.to_owned())))
+        } else {
+            (wire_id, None)
+        };
+        let id = id.to_owned();
+        if actual_id.is_some() {
+            message["id"] = json!(id);
+        }
         if direction == "in"
             && (id == "sphyrna:config" || id.starts_with(crate::turn_run::SETTINGS_READ_PREFIX))
             && message.get("error").is_some()
@@ -367,7 +337,11 @@ impl Runtime {
                 message["result"] = result;
             }
         }
-        trace.record(json!({"pid":self.root_pid,"direction":direction,"message":message}));
+        let mut record = json!({"pid":self.root_pid,"direction":direction,"message":message});
+        if let Some(actual) = actual_id {
+            record["wireId"] = json!(actual);
+        }
+        trace.record(record);
     }
 }
 

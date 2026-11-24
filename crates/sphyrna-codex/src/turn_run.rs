@@ -1,7 +1,11 @@
 //! Attach a Codex conversation and drive one Turn on it.
 
 use crate::{
-    ModePolicy, RunState, attached_input, runtime::Runtime, steering, str_field, turn_progress,
+    ModePolicy, RunState, attached_input,
+    shared_host::WritePermit,
+    steering, str_field,
+    turn_connection::{TurnConnection, task_item_frame},
+    turn_progress,
 };
 use serde_json::{Value, json};
 use sphyrna_contracts::{InteractionMode, TokenCounts, WorkModes};
@@ -61,7 +65,7 @@ enum Wake {
 /// Runs the Turn until it reaches a terminal outcome, the engine shuts it
 /// down (`Ok(None)`), or it fails.
 pub(crate) async fn drive(
-    runtime: &mut Runtime,
+    runtime: &mut TurnConnection,
     thread: &mut Conversation,
     request: &TurnRequest,
     startup_control: &mut StartupControl,
@@ -142,31 +146,33 @@ pub(crate) async fn drive(
 
 /// Initialize the connection and open or resume the Session's conversation.
 pub(crate) async fn attach(
-    runtime: &mut Runtime,
+    runtime: &mut TurnConnection,
     request: &RuntimeLaunch,
     policy: ModePolicy,
     events: &mpsc::UnboundedSender<ProviderEvent>,
 ) -> Result<Conversation, String> {
-    runtime.initialize(true).await?;
-    let account = runtime
-        .rpc(
-            "sphyrna:account",
-            "account/read",
-            json!({"refreshToken": false}),
-        )
-        .await?;
-    if account.get("account").is_none_or(Value::is_null) {
-        return Err("Codex is not signed in. Sign in with the Codex CLI, then retry.".into());
-    }
-    policy.verify_config(
-        &runtime
+    if !runtime.shared() {
+        runtime.initialize().await?;
+        let account = runtime
             .rpc(
-                "sphyrna:config",
-                "config/read",
-                json!({"includeLayers": false}),
+                "sphyrna:account",
+                "account/read",
+                json!({"refreshToken": false}),
             )
-            .await?,
-    )?;
+            .await?;
+        if account.get("account").is_none_or(Value::is_null) {
+            return Err("Codex is not signed in. Sign in with the Codex CLI, then retry.".into());
+        }
+        policy.verify_config(
+            &runtime
+                .rpc(
+                    "sphyrna:config",
+                    "config/read",
+                    json!({"includeLayers": false}),
+                )
+                .await?,
+        )?;
+    }
     let mut params = json!({
         "cwd": request.workspace,
         "model": request.model_selection.model,
@@ -178,6 +184,9 @@ pub(crate) async fn attach(
             "sandbox_workspace_write": {"writable_roots": [], "network_access": false},
         },
     });
+    if runtime.shared() {
+        params["config"]["thread_unload_delay_secs"] = json!(0);
+    }
     let method = if let Some(reference) = &request.conversation_reference {
         params["threadId"] = json!(reference);
         // The Turn needs no earlier history; a long conversation's turns can exceed a frame.
@@ -234,7 +243,7 @@ pub(crate) async fn attach(
 }
 
 async fn start_turn(
-    runtime: &mut Runtime,
+    runtime: &mut TurnConnection,
     thread: &mut Conversation,
     request: &TurnRequest,
     modes: &WorkModes,
@@ -250,7 +259,7 @@ async fn start_turn(
     let predecessor = thread.predecessor.clone();
     // Preserve earlier usage only as a baseline. Other pre-prompt frames
     // belong to the runtime and cannot satisfy this Turn's protocol.
-    runtime.early.retain(|message| {
+    runtime.retain_early(|message| {
         message["method"] == "thread/tokenUsage/updated"
             && message["params"]["threadId"].as_str() == Some(thread_id)
             && predecessor
@@ -299,7 +308,7 @@ async fn start_turn(
         // thread for its current snapshot, without overrides or history.
         thread.settings_reads += 1;
         runtime.drain_before_prompt().await?;
-        let preceding_frames = runtime.early.len();
+        let preceding_frames = runtime.early_len();
         let snapshot = runtime
             .rpc_with_response_timeout(
                 &format!("{SETTINGS_READ_PREFIX}{}", thread.settings_reads),
@@ -308,7 +317,7 @@ async fn start_turn(
                 Duration::from_secs(1),
             )
             .await;
-        runtime.early.truncate(preceding_frames);
+        runtime.truncate_early(preceding_frames);
         confirmed_sandbox = snapshot
             .ok()
             .filter(|snapshot| {
@@ -325,12 +334,22 @@ async fn start_turn(
             .map(|mut snapshot| snapshot["sandbox"].take());
     }
     runtime.drain_before_prompt().await?;
+    if runtime.shared() && confirmed_sandbox.is_none() {
+        confirmed_sandbox = Some(
+            runtime
+                .confirm_settings_before_prompt(policy, &requested_settings)
+                .await?,
+        );
+    }
     let mut params = requested_settings.clone();
     params["input"] = Value::Array(attached_input::codex_content(
         &request.text,
         &request.attachments,
     ));
     let turn = runtime.rpc("sphyrna:turn", "turn/start", params).await?;
+    if runtime.shared() && turn["turn"]["status"] != "inProgress" {
+        return Err("Codex did not confirm a live Turn".into());
+    }
     Ok(Startup {
         thread_id: thread_id.clone(),
         turn_id: str_field(&turn["turn"], "id")?.to_string(),
@@ -364,7 +383,7 @@ pub(crate) fn confirms_settings(
 /// The resumed conversation's latest Turn, whose usage totals are this Turn's
 /// baseline. Read as one bounded page; this optional usage lookup must not
 /// hold up a follow-up if the provider does not answer.
-async fn latest_turn(runtime: &mut Runtime, thread_id: &str) -> Option<String> {
+async fn latest_turn(runtime: &mut TurnConnection, thread_id: &str) -> Option<String> {
     let page = runtime
         .rpc_with_response_timeout(
             USAGE_PREDECESSOR_REQUEST,
@@ -427,7 +446,7 @@ fn idle_until(deadline: Option<Instant>) -> Instant {
 
 /// The live Turn: the runtime, the engine's controls and the Turn's state.
 struct TurnLoop<'a> {
-    runtime: &'a mut Runtime,
+    runtime: &'a mut TurnConnection,
     controls: &'a mut mpsc::UnboundedReceiver<ProviderControl>,
     events: &'a mpsc::UnboundedSender<ProviderEvent>,
     state: RunState,
@@ -446,18 +465,8 @@ impl TurnLoop<'_> {
             if self.stop_queued {
                 self.interrupt().await;
             }
-            let message = match self.runtime.early.pop_front() {
-                Some(message) => {
-                    // turn/start can return after the first Items. Their native
-                    // Turn is known now. Other Turns were already routed on read.
-                    let params = &message["params"];
-                    if params["turnId"].as_str().or(params["turn"]["id"].as_str())
-                        == Some(self.state.turn_id.as_str())
-                    {
-                        self.runtime.tasks.observe(&message);
-                    }
-                    message
-                }
+            let message = match self.runtime.pop_early() {
+                Some(message) => message,
                 None => match self.next_message().await? {
                     Wake::Message(message) => message,
                     Wake::Again => continue,
@@ -481,6 +490,15 @@ impl TurnLoop<'_> {
             {
                 continue;
             }
+            if self.runtime.shared()
+                && message.get("method").is_some()
+                && message.get("id").is_some()
+                && message["params"]["turnId"] != self.state.turn_id
+            {
+                // The shared reader refused this request when the native
+                // start response identified the Turn.
+                continue;
+            }
             if steering::handle_response(
                 &message,
                 &self.state.turn_id,
@@ -488,6 +506,9 @@ impl TurnLoop<'_> {
                 self.events,
             ) {
                 continue;
+            }
+            if task_item_frame(&message) {
+                self.runtime.tasks.observe(&message);
             }
             let origin = self
                 .runtime
@@ -519,7 +540,7 @@ impl TurnLoop<'_> {
             && self.state.turn_live
             && self.state.interaction_mode == InteractionMode::Default
             && self.state.confirmed_sandbox.is_some()
-            && self.runtime.early.is_empty()
+            && self.runtime.early_len() == 0
         {
             self.steering_ready = true;
             let _ = self.events.send(ProviderEvent::SteeringReady);
@@ -572,7 +593,7 @@ impl TurnLoop<'_> {
                 Ok(Wake::Again)
             }
             control = self.controls.recv() => self.on_control(control).await,
-            message = self.runtime.read() => match message {
+            message = self.runtime.read_turn() => match message {
                 Ok(message) => Ok(Wake::Message(message)),
                 Err(error) => Err(match &self.state.control_error {
                     Some(context) => format!("{error}; {context}"),
@@ -638,13 +659,17 @@ impl TurnLoop<'_> {
                     let id = approval.id.clone();
                     // Claim where the write begins: a Stop recorded first leaves
                     // the approval untouched and nothing is written.
-                    if permit.try_submit() {
+                    if self
+                        .runtime
+                        .write_guarded(
+                            &json!({"id": id, "result": response}),
+                            Some(WritePermit::Answer(permit)),
+                        )
+                        .await?
+                    {
                         // Codex can retain this native grant on the attachment.
                         // The option promises that it ends with this Turn.
                         self.granted_for_turn |= response["decision"] == "acceptForSession";
-                        self.runtime
-                            .write(&json!({"id": id, "result": response}))
-                            .await?;
                         let _ = self.events.send(ProviderEvent::ResponseSubmitted {
                             reference: reference.clone(),
                         });
@@ -673,10 +698,14 @@ impl TurnLoop<'_> {
                     // The permit may be revoked while the control is queued. The
                     // claim marks where writing starts; after it the write cannot
                     // be recalled and a failure is uncertain.
-                    if permit.try_submit() {
-                        self.runtime
-                            .write(&json!({"id": question.id, "result": response}))
-                            .await?;
+                    if self
+                        .runtime
+                        .write_guarded(
+                            &json!({"id": question.id, "result": response}),
+                            Some(WritePermit::Answer(permit)),
+                        )
+                        .await?
+                    {
                         question.submitted = true;
                         let _ = self
                             .events

@@ -60,7 +60,7 @@ end.
 | Session without a runtime | A Turn is accepted | Open a runtime with the Turn's settings, or attach to the instance's Codex runtime, resume the stored conversation as today, then send the Turn. |
 | Attachment quiet or pinned, runtime ready and not stale | A Turn is accepted | Apply the Turn's settings to the live runtime (see [Settings](#settings-on-a-live-runtime)), then send the Turn on it. No new process starts. |
 | Attachment busy | The Turn settles | The runtime stays. The attachment becomes pinned if a task is running or a Request is pending, otherwise quiet. Requests of the settled Turn expire as today. |
-| Attachment quiet | It has been quiet for 30 minutes, or more than 5 quiet Claude Code runtimes exist | Close it without a notice: the least recently used first. The Session stays continuable and its next Turn resumes the conversation on a new runtime. |
+| Attachment quiet | It has been quiet for 30 minutes, or more than 5 quiet Claude Code runtimes exist | Release it without a notice. The Claude cap releases the least recently used first. The Session stays continuable and its next Turn resumes the conversation on a compatible runtime. |
 | Attachment pinned | Time passes | Nothing. A runtime is never closed for idleness while one of its Sessions has a running task or a pending Request. |
 | Runtime ready | It becomes stale: the provider was updated, or its profile or environment changed | It takes no new Turn. Quiet attachments are closed at once. A busy one finishes its Turn; a pinned one keeps its tasks. It is closed when it is quiet. |
 | Attachment pinned, runtime stale or the Turn needs a setting only a new runtime can take | A message is sent | The message is accepted into the queue and held, with the reason that background tasks are running. It is released when the tasks have ended or were stopped; the runtime is then replaced and the conversation resumed. |
@@ -81,7 +81,7 @@ another attachment is busy or pinned.
 
 | Provider | Applied to the live runtime | Needs a new runtime |
 | --- | --- | --- |
-| Codex | Model, effort, sandbox, approval policy, working folder and collaboration mode, sent with each Turn. | A changed executable, profile or environment. |
+| Codex | Model, effort, sandbox, approval policy, working folder and collaboration mode, acknowledged for the thread before prompting and sent with each Turn. | A changed executable, profile or environment. |
 | Claude Code | Model, effort and permission mode, each by its control request before the prompt is written. | A changed executable, profile, environment or workspace, and a change of the tool restrictions that are launch arguments (entering or leaving Plan). |
 
 A live setting counts as applied only when the provider acknowledges it. Claude
@@ -156,7 +156,7 @@ when each slice lands.
    reported it. After a launch no task is running or stopping.
 7. A runtime with a busy or pinned attachment is never closed for being quiet
    or to keep the cap.
-8. The number of quiet runtimes never exceeds the cap for longer than one
+8. The number of quiet Claude runtimes never exceeds the cap for longer than one
    closing takes.
 9. Stopping a Turn never ends a background task, and stopping a task never ends
    its runtime or another task.
@@ -293,7 +293,39 @@ provider-origin Turn carries its opening notice in place of a user message.
 Startup interrupts an unfinished provider-origin Turn without offering to
 repeat it; automatic restart continuation applies to eligible user-origin Turns.
 
-The shared Codex process and the task interface close in their own slices.
+### Slice 7 shared Codex process
+
+The engine owns one conversation-serving Codex app-server per provider
+instance. An owned process has one job and one durable record, even when
+several Sessions use it. Each attachment has its own generation and native
+thread route. Workspace and Turn settings belong to that route. The server
+can run several native Turns concurrently, including in the same folder.
+Inspection, title and usage probes still have separate bounded ownership.
+
+The connection assigns a unique wire id to each client RPC and addresses
+incoming requests by thread, Turn and server id. Response permits are claimed
+at the shared writer. A completely addressed late command frame can update a
+task from an earlier Turn on the same attachment. Closing one attachment
+retires its RPC and request routes without closing a sibling.
+
+Codex's default unsubscribe delay retains native thread state and grants
+after the reply. Sphyrna sets `thread_unload_delay_secs` to zero at start and
+resume and waits for `thread/closed` or a `notLoaded` reply before it can
+reattach. A release with known live terminals also sends the thread-scoped
+cleanup request. Job-wide cleanup still owns any descendant that can only
+be identified by its process coalition. The protocol exposes no Session
+ownership for a detached OS child. This distinction applies even when the
+process stays alive for a sibling.
+If a native unload stalls, the attachment stays closing. The engine can
+finish cleanup by ending the process once all of its routes are closing.
+
+After the last ordinary attachment releases, the host may remain ready for
+30 more idle minutes. Deleting its last attached Session and replacing a
+stale host close it after release. A stale host takes no new attachment or
+prompt and waits for existing Turns and tasks before closing. A process
+failure ends all current attachments independently. The same ownership
+record covers a host while it is unattached and during Quit or startup
+recovery.
 
 ## Open questions
 

@@ -31,7 +31,7 @@ of waiting work.
 | Provider conversation reference | The provider's handle for a Session's conversation, stored with the Session together with the provider instance it belongs to. A reference, never an identity. Written once, when the provider confirms the conversation exists. |
 | Session | **Continuable** when it has a reference; otherwise readable only. Legacy Sessions without a reference, and a Session whose first Turn ended before the provider confirmed a conversation, have none and never gain one. |
 | Turn | A Session has Turns in order. Each records its own origin, model selection and runtime mode. At most one is active. |
-| Provider runtime | A live provider process and connection. Each Session can keep one across Turns under the [runtime lifetime rules](provider-runtime-lifetime.md#runtime-and-attachment). |
+| Provider runtime | A live provider process and connection. A Session can keep its attachment across Turns under the [runtime lifetime rules](provider-runtime-lifetime.md#runtime-and-attachment). A Codex process supports concurrent attachments for its provider instance. |
 | Owned-runtime record | A durable note of a runtime this store's application run has started, enough for a later run to find and end it. Written before provider work can begin and removed when cleanup is confirmed. |
 
 ## States and transitions
@@ -39,7 +39,7 @@ of waiting work.
 | State | Trigger | Result |
 | --- | --- | --- |
 | New Session, first message | Provider confirms the conversation | Store the reference with the Session before the Turn can be reported complete. The conversation is created as durable on the provider side, not ephemeral. |
-| Continuable Session, no active Turn | Send a message | Refused while older queued entries remain ([queued messages](queued-messages-draft.md)). Otherwise accept once, add a Turn with the user's message, send it on the ready, compatible attachment or resume the stored conversation on a new runtime. A closing attachment finishes cleanup before the new runtime opens. Use the same workspace and verify the settings captured for the Turn. The follow-up can proceed while a different Session in that workspace is working or cleaning up. |
+| Continuable Session, no active Turn | Send a message | Refused while older queued entries remain ([queued messages](queued-messages-draft.md)). Otherwise accept once, add a Turn with the user's message, send it on the ready, compatible attachment or resume the stored conversation on a fresh attachment. A closing attachment finishes cleanup before the new one opens. Use the same workspace and verify the settings captured for the Turn. The follow-up can proceed while a different Session in that workspace is working or cleaning up. |
 | Any Session, Turn active | Submit a message | The composer queues it or offers steering where available. A direct Send command is refused. Stop remains available. |
 | Background task completes | The provider starts or needs a follow-up | A provider-origin Turn starts according to the [background continuation rules](provider-runtime-lifetime.md#continuation). Its opening Item names the task. |
 | Session without a reference | Send a message | Refused. The composer is read-only and says this Session cannot be continued; "New session" is offered. No provider is contacted. |
@@ -191,7 +191,7 @@ ownership token, and a way to end a runtime from its token alone.
 
 ## Invariants
 
-1. A follow-up sends one provider Turn on the live attachment or resumes the stored conversation before sending it on a replacement runtime. It never starts a new conversation, and never sends earlier Items as input.
+1. A follow-up sends one provider Turn on the live attachment or resumes the stored conversation before sending it on a fresh attachment. It never starts a new conversation, and never sends earlier Items as input.
 2. The reference is only ever used with the provider instance that produced it.
 3. A message is accepted once: a repeated command id returns its receipt and starts nothing, also across restart.
 4. Nothing is replayed. Resuming does not re-run earlier work, re-open or re-answer earlier Requests, or duplicate earlier Items in Sphyrna's history.

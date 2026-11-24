@@ -4,7 +4,7 @@ Status: implemented for the normal macOS provider. Historical acceptance and its
 
 Codex uses the installed CLI and existing sign-in. Setup detects missing CLI, sign-in or incompatible protocol and reports actionable errors; it neither installs the CLI nor copies credentials or launches a login flow. Passive checks do not create a conversation or launch hooks/MCP work. Setup can be retried. Workspace selection accepts ordinary non-Git folders; the live model catalog and supported effort options determine the effective selection recorded on each Turn, without sending a fixture name or a wire value of `default`. Provider file changes are not checkpoint-derived diffs.
 
-A first send requests a durable provider conversation and stores its reference when the provider confirms it; without confirmation the Session remains readable but cannot continue. A later send uses the ready attachment when available. Otherwise a fresh runtime resumes that reference, with workspace, model and policy verified. The reference stays the same. Resume asks for no earlier Turns (`excludeTurns: true`, as T3 Code `bbdc7dc` does), since a long conversation's full Turns can exceed one protocol frame; one `thread/turns/list` page of a single latest Turn (`limit: 1`, `itemsView: notLoaded`) names the predecessor whose usage totals are the new Turn's baseline. The optional read waits at most 200 ms for a response. If it fails or times out, the Turn still starts and its usage stays partial. On a reused attachment, the preceding Turn’s last valid cumulative counters provide the next baseline. See [continuation](session-continuation.md) for recovery and sends. Before accepting a first or follow-up message, a release marked broken is refused without creating a Session, Turn or message Item, preserving the draft (D-54). The version probe happens outside the engine lock and receipt/setup state is revalidated before acceptance.
+A first send requests a durable provider conversation on the instance's app-server and stores its reference when the provider confirms it. Without confirmation the Session remains readable but cannot continue. A later send uses the ready attachment when available. Otherwise it resumes that reference on an attachment to a compatible runtime, with workspace, model and policy verified. The reference stays the same. Resume asks for no earlier Turns (`excludeTurns: true`, as T3 Code `bbdc7dc` does), since a long conversation's full Turns can exceed one protocol frame. One `thread/turns/list` page of a single latest Turn (`limit: 1`, `itemsView: notLoaded`) names the predecessor whose usage totals are the new Turn's baseline. The optional read waits at most 200 ms for a response. If it fails or times out, the Turn still starts and its usage stays partial. On a reused attachment, the preceding Turn’s last valid cumulative counters provide the next baseline. See [continuation](session-continuation.md) for recovery and sends. Before accepting a first or follow-up message, a release marked broken is refused without creating a Session, Turn or message Item, preserving the draft (D-54). The version probe happens outside the engine lock and receipt/setup state is revalidated before acceptance.
 
 ## Runtime mode
 
@@ -12,10 +12,10 @@ D-23 established `workspace-write` / `on-request` as the default. The owner
 extended the selectable modes on 2026-11-16 (GEN-19): **Read only** maps to
 `read-only` / `on-request`, **Accept edits** to `workspace-write` / `on-request`,
 and **Full access** to `danger-full-access` / `never`. The approvals reviewer is
-explicitly `user`. Apply the selected policy consistently to process overrides,
-config verification and thread start/resume on launch. Send the selected
-sandbox and approval policy with every Turn, including a later Turn on the
-same attachment. Do not edit the user's global configuration or replace managed
+explicitly `user`. The shared server starts with the default policy. Each
+thread start or resume verifies its own workspace, sandbox and approval
+policy. Send the selected sandbox and approval policy with every Turn,
+including a later Turn on the same attachment. Do not edit the user's global configuration or replace managed
 policy. If the requested mode cannot be enforced, show the conflict and do not
 silently broaden access or run in another mode.
 
@@ -38,16 +38,19 @@ Provider-supplied option ids/order survive normalization; where the wire supplie
 a decision variant rather than an option id, the adapter retains an exact mapping
 from the displayed option reference to its valid native response. Labels are not
 protocol values. A permission grant cannot exceed the requested permission set.
-A native session grant submitted for “Allow for this turn” closes the attachment
-at settlement so the next Turn starts without that grant.
+A native session grant submitted for “Allow for this turn” retires the
+attachment for prompting at settlement. Once its existing background tasks
+finish, Codex confirms the thread is unloaded before the next Turn resumes it.
+Other threads on the same server stay attached.
 
 Planning is a separate native collaboration setting. Every Turn explicitly sends
 `plan` or `default`, including when resuming, with the selected model and effort.
 Plan does not narrow the chosen sandbox; Read only is the permission choice for
 restricting writes. Codex must confirm the effective mode, model, effort,
-workspace, sandbox, approval policy and reviewer. A matching `thread/resume`
-response on attachment or a matching `thread/settings/updated` notification
-after the new Turn request can establish that confirmation.
+workspace, sandbox, approval policy and reviewer before the prompt is written.
+A matching `thread/resume` response on attachment can establish that
+confirmation. Otherwise Sphyrna sends `thread/settings/update` and verifies
+the corresponding `thread/settings/updated` notification.
 Codex can omit the notification for unchanged settings. When a follow-up sends
 the same settings as the preceding confirmed Turn on the same live attachment,
 the adapter reads the running conversation with a metadata-only `thread/resume`
@@ -56,8 +59,7 @@ previously confirmed effective sandbox. If settings
 drifted while idle, the read failed, or the request changed any setting, the
 Turn needs a fresh matching notification. Earlier queued frames and notifications
 from other conversations cannot confirm the Turn. A conflicting update for
-the active conversation fails the Turn even if the read matched. Post-start
-acknowledgement is not a pre-execution filesystem boundary. Native proposed
+the active conversation fails the Turn even if the read matched. Native proposed
 Plan deltas become Plan Items and completed native text replaces streamed text.
 Plans remain visible when completed work folds and are paged separately in saved history. The task
 progress list (`turn/plan/updated`) is a separate [Turn progress](turn-progress.md) snapshot.
@@ -71,7 +73,13 @@ records the assembled and installed-provider evidence.
 
 ## Protocol and lifecycle
 
-App ids identify Sessions, Turns, Items and Requests; native ids correlate work and responses. The owned Codex app-server process normalizes native events into provider-neutral updates. Assistant messages, reasoning, commands, tools, output and file changes keep stable Item identities. An individual operation may remain unconfirmed even when the Turn settles; normal tool failure does not necessarily fail the Turn. Terminal evidence, not idle, start or interrupt acknowledgement, settles a Turn. Renderer reload retains live state without replaying a response.
+App ids identify Sessions, Turns, Items and Requests. The adapter correlates
+native ids within each attachment of a [shared runtime](provider-runtime-lifetime.md#slice-7-shared-codex-process).
+Assistant messages, reasoning, commands, tools, output and file changes keep
+stable Item identities. An individual operation may remain unconfirmed even
+when the Turn settles. Normal tool failure does not necessarily fail the Turn.
+A terminal frame settles the Turn. Renderer reload retains live state without
+replaying a response.
 
 Pending approval is observable engine state. It makes the UI show attention and
 the approval card while keeping Stop available; it does not settle the Turn.
@@ -98,8 +106,9 @@ Stop available while the approval is pending.
 
 The adapter sends `action: decline` for URL elicitations, forms requiring
 input beyond the approval options, requests without the required names
-and requests without a matching live Turn. The conversation records the
-reason and the Turn keeps working. While Stop is pending, the adapter
+and requests without a matching live Turn. The matched conversation records
+the reason for unsupported input. A request with no matching Turn creates
+no history entry. While Stop is pending, the adapter
 declines new elicitations and waits for Codex to report the terminal state.
 Pending approval cards are withdrawn on Stop or expire if Codex exits.
 A malformed or reused RPC identity is refused without sending an answer.
@@ -123,7 +132,7 @@ Source: pinned T3 Code `CodexAdapterV2.ts` and the
 | Current state | Trigger | Result |
 | --- | --- | --- |
 | Setup incomplete | Select workspace / refresh availability | Validate the selection and surface install/auth/policy/compatibility errors without starting model work. |
-| Ready, no Session | Submit first message | Accept once, allocate app ids, launch the owned runtime, apply the selected workspace/model and accepted mode, then start one native Turn. |
+| Ready, no Session | Submit first message | Accept once, allocate app ids, open an attachment on the compatible owned runtime, verify its settings and start one native Turn. |
 | Active Turn | Provider Item/text/output update | Update the corresponding stable Item; preserve order and reconcile final content without duplicating streamed deltas. |
 | Active Turn | Supported approval request | Create one pending Request; show its target, reason and choices; the gated operation must not run before a permitting native response. |
 | Pending Request | User chooses a valid option | Accept a response command once, disable competing answers and send the mapped response to the matching live runtime. A command receipt is not proof of provider execution. |
@@ -134,7 +143,7 @@ Source: pinned T3 Code `CodexAdapterV2.ts` and the
 | Active/Stopping Turn | Provider terminal evidence | Flush accepted updates, settle once with the reported outcome, publish final usage and retire remaining live response paths. Completion racing Stop remains completion. A healthy attachment remains available under the [runtime lifetime rules](provider-runtime-lifetime.md#runtime-and-attachment). |
 | Pending Request without a submitted answer | Provider clears its response path / runtime is lost | Make it unanswerable; show an expired receipt ("No longer answerable"), or cancelled when caused by explicit cancellation. Do not claim the user approved it. |
 | Any response path | Duplicate response / wrong Request / answer after closure | Return the existing receipt for the same command; reject a new invalid or competing response without another native write. |
-| Active Turn | Protocol/process/launch failure | Fail usefully, retain accepted text and reported work, expire live Requests, and clean up the owned runtime. Do not imply disk changes were reverted. |
+| Active Turn | Protocol/process/launch failure | Fail usefully, retain accepted text and reported work, expire live Requests, and clean up the affected attachment or lost process. Do not imply disk changes were reverted. |
 | Any live engine state | Renderer reload | Restore the same Session/Turn/Items/Requests and response-in-flight state, then consume ordered updates. Do not relaunch the provider or resend an answer. |
 | Any state | Explicit app quit | Reject new commands, stop and reap owned processes, then exit. Relaunch restores truthful saved history; disk changes remain. |
 
@@ -294,7 +303,18 @@ live results from deterministic results. Inspect approval/receipt/tool states in
 native light/dark and full/reduced motion, including keyboard focus.
 
 
-Events that name another Codex thread, such as one of Codex's own subagents, do not belong to the Turn: notifications are ignored and blocking requests receive a JSON-RPC error, and the Turn continues (T3 Code `bbdc7dc`, `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`, which ignores item events without a matching Turn context and answers approval requests without one with a protocol error). On the Session's own thread, a late item, delta, error or `turn/completed` notification that names an earlier Turn is ignored before it changes the current Turn; a blocking request, or a `serverRequest/resolved`, that names another Turn still fails it. Unsupported nonblocking activity becomes a notice and the Turn continues; an unsupported blocking request fails explicitly with bounded cleanup, never silently grants or hangs; how this compares with Claude Code is in [Provider registry](provider-registry.md#requests-a-turn-does-not-own). Command output retains its most recent 8 MiB and a dropped-byte marker. The separate 8 MiB JSON frame guard fails an oversized frame. Long reasoning, commands and human approval waits do not inherit a short output-idle timeout.
+The shared reader sends events to the matching thread attachment. Notifications
+from unowned threads, including native subagents, are ignored. Their requests
+receive a protocol refusal or an MCP decline. An item or terminal from an
+earlier Turn cannot change the active Turn. A delayed tracked background
+task frame can update its own task. A blocking request for another Turn is
+refused, and a malformed resolution of an owned Request expires that Turn's
+response path without claiming delivery. Unsupported nonblocking activity
+becomes a notice on the matching Turn. An unsupported blocking request on
+the matching Turn fails it explicitly. See [Provider registry](provider-registry.md#requests-a-turn-does-not-own).
+Command output retains its most recent 8 MiB and a dropped-byte marker. The
+separate 8 MiB JSON frame guard fails an oversized frame. Long reasoning,
+commands and human approval waits do not inherit a short output-idle timeout.
 
 Background terminal notifications also update a Session-owned task, including
 after the originating Turn settles. Its output tail and Stop have their own

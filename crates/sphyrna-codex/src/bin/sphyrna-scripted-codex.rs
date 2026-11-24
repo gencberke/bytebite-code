@@ -496,6 +496,9 @@ async fn background_item(
     .await;
 }
 
+#[path = "scripted_codex/shared.rs"]
+mod shared;
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let scenario = std::env::var("SPHYRNA_CODEX_SCENARIO").unwrap_or_else(|_| "ordinary".into());
@@ -534,6 +537,10 @@ async fn main() {
         title_exec(&dir, &args[2..]).await;
         return;
     }
+    if scenario.starts_with("multiplexed-") {
+        shared::serve(&dir, &scenario).await;
+        return;
+    }
     let config = |key: &str, default: &str| -> String {
         args.windows(2)
             .find_map(|pair| {
@@ -560,6 +567,8 @@ async fn main() {
         "native-turn"
     };
     let mut prompt_count = 0;
+    let mut attachments = 0;
+    let mut thread_sandbox = sandbox_wire.clone();
     let mut effective_settings = Value::Null;
     let mut next_turn;
     let mut workspace = std::env::current_dir().unwrap();
@@ -640,12 +649,18 @@ async fn main() {
                     },
                     Some("thread/start")=>{
                         if dir.join("start-failure").exists() { send(json!({"id":id,"error":{"code":-32603,"message":"scripted conversation start failed"}})).await; continue; }
-                        assert_eq!(p["approvalPolicy"],approval);assert_eq!(p["approvalsReviewer"],"user");assert_eq!(p["sandbox"],sandbox);
+                        assert_eq!(p["approvalsReviewer"],"user");
+                        let shared=p["config"]["thread_unload_delay_secs"]==0;
+                        if !shared { assert_eq!(p["approvalPolicy"],approval);assert_eq!(p["sandbox"],sandbox); }
+                        thread_sandbox = if shared { shared::sandbox(&p["sandbox"]) } else { sandbox_wire.clone() };
                         workspace=PathBuf::from(p["cwd"].as_str().unwrap());
                         thread=format!("native-thread-{}",std::process::id());
+                        attachments += 1;
+                        if attachments > 1 { thread.push_str(&format!("-{attachments}")); }
+                        resumed=false;
                         if p["ephemeral"] == false { std::fs::write(dir.join(format!("conversation-{thread}")), workspace.to_string_lossy().as_bytes()).unwrap(); }
                         journal(&dir,"conversation-started",json!({"id":thread,"ephemeral":p["ephemeral"]}));
-                        send(json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":p["ephemeral"],"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":approval,"approvalsReviewer":"user","sandbox":if scenario=="modes-thread-conflict" {json!({"type":"dangerFullAccess"})} else {sandbox_wire.clone()}}})).await;
+                        send(json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":p["ephemeral"],"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandbox":if scenario=="modes-thread-conflict" {json!({"type":"dangerFullAccess"})} else {thread_sandbox.clone()}}})).await;
                         if dir.join("idle-output").exists() {
                             for _ in 0..8 {
                                 notify("item/agentMessage/delta", json!({"threadId":thread,"turnId":turn,"itemId":"idle","delta":"outside a Turn","padding":"x".repeat(128 * 1024)})).await;
@@ -674,7 +689,10 @@ async fn main() {
                             send(json!({"id":id,"error":{"code":-32600,"message":format!("no rollout found for thread id {thread}")}})).await;
                             continue;
                         }
-                        assert_eq!(p["approvalPolicy"],approval);assert_eq!(p["approvalsReviewer"],"user");assert_eq!(p["sandbox"],sandbox);
+                        assert_eq!(p["approvalsReviewer"],"user");
+                        let shared=p["config"]["thread_unload_delay_secs"]==0;
+                        if !shared { assert_eq!(p["approvalPolicy"],approval);assert_eq!(p["sandbox"],sandbox); }
+                        thread_sandbox = if shared { shared::sandbox(&p["sandbox"]) } else { sandbox_wire.clone() };
                         workspace=PathBuf::from(p["cwd"].as_str().unwrap());resumed=true;
                         // Resume can report conversation telemetry for an earlier Turn.
                         notify("thread/tokenUsage/updated",json!({"threadId":thread,"turnId":"completed-prior-turn","tokenUsage":{"total":{},"last":{}}})).await;
@@ -687,7 +705,7 @@ async fn main() {
                         if scenario=="modes-resume-stale" {
                             notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":{"collaborationMode":{"mode":"default","settings":{"model":p["model"],"reasoning_effort":p["config"]["model_reasoning_effort"]}},"model":p["model"],"effort":p["config"]["model_reasoning_effort"],"cwd":workspace,"approvalPolicy":approval,"approvalsReviewer":"user","sandboxPolicy":sandbox_wire}})).await;
                         }
-                        let mut response=json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":false,"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":resumed_model,"cwd":workspace,"approvalPolicy":approval,"approvalsReviewer":"user","sandbox":if network {json!({"type":"workspaceWrite","networkAccess":true,"writableRoots":[]})} else {sandbox_wire.clone()}}});
+                        let mut response=json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":false,"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":resumed_model,"cwd":workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandbox":if network {json!({"type":"workspaceWrite","networkAccess":true,"writableRoots":[]})} else {thread_sandbox.clone()}}});
                         if scenario.starts_with("modes-resume-") && scenario != "modes-resume-absent" && scenario != "modes-resume-stale" {
                             let mode = if scenario == "modes-resume-match" || scenario == "modes-resume-effort-conflict" {"default"} else {"plan"};
                             response["result"]["collaborationMode"]=json!({"mode":mode,"settings":{"model":p["model"],"reasoning_effort":p["config"]["model_reasoning_effort"]}});
@@ -713,10 +731,30 @@ async fn main() {
                         let data = latest.map(|id| vec![json!({"id":id,"status":"completed","items":[]})]).unwrap_or_default();
                         send(json!({"id":id,"result":{"data":data,"nextCursor":null}})).await;
                     },
+                    Some("thread/settings/update") => {
+                        assert_eq!(p["threadId"],thread.as_str());
+                        effective_settings = p.clone();
+                        send(json!({"id":id,"result":{}})).await;
+                        notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":effective_settings})).await;
+                    },
+                    Some("thread/unsubscribe") => {
+                        let released = p["threadId"].as_str().unwrap();
+                        if released == thread {
+                            active = false;
+                            background_tasks.clear();
+                        }
+                        send(json!({"id":id,"result":{"status":"unsubscribed"}})).await;
+                        notify("thread/closed",json!({"threadId":released})).await;
+                    },
+                    Some("thread/backgroundTerminals/clean") => {
+                        assert_eq!(p["threadId"],thread.as_str());
+                        background_tasks.clear();
+                        send(json!({"id":id,"result":{}})).await;
+                    },
                     Some("turn/start")=>{
                         assert!(!active, "second prompt before the first Turn settled");
                         if prompt_count == 0 {
-                            assert_eq!(p["sandboxPolicy"],sandbox_wire);
+                            assert_eq!(p["sandboxPolicy"],thread_sandbox);
                         } else {
                             next_turn = format!("native-turn-{}-{}", std::process::id(), prompt_count + 1);
                             turn = &next_turn;
@@ -1145,7 +1183,7 @@ async fn main() {
                         send(json!({"id":approval_id,"method":"item/tool/requestUserInput","params":params})).await;
                         approval_sent=true;journal(&dir,"question",json!({"id":approval_id}));
                     }
-                    if matches!(scenario.as_str(), "question-nonblocking" | "question-request-wrong-thread") && refusal_received && dir.join("continue").exists() {
+                    if matches!(scenario.as_str(), "question-nonblocking" | "question-request-wrong-thread" | "question-request-wrong-turn") && refusal_received && dir.join("continue").exists() {
                         notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;active=false;continue;
                     }
                     if scenario=="question-preclose" && !request_closed && dir.join("preclose").exists() {

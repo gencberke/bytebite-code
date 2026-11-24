@@ -1,0 +1,978 @@
+//! One Codex JSON-RPC connection multiplexed by owned conversation.
+use crate::{AttachedRuntime, ModePolicy, default_modes, mcp_approval, runtime::Runtime};
+use async_trait::async_trait;
+use serde_json::{Value, json};
+use sphyrna_provider::{
+    ProviderRuntime, ResponsePermit, RuntimeGeneration, RuntimeLaunch, SteerPermit,
+    execution::{AttachmentClose, PromptGuard, SharedProviderRuntime},
+    protocol::ProviderEvent,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
+    time::{Instant, interval},
+};
+
+const FRAME_COUNT: usize = 2048;
+const MAX_REQUESTS: usize = 128;
+const MAILBOX_BYTES: usize = 32 * 1024 * 1024;
+const RPC_EXPIRY: Duration = Duration::from_secs(30);
+const RELEASE_DEADLINE: Duration = Duration::from_secs(15);
+
+type Reply<T> = oneshot::Sender<Result<T, String>>;
+type AttachmentId = RuntimeGeneration;
+
+#[derive(Clone)]
+enum Status {
+    Running,
+    Exited {
+        message: String,
+        detail: Option<String>,
+    },
+    Closed {
+        cleanup: Result<(), String>,
+        message: String,
+        detail: Option<String>,
+        lost: bool,
+    },
+}
+
+pub(crate) enum WritePermit {
+    Answer(ResponsePermit),
+    Steer(SteerPermit),
+    Prompt(PromptGuard),
+}
+
+impl WritePermit {
+    pub fn claim(self) -> bool {
+        match self {
+            Self::Answer(permit) => permit.try_submit(),
+            Self::Steer(permit) => permit.try_submit(),
+            Self::Prompt(guard) => guard(),
+        }
+    }
+}
+
+struct Frame {
+    message: Value,
+    bytes: usize,
+    _space: OwnedSemaphorePermit,
+}
+
+enum Command {
+    Register {
+        owner: AttachmentId,
+        reference: Option<String>,
+        frames: mpsc::Sender<Frame>,
+        failed: watch::Sender<Option<String>>,
+        reply: Reply<()>,
+    },
+    Write {
+        owner: AttachmentId,
+        message: Value,
+        synchronous: bool,
+        permit: Option<WritePermit>,
+        reply: Reply<Option<String>>,
+    },
+    Release {
+        owner: AttachmentId,
+        has_tasks: bool,
+        reply: Reply<()>,
+    },
+}
+
+pub(crate) struct Endpoint {
+    owner: AttachmentId,
+    commands: mpsc::Sender<Command>,
+    frames: mpsc::Receiver<Frame>,
+    failed: watch::Receiver<Option<String>>,
+    status: watch::Receiver<Status>,
+}
+
+impl Endpoint {
+    pub async fn write(
+        &self,
+        message: Value,
+        synchronous: bool,
+        permit: Option<WritePermit>,
+    ) -> Result<Option<String>, String> {
+        self.call(|reply| Command::Write {
+            owner: self.owner,
+            message,
+            synchronous,
+            permit,
+            reply,
+        })
+        .await
+    }
+
+    async fn call<T>(&self, command: impl FnOnce(Reply<T>) -> Command) -> Result<T, String> {
+        let (reply, receive) = oneshot::channel();
+        if self.commands.send(command(reply)).await.is_err() {
+            return Err(self.exit_message());
+        }
+        receive.await.unwrap_or_else(|_| Err(self.exit_message()))
+    }
+
+    pub async fn read(&mut self) -> Result<(Value, usize), String> {
+        if let Some(error) = self.failed.borrow().clone() {
+            return Err(error);
+        }
+        let frame = tokio::select! {
+            biased;
+            message = self.frames.recv() => message,
+            _ = async {
+                let _ = self.failed.wait_for(Option::is_some).await;
+            } => None,
+        };
+        frame
+            .map(|frame| (frame.message, frame.bytes))
+            .ok_or_else(|| self.exit_message())
+    }
+
+    pub fn try_read(&mut self) -> Option<(Value, usize)> {
+        self.frames
+            .try_recv()
+            .ok()
+            .map(|frame| (frame.message, frame.bytes))
+    }
+
+    pub async fn release(self, has_tasks: bool) -> Result<AttachmentClose, String> {
+        let result = self
+            .call(|reply| Command::Release {
+                owner: self.owner,
+                has_tasks,
+                reply,
+            })
+            .await;
+        if result.is_err() && self.commands.is_closed() {
+            return wait_closed(self.status.clone()).await;
+        }
+        result.map(|()| {
+            if self.failed.borrow().is_some() {
+                AttachmentClose::RuntimeLost
+            } else {
+                AttachmentClose::Released
+            }
+        })
+    }
+
+    pub async fn failure_detail(&mut self) -> Option<String> {
+        if !self.commands.is_closed() {
+            return None;
+        }
+        let _ = self
+            .status
+            .wait_for(|status| !matches!(status, Status::Running))
+            .await;
+        match self.status.borrow().clone() {
+            Status::Exited { detail, .. } | Status::Closed { detail, .. } => detail,
+            _ => None,
+        }
+    }
+
+    fn exit_message(&self) -> String {
+        self.failed
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| match &*self.status.borrow() {
+                Status::Exited { message, .. } | Status::Closed { message, .. } => message.clone(),
+                _ => "Codex runtime closed".into(),
+            })
+    }
+}
+
+async fn wait_closed(mut status: watch::Receiver<Status>) -> Result<AttachmentClose, String> {
+    match status
+        .wait_for(|status| matches!(status, Status::Closed { .. }))
+        .await
+    {
+        Ok(status) => match &*status {
+            Status::Closed { cleanup, lost, .. } => cleanup.clone().map(|()| {
+                if *lost {
+                    AttachmentClose::RuntimeLost
+                } else {
+                    AttachmentClose::Released
+                }
+            }),
+            _ => unreachable!("status predicate"),
+        },
+        Err(_) => Err("Codex runtime cleanup did not finish".into()),
+    }
+}
+
+pub(crate) struct Host {
+    commands: mpsc::Sender<Command>,
+    status: watch::Receiver<Status>,
+    stop: watch::Sender<bool>,
+    version: String,
+}
+
+impl Host {
+    pub fn start(runtime: Runtime, version: String) -> Self {
+        let (commands, receive) = mpsc::channel(64);
+        let (stop, closing) = watch::channel(false);
+        let (status, current) = watch::channel(Status::Running);
+        tokio::spawn(serve(runtime, receive, closing, status));
+        Self {
+            commands,
+            status: current,
+            stop,
+            version,
+        }
+    }
+}
+
+#[async_trait]
+impl SharedProviderRuntime for Host {
+    async fn open_attachment(
+        &self,
+        launch: RuntimeLaunch,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn ProviderRuntime>, String> {
+        let (frames, receive) = mpsc::channel(FRAME_COUNT);
+        let (failed, failure) = watch::channel(None);
+        let owner = launch.generation;
+        let connection = Endpoint {
+            commands: self.commands.clone(),
+            frames: receive,
+            failed: failure,
+            owner,
+            status: self.status.clone(),
+        };
+        let modes = launch.work_modes.clone().unwrap_or_else(default_modes);
+        let policy = ModePolicy::for_id(&modes.runtime_mode)?;
+        events
+            .send(ProviderEvent::VersionDetected {
+                version: self.version.clone(),
+            })
+            .map_err(|_| "Engine is unavailable")?;
+        connection
+            .call(|reply| Command::Register {
+                owner,
+                reference: launch.conversation_reference.clone(),
+                frames,
+                failed,
+                reply,
+            })
+            .await?;
+        Ok(Box::new(AttachedRuntime::new(
+            connection.into(),
+            launch,
+            policy,
+        )))
+    }
+
+    async fn wait_for_exit(&self) {
+        let _ = self
+            .status
+            .clone()
+            .wait_for(|status| !matches!(status, Status::Running))
+            .await;
+    }
+
+    async fn close(&self) -> Result<(), String> {
+        self.stop.send_replace(true);
+        wait_closed(self.status.clone()).await.map(|_| ())
+    }
+}
+
+struct Route {
+    thread: Option<String>,
+    binding: bool,
+    starting: bool,
+    early_terminals: HashSet<String>,
+    turn: Option<String>,
+    frames: mpsc::Sender<Frame>,
+    failed: watch::Sender<Option<String>>,
+    space: Arc<Semaphore>,
+    release: Option<Release>,
+    clean_tasks: bool,
+    unsubscribing: bool,
+}
+
+struct Release {
+    reply: Reply<()>,
+    deadline: Instant,
+}
+
+struct ServerRequest {
+    owner: AttachmentId,
+    method: String,
+    submitted: bool,
+    turn: Option<String>,
+}
+
+enum ClientMethod {
+    Attach,
+    Turn,
+    Unsubscribe,
+    Other,
+}
+
+struct ClientRequest {
+    owner: AttachmentId,
+    method: ClientMethod,
+    local_id: String,
+    synchronous: bool,
+    turn: Option<String>,
+    expires: Instant,
+}
+
+#[derive(Default)]
+struct Router {
+    routes: HashMap<AttachmentId, Route>,
+    threads: HashMap<String, AttachmentId>,
+    client: HashMap<String, ClientRequest>,
+    server: HashMap<String, ServerRequest>,
+    next_rpc: u64,
+}
+
+async fn serve(
+    mut runtime: Runtime,
+    mut commands: mpsc::Receiver<Command>,
+    mut closing: watch::Receiver<bool>,
+    status: watch::Sender<Status>,
+) {
+    let mut router = Router::default();
+    let mut monitor = interval(Duration::from_millis(200));
+    let result = loop {
+        let result = tokio::select! {
+            biased;
+            _ = async { let _ = closing.wait_for(|closing| *closing).await; } => break Ok(()),
+            _ = monitor.tick() => {
+                if runtime.root_exited() {
+                    Err("Codex runtime exited".into())
+                } else if router.can_stop_for_release() {
+                    // All remaining routes are already closing. The owned
+                    // process can confirm cleanup without disrupting another
+                    // Session if native thread shutdown has stalled.
+                    break Ok(());
+                } else {
+                    router.maintain(&mut runtime).await
+                }
+            }
+            command = commands.recv() => match command {
+                Some(command) => router.command(&mut runtime, command).await,
+                None => break Ok(()),
+            },
+            frame = runtime.read_wire() => match frame {
+                Ok((message, bytes)) => router.route_frame(&mut runtime, message, bytes).await,
+                Err(error) => Err(error),
+            }
+        };
+        if result.is_err() {
+            break result;
+        }
+    };
+    // Keep serving each attachment's final connection status until Job cleanup
+    // confirms the process and all of its descendants are gone.
+    commands.close();
+    let lost = result.is_err();
+    let (message, detail) = match result {
+        Ok(()) => ("Codex runtime closed".into(), None),
+        Err(error) if runtime.transport_failed() || runtime.root_exited() => {
+            // A provider can close stdin before the last stdout frame arrives.
+            // Route validated terminal frames before failing later work.
+            let message = tokio::time::timeout(Duration::from_secs(1), async {
+                loop {
+                    match runtime.read_wire().await {
+                        Ok((frame, bytes)) => {
+                            let _ = router.route_frame(&mut runtime, frame, bytes).await;
+                        }
+                        Err(error) => break error,
+                    }
+                }
+            })
+            .await
+            .unwrap_or(error);
+            (message, runtime.failure_detail().await)
+        }
+        Err(error) => (error, None),
+    };
+    status.send_replace(Status::Exited {
+        message: message.clone(),
+        detail: detail.clone(),
+    });
+    let cleanup = runtime.shutdown().await;
+    drop(router);
+    drop(commands);
+    // Status::Exited supplies the reason to readers while cleanup runs.
+    status.send_replace(Status::Closed {
+        cleanup,
+        message,
+        detail,
+        lost,
+    });
+}
+
+impl Router {
+    async fn command(&mut self, runtime: &mut Runtime, command: Command) -> Result<(), String> {
+        match command {
+            Command::Register {
+                owner,
+                reference,
+                frames,
+                failed,
+                reply,
+            } => {
+                let occupied = reference
+                    .as_ref()
+                    .is_some_and(|thread| self.threads.contains_key(thread));
+                if occupied || self.routes.contains_key(&owner) {
+                    let _ = reply.send(Err(
+                        "The Codex conversation already has an attachment".into()
+                    ));
+                    return Ok(());
+                }
+                if let Some(thread) = &reference {
+                    self.threads.insert(thread.clone(), owner);
+                }
+                self.routes.insert(
+                    owner,
+                    Route {
+                        thread: reference,
+                        binding: false,
+                        starting: false,
+                        early_terminals: HashSet::new(),
+                        turn: None,
+                        frames,
+                        failed,
+                        space: Arc::new(Semaphore::new(MAILBOX_BYTES)),
+                        release: None,
+                        unsubscribing: false,
+                        clean_tasks: false,
+                    },
+                );
+                if reply.send(Ok(())).is_err() {
+                    self.finish_release(owner);
+                }
+            }
+            Command::Write {
+                owner,
+                message,
+                synchronous,
+                permit,
+                reply,
+            } => {
+                let result = self
+                    .write(runtime, owner, message, synchronous, permit)
+                    .await;
+                let transport_lost = runtime.transport_failed();
+                let error = result.as_ref().err().cloned();
+                let _ = reply.send(result);
+                if transport_lost {
+                    return Err(error.unwrap_or_else(|| "Codex connection failed".into()));
+                }
+            }
+            Command::Release {
+                owner,
+                has_tasks,
+                reply,
+            } => {
+                if let Some(route) = self.routes.get_mut(&owner) {
+                    route.clean_tasks = has_tasks;
+                    route.release = Some(Release {
+                        reply,
+                        deadline: Instant::now() + RELEASE_DEADLINE,
+                    });
+                    self.begin_release(runtime, owner).await?;
+                } else {
+                    let _ = reply.send(Ok(()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn write(
+        &mut self,
+        runtime: &mut Runtime,
+        owner: AttachmentId,
+        mut message: Value,
+        synchronous: bool,
+        permit: Option<WritePermit>,
+    ) -> Result<Option<String>, String> {
+        let route = self
+            .routes
+            .get_mut(&owner)
+            .filter(|route| route.release.is_none() && route.failed.borrow().is_none())
+            .ok_or("The Codex attachment closed")?;
+        if message.get("method").is_none() {
+            let key = request_key(&message["id"]).ok_or("Invalid Codex request id")?;
+            let Some(request) = self.server.get_mut(&key).filter(|request| {
+                request.owner == owner
+                    && !request.submitted
+                    && request
+                        .turn
+                        .as_ref()
+                        .is_none_or(|turn| route.turn.as_ref() == Some(turn))
+            }) else {
+                return Ok(None);
+            };
+            if permit.is_some_and(|permit| !permit.claim()) {
+                return Ok(None);
+            }
+            request.submitted = true;
+            runtime.write(&message).await?;
+            return Ok(Some(key));
+        }
+
+        let method = message["method"].as_str().ok_or("Invalid Codex method")?;
+        if !message["id"].is_string() {
+            return Err("Missing Codex RPC id".into());
+        }
+        let params = &message["params"];
+        let attaching =
+            method == "thread/start" || (method == "thread/resume" && params.get("cwd").is_some());
+        let thread = params["threadId"].as_str();
+        if (!attaching || method == "thread/resume") && thread != route.thread.as_deref() {
+            return Err("Codex RPC belongs to another attachment".into());
+        }
+        let turn = params["turnId"]
+            .as_str()
+            .or_else(|| params["expectedTurnId"].as_str())
+            .map(str::to_owned);
+        if turn
+            .as_ref()
+            .is_some_and(|turn| route.turn.as_ref() != Some(turn))
+        {
+            return Ok(None);
+        }
+        if method == "turn/start" && (route.starting || route.turn.is_some()) {
+            return Err("Codex already has a live Turn on this attachment".into());
+        }
+        if permit.is_some_and(|permit| !permit.claim()) {
+            return Ok(None);
+        }
+        let method = if attaching {
+            route.binding = true;
+            ClientMethod::Attach
+        } else if method == "turn/start" {
+            route.starting = true;
+            ClientMethod::Turn
+        } else {
+            ClientMethod::Other
+        };
+        let result = self
+            .send_rpc(runtime, owner, &mut message, method, synchronous, turn)
+            .await;
+        if result.is_err()
+            && let Some(route) = self.routes.get_mut(&owner)
+        {
+            if attaching {
+                route.binding = false;
+            }
+            if message["method"] == "turn/start" {
+                route.starting = false;
+            }
+        }
+        result.map(Some)
+    }
+
+    async fn send_rpc(
+        &mut self,
+        runtime: &mut Runtime,
+        owner: AttachmentId,
+        message: &mut Value,
+        method: ClientMethod,
+        synchronous: bool,
+        turn: Option<String>,
+    ) -> Result<String, String> {
+        let local_id = message["id"].as_str().expect("client RPC id").to_owned();
+        self.next_rpc = self
+            .next_rpc
+            .checked_add(1)
+            .expect("Codex RPC ids exhausted");
+        let id = format!("{local_id}@{}", self.next_rpc);
+        message["id"] = json!(id);
+        runtime.write(message).await?;
+        self.client.insert(
+            id.clone(),
+            ClientRequest {
+                owner,
+                method,
+                local_id,
+                synchronous,
+                turn,
+                expires: Instant::now() + RPC_EXPIRY,
+            },
+        );
+        Ok(id)
+    }
+
+    async fn route_frame(
+        &mut self,
+        runtime: &mut Runtime,
+        mut message: Value,
+        bytes: usize,
+    ) -> Result<(), String> {
+        let Some(method) = message["method"].as_str() else {
+            let Some(pending) = message["id"].as_str().and_then(|id| self.client.remove(id)) else {
+                return Ok(());
+            };
+            return self.client_response(runtime, message, bytes, pending).await;
+        };
+        let params = &message["params"];
+        let thread = params["threadId"].as_str();
+        let owner = thread.and_then(|thread| self.threads.get(thread)).copied();
+        if method == "thread/closed" {
+            if let Some(owner) = owner {
+                let route = &self.routes[&owner];
+                if route.release.is_none() {
+                    route
+                        .failed
+                        .send_replace(Some("Codex unloaded the conversation".into()));
+                }
+                self.finish_release(owner);
+            }
+            return Ok(());
+        }
+        if method == crate::usage_limits::UPDATED_METHOD && message.get("id").is_none() {
+            // A connection-wide update needs one live consumer.
+            if let Some(owner) = self
+                .routes
+                .iter()
+                .find_map(|(owner, route)| route.turn.is_some().then_some(*owner))
+            {
+                self.deliver(owner, message, bytes);
+            }
+            return Ok(());
+        }
+        if method == "serverRequest/resolved" {
+            let Some(owner) = owner else { return Ok(()) };
+            let Some(key) = request_key(&params["requestId"]) else {
+                return Ok(());
+            };
+            if self
+                .server
+                .get(&key)
+                .is_none_or(|request| request.owner != owner)
+            {
+                return Ok(());
+            }
+            self.server.remove(&key);
+            self.deliver(owner, message, bytes);
+            return Ok(());
+        }
+        if let Some(id) = message.get("id") {
+            let key = request_key(id);
+            if key
+                .as_ref()
+                .is_some_and(|key| self.server.contains_key(key))
+            {
+                // A wire id is global on this connection. Keep its original
+                // owner and never answer a second request with that id.
+                return Ok(());
+            }
+            let Some(owner) = owner.filter(|owner| {
+                let route = &self.routes[owner];
+                route.release.is_none()
+                    && route.failed.borrow().is_none()
+                    && (route.starting || route.turn.is_some())
+            }) else {
+                return if key.is_some() {
+                    decline(runtime, id, method).await
+                } else {
+                    Ok(())
+                };
+            };
+            let turn = params["turnId"].as_str().map(str::to_owned);
+            if let Some(active) = &self.routes[&owner].turn
+                && turn.as_ref() != Some(active)
+            {
+                return if key.is_some() {
+                    decline(runtime, id, method).await
+                } else {
+                    Ok(())
+                };
+            }
+            let Some(key) = key else {
+                // The addressed Turn reports its malformed request without
+                // submitting a response on an unusable JSON-RPC id.
+                self.deliver(owner, message, bytes);
+                return Ok(());
+            };
+            if self
+                .server
+                .values()
+                .filter(|request| request.owner == owner)
+                .count()
+                >= MAX_REQUESTS
+            {
+                self.fail_route(owner, "Codex sent too many pending requests");
+                return decline(runtime, id, method).await;
+            }
+            self.server.insert(
+                key,
+                ServerRequest {
+                    owner,
+                    method: method.into(),
+                    submitted: false,
+                    turn,
+                },
+            );
+            self.deliver(owner, message, bytes);
+            return Ok(());
+        }
+        if let Some(owner) = owner {
+            if method == "turn/completed"
+                && let Some(turn) = params["turn"]["id"].as_str()
+            {
+                let route = self.routes.get_mut(&owner).expect("frame owner");
+                if route.turn.as_deref() == Some(turn) {
+                    route.turn = None;
+                    self.server.retain(|_, request| request.owner != owner);
+                } else if route.starting && route.early_terminals.len() < MAX_REQUESTS {
+                    route.early_terminals.insert(turn.into());
+                }
+            }
+            self.deliver(owner, message.take(), bytes);
+        }
+        Ok(())
+    }
+
+    async fn client_response(
+        &mut self,
+        runtime: &mut Runtime,
+        mut message: Value,
+        bytes: usize,
+        pending: ClientRequest,
+    ) -> Result<(), String> {
+        let owner = pending.owner;
+        let Some(route) = self.routes.get_mut(&owner) else {
+            return Ok(());
+        };
+        match pending.method {
+            ClientMethod::Attach => {
+                route.binding = false;
+                if let Some(thread) = message["result"]["thread"]["id"].as_str() {
+                    if self
+                        .threads
+                        .get(thread)
+                        .is_some_and(|current| *current != owner)
+                    {
+                        message
+                            .as_object_mut()
+                            .expect("RPC response")
+                            .remove("result");
+                        message["error"] = json!({"code":-32600,"message":"Codex returned an already attached conversation"});
+                    } else if route.thread.as_deref().is_none_or(|known| known == thread) {
+                        route.thread = Some(thread.into());
+                        self.threads.insert(thread.into(), owner);
+                    }
+                }
+            }
+            ClientMethod::Turn => {
+                route.starting = false;
+                let ended = std::mem::take(&mut route.early_terminals);
+                if message["result"]["turn"]["status"] == "inProgress" {
+                    route.turn = message["result"]["turn"]["id"]
+                        .as_str()
+                        .filter(|turn| !ended.contains(*turn))
+                        .map(str::to_owned);
+                }
+                let live_turn = route.turn.clone();
+                let rejected = self.take_requests_to_decline(owner, |request| {
+                    live_turn.is_none() || live_turn != request.turn
+                });
+                for (id, method) in rejected {
+                    decline(runtime, &id, &method).await?;
+                }
+            }
+            ClientMethod::Unsubscribe => {
+                if message["result"]["status"] == "notLoaded" {
+                    self.finish_release(owner);
+                }
+                return Ok(());
+            }
+            ClientMethod::Other => {
+                if pending
+                    .turn
+                    .as_deref()
+                    .is_some_and(|turn| route.turn.as_deref() != Some(turn))
+                {
+                    return Ok(());
+                }
+            }
+        }
+        if self.routes[&owner].release.is_some() {
+            self.begin_release(runtime, owner).await?;
+        } else {
+            if !pending.synchronous {
+                message["id"] = json!(pending.local_id);
+            }
+            self.deliver(owner, message, bytes);
+        }
+        Ok(())
+    }
+
+    fn fail_route(&self, owner: AttachmentId, reason: &str) {
+        if let Some(route) = self.routes.get(&owner) {
+            route.failed.send_replace(Some(reason.into()));
+        }
+    }
+
+    fn deliver(&self, owner: AttachmentId, message: Value, bytes: usize) {
+        let Some(route) = self
+            .routes
+            .get(&owner)
+            .filter(|route| route.release.is_none() && route.failed.borrow().is_none())
+        else {
+            return;
+        };
+        let Ok(space) = route.space.clone().try_acquire_many_owned(bytes as u32) else {
+            self.fail_route(owner, "Codex exceeded the attachment output backlog");
+            return;
+        };
+        if route
+            .frames
+            .try_send(Frame {
+                message,
+                bytes,
+                _space: space,
+            })
+            .is_err()
+        {
+            self.fail_route(owner, "Codex exceeded the attachment frame backlog");
+        }
+    }
+
+    async fn begin_release(
+        &mut self,
+        runtime: &mut Runtime,
+        owner: AttachmentId,
+    ) -> Result<(), String> {
+        let route = self.routes.get_mut(&owner).expect("release owner");
+        if route.binding || route.starting || route.unsubscribing {
+            return Ok(());
+        }
+        let Some(thread) = route.thread.clone() else {
+            self.finish_release(owner);
+            return Ok(());
+        };
+        route.unsubscribing = true;
+        let clean_tasks = route.clean_tasks;
+        let turn = route.turn.clone();
+        let requests = self.take_requests_to_decline(owner, |_| true);
+        for (id, method) in requests {
+            decline(runtime, &id, &method).await?;
+        }
+        if let Some(turn) = turn {
+            self.send_rpc(
+                runtime,
+                owner,
+                &mut json!({"id":"sphyrna:release-interrupt","method":"turn/interrupt",
+                "params":{"threadId":thread,"turnId":turn}}),
+                ClientMethod::Other,
+                false,
+                None,
+            )
+            .await?;
+        }
+        if clean_tasks {
+            self.send_rpc(runtime, owner, &mut json!({"id":"sphyrna:release-terminals","method":"thread/backgroundTerminals/clean",
+                "params":{"threadId":thread}}), ClientMethod::Other, false, None).await?;
+        }
+        self.send_rpc(
+            runtime,
+            owner,
+            &mut json!({"id":"sphyrna:unsubscribe","method":"thread/unsubscribe",
+            "params":{"threadId":thread}}),
+            ClientMethod::Unsubscribe,
+            false,
+            None,
+        )
+        .await?;
+        Ok(())
+    }
+
+    fn take_requests_to_decline(
+        &mut self,
+        owner: AttachmentId,
+        retire: impl Fn(&ServerRequest) -> bool,
+    ) -> Vec<(Value, String)> {
+        let mut pending = Vec::new();
+        self.server.retain(|id, request| {
+            if request.owner != owner || !retire(request) {
+                return true;
+            }
+            if !request.submitted {
+                pending.push((
+                    serde_json::from_str(id).expect("encoded request id"),
+                    request.method.clone(),
+                ));
+            }
+            false
+        });
+        pending
+    }
+
+    fn finish_release(&mut self, owner: AttachmentId) {
+        if let Some(route) = self.routes.remove(&owner) {
+            if let Some(thread) = route.thread {
+                self.threads.remove(&thread);
+            }
+            self.client.retain(|_, pending| pending.owner != owner);
+            self.server.retain(|_, request| request.owner != owner);
+            if let Some(release) = route.release {
+                let _ = release.reply.send(Ok(()));
+            }
+        }
+    }
+
+    async fn maintain(&mut self, runtime: &mut Runtime) -> Result<(), String> {
+        self.client.retain(|_, pending| {
+            // A timed-out attach or start may still create work. Its eventual
+            // response is needed for targeted release, even if its waiter left.
+            matches!(pending.method, ClientMethod::Attach | ClientMethod::Turn)
+                || pending.expires > Instant::now()
+        });
+        let abandoned: Vec<_> = self
+            .routes
+            .iter()
+            .filter_map(|(owner, route)| {
+                (route.frames.is_closed() && route.release.is_none()).then_some(*owner)
+            })
+            .collect();
+        for owner in abandoned {
+            let (reply, _) = oneshot::channel();
+            self.routes
+                .get_mut(&owner)
+                .expect("abandoned route")
+                .release = Some(Release {
+                reply,
+                deadline: Instant::now() + RELEASE_DEADLINE,
+            });
+            self.begin_release(runtime, owner).await?;
+        }
+        Ok(())
+    }
+
+    fn can_stop_for_release(&self) -> bool {
+        !self.routes.is_empty()
+            && self.routes.values().all(|route| {
+                route
+                    .release
+                    .as_ref()
+                    .is_some_and(|release| release.deadline <= Instant::now())
+            })
+    }
+}
+
+fn request_key(id: &Value) -> Option<String> {
+    (id.is_string() || id.as_i64().is_some()).then(|| id.to_string())
+}
+
+async fn decline(runtime: &mut Runtime, id: &Value, method: &str) -> Result<(), String> {
+    let response = if method == mcp_approval::METHOD {
+        json!({"id":id,"result":{"action":"decline"}})
+    } else {
+        json!({"id":id,"error":{"code":-32600,"message":"No matching live Codex Turn for this request"}})
+    };
+    runtime.write(&response).await
+}

@@ -42,8 +42,8 @@ in its own protocol code; they differ where their protocols do.
 
 | Message                                                                                     | Codex                                                               | Claude Code                                                                                           |
 | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Notification naming another conversation, such as a Codex subagent thread                   | Ignored; the Turn continues.                                        | Does not occur: one stream per Turn, and subagent messages (`parent_tool_use_id`) belong to the Turn. |
-| Blocking request naming another conversation                                                | Answered with a JSON-RPC error; the Turn continues.                 | Does not occur.                                                                                       |
+| Notification naming an unowned conversation, such as a Codex subagent thread                | Ignored; the Turn continues.                                        | Does not occur: one stream per Turn, and subagent messages (`parent_tool_use_id`) belong to the Turn. |
+| Blocking request without a matching live Turn                                               | A JSON-RPC error or an MCP decline. No history entry.                | Does not occur.                                                                                       |
 | Elicitation the card cannot answer completely (URL, extra required input, missing metadata) | `action: decline` and a notice with the reason; the Turn continues. | `action: decline` and a notice with the reason; the Turn continues.                                   |
 | Any other unsupported blocking request                                                      | The Turn fails explicitly with bounded cleanup.                     | The Turn fails with "Unsupported blocking Claude request: <subtype>"; no answer is sent.              |
 
@@ -54,8 +54,9 @@ The details are in [Codex](codex.md) and [Claude Code](claude-code.md).
 Schema v6 adds the owning provider-instance id to each durable owned-runtime
 record. Earlier records migrate to `default`, the only instance previously
 supported. Migration is transactional with earlier schema steps; a failure
-preserves the old store. A live runtime stores and removes its own record under
-its instance. An existing runtime id cannot be overwritten or removed by a
+preserves the old store. A live process stores and removes its own record under
+its instance. A shared Codex process uses that record across all of its Session
+attachments. An existing runtime id cannot be overwritten or removed by a
 different instance.
 
 On startup, each record is handed only to the provider registered for its

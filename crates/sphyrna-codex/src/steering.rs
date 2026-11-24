@@ -1,4 +1,5 @@
-use crate::runtime::Runtime;
+use crate::shared_host::WritePermit;
+use crate::turn_connection::TurnConnection;
 use serde_json::{Value, json};
 use sphyrna_provider::{
     SteerPermit,
@@ -51,7 +52,7 @@ fn report(events: &mpsc::UnboundedSender<ProviderEvent>, command_id: String, res
 }
 
 pub(crate) async fn send(
-    runtime: &mut Runtime,
+    runtime: &mut TurnConnection,
     events: &mpsc::UnboundedSender<ProviderEvent>,
     thread_id: &str,
     turn_id: &str,
@@ -76,24 +77,29 @@ pub(crate) async fn send(
         );
         return Ok(None);
     }
-    if !permit.try_submit() {
-        reject(
-            events,
-            command_id,
-            "The Turn stopped before the steer was sent",
-        );
-        return Ok(None);
-    }
-    if let Err(error) = runtime.write(&request).await {
-        report(
-            events,
-            command_id,
-            SteerResult::Uncertain {
-                reason: "The connection failed while sending the steer".into(),
-            },
-        );
-        // A partial write can leave the shared control pipe unusable.
-        return Err(error);
+    match runtime
+        .write_guarded(&request, Some(WritePermit::Steer(permit)))
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            reject(
+                events,
+                command_id,
+                "The Turn stopped before the steer was sent",
+            );
+            return Ok(None);
+        }
+        Err(error) => {
+            report(
+                events,
+                command_id,
+                SteerResult::Uncertain {
+                    reason: "The connection failed while sending the steer".into(),
+                },
+            );
+            return Err(error);
+        }
     }
     Ok(Some(PendingSteer {
         command_id,

@@ -240,6 +240,15 @@ Until reaping succeeds, setup and sends are
 refused with a reason. The user can retry afterward.
 The boot UUID prevents selecting a reused coalition after reboot. Cleanup retains its process scans; scanning on every message or at a fixed 200 ms interval is no longer used. The current ownership mechanism uses macOS private APIs; packaging remains open.
 
+The engine owns a shared Codex process slot per provider instance as well as
+the Session's attachment. It waits for a stale or idle process to finish
+cleanup before reserving a replacement. The adapter owns a single bounded
+process reader and writer and routes frames and control writes by native
+thread and attachment generation. Detaching a conversation retires only
+its route. The owned job and registry record cover the entire process,
+including the time it has no attachments. Claude's attachment owns its
+dedicated process. See [runtime lifetime](specs/provider-runtime-lifetime.md).
+
 Before accepting a message, a Turn-bound provider checks its executable version
 outside the engine lock, before starting its runtime. The engine then rechecks the
 command receipt, current state and setup generation under the lock before
@@ -342,9 +351,9 @@ and limits.
 
 All engine state is one `State` behind one lock in `lib.rs`. Its fields are
 grouped as store, shared data, per-Session data, live handles and fences.
-A Session's live resources (runtime, steer and answer permits, title job,
+A Session's live resources (attachment, steer and answer permits, title job,
 restart offer) have one owner, `SessionLive`. Deletion reservations, admissions and
-engine-wide jobs stay in `State`. Sessions sharing a workspace run independently.
+engine-wide jobs and shared runtimes stay in `State`. Sessions sharing a workspace run independently.
 Every saved or published change goes through `Engine::transition`,
 `Engine::publish` or, for an unsaved projection such as usage limits,
 `Engine::publish_projection` in `lib.rs`; a module proposes changes and never writes
@@ -377,6 +386,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `usage_history`, `usage_pricing` | The read-only usage history query: listing, caching, deduplicating, bucketing and pricing provider session history | providers | its transcript cache |
 | `provider_runtime` | Attaching and replacing runtimes, supervising Turn execution and process loss, applying idle expiry and the quiet cap | Sessions, runtimes, provider launch identity | Session runtimes, finishing jobs |
 | `provider_continuation` | Admission of Claude-initiated Turns and preparation of Codex task continuations | Session tasks, attachment generation, Turn and queue state | active Turn and attachment after durable admission |
+| `shared_runtime` | Per-instance process reservation, replacement, idle expiry and Quit | provider launch identity, shared runtimes, Session attachments | shared runtimes and their finishing jobs |
 | `background_tasks` | Session-scoped task reads and Stop decisions, provider task updates, bounded output and attachment pins | Session attachment generation, stored tasks | attachment task controls, final-output and queue holds |
 | `provider_ingest` | Fencing Turn events by Session, runtime generation and active Turn, then turning them into entity changes | sessions, Session runtimes, providers | Session runtimes (usage, Turn start and settlement) and answer permits, via `transition` otherwise |
 | `attachments`, `attachment_content` | Attachment intake, storage rows and prepared content | sessions, providers, closing | its own rows inside the commit |
@@ -418,7 +428,7 @@ its public entry and the modules listed after it.
 | Module | Owns |
 | --- | --- |
 | `lib.rs` | The `Provider` and `RuntimeRegistry` traits, controls and the usage-limits read |
-| `execution` | Runtime generation, launch, attachment, Turn execution, idle loss and independent close |
+| `execution` | Runtime and attachment generations, shared-host contract, Turn execution, idle loss and independent close |
 | `protocol` | `ProviderEvent` and the outcomes a provider reports |
 | `compatibility` | Version policy: compatibility floor and known-broken ranges |
 | `maintenance` | An adapter-proven install target and the installer interface |
@@ -445,6 +455,8 @@ its public entry and the modules listed after it.
 | --- | --- |
 | `lib.rs` | `CodexProvider`: executable choice, version check, provider messages |
 | `turn_run` | Conversation attachment and Turn startup, control loop, terminal report and baseline for a reused runtime |
+| `turn_connection` | Ordered attachment I/O, background task controls and pre-prompt settings confirmation |
+| `shared_host` | App-server connection and attachment routes, RPC ownership, unload and process-loss fanout |
 | `runtime` | The app-server process, its JSON-RPC and logging sink |
 | `approval`, `mcp_approval`, `question` | Turning native approval, MCP elicitation and question requests into Requests and answers |
 | `steering` | Sending steers and settling their responses |

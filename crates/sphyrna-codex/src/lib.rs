@@ -11,10 +11,12 @@ pub use sphyrna_runtime::ExecutableSearch;
 mod command_action;
 mod compatibility;
 mod runtime;
+mod shared_host;
 mod steering;
 mod title;
 mod title_configuration;
 mod tool_activity;
+mod turn_connection;
 mod turn_progress;
 mod turn_run;
 mod usage_history;
@@ -40,6 +42,7 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::mpsc, time::Instant};
+use turn_connection::TurnConnection;
 
 const CODEX_EXECUTABLE: runtime_job::ProviderExecutable = runtime_job::ProviderExecutable {
     binary: "codex",
@@ -125,9 +128,10 @@ impl CodexProvider {
     /// incompatible one before anything is spawned.
     async fn prepare_run_executable(
         &self,
-        request: &RuntimeLaunch,
-        events: &mpsc::UnboundedSender<ProviderEvent>,
-    ) -> Result<PathBuf, String> {
+        workspace: &Path,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+        events: Option<&mpsc::UnboundedSender<ProviderEvent>>,
+    ) -> Result<(PathBuf, String), String> {
         let prepared = self.prepared_version.lock().unwrap().clone();
         let (executable, detected) = match prepared {
             Some(result) => {
@@ -143,25 +147,22 @@ impl CodexProvider {
             }
             None => {
                 let executable = self.resolve_executable().await?;
-                let detected = version(
-                    &executable,
-                    &request.workspace,
-                    request.runtime_registry.clone(),
-                    self.home_environment(),
-                )
-                .await?;
+                let detected =
+                    version(&executable, workspace, registry, self.home_environment()).await?;
                 (executable, detected)
             }
         };
-        events
-            .send(ProviderEvent::VersionDetected {
-                version: detected.clone(),
-            })
-            .map_err(|_| "Engine is unavailable".to_string())?;
+        if let Some(events) = events {
+            events
+                .send(ProviderEvent::VersionDetected {
+                    version: detected.clone(),
+                })
+                .map_err(|_| "Engine is unavailable".to_string())?;
+        }
         if let Some(message) = compatibility::classify(&detected).refusal() {
             return Err(message.into());
         }
-        Ok(executable)
+        Ok((executable, detected))
     }
 }
 
@@ -308,10 +309,11 @@ impl Provider for CodexProvider {
 
     fn runtime_reuse_key(
         &self,
-        _launch: &RuntimeLaunch,
+        launch: &RuntimeLaunch,
     ) -> Option<sphyrna_provider::execution::RuntimeReuseKey> {
         Some(sphyrna_provider::execution::RuntimeReuseKey {
             executable: self.executable.lock().unwrap().path.clone(),
+            config_home: self.configuration_directory(&launch.workspace),
             ..Default::default()
         })
     }
@@ -605,12 +607,71 @@ impl Provider for CodexProvider {
         }
         Ok(availability)
     }
+    fn shares_runtime(&self) -> bool {
+        true
+    }
+
+    async fn open_shared_runtime(
+        &self,
+        launch: sphyrna_provider::execution::SharedRuntimeLaunch,
+    ) -> Result<Arc<dyn sphyrna_provider::execution::SharedProviderRuntime>, String> {
+        let (executable, version) = self
+            .prepare_run_executable(
+                &launch.startup_directory,
+                launch.runtime_registry.clone(),
+                None,
+            )
+            .await?;
+        let mut runtime = Runtime::spawn(
+            &executable,
+            &launch.startup_directory,
+            self.trace_output(),
+            launch.runtime_registry,
+            "workspace-write",
+            "on-request",
+            self.home_environment(),
+        )
+        .await?;
+        #[cfg(feature = "measure")]
+        measurement::provider_spawned(runtime.pid(), &launch.startup_directory);
+        let initialized = async {
+            runtime.initialize(true).await?;
+            let account = runtime
+                .rpc(
+                    "sphyrna:account",
+                    "account/read",
+                    json!({"refreshToken": false}),
+                )
+                .await?;
+            if account.get("account").is_none_or(Value::is_null) {
+                return Err(
+                    "Codex is not signed in. Sign in with the Codex CLI, then retry.".into(),
+                );
+            }
+            Ok(())
+        }
+        .await;
+        if let Err(error) = initialized {
+            return Err(runtime_job::with_cleanup_error(
+                error,
+                &runtime.shutdown().await,
+            ));
+        }
+        Ok(Arc::new(shared_host::Host::start(runtime, version)))
+    }
+
     async fn open_runtime(
         &self,
         request: RuntimeLaunch,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
-        let executable = self.prepare_run_executable(&request, events).await?;
+        let (executable, _) = self
+            .prepare_run_executable(
+                &request.workspace,
+                request.runtime_registry.clone(),
+                Some(events),
+            )
+            .await?;
         let modes = request.work_modes.clone().unwrap_or_else(default_modes);
         let selected_policy = ModePolicy::for_id(&modes.runtime_mode)?;
         let runtime = Runtime::spawn(
@@ -625,22 +686,32 @@ impl Provider for CodexProvider {
         .await?;
         #[cfg(feature = "measure")]
         measurement::provider_spawned(runtime.pid(), &request.workspace);
-        Ok(Box::new(AttachedRuntime {
-            runtime,
-            launch: request,
-            policy: selected_policy,
-            startup: Default::default(),
-            thread: None,
-        }))
+        Ok(Box::new(AttachedRuntime::new(
+            runtime.into(),
+            request,
+            selected_policy,
+        )))
     }
 }
 
 struct AttachedRuntime {
-    runtime: Runtime,
+    runtime: TurnConnection,
     launch: RuntimeLaunch,
     policy: ModePolicy,
     startup: turn_run::StartupControl,
     thread: Option<turn_run::Conversation>,
+}
+
+impl AttachedRuntime {
+    fn new(runtime: TurnConnection, launch: RuntimeLaunch, policy: ModePolicy) -> Self {
+        Self {
+            runtime,
+            launch,
+            policy,
+            startup: Default::default(),
+            thread: None,
+        }
+    }
 }
 
 #[async_trait]
@@ -650,6 +721,10 @@ impl ProviderRuntime for AttachedRuntime {
         channel: sphyrna_provider::background_task::BackgroundChannel,
     ) {
         self.runtime.tasks.channel = Some(channel);
+    }
+
+    fn set_prompt_guard(&mut self, guard: sphyrna_provider::execution::PromptGuard) {
+        self.runtime.prompt_guard = Some(guard);
     }
 
     async fn attach(
@@ -666,7 +741,7 @@ impl ProviderRuntime for AttachedRuntime {
             )
             .await?;
         Ok(if self.thread.is_some() {
-            self.runtime.idle_without_task_owner().await;
+            self.runtime.start_unobserved_idle().await;
             AttachmentStatus::Ready
         } else {
             AttachmentStatus::Ended(None)
@@ -697,7 +772,7 @@ impl ProviderRuntime for AttachedRuntime {
         if matches!(result, Ok(Some(_))) {
             self.runtime.tasks.schedule_scan();
         }
-        self.runtime.idle_without_task_owner().await;
+        self.runtime.start_unobserved_idle().await;
         result
     }
 
@@ -709,8 +784,14 @@ impl ProviderRuntime for AttachedRuntime {
         self.runtime.failure_detail().await
     }
 
-    async fn close(mut self: Box<Self>) -> Result<(), String> {
-        self.runtime.shutdown().await
+    async fn close(self: Box<Self>) -> Result<(), String> {
+        self.runtime.close().await.map(|_| ())
+    }
+
+    async fn release(
+        self: Box<Self>,
+    ) -> Result<sphyrna_provider::execution::AttachmentClose, String> {
+        self.runtime.close().await
     }
 }
 
@@ -734,7 +815,7 @@ struct RunState {
 impl RunState {
     async fn handle_mcp_request(
         &mut self,
-        runtime: &mut Runtime,
+        runtime: &mut TurnConnection,
         events: &mpsc::UnboundedSender<ProviderEvent>,
         id: &Value,
         params: &Value,
@@ -797,7 +878,7 @@ impl RunState {
     /// Handles one provider message and returns the Turn's outcome once it ends.
     async fn handle(
         &mut self,
-        runtime: &mut Runtime,
+        runtime: &mut TurnConnection,
         events: &mpsc::UnboundedSender<ProviderEvent>,
         message: Value,
         stopping: bool,
@@ -874,7 +955,7 @@ impl RunState {
     /// from earlier Turns can be ignored, but mismatched control traffic fails.
     async fn route(
         &self,
-        runtime: &mut Runtime,
+        runtime: &mut TurnConnection,
         message: &Value,
         method: &str,
     ) -> Result<bool, String> {
@@ -938,7 +1019,7 @@ impl RunState {
     /// A blocking request of this Turn: a question or an approval.
     async fn on_request(
         &mut self,
-        runtime: &mut Runtime,
+        runtime: &mut TurnConnection,
         events: &mpsc::UnboundedSender<ProviderEvent>,
         method: &str,
         id: &Value,
@@ -965,7 +1046,7 @@ impl RunState {
 
     async fn on_question(
         &mut self,
-        runtime: &mut Runtime,
+        runtime: &mut TurnConnection,
         events: &mpsc::UnboundedSender<ProviderEvent>,
         id: &Value,
         params: &Value,
@@ -1030,7 +1111,7 @@ impl RunState {
 
     async fn on_approval(
         &mut self,
-        runtime: &mut Runtime,
+        runtime: &mut TurnConnection,
         events: &mpsc::UnboundedSender<ProviderEvent>,
         method: &str,
         id: &Value,

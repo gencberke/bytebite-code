@@ -10,8 +10,8 @@ use sphyrna_provider::{
     Provider, ProviderControl, RuntimeGeneration, RuntimeLaunch, TurnRequest,
     background_task::BackgroundChannel,
     execution::{
-        FollowupSettings, RuntimeActivity, RuntimeReuseKey, RuntimeTurnInput, drive_runtime_turn,
-        publish_terminal,
+        AttachmentClose, FollowupSettings, RuntimeActivity, RuntimeReuseKey, RuntimeTurnInput,
+        drive_runtime_turn, publish_terminal,
     },
     protocol::{Outcome, ProviderEvent},
 };
@@ -25,7 +25,7 @@ use tokio::{
     time::{Instant, sleep_until},
 };
 
-const QUIET_LIMIT: Duration = Duration::from_secs(30 * 60);
+pub(super) const QUIET_LIMIT: Duration = Duration::from_secs(30 * 60);
 const QUIET_CAP: usize = 5;
 
 /// Everything the next generation needs if the attached runtime cannot take
@@ -41,14 +41,14 @@ struct AdmittedTurn {
     controls: mpsc::UnboundedReceiver<ProviderControl>,
 }
 
-#[derive(PartialEq)]
-struct LaunchIdentity {
+#[derive(Clone, PartialEq)]
+pub(super) struct LaunchIdentity {
     key: RuntimeReuseKey,
-    version: Option<String>,
+    pub(super) version: Option<String>,
 }
 
 pub(super) struct Attachment {
-    identity: Option<LaunchIdentity>,
+    pub(super) identity: Option<LaunchIdentity>,
     pub(super) stale: bool,
     pub(super) last_verified_turn: Option<Turn>,
     // Sequence breaks ties when several Turns settle at the same clock instant.
@@ -59,6 +59,7 @@ pub(super) struct Attachment {
     pub(super) tasks: RuntimeTasks,
     pub(super) live_tasks: usize,
     pub(super) queue_waits_for_tasks: bool,
+    capped: bool,
 }
 
 impl State {
@@ -186,7 +187,7 @@ impl Engine {
         &self,
         state: &mut State,
         session_id: String,
-        mut admitted: AdmittedTurn,
+        admitted: AdmittedTurn,
         turn: RuntimeTurn,
     ) {
         let generation = admitted.launch.generation;
@@ -199,7 +200,8 @@ impl Engine {
         let title_seed = (admitted.launch.conversation_reference.is_none()
             && !admitted.request.text.trim().is_empty())
         .then(|| admitted.request.text.clone());
-        let identity = admitted.identity.take();
+        let identity = admitted.identity.clone();
+        let capped = admitted.provider.caps_quiet_runtimes();
         let engine = Arc::downgrade(&self.0);
         let target = session_id.clone();
         let worker_wake = wake.clone();
@@ -238,6 +240,7 @@ impl Engine {
                     tasks: RuntimeTasks::new(task_controls),
                     live_tasks: 0,
                     queue_waits_for_tasks: false,
+                    capped,
                 }),
             },
         );
@@ -249,13 +252,13 @@ impl Engine {
     async fn drive_attachment(
         engine: Weak<Inner>,
         session_id: String,
-        first: AdmittedTurn,
+        mut first: AdmittedTurn,
         wake: Arc<Notify>,
         mut close: oneshot::Receiver<()>,
         task_controls: mpsc::UnboundedReceiver<
             sphyrna_provider::background_task::BackgroundControl,
         >,
-    ) -> Result<(), String> {
+    ) -> Result<AttachmentClose, String> {
         let generation = first.launch.generation;
         let provider = first.provider.clone();
         #[cfg(feature = "measure")]
@@ -269,7 +272,48 @@ impl Engine {
             &first_id,
             &workspace,
         ));
-        let mut runtime = match provider.open_runtime(*first.launch, &sender).await {
+        let mut lease = None;
+        let opening = if provider.shares_runtime() {
+            let acquire = async {
+                let identity = first
+                    .identity
+                    .as_ref()
+                    .ok_or("Missing shared runtime launch identity")?;
+                super::shared_runtime::acquire(
+                    &engine,
+                    &session_id,
+                    &first.launch,
+                    identity,
+                    &provider,
+                )
+                .await
+            };
+            match tokio::select! {
+                biased;
+                _ = &mut close => return Ok(AttachmentClose::Released),
+                control = first.controls.recv() => {
+                    if matches!(control, Some(ProviderControl::Interrupt))
+                        && let Some(inner) = engine.upgrade()
+                    {
+                        let engine = Self(inner);
+                        engine.mark_attachment_closing(&session_id, generation, false);
+                        engine.ingest_for_runtime(&session_id, &first.id, Some(generation),
+                            ProviderEvent::Terminal { outcome: Outcome::Interrupted });
+                    }
+                    return Ok(AttachmentClose::Released);
+                }
+                result = acquire => result,
+            } {
+                Ok((reservation, host)) => {
+                    lease = Some(reservation);
+                    host.open_attachment(*first.launch, &sender).await
+                }
+                Err(error) => Err(error),
+            }
+        } else {
+            provider.open_runtime(*first.launch, &sender).await
+        };
+        let mut runtime = match opening {
             Ok(runtime) => runtime,
             Err(error) => {
                 if let Some(inner) = engine.upgrade() {
@@ -284,7 +328,7 @@ impl Engine {
                     }
                     engine.fail_runtime_turn(&session_id, &first.id, generation, error);
                 }
-                return Ok(());
+                return Ok(AttachmentClose::Released);
             }
         };
         runtime.set_background_channel(BackgroundChannel::new(task_controls, sender.clone()));
@@ -304,6 +348,16 @@ impl Engine {
         let mut close_received = false;
         'turns: loop {
             let (turn_id, input, controls) = turn;
+            if provider.shares_runtime() {
+                let engine = engine.clone();
+                let session = session_id.clone();
+                let id = turn_id.clone();
+                runtime.set_prompt_guard(Arc::new(move || {
+                    engine.upgrade().is_some_and(|inner| {
+                        Self(inner).attachment_ready_to_prompt(&session, generation, &id)
+                    })
+                }));
+            }
             #[cfg(feature = "measure")]
             let observer = first_observer.take().unwrap_or_else(|| {
                 super::measurement::TurnObserver::new(&session_id, &turn_id, &workspace)
@@ -417,7 +471,7 @@ impl Engine {
                             let engine = Self(inner);
                             match settings {
                                 Ok(FollowupSettings::Ready) => {
-                                    if engine.attachment_ready_to_prompt(&session_id, generation) {
+                                    if engine.attachment_ready_to_prompt(&session_id, generation, &next.id) {
                                         break 'idle_result (next.id, RuntimeTurnInput::Prompt(next.request), next.controls);
                                     }
                                     engine.fail_runtime_turn(&session_id, &next.id, generation,
@@ -475,15 +529,25 @@ impl Engine {
             };
             attach = false;
         }
-        runtime.close().await
+        let result = runtime.release().await;
+        if let Some(lease) = lease {
+            lease.release().await;
+        }
+        result
     }
 
-    fn attachment_ready_to_prompt(&self, session: &str, generation: RuntimeGeneration) -> bool {
+    fn attachment_ready_to_prompt(
+        &self,
+        session: &str,
+        generation: RuntimeGeneration,
+        id: &str,
+    ) -> bool {
         self.0.lock_state().is_ok_and(|state| {
             !state.closing
                 && state.runtime(session).is_some_and(|runtime| {
                     runtime.generation == generation
                         && runtime.shutdown.is_some()
+                        && runtime.turn.as_ref().is_some_and(|turn| turn.id == id)
                         && runtime
                             .attachment
                             .as_ref()
@@ -562,7 +626,12 @@ impl Engine {
     fn enforce_quiet_cap(&self, state: &mut State) {
         let mut quiet: Vec<_> = state
             .runtimes()
-            .filter_map(|(id, _)| state.quiet_since(id).map(|since| (since, id.clone())))
+            .filter_map(|(id, runtime)| {
+                if !runtime.attachment.as_ref()?.capped {
+                    return None;
+                }
+                state.quiet_since(id).map(|since| (since, id.clone()))
+            })
             .collect();
         quiet.sort_unstable();
         let excess = quiet.len().saturating_sub(QUIET_CAP);
@@ -594,15 +663,27 @@ impl Engine {
         invalidate_pending: bool,
         matches: impl Fn(&str, Option<&str>) -> bool,
     ) {
+        state.stale_shared_runtimes(&matches);
+        self.mark_stale_attachments(state, invalidate_pending, |instance, identity| {
+            matches(
+                instance,
+                identity.and_then(|identity| identity.version.as_deref()),
+            )
+        });
+    }
+
+    pub(super) fn mark_stale_attachments(
+        &self,
+        state: &mut State,
+        invalidate_pending: bool,
+        matches: impl Fn(&str, Option<&LaunchIdentity>) -> bool,
+    ) {
         let sessions: Vec<_> = state
             .runtimes()
             .filter_map(|(id, runtime)| {
                 let attachment = runtime.attachment.as_ref()?;
-                let version = attachment
-                    .identity
-                    .as_ref()
-                    .and_then(|identity| identity.version.as_deref());
-                matches(&runtime.provider_instance, version).then(|| id.clone())
+                matches(&runtime.provider_instance, attachment.identity.as_ref())
+                    .then(|| id.clone())
             })
             .collect();
         for id in sessions {
@@ -715,15 +796,16 @@ impl Engine {
         engine: &Weak<Inner>,
         id: &str,
         generation: RuntimeGeneration,
-        result: Result<Result<(), String>, tokio::task::JoinError>,
+        result: Result<Result<AttachmentClose, String>, tokio::task::JoinError>,
     ) {
         let Some(inner) = engine.upgrade() else {
             return;
         };
         let engine = Self(inner.clone());
         let cleanup_failed = matches!(result, Ok(Err(_)));
+        let lost = matches!(result, Ok(Ok(AttachmentClose::RuntimeLost)));
         let error = match result {
-            Ok(Ok(())) => None,
+            Ok(Ok(_)) => None,
             Ok(Err(error)) => Some(error),
             Err(error) => Some(format!(
                 "The provider stopped unexpectedly ({}).",
@@ -753,7 +835,7 @@ impl Engine {
         engine.finish_attachment_tasks(
             &mut state,
             id,
-            if error.is_some() {
+            if lost || error.is_some() {
                 sphyrna_contracts::BackgroundTaskEnd::Lost
             } else {
                 reason

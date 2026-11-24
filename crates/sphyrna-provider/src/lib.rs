@@ -154,6 +154,20 @@ pub trait Provider: Send + Sync + 'static {
     fn runtime_reuse_key(&self, _launch: &RuntimeLaunch) -> Option<execution::RuntimeReuseKey> {
         None
     }
+    /// This adapter can attach independent Sessions to an instance's process.
+    fn shares_runtime(&self) -> bool {
+        false
+    }
+    /// Include this provider's dedicated processes in the quiet-process cap.
+    fn caps_quiet_runtimes(&self) -> bool {
+        false
+    }
+    async fn open_shared_runtime(
+        &self,
+        _launch: execution::SharedRuntimeLaunch,
+    ) -> Result<Arc<dyn execution::SharedProviderRuntime>, String> {
+        Err("This provider does not share runtimes".into())
+    }
     /// Freeze verified configuration for an accepted Turn, independent of later draft inspection.
     fn for_turn(&self) -> Arc<dyn Provider>;
     /// Inspect only the executable version on a Turn-bound provider, before accepting

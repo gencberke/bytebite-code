@@ -15,7 +15,7 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-/// An identity for one launch attempt, unique within this application process.
+/// An identity for one process launch or attachment, unique within the application.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct RuntimeGeneration(u64);
 
@@ -40,7 +40,34 @@ pub struct RuntimeLaunch {
     pub work_modes: Option<WorkModes>,
 }
 
-/// Adapter-defined launch settings that must match to reuse an attachment.
+/// Launch identity and process resources are separate from any Session's
+/// conversation or Turn settings.
+pub struct SharedRuntimeLaunch {
+    pub provider_instance: String,
+    pub generation: RuntimeGeneration,
+    pub startup_directory: PathBuf,
+    pub runtime_registry: Option<Arc<dyn RuntimeRegistry>>,
+}
+
+/// One owned launch can accept independently fenced Session attachments.
+#[async_trait]
+pub trait SharedProviderRuntime: Send + Sync {
+    async fn open_attachment(
+        &self,
+        launch: RuntimeLaunch,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn ProviderRuntime>, String>;
+
+    /// Wait for the connection to become unusable. Cleanup may still be running.
+    async fn wait_for_exit(&self);
+
+    /// Stop the process and confirm cleanup of its durable ownership record.
+    async fn close(&self) -> Result<(), String>;
+}
+
+pub type PromptGuard = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Adapter-defined launch settings that must match to reuse a runtime.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RuntimeReuseKey {
     pub executable: Option<PathBuf>,
@@ -106,9 +133,17 @@ pub enum FollowupSettings {
     Rejected(String),
 }
 
+pub enum AttachmentClose {
+    Released,
+    RuntimeLost,
+}
+
 #[async_trait]
 pub trait ProviderRuntime: Send {
     fn set_background_channel(&mut self, _channel: crate::background_task::BackgroundChannel) {}
+
+    /// Shared adapters check this when the owning Turn reaches the writer.
+    fn set_prompt_guard(&mut self, _guard: PromptGuard) {}
 
     /// Bind the Session's conversation before writing its first input.
     /// Startup uses the impending Turn's control path.
@@ -163,8 +198,15 @@ pub trait ProviderRuntime: Send {
         None
     }
 
-    /// Consume the connection and confirm process cleanup and record removal.
+    /// Confirm release of the attachment. For a dedicated runtime this also
+    /// confirms process cleanup and removal of its ownership record.
     async fn close(self: Box<Self>) -> Result<(), String>;
+
+    /// A shared connection can disappear while one of its attachments is
+    /// being released. The engine records the loss separately from a Stop.
+    async fn release(self: Box<Self>) -> Result<AttachmentClose, String> {
+        self.close().await.map(|()| AttachmentClose::Released)
+    }
 }
 
 /// The result of closing the runtime, separate from any Turn terminal.

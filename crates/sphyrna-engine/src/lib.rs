@@ -39,6 +39,7 @@ mod session_live;
 mod session_preview;
 mod session_state;
 mod session_title;
+mod shared_runtime;
 mod steering;
 mod turn_start;
 mod usage_history;
@@ -185,6 +186,7 @@ struct State {
     // offer have one owner here; the rest is engine-wide. Admissions are keyed
     // by admission, not Session: a direct first message has no Session yet.
     live: HashMap<String, session_live::SessionLive>,
+    shared_runtimes: HashMap<String, shared_runtime::SharedRuntime>,
     finishing_runtimes: Vec<JoinHandle<()>>,
     deleting_sessions: HashSet<String>,
     finishing_title_jobs: Vec<JoinHandle<()>>,
@@ -208,6 +210,7 @@ impl State {
     /// Session's live work, then admissions, provider checks and the startup waiter.
     fn stop_live_work(&mut self) {
         self.stop_sessions_live_work();
+        self.stop_shared_runtimes();
         for admission in self.admissions.values() {
             admission.cancel.send_replace(true);
         }
@@ -820,6 +823,7 @@ impl Engine {
                 fault: None,
             }),
             live: HashMap::new(),
+            shared_runtimes: HashMap::new(),
             finishing_runtimes: vec![],
             deleting_sessions: HashSet::new(),
             closing: false,
@@ -2970,6 +2974,7 @@ impl Engine {
     pub async fn shutdown(&self) {
         let (
             runtimes,
+            shared_runtimes,
             finishing_runtimes,
             check_jobs,
             finishing_check_jobs,
@@ -3031,6 +3036,7 @@ impl Engine {
             }
             (
                 runtimes,
+                state.close_shared_runtimes(),
                 std::mem::take(&mut state.finishing_runtimes),
                 check_jobs,
                 std::mem::take(&mut state.finishing_check_jobs),
@@ -3076,6 +3082,9 @@ impl Engine {
             if let Some(task) = runtime.task.take() {
                 let _ = task.await;
             }
+        }
+        for task in shared_runtimes {
+            let _ = task.await;
         }
         for task in finishing_runtimes {
             let _ = task.await;

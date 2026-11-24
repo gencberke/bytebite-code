@@ -386,10 +386,7 @@ async fn unsupported_and_unverifiable_requests_fail_without_answering() {
             "question-missing-item",
             "Codex question: missing or empty itemId",
         ),
-        (
-            "question-not-live",
-            "Codex question arrived without a confirmed live Turn",
-        ),
+        ("question-not-live", "Codex did not confirm a live Turn"),
         (
             "question-fractional-id",
             "Codex request id must be an integer or string",
@@ -401,10 +398,6 @@ async fn unsupported_and_unverifiable_requests_fail_without_answering() {
         (
             "question-null-options",
             "Unsupported Codex question without choices",
-        ),
-        (
-            "question-request-wrong-turn",
-            "Codex event belongs to another Turn",
         ),
     ] {
         let h = Harness::new(scenario);
@@ -424,6 +417,19 @@ async fn unsupported_and_unverifiable_requests_fail_without_answering() {
         h.engine.shutdown().await;
         assert!(h.journal("answer").is_empty(), "{scenario}");
     }
+}
+
+#[tokio::test]
+async fn a_request_for_another_turn_is_refused_without_affecting_live_work() {
+    let h = Harness::new("question-request-wrong-turn");
+    h.start().await;
+    h.gate("continue");
+    let completed = h.wait(ended).await;
+    assert_eq!(completed.sessions[0].turns[0].status, TurnStatus::Completed);
+    assert!(completed.sessions[0].requests.is_empty());
+    h.engine.shutdown().await;
+    assert_eq!(h.journal("refusal").len(), 1);
+    assert!(h.journal("answer").is_empty());
 }
 
 #[tokio::test]
