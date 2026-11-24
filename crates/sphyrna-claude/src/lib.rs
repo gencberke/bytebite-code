@@ -758,6 +758,22 @@ impl ProviderRuntime for AttachedRuntime {
         self.runtime.wait_for_activity().await
     }
 
+    async fn wait_for_exit(&mut self) -> String {
+        loop {
+            match self.runtime.wait_for_activity().await {
+                RuntimeActivity::Exited(detail) => return detail,
+                // This standalone caller has no Turn owner to handle the wake.
+                RuntimeActivity::Continuation { .. } => {
+                    if let Some(frame) = self.runtime.take_wake_frame()
+                        && let Err(error) = self.runtime.refuse_idle_request(&frame).await
+                    {
+                        return error;
+                    }
+                }
+            }
+        }
+    }
+
     async fn continue_turn(
         &mut self,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,

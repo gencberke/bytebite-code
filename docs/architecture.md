@@ -176,7 +176,7 @@ The paging engine and the shared history interface are assembled in this
 checkout. Schema v8 made normalized Turn/Item headers and text parts canonical
 and removed duplicate legacy payload tables transactionally. Schema v9 added
 stored message attachments. Schema v10 adds Session-owned background tasks,
-their lifecycle and bounded output. Sessions, original Requests, command receipts, settings,
+their lifecycle and bounded output. Schema v11 records the Turn origin and keeps older Turns user-origin. Sessions, original Requests, command receipts, settings,
 Projects and owned-runtime records remain durable. The owning
 [paging specification](specs/paged-history.md) stays draft pending full acceptance;
 selected native first-flow evidence is on the [journey record](journeys.md#a2-first-assembled-native-history-and-message-flow).
@@ -376,6 +376,7 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `usage_limits` | Provider plan usage limits: reads after checks and on request, the refresh interval, merging Turn updates | providers, checks, maintenance, closing | its own entries, reads and interval |
 | `usage_history`, `usage_pricing` | The read-only usage history query: listing, caching, deduplicating, bucketing and pricing provider session history | providers | its transcript cache |
 | `provider_runtime` | Attaching and replacing runtimes, supervising Turn execution and process loss, applying idle expiry and the quiet cap | Sessions, runtimes, provider launch identity | Session runtimes, finishing jobs |
+| `provider_continuation` | Admission of Claude-initiated Turns and preparation of Codex task continuations | Session tasks, attachment generation, Turn and queue state | active Turn and attachment after durable admission |
 | `background_tasks` | Session-scoped task reads and Stop decisions, provider task updates, bounded output and attachment pins | Session attachment generation, stored tasks | attachment task controls, final-output and queue holds |
 | `provider_ingest` | Fencing Turn events by Session, runtime generation and active Turn, then turning them into entity changes | sessions, Session runtimes, providers | Session runtimes (usage, Turn start and settlement) and answer permits, via `transition` otherwise |
 | `attachments`, `attachment_content` | Attachment intake, storage rows and prepared content | sessions, providers, closing | its own rows inside the commit |

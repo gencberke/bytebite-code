@@ -1648,7 +1648,7 @@ async fn live_settings_wait_for_each_matching_acknowledgement_before_the_prompt(
             let request = settings_turn("haiku", "high", "accept-edits");
             assert!(matches!(
                 runtime
-                    .apply_followup_settings(&request, &mut controls)
+                    .apply_followup_settings(&request, &mut controls, &events)
                     .await
                     .unwrap(),
                 FollowupSettings::Ready
@@ -1711,7 +1711,7 @@ async fn refused_and_unacknowledged_settings_never_make_the_next_prompt_ready() 
         let request = settings_turn("scripted-model", "high", "manual");
         let result = timeout(
             Duration::from_secs(20),
-            runtime.apply_followup_settings(&request, &mut controls),
+            runtime.apply_followup_settings(&request, &mut controls, &events),
         )
         .await
         .unwrap()

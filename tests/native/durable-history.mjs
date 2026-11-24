@@ -9,7 +9,7 @@ import { CodexApp, until, jsonLines, alive } from './codex-app.mjs'
 import { inspectHistoryStore } from './history-store-inspection.mjs'
 
 // Migration cases share the expected version of a freshly opened app store.
-export const currentHistorySchema = 10
+export const currentHistorySchema = 11
 
 const database = (app) => join(app.dataDir, 'history.sqlite3')
 export function inspect(app) {
