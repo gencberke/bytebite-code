@@ -1,5 +1,5 @@
 // View types for the pending GEN-250 background task designs (not approved). They describe what a
-// row, a notice or the composer's strip shows, after the runtime spec's background task
+// row or an end line shows, after the runtime spec's background task
 // (docs/specs/provider-runtime-lifetime.md, Entities); the engine's records are mapped onto these.
 
 export type BackgroundTaskEndView =
@@ -18,7 +18,7 @@ export type BackgroundTaskView = {
   end?: BackgroundTaskEndView
   /** Running: time since it started, ticking ("3m 12s"). Ended: how long it ran. */
   elapsedLabel: string
-  /** The most recent output; `droppedLabel` says how much came before it. */
+  /** The most recent output; `outputDroppedBytes` says how much came before it. */
   outputTail?: string
-  droppedLabel?: string
+  outputDroppedBytes?: number
 }

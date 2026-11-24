@@ -1,29 +1,40 @@
 // Fixed data for the pending side panel tab fixtures (GEN-250).
 import { workspaceFiles } from '@/components/changes-panel/changes-samples'
-import type { PanelTabView } from './panel-tabs-view'
+import { changedFilesSummary, changesToolWording } from './panel-tool-wording'
+import type { PanelOpenItemView, PanelTabView } from './panel-tabs-view'
 
-/**
- * Files whose line counts are all known. The tab, like the panel's summary bar, shows line
- * counts only when every file's are complete.
- */
+/** Files whose line counts are all known, as the Changes count row shows them. */
 export const countedFiles = workspaceFiles.filter((file) => !file.availability)
+const fileCount = new Set(countedFiles.map((file) => file.path)).size
 const additions = countedFiles.reduce((sum, file) => sum + file.additions, 0)
 const deletions = countedFiles.reduce((sum, file) => sum + file.deletions, 0)
 
-/** Changes with complete counts, Files, and two background tasks running. */
-export const panelTabs: PanelTabView[] = [
-  {
-    id: 'changes',
-    title: 'Changes',
-    changes: { files: new Set(countedFiles.map((file) => file.path)).size, additions, deletions }
-  },
-  { id: 'files', title: 'Files' },
-  { id: 'tasks', title: 'Background tasks', running: 2 }
+export const changesTab: PanelTabView = { id: 'changes', kind: 'changes', title: changesToolWording.title, files: fileCount }
+export const filesTab: PanelTabView = { id: 'files', kind: 'files', title: 'Files' }
+export const openTab: PanelTabView = { id: 'open', kind: 'open', title: 'New tab' }
+
+export const fileTab = (path: string): PanelTabView => ({
+  id: path,
+  kind: 'file',
+  title: path.slice(path.lastIndexOf('/') + 1),
+  path
+})
+
+export const sidePanelsTab = fileTab('apps/desktop/src/components/side-panel/side-panels.ts')
+export const readerTab = fileTab('crates/engine/src/runtime/background/tasks/output/tail/bounded_tail.rs')
+export const specTab = fileTab('docs/specs/provider-runtime-lifetime.md')
+
+/** Changes, Files and one opened file: the usual panel. */
+export const usualTabs = [changesTab, filesTab, sidePanelsTab]
+/** More open than fits at 480 px: names shorten, then the strip scrolls. */
+export const manyTabs = [changesTab, filesTab, sidePanelsTab, readerTab, specTab, fileTab('apps/desktop/package.json')]
+
+export const openItems: PanelOpenItemView[] = [
+  { id: 'changes', title: 'Changes', summary: changedFilesSummary(fileCount), counts: { additions, deletions } },
+  { id: 'files', title: 'Files', summary: 'sphyrna-v2' }
 ]
 
-/** A clean workspace and nothing running: the tabs carry only their names. */
-export const quietPanelTabs: PanelTabView[] = [
-  { id: 'changes', title: 'Changes', changes: { files: 0 } },
-  { id: 'files', title: 'Files' },
-  { id: 'tasks', title: 'Background tasks' }
+export const cleanOpenItems: PanelOpenItemView[] = [
+  { id: 'changes', title: 'Changes', summary: changedFilesSummary(0) },
+  { id: 'files', title: 'Files', summary: 'sphyrna-v2' }
 ]

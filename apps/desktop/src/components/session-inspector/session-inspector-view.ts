@@ -1,17 +1,22 @@
-// Pending design (GEN-250, D-62): the Session inspector, a compact popover from the window bar.
+// Pending design (GEN-250, D-62): the Session popover from the window bar, which is also where a
+// Session's background tasks are listed (owner, 2026-11-24).
 import type { ContextUsageView } from '@/components/composer/composer-view'
 import type { ProviderView } from '@/components/session-list/session-list-view'
+import type { BackgroundTaskView } from '@/components/session-timeline/background-task-view'
+
+/** A running or stopping task as the popover lists it; output is read in the conversation. */
+export type InspectorTaskView = Pick<BackgroundTaskView, 'id' | 'label' | 'state' | 'stopUnconfirmed' | 'elapsedLabel'>
 
 export type SessionInspectorView = {
   /** Where the Session works: its folder, and its Git branch unless the folder has no Git. */
   workspace: { name: string; path: string; git: { branch: string } | 'none' }
+  /** Uncommitted changes in the workspace; line counts only when complete. */
+  changes: { files: number; additions?: number; deletions?: number }
+  /** Background tasks: each one still running or stopping, and how many ended in this Session. */
+  tasks: { live: InspectorTaskView[]; ended: number }
   provider: ProviderView
   /** "GPT-5.5 · High". */
   model: string
   /** Absent until the provider reports it. */
   context?: ContextUsageView
-  /** Uncommitted changes in the workspace; line counts only when complete. */
-  changes: { files: number; additions?: number; deletions?: number }
-  /** Background tasks running now, with the first few labels. */
-  tasks: { running: number; labels: { text: string; kind: 'command' | 'agent' }[] }
 }

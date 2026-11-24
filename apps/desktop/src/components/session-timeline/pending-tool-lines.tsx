@@ -1,6 +1,6 @@
 // Pending GEN-250 rows (not approved): a created file told apart from an edited one, and
 // reasoning that has no text. Approved `ToolLine` and `ReasoningRow` stay as they are.
-import { Brain, FilePen, FilePlus } from 'lucide-react'
+import { Brain, FilePen } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
@@ -28,15 +28,15 @@ function StaticLine({ icon, children, trailing }: { icon: ReactNode; children: R
 }
 
 /**
- * A file the agent wrote: "Created src/pty/limits.rs +24" with a file-plus mark, or "Edited
- * src/pty/reader.rs +12 −3" with the pen. Drawn folded; it opens to its diff as today's line does.
+ * A file the agent wrote: "Created src/pty/limits.rs +24" or "Edited src/pty/reader.rs +12 −3".
+ * Both keep the approved edit glyph; the verb tells them apart. Drawn folded; it opens to its
+ * diff as today's line does.
  */
 export function FileWriteLine({ write }: { write: FileWriteView }) {
-  const Icon = write.change === 'created' ? FilePlus : FilePen
   const failed = write.status === 'failed'
   return (
     <StaticLine
-      icon={<Icon aria-hidden="true" className={cn('size-3.5', failed && 'text-destructive')} />}
+      icon={<FilePen aria-hidden="true" className={cn('size-3.5', failed && 'text-destructive/70')} />}
       trailing={
         write.status === 'running' ? (
           <Spinner role="img" aria-hidden={false} aria-label="Running" className="size-3.5" />

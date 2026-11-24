@@ -141,7 +141,7 @@ const path = 'apps/desktop/src/components/side-panel/side-panels.ts'
 /** A file link in chat opened at lines 18–20. */
 export const textFile: FileViewerView = {
   path,
-  wrap: true,
+  wrap: false,
   editor: 'VS Code',
   state: { kind: 'text', lines: sourceLines, highlight: { from: 18, to: 20 } }
 }
@@ -152,7 +152,8 @@ export const lineFile: FileViewerView = {
   state: { kind: 'text', lines: sourceLines, highlight: { from: 11, to: 11 } }
 }
 
-export const unwrappedFile: FileViewerView = { ...textFile, wrap: false }
+/** Wrap turned on: long lines break at the panel's edge. */
+export const wrappedFile: FileViewerView = { ...textFile, wrap: true }
 
 export const largeFile: FileViewerView = {
   path: 'apps/desktop/src/fixtures/assets/generated-entries.ts',

@@ -1,14 +1,11 @@
 // Proposed words for background tasks (pending GEN-250, not approved).
 import type { BackgroundTaskEndView, BackgroundTaskView } from './background-task-view'
 
-/** The verb before a task's label in its row: "Running npm run dev", "Waiting for reviewer agent". */
-export function backgroundTaskVerb(task: Pick<BackgroundTaskView, 'kind' | 'state'>): string {
-  if (task.state === 'stopping') return 'Stopping'
-  if (task.kind === 'agent') return task.state === 'running' ? 'Waiting for' : 'Waited for'
-  return task.state === 'running' ? 'Running' : 'Ran'
-}
+/** The muted verb before a task's label: "Started npm run dev" while it runs, "Ran" once ended. */
+export const backgroundTaskVerb = (task: Pick<BackgroundTaskView, 'state'>) =>
+  task.state === 'ended' ? 'Ran' : 'Started'
 
-/** How a task ended, short, after its label: "exit 1", "stopped by you". */
+/** How a task ended, short, as a tool row's meta: "exit 1", "stopped by you". */
 export function backgroundTaskEndLabel(end: BackgroundTaskEndView): string {
   switch (end.reason) {
     case 'exited':
@@ -24,34 +21,29 @@ export function backgroundTaskEndLabel(end: BackgroundTaskEndView): string {
   }
 }
 
-/** A non-zero exit is the one end shown in the destructive color. */
+/** A non-zero exit is the one end shown in the destructive step. */
 export const backgroundTaskEndFailed = (end: BackgroundTaskEndView | undefined) =>
   end?.reason === 'exited' && end.exitCode !== undefined && end.exitCode !== 0
 
-/** The first row of a provider-origin Turn: which task ended and how. */
-export function backgroundTaskEndSentence(task: Pick<BackgroundTaskView, 'kind' | 'label' | 'end'>): string {
-  const noun = task.kind === 'agent' ? 'Background agent' : 'Background task'
+/**
+ * The end line's words after the task's label, split so a non-zero exit code alone can take the
+ * destructive step: "exited with " + "code 1" + " after 6m 19s".
+ */
+export function backgroundTaskEndPhrase(
+  task: Pick<BackgroundTaskView, 'kind' | 'end' | 'elapsedLabel'>
+): { before: string; code?: string; after: string } {
+  const after = ` after ${task.elapsedLabel}`
   const end = task.end
-  if (!end) return `${noun} ended: ${task.label}`
+  if (!end || end.reason === 'unknown') return { before: `ran ${task.elapsedLabel}, end not reported`, after: '' }
   switch (end.reason) {
     case 'exited':
-      return end.exitCode === undefined
-        ? `${noun} finished: ${task.label}`
-        : `${noun} finished: ${task.label} exited with code ${end.exitCode}`
+      if (end.exitCode === undefined) return { before: task.kind === 'agent' ? 'finished' : 'exited', after }
+      return { before: 'exited with ', code: `code ${end.exitCode}`, after }
     case 'stopped':
-      return `${noun} stopped: ${task.label}`
+      return { before: 'stopped by you', after }
     case 'closed':
-      return `${noun} closed with the app: ${task.label}`
+      return { before: 'closed with the app', after }
     case 'lost':
-      return `${noun} lost: ${task.label} ended with its process`
-    case 'unknown':
-      return `${noun} ended: ${task.label} stopped reporting`
+      return { before: 'lost with its process', after }
   }
 }
-
-/** The words of a running task on the composer's strip: "npm run dev", "Waiting for reviewer agent". */
-export const backgroundTaskStripLabel = (task: Pick<BackgroundTaskView, 'kind' | 'label'>) =>
-  task.kind === 'agent' ? `Waiting for ${task.label}` : task.label
-
-/** "1 background task", "3 background tasks". */
-export const backgroundTaskCount = (n: number) => `${n} background ${n === 1 ? 'task' : 'tasks'}`

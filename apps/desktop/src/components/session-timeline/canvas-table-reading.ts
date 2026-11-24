@@ -11,7 +11,8 @@ export const canvasTableReading = cn(
   '[&_div:has(>table)]:my-4 [&_div:has(>table)]:rounded-none [&_div:has(>table)]:bg-transparent',
   // Header: the strong text step over the rule that already ends it.
   '[&_th]:py-2 [&_th]:whitespace-nowrap [&_th:first-child]:pl-0 [&_th:last-child]:pr-0',
-  // Rows: the same rule, one per row, with room to read; numbers keep their columns.
-  '[&_td]:border-b [&_td]:border-chat-code-border [&_td]:py-2 [&_td]:tabular-nums',
+  // Rows: the same rule, one per row, with room to read; numbers keep their columns. A value
+  // never breaks inside its cell ("1,702 ms" stays whole): a wide table scrolls sideways instead.
+  '[&_td]:border-b [&_td]:border-chat-code-border [&_td]:py-2 [&_td]:whitespace-nowrap [&_td]:tabular-nums',
   '[&_td:first-child]:pl-0 [&_td:last-child]:pr-0 [&_tr:last-child>td]:border-b-0'
 )

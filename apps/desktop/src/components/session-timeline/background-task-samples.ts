@@ -48,7 +48,7 @@ export const tasks = {
     end: { reason: 'exited', exitCode: 1 },
     elapsedLabel: '6m 19s',
     outputTail: failedOutput,
-    droppedLabel: '184 KiB of earlier output not kept'
+    outputDroppedBytes: 188_416
   },
   stopped: { ...dev, state: 'ended', end: { reason: 'stopped' }, elapsedLabel: '4m 2s' },
   closed: { ...dev, state: 'ended', end: { reason: 'closed' }, elapsedLabel: '1h 12m' },

@@ -1,4 +1,4 @@
-import { ChevronRight, CircleAlert, File, Folder, FolderOpen } from 'lucide-react'
+import { ChevronRight, CircleAlert } from 'lucide-react'
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -23,7 +23,9 @@ type FileTreeProps = {
 }
 
 /**
- * Pending design (GEN-250): the Project's files, one dense line per entry. It renders flat
+ * Pending design (GEN-250): the Project's files, drawn as a sibling of the Changes list: its row
+ * height, type step, face and states, a folder as a chevron and a name, a file's name aligned
+ * with them, and Changes' letters at the end. It renders flat
  * rows with a depth, the shape a headless tree hands over, so the same row can later be
  * drawn by a windowed tree with its keyboard model: one tab stop, ↑ ↓ to move, → to open a
  * folder or enter it, ← to close it or go to its folder, Home and End, Enter to open a file,
@@ -108,7 +110,7 @@ function TreeRows({
       role="tree"
       aria-label="Project files"
       onKeyDown={onKeyDown}
-      className="flex min-h-0 flex-1 flex-col overflow-y-auto py-1"
+      className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-editor-surface text-foreground"
     >
       {rows.map((row) => (
         <TreeRow
@@ -124,9 +126,9 @@ function TreeRows({
   )
 }
 
-/** Indent: the row's own 8px, then 12px per level, on the 4px grid. */
+/** Indent: the Changes rows' own 12px, then 12px per level, on the 4px grid. */
 const indent = (depth: number, extra = 0) =>
-  ({ paddingInlineStart: `calc(var(--spacing) * ${2 + (depth + extra) * 3})` }) as CSSProperties
+  ({ paddingInlineStart: `calc(var(--spacing) * ${3 + (depth + extra) * 3})` }) as CSSProperties
 
 function TreeRow({
   row,
@@ -142,7 +144,6 @@ function TreeRow({
   onRetry?: () => void
 }) {
   const folder = row.kind === 'folder'
-  const FolderIcon = row.expanded ? FolderOpen : Folder
   const mark = row.change && row.change !== true ? marks[row.change] : undefined
   const errorId = `${row.id}-error`
   return (
@@ -163,7 +164,8 @@ function TreeRow({
         onFocus={onFocus}
         onClick={onActivate}
         style={indent(row.depth)}
-        className="mx-1 flex h-control-xs shrink-0 cursor-default items-center gap-1.5 rounded-md pr-2 transition-control select-none focus-ring-inset hover:bg-accent active:bg-accent-pressed data-[current=true]:bg-accent"
+        // The Changes row's shape: its height, inline padding, gap and text step, washed as a RowButton.
+        className="flex h-control-md shrink-0 cursor-default items-center gap-2 pr-3 text-xs transition-control select-none focus-ring-inset hover:bg-accent active:bg-accent-pressed data-[current=true]:bg-accent"
       >
         <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center text-muted-foreground">
           {row.children === 'loading' ? (
@@ -174,14 +176,9 @@ function TreeRow({
             />
           ) : null}
         </span>
-        {folder ? (
-          <FolderIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-        ) : (
-          <File aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-        )}
         <span
           className={cn(
-            'min-w-0 flex-1 truncate text-row',
+            'min-w-0 flex-1 truncate',
             row.ignored ? 'text-muted-foreground' : 'text-foreground',
             row.change === 'deleted' && 'line-through'
           )}
@@ -189,22 +186,23 @@ function TreeRow({
           {row.name}
         </span>
         {mark ? (
-          <span title={mark.label} className={cn('w-3 shrink-0 text-center font-mono text-xs font-medium', mark.tone)}>
+          <span title={mark.label} className={cn('w-3 shrink-0 text-center font-mono font-medium', mark.tone)}>
             {mark.letter}
             <span className="sr-only">, {mark.label}</span>
           </span>
         ) : row.change === true ? (
-          // A folder holding changes: a quiet dot, as the letter would overstate it.
+          // A folder holding changes: one small neutral dot in the letters' column.
           <span title="Contains changes" className="flex w-3 shrink-0 justify-center">
-            <span className="size-1.5 rounded-full bg-git-decoration-modified" />
+            <span className="size-1 rounded-full bg-muted-foreground" />
             <span className="sr-only">, contains changes</span>
           </span>
         ) : null}
         {row.ignored ? <span className="sr-only">, ignored</span> : null}
       </div>
       {row.children === 'error' ? (
-        <div role="none" style={indent(row.depth, 1)} className="mx-1 flex min-h-control-xs items-center gap-2 pr-2">
-          <span id={errorId} className="min-w-0 truncate text-xs text-muted-foreground">
+        <div role="none" style={indent(row.depth, 1)} className="flex h-control-md items-center gap-2 pr-3 text-xs">
+          <span aria-hidden="true" className="size-3.5 shrink-0" />
+          <span id={errorId} className="min-w-0 truncate text-muted-foreground">
             Could not read this folder.
           </span>
           {onRetry ? (
@@ -220,7 +218,7 @@ function TreeRow({
 
 function TreeMessage({ children }: { children: ReactNode }) {
   return (
-    <div className="flex h-full min-h-40 items-center justify-center gap-2 px-6 text-center text-row text-muted-foreground">
+    <div className="flex h-full min-h-40 flex-1 bg-editor-surface items-center justify-center gap-2 px-6 text-center text-row text-muted-foreground">
       {children}
     </div>
   )

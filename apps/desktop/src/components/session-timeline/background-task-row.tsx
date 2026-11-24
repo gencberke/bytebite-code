@@ -1,14 +1,16 @@
-// Pending GEN-250 design (not approved): background work in the timeline. A task keeps the row of
-// the tool call that started it, and that row stays true after its Turn settles or folds.
-import { Bot, Radio, Square, SquareTerminal, Wrench } from 'lucide-react'
+// Pending GEN-250 design (not approved): background work in the conversation, in the approved
+// tool row's language. A task keeps the row of the tool call that started it; the line that says
+// it ended stands where it ended, and first in a Turn the provider began because of it.
+import { Bot, CircleStop, SquareTerminal, Wrench } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
-import { Spinner } from '@/components/ui/spinner'
+import { WorkingRing } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import type { BackgroundTaskView } from './background-task-view'
 import {
   backgroundTaskEndFailed,
   backgroundTaskEndLabel,
-  backgroundTaskEndSentence,
+  backgroundTaskEndPhrase,
   backgroundTaskVerb
 } from './background-task-wording'
 import { DisclosureRow } from './disclosure-row'
@@ -21,49 +23,41 @@ const kindIcon = { command: SquareTerminal, agent: Bot, other: Wrench } satisfie
 >
 
 /**
- * The mark of work that runs in the background, the same in the timeline, on the composer and in
- * the sidebar: a still broadcast mark in the working color. It does not move, because the work it
- * marks may run for hours and is not the agent at work (that is the dashed ring).
+ * The mark of a background task that still runs: the app's one working mark, the stationary
+ * dashed ring, in the text step around it rather than the working color, which stays the
+ * agent's own. The same mark shows in the sidebar row and on the Session popover's trigger.
  */
-export function BackgroundWorkMark({ className }: { className?: string }) {
-  return <Radio aria-hidden="true" className={cn('size-3.5 shrink-0 text-agent-working', className)} />
+export function BackgroundTaskMark({ className }: { className?: string }) {
+  return <WorkingRing className={cn('text-current', className)} />
 }
 
-function TaskState({ task }: { task: BackgroundTaskView }) {
-  if (task.state === 'running') {
-    return (
-      <span className="flex shrink-0 items-center gap-1 text-xs tabular-nums">
-        <BackgroundWorkMark />
-        <span>in background · {task.elapsedLabel}</span>
-      </span>
-    )
-  }
-  if (task.state === 'stopping') {
-    return task.stopUnconfirmed ? (
-      <span className="shrink-0 text-xs text-chat-warning">stop not confirmed</span>
-    ) : (
-      <span className="flex shrink-0 items-center gap-1 text-xs">
-        <Spinner className="size-3.5" />
-        <span>stopping</span>
-      </span>
-    )
-  }
+/** Quiet meta at the row's end, as a tool row's exit code and duration. */
+function TaskMeta({ task, className }: { task: BackgroundTaskView; className?: string }) {
+  const parts: ReactNode[] =
+    task.state === 'running'
+      ? ['running', task.elapsedLabel]
+      : task.state === 'stopping'
+        ? [task.stopUnconfirmed ? 'stop not confirmed' : 'stopping']
+        : [
+            task.end ? (
+              <span className={cn(backgroundTaskEndFailed(task.end) && 'text-destructive')}>
+                {backgroundTaskEndLabel(task.end)}
+              </span>
+            ) : null,
+            task.elapsedLabel
+          ]
   return (
-    <span className="flex shrink-0 items-center gap-2 text-xs tabular-nums">
-      {task.end ? (
-        <span className={cn(backgroundTaskEndFailed(task.end) && 'text-destructive')}>
-          {backgroundTaskEndLabel(task.end)}
-        </span>
-      ) : null}
-      <span>{task.elapsedLabel}</span>
+    <span className={cn('flex shrink-0 items-center gap-2 text-xs tabular-nums', className)}>
+      {parts.map((part, index) => (part ? <span key={index}>{part}</span> : null))}
     </span>
   )
 }
 
 /**
- * A background task's row: its kind, verb and label, then how it runs or how it ended. Running,
- * it has Stop beside it; a stop the provider did not confirm can be sent again. It opens to the
- * command and the most recent output, as a tool line does.
+ * A background task's row: one leading mark (the ring while it runs, its kind once ended), the
+ * muted verb, the label, then how it runs or how it ended. It opens to the command and the most
+ * recent output in the approved well. Stop appears in the meta's place on hover and keyboard
+ * focus; a stop the provider did not confirm can be sent again.
  */
 export function BackgroundTaskRow({
   task,
@@ -76,32 +70,44 @@ export function BackgroundTaskRow({
 }) {
   const [expanded, setExpanded] = useFold(defaultExpanded)
   const Icon = kindIcon[task.kind]
+  const live = task.state !== 'ended'
   const canStop = task.state === 'running' || (task.state === 'stopping' && task.stopUnconfirmed)
+  // With a pointer, Stop takes the meta's place while the row is hovered or has keyboard focus.
+  const swap = canStop
+    ? 'can-hover:group-hover/task:invisible can-hover:group-has-[:focus-visible]/task:invisible'
+    : undefined
   return (
     <div data-slot="background-task-row" className="flex flex-col">
-      <div className="flex min-w-0 items-center gap-1">
+      <div className="group/task relative flex min-w-0 items-center">
         <DisclosureRow
           expanded={expanded}
           onToggle={() => setExpanded(!expanded)}
-          icon={<Icon aria-hidden="true" className="size-3.5" />}
-          trailing={<TaskState task={task} />}
+          icon={live ? <BackgroundTaskMark /> : <Icon aria-hidden="true" className="size-3.5" />}
+          trailing={<TaskMeta task={task} className={swap} />}
           className="min-w-0 flex-1"
         >
           <span className="shrink-0">{backgroundTaskVerb(task)}</span>
           <span className="min-w-0 truncate text-chat-foreground">{task.label}</span>
         </DisclosureRow>
         {canStop ? (
-          <IconButton size="xs" side="top" label={`Stop ${task.label}`} onClick={onStop}>
-            <Square className="size-3 fill-current" />
+          <IconButton
+            size="xs"
+            side="top"
+            label={`Stop ${task.label}`}
+            tooltip="Stop"
+            onClick={onStop}
+            className="text-chat-foreground-faint can-hover:absolute can-hover:right-6 can-hover:opacity-0 can-hover:group-hover/task:opacity-100 can-hover:group-has-[:focus-visible]/task:opacity-100"
+          >
+            <CircleStop />
           </IconButton>
         ) : null}
       </div>
       {expanded ? (
-        <div className="mt-1 mb-2 ml-6 flex flex-col gap-1">
-          {task.droppedLabel ? <span className="text-xs text-chat-foreground-faint">{task.droppedLabel}</span> : null}
+        <div className="mt-1 mb-2 ml-6 flex flex-col gap-2">
           <ToolDetailContent
             command={task.command}
             output={task.outputTail}
+            outputDroppedBytes={task.outputDroppedBytes}
             failed={backgroundTaskEndFailed(task.end)}
           />
         </div>
@@ -111,11 +117,12 @@ export function BackgroundTaskRow({
 }
 
 /**
- * The first row of a Turn the provider began by itself: no user message, only which task ended
- * and how. It sits where the user's message would, on the reply's left edge, and opens to the
- * output the provider was given.
+ * The line that says a task ended: "npm run dev exited with code 1 after 6m 19s". It stands in
+ * the conversation where the task ended, and first in a Turn the provider began because of it,
+ * where the user's message would be. Only an exit code takes the destructive step. It opens to
+ * the output the provider was given.
  */
-export function ProviderOriginNotice({
+export function BackgroundTaskEndLine({
   task,
   defaultExpanded = false
 }: {
@@ -124,21 +131,38 @@ export function ProviderOriginNotice({
 }) {
   const [expanded, setExpanded] = useFold(defaultExpanded)
   const Icon = kindIcon[task.kind]
-  const failed = backgroundTaskEndFailed(task.end)
+  const phrase = backgroundTaskEndPhrase(task)
+  const icon = <Icon aria-hidden="true" className="size-3.5" />
+  const words = (
+    <span className="min-w-0 truncate">
+      <span className="text-chat-foreground">{task.label}</span> {phrase.before}
+      {phrase.code ? (
+        <span className={cn(backgroundTaskEndFailed(task.end) && 'text-destructive')}>{phrase.code}</span>
+      ) : null}
+      {phrase.after}
+    </span>
+  )
+  const hasOutput = Boolean(task.command || task.outputTail)
   return (
-    <div data-slot="provider-origin-notice" className="flex flex-col">
-      <DisclosureRow
-        expanded={expanded}
-        onToggle={() => setExpanded(!expanded)}
-        icon={<Icon aria-hidden="true" className={cn('size-3.5', failed && 'text-destructive')} />}
-        className="text-chat-foreground"
-      >
-        <span className="min-w-0 truncate">{backgroundTaskEndSentence(task)}</span>
-      </DisclosureRow>
-      {expanded ? (
-        <div className="mt-1 mb-2 ml-6 flex flex-col gap-1">
-          {task.droppedLabel ? <span className="text-xs text-chat-foreground-faint">{task.droppedLabel}</span> : null}
-          <ToolDetailContent command={task.command} output={task.outputTail} failed={failed} />
+    <div data-slot="background-task-end-line" className="flex flex-col">
+      {hasOutput ? (
+        <DisclosureRow expanded={expanded} onToggle={() => setExpanded(!expanded)} icon={icon}>
+          {words}
+        </DisclosureRow>
+      ) : (
+        <div className="flex min-h-control-sm min-w-0 items-center gap-1 px-1 text-sm text-chat-foreground-faint">
+          <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
+          {words}
+        </div>
+      )}
+      {expanded && hasOutput ? (
+        <div className="mt-1 mb-2 ml-6 flex flex-col gap-2">
+          <ToolDetailContent
+            command={task.command}
+            output={task.outputTail}
+            outputDroppedBytes={task.outputDroppedBytes}
+            failed={backgroundTaskEndFailed(task.end)}
+          />
         </div>
       ) : null}
     </div>

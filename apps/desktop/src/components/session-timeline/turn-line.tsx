@@ -7,17 +7,11 @@ import { cn } from '@/lib/class-names'
 import { turnLineText } from './pending-turn-wording'
 import type { TurnBarView } from './timeline-view'
 
-/** Model and tokens beside the duration, a step quieter: "GPT-6.2 · 182k tokens". */
-function TurnLineMeta({ bar }: { bar: TurnBarView }) {
-  const parts = [bar.model, bar.tokensLabel].filter(Boolean)
-  if (!parts.length) return null
-  return <span className="min-w-0 truncate text-xs text-chat-foreground-faint">{parts.join(' · ')}</span>
-}
-
 /**
- * "Worked for 22s" at the reply's left edge, with no hairlines, so the answer leads. A live Turn's
- * line breathes and does not fold (its work is in view); a settled one is a disclosure for its
- * work, with its model and tokens beside it. A failed Turn says so in the destructive color.
+ * "Worked for 22s · GPT-6.2 · 18k tokens" at the reply's left edge: the approved Turn bar's
+ * words, size and height without its hairlines, so the answer leads. A live line breathes and
+ * does not fold; a settled one is a disclosure whose text and chevron answer the pointer. A
+ * failed Turn says so in the destructive step.
  */
 export function TurnLine({
   bar,
@@ -29,45 +23,43 @@ export function TurnLine({
   onToggle?: () => void
 }) {
   const live = bar.status === 'working' || bar.status === 'stopping'
-  const text = bar.durationLabel ? `${turnLineText[bar.status]} ${bar.durationLabel}` : turnLineText[bar.status]
-  const tone = cn('text-sm tabular-nums', bar.status === 'failed' ? 'text-destructive' : 'text-chat-foreground-faint')
+  const parts = [bar.durationLabel ? `${turnLineText[bar.status]} ${bar.durationLabel}` : turnLineText[bar.status]]
+  if (!live && bar.model) parts.push(bar.model)
+  if (!live && bar.tokensLabel) parts.push(bar.tokensLabel)
+  const text = parts.join(' · ')
+  const className = cn(
+    'flex min-h-control-md min-w-0 items-center gap-1 px-1 text-sm tabular-nums',
+    bar.status === 'failed' ? 'text-destructive' : 'text-chat-foreground-faint'
+  )
 
   if (live || !onToggle) {
     return (
-      <div data-slot="turn-line" className={cn('flex min-h-control-sm min-w-0 items-center gap-2 px-1', tone)}>
-        <span className={cn('shrink-0', live && 'text-breathe')}>{text}</span>
-        {live ? null : <TurnLineMeta bar={bar} />}
+      <div data-slot="turn-line" className={className}>
+        <span className={cn('min-w-0 truncate', live && bar.durationLabel && 'text-breathe')}>{text}</span>
       </div>
     )
   }
   return (
-    <div data-slot="turn-line" className="flex min-h-control-sm min-w-0 items-center gap-2">
-      <RowButton
-        // A line of the conversation: its text and chevron answer the pointer, with no wash.
-        variant="quiet"
-        aria-expanded={expanded}
-        onClick={onToggle}
-        className={cn('group/turn-line w-auto shrink-0 gap-1 px-1 hover:text-chat-foreground', tone)}
-      >
-        <span>{text}</span>
-        <ChevronRight
-          aria-hidden="true"
-          className={cn(
-            'size-3.5 shrink-0 transition-transform motion-reduce:transition-none',
-            expanded && 'rotate-90'
-          )}
-        />
-      </RowButton>
-      <TurnLineMeta bar={bar} />
-    </div>
+    <RowButton
+      // A line of the conversation: its text and chevron answer the pointer, with no wash.
+      variant="quiet"
+      data-slot="turn-line"
+      aria-expanded={expanded}
+      onClick={onToggle}
+      className={cn(className, 'w-auto max-w-full self-start hover:text-chat-foreground')}
+    >
+      <span className="min-w-0 truncate">{text}</span>
+      <ChevronRight
+        aria-hidden="true"
+        className={cn('size-3.5 shrink-0 transition-transform motion-reduce:transition-none', expanded && 'rotate-90')}
+      />
+    </RowButton>
   )
 }
 
 type PendingTurnProps = {
-  /** The user's message. A provider-origin Turn has none: its first row names the task that ended. */
-  user?: ReactNode
-  /** In place of the user's message: the notice naming the task that ended. */
-  origin?: ReactNode
+  /** The user's message, or for a Turn the provider began, the line naming the task that ended. */
+  user: ReactNode
   bar: TurnBarView
   /** Reasoning, tool runs and interim replies: folded behind the line once the Turn settles. */
   work: ReactNode
@@ -80,37 +72,22 @@ type PendingTurnProps = {
   defaultExpanded?: boolean
 }
 
-/**
- * One Turn with the left-aligned line. The user's message stands apart; the line, the work, the
- * reply and the changes line read as one block.
- */
-export function PendingTurn({
-  user,
-  origin,
-  bar,
-  work,
-  kept,
-  answer,
-  changes,
-  defaultExpanded = false
-}: PendingTurnProps) {
+/** One Turn with the left-aligned line, on the approved Turn's rhythm. */
+export function PendingTurn({ user, bar, work, kept, answer, changes, defaultExpanded = false }: PendingTurnProps) {
   const [expanded, setExpanded] = useState(defaultExpanded)
   const live = bar.status === 'working' || bar.status === 'stopping'
   return (
-    <section data-slot="session-turn" className="flex flex-col gap-6">
-      {/* A provider-origin Turn's notice stands where the user's message would. */}
-      {user ?? origin}
-      <div className="flex flex-col gap-3">
-        <TurnLine bar={bar} expanded={expanded} onToggle={() => setExpanded(!expanded)} />
-        {live || expanded ? (
-          <div data-slot="turn-work" className="flex flex-col gap-1">
-            {work}
-          </div>
-        ) : null}
-        {kept}
-        {answer}
-        {changes}
-      </div>
+    <section data-slot="session-turn" className="flex flex-col gap-3">
+      {user}
+      <TurnLine bar={bar} expanded={expanded} onToggle={() => setExpanded(!expanded)} />
+      {live || expanded ? (
+        <div data-slot="turn-work" className="flex flex-col gap-1">
+          {work}
+        </div>
+      ) : null}
+      {kept}
+      {answer}
+      {changes}
     </section>
   )
 }

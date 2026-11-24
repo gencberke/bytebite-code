@@ -1,10 +1,11 @@
-// Pending GEN-250 composites (not approved): background tasks in the timeline and a Turn the
+// Pending GEN-250 composites (not approved): background tasks in the conversation and a Turn the
 // provider began by itself, after the runtime spec (docs/specs/provider-runtime-lifetime.md).
+// Running tasks also show in the sidebar row and the Session popover, not above the composer.
 import type { ReactNode } from 'react'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
-import { BackgroundTaskRow, ProviderOriginNotice } from './background-task-row'
+import { BackgroundTaskEndLine, BackgroundTaskRow } from './background-task-row'
 import {
   devAnswer,
   devPrompt,
@@ -37,7 +38,7 @@ const Row = ({ task, open }: { task: BackgroundTaskView; open?: boolean }) => (
   <BackgroundTaskRow task={task} onStop={noop} defaultExpanded={open} />
 )
 
-/** Every state of the row: running, stopping, and each end reason of the spec. */
+/** Every state of the row: running, stopping, and each end reason of the spec. Stop shows on hover and focus. */
 export const rowStates = defineFixture({
   render: () => (
     <ChatFrame>
@@ -62,15 +63,12 @@ export const rowStates = defineFixture({
   )
 })
 
+/** Opened to the output tail in the approved well, as a tool row opens. */
 export const rowOpened = defineFixture({
   render: () => (
     <ChatFrame>
-      <Labeled name="Running, opened to its latest output">
-        <Row task={tasks.running} open />
-      </Labeled>
-      <Labeled name="Exited with code 1, opened; earlier output was dropped">
-        <Row task={tasks.exitedFailed} open />
-      </Labeled>
+      <Row task={tasks.running} open />
+      <Row task={tasks.exitedFailed} open />
     </ChatFrame>
   )
 })
@@ -105,27 +103,23 @@ export const turnFoldedTaskRunning = defineFixture({
   )
 })
 
-/** The task ended after its Turn settled: it folds with the work, and opening the Turn shows its end. */
-export const turnFoldedTaskEnded = defineFixture({
+/** The task ended after its Turn settled: its row folds with the work, and a line says it ended. */
+export const taskEnded = defineFixture({
   render: () => (
     <ChatFrame>
-      <Labeled name="Folded">
-        <DevTurn task={tasks.exitedFailed} />
-      </Labeled>
-      <Labeled name="Opened">
-        <DevTurn task={tasks.exitedFailed} expanded />
-      </Labeled>
+      <DevTurn task={tasks.exitedFailed} />
+      <BackgroundTaskEndLine task={tasks.exitedFailed} />
     </ChatFrame>
   )
 })
 
-/** A Turn the provider began after the server exited: no user message, the ended task first. */
+/** A Turn the provider began after the server exited: the end line stands where a message would. */
 export const providerOriginWorking = defineFixture({
   render: () => (
     <ChatFrame>
       <DevTurn task={tasks.exitedFailed} />
       <PendingTurn
-        origin={<ProviderOriginNotice task={tasks.exitedFailed} />}
+        user={<BackgroundTaskEndLine task={tasks.exitedFailed} />}
         bar={originLines.working}
         work={
           <>
@@ -143,7 +137,7 @@ export const providerOriginSettled = defineFixture({
     <ChatFrame>
       <DevTurn task={tasks.exitedFailed} />
       <PendingTurn
-        origin={<ProviderOriginNotice task={tasks.exitedFailed} />}
+        user={<BackgroundTaskEndLine task={tasks.exitedFailed} />}
         bar={originLines.settled}
         work={<ToolRun run={followUpWork} />}
         answer={<AssistantMessage message={followUpAnswer} showControls />}
@@ -158,21 +152,20 @@ export const providerOriginSettled = defineFixture({
   )
 })
 
-/** The notice's sentence for each way a task can end, and opened to the output the provider got. */
-export const providerOriginNotices = defineFixture({
+/** The end line for each way a task can end, then opened to the output the provider got. */
+export const endLines = defineFixture({
   render: () => (
     <ChatFrame>
       <div className="flex flex-col">
-        <ProviderOriginNotice task={tasks.exitedClean} />
-        <ProviderOriginNotice task={tasks.exitedFailed} />
-        <ProviderOriginNotice task={tasks.stopped} />
-        <ProviderOriginNotice task={tasks.lost} />
-        <ProviderOriginNotice task={tasks.unknown} />
-        <ProviderOriginNotice task={tasks.agentFinished} />
+        <BackgroundTaskEndLine task={tasks.exitedClean} />
+        <BackgroundTaskEndLine task={tasks.exitedFailed} />
+        <BackgroundTaskEndLine task={tasks.stopped} />
+        <BackgroundTaskEndLine task={tasks.closed} />
+        <BackgroundTaskEndLine task={tasks.lost} />
+        <BackgroundTaskEndLine task={tasks.unknown} />
+        <BackgroundTaskEndLine task={tasks.agentFinished} />
       </div>
-      <Labeled name="Opened">
-        <ProviderOriginNotice task={tasks.exitedFailed} defaultExpanded />
-      </Labeled>
+      <BackgroundTaskEndLine task={tasks.exitedFailed} defaultExpanded />
     </ChatFrame>
   )
 })

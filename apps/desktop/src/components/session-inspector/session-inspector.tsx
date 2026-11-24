@@ -1,200 +1,249 @@
-import { ChevronRight, Folder, GitBranch, Info } from 'lucide-react'
+import { CircleDashed, CircleStop, Folder, GitBranch, GitCompareArrows, Info } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { ContextRingMark } from '@/components/composer/context-usage-ring'
 import { ProviderMark } from '@/components/session-list/provider-mark'
+import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
-import type { SessionInspectorView } from './session-inspector-view'
+import type { InspectorTaskView, SessionInspectorView } from './session-inspector-view'
 
 const CRITICAL = 0.9
 
 type SessionInspectorProps = {
   view: SessionInspectorView
   onOpenChanges?: () => void
-  onOpenTasks?: () => void
+  /** Scrolls the conversation to the row of the task. */
+  onShowTask?: (id: string) => void
+  onStopTask?: (id: string) => void
   /** Fixtures only: render open and stay open when focus moves. */
   defaultOpen?: boolean
 }
 
 /**
- * Pending design (GEN-250, D-62): what this Session works with, at a glance, from a control
- * at the right end of the window bar beside the side panel's. Changes and Background tasks
- * open their tabs. The trigger is a button, so it opens from the keyboard; Escape closes the
- * popover and focus returns to the trigger.
+ * Pending design (GEN-250, D-62): the Session at a glance, from the window bar's end, after the
+ * Codex app's popover (owner reference, 2026-11-24): short sections of single rows, each a quiet
+ * glyph, its text and a quiet value at its end. It is where a Session's background tasks are
+ * listed; while one runs, the trigger carries the ring, so the state shows without opening it.
+ * Rows open nothing here: Changes opens its tab, a task scrolls to its row in the conversation.
  */
-export function SessionInspector({ view, onOpenChanges, onOpenTasks, defaultOpen }: SessionInspectorProps) {
+export function SessionInspector({ view, onOpenChanges, onShowTask, onStopTask, defaultOpen }: SessionInspectorProps) {
+  const running = view.tasks.live.length
   return (
     <Popover defaultOpen={defaultOpen}>
       <PopoverTrigger asChild>
-        <IconButton label="Session details" className="text-muted-foreground">
-          <Info />
+        <IconButton
+          label={running ? `Session details, ${tasksLabel(running)} running` : 'Session details'}
+          tooltip="Session details"
+          className={cn('text-muted-foreground', running && 'w-auto gap-1.5 px-2 tabular-nums')}
+        >
+          {running ? (
+            <>
+              <BackgroundTaskMark />
+              <span aria-hidden="true">{running}</span>
+            </>
+          ) : (
+            <Info />
+          )}
         </IconButton>
       </PopoverTrigger>
       <PopoverContent
         align="end"
         aria-label="Session details"
-        className="flex w-96 flex-col gap-1 p-1"
+        className="flex w-72 flex-col gap-1 p-1"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
         // A fixture shows the popover at rest; opened from the keyboard, focus moves into it.
         onOpenAutoFocus={defaultOpen ? stayOpen : undefined}
       >
-        <Workspace view={view} />
-        <Line label="Model">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <ProviderMark provider={view.provider} className="text-foreground" />
-            <span className="truncate text-row text-foreground">{view.model}</span>
-          </span>
-        </Line>
-        <Context view={view} />
-        <Changes view={view} onOpen={onOpenChanges} />
-        <Tasks view={view} onOpen={onOpenTasks} />
+        <Section label="Workspace">
+          <Workspace view={view} />
+          <Changes view={view} onOpen={onOpenChanges} />
+        </Section>
+        {running || view.tasks.ended ? (
+          <Section label="Background tasks">
+            {view.tasks.live.map((task) => (
+              <TaskRow
+                key={task.id}
+                task={task}
+                onShow={onShowTask ? () => onShowTask(task.id) : undefined}
+                onStop={onStopTask ? () => onStopTask(task.id) : undefined}
+              />
+            ))}
+            {view.tasks.ended ? (
+              <Row icon={null} className="text-muted-foreground">
+                {view.tasks.ended} ended
+              </Row>
+            ) : null}
+          </Section>
+        ) : null}
+        <Section label="Model">
+          <Row icon={<ProviderMark provider={view.provider} className="size-4 items-center justify-center" />}>
+            <span className="min-w-0 truncate">{view.model}</span>
+          </Row>
+          <Context view={view} />
+        </Section>
       </PopoverContent>
     </Popover>
   )
 }
 
-/** One fact: a quiet label, then its value, on the rows' shared left edges. */
-function Line({ label, children }: { label: string; children: ReactNode }) {
+function Section({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-control-md items-start gap-3 px-2 py-1.5">
-      <span className="w-28 shrink-0 text-xs leading-5 text-muted-foreground">{label}</span>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">{children}</div>
-    </div>
+    <section aria-label={label} className="flex flex-col">
+      <h3 className="menu-label">{label}</h3>
+      {children}
+    </section>
   )
 }
 
-/** A fact that opens its tab: the whole row acts, with a chevron to say so. */
-function OpenLine({
-  label,
-  name,
-  onOpen,
+/** A static row in a menu's shape: one quiet glyph (or its empty column), the text, a value. */
+function Row({
+  icon,
+  trailing,
+  className,
   children
 }: {
-  label: string
-  name: string
-  onOpen: () => void
+  icon: ReactNode
+  trailing?: ReactNode
+  className?: string
   children: ReactNode
 }) {
   return (
-    <RowButton aria-label={name} onClick={onOpen} className="min-h-control-md items-start gap-3 px-2 py-1.5">
-      <span className="w-28 shrink-0 text-xs leading-5 text-muted-foreground">{label}</span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">{children}</span>
-      <ChevronRight aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-    </RowButton>
+    <div className={cn('menu-item text-foreground', className)}>
+      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">{icon}</span>
+      <span className="flex min-w-0 flex-1 items-center gap-1.5">{children}</span>
+      {trailing}
+    </div>
   )
 }
 
 function Workspace({ view }: { view: SessionInspectorView }) {
   const { workspace } = view
+  const git = workspace.git
   return (
-    <Line label="Workspace">
-      <span title={workspace.path} className="flex min-w-0 items-center gap-1.5 text-row text-foreground">
-        <Folder aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-        <span className="truncate">{workspace.name}</span>
+    <Row
+      icon={git === 'none' ? <Folder /> : <GitBranch />}
+      trailing={git === 'none' ? <span className="shrink-0 text-xs text-muted-foreground">No Git</span> : null}
+    >
+      <span title={workspace.path} className="max-w-full shrink-0 truncate">
+        {workspace.name}
       </span>
-      {workspace.git === 'none' ? (
-        <span className="text-xs text-muted-foreground">No Git</span>
-      ) : (
-        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-          <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
-          <span className="sr-only">Branch</span>
-          <span className="truncate font-mono">{workspace.git.branch}</span>
+      {git === 'none' ? null : (
+        <span title={git.branch} className="min-w-0 truncate text-muted-foreground">
+          <span className="sr-only">on branch </span>
+          {git.branch}
         </span>
       )}
-    </Line>
-  )
-}
-
-function Context({ view }: { view: SessionInspectorView }) {
-  const usage = view.context
-  if (!usage) {
-    return (
-      <Line label="Context">
-        <span className="text-row text-muted-foreground">Not reported yet</span>
-      </Line>
-    )
-  }
-  const fraction = usage.fraction === undefined ? undefined : Math.min(Math.max(usage.fraction, 0), 1)
-  const percent = fraction === undefined ? undefined : Math.round(fraction * 100)
-  const critical = fraction !== undefined && fraction >= CRITICAL
-  return (
-    <Line label="Context">
-      {percent === undefined ? null : (
-        <span className="flex items-center gap-2">
-          <span className={cn('text-row text-foreground tabular-nums', critical && 'text-destructive')}>
-            {percent}%
-          </span>
-          <span
-            role="meter"
-            aria-label="Context used"
-            aria-valuenow={percent}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
-          >
-            <span
-              className={cn('block h-full rounded-full bg-foreground', critical && 'bg-destructive')}
-              style={{ width: `${percent}%` }}
-            />
-          </span>
-        </span>
-      )}
-      <span className="text-xs text-muted-foreground tabular-nums">
-        {usage.windowLabel ? `${usage.usedLabel} of ${usage.windowLabel} tokens` : `${usage.usedLabel} tokens`}
-        {usage.estimated ? ' (estimated)' : ''}
-      </span>
-    </Line>
+    </Row>
   )
 }
 
 function Changes({ view, onOpen }: { view: SessionInspectorView; onOpen?: () => void }) {
   const { files, additions, deletions } = view.changes
-  if (files === 0 || !onOpen) {
+  const counts =
+    additions !== undefined && deletions !== undefined ? (
+      <ChangeCounts additions={additions} deletions={deletions} />
+    ) : null
+  if (files === 0) {
     return (
-      <Line label="Changes">
-        <span className="text-row text-muted-foreground">{files === 0 ? 'No changes' : filesLabel(files)}</span>
-      </Line>
+      <Row icon={<GitCompareArrows />} className="text-muted-foreground">
+        No changes
+      </Row>
     )
   }
-  return (
-    <OpenLine label="Changes" name={`Open Changes, ${filesLabel(files)}`} onOpen={onOpen}>
-      <span className="flex items-center gap-2 text-row text-foreground tabular-nums">
-        {filesLabel(files)}
-        {additions !== undefined && deletions !== undefined ? (
-          <ChangeCounts additions={additions} deletions={deletions} />
-        ) : null}
+  const body = (
+    <>
+      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+        <GitCompareArrows />
       </span>
-    </OpenLine>
+      <span className="min-w-0 flex-1 truncate tabular-nums">{filesLabel(files)}</span>
+      {counts}
+    </>
+  )
+  return onOpen ? (
+    <RowButton variant="menu" aria-label={`Open Changes, ${filesLabel(files)}`} onClick={onOpen}>
+      {body}
+    </RowButton>
+  ) : (
+    <div className="menu-item text-foreground">{body}</div>
   )
 }
 
-function Tasks({ view, onOpen }: { view: SessionInspectorView; onOpen?: () => void }) {
-  const { running, labels } = view.tasks
-  if (running === 0 || !onOpen) {
+/**
+ * A task that still runs: the ring, its label, its time. The row scrolls the conversation to the
+ * task; Stop takes the time's place on hover and keyboard focus, as on the conversation's row.
+ */
+function TaskRow({ task, onShow, onStop }: { task: InspectorTaskView; onShow?: () => void; onStop?: () => void }) {
+  const canStop = !!onStop && (task.state === 'running' || !!task.stopUnconfirmed)
+  const meta = task.state === 'running' ? task.elapsedLabel : task.stopUnconfirmed ? 'stop not confirmed' : 'stopping'
+  return (
+    <div className="group/task relative flex">
+      <RowButton
+        variant="menu"
+        aria-label={`${task.label}, ${meta}. Show in the conversation`}
+        onClick={onShow}
+        className="min-w-0 flex-1"
+      >
+        <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+          <BackgroundTaskMark />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-foreground">{task.label}</span>
+        <span
+          className={cn(
+            'shrink-0 text-xs text-muted-foreground tabular-nums',
+            canStop && 'can-hover:group-hover/task:invisible can-hover:group-has-[:focus-visible]/task:invisible'
+          )}
+        >
+          {meta}
+        </span>
+      </RowButton>
+      {canStop ? (
+        <IconButton
+          size="xs"
+          side="left"
+          label={`Stop ${task.label}`}
+          tooltip="Stop"
+          onClick={onStop}
+          className="text-muted-foreground can-hover:absolute can-hover:top-0.5 can-hover:right-0.5 can-hover:opacity-0 can-hover:group-hover/task:opacity-100 can-hover:group-has-[:focus-visible]/task:opacity-100"
+        >
+          <CircleStop />
+        </IconButton>
+      ) : null}
+    </div>
+  )
+}
+
+/** The composer's context language: its ring and the percent, the tokens as the value. */
+function Context({ view }: { view: SessionInspectorView }) {
+  const usage = view.context
+  const fraction = usage?.fraction === undefined ? undefined : Math.min(Math.max(usage.fraction, 0), 1)
+  if (!usage || fraction === undefined) {
     return (
-      <Line label="Background tasks">
-        <span className="text-row text-muted-foreground">{running === 0 ? 'None running' : `${running} running`}</span>
-      </Line>
+      <Row icon={<CircleDashed />} className="text-muted-foreground">
+        {usage ? `${usage.usedLabel} tokens, window size not reported` : 'Context not reported yet'}
+      </Row>
     )
   }
+  const critical = fraction >= CRITICAL
+  const percent = Math.round(fraction * 100)
   return (
-    <OpenLine label="Background tasks" name={`Open Background tasks, ${running} running`} onOpen={onOpen}>
-      <span className="text-row text-foreground tabular-nums">{running} running</span>
-      {labels.slice(0, 2).map((label) => (
-        <span
-          key={label.text}
-          title={label.text}
-          className={cn('truncate text-xs text-muted-foreground', label.kind === 'command' && 'font-mono')}
-        >
-          {label.text}
+    <Row
+      icon={<ContextRingMark fraction={fraction} className={cn(critical && 'text-destructive')} />}
+      trailing={
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+          {usage.windowLabel ? `${usage.usedLabel} of ${usage.windowLabel}` : usage.usedLabel}
+          {usage.estimated ? ' (estimated)' : ''}
         </span>
-      ))}
-    </OpenLine>
+      }
+    >
+      <span className={cn('tabular-nums', critical && 'text-destructive')}>{percent}% context used</span>
+    </Row>
   )
 }
 
 const filesLabel = (files: number) => (files === 1 ? '1 file' : `${files} files`)
+const tasksLabel = (n: number) => (n === 1 ? '1 background task' : `${n} background tasks`)
 
 const stayOpen = (event: Event) => event.preventDefault()

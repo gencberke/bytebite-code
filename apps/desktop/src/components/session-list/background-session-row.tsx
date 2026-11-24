@@ -1,30 +1,33 @@
-// Pending GEN-250 design (not approved): a Session row whose Session has background work running
+// Pending GEN-250 design (not approved): a Session row whose Session has background tasks running
 // while no Turn is active. Drawn beside the approved `SessionRow`, whose layout it repeats, so the
-// approved `SessionState` and its states fixture stay unchanged; adopted, `background` joins
-// `SessionState` with this mark and label.
-import { BackgroundWorkMark } from '@/components/session-timeline/background-task-row'
+// approved `SessionState` and its fixtures stay unchanged; adopted, `background` joins
+// `SessionState` with this mark. A working Turn shows Working's ring instead.
+import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
 import { cn } from '@/lib/class-names'
 import type { SessionRowView } from './session-list-view'
 import { SessionMetaLine } from './session-meta-line'
 import { SessionSurface } from './session-surface'
 
 /** The proposed state's accessible label. */
-export const backgroundStateLabel = 'Background work running'
+export const backgroundStateLabel = 'Background tasks running'
 
-/** The proposed state's mark in the row's icon column, named for assistive technology. */
+/**
+ * The proposed state's mark in the row's icon column: Working's dashed ring in the secondary text
+ * step, so it reads as the same family but not as the agent at work.
+ */
 export function BackgroundStateIcon() {
   return (
-    <span data-slot="session-state-icon" className="flex size-4 shrink-0 items-center justify-center">
-      <BackgroundWorkMark />
+    <span
+      data-slot="session-state-icon"
+      className="flex size-4 shrink-0 items-center justify-center text-sidebar-secondary-foreground"
+    >
+      <BackgroundTaskMark />
       <span className="sr-only">{backgroundStateLabel}</span>
     </span>
   )
 }
 
-/**
- * The two-line row with the background mark where Working's ring would be. Its second line says
- * what runs ("npm run dev in background") or what it waits for ("Waiting for reviewer agent").
- */
+/** The approved two-line row with the background mark where a state icon goes. */
 export function BackgroundSessionRow({
   session,
   current,

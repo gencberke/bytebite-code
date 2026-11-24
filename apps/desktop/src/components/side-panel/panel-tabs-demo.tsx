@@ -1,73 +1,96 @@
 // Fixture support (GEN-250, pending): the tabbed side panel assembled from its tabs' composites,
-// with local state so the tabs respond in the gallery.
-import { RefreshCw } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
-import { BackgroundTaskList } from '@/components/background-tasks/background-task-list'
-import { backgroundTasks } from '@/components/background-tasks/background-tasks-samples'
+// with local state so tabs open, switch and close in the gallery.
+import { ChevronsDownUp, RefreshCw } from 'lucide-react'
+import { useState } from 'react'
 import { ChangesPanel } from '@/components/changes-panel/changes-panel'
 import type { ChangesState } from '@/components/changes-panel/changes-view'
-import { FilesTab } from '@/components/files-panel/files-tab'
-import { treeRows } from '@/components/files-panel/files-samples'
+import { FileTree } from '@/components/files-panel/file-tree'
+import { FileViewer } from '@/components/files-panel/file-viewer'
+import { textFile, treeRows } from '@/components/files-panel/files-samples'
+import type { FileTreeState, FileViewerView } from '@/components/files-panel/files-view'
 import { IconButton } from '@/components/ui/icon-button'
+import { PanelOpenPage } from './panel-open-page'
 import { PanelTabs } from './panel-tabs'
-import { countedFiles, panelTabs } from './panel-tabs-samples'
-import type { PanelTabId, PanelTabView } from './panel-tabs-view'
+import { changesTab, countedFiles, filesTab, openItems as defaultOpenItems, openTab, usualTabs } from './panel-tabs-samples'
+import type { PanelOpenItemView, PanelTabView } from './panel-tabs-view'
 
 const ignore = () => undefined
 
 type PanelTabsDemoProps = {
-  tab?: PanelTabId
   tabs?: PanelTabView[]
-  compact?: boolean
+  current?: string
   changes?: ChangesState
-  files?: ReactNode
-  tasks?: ReactNode
+  tree?: FileTreeState
+  /** What every file tab shows. */
+  file?: FileViewerView
+  openItems?: PanelOpenItemView[]
+  style?: 'text' | 'fill'
 }
 
 export function PanelTabsDemo({
-  tab: initial = 'changes',
-  tabs = panelTabs,
-  compact,
+  tabs: initialTabs = usualTabs,
+  current: initial = initialTabs[0]?.id ?? 'open',
   changes = { kind: 'ready', files: countedFiles },
-  files,
-  tasks
+  tree = { kind: 'ready', rows: treeRows },
+  file = textFile,
+  openItems = defaultOpenItems,
+  style
 }: PanelTabsDemoProps) {
-  const [tab, setTab] = useState(initial)
+  const [tabs, setTabs] = useState(initialTabs.length ? initialTabs : [openTab])
+  const [current, setCurrent] = useState(initial)
+  const shown = tabs.find((tab) => tab.id === current) ?? tabs[0] ?? openTab
+  const show = (tab: PanelTabView) => {
+    setTabs((open) => (open.some((entry) => entry.id === tab.id) ? open : [...open, tab]))
+    setCurrent(tab.id)
+  }
+  const close = (id: string) => {
+    const index = tabs.findIndex((tab) => tab.id === id)
+    const rest = tabs.filter((tab) => tab.id !== id)
+    setTabs(rest.length ? rest : [openTab])
+    if (id === current) setCurrent((rest[index] ?? rest[index - 1] ?? openTab).id)
+  }
+  const refresh = (label: string) => (
+    <IconButton size="sm" label={label} onClick={ignore} className="text-muted-foreground">
+      <RefreshCw />
+    </IconButton>
+  )
   return (
     <PanelTabs
       tabs={tabs}
-      tab={tab}
-      onTabChange={setTab}
-      compact={compact}
-      onClose={ignore}
+      currentId={shown.id}
+      onSelect={setCurrent}
+      onCloseTab={close}
+      onNewTab={() => show(openTab)}
+      onClosePanel={ignore}
+      currentStyle={style}
       actions={
-        tab === 'changes' ? (
-          <IconButton size="sm" label="Refresh changes" onClick={ignore} className="text-muted-foreground">
-            <RefreshCw />
-          </IconButton>
+        shown.kind === 'changes' ? (
+          refresh('Refresh changes')
+        ) : shown.kind === 'files' ? (
+          <>
+            {refresh('Refresh files')}
+            <IconButton size="sm" label="Collapse all folders" onClick={ignore} className="text-muted-foreground">
+              <ChevronsDownUp />
+            </IconButton>
+          </>
         ) : null
       }
-      panels={{
-        changes: <ChangesPanel workspace inTab state={changes} onClose={ignore} onRetry={ignore} />,
-        files: files ?? (
-          <FilesTab
-            layout="drill-in"
-            rootName="sphyrna-v2"
-            tree={{ kind: 'ready', rows: treeRows }}
-            onRefresh={ignore}
-            onCollapseAll={ignore}
-          />
-        ),
-        tasks: tasks ?? (
-          <BackgroundTaskList
-            tasks={backgroundTasks}
-            onExpandedChange={ignore}
-            onStop={ignore}
-            onStopAll={ignore}
-            onShowInConversation={ignore}
-          />
-        )
-      }}
-    />
+    >
+      {shown.kind === 'changes' ? (
+        <ChangesPanel workspace inTab state={changes} onClose={ignore} onRetry={ignore} />
+      ) : shown.kind === 'files' ? (
+        <FileTree state={tree} onToggle={ignore} onOpen={ignore} onRetry={ignore} onRetryFolder={ignore} />
+      ) : shown.kind === 'file' ? (
+        <FileViewer
+          view={{ ...file, path: shown.path }}
+          onWrapChange={ignore}
+          onModeChange={ignore}
+          onOpenInEditor={ignore}
+          onRetry={ignore}
+        />
+      ) : (
+        <PanelOpenPage items={openItems} onOpen={(id) => show(id === 'changes' ? changesTab : filesTab)} />
+      )}
+    </PanelTabs>
   )
 }
