@@ -12,7 +12,7 @@ holds the technical detail an issue links to. Historical package assignments are
 | [Paged history](paged-history-brief.md) | draft | Technical scope and acceptance matrix for the built paging ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). |
 | [Hardening the assembled M1 app before M2](structure-revision.md) | active | Fix retry, reconnect and storage recovery first, measure the release build, and consolidate engine and UI ownership before packaging ([GEN-66](https://linear.app/gencberke/issue/GEN-66)). |
 | [Release 0.1.0 as ByteBite Code](release-0.1.0.md) | draft | The cleanup record, what the package contains item by item, the reach of the rename and the order to the first installed release ([GEN-28](https://linear.app/gencberke/issue/GEN-28), [GEN-124](https://linear.app/gencberke/issue/GEN-124)). Awaits the owner's choices. |
-| [Pre-M2 chat flow, runtime lifecycle and right panel consolidation](pre-m2-chat-runtime-panel.md) | active | Let provider background work survive its Turn, make the timeline calmer and add Files and Background tasks to a tabbed right panel before M2 ([GEN-245](https://linear.app/gencberke/issue/GEN-245), D-62). In research; the plan is revised from its findings before any build. |
+| [One-session work consolidated before M2](pre-m2-chat-runtime-panel.md) | active | Let a provider runtime and its background work outlive the Turn, make the timeline calmer, and add Files and Background tasks to a tabbed right panel ([GEN-245](https://linear.app/gencberke/issue/GEN-245), D-62). Researched; the runtime spec and the fixtures come next. |
 
 Archived plans (engine checks, Claude engine, M1 investigations, UI system
 acceptance, session work controls, Orca reference captures) are listed in the

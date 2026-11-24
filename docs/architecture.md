@@ -75,7 +75,8 @@ provider lifetime or outcome store.
 | Diffs and code presentation | [Pierre Diffs](https://diffs.com/) 1.6.4 adopted (Apache-2.0) | Renders file-change cards and the Changes panel. Copy, history data and paging stay in the app. |
 | Chat viewport, follow and prepend | Own `SessionView`; assistant-ui rejected | The trial could not preserve the reader's position ([record](archive/assistant-ui-trial.md)). One owner of scroll and anchor behavior. |
 | Long lists | [TanStack Virtual](https://tanstack.com/virtual/latest/docs/introduction), candidate | Only where real viewport work needs it. A virtual DOM does not bound stored or read data. |
-| File tree | [Headless Tree](https://headless-tree.lukasbach.com/), candidate | For an in-scope tree, with our own markup. |
+| File tree | [Headless Tree](https://headless-tree.lukasbach.com/) 1.8.1 with TanStack Virtual, candidate for a native prototype; Pierre Trees 1.0.0 as the fallback | For the Files tab, with our own markup. Evaluated on 2026-11-24 without a native run ([findings](reference/runtime-lifetime-and-right-panel-findings.md#file-tree-and-file-viewer)); adoption waits for the native success and large-folder cases. |
+| File viewer | Pierre Diffs `CodeView`, already installed, candidate for a native prototype | Read-only, opens at a line. Same evaluation; highlighting is capped for large files. |
 | Resizable panels | [react-resizable-panels](https://react-resizable-panels.vercel.app/), candidate | Only if it removes meaningful maintenance. |
 | Streaming Markdown | react-markdown in use; [Streamdown](https://streamdown.ai/docs) if a named gap remains | Preserve Markdown, file links, copy and design semantics. |
 | Component previews and pattern checks | React Cosmos and the UI SDK test helper, development only | See [UI tooling](workflows/ui-tooling.md). Radix remains the runtime. |

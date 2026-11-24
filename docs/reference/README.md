@@ -31,6 +31,7 @@ are recorded in the [Capy appearance study](../design/capy-appearance-study.md).
 - [Codex controls findings](codex-controls-findings.md): versioned question and steer protocol evidence and a bounded installed-CLI observation; not Sphyrna acceptance.
 - [Codex continuation findings](codex-continuation-findings.md): protocol and application acceptance boundaries.
 - [Engine reuse findings](engine-reuse-findings.md): pinned external engines/SDKs and Harness Bridge; not a dispatched provider implementation.
+- [Runtime lifetime, background work and right panel findings](runtime-lifetime-and-right-panel-findings.md): installed Codex and Claude behavior for a runtime that outlives its Turn, how T3 Code does the same, an audit of the client history layer, and file tree and viewer candidates; observations, not acceptance.
 
 The inventory is the deliberate exception to external-reference-only content:
 it owns the owner's Keep/Later/Cut scope decisions. Current Sphyrna visual rules
