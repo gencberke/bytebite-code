@@ -238,16 +238,181 @@ test('settlement refreshes the visible file and a workspace change removes file 
   close()
 })
 
-test('a different binding during assembly drops all text', async () => {
-  const { source, open, close } = harness(dir, async (request) =>
+test('a different binding during assembly drops the file and its tab', async () => {
+  const { source, open, settings, close } = harness(dir, async (request) =>
     request.cursor
       ? result(request, piece('second'), { workspaceBinding: 'different' })
       : result(request, piece('first', { nextCursor: 'second' }))
   )
   open({ path: 'file.txt' })
   await tick()
-  assert.equal(source.file('s', 'file.txt').failed, true)
-  assert.equal(source.file('s', 'file.txt').result, undefined)
+  assert.equal(source.file('s', 'file.txt'), undefined)
+  assert.deepEqual(settings.sidePanels.read().s.tabs, [{ kind: 'new', id: 'new' }])
+  close()
+})
+
+test('a confirmed binding change resets the tree and ignores old in-flight reads', async () => {
+  let binding = 'binding'
+  let failReload = true
+  let finishOld
+  const { source, open, settings, close } = harness(
+    async (request) => {
+      if (request.path)
+        return new Promise((resolve) => {
+          finishOld = () => resolve(dir(request))
+        })
+      const outcome = binding === 'new' && failReload ? 'timedOut' : 'ready'
+      return dir(request, { workspaceBinding: binding, outcome, entries: [entry(binding, 'directory')] })
+    },
+    async (request) => result(request, piece(binding), { workspaceBinding: binding })
+  )
+  settings.sidePanels.save({
+    s: {
+      open: true,
+      activeTabId: 'files',
+      tabs: [
+        { id: 'files', kind: 'files' },
+        { id: 'changes', kind: 'changes' }
+      ]
+    }
+  })
+  open({ path: 'file.txt' })
+  await tick()
+  source.setVisible({ kind: 'files', sessionId: 's' })
+  await tick()
+  source.toggleFolder('s', 'binding')
+  source.selectPath('s', 'binding')
+  source.rememberTreeScroll('s', 50)
+  binding = 'new'
+  source.refreshFolder('s', '')
+  await tick()
+  assert.deepEqual(
+    settings.sidePanels.read().s.tabs.map(({ kind }) => kind),
+    ['files', 'changes']
+  )
+  assert.equal(source.file('s', 'file.txt'), undefined)
+  assert.equal(source.tree('s').folders.size, 1)
+  assert.equal(source.tree('s').folders.get('').error, 'timedOut')
+  assert.equal(source.tree('s').expanded.size, 0)
+  assert.equal(source.tree('s').selected, undefined)
+  assert.equal(source.tree('s').scrollTop, 0)
+  failReload = false
+  source.refreshFolder('s', '')
+  await tick()
+  finishOld()
+  await tick()
+  assert.equal(source.tree('s').folders.get('').page.entries[0].path, 'new')
+  open({ path: 'file.txt' })
+  await tick()
+  assert.equal(completeText(source, 'file.txt'), 'new')
+  close()
+})
+
+test('an engine epoch change removes file tabs even at the same workspace path', async () => {
+  const { source, open, settings, close } = harness(dir, async (request) => result(request, piece('old')))
+  open({ path: 'file.txt' })
+  await tick()
+  source.snapshot({ ...snapshot(), epoch: 'new' })
+  assert.deepEqual(settings.sidePanels.read().s.tabs, [{ kind: 'new', id: 'new' }])
+  assert.equal(source.file('s', 'file.txt'), undefined)
+  close()
+})
+
+test('settlement refreshes a visible file in another Session sharing the workspace', async () => {
+  const requests = []
+  const { source, open, settings, close } = harness(dir, async (request) => {
+    requests.push(request.sessionId)
+    return result(request, piece(String(requests.length)))
+  })
+  source.snapshot({
+    epoch: 'epoch',
+    sessions: [...snapshot().sessions, { id: 'b', workspace: '/work' }, { id: 'c', workspace: '/elsewhere' }]
+  })
+  open({ path: 'file.txt' })
+  await tick()
+  const panels = settings.sidePanels.read()
+  for (const sessionId of ['c', 'b']) {
+    source.event({
+      sequence: 2,
+      update: { kind: 'turnChanged', sessionId, turn: turnOverview(sessionId, 't', 1, 'completed') }
+    })
+    await tick()
+  }
+  assert.deepEqual(requests, ['s', 's'])
+  assert.equal(completeText(source, 'file.txt'), '2')
+  assert.deepEqual(settings.sidePanels.read(), panels)
+  close()
+})
+
+test('inactive directory pages share a cache budget while visible pages and tree state survive', async () => {
+  const paths = ['first', 'second', 'third']
+  const requests = []
+  const { source, close } = harness(async (request) => {
+    requests.push([request.sessionId, request.path, request.cursor])
+    const entries = request.path
+      ? Array.from({ length: 7100 }, (_, index) => entry(`${request.path}/${index}`))
+      : paths.map((path) => entry(path, 'directory'))
+    return dir(request, { entries })
+  })
+  source.snapshot({
+    epoch: 'epoch',
+    sessions: [...snapshot().sessions, { id: 'b', workspace: '/other' }, { id: 'c', workspace: '/third' }]
+  })
+  source.setVisible({ kind: 'files', sessionId: 'b' })
+  await tick()
+  source.toggleFolder('b', 'first')
+  await tick()
+  source.setVisible({ kind: 'files', sessionId: 's' })
+  await tick()
+  for (const path of paths) {
+    source.toggleFolder('s', path)
+    await tick()
+  }
+  source.selectPath('s', 'first/0')
+  assert.ok(source.tree('s').folders.get('first').page)
+  assert.ok(source.tree('b').folders.get('first').page)
+  source.setVisible({ kind: 'files', sessionId: 'c' })
+  await tick()
+  assert.ok(!source.tree('b').folders.get('first').page)
+  assert.ok(!source.tree('s').folders.get('first').page)
+  assert.ok(source.tree('s').folders.get('second').page)
+  assert.ok(source.tree('s').folders.get('third').page)
+  assert.ok(source.tree('c').folders.get('').page)
+  assert.deepEqual([...source.tree('s').expanded], paths)
+  assert.equal(source.tree('s').selected, 'first/0')
+  source.setVisible({ kind: 'files', sessionId: 's' })
+  await tick()
+  assert.ok(source.tree('s').folders.get('first').page)
+  assert.equal(requests.filter(([id, path]) => id === 's' && path === 'first').length, 2)
+  assert.equal(requests.filter(([id, path]) => id === 's' && path === 'second').length, 1)
+  close()
+})
+
+test('a failed chat image can be read once again per invalidation', async () => {
+  let requests = 0
+  let readable = false
+  const { source, close } = harness(dir, async (request) => {
+    requests++
+    return result(
+      request,
+      readable ? { kind: 'image', mimeType: 'image/png', dataBase64: 'YQ==', width: 1, height: 1 } : { kind: 'missing' }
+    )
+  })
+  const load = () => source.loadChatImage('s', 'chart.png')
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    load()
+    await tick()
+    load()
+    await tick()
+    assert.equal(requests, attempt)
+    assert.equal(source.chatImage('s', 'chart.png'), undefined)
+    source.invalidateSession('s')
+  }
+  readable = true
+  load()
+  await tick()
+  assert.equal(requests, 3)
+  assert.ok(source.chatImage('s', 'chart.png'))
   close()
 })
 

@@ -32,6 +32,8 @@ export function ChatWorkspaceImage({ src, alt }: { src?: string; alt?: string })
   const thumbnail = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     setOpen(false)
+  }, [path, image])
+  useEffect(() => {
     if (path) source?.load(path)
   }, [path, source])
 

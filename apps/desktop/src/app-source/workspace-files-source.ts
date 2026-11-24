@@ -38,6 +38,7 @@ export interface WorkspaceFilesSource {
     scrollTop: number
   }
   file(sessionId: string, path: string): FileRead | undefined
+  /** Stable until the workspace or retry eligibility of its chat images changes. */
   chatImageScope(sessionId: string): object | undefined
   chatImage(sessionId: string, path: string): WorkspaceChatImage | undefined
   loadChatImage(sessionId: string, path: string): void

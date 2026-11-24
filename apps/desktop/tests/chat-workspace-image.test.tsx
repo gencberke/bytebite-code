@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { JSDOM } from 'jsdom'
+import React, { act, useMemo, useSyncExternalStore } from 'react'
+import { ChatImageContext, ChatWorkspaceImage } from '../src/components/session-timeline/chat-workspace-image'
+import { RealWorkspaceFiles } from '../src/real-source/workspace-files-source'
+
+test('a mounted workspace image retries once per invalidation while its file is missing', async (t) => {
+  const dom = new JSDOM('<!doctype html><div id="chat"></div>')
+  const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true }
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous)
+      else Reflect.deleteProperty(globalThis, key)
+    })
+  }
+  const { createRoot } = await import('react-dom/client')
+  let readable = false
+  let reads = 0
+  const source = new RealWorkspaceFiles(
+    async () => assert.fail('chat images do not list directories'),
+    async ({ sessionId, path }) => {
+      reads++
+      return {
+        sessionId,
+        path,
+        workspaceBinding: 'binding',
+        revision: 'r',
+        sizeBytes: 1,
+        content: readable
+          ? { kind: 'image', mimeType: 'image/png', dataBase64: 'YQ==', width: 1, height: 1, animated: false }
+          : { kind: 'missing' }
+      }
+    },
+    { read: () => ({}), save: () => {}, subscribe: () => () => {} },
+    { read: () => 'source', save: () => {} }
+  )
+  source.snapshot({ epoch: 'epoch', sessions: [{ id: 's', workspace: '/work' }] })
+
+  function Chat() {
+    const scope = useSyncExternalStore(source.subscribe, () => source.chatImageScope('s'))
+    const images = useMemo(
+      () =>
+        scope && {
+          subscribe: source.subscribe,
+          read: (path: string) => source.chatImage('s', path),
+          load: (path: string) => source.loadChatImage('s', path)
+        },
+      [scope]
+    )
+    return (
+      <ChatImageContext.Provider value={images}>
+        <ChatWorkspaceImage src="./chart.png" alt="Result chart" />
+      </ChatImageContext.Provider>
+    )
+  }
+
+  const container = dom.window.document.getElementById('chat')!
+  const root = createRoot(container)
+  try {
+    await act(async () => root.render(<Chat />))
+    assert.equal(container.textContent, 'Result chart')
+    assert.equal(reads, 1)
+
+    await act(async () => source.invalidateSession('s'))
+    assert.equal(container.textContent, 'Result chart')
+    assert.equal(reads, 2)
+
+    readable = true
+    await act(async () => source.invalidateSession('s'))
+    assert.ok(container.querySelector('button[aria-label="Open image: Result chart"] img'))
+    assert.equal(reads, 3)
+  } finally {
+    await act(async () => root.unmount())
+    source.close()
+    dom.window.close()
+  }
+})
