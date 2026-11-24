@@ -37,7 +37,15 @@ export async function chooseMode(app, label) {
   await trigger.waitForDisplayed({ timeout: 15000 })
   await trigger.click()
   await app.browser.keys('ArrowDown')
-  const option = app.browser.$(`[role="menuitemradio"]*=${label}`)
+  const option = app.browser.$(`//*[@role="menuitemradio"][.//span[normalize-space(.)=${JSON.stringify(label)}]]`)
+  await option.waitForExist()
+  await app.browser.execute(() => {
+    if (document.hidden) {
+      const menu = document.querySelector('[role="menu"][data-state="open"]')
+      for (const animation of menu?.getAnimations({ subtree: true }) ?? [])
+        if (animation.effect?.getTiming().iterations !== Infinity) animation.finish()
+    }
+  })
   await option.waitForDisplayed()
   await option.click()
   await until(async () => (await trigger.getAttribute('aria-label')).includes(label), `selected ${label}`)
@@ -179,7 +187,7 @@ function checkCodexWire(wire, expectedModes, native) {
     (r) => r.direction === 'out' && ['thread/start', 'thread/resume'].includes(r.message.method)
   )
   assert.equal(
-    threadRequests.filter((r) => r.message.id === 'sphyrna:thread').length,
+    threadRequests.filter((r) => r.message.params.cwd).length,
     2,
     'one fresh attachment and one after restarting the app'
   )
@@ -194,12 +202,20 @@ function checkCodexWire(wire, expectedModes, native) {
   assert.ok(acks.length, 'effective settings acknowledgements observed')
   for (const [i, mode] of expectedModes.entries()) {
     const requestIndex = wire.indexOf(requests[i])
-    const end = i + 1 < requests.length ? wire.indexOf(requests[i + 1]) : wire.length
-    const ack = wire
-      .slice(requestIndex + 1, end)
-      .find((r) => r.direction === 'in' && r.message.method === 'thread/settings/updated')
+    const previousTurnIndex = i > 0 ? wire.indexOf(requests[i - 1]) : -1
+    const before = wire.slice(previousTurnIndex + 1, requestIndex)
+    const apply = before.findLastIndex((r) => r.direction === 'out' && r.message.method === 'thread/settings/update')
+    const ack =
+      apply >= 0 &&
+      before
+        .slice(apply + 1)
+        .find(
+          (r) =>
+            r.direction === 'in' &&
+            r.message.method === 'thread/settings/updated' &&
+            r.message.params.threadId === native
+        )
     if (!ack) {
-      const previousTurnIndex = i > 0 ? wire.indexOf(requests[i - 1]) : -1
       const resume = threadRequests.find(
         (row) =>
           row.message.method === 'thread/resume' &&

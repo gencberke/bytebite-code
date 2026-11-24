@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { setTimeout } from 'node:timers/promises'
 import { hostPid, requestNativeQuit, requestTeardown } from './app-quit.mjs'
-import { hostWindow, restoreVisibility } from './window-visibility.mjs'
+import { hostWindow, pageWindow, restoreVisibility } from './window-visibility.mjs'
 
 export async function until(check, description, timeout = 15000) {
   const end = Date.now() + timeout
@@ -169,10 +169,14 @@ export class CodexApp {
     assert.match(this.result.origin, /^tauri:\/\/localhost/)
     this.result.capabilities = this.browser.capabilities
     await this.browser.$('[data-engine-ready="true"]').waitForExist({ timeout: 15000 })
-    // A relaunched host can come back hidden and would deliver no animation frames.
-    // Every open, first or after a restart, starts from this host's own visible window.
+    // Restore a visible run after relaunch, while respecting a deliberately hidden host.
     this.result.windowAtOpen ??= []
-    this.result.windowAtOpen.push(await restoreVisibility(this.browser, this.control))
+    const background = (env.SPHYRNA_ACCEPTANCE_BACKGROUND ?? process.env.SPHYRNA_ACCEPTANCE_BACKGROUND) === '1'
+    this.result.windowAtOpen.push(
+      background
+        ? { restored: false, page: await pageWindow(this.browser) }
+        : await restoreVisibility(this.browser, this.control)
+    )
   }
   async selectSession(id, { expand = true } = {}) {
     const row = this.browser.$(

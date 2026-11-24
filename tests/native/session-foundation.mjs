@@ -248,7 +248,7 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
       await fixture(app, 'completed')
     }
   )
-  await scenario('N4', 'approval-command', async (app) => {
+  await scenario('N4', 'multiplexed-approval', async (app) => {
     const workspace = await realpath(app.workspace)
     const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')))
     execFileSync('git', ['-C', workspace, 'init', '-q'], { env: gitEnv })
@@ -281,12 +281,23 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
       started.map((r) => r.value.cwd),
       [workspace, workspace]
     )
-    const [pidA, pidB] = started.map((r) => r.pid)
-    assert.equal(pidA, firstStart[0].pid)
-    assert.ok(pidA && pidB && pidA !== pidB)
+    const pid = firstStart[0].pid
+    const threadA = firstSession.providerConversationReference
+    const threadB = secondSession.providerConversationReference
+    assert.ok(pid && threadA && threadB)
+    assert.notEqual(threadA, threadB)
+    assert.deepEqual(
+      started.map((r) => [r.pid, r.value.threadId]),
+      [
+        [pid, threadA],
+        [pid, threadB]
+      ]
+    )
     await app.choose('Run once')
-    await until(async () => (await answers(app)).some((r) => r.pid === pidB), 'answer reached the second Session')
-    assert.equal((await answers(app)).filter((r) => r.pid === pidA).length, 0)
+    await until(
+      async () => (await answers(app)).some((r) => r.value.threadId === threadB),
+      'answer reached the second conversation'
+    )
     await app.selectSession(a)
     await app.browser.$('button[aria-label="Stop the agent"]').click()
     await app.gate('interrupt-terminal')
@@ -298,12 +309,12 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
     const answered = await answers(app)
     const interrupted = (await peer(app)).filter((r) => r.stage === 'interrupt')
     assert.deepEqual(
-      answered.map((r) => r.pid),
-      [pidB]
+      answered.map((r) => [r.pid, r.value.threadId]),
+      [[pid, threadB]]
     )
     assert.deepEqual(
-      interrupted.map((r) => r.pid),
-      [pidA]
+      interrupted.map((r) => [r.pid, r.value.threadId]),
+      [[pid, threadA]]
     )
     assert.equal(await readFile(join(workspace, 'approved.txt'), 'utf8'), 'approved\n')
     for (const id of [b, a]) {
@@ -316,7 +327,7 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
     }
     app.result.peerCorrelation = { started, answers: answered, interrupted }
     app.result.assertions.push(
-      'Concurrent Sessions in one Project folder have distinct provider processes and scoped approvals and Stop. Both Changes panels show the edit from the second Session.'
+      'Concurrent Sessions in one Project folder share one Codex process. Approval and Stop reached only their respective conversations. Both Changes panels show the edit from the second Session.'
     )
   })
   await scenario(

@@ -376,7 +376,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     app.result.fileEffects = { deniedFileAbsent: true }
     app.result.assertions.push('String native id preserved; empty permission grant; provider continued after denial')
   })
-  await scenario('C4-background-tasks', 'background-tasks', backgroundTasks)
+  await scenario('C4-background-tasks', 'multiplexed-background', backgroundTasks)
   await scenario('C4', 'approval-command', async (app) => {
     await app.setup()
     await app.send()
