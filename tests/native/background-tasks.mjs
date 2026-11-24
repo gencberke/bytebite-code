@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict'
+import { readFile, realpath } from 'node:fs/promises'
+import { basename, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { alive, until } from './codex-app.mjs'
+
+function hostTaskControls(app) {
+  // Task controls have a production host contract before their UI is connected.
+  const tasks = (sessionId) =>
+    app.browser.execute(
+      async (id) => (await window.__TAURI_INTERNALS__.invoke('read_background_tasks', { sessionId: id })).tasks,
+      sessionId
+    )
+  const stop = async (sessionId, taskId) => {
+    const [receipt] = await app.browser.execute(
+      async (command) => [await window.__TAURI_INTERNALS__.invoke('dispatch', { command })],
+      {
+        kind: 'stopBackgroundTask',
+        commandId: randomUUID(),
+        sessionId,
+        taskId
+      }
+    )
+    return receipt
+  }
+  return { tasks, stop }
+}
+
+export async function backgroundTasks(app) {
+  const { tasks, stop } = hostTaskControls(app)
+  const workspace = await realpath(app.workspace)
+  await app.seedProject(workspace)
+  const start = async (prompt) => {
+    await app.chooseProject(basename(workspace))
+    await app.setup()
+    await app.send(prompt)
+    return (await app.identity()).session
+  }
+  const runningPair = async (session) => {
+    const roster = await tasks(session)
+    return roster.length === 2 && roster.every((task) => task.state.kind === 'running') && roster
+  }
+
+  const first = await start('Start two background commands in the first Session')
+  const pair = await until(() => runningPair(first), 'two running tasks in the first Session')
+  await app.newSession()
+  const second = await start('Start two independent commands in the same folder')
+  assert.notEqual(first, second)
+  await until(() => runningPair(second), 'two running tasks in the second Session')
+  await app.selectSession(first, { expand: false })
+  await app.browser.$('button[aria-label="Stop the agent"]').click()
+  await app.terminal('interrupted', { expand: false })
+  assert.ok(await runningPair(first), 'Turn Stop preserved both tasks')
+  const [selected, sibling] = pair
+  assert.equal((await stop(second, selected.id)).accepted, false)
+  assert.equal((await stop(first, selected.id)).accepted, true)
+  await until(async () => {
+    const roster = await tasks(first)
+    const ended = roster.find((task) => task.id === selected.id)?.state
+    return (
+      ended?.kind === 'ended' &&
+      ended.reason === 'stopped' &&
+      roster.some((task) => task.id === sibling.id && task.state.kind === 'running')
+    )
+  }, 'only the selected task ended')
+  await until(
+    () =>
+      app.browser.execute(
+        async (sessionId, taskId) => {
+          const out = await window.__TAURI_INTERNALS__.invoke('read_background_task_output', { sessionId, taskId })
+          return (
+            out.tail.endsWith(' finished in Codex') &&
+            Number(out.droppedBytes) > 0 &&
+            new TextEncoder().encode(out.tail).length <= 256 * 1024
+          )
+        },
+        first,
+        selected.id
+      ),
+    'bounded final task output readable through the host'
+  )
+  await app.selectSession(second, { expand: false })
+  assert.equal(await app.state(), 'working')
+  assert.ok(await runningPair(second))
+  app.result.assertions.push(
+    'Turn Stop preserved both tasks. The host rejected a cross-Session Stop. Stopping one owned task preserved its sibling and both tasks and the active Turn in the other Session.'
+  )
+}
+
+export async function installedBackgroundTask(app) {
+  const { tasks, stop } = hostTaskControls(app)
+  await app.setup()
+  await app.send(
+    'In this disposable workspace use exec_command exactly once with the shell command "echo $$ > task.pid; echo task-started; exec /bin/sleep 120" and yield_time_ms=1000. Leave the returned session running. Reply STARTED immediately without polling it. No other operations.'
+  )
+  await app.terminal('completed', { expand: false })
+  const { session } = await app.identity()
+  const pid = Number((await readFile(join(app.workspace, 'task.pid'), 'utf8')).trim())
+  assert.ok(Number.isSafeInteger(pid) && pid > 1 && alive(pid), 'task process survived the user Turn')
+  const task = await until(
+    async () =>
+      (await tasks(session)).find((entry) => entry.state.kind === 'running' && entry.label.includes('/bin/sleep 120')),
+    'installed Codex reported the running command'
+  )
+  assert.equal((await stop(session, task.id)).accepted, true)
+  await until(async () => {
+    const entry = (await tasks(session)).find((row) => row.id === task.id)
+    return entry?.state.kind === 'ended' && entry.state.reason === 'stopped' && !alive(pid)
+  }, 'provider confirmed Stop and the owned process exited')
+  app.result.assertions.push(
+    'Installed Codex left the task process alive after its Turn. The Session task Stop ended that process and recorded its stopped state.'
+  )
+}

@@ -241,6 +241,11 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   full command on expansion, two readable reasoning rows for three provider
   records (one was blank), and a three-file summary with individual patches.
   These observations used the scripted peer.
+  The engine and host also track background tasks across Turns, including
+  individual Stop and bounded output (`c1791bd`, `53cfc59`). In the native
+  app, installed GPT-6 Luna at medium left a command alive after its Turn.
+  Stopping the task through the host ended the OS process and recorded it as
+  stopped. The Session popover and timeline still need those controls.
 - **Last review:** an independent design review of the drawings on
   2026-11-24; its broken and inconsistent states were fixed in `7c427ac`. No
   independent review of the engine slices yet.
@@ -259,8 +264,8 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 ## Next step
 
 1. Engine: verify installed Claude continuation when available
-   ([GEN-248](https://linear.app/gencberke/issue/GEN-248)). Build Session-owned
-   background tasks, then provider-origin Turns ([GEN-71](https://linear.app/gencberke/issue/GEN-71)).
+   ([GEN-248](https://linear.app/gencberke/issue/GEN-248)). Build provider-origin
+   Turns on the Session's background task records ([GEN-71](https://linear.app/gencberke/issue/GEN-71)).
 2. Interface: finish the Turn line and tables on top of the tool-row changes,
    compare the assembled timeline with the accepted drawings, then build the
    tabbed panel with Files.

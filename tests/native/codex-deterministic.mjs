@@ -4,6 +4,7 @@ import { copyFile, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileDiffRows, copyFileDiff } from './file-diff.mjs'
 import { CodexApp, until, exists, jsonLines, alive } from './codex-app.mjs'
+import { backgroundTasks } from './background-tasks.mjs'
 import { composerRetry } from './composer-retry.mjs'
 import { closeProviders, openProviders, providerRow } from './provider-profiles.mjs'
 import { passiveStartup } from './durable-history.mjs'
@@ -26,6 +27,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     'C2-permission',
     'C3',
     'C4',
+    'C4-background-tasks',
     'C5-exit',
     'C5-capability',
     'C5-reported',
@@ -374,6 +376,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     app.result.fileEffects = { deniedFileAbsent: true }
     app.result.assertions.push('String native id preserved; empty permission grant; provider continued after denial')
   })
+  await scenario('C4-background-tasks', 'background-tasks', backgroundTasks)
   await scenario('C4', 'approval-command', async (app) => {
     await app.setup()
     await app.send()

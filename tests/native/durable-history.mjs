@@ -8,10 +8,8 @@ import { backup, DatabaseSync } from 'node:sqlite'
 import { CodexApp, until, jsonLines, alive } from './codex-app.mjs'
 import { inspectHistoryStore } from './history-store-inspection.mjs'
 
-// The store version the app writes today (the attachments migration in
-// crates/sphyrna-engine/src/attachments.rs). Migration cases expect it; a new
-// migration changes it here, once.
-export const currentHistorySchema = 9
+// Migration cases share the expected version of a freshly opened app store.
+export const currentHistorySchema = 10
 
 const database = (app) => join(app.dataDir, 'history.sqlite3')
 export function inspect(app) {
