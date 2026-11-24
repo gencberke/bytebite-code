@@ -158,7 +158,7 @@ export class HistoryTextResidency {
       this.entries.delete(id)
       this.invalidate(entry)
       entry.unsubscribe()
-      this.text.releaseOrdinary(entry.value.textRef)
+      this.text.release(entry.value.textRef)
       entry = undefined
     }
     if (!entry) {
@@ -303,7 +303,7 @@ export class HistoryTextResidency {
       this.entries.delete(value.textRef.id)
       entry.unsubscribe()
       this.releaseMaterialized(entry)
-      if (!previous) this.text.releaseOrdinary(value.textRef)
+      if (!previous) this.text.release(value.textRef)
       return false
     }
   }
@@ -314,7 +314,7 @@ export class HistoryTextResidency {
     this.entries.delete(value.textRef.id)
     entry.unsubscribe()
     this.releaseMaterialized(entry)
-    this.text.releaseOrdinary(entry.value.textRef)
+    this.text.release(entry.value.textRef)
   }
   private markCompleted(entry: Entry) {
     if (entry.completed) return
@@ -396,7 +396,7 @@ export class HistoryTextResidency {
         entry.unsubscribe()
         this.releaseMaterialized(entry)
         entry.snapshot = { pending: false }
-        this.text.releaseOrdinary(entry.value.textRef)
+        this.text.release(entry.value.textRef)
         entry.listeners.clear()
       }
     }
@@ -443,8 +443,7 @@ export class HistoryTextResidency {
       }
       try {
         if (generation !== entry.generation || this.closed || signal.aborted) return
-        // Retire unneeded cached ranges before constructing a replacement. Any
-        // separately retained raw ranges stay charged and remain available.
+        // Retire unneeded cached ranges before constructing a replacement.
         this.text.discardChunks(ref)
         if (signal.aborted) return
         const total = Number(BigInt(value.byteLength))
@@ -598,8 +597,7 @@ export class HistoryTextResidency {
       covered = end
     }
     if (covered !== total) return false
-    // The exact materialized body replaces redundant ranges, including for live
-    // output; independently retained raw ranges remain available.
+    // The exact materialized body replaces redundant chunks, including for live output.
     this.text.discardChunks(value.textRef)
     const parts = [value.preview]
     let encodedBytes: number | undefined = historyEncodedTextBytes(value.preview, previewBytes)
@@ -657,7 +655,7 @@ export class HistoryTextResidency {
       entry.unsubscribe()
       this.releaseMaterialized(entry)
       this.notify(entry, { pending: false })
-      this.text.releaseOrdinary(entry.value.textRef)
+      this.text.release(entry.value.textRef)
     }
     this.entries.clear()
   }

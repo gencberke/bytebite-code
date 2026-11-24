@@ -81,6 +81,7 @@ export function useSessionPaging(
     // A same-Session resync preserves the reader's following/anchor intent.
   }, [history])
   const { first, last } = history ? historyEdges(history.turns) : {}
+  const hasNewer = last?.hasNewer ?? history?.turns.hasNewerThanEmpty()
   const jumpLatest = useCallback(() => {
     if (!history) return Promise.resolve()
     if (latestIntent.current?.view === history) return latestIntent.current.done
@@ -121,9 +122,9 @@ export function useSessionPaging(
       void jumpLatest()
       return
     }
-    if (!last?.hasNewer) return
-    void load(last.afterCursor ? { kind: 'after', cursor: last.afterCursor } : { kind: 'latest' })
-  }, [last?.hasNewer, last?.afterCursor, load, failure?.kind, jumpLatest])
+    if (!hasNewer) return
+    void load(last?.afterCursor ? { kind: 'after', cursor: last.afterCursor } : { kind: 'latest' })
+  }, [hasNewer, last?.afterCursor, load, failure?.kind, jumpLatest])
   const onViewport = useCallback(
     (viewport: HistoryViewport) => {
       if (latestIntent.current?.view === history) {
@@ -140,13 +141,13 @@ export function useSessionPaging(
   )
   applyViewport.current = onViewport
   useEffect(() => {
-    if (following.current && last?.hasNewer && !pending && !failure) loadNewer()
-  }, [revision, last?.hasNewer, pending, failure, loadNewer])
+    if (following.current && hasNewer && !pending && !failure) loadNewer()
+  }, [revision, hasNewer, pending, failure, loadNewer])
   return history
     ? {
         firstVisiblePosition: history.turns.entries()[0]?.position ?? 0,
         hasOlder: !!first?.hasOlder,
-        hasNewer: !!last?.hasNewer,
+        hasNewer: !!hasNewer,
         loading: pending === 'before',
         error: failure?.kind === 'before' ? failure.message : undefined,
         newerLoading: pending === 'after' || pending === 'latest',

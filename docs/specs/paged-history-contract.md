@@ -234,8 +234,8 @@ Matching appends and UTF-8 trims update the ready body from the bounded fragment
 without retaining a fragment backlog or rereading an unchanged body. They
 validate length, preview and trim boundaries against the admitted body. For a
 decoded body, charge only the added and removed JSON bytes and leave the
-surviving text unencoded. Retained raw ranges carry their measured UTF-8 lengths and
-escaped text costs across appends. Only a range cut by a trim needs to be decoded again.
+surviving text unencoded. Cached construction chunks carry their measured UTF-8 lengths
+and escaped text costs across appends. An intact validated chunk can reuse its decoded text.
 When the retained command output trims its start, its large-text display blocks
 stay mounted and show the updated literal text and dropped-byte notice.
 Adjacent identical blocks share the same displayed text value.

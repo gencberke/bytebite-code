@@ -224,6 +224,29 @@ test('initial history failure is retryable without leaving the Session', async (
   }
 })
 
+test('Retry opens an empty Session without retaining a history window', async () => {
+  const engine = new ScriptedEngine()
+  engine.addSession('s1', { turns: 0 })
+  const recover = engine.fail('read_session_history', readError('readUnavailable', 'History is temporarily busy', 's1'))
+  const f = await openRealController(engine)
+  try {
+    await f.controller.select('s1')
+    await settle()
+    assert.equal(f.controller.read().historyRead?.error, 'History is temporarily busy')
+    recover()
+    f.controller.reloadHistory()
+    await settle()
+    const state = f.controller.read()
+    assert.equal(state.selected, 's1')
+    assert.equal(state.historyRead, undefined)
+    assert.deepEqual(state.timeline.turns.entries(), [])
+    assert.deepEqual(state.timeline.turns.windows(), [])
+    assert.equal(engine.callsOf('read_session_history').length, 2)
+  } finally {
+    f.close()
+  }
+})
+
 test('failed nested resync preserves the displayed anchor until Retry succeeds', async () => {
   const f = await selected()
   try {

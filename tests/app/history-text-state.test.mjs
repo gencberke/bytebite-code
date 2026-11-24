@@ -42,7 +42,7 @@ test('old reads cannot restore an invalid revision, evicted body or prior select
   assert.equal(state.text(newer, '0', '3'), 'new')
   const evicted = state.request(newer, { kind: 'head' })
   await setImmediate()
-  state.retain([])
+  state.release(newer)
   state.descriptor(descriptor(newer, 'new'), 21)
   pending.shift()(chunk('new', { textRef: newer }))
   assert.equal(await evicted, false)
@@ -104,50 +104,6 @@ test('range reads and live trims preserve literal byte-order marks', async () =>
   state.reset('epoch', 'session')
 })
 
-test('moving within a body fences a late offscreen range without discarding the retained anchor', async () => {
-  let complete
-  const state = new HistoryTextState('epoch', 'session', async (_session, textRef, window) =>
-    window.kind === 'head'
-      ? new Promise((resolve) => {
-          complete = resolve
-        })
-      : chunk('anchor', { textRef, start: 2048 })
-  )
-  state.descriptor(descriptor(), 10)
-  await state.request(ref, { kind: 'around', byteOffset: '2048' })
-  const old = state.request(ref, { kind: 'head' })
-  await setImmediate()
-  state.retain([{ textRef: ref, startByte: '2048', endByte: '2054' }])
-  complete(chunk('old text'))
-  assert.equal(await old, false)
-  assert.equal(state.text(ref, '2048', '2054'), 'anchor')
-  assert.equal(state.text(ref, '0', '8'), undefined)
-  assert.equal(state.usage().entries, 2)
-})
-
-test('traversing more than the cache budget releases old chunks while retaining the reading anchor', async () => {
-  const size = 64 * 1024
-  const count = 300
-  const state = new HistoryTextState('epoch', 'session', async (_session, textRef, window) => {
-    const start = Number(/** @type {Extract<HistoryTextWindow, { kind: 'around' }>} */ (window).byteOffset)
-    return chunk('x'.repeat(size), { textRef, start, total: count * size })
-  })
-  state.descriptor(descriptor(ref, 'x'.repeat(512), String(count * size)), 10)
-  for (let index = 0; index < count; index++) {
-    const start = index * size
-    await state.request(ref, { kind: 'around', byteOffset: String(start) })
-    state.retain([{ textRef: ref, startByte: String(Math.max(0, start - size)), endByte: String(start + size) }])
-    assert.equal(state.text(ref, String(start), String(start + size)), 'x'.repeat(size))
-    if (index > 0) assert.equal(state.text(ref, String(start - size), String(start)), 'x'.repeat(size))
-    assert.ok(state.usage().bytes < 140000)
-    assert.ok(state.usage().entries <= 3)
-  }
-  assert.ok(count * size > HISTORY_TEXT_BYTES)
-  assert.equal(state.text(ref, String(size), String(2 * size)), undefined)
-  state.retain([])
-  assert.deepEqual(state.usage(), { bytes: 0, entries: 0, pending: 0 })
-})
-
 test('duplicate reads coalesce, old generations count toward concurrency, and failed reads remain retryable', async () => {
   const resolves = []
   const state = new HistoryTextState(
@@ -195,7 +151,7 @@ test('independent text consumers share admission and pending-read budgets withou
   assert.throws(() => second.descriptor(descriptor(), 10), /exceeds its retained window/)
   assert.deepEqual(budget.usage(), retained)
   assert.equal(first.text(ref, '0', '0'), '')
-  first.retain([])
+  first.release(ref)
   assert.deepEqual(budget.usage(), { bytes: 1024, entries: 999 })
   second.descriptor(descriptor(), 10)
   second.reset('epoch', 'session')
@@ -332,7 +288,6 @@ test('offscreen or mismatched fragments never invent a missing prefix or resurre
   )
   state.descriptor(descriptor(ref, 'x'.repeat(512), '2000'), 10)
   await state.request(ref, { kind: 'head' })
-  state.retain([{ textRef: ref, startByte: '0', endByte: '600' }])
   const nextRef = { id: ref.id, revision: 'two' }
   /** @type {Parameters<HistoryTextState['append']>[0]} */
   const update = {
@@ -354,7 +309,7 @@ test('offscreen or mismatched fragments never invent a missing prefix or resurre
     21
   )
   assert.equal(state.text({ id: ref.id, revision: 'three' }, '0', '600'), undefined)
-  state.retain([])
+  state.release({ id: ref.id, revision: 'three' })
   assert.equal(state.append(update, 22), false)
   assert.equal(state.usage().entries, 0)
 })
@@ -472,7 +427,7 @@ test('transient construction reads do not retain chunks and fence invalid or sup
   state.reset('epoch', 'session')
 })
 
-test('extending a retained raw range preserves exact escaped cost without re-encoding its old body', async (t) => {
+test('extending a cached chunk preserves exact escaped cost without re-encoding its old body', async (t) => {
   const original = '\uFEFF🙂"\\\n'.repeat(4000)
   const originalBytes = Buffer.byteLength(original)
   const state = new HistoryTextState('epoch', 'session', async () => chunk(original, { total: originalBytes }))

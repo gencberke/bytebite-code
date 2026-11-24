@@ -10,7 +10,6 @@ import {
   type HistoryCacheCost,
   HistoryReadPool,
   HISTORY_CACHE_BYTES,
-  HISTORY_CACHE_ENTRIES,
   historyEncodedBytes,
   historyEncodedTextBytes
 } from './history-cache-budget.ts'
@@ -18,7 +17,6 @@ import {
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 export const HISTORY_TEXT_BYTES = HISTORY_CACHE_BYTES
-export const HISTORY_TEXT_ENTRIES = HISTORY_CACHE_ENTRIES
 const MAX_CHUNK_BYTES = 64 * 1024
 // Chunk validation is synchronous. Do not allocate a new UTF-8 copy of every read.
 const validationBytes = new Uint8Array(MAX_CHUNK_BYTES)
@@ -28,12 +26,10 @@ type Body = {
   value: HistoryTextValue
   sequence: number
   lifetime: number
-  retentionRevision: number
   appendFrom?: string
   chunks: HistoryTextChunk[]
-  retained?: RetainedTextRange[]
+  chunksDiscarded?: boolean
 }
-export type RetainedTextRange = { textRef: HistoryTextRef; startByte: string; endByte: string }
 type ReadText = (sessionId: string, textRef: HistoryTextRef, window: HistoryTextWindow) => Promise<HistoryTextChunk>
 
 function offset(value: string) {
@@ -162,10 +158,9 @@ export class HistoryTextState {
       value,
       sequence,
       lifetime: same ? previous.lifetime : ++this.lifetime,
-      retentionRevision: same ? previous.retentionRevision : 0,
       appendFrom: same ? previous.appendFrom : undefined,
       chunks: same ? previous.chunks : [],
-      retained: same ? previous.retained : undefined
+      chunksDiscarded: same ? previous.chunksDiscarded : undefined
     })
     return true
   }
@@ -195,26 +190,11 @@ export class HistoryTextState {
   encodedChunkTextBytes(chunk: HistoryTextChunk) {
     return this.chunkTextSizes.get(chunk)
   }
-  /** Retire ranges duplicated by a full owner, preserving explicitly retained ranges. */
+  /** Retire ranges duplicated by a full owner, fencing pending reads. */
   discardChunks(textRef: HistoryTextRef) {
     const body = this.bodies.get(textRef.id)
     if (!body || !sameRef(body.value.textRef, textRef) || !body.chunks.length) return
-    const chunks = body.retained
-      ? body.chunks.filter((chunk) =>
-          body.retained!.some(
-            (range) =>
-              offset(chunk.endByte) > offset(range.startByte) && offset(chunk.startByte) < offset(range.endByte)
-          )
-        )
-      : []
-    if (chunks.length === body.chunks.length) return
-    this.replaceBody(textRef.id, {
-      ...body,
-      lifetime: ++this.lifetime,
-      retentionRevision: body.retentionRevision + 1,
-      chunks,
-      retained: body.retained ?? []
-    })
+    this.replaceBody(textRef.id, { ...body, lifetime: ++this.lifetime, chunks: [], chunksDiscarded: true })
   }
   /** Release only this revision; other mounted text bodies stay resident. */
   release(textRef: HistoryTextRef) {
@@ -227,12 +207,6 @@ export class HistoryTextState {
       }
     }
     this.replaceBody(textRef.id)
-  }
-  /** A separate retained raw range continues to own its body after a lease ends. */
-  releaseOrdinary(textRef: HistoryTextRef) {
-    const body = this.bodies.get(textRef.id)
-    if (body && sameRef(body.value.textRef, textRef) && body.retained?.length) return
-    this.release(textRef)
   }
   /** Keep only known ranges across a matching append/trim; unloaded text stays unloaded. */
   append(update: Extract<EngineUpdate, { kind: 'contentAppended' }>, sequence: number) {
@@ -292,12 +266,12 @@ export class HistoryTextState {
         )
       }
     }
-    const followsTail = !previous.retained || previous.retained.some((entry) => offset(entry.endByte) >= oldLength)
     const tailKnown =
       previous.value.complete ||
       previous.chunks.some((chunk) => offset(chunk.endByte) === oldLength) ||
       trim >= oldLength
-    if (fragment.length && followsTail && tailKnown) {
+    // The materialized lease applies appends itself after it retires the chunks.
+    if (fragment.length && !previous.chunksDiscarded && tailKnown) {
       const start = oldLength > trim ? oldLength - trim : 0n
       const kept = trim > oldLength ? fragment.subarray(Number(trim - oldLength)) : fragment
       const text = decoder.decode(kept)
@@ -315,13 +289,6 @@ export class HistoryTextState {
         )
       } else chunks.push(range(text, start, total, textBytes))
     }
-    const retained = previous.retained
-      ?.filter((entry) => offset(entry.endByte) > trim)
-      .map((entry) => ({
-        textRef,
-        startByte: String(offset(entry.startByte) > trim ? offset(entry.startByte) - trim : 0n),
-        endByte: String(offset(entry.endByte) >= oldLength ? total : offset(entry.endByte) - trim)
-      }))
     const priorNotification = this.notifyingAppend
     this.notifyingAppend = update
     try {
@@ -329,45 +296,14 @@ export class HistoryTextState {
         value: update.value,
         sequence,
         lifetime: ++this.lifetime,
-        retentionRevision: previous.retentionRevision + 1,
         appendFrom: previous.value.textRef.revision,
         chunks,
-        retained
+        chunksDiscarded: previous.chunksDiscarded
       })
     } finally {
       this.notifyingAppend = priorNotification
     }
     return true
-  }
-  retain(ranges: RetainedTextRange[]) {
-    if (ranges.length > HISTORY_TEXT_ENTRIES) throw new Error('Too many retained history ranges')
-    const next = new Map<string, Body>()
-    for (const range of ranges) {
-      const start = offset(range.startByte)
-      const end = offset(range.endByte)
-      if (end < start) throw new Error('Invalid retained history range')
-      const body = this.bodies.get(range.textRef.id)
-      if (!body || !sameRef(body.value.textRef, range.textRef)) continue
-      const kept = next.get(range.textRef.id)?.chunks ?? []
-      for (const chunk of body.chunks) {
-        if (offset(chunk.endByte) > start && offset(chunk.startByte) < end && !kept.includes(chunk)) kept.push(chunk)
-      }
-      next.set(range.textRef.id, {
-        ...body,
-        chunks: kept,
-        retentionRevision: body.retentionRevision + 1,
-        retained: [...(next.get(range.textRef.id)?.retained ?? []), range]
-      })
-    }
-    const charge = { bytes: 0, entries: 0 }
-    for (const body of next.values()) {
-      charge.bytes += this.bodyBytes(body)
-      charge.entries += body.chunks.length + 1
-    }
-    this.budget.replace(this, charge)
-    this.bodies = next
-    this.charge = charge
-    this.changed()
   }
   /** Return only a fully covered, bounded raw range; missing content is not empty. */
   text(textRef: HistoryTextRef, startByte: string, endByte: string): string | undefined {
@@ -398,7 +334,7 @@ export class HistoryTextState {
     const body = this.bodies.get(textRef.id)
     if (!body || !sameRef(body.value.textRef, textRef)) return Promise.resolve(false)
     // A pending read keeps only the fence, so an evicted body's ranges can be reclaimed.
-    const { lifetime, retentionRevision } = body
+    const { lifetime } = body
     const generation = this.generation
     const key = JSON.stringify([generation, lifetime, textRef, window])
     const existing = this.pending.get(key)
@@ -435,17 +371,7 @@ export class HistoryTextState {
           !sameRef(current.value.textRef, textRef)
         )
           return false
-        const { bytes, start, end } = this.validateChunk(chunk, current, textRef, epoch, sessionId)
-        if (
-          current.retentionRevision !== retentionRevision &&
-          current.retained &&
-          !current.retained.some((range) =>
-            bytes
-              ? end > offset(range.startByte) && start < offset(range.endByte)
-              : start >= offset(range.startByte) && end <= offset(range.endByte)
-          )
-        )
-          return false
+        const bytes = this.validateChunk(chunk, current, textRef, epoch, sessionId)
         const chunks = current.chunks.filter(
           (entry) => entry.startByte !== chunk.startByte || entry.endByte !== chunk.endByte
         )
@@ -479,7 +405,7 @@ export class HistoryTextState {
       end > offset(chunk.totalBytes)
     )
       throw new Error('Invalid history text chunk')
-    return { bytes, start, end }
+    return bytes
   }
   private bodyLifetime(textRef: HistoryTextRef) {
     const body = this.bodies.get(textRef.id)

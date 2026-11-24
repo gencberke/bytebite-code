@@ -347,7 +347,7 @@ export class SessionController {
         control?.sessionId !== this.state.control?.sessionId
       )
         this.connection.control?.(control)
-      if (!preparingAnchor && view.turns.windows().length && this.state.timeline !== view) {
+      if (!preparingAnchor && view.turns.loaded() && this.state.timeline !== view) {
         // Transfer exact ready immutable bodies after retiring the frozen owner.
         // Metadata is already current; mismatched revisions are never adopted.
         const old = this.state.timeline
@@ -457,7 +457,7 @@ export class SessionController {
       await view.open(anchor?.turnId ? { kind: 'around', anchorId: anchor.turnId } : { kind: 'latest' })
       if (anchorRecovery) await anchorRecovery
       if (this.currentHistory !== view) return
-      if (!view.turns.windows().length || view.refreshing() || this.state.historyRead?.error) return
+      if (!view.turns.loaded() || view.refreshing() || this.state.historyRead?.error) return
       try {
         if (receipt && anchor?.turnId && anchor.entryId) {
           const turnId = anchor.turnId

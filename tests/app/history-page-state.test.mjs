@@ -207,14 +207,17 @@ test('retaining the same viewport does not starve a pending older page', async (
   )
 })
 
-test('an insertion after an empty read exposes a newer edge without inventing its content', async () => {
+test('an empty read uses no cache budget, even when a newer row arrives during the read', async () => {
   const { scope, state, pending } = setup()
   const initial = state.request({ kind: 'first' })
   await setImmediate()
   event(scope, item('new', 0), 12)
   pending.shift().resolve(page([], 10))
-  await initial
-  assert.equal(state.windows()[0].hasNewer, true)
+  assert.equal(await initial, true)
+  assert.deepEqual(scope.budget.usage(), { bytes: 0, entries: 0 })
+  assert.deepEqual(state.windows(), [])
+  assert.equal(state.loaded(), true)
+  assert.equal(state.hasNewerThanEmpty(), true)
   assert.deepEqual(state.entries(), [])
 })
 

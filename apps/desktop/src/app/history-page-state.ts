@@ -178,6 +178,8 @@ export class HistoryPageState<T extends Row> {
   private listeners = new Set<() => void>()
   private rowListeners = new Map<string, Set<() => void>>()
   private edges = new Map<string, Edge>()
+  // An empty read can be ready and later signal new rows without owning a cursor edge.
+  private emptyRead: 'current' | 'newer' | null = null
   private pending = new Map<string, Promise<boolean>>()
   private waiting = new Set<AbortController>()
   private lifetime = 0
@@ -262,6 +264,12 @@ export class HistoryPageState<T extends Row> {
   windows() {
     return [...this.edges.values()]
   }
+  loaded() {
+    return this.edges.size > 0 || this.emptyRead !== null
+  }
+  hasNewerThanEmpty() {
+    return this.emptyRead === 'newer'
+  }
   refreshing() {
     return this.refreshState
   }
@@ -293,7 +301,7 @@ export class HistoryPageState<T extends Row> {
       minimumSequence
     )
   }
-  private notifyRefresh() {
+  private notifyShape() {
     this.revision++
     this.shapeRevision++
     this.changed()
@@ -305,7 +313,7 @@ export class HistoryPageState<T extends Row> {
     for (const value of edges.values()) bytes += encodedSize(value)
     return { bytes, entries: rows.size + edges.size }
   }
-  private install(rows: Map<string, Resident<T>>, edges: Map<string, Edge>) {
+  private install(rows: Map<string, Resident<T>>, edges: Map<string, Edge>, emptyRead = this.emptyRead) {
     const cost = this.cost(rows, edges)
     this.scope.budget.replace(this, cost)
     this.bytes = cost.bytes
@@ -317,6 +325,7 @@ export class HistoryPageState<T extends Row> {
     }
     this.rows = rows
     this.edges = edges
+    this.emptyRead = emptyRead
     this.revision++
     this.shapeRevision++
     this.changed()
@@ -350,13 +359,14 @@ export class HistoryPageState<T extends Row> {
       // Streamed content changes only text values, never what the collection groups or measures by.
       this.replaceValue(previous, { value, sequence: event.sequence }, event.update.kind === 'contentAppended')
     } else if (!previous) {
+      if (this.emptyRead === 'current') {
+        this.emptyRead = 'newer'
+        this.notifyShape()
+        return
+      }
       const edges = new Map(this.edges)
       let changed = false
       for (const [key, edge] of edges) {
-        if (!edge.ids.length && !edge.hasNewer) {
-          edges.set(key, { ...edge, hasNewer: true })
-          changed = true
-        }
         const first = this.rows.get(edge.ids[0] ?? '')?.value.position
         const last = this.rows.get(edge.ids.at(-1) ?? '')?.value.position
         if (first !== undefined && value.position < first && !edge.hasOlder) {
@@ -390,7 +400,7 @@ export class HistoryPageState<T extends Row> {
     this.visibleAnchor = undefined
     this.collectionRevision = undefined
     this.revisionSequence = 0
-    this.install(new Map(), new Map())
+    this.install(new Map(), new Map(), null)
   }
   close() {
     if (this.closed) return
@@ -416,7 +426,7 @@ export class HistoryPageState<T extends Row> {
     for (const controller of this.waiting) controller.abort()
     this.waiting.clear()
     this.refreshState = { pending: true }
-    this.notifyRefresh()
+    this.notifyShape()
     return this.read(window, generation, minimumSequence)
       .catch((error: unknown) => {
         if (
@@ -448,7 +458,7 @@ export class HistoryPageState<T extends Row> {
                   ? String(error.message)
                   : String(error)
           }
-          this.notifyRefresh()
+          this.notifyShape()
         }
         return false
       })
@@ -457,7 +467,7 @@ export class HistoryPageState<T extends Row> {
           this.refreshState = result
             ? { pending: false }
             : { pending: false, error: 'This content could not be refreshed. Retry to continue.' }
-          this.notifyRefresh()
+          this.notifyShape()
         }
         return result
       })
@@ -538,18 +548,20 @@ export class HistoryPageState<T extends Row> {
           if (previous.value.position !== value.position) throw new Error('History entity changed its position')
           if (previous.sequence < event.sequence) rows.set(value.id, { value, sequence: event.sequence })
         }
-        const { entries: _entries, ...edge } = page
-        const edges = (replaced ? new Map<string, Edge>() : new Map(this.edges)).set(JSON.stringify(window), {
-          ...edge,
-          ids: [...ids],
-          window
-        })
+        const edges = replaced ? new Map<string, Edge>() : new Map(this.edges)
+        const windowKey = JSON.stringify(window)
+        if (ids.size) {
+          const { entries: _entries, ...edge } = page
+          edges.set(windowKey, { ...edge, ids: [...ids], window })
+        } else {
+          edges.delete(windowKey)
+        }
         if (minimumSequence !== undefined && !replaced) {
           const referenced = new Set([...edges.values()].flatMap((entry) => entry.ids))
           for (const id of rows.keys()) if (!referenced.has(id)) rows.delete(id)
         }
         if (replaced) this.lifetime++
-        this.install(rows, edges)
+        this.install(rows, edges, edges.size ? null : 'current')
         this.collectionRevision = page.collectionRevision
         this.revisionSequence = Math.max(this.revisionSequence, page.sequence)
         for (const event of this.scope.later(ticket, page.sequence)) this.apply(event)

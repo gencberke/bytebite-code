@@ -215,12 +215,13 @@ export function HistoryCollection<T extends { id: string; position: number }>({
     readInView.current.clear()
     setFailure(undefined)
     setPending(undefined)
-    if (!page.windows().length) void load({ kind: first })
+    if (!page.loaded()) void load({ kind: first })
     return () => {
       generation.current++
     }
   }, [page, first, load])
   const edges = historyEdges(page)
+  const hasNewer = edges.last?.hasNewer ?? page.hasNewerThanEmpty()
   useEffect(() => {
     const root = content.current?.closest<HTMLElement>('[data-slot="history-scroll"]')
     if (!root) return
@@ -264,9 +265,10 @@ export function HistoryCollection<T extends { id: string; position: number }>({
       }
       if (failure) return
       const { first: older, last: newer } = historyEdges(page)
+      const hasNewer = newer?.hasNewer ?? page.hasNewerThanEmpty()
       // Reaching an intermediate page is not an intent to consume the whole Turn.
       // Resume live following only after the reader reaches the known latest edge.
-      if (direction > 0 && first === 'latest' && newer && !newer.hasNewer && content.current) {
+      if (direction > 0 && first === 'latest' && page.loaded() && !hasNewer && content.current) {
         const bottom = historyEntryBounds(content.current).bottom
         following.current = bottom >= viewport.top && bottom <= viewport.bottom + 120
       }
@@ -330,9 +332,9 @@ export function HistoryCollection<T extends { id: string; position: number }>({
   }, [page, first, load, failure, shape, layout])
   useEffect(() => {
     if (first === 'latest' && layout?.following) following.current = true
-    if (first !== 'latest' || !following.current || pending || failure || !edges.last?.hasNewer) return
-    void load(edges.last.afterCursor ? { kind: 'after', cursor: edges.last.afterCursor } : { kind: first })
-  }, [version, pending, failure, edges.last?.hasNewer, edges.last?.afterCursor, load, first, layout?.following])
+    if (first !== 'latest' || !following.current || pending || failure || !hasNewer) return
+    void load(edges.last?.afterCursor ? { kind: 'after', cursor: edges.last.afterCursor } : { kind: first })
+  }, [version, pending, failure, hasNewer, edges.last?.afterCursor, load, first, layout?.following])
   const retry = () => {
     if (failure) void load(failure.window)
   }
@@ -346,7 +348,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
       {(pending && pending !== 'before' && pending !== 'gap') || (failure && failure.window.kind !== 'before') ? (
         <HistoryContent view={{ pending: !!pending, error: failure?.message }} onRetry={retry} />
       ) : null}
-      {edges.last?.hasNewer ? <HistoryContinuation ref={end} /> : null}
+      {hasNewer ? <HistoryContinuation ref={end} /> : null}
     </HistoryRange>
   )
 }

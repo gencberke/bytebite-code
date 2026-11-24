@@ -845,20 +845,6 @@ test('pending or stale text cannot be adopted and unused adopted bodies release 
   lease.close()
 })
 
-test('an independent retained raw range survives materialization and ordinary lease release', async () => {
-  const f = await fixture('abcdef'.repeat(20000))
-  const value = await f.descriptor()
-  const lease = f.view.ordinaryText.acquire(value, 1)
-  f.view.text.retain([{ textRef: value.textRef, startByte: '1000', endByte: '1100' }])
-  assert.equal((await settled(lease)).text, f.item.text)
-  assert.equal(f.view.text.text(value.textRef, '1000', '1010'), f.item.text.slice(1000, 1010))
-  lease.close()
-  assert.equal(f.view.text.text(value.textRef, '1000', '1010'), f.item.text.slice(1000, 1010))
-  f.view.text.retain([])
-  assert.equal(f.budget.usage().bytes, 0)
-  f.view.close()
-})
-
 test('same-revision complete flag changes permit exact handoff', async () => {
   const f = await fixture('short text')
   const value = await f.descriptor()
