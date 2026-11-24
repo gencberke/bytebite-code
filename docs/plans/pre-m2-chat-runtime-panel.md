@@ -230,89 +230,57 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 
 ## Implementation review
 
-- **State:** `not reviewed`. On `main`: the history repairs (`46b75be`,
-  `8702b51`) and engine slices 1 to 4 (`d76d8b7`, `73595c9`, `6a89daa`, `b5b1c27`): a
-  follow-up now uses the Session's live runtime, kept 30 minutes quiet with at
-  most 5 quiet runtimes. Each was read by the lead and passed
-  its branch checks. The native Claude case verified an effort change on the
-  original process. The native shared-folder case (`c049b14`, `55e3f5a`)
-  observed isolated approvals and Stop and the same file in both Changes panels.
-  The native Codex app on `8b0f6d3` showed a compact command title with the
-  full command on expansion, two readable reasoning rows for three provider
-  records (one was blank), and a three-file summary with individual patches.
-  These observations used the scripted peer.
-  The engine and host also track background tasks across Turns, including
-  individual Stop and bounded output (`c1791bd`, `53cfc59`). In the native
-  app, installed GPT-6 Luna at medium left a command alive after its Turn.
-  Stopping the task through the host ended the OS process and recorded it as
-  stopped. The Session popover and timeline still need those controls.
-  With provider-origin Turns assembled (`4468dfc`), installed Codex opened one
-  follow-up with the exited task's output. Scripted Claude attached a permission
-  request to its own continuation and restored the Turn after renderer reload.
-  Both showed the task notice without an extra user message. The current notice
-  still differs from the accepted task end line.
-  The focused native history checks passed after the paging repairs. Late
-  reads stayed in their Session, a failed resync preserved the open output
-  and its reading position, and Retry restored the exact retained output
-  after pressure on the shared cache.
-  On the shared Codex runtime, the assembled app used one process for two
-  Sessions in the same folder. The scripted peer received approval on one
-  conversation and Stop on the other. Both Changes panels showed the edit.
-  Stopping one background task preserved its sibling and the other Session.
-- **Last review:** an independent design review of the drawings on
-  2026-11-24; its broken and inconsistent states were fixed in `7c427ac`. No
-  independent review of the engine slices yet.
-- **Open findings:** from the design review, left for the builds: the wide
-  table now has a focusable scrolling region and an edge cue in source; their
-  native check is pending. The popover's static rows
-  cannot be selected, the held queued message drops what the approved tray
-  shows, and hover, focus and motion were not seen in pictures. The native
-  Codex continuation case on the slice 3 build observed process reuse and
-  replacement after a version change. An installed Codex follow-up initially
-  failed because the provider omitted a redundant settings notification. After
-  `c61370a`, GPT-6 Luna at medium completed the immediate follow-up on the
-  same process and recalled the conversation on a fresh process after Quit.
-  After quota renewal, installed Claude Haiku 5.5 at medium recalled the chat
-  tag on its original process and after Quit on a fresh process. A real Bash
-  task outlived its user Turn and triggered one visible automatic reply.
-  In the installed permission case, the same conversation resumed with
-  Accept edits. Claude refused a live switch to Full access, so the engine
-  resumed the conversation on a fresh process with that permission. Both
-  Writes completed with the requested file contents.
+- **State:** `no blocking findings` for engine slices 1–7 (`d76d8b7..5461b15`);
+  parts 4, 6, 7, 8 and the remaining timeline parity check are not yet built or
+  reviewed. On `main`: the history repairs (`46b75be`, `8702b51`), engine slices
+  1 to 7 (`d76d8b7`..`7794d3e`), the `GEN-251` spec (`407ac80`), the `GEN-249`
+  timeline Turn line, canvas tables and live/settled tool wording (`c7ce104`,
+  `1f226b2`), and the independent review fixes (`5461b15`): a follow-up uses the
+  Session's live runtime (30 minutes quiet, at most 5 quiet Claude runtimes),
+  Codex shares one app-server per instance, two Sessions can work concurrently
+  in the same folder (`c049b14`, `55e3f5a`), and background tasks plus
+  provider-origin continuations are verified on scripted and installed Codex
+  and Claude.
+- **Last review:**
+  - Design drawings: independent review on 2026-11-24; broken and inconsistent
+    states fixed in `7c427ac`.
+  - Engine slices 1–7 (`679a9a28..94784de8`): independent read-only review on
+    2026-11-24 by GPT-6.2 Sol (`medium`, Codex), coordinated by Gemini 4 Neon
+    (Antigravity, thread `f70a01fe-162b-4c28-b3eb-e422cc0b74d7`). Found three
+    issues: P0 Claude missing write-time prompt guard on stale attachments, P1
+    shared Codex Stop-all fallback reporting `stopped` without confirming
+    `thread/backgroundTerminals/clean`, and P2 queue mutations leaving
+    `waitingForBackgroundTasks` stale in `sessionControlChanged`. All three were
+    fixed with failing-first regression tests in `5461b158` and verified with
+    15/15 quick checks on assembled `main`
+    (`artifacts/check/2026-11-24T19-14-49.002Z`).
+- **Open findings:**
+  - From the design review, left for the UI builds: the wide table now has a
+    focusable scrolling region and an edge cue in source (native check pending);
+    the popover's static rows need selectable text (Phase 2); the held queued
+    message needs to preserve attachments and captions from the approved tray
+    (Phase 2); and hover, focus and motion were not seen in pictures.
+  - Known installed-provider limits recorded on `GEN-248`: switching to a
+    different installed Claude model or effort has scripted coverage only, and
+    shared Codex post-crash startup reaping relies on the shared durable
+    ownership record tests rather than a separate crash-relaunch artifact.
 
-## Pause and resume point · 2026-11-24
+## Phase progress · 2026-11-24
 
-Work paused at the owner's request after the timeline landed on main in
-`c7ce1040`. No further test or implementation run is scheduled.
-
-- **Verified engine.** Two Sessions in one folder shared a Codex process.
-  Approvals and Stop reached the intended Session, both Changes panels
-  showed the shared edit, and stopping one background task preserved its
-  siblings. Installed Codex and Claude each completed one automatic reply
-  after a real background task ended. Both recalled the conversation on a
-  warm process and after Quit. Claude's installed permission fallback is
-  recorded above. Changes to a different Claude model or effort have
-  scripted coverage only.
-- **Evidence boundary.** The shared-runtime build passed all 15 quick checks
-  (`artifacts/check/2026-11-24T17-55-04.297Z/results.json`). The installed
-  Claude cases are under `artifacts/native/` at `2026-11-24T18-10-16.961Z`
-  (task), `2026-11-24T18-10-37.756Z` (recall) and
-  `2026-11-24T18-13-52.512Z` (permissions). A subsequent quick run stopped
-  while staging engine test binaries because the disk was full. The
-  temporary build cache from the timeline worktree was cleaned. The
-  assembled timeline still needs its own checks and native comparison.
-- **Timeline on main.** The left-aligned Turn line, Markdown tables on the
-  chat canvas, and comma-separated settled tool summaries are implemented.
-  The approved reference is `7c427ac`. The timeline worktree has light and
-  dark fixture captures under `artifacts/ui-capture/gen-249/`.
-- **Resume here.** Finish the tool summary wording in GEN-249. An uncommitted
-  regression in `apps/desktop/tests/tool-run-summary.test.tsx` reproduces
-  “Using 2 tools” where the drawing says “Read 1 file, running a command”,
-  and “directory” where it says “folder”. Retain failed, declined and
-  unconfirmed outcomes. Then verify folding, table keyboard scrolling and
-  copy in the assembled app and compare it with the drawings. Existing
-  passing runtime cases do not need repeating for the wording change.
-- **Subsequent work.** Per-Turn change totals (omit ambiguous counts for
-  overlapping Turns), the task rows and their Stop controls, the Session
-  inspector, inline images and the tabbed Files panel remain open. The
-  per-Turn spec investigation was stopped before it produced a draft.
+- **Phase 1 complete on `main` (`5461b158`, 15/15 quick checks at
+  `artifacts/check/2026-11-24T19-14-49.002Z`).** Landed `docs/specs/turn-changes.md`
+  (`407ac80d`, `GEN-251`), finished approved live/settled tool run summary
+  wording (`1f226b2b`, `GEN-249`), completed the independent engine review of
+  slices 1–7 and fixed all three findings (`5461b158`), and closed `GEN-248`.
+- **Phase 2 active (`GEN-71` UI + `GEN-255` Session inspector).** Package 2A
+  wires the engine-to-client background tasks seam (`Turn.backgroundTaskId`,
+  `SessionControlState` checkout/task flags, `BackgroundTasksSource` and
+  scripted app tests); Package 2B follows on top to connect `BackgroundTaskRow`,
+  `BackgroundTaskEndLine`, sidebar `background` state, held `QueuedMessages`
+  and `SessionInspector`.
+- **Subsequent phases.** Phase 3 implements `GEN-251` per-Turn changed files
+  and inline image previews; Phase 4 implements `GEN-253` / `GEN-85` tabbed
+  right panel and Files after owner confirmation of the open questions in
+  `docs/specs/workspace-files.md`; Phase 5 covers final review, `GEN-62`
+  measurement and `GEN-29` M1 acceptance. Native visual parity comparisons wait
+  for owner window permission (D-48).
