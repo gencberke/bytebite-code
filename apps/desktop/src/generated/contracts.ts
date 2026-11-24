@@ -195,7 +195,7 @@ export type WorkStatus = "unconfirmed" | "running" | "succeeded" | "failed" | "d
 
 export type WorkItem = { title: string, status: WorkStatus, output: string, outputDroppedBytes: number, changes: Array<FileChange>, action?: ToolAction, };
 
-export type ToolActionKind = "command" | "read" | "list" | "search" | "edit" | "web" | "mcp";
+export type ToolActionKind = "command" | "read" | "list" | "search" | "edit" | "create" | "web" | "mcp";
 
 export type ToolAction = { kind: ToolActionKind, 
 /**

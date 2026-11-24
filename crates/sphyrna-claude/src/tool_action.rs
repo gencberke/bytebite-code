@@ -67,6 +67,21 @@ pub(crate) fn describe(
     }
 }
 
+/// Write can overwrite a file. Only a matching successful result can confirm creation.
+pub(crate) fn completed_action(
+    name: &str,
+    mut action: Option<ToolAction>,
+    result: Option<&Value>,
+) -> Option<ToolAction> {
+    if name == "Write"
+        && result.is_some_and(|result| result["type"] == "create")
+        && let Some(action) = &mut action
+    {
+        action.kind = ToolActionKind::Create;
+    }
+    action
+}
+
 fn relative(path: &str, workspace: &Path) -> String {
     match Path::new(path).strip_prefix(workspace) {
         Ok(inside) if !inside.as_os_str().is_empty() => inside.display().to_string(),

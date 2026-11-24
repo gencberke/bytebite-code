@@ -15,6 +15,7 @@ sphyrna-provider = { path = "../sphyrna-provider" }
 async-trait.workspace = true
 base64 = "0.22"
 serde_json.workspace = true
+shlex = "2"
 tokio.workspace = true
 
 [dev-dependencies]

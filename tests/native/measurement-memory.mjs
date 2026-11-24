@@ -68,7 +68,7 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
     await app.expandWork()
     const row = await until(async () => {
       for (const candidate of await browser.$$('[data-slot="tool-line"]'))
-        if ((await candidate.getText()).includes('Read fixture.txt and write the requested file')) return candidate
+        if ((await candidate.getText()).includes('scripts/read-fixture.sh')) return candidate
     }, 'the command row')
     const disclosure = row.$(':scope > button[aria-expanded]')
     if ((await disclosure.getAttribute('aria-expanded')) === 'true') await disclosure.click()

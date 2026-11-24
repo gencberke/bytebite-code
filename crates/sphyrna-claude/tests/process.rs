@@ -1,6 +1,6 @@
 #![cfg(target_os = "macos")]
 use sphyrna_claude::{ClaudeProvider, ExecutableSearch};
-use sphyrna_contracts::{InteractionMode, ModelSelection, WorkModes, WorkStatus};
+use sphyrna_contracts::{InteractionMode, ModelSelection, ToolActionKind, WorkModes, WorkStatus};
 use sphyrna_provider::{
     AttachmentStatus, ProviderRuntime, RuntimeGeneration, RuntimeLaunch, TurnRequest,
     execution::{FollowupSettings, run_single_turn},
@@ -740,6 +740,55 @@ async fn permission_before_assistant_preserves_tool_result() {
         Some(("tool-1".into(), "Write".into(), "Written".into()))
     );
 }
+#[tokio::test]
+async fn write_titles_require_a_successful_structured_creation_result() {
+    for (reported, choice, expected) in [
+        (Some("create"), "allow", ToolActionKind::Create),
+        (Some("update"), "allow", ToolActionKind::Edit),
+        (None, "allow", ToolActionKind::Edit),
+        (Some("create"), "deny", ToolActionKind::Edit),
+    ] {
+        let f = Fixture::new("approval");
+        if let Some(kind) = reported {
+            std::fs::write(f.root.join("write-result-type"), kind).unwrap();
+        }
+        let (controls, mut events, task) = f.start();
+        let mut actions = Vec::new();
+        loop {
+            match next(&mut events).await {
+                ProviderEvent::Approval { reference, .. } => controls
+                    .send(ProviderControl::Answer {
+                        reference,
+                        option_id: choice.into(),
+                        permit: ResponsePermit::default(),
+                    })
+                    .unwrap(),
+                ProviderEvent::ItemUpdated {
+                    completed,
+                    work: Some(work),
+                    ..
+                } => {
+                    if let Some(action) = work.action {
+                        actions.push((completed, action.kind, action.target));
+                    }
+                }
+                ProviderEvent::Terminal {
+                    outcome: Outcome::Completed,
+                } => break,
+                _ => {}
+            }
+        }
+        task.await.unwrap().unwrap();
+        assert_eq!(
+            actions,
+            [
+                (false, ToolActionKind::Edit, "approved.txt".into()),
+                (true, expected, "approved.txt".into()),
+            ]
+        );
+    }
+}
+
 #[tokio::test]
 async fn orphan_tool_result_is_preserved() {
     let f = Fixture::new("orphan-tool-result");

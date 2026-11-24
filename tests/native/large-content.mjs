@@ -153,7 +153,7 @@ async function openOutput(app) {
   await app.expandWork()
   const line = await until(async () => {
     for (const candidate of await app.browser.$$('[data-slot="tool-line"]'))
-      if ((await candidate.getText()).includes('Read fixture.txt and write the requested file')) return candidate
+      if ((await candidate.getText()).includes('scripts/read-fixture.sh')) return candidate
   }, 'actual command row')
   const disclosure = line.$(':scope > button[aria-expanded]')
   if ((await disclosure.getAttribute('aria-expanded')) === 'false') await disclosure.click()

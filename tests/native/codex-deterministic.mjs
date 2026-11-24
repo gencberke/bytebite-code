@@ -238,7 +238,11 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       assert.match(app.result.receipt, /Resolved/)
       if (type === 'command') await app.appearance('receipt-tools')
       if (type === 'file') {
+        const files = app.browser.$('button*=3 files')
+        await files.waitForDisplayed()
+        if ((await files.getAttribute('aria-expanded')) === 'false') await files.click()
         const file = app.browser.$('[data-slot="file-change-card"]')
+        await file.waitForDisplayed()
         assert.match(await file.getText(), /Created/)
         assert.match(await file.getText(), /\+1/)
         await file.$('button').click()

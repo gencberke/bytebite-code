@@ -228,7 +228,7 @@ export async function historyPressure(app) {
       const lines = [...document.querySelectorAll('[data-slot="tool-line"]')]
       const id = (title) =>
         lines.find((line) => line.textContent.includes(title))?.closest('[data-item-id]')?.dataset.itemId
-      return { a: id('Pressure A source pressure-a.txt'), b: id('Pressure B source pressure-b.txt') }
+      return { a: id('scripts/pressure-a.sh'), b: id('scripts/pressure-b.sh') }
     })
     return found.a && found.b ? found : false
   }, 'both actual pressure command headers')

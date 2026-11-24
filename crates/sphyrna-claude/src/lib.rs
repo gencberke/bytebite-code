@@ -1345,6 +1345,11 @@ async fn run_turn(
                                             Value::String(s) => s.clone(),
                                             v => v.to_string(),
                                         };
+                                        let status = match (block["is_error"] == true, denied) {
+                                            (true, true) => WorkStatus::Declined,
+                                            (true, false) => WorkStatus::Failed,
+                                            (false, _) => WorkStatus::Succeeded,
+                                        };
                                         let _ = events.send(ProviderEvent::ItemUpdated {
                                             completed: true,
                                             reference: id.into(),
@@ -1352,14 +1357,16 @@ async fn run_turn(
                                             text: text.clone(),
                                             work: Some(WorkItem {
                                                 title: name.clone(),
-                                                status: match (block["is_error"] == true, denied) {
-                                                    (true, true) => WorkStatus::Declined,
-                                                    (true, false) => WorkStatus::Failed,
-                                                    (false, _) => WorkStatus::Succeeded,
-                                                },
+                                                status,
                                                 output,
                                                 output_dropped_bytes: 0,
-                                                action: action.clone(),
+                                                action: tool_action::completed_action(
+                                                    name,
+                                                    action.clone(),
+                                                    structured.filter(|_| {
+                                                        status == WorkStatus::Succeeded && !denied
+                                                    }),
+                                                ),
                                                 changes: vec![],
                                             }),
                                         });

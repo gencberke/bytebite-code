@@ -19,6 +19,7 @@ const verbs: Record<Family, Record<Exclude<Status, 'unknown'>, string>> = {
   list: tenses('Listing', 'Listed', 'list'),
   search: tenses('Searching', 'Searched', 'search'),
   edit: tenses('Editing', 'Edited', 'edit'),
+  create: tenses('Creating', 'Created', 'create'),
   web: tenses('Searching', 'Searched', 'search'),
   other: tenses('Using', 'Used', 'use')
 }
@@ -34,6 +35,18 @@ export function toolCallVerb(kind: ToolCallKind, status: Status) {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const times = (n: number) => (n === 1 ? 'once' : `${n} times`)
 
+export function toolCallTarget(
+  action: Pick<ToolCallView, 'kind' | 'target'> | undefined,
+  title: string,
+  fileCount?: number
+) {
+  if (fileCount !== undefined) {
+    if (fileCount > 1) return plural(fileCount, 'file', 'files')
+    return action?.target || 'file'
+  }
+  return action?.target || (action?.kind === 'command' ? 'command' : title)
+}
+
 /** The counted object after a family's verb: "3 files", "code twice". */
 const counted: Record<Family, (n: number) => string> = {
   command: (n) => plural(n, 'command', 'commands'),
@@ -41,6 +54,7 @@ const counted: Record<Family, (n: number) => string> = {
   list: (n) => plural(n, 'directory', 'directories'),
   search: (n) => `code ${times(n)}`,
   edit: (n) => plural(n, 'file', 'files'),
+  create: (n) => plural(n, 'file', 'files'),
   web: (n) => `the web ${times(n)}`,
   other: (n) => plural(n, 'tool', 'tools')
 }

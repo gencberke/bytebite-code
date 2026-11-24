@@ -148,9 +148,25 @@ events cannot reopen a settled Turn or make a closed Request answerable.
 Codex reports `commandActions` with each `commandExecution` (GEN-212). When every
 action reads, every action lists files or every action searches, the command
 Item carries a read, list or search action whose target is the file, folder or
-query (relative to the command's folder); the title stays the full command,
-shown when the line opens. Mixed, empty or `unknown` actions leave a plain
-command.
+query (relative to the command's folder). For mixed, empty or `unknown`
+actions, the row names the first program or script run, skipping a leading
+change of folder and recognized wrappers. A recognizable subcommand can
+follow the program name. When the executable cannot be read from the line,
+the row says "Ran command" after success, following T3 Code's shared tool
+wording at the pinned revision. Opening the row shows the full shell line.
+
+### File changes and reasoning
+
+A file change names one file or counts several, with each file's name and
+patch available in the details. The adapter classifies creation from the
+provider's `add` change kind. An Item that mixes change kinds uses "Edited"
+for its count and shows each operation on its individual file card.
+
+Reasoning with no readable text produces no Item. The adapter waits until a
+delta or snapshot has text, keeps its original whitespace, and uses the
+provider's full readable summary or content on completion. An empty
+completion retains any text already streamed. Existing history shows a
+reasoning disclosure only when its body has readable text.
 
 ### MCP calls and web activity
 
@@ -177,9 +193,9 @@ identify any omitted bytes. Command, file and function output Items
 keep their current projections. Other nonblocking activity, including
 subagent, image and compaction Items, remains a notice.
 
-The adapter emits assistant, plan and reasoning fragments directly and uses the
-provider's full text when an Item completes. It retains ordered file paths for
-approval subjects and the prior fields that sparse tool and command updates use.
+The adapter emits assistant and plan fragments directly and uses the provider's
+full text when an Item completes. It retains ordered file paths for approval
+subjects and the prior fields that sparse tool and command updates use.
 Command output keeps a bounded UTF-8 tail, advancing its start as bytes are
 discarded. A completion that needs the retained output materializes that tail
 as one string.

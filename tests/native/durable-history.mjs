@@ -364,11 +364,12 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
         finalMessage: 'Final terminal message.',
         finalMessageComplete: true,
         confirmedCommand: {
-          title: 'Read fixture.txt and write the requested file',
+          title: 'sh scripts/read-fixture.sh --write',
           status: 'succeeded',
           output: 'CONFIRMED_TERMINAL_OUTPUT',
           outputDroppedBytes: 0,
-          changes: []
+          changes: [],
+          action: { kind: 'command', target: 'scripts/read-fixture.sh' }
         },
         confirmedFileComplete: true,
         confirmedFileDiff: 'confirmed terminal change\n',

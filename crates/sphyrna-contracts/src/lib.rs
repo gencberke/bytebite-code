@@ -1174,6 +1174,7 @@ pub enum ToolActionKind {
     List,
     Search,
     Edit,
+    Create,
     Web,
     Mcp,
 }

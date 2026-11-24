@@ -9,7 +9,7 @@ import type { SessionHistoryState } from '@/app/session-history-state'
 import type { DeferredFileChangeView, ToolCallView } from '@/components/session-timeline/timeline-view'
 import { ToolRun } from '@/components/session-timeline/tool-run'
 import { ToolLine, ToolDetailContent } from '@/components/session-timeline/tool-line'
-import { toolCallVerb, toolRunSummary } from '@/components/session-timeline/tool-call-wording'
+import { toolCallTarget, toolCallVerb, toolRunSummary } from '@/components/session-timeline/tool-call-wording'
 import { FileChangeCard } from '@/components/session-timeline/file-change-card'
 import { useHistoryText } from '@/app/use-history-text'
 import { HistoryContent } from '@/components/session-timeline/history-content'
@@ -22,7 +22,7 @@ const hasToolInput = (kind: HistoryItem['kind']) => kind === 'mcpToolCall' || ki
 const groupedTool = (item: HistoryItem) =>
   !!item.work && (item.kind === 'tool' || item.kind === 'commandExecution' || hasToolInput(item.kind))
 
-function callHeader(item: HistoryItem, active: boolean): ToolCallView {
+function callHeader(item: HistoryItem, active: boolean, title = item.work?.title.preview ?? ''): ToolCallView {
   const status = item.work?.status
   const outcome = !status || status === 'unconfirmed' || (!active && status === 'running') ? 'unknown' : status
   const action = item.work?.action
@@ -42,7 +42,7 @@ function callHeader(item: HistoryItem, active: boolean): ToolCallView {
     kind,
     status: outcome,
     verb: toolCallVerb(kind, outcome),
-    target: action?.target || (item.work?.title.preview ?? ''),
+    target: toolCallTarget(action, title, item.kind === 'fileChange' ? item.work?.changeCount : undefined),
     intent: action?.intent
   }
 }
@@ -125,15 +125,16 @@ const Tool = memo(function Tool({
   active: boolean
 }) {
   const work = item.work!
-  const title = useHistoryText(history, work.title, sequence)
-  const header = callHeader(item, active)
+  const fileChange = item.kind === 'fileChange'
+  const title = useHistoryText(history, work.title, sequence, !fileChange)
+  const header = callHeader(item, active, title.text)
   // A shell command's full text is its title, whichever provider ran it.
   const command = item.kind === 'commandExecution' || work.action?.kind === 'command' ? title.text : undefined
   return (
     <HistoryContent view={title} onRetry={title.retry}>
-      {title.text !== undefined ? (
+      {fileChange || title.text !== undefined ? (
         <ToolLine
-          call={{ ...header, target: work.action?.target || title.text, command }}
+          call={{ ...header, command }}
           hasContent={
             !!command ||
             (hasToolInput(item.kind) && item.text.byteLength !== '0') ||
@@ -224,11 +225,16 @@ function Item({
 }) {
   if (!item.work || item.kind === 'assistantMessage' || item.kind === 'reasoning')
     return <HistoryMessage history={history} item={item} sequence={sequence} active={active} rowPaced />
+  if (item.kind === 'fileChange' && item.work.status === 'succeeded' && !item.work.changeCount) return null
   const header = callHeader(item, active)
-  if (item.kind === 'fileChange' && item.work.status === 'succeeded')
+  if (item.kind === 'fileChange')
     return (
-      <div data-item-id={item.id} data-work-status={item.work.status}>
-        <Files history={history} item={item} />
+      <div data-item-id={item.id} data-work-status={header.status}>
+        {item.work.status === 'succeeded' && item.work.changeCount === 1 ? (
+          <Files history={history} item={item} />
+        ) : (
+          <Tool history={history} item={item} sequence={sequence} active={active} />
+        )}
       </div>
     )
   return (

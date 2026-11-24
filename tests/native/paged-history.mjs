@@ -651,7 +651,7 @@ export async function historyNestedResync(app) {
       await app.expandWork()
       return app.browser.execute(() =>
         [...document.querySelectorAll('[data-slot="tool-line"]')].some((row) =>
-          row.textContent.includes('history part 0349')
+          row.textContent.includes('history-part-0349.sh')
         )
       )
     },
@@ -664,7 +664,7 @@ export async function historyNestedResync(app) {
       app.browser.execute(
         (part) =>
           [...document.querySelectorAll('[data-slot="tool-line"]')].some((r) =>
-            r.textContent.includes(`history part ${part}`)
+            r.textContent.includes(`history-part-${part}.sh`)
           ),
         part
       )
@@ -686,7 +686,7 @@ export async function historyNestedResync(app) {
             const rect = row.getBoundingClientRect()
             return rect.bottom > box.top && rect.top < box.bottom
           })
-          .map((row) => Number(/history part (\d{4})/.exec(row.textContent)?.[1]))
+          .map((row) => Number(/history-part-(\d{4})\.sh/.exec(row.textContent)?.[1]))
           .filter((part) => Number.isFinite(part))
         const past = parts.length > 0 && Math.min(...parts) > 180
         el.scrollTop += (past ? -1 : 1) * (el.clientHeight / 2)
@@ -698,7 +698,7 @@ export async function historyNestedResync(app) {
     const id = await app.browser.execute(
       () =>
         [...document.querySelectorAll('[data-slot="tool-line"]')]
-          .find((r) => r.textContent.includes('history part 0180'))
+          .find((r) => r.textContent.includes('history-part-0180.sh'))
           ?.closest('[data-item-id]')?.dataset.itemId
     )
     assert.ok(id, 'older call 180 is reachable outside the latest 100')
@@ -826,6 +826,9 @@ export async function historyFilePages(app) {
   await app.send('Keep an open file on a later file page while its revision changes.')
   await app.partial()
   await app.expandWork()
+  const files = app.browser.$('button*=281 files')
+  await files.waitForDisplayed()
+  if ((await files.getAttribute('aria-expanded')) === 'false') await files.click()
   await ready(app)
   const selector = '[data-slot="file-change-card"]:has([title$="paging-0180.txt"])'
   const fileRange = () =>

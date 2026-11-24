@@ -1245,6 +1245,97 @@ async fn codex_ignores_late_steer_response_and_plan_has_no_steering_path() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn codex_history_keeps_titled_work_and_only_readable_reasoning() {
+    use sphyrna_contracts::{HistoryItemCollection, HistoryWindow, ItemKind, ToolActionKind};
+    let directory = TempDir::new().unwrap();
+    let (engine, _, workspace) = fixture_for(directory.path(), "titled-work");
+    ready(&engine).await;
+    let started = engine.dispatch(Command::StartSession {
+        command_id: "start-titled-work".into(),
+        text: "Check the files".into(),
+        expected_draft_revision: None,
+    });
+    assert!(started.accepted, "{started:?}");
+    let session = started.session_id.unwrap();
+    wait(|| {
+        engine.read_session_control(&session).is_ok_and(|state| {
+            state
+                .latest_turn
+                .is_some_and(|turn| turn.status == TurnStatus::Completed)
+        })
+    })
+    .await;
+    engine.shutdown().await;
+    drop(engine);
+
+    let (reopened, _, _) = fixture_for(directory.path(), "titled-work");
+    let turn = reopened
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap()
+        .entries
+        .pop()
+        .unwrap();
+    let rows = reopened
+        .read_turn_items(
+            &session,
+            &turn.id,
+            HistoryItemCollection::All,
+            HistoryWindow::First,
+        )
+        .unwrap()
+        .entries;
+    let command = rows
+        .iter()
+        .find(|row| row.kind == ItemKind::CommandExecution)
+        .unwrap()
+        .work
+        .as_ref()
+        .unwrap();
+    assert_eq!(command.title.preview, "node scripts/check.mjs --quick");
+    let action = command.action.as_ref().unwrap();
+    assert_eq!(
+        (action.kind, action.target.as_str()),
+        (ToolActionKind::Command, "scripts/check.mjs")
+    );
+    let reasoning: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == ItemKind::Reasoning)
+        .map(|row| (row.completed, row.text.preview.as_str()))
+        .collect();
+    assert_eq!(
+        reasoning,
+        [
+            (true, "  Compare the results."),
+            (true, "Check the output.")
+        ]
+    );
+    let files: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == ItemKind::FileChange)
+        .collect();
+    assert_eq!(files.len(), 2);
+    let one = files[0].work.as_ref().unwrap().action.as_ref().unwrap();
+    assert_eq!(
+        (one.kind, one.target.as_str()),
+        (ToolActionKind::Create, "notes.md")
+    );
+    let several = files[1].work.as_ref().unwrap();
+    assert_eq!(several.action.as_ref().unwrap().kind, ToolActionKind::Edit);
+    assert_eq!(several.change_count, 2);
+    let details: Vec<_> = reopened
+        .read_item_changes(&session, &files[1].id, HistoryWindow::First)
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|change| change.path.preview)
+        .collect();
+    assert_eq!(
+        details,
+        ["docs/README.md", "docs/todo.md"].map(|path| workspace.join(path).display().to_string())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn codex_turn_progress_fences_prior_usage_and_keeps_plan_and_tasks_after_restart() {
     use sphyrna_contracts::{
         EngineUpdate, HistoryWindow, TaskStatus, TurnUsageCoverage, TurnUsageSource,

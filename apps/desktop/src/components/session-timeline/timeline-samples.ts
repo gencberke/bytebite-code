@@ -83,7 +83,7 @@ export const settledRun: ToolRunView = {
       id: 'git',
       kind: 'command',
       verb: 'Ran',
-      target: 'git log -3',
+      target: 'git log',
       status: 'succeeded',
       exitCode: 0,
       durationLabel: '12ms',
@@ -107,8 +107,24 @@ export const liveRun: ToolRunView = {
   summary: 'Running 2 commands',
   live: true,
   calls: [
-    { id: 'echo', kind: 'command', verb: 'Ran', target: 'echo start', status: 'succeeded', exitCode: 0, durationLabel: '3ms' },
-    { id: 'sleep', kind: 'command', verb: 'Running', target: 'sleep 20 && echo done', status: 'running', command: 'sleep 20 && echo done' }
+    {
+      id: 'echo',
+      kind: 'command',
+      verb: 'Ran',
+      target: 'echo',
+      status: 'succeeded',
+      exitCode: 0,
+      durationLabel: '3ms',
+      command: 'echo start'
+    },
+    {
+      id: 'sleep',
+      kind: 'command',
+      verb: 'Running',
+      target: 'sleep',
+      status: 'running',
+      command: 'sleep 20 && echo done'
+    }
   ]
 }
 

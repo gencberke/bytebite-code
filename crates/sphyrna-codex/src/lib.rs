@@ -23,8 +23,8 @@ use command_output_tail::CommandOutputTail;
 use runtime::{Runtime, TraceOutput};
 use serde_json::{Value, json};
 use sphyrna_contracts::{
-    FileChange, InteractionMode, ItemKind, ModelInfo, ProviderAvailability, ToolAction, WorkItem,
-    WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
+    FileChange, InteractionMode, ItemKind, ModelInfo, ProviderAvailability, ToolAction,
+    ToolActionKind, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
 };
 use sphyrna_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
@@ -1158,7 +1158,7 @@ impl RunState {
             return Err("Codex plan delta has no matching thread and Turn".into());
         }
         let reference = str_field(params, "itemId")?.to_string();
-        let text = str_field(params, "delta")?.to_string();
+        let mut text = str_field(params, "delta")?.to_string();
         let kind = if method == "item/plan/delta" {
             ItemKind::Plan
         } else if method == "item/agentMessage/delta" {
@@ -1166,10 +1166,29 @@ impl RunState {
         } else {
             ItemKind::Reasoning
         };
-        // A bare output delta can introduce a command, so retain identities
-        // already observed through another kind of item.
-        if !self.items.contains_key(&reference) {
-            self.items.insert(reference.clone(), RetainedItem::Seen);
+        if kind == ItemKind::Reasoning {
+            let retained = self
+                .items
+                .entry(reference.clone())
+                .or_insert_with(|| RetainedItem::Reasoning(String::new()));
+            if let RetainedItem::Reasoning(streamed) = retained {
+                if streamed.trim().is_empty() {
+                    streamed.push_str(&text);
+                    if streamed.trim().is_empty() {
+                        return Ok(());
+                    }
+                    // Preserve the original leading whitespace once there is text.
+                    text = streamed.clone();
+                } else {
+                    streamed.push_str(&text);
+                }
+            }
+        } else {
+            // A bare output delta can introduce a command, so retain identities
+            // already observed through another kind of item.
+            self.items
+                .entry(reference.clone())
+                .or_insert(RetainedItem::Seen);
         }
         let _ = events.send(ProviderEvent::ItemDelta {
             reference,
@@ -1189,8 +1208,12 @@ impl RunState {
         let item = self
             .items
             .entry(reference.clone())
-            .or_insert_with(|| RetainedItem::CommandOutput(CommandOutputTail::default(), None));
-        if let RetainedItem::CommandOutput(output, _) = item {
+            .or_insert_with(|| RetainedItem::Command {
+                output: CommandOutputTail::default(),
+                action: None,
+                title: String::new(),
+            });
+        if let RetainedItem::Command { output, .. } = item {
             let trim_start_bytes = output.append(delta);
             let _ = events.send(ProviderEvent::OutputDelta {
                 reference,
@@ -1288,8 +1311,13 @@ type ItemProjection = (ItemKind, String, Option<WorkItem>);
 /// State needed to resolve later notifications and file approval requests.
 enum RetainedItem {
     Seen,
+    Reasoning(String),
     FilePaths(String),
-    CommandOutput(CommandOutputTail, Option<ToolAction>),
+    Command {
+        output: CommandOutputTail,
+        action: Option<ToolAction>,
+        title: String,
+    },
     Activity(ItemProjection),
 }
 
@@ -1303,10 +1331,15 @@ impl RetainedItem {
                     .collect::<Vec<_>>()
                     .join("\n"),
             ),
-            (ItemKind::CommandExecution, Some(work)) => Self::CommandOutput(
-                CommandOutputTail::from_output(work.output.clone(), work.output_dropped_bytes),
-                work.action.clone(),
-            ),
+            (ItemKind::Reasoning, _) => Self::Reasoning(text.to_owned()),
+            (ItemKind::CommandExecution, Some(work)) => Self::Command {
+                output: CommandOutputTail::from_output(
+                    work.output.clone(),
+                    work.output_dropped_bytes,
+                ),
+                action: work.action.clone(),
+                title: work.title.clone(),
+            },
             (ItemKind::McpToolCall | ItemKind::WebSearch, Some(work)) => {
                 Self::Activity((kind, text.to_owned(), Some(work.clone())))
             }
@@ -1337,7 +1370,7 @@ fn cap_output(output: &mut String) -> u32 {
 }
 fn command_output(aggregate: Option<&str>, prior: Option<&RetainedItem>) -> (String, u32) {
     let previous = match prior {
-        Some(RetainedItem::CommandOutput(output, _)) => Some(output),
+        Some(RetainedItem::Command { output, .. }) => Some(output),
         _ => None,
     };
     // A complete authoritative output replaces deltas. A short or absent
@@ -1371,6 +1404,59 @@ fn activity_completed(work: Option<&WorkItem>) -> bool {
     work.is_some_and(|work| work.status != WorkStatus::Running)
 }
 
+fn reasoning_text(native: &Value, prior: Option<&RetainedItem>) -> Option<String> {
+    ["summary", "content"]
+        .into_iter()
+        .filter_map(|key| native[key].as_array())
+        .map(|parts| {
+            parts
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .find(|text| !text.trim().is_empty())
+        .or_else(|| match prior {
+            Some(RetainedItem::Reasoning(text)) if !text.trim().is_empty() => Some(text.clone()),
+            _ => None,
+        })
+}
+
+fn file_change(native: &Value, status: WorkStatus) -> Result<WorkItem, String> {
+    let changes = native["changes"]
+        .as_array()
+        .ok_or("Codex file changes are invalid")?
+        .iter()
+        .map(|c| {
+            Ok(FileChange {
+                path: str_field(c, "path")?.into(),
+                change: c["kind"]["type"].as_str().unwrap_or("update").into(),
+                diff: c["diff"].as_str().unwrap_or("").into(),
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let kind = if !changes.is_empty() && changes.iter().all(|change| change.change == "add") {
+        ToolActionKind::Create
+    } else {
+        ToolActionKind::Edit
+    };
+    let target = match changes.as_slice() {
+        [one] => Path::new(&one.path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(&one.path),
+        _ => "",
+    };
+    Ok(WorkItem {
+        title: target.to_owned(),
+        status,
+        output: String::new(),
+        output_dropped_bytes: 0,
+        action: Some(ToolAction::new(kind, target, None)),
+        changes,
+    })
+}
+
 fn normalize_item(
     native: &Value,
     prior: Option<&RetainedItem>,
@@ -1392,35 +1478,33 @@ fn normalize_item(
         "userMessage" => None,
         "agentMessage" => Some((ItemKind::AssistantMessage, text("text"), None)),
         "plan" => Some((ItemKind::Plan, text("text"), None)),
-        "reasoning" => Some((
-            ItemKind::Reasoning,
-            native["summary"]
-                .as_array()
-                .or_else(|| native["content"].as_array())
-                .map(|xs| {
-                    xs.iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-                .unwrap_or_default(),
-            None,
-        )),
+        "reasoning" => reasoning_text(native, prior).map(|text| (ItemKind::Reasoning, text, None)),
         "commandExecution" => {
             let (output, output_dropped_bytes) =
                 command_output(native["aggregatedOutput"].as_str(), prior);
+            let mut title = text("command");
+            let mut previous_action = None;
+            if let Some(RetainedItem::Command {
+                action,
+                title: previous_title,
+                ..
+            }) = prior
+            {
+                if title.is_empty() {
+                    title.clone_from(previous_title);
+                }
+                previous_action = action.as_ref();
+            }
+            let action = command_action::command_action(native, &title, previous_action);
             Some((
                 ItemKind::CommandExecution,
                 String::new(),
                 Some(WorkItem {
-                    title: text("command"),
+                    title,
                     status,
                     output,
                     output_dropped_bytes,
-                    action: command_action::command_action(native).or_else(|| match prior {
-                        Some(RetainedItem::CommandOutput(_, action)) => action.clone(),
-                        _ => None,
-                    }),
+                    action,
                     changes: vec![],
                 }),
             ))
@@ -1428,25 +1512,7 @@ fn normalize_item(
         "fileChange" => Some((
             ItemKind::FileChange,
             String::new(),
-            Some(WorkItem {
-                title: "Provider-reported file changes".into(),
-                status,
-                output: String::new(),
-                output_dropped_bytes: 0,
-                action: None,
-                changes: native["changes"]
-                    .as_array()
-                    .ok_or("Codex file changes are invalid")?
-                    .iter()
-                    .map(|c| {
-                        Ok(FileChange {
-                            path: str_field(c, "path")?.into(),
-                            change: c["kind"]["type"].as_str().unwrap_or("update").into(),
-                            diff: c["diff"].as_str().unwrap_or("").into(),
-                        })
-                    })
-                    .collect::<Result<_, String>>()?,
-            }),
+            Some(file_change(native, status)?),
         )),
         "mcpToolCall" => Some(tool_activity::mcp(
             native,

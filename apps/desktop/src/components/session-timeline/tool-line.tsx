@@ -15,6 +15,7 @@ export const toolKindIcon: Record<ToolCallKind, typeof Wrench> = {
   list: Folder,
   search: Search,
   edit: FilePen,
+  create: FilePen,
   web: Globe,
   mcp: Plug,
   other: Wrench

@@ -113,7 +113,7 @@ fn item(id: &str, kind: &str, workspace: &std::path::Path, status: &str) -> Valu
             json!({"id":id,"type":kind,"status":status,"changes":changes})
         }
         _ => {
-            json!({"id":id,"type":"commandExecution","command":"Read fixture.txt and write the requested file","cwd":workspace,"status":status,"commandActions":[],"aggregatedOutput":if status=="completed"{json!("fixture was read")}else{Value::Null},"exitCode":if status=="completed"{json!(0)}else{Value::Null}})
+            json!({"id":id,"type":"commandExecution","command":"sh scripts/read-fixture.sh --write","cwd":workspace,"status":status,"commandActions":[],"aggregatedOutput":if status=="completed"{json!("fixture was read")}else{Value::Null},"exitCode":if status=="completed"{json!(0)}else{Value::Null}})
         }
     }
 }
@@ -163,11 +163,80 @@ fn paging_file(workspace: &std::path::Path, revision: u32) -> Value {
     json!({"id":"paging-change","type":"fileChange","status":"completed","changes":changes})
 }
 
+async fn titled_work(workspace: &std::path::Path, thread: &str, turn: &str) {
+    let item = |item: &Value| json!({"threadId":thread,"turnId":turn,"item":item});
+    let reasoning =
+        |id, summary| json!({"id":id,"type":"reasoning","summary":summary,"content":[]});
+    let blank = reasoning("blank", json!([]));
+    let streamed = reasoning("streamed", json!([]));
+    for value in [&blank, &streamed] {
+        notify("item/started", item(value)).await;
+        notify(
+            "item/reasoning/summaryTextDelta",
+            json!({
+                "threadId":thread,"turnId":turn,"itemId":value["id"],"delta":"  "
+            }),
+        )
+        .await;
+    }
+    for delta in ["Compare", " the results."] {
+        notify(
+            "item/reasoning/summaryTextDelta",
+            json!({
+                "threadId":thread,"turnId":turn,"itemId":"streamed","delta":delta
+            }),
+        )
+        .await;
+    }
+    notify("item/completed", item(&blank)).await;
+    notify("item/completed", item(&streamed)).await;
+    let mut content = reasoning("content-only", json!([]));
+    content["content"] = json!(["Check the output."]);
+    notify("item/completed", item(&content)).await;
+    let command = "node scripts/check.mjs --quick";
+    notify(
+        "item/started",
+        item(&json!({
+            "id":"check","type":"commandExecution","command":command,"cwd":workspace,
+            "status":"inProgress","commandActions":[{"type":"unknown","command":command}]
+        })),
+    )
+    .await;
+    notify(
+        "item/completed",
+        item(&json!({
+            "id":"check","type":"commandExecution","status":"completed","exitCode":0
+        })),
+    )
+    .await;
+    notify("item/completed", item(&json!({
+        "id":"created","type":"fileChange","status":"completed",
+        "changes":[{"path":workspace.join("docs/notes.md"),"kind":{"type":"add"},"diff":"notes\n"}]
+    }))).await;
+    notify(
+        "item/completed",
+        item(&json!({
+            "id":"changed","type":"fileChange","status":"completed","changes":[
+                {"path":workspace.join("docs/README.md"),"kind":{"type":"update"},"diff":""},
+                {"path":workspace.join("docs/todo.md"),"kind":{"type":"add"},"diff":"todo\n"}
+            ]
+        })),
+    )
+    .await;
+    notify(
+        "turn/completed",
+        json!({"threadId":thread,"turn":{
+            "id":turn,"status":"completed","items":[blank, streamed]
+        }}),
+    )
+    .await;
+}
+
 async fn paging_items(workspace: &std::path::Path, thread: &str, turn: &str) {
     for i in 0..350 {
         let id = format!("paging-call-{i:04}");
         let mut call = item(&id, "commandExecution", workspace, "completed");
-        call["command"] = json!(format!("Inspect history part {i:04}"));
+        call["command"] = json!(format!("sh scripts/history-part-{i:04}.sh"));
         call["aggregatedOutput"] = json!(format!("CALL {i:04} retained output 🙂\n").repeat(40));
         notify(
             "item/completed",
@@ -666,6 +735,11 @@ async fn main() {
                             external_tools(&thread, turn, false).await;
                             continue;
                         }
+                        if scenario == "titled-work" {
+                            titled_work(&workspace, &thread, turn).await;
+                            active = false;
+                            continue;
+                        }
                         if scenario == "turn-progress" {
                             let steps = |done: bool| json!([
                                 {"step":"Inspect files","status":if done {"completed"} else {"inProgress"}},
@@ -721,9 +795,9 @@ async fn main() {
                         if scenario == "paged-history" {
                             if dir.join("pressure-output").exists() {
                                 std::fs::write(dir.join("active-peer.pid"), std::process::id().to_string()).unwrap();
-                                for (id, label) in [("pressure-a", "Pressure A source pressure-a.txt"), ("pressure-b", "Pressure B source pressure-b.txt")] {
+                                for id in ["pressure-a", "pressure-b"] {
                                     let mut call = item(id, "commandExecution", &workspace, "inProgress");
-                                    call["command"] = json!(label);
+                                    call["command"] = json!(format!("sh scripts/{id}.sh {id}.txt"));
                                     notify("item/started", json!({"threadId":thread,"turnId":turn,"item":call})).await;
                                 }
                                 pressure_stream(&workspace, "pressure-a.txt", "pressure-a", &thread, turn).await;

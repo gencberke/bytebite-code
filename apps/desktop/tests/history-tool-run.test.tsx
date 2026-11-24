@@ -3,6 +3,7 @@ import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import type {
+  HistoryFileChange,
   HistoryItem,
   HistoryPage,
   HistoryTextValue,
@@ -62,6 +63,8 @@ type Script = {
   settled?: boolean
   /** An assistant reply separates the commands at this position. */
   separator?: number
+  workItems?: HistoryItem[]
+  files?: HistoryFileChange[]
 }
 
 async function openTurn(script: Script) {
@@ -117,6 +120,8 @@ async function openTurn(script: Script) {
     collectionRevision: null,
     entries: Array.from({ length: Math.max(0, to - from) }, (_, index) => {
       const row = item(from + index)
+      const provided = script.workItems?.[row.position - 1]
+      if (provided) return provided
       return row.position === script.separator
         ? { ...row, kind: 'assistantMessage', text: text(`${row.id}:text`, 'Between commands'), work: null }
         : row
@@ -147,6 +152,9 @@ async function openTurn(script: Script) {
       if (mounted && script.empty && boundary > script.empty[0] && boundary < script.empty[1])
         return { ...page(boundary, boundary), hasOlder: true, hasNewer: true }
       return serve(request)
+    },
+    async changes(_session: string, itemId: string) {
+      return { ...page(0, total), parentId: itemId, entries: script.files ?? [] }
     }
   } as unknown as HistoryReader
   const history = new SessionHistoryState(
@@ -263,6 +271,7 @@ async function openTurn(script: Script) {
       .map((row) => ({ part: row.textContent?.match(/history part \d{4}/)?.[0], top: row.getBoundingClientRect().top }))
       .filter((row) => row.top + ROW > 0 && row.top < VIEW)
   return {
+    container,
     settle,
     headers: () => [...container.querySelectorAll('[data-slot="tool-run"] > span > button')],
     async load(window: HistoryWindow) {
@@ -292,6 +301,10 @@ async function openTurn(script: Script) {
       await React.act(async () => header.click())
       await settle()
     },
+    async click(button: HTMLButtonElement) {
+      await React.act(async () => button.click())
+      await settle(4)
+    },
     /** Moves the view without settling, as one reader scroll step. */
     async scrollBy(delta: number) {
       await React.act(async () => {
@@ -317,6 +330,87 @@ async function openTurn(script: Script) {
     }
   }
 }
+
+test('history tool titles show the command target and named or counted file changes', async () => {
+  const command = 'cargo test -p engine backpressure'
+  const commandItem = item(1)
+  commandItem.work = {
+    ...commandItem.work!,
+    title: text('command:title', command),
+    action: { kind: 'command', target: 'cargo test' }
+  }
+  const create = item(2)
+  create.kind = 'tool'
+  create.work = {
+    ...create.work!,
+    title: text('write:title', 'Write'),
+    action: { kind: 'create', target: 'docs/notes.md' }
+  }
+  const files = item(3)
+  files.kind = 'fileChange'
+  files.work = {
+    ...files.work!,
+    title: text('files:title', ''),
+    action: { kind: 'edit', target: '' },
+    changeCount: 2
+  }
+  const turn = await openTurn({
+    total: 4,
+    settled: true,
+    workItems: [commandItem, create, files],
+    files: ['README.md', 'todo.md'].map((path, position) => ({
+      id: path,
+      position,
+      path: text(`${path}:path`, path),
+      change: text(`${path}:change`, position === 0 ? 'update' : 'add'),
+      diff: text(`${path}:diff`, '')
+    }))
+  })
+  try {
+    await turn.expand()
+    assert.match(turn.headers()[0]!.textContent, /Ran 1 command and created 1 file/)
+    const button = (row: HistoryItem) => {
+      const disclosure = turn.container.querySelector<HTMLButtonElement>(
+        `[data-item-id="${row.id}"] [data-slot="tool-line"] > button`
+      )
+      assert.ok(disclosure, `a disclosure for ${row.kind}`)
+      return disclosure
+    }
+    const commandRow = button(commandItem)
+    assert.match(commandRow.textContent, /Ran\s*cargo test$/)
+    assert.doesNotMatch(turn.container.textContent, /backpressure/)
+    await turn.click(commandRow)
+    assert.equal(commandRow.parentElement?.querySelector('pre')?.textContent, command)
+    assert.match(turn.container.textContent, /Created\s*docs\/notes\.md/)
+    const filesRow = button(files)
+    assert.match(filesRow.textContent, /Edited\s*2 files$/)
+    assert.doesNotMatch(turn.container.textContent, /README\.md|todo\.md/)
+    await turn.click(filesRow)
+    assert.match(turn.container.textContent, /Edited\s*README\.md/)
+    assert.match(turn.container.textContent, /Created\s*todo\.md/)
+  } finally {
+    await turn.close()
+  }
+})
+
+test('saved blank reasoning has no disclosure and readable reasoning still opens', async () => {
+  const reasoning = ['', '  \n\t', 'Compare the results.'].map((body, index): HistoryItem => ({
+    ...item(index + 1),
+    kind: 'reasoning',
+    text: text(`reasoning:${index}`, body),
+    work: null
+  }))
+  const turn = await openTurn({ total: 4, settled: true, workItems: reasoning })
+  try {
+    const buttons = turn.container.querySelectorAll<HTMLButtonElement>('[data-slot="reasoning-row"] > button')
+    assert.equal(buttons.length, 1)
+    assert.doesNotMatch(turn.container.textContent, /Compare the results/)
+    await turn.click(buttons[0]!)
+    assert.match(turn.container.textContent, /Compare the results/)
+  } finally {
+    await turn.close()
+  }
+})
 
 const parts = (count: number) => Array.from({ length: count }, (_, index) => part(index))
 

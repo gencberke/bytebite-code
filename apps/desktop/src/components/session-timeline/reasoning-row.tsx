@@ -8,7 +8,7 @@ import type { ReasoningView } from './timeline-view'
 export function ReasoningRow({ reasoning, defaultExpanded }: { reasoning: ReasoningView; defaultExpanded?: boolean }) {
   const level = useTimelineDetail().reasoning
   const [expanded, setExpanded] = useFold(defaultExpanded ?? level === 'open')
-  if (level === 'hidden') return null
+  if (level === 'hidden' || !reasoning.text.trim()) return null
   return (
     <div data-slot="reasoning-row" className="flex flex-col">
       <DisclosureRow

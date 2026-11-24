@@ -1077,11 +1077,14 @@ impl Peer {
                 .map_err(|error| format!("record answer: {error}"))?;
             return Ok(());
         }
-        send(
-            json!({"type":"user", "session_id":self.session, "parent_tool_use_id":null,
+        let mut tool_result = json!({"type":"user", "session_id":self.session, "parent_tool_use_id":null,
             "message":{"role":"user","content":[{"type":"tool_result",
-            "tool_use_id":TOOL,"content":content,"is_error":denied}]}}),
-        )?;
+            "tool_use_id":TOOL,"content":content,"is_error":denied}]}});
+        if let Ok(kind) = fs::read_to_string(self.directory.join("write-result-type")) {
+            tool_result["tool_use_result"] =
+                json!({"type":kind,"filePath":self.workspace.join("approved.txt")});
+        }
+        send(tool_result)?;
         result(&self.session, &self.options.model, &content)?;
         self.finished = true;
         Ok(())

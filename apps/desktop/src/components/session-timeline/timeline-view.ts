@@ -20,7 +20,7 @@ export type ReasoningView = {
   label: string
 }
 
-export type ToolCallKind = 'command' | 'read' | 'list' | 'search' | 'edit' | 'web' | 'mcp' | 'other'
+export type ToolCallKind = 'command' | 'read' | 'list' | 'search' | 'edit' | 'create' | 'web' | 'mcp' | 'other'
 
 export type ToolCallView = {
   id: string
