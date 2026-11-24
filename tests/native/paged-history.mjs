@@ -621,8 +621,8 @@ export async function historySelection(app) {
     await finishTransport(app)
   }
   assert.deepEqual(await traffic(app), baseline, 'navigation and deletion cause zero provider traffic')
-  const beforeRestart = await app.records()
   await app.close()
+  const beforeRestart = await app.records()
   await app.open()
   await passiveStartup(app, beforeRestart)
   assert.equal(await app.browser.$(`[data-session-row-id="${a}"]`).isExisting(), false)
