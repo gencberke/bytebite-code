@@ -1,6 +1,13 @@
 # Pre-M2 chat flow, runtime lifecycle and right panel consolidation
 
-Status: draft
+Status: active
+
+Tracked in [GEN-245](https://linear.app/gencberke/issue/GEN-245). The owner's
+choices of 2026-11-24 are [D-62](../decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2).
+This text is still the first draft: the section
+[Checked against the code](#checked-against-the-code-2026-11-24) corrects parts
+of its diagnosis, and the workstreams are rewritten once the research named
+there is in.
 
 ## Why this plan exists
 
@@ -251,30 +258,75 @@ until its spec/design slice is agreed or authorized by the owner.
   - Performance verification: release measurement run ([GEN-62](https://linear.app/gencberke/issue/GEN-62))
     only when explicitly authorized.
 
+## Checked against the code, 2026-11-24
+
+A source read on `de95360` found the direction sound and three parts of the
+diagnosis out of date. Until the workstreams above are rewritten, read them with
+these corrections.
+
+- **Tool titles and grouping already exist.** The string "Running a command" is
+  not in the source. Adapters already send a structured action (read, list,
+  search, edit, web, MCP, command) and the UI words it and groups adjacent
+  tools into one summarized run. The real gaps are narrower: a Codex command
+  that is not a read, list or search shows its raw shell line, a Codex file
+  change is titled "Provider-reported file changes", and Codex reasoning with
+  no text becomes an empty disclosure.
+- **A per-Turn "Edited N files" rollup has no data source yet.** Claude edits
+  carry no diff, and no checkpoint is captured around a Turn. "Outputs" is not
+  a defined concept.
+- **Hot/Cold largely describes the built history layer.** Settled Turns are
+  unchanging and folded, off-window pages are released and only the live Turn
+  takes fragments. The layer's size follows the accepted
+  [paged history contract](../specs/paged-history-contract.md), and the
+  recorded streaming costs were Markdown re-parsing and a per-word fade, both
+  fixed. Whether it should still be simplified is under an independent audit.
+- **The warm pool had no measured case.** [GEN-62](https://linear.app/gencberke/issue/GEN-62)
+  found Sphyrna's share of a send at about 50 ms, but with scripted providers;
+  the start-up cost of the real CLIs was never measured. Keeping background
+  work alive is a correctness need and does not depend on that number.
+- **The runtime change is larger than "pool and TTL".** The whole process tree
+  of a runtime is ended together, so keeping a dev server means keeping the
+  provider process. Nothing reads a runtime between Turns, the provider
+  interface is one call per Turn, model, effort and permission are launch
+  arguments today, and start-up recovery ends every owned process.
+
+Research in progress, each answering an open point above: real Codex and Claude
+behavior for background work, a second message on a live process and live
+settings changes (output under `artifacts/research/pre-m2-provider-spike/`);
+how T3 Code and Orca handle the same; an independent audit of the history
+layer; and the file tree and viewer library evaluation.
+
 ## Known decisions and open choices
 
-- **Confirmed by owner on 2026-11-24:**
+- **Accepted by the owner on 2026-11-24**
+  ([D-62](../decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2)):
   - Keep the Rust engine ([D-1](../decisions.md#d-1-the-engine-is-written-in-rust)).
-  - Consolidate chat flow, runtime lifecycle, Hot/Cold history, and the right
-    side panel before starting M2.
-  - Right panel scope for this phase: `Changes`, `Files` (tree + viewer), and
-    `Background tasks` (+ Session Inspector popover). `Terminal` and `iOS
-    Simulator` remain non-goals; `Browser`, `Side chat`, and `Computer Use` stay
-    later with an open-source research gate.
-  - Clicking a file path in chat opens it in the right panel `Files` tab at the
-    referenced line, with a one-click action to open in the external editor.
-  - Simplify the frontend history/residency layer around the Hot/Cold model.
-  - Target Codex Desktop's visual calmness and readability for the chat timeline
-    (human-readable tool actions, truthful reasoning, left-aligned Turn line
-    with model/token info, clean tables, inline media, `Edited N files` card).
-- **Still to settle during Step 1 specs:**
-  - Exact warm LRU pool cap (2 vs 3) and idle TTL (5 vs 10 minutes), informed by
-    observed CLI RAM on M2 Air.
-  - Whether pressing Stop during an active Turn leaves already-spawned
-    background servers running by default (stopping only the Turn) while
-    offering one-click Stop in `Background tasks`.
-  - Whether the Session Inspector popover lands inside Step 5 or as an optional
-    follow-up right after `Files` + `Background tasks`.
+  - The phase runs now; M1 acceptance follows it.
+  - A provider runtime may outlive its Turn, is read while idle, and the
+    provider interface is redesigned for it.
+  - The provider may continue by itself when background work finishes; the
+    Session shows what it waits for. [GEN-71](https://linear.app/gencberke/issue/GEN-71)
+    is part of the phase.
+  - Model, effort and permission changes apply to a live runtime.
+  - The right panel is tabbed: `Changes`, `Files` (tree and viewer) and
+    `Background tasks`. `Terminal` and the simulator panel stay non-goals;
+    `Browser`, `Side chat` and `Computer Use` stay later.
+  - A file link opens in `Files` at its line, with a setting for opening the
+    editor directly.
+  - The Session inspector popover is part of the phase.
+  - The left-aligned "Worked for" Turn line and tables on the canvas are
+    adopted; new fixtures are drawn for them.
+- **Waiting for evidence:**
+  - Whether the client history layer is simplified (independent audit).
+  - Whether, and for how long, a quiet runtime with no background work is kept
+    (real start-up measurements).
+  - Whether one background task can be stopped on its own, or only all of a
+    Session's background work (provider behavior).
+  - What Stop during an active Turn does to background work already running.
+  - Where the per-Turn changed-files rollup takes its data, and what "Outputs"
+    means.
+- **Live runs:** Claude Haiku 5.5 and GPT-6 Luna at medium effort need no
+  further permission ([D-63](../decisions.md#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission)).
 
 ## Implementation review
 
@@ -285,9 +337,8 @@ until its spec/design slice is agreed or authorized by the owner.
 
 ## Next step
 
-1. File the parent Linear issue and workstream sub-issues once Linear access is
-   available (tracked under `Waiting to move into Linear` in
-   [status.md](../status.md#waiting-to-move-into-linear)).
-2. With the owner's go-ahead, start Step 1: draft the runtime-lifecycle and
-   background-tasks spec (revising D-31) and run the bounded open-source library
-   evaluation for the `Files` tree/viewer.
+1. Bring the research findings to the owner and rewrite the workstreams,
+   edge-case matrix and order of this plan from them.
+2. Write the runtime and background work spec that replaces D-31, and file one
+   sub-issue of [GEN-245](https://linear.app/gencberke/issue/GEN-245) per part.
+3. Draw the new timeline and right panel fixtures for the owner's approval.

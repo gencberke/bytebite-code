@@ -1174,8 +1174,9 @@ use the same setup and run without a live model:
   Cancelled receipt, nothing is answered and the Turn then completes.
 
 `pnpm test:native --claude --live --case CL1` opts into the installed Claude CLI
-and existing sign-in. Live calls require explicit owner authorization and are
-never part of default checks. The suite requires the catalog alias `haiku`,
+and existing sign-in. Live calls are never part of default checks; the models
+below are allowed without asking ([D-63](decisions.md#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission)),
+and any other needs the owner's word. The suite requires the catalog alias `haiku`,
 resolved model `claude-haiku-5-5` and effort `medium`, selected through the UI;
 unavailable values fail rather than selecting another model. Cases:
 

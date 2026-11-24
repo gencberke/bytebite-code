@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-11-23. A short starting point. Tasks, their state and what waits
+Updated: 2026-11-24. A short starting point. Tasks, their state and what waits
 for the owner are in Linear ([tracking](workflows/tracking.md)); do not repeat
 issue states here.
 
@@ -41,6 +41,13 @@ See the [board](https://linear.app/gencberke/project/sphyrna-e25be85fa014) for
 what remains in M1 and what waits for the owner; the
 [M1 closeout plan](plans/m1-closeout.md) keeps the agreed order.
 
+Before M2, one-session work is consolidated
+([GEN-245](https://linear.app/gencberke/issue/GEN-245),
+[D-62](decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2),
+[plan](plans/pre-m2-chat-runtime-panel.md)): work a provider leaves running
+survives its Turn, the timeline reads more calmly, and the right panel gains
+Files and Background tasks. M1 acceptance follows it.
+
 Two things shape every remaining feature:
 
 - **Design contract:** on 2026-11-20 the owner approved the redesign drawn
@@ -69,35 +76,6 @@ Two things shape every remaining feature:
   and the order to it ([GEN-28](https://linear.app/gencberke/issue/GEN-28)).
   The package version is now 0.1.3 (2026-11-23).
 
-## Waiting to move into Linear
-
-Linear could not be reached when these notes were written
-([tracking](workflows/tracking.md#when-linear-is-unreachable)). File each one as
-an issue, then delete it here.
-
-- 2026-11-23 · Fullness proposals for the session screen: the owner compared
-  the app with the Codex app and asked for proposals. Six are drawn as a
-  fixture, `components/app-shell/fullness-proposal`, each beside today's
-  approved design on the same data: one-line sidebar rows with folders, a
-  left-aligned turn line with the changes folded into one line, tables out of
-  their well, 24px reading lines, a composer card holding its controls, and the
-  Session's title in place of a lone tab. Nothing in the app changed and no
-  approved fixture moved. File as a `ui` design issue In Review, assigned to
-  the owner, who decides which to adopt. · Claude Opus 5.5, Claude Code ·
-  session 9372cb65-d7d8-4875-9b6a-e8f5d57bc4af
-- 2026-11-24 · Pre-M2 chat flow, runtime lifecycle and right panel
-  consolidation: owner confirmed keeping the Rust engine (D-1) and running a
-  holistic pre-M2 consolidation phase covering warm LRU / background-task-safe
-  runtime lifecycle (revising D-31), descriptive adapter tool labels and
-  truthful reasoning, Codex-inspired Hot/Cold chat timeline (simplifying
-  `session-history-state.ts`), and a tabbed right panel (`Changes`, `Files`
-  tree/viewer with default in-panel file links, `Background tasks`, plus
-  Session Inspector popover). Draft plan written at
-  [pre-m2-chat-runtime-panel.md](plans/pre-m2-chat-runtime-panel.md); file a
-  parent Linear issue and workstream sub-issues once Linear is reachable. ·
-  Gemini 4 Neon, Antigravity · conversation
-  134d216b-4577-4960-8a08-442e5fec4d2c
-
 ## Before you work
 
 - **One checkout, one branch:** `/Users/gencberke/Documents/github/sphyrna-v2`
@@ -113,7 +91,9 @@ an issue, then delete it here.
 - **Evidence** under `artifacts/` is local and ignored by Git. Transfer or rerun
   it in another checkout; its absence is never a fresh pass.
 - **Native tests** script only the external provider; UI, Tauri, engine, adapter
-  and SQLite stay real. No live-model run is authorized by default.
+  and SQLite stay real. Live runs with Claude Haiku 5.5 or GPT-6 Luna at medium
+  effort are always allowed ([D-63](decisions.md#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission));
+  any other model or effort needs the owner's word.
 - **Check state** is not written here. Run `pnpm check --quick` and read
   `artifacts/check/latest-quick.json`; the full `pnpm check` adds the native app
   run, opens test windows and needs the owner's word, and writes `latest.json`.

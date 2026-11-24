@@ -66,6 +66,14 @@ and Session-to-Project move retain D-41's unscheduled status.
 The first-run onboarding ([GEN-82](https://linear.app/gencberke/issue/GEN-82)) moved
 from M3 into release 0.1.0 at the owner's request on 2026-11-21.
 
+On 2026-11-24 the owner placed a consolidation of one-session work before M2
+and before M1 acceptance ([D-62](decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2),
+[GEN-245](https://linear.app/gencberke/issue/GEN-245)). It brings following
+provider background work ([GEN-71](https://linear.app/gencberke/issue/GEN-71))
+forward from M2 and the Project file tree
+([GEN-85](https://linear.app/gencberke/issue/GEN-85)) forward from M3; the rows
+below keep their original grouping.
+
 | Result | Issues |
 | --- | --- |
 | M2: fork/result transfer, provider subagents, delegated children and independent Session messaging | [GEN-67](https://linear.app/gencberke/issue/GEN-67), [GEN-68](https://linear.app/gencberke/issue/GEN-68), [GEN-69](https://linear.app/gencberke/issue/GEN-69), [GEN-70](https://linear.app/gencberke/issue/GEN-70) |

@@ -11,10 +11,10 @@ The linked entries carry the decision, its status and any later corrections.
 | For work on | Start with |
 | --- | --- |
 | Engine, shell and storage | [Rust (D-1)](#d-1-the-engine-is-written-in-rust), [desktop shell (D-2)](#d-2-desktop-shell-is-tauri-2-ui-is-react-tailwind-4-and-shadcn), [engine boundary (D-3)](#d-3-the-engine-is-a-ui-independent-core-behind-a-typed-protocol), [SQLite (D-14)](#d-14-sqlite-for-local-durable-storage) |
-| Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-31)](#d-31-one-provider-runtime-per-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access) |
+| Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-31)](#d-31-one-provider-runtime-per-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access), [consolidation before M2 (D-62)](#d-62-daily-one-session-work-is-consolidated-before-m2) |
 | Provider setup and work controls | [Claude integration (D-44)](#d-44-claude-code-integration-modes-and-sign-in), [queue (D-51)](#d-51-queued-work-pauses-on-stop-and-recovery), [provider login (D-52)](#d-52-a-provider-login-belongs-to-its-configuration-directory), [versions and updates (D-54)](#d-54-provider-versions-follow-t3-code) |
 | UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade) |
-| Implementation, checks and evidence | [Real-app-first (D-42)](#d-42-real-application-first-development-and-two-stage-recovery), [completion (D-48)](#d-48-agents-carry-work-to-the-end-the-owner-tries-the-app), [evidence (D-49)](#d-49-evidence-is-three-lines-in-the-issue), [T3 Code default (D-50)](#d-50-t3-code-is-the-default-for-unspecified-behavior), [hardening and mock retirement (D-56)](#d-56-hardening-round-choices-before-the-critique) |
+| Implementation, checks and evidence | [Real-app-first (D-42)](#d-42-real-application-first-development-and-two-stage-recovery), [completion (D-48)](#d-48-agents-carry-work-to-the-end-the-owner-tries-the-app), [evidence (D-49)](#d-49-evidence-is-three-lines-in-the-issue), [T3 Code default (D-50)](#d-50-t3-code-is-the-default-for-unspecified-behavior), [hardening and mock retirement (D-56)](#d-56-hardening-round-choices-before-the-critique), [standing live runs (D-63)](#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission) |
 
 ## D-1: The engine is written in Rust
 
@@ -1304,3 +1304,62 @@ every frame while a reply streamed. On one release build streaming for 10 s,
 turning only that transition off took host, WebContent and WebKit GPU CPU from
 40.6% to 16.1% of one core and energy from about 1.97 J to 1.04 J. It was the
 largest remaining streaming cost.
+
+## D-62: Daily one-session work is consolidated before M2
+
+Status: accepted
+
+Owner, 2026-11-24, after reviewing the draft
+[consolidation plan](plans/pre-m2-chat-runtime-panel.md). The phase starts now
+and M1 acceptance ([GEN-29](https://linear.app/gencberke/issue/GEN-29)) follows
+it, because the timeline it accepts would otherwise change afterwards.
+Packaging ([GEN-28](https://linear.app/gencberke/issue/GEN-28)) continues
+separately.
+
+1. **A provider runtime may outlive its Turn.** Work a provider leaves running
+   after a Turn, such as a dev server, stays alive, and the runtime that owns
+   it is read while idle. The provider interface is redesigned for that. This
+   is the direction for replacing
+   [D-31](#d-31-one-provider-runtime-per-turn); D-31 describes the built
+   behavior until the runtime spec is accepted.
+2. **The provider may continue by itself.** When background work finishes, the
+   provider may act on it without a new user message. The Session shows that it
+   is waiting for a background command or a subagent while it does. Following
+   provider background work ([GEN-71](https://linear.app/gencberke/issue/GEN-71))
+   moves from M2 into this phase.
+3. **Model, effort and permission changes apply to a live runtime** wherever
+   the provider's own clients can change them, instead of requiring a new
+   runtime.
+4. **The right panel becomes tabs:** Changes, Files and Background tasks. Files
+   is a Project file tree with an in-panel file viewer, which moves the tree
+   ([GEN-85](https://linear.app/gencberke/issue/GEN-85)) from M3 into this
+   phase; composer file mentions stay in M3
+   ([D-45](#d-45-project-file-tree-and-composer-file-mentions-are-both-m3)).
+5. **A file link in chat opens in the Files tab** at its line, with one action
+   to open the external editor. A setting restores opening the editor directly.
+6. **A Session inspector popover** is part of the phase.
+7. **The timeline follows two more of the 2026-11-23 proposals:** the
+   left-aligned "Worked for" Turn line with the Turn's changes folded into one
+   line, and tables on the canvas instead of in a well. New fixtures are drawn
+   for them and become the approved baseline when the owner accepts them.
+
+Left open, each waiting for evidence rather than for a choice: whether the
+client history layer is simplified, how long a quiet runtime is kept, and
+whether one background task can be stopped on its own.
+
+Why: the owner wants one-session work to be a pleasure to use before several
+Sessions are built on top of it, and wants it researched thoroughly rather than
+trimmed.
+
+## D-63: Live runs with Claude Haiku 5.5 and GPT-6 Luna at medium need no further permission
+
+Status: accepted
+
+Owner, 2026-11-24. An agent may run real provider Turns with Claude Haiku 5.5
+at medium effort and GPT-6 Luna at medium effort whenever its work calls for
+one, for research and for live checks, without asking each time. The
+authorization is standing and has no count limit.
+
+Any other model or effort still needs the owner's word. Live runs stay out of
+the default checks, and this does not change when native test windows may open
+over the owner's work ([D-48](#d-48-agents-carry-work-to-the-end-the-owner-tries-the-app)).
