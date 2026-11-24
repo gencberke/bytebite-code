@@ -178,7 +178,11 @@ function checkCodexWire(wire, expectedModes, native) {
   const threadRequests = wire.filter(
     (r) => r.direction === 'out' && ['thread/start', 'thread/resume'].includes(r.message.method)
   )
-  assert.equal(threadRequests.length, 2, 'one fresh attachment and one after restarting the app')
+  assert.equal(
+    threadRequests.filter((r) => r.message.id === 'sphyrna:thread').length,
+    2,
+    'one fresh attachment and one after restarting the app'
+  )
   for (const [i, mode] of expectedModes.entries()) {
     const p = requests[i].message.params
     assert.equal(p.collaborationMode.mode, mode.plan ? 'plan' : 'default')

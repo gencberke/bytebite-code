@@ -235,7 +235,8 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   follow-up now uses the Session's live runtime, kept 30 minutes quiet with at
   most 5 quiet runtimes. Each was read by the lead and passed
   its branch checks. The native Claude case verified an effort change on the
-  original process. Two Sessions can run in one folder (`c049b14`).
+  original process. The native shared-folder case (`c049b14`, `55e3f5a`)
+  observed isolated approvals and Stop and the same file in both Changes panels.
 - **Last review:** an independent design review of the drawings on
   2026-11-24; its broken and inconsistent states were fixed in `7c427ac`. No
   independent review of the engine slices yet.
@@ -244,14 +245,16 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   cannot be selected, the held queued message drops what the approved tray
   shows, and hover, focus and motion were not seen in pictures. The native
   Codex continuation case on the slice 3 build observed process reuse and
-  replacement after a version change. Installed Codex completed an unchanged
-  follow-up on the original process without repeating its settings notification;
-  the adapter incorrectly marked it failed. Installed Claude hit its usage limit.
-  Neither provider has a passing installed run on this revision.
+  replacement after a version change. An installed Codex follow-up initially
+  failed because the provider omitted a redundant settings notification. After
+  `c61370a`, GPT-6 Luna at medium completed the immediate follow-up on the
+  same process and recalled the conversation on a fresh process after Quit.
+  Installed Claude conversation verification is open after its account hit
+  the usage limit.
 
 ## Next step
 
-1. Engine: correct warm Codex follow-ups and verify installed continuation
+1. Engine: verify installed Claude continuation when available
    ([GEN-248](https://linear.app/gencberke/issue/GEN-248)). Build Session-owned
    background tasks, then provider-origin Turns ([GEN-71](https://linear.app/gencberke/issue/GEN-71)).
 2. Interface: the drawings are accepted for now, so the builds start with the

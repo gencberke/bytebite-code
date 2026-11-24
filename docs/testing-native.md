@@ -756,7 +756,9 @@ H6/L2 evidence are recorded in [session-foundation-brief.md](archive/session-fou
 run. `pnpm test:native --continuation --case T5` focuses a deterministic case;
 `pnpm test:native --continuation --live --case LT1` selects an explicit live case.
 `LT1` checks file work and recall of a chat-only tag in an immediate follow-up
-and again after Quit/relaunch on the same provider conversation.
+and again after Quit/relaunch on the same provider conversation. It checks
+that the first two Turns share a provider process, distinguishes the warm
+settings read from the new attachment, and verifies a fresh process after Quit.
 `--built` reuses the current acceptance binary. No default check starts a model.
 The authoritative results, exact build hash and live count are recorded in
 [session-continuation-brief.md](archive/session-continuation-brief.md).
