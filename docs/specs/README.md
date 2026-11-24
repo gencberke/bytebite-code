@@ -28,6 +28,7 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | [Queued messages](queued-messages-draft.md) | implemented | FIFO, automatic holds, restart, Resume, captured next-message settings and Codex Default steering. Editing and reordering are outside M1 (D-39). |
 | [Question Requests](question-requests-draft.md) | implemented for supported blocking Codex and Claude questions | Question shapes, Answer and Stop, answer correlation, and uncertain delivery. |
 | [Git capture](git-capture.md) | draft, provisional standalone foundation | Repository detection, capture and diff; not connected to Turn settlement or Revert. |
+| [Changed files per Turn](turn-changes.md) | draft | Checkpoint boundaries, shared-worktree overlap, durable file and line totals, and opening current Changes (GEN-251). |
 | [Current workspace Changes](workspace-changes.md) | implemented for the accepted panel scope | Read-only staged/unstaged/untracked Git query, Pierre panel and refresh/retry/copy. The owner accepted the scoped panel on 2026-11-15 and the redesigned fixture/app pairs on 2026-11-20. |
 | [Workspace files](workspace-files.md) | draft | Per-Session side panel tabs, the workspace tree, bounded read-only file previews and conversation file-link routing (GEN-253, GEN-85). |
 | [Projects and Sessions](projects-and-sessions.md) | agreed for managed launch | Project and Session organization, managed workspaces, separate title model and PJ obligations. |
