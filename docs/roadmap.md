@@ -171,8 +171,9 @@ dependencies. It is a scope reference, not a task list.
 
 M1's “one session” goal is a complete daily workflow, not a one-record database
 limit. It requires **both Codex and Claude Code** (P7/P8, D-9), plus ordinary
-Project/Session management; it does not pull M2's fork, delegation, concurrent
-orchestration, worktrees or window-close setting forward. Search and
+Project/Session management. The pre-M2 phase includes manually running Sessions
+in one shared Project folder (D-30, GEN-257). Fork, delegation, worktrees and
+the window-close setting retain their M2 scope. Search and
 outside-session import keep their M3 assignments; provider updates moved into
 M1 (D-54). The Neutral, Warm and Cool
 color themes and window transparency moved into M1 (D-46), and the motion setting

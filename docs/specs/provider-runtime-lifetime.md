@@ -1,8 +1,8 @@
 # Provider runtime lifetime and background tasks
 
-Status: draft
+Status: agreed
 Source: [D-62](../decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2),
-D-30, D-31 (replaced by this spec once agreed), D-50, D-51; inventory O9 and
+D-30, D-64 (replaces D-31), D-50, D-51; inventory O9 and
 O15. T3 Code `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
 `apps/server/src/orchestration-v2/` (`ProviderSessionManager.ts`,
 `ProviderSessionTransitionPolicy.ts`, `ProviderContinuationService.ts`,
@@ -114,7 +114,7 @@ provider reports for the Turn are still verified as today.
 | A Turn is active, a task ended | Claude folds the end into the running Turn | No second Turn. Frames the provider attributes to the running prompt belong to it; a result that belongs to the task's notification does not settle the user's Turn. |
 | A Turn is active or the queue is not empty, a Codex task ended | — | The continuation waits behind the active Turn and the queue as an entry the engine created. It is held and released by the same rules as any queued entry, including the hold after Stop. |
 | Provider-origin Turn active | The user sends a message | As for any active Turn: queued, or steered where the provider can steer. |
-| A provider-origin Turn begins in a workspace where another Session's Turn is active | — | It is recorded and shown; see the open question on workspace occupancy. |
+| Claude has already begun a continuation in a workspace where another Session has an active Turn | Its first frame arrives | Let Claude continue. Record its Turn, show the Session as working, and preserve each Session’s independent queue, Stop and Requests. User-started Turns in separate Sessions may also share the folder under D-30. |
 
 ## Commands and events
 
@@ -165,8 +165,9 @@ when each slice lands.
     user-origin Turn without one is a corrupt record, as today.
 12. A Codex continuation is started at most once for a task, also across a
     relaunch.
-13. Only an active Turn occupies its workspace (D-30). A quiet or pinned
-    attachment occupies nothing.
+13. Sessions can run concurrently in a shared Project folder (D-30). A busy,
+    pinned or quiet attachment of one Session does not block another Session
+    in that folder. Each Session admits at most one active Turn.
 14. The Turn's settings were acknowledged before its prompt was written, or the
     Turn did not start.
 
@@ -245,11 +246,5 @@ not yet the behavior of this spec.
 
 ## Open questions
 
-1. **Does Stop of a Turn leave background tasks running?** Recommended and
-   written above: yes; tasks have their own Stop. T3 Code's Stop can also end
-   tracked commands.
-2. **May a provider-origin Turn run in a workspace where another Session's
-   Turn is active?** T3 Code has no such rule. Claude has already begun the
-   work when the engine learns of it, so refusing would mean interrupting it.
-   Recommended: record and show it as an exception to D-30, and let it occupy
-   the workspace for later admissions.
+None. The owner decided the scope of Stop, Claude-initiated continuation and
+concurrent Sessions in a shared Project folder on 2026-11-24 ([D-64](../decisions.md#d-64-a-provider-runtime-outlives-its-turn)).

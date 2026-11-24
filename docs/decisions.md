@@ -337,7 +337,13 @@ Status: accepted
 Owner approved on 2026-11-12. Until worktrees arrive in M2 (G2), two Sessions
 may share a workspace but only one Turn runs in it at a time, so checkpoint
 diffs and revert have a single author. How a second submission is refused or
-held is specified with the Session-management package.
+held was specified with the Session-management package.
+
+Amended by the owner on 2026-11-24 for the pre-M2 phase: separate Sessions
+may run concurrently in the same Project folder. Each Session still runs at
+most one Turn at a time. Changes shows the shared working tree. When Turns
+overlap, their workspace diff cannot supply a file count attributed to either
+Turn. Optional worktrees remain in M2.
 
 ## D-31: One provider runtime per Turn
 
@@ -1405,6 +1411,9 @@ Decided by the owner on 2026-11-24: a quiet runtime is kept 30 minutes, and at
 most 5 quiet Claude Code runtimes are kept, the least recently used closing
 first.
 
-Still open with the owner, for the parts not built yet: whether Stop of a Turn
-leaves background tasks running, and whether a Turn the provider starts itself
-may run beside another Session's Turn in one workspace.
+Decided by the owner on 2026-11-24 for background tasks and continuation:
+Stop interrupts the active Turn. Background tasks keep running until they end
+or the user stops them individually. If Claude has already begun a continuation
+while another Session is working in the same workspace, the app lets it run
+and shows it as active. The same-day amendment to D-30 extends shared-folder
+concurrency to user-started Turns as well.

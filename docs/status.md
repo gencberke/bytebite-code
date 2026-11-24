@@ -46,7 +46,8 @@ Before M2, one-session work is consolidated
 [D-62](decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2),
 [plan](plans/pre-m2-chat-runtime-panel.md)): work a provider leaves running
 survives its Turn, the timeline reads more calmly, and the right panel gains
-Files and Background tasks. M1 acceptance follows it.
+Files. Running background tasks appear in the Session popover, sidebar and
+conversation in the accepted design. M1 acceptance follows it.
 
 Two things shape every remaining feature:
 

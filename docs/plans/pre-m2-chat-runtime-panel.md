@@ -15,7 +15,7 @@ Before several Sessions are built on top of it, work in one Session with Codex
 or Claude Code is calm, predictable and pleasant:
 
 - A dev server or long command the agent started keeps running after its Turn.
-  It shows in the right panel with its output and can be stopped on its own.
+  Its conversation row shows its output, and it can be stopped from the Session popover.
 - When that work finishes, the provider may act on it by itself, and the
   Session says what it is waiting for meanwhile.
 - A follow-up message does not pay the provider's start-up again, and a model,
@@ -76,15 +76,15 @@ for the evidence; in short:
    change, no empty reasoning disclosure, the left-aligned "Worked for" line,
    tables on the canvas, and inline image previews. Fixtures first.
 4. **Changed files per Turn.** A checkpoint before and after each Turn feeds
-   the "Edited N files" line, which opens Changes. The checkpoint crate has the
-   building blocks; no Turn uses them yet.
+   the "Edited N files" line, which opens Changes. Omit a Turn's file and line
+   totals when overlapping Turns make the workspace diff ambiguous.
 5. **History layer repairs.** One publication per streaming row and frame,
    removal of the raw-range mode that only tests call, no page for an empty
    collection, tool runs with a stable identity, and a failing test first for
    each of the three plausible defects in the findings.
 6. **A tabbed right panel with Files**
    ([GEN-85](https://linear.app/gencberke/issue/GEN-85)). Tabs for Changes,
-   Files and Background tasks, per Session. Files is a lazy tree and a
+   Files and each open file, per Session. Files is a lazy tree and a
    read-only viewer over two new host commands. A file link opens there by
    default; a setting opens the editor directly.
 7. **Background tasks in the interface**, on the entities of part 2. The owner
@@ -95,6 +95,12 @@ for the evidence; in short:
 8. **A Session inspector popover**: environment and branch, context use, the
    changes summary and the background tasks with their Stop. What else it
    shows depends on what the engine can report truthfully.
+
+9. **Parallel Sessions in one Project folder**
+   ([GEN-257](https://linear.app/gencberke/issue/GEN-257)). Separate Sessions
+   can start, follow up and drain their own queues in the same working tree.
+   Requests, Stop and history belong to each Session. Changes shows the
+   shared workspace. The owner added this scope on 2026-11-24.
 
 ### Exclusions
 
@@ -119,8 +125,8 @@ answer and returning to the owner where the proposal departs from it.
 | One Codex app-server for every Session, or one per Session? | T3 Code shares one per provider instance. Sharing saves memory and start-up; it also means one crash or one cleanup reaches every Codex Session, and the owned-process record covers several Sessions. |
 | What does a permission change do on Claude while a task runs? | T3 Code replaces the query for a permission change and blocks that while background work exists. `set_permission_mode` was observed to work on a live process, so the replacement may be avoidable. |
 | Who continues after a Codex task ends? | Codex did not start a turn by itself. T3 Code starts one from the completion text. |
-| What does Stop during a Turn do to tasks already running? | Observed on both: the Turn stops, the tasks survive. Proposed: Stop ends the Turn only; tasks are stopped from their own rows or all at once. |
-| Does an idle runtime with a task hold its workspace (D-30)? | Proposed: no. Only an active Turn holds it. |
+| What does Stop during a Turn do to tasks already running? | Observed on both: the Turn stops, the tasks survive. Decided: Stop ends the Turn only. Each background task has its own Stop. |
+| Can Sessions use the same Project folder concurrently (D-30)? | Yes. A Session's runtime and active Turn do not reserve the folder. |
 | What does an approval during a continuation look like? | It arrived over stdio on Claude with no user Turn open. It docks on the composer like any request. |
 | How is task output shown for Codex? | Output arrived only at exit unless the model polled. The tail may be empty while a Codex task runs, and must say so. |
 | What changes when the provider is updated or a profile changes? | A runtime started from the old executable or settings is closed first, as a quiet runtime is. |
@@ -147,6 +153,7 @@ answer and returning to the owner where the proposal departs from it.
 | The reader scrolls up while a Turn streams | The position holds; following pauses and the jump-to-latest control appears. |
 | A file link is clicked | The file opens in Files at its line. A deleted, binary, oversized or out-of-workspace file shows an honest notice. |
 | A folder with thousands of entries is opened | The tree stays responsive; the listing is bounded and continues on demand. |
+| Two Sessions work in the same folder | Both can send and follow up. Stop and approvals act on their own Session. Changes reflects both Sessions’ files, and overlapping workspace diffs supply no per-Turn totals. |
 | A long conversation with several Sessions open | Settled Turns stay folded; idle runtimes are bounded; streaming stays within the [GEN-62](https://linear.app/gencberke/issue/GEN-62) budgets. |
 
 ## Order and dependencies
@@ -157,7 +164,7 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 1. **Now, in parallel:**
    - the spec for parts 1 and 2, with a new decision that replaces D-31;
    - the fixtures for part 3, the changed-files line, the task rows and waiting
-     state, the tabbed panel with Files and Background tasks, and the
+     state, the tabbed panel with Files, and the
      inspector;
    - part 5 and the small adapter fixes of part 3, which depend on nothing.
 2. **Part 1**, in slices that each leave `main` working: the interface and the
@@ -212,10 +219,10 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 - **Answered by research:** one task can be stopped on its own on both
   providers; the history layer is repaired, not replaced; keeping a runtime
   saves real time.
-- **For the owner, with the [runtime spec](../specs/provider-runtime-lifetime.md#open-questions):**
-  whether Stop of a Turn leaves background tasks running, and whether a Turn
-  the provider starts itself may run beside another Session's Turn in one
-  workspace.
+- **Decided on 2026-11-24:** Stop leaves background tasks running. An
+  already-started Claude continuation may run alongside another Session in
+  the same workspace and is shown as working. Separate user-started Sessions
+  may also work in that folder ([runtime spec](../specs/provider-runtime-lifetime.md#continuation)).
 - **For the owner, now:** whether "Keep sessions running when the window
   closes" ([GEN-76](https://linear.app/gencberke/issue/GEN-76), M2) joins this
   phase, and the remaining fullness proposals
@@ -234,22 +241,22 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 - **Open findings:** from the design review, left for the builds: the wide
   table has no keyboard scrolling or edge cue, the popover's static rows
   cannot be selected, the held queued message drops what the approved tray
-  shows, and hover, focus and motion were not seen in pictures. Engine: the
-  native cases and installed-provider runs have not been repeated on these
-  commits.
+  shows, and hover, focus and motion were not seen in pictures. The native
+  Codex continuation case on the slice 3 build observed process reuse and
+  replacement after a version change. Installed Codex completed an unchanged
+  follow-up on the original process without repeating its settings notification;
+  the adapter incorrectly marked it failed. Installed Claude hit its usage limit.
+  Neither provider has a passing installed run on this revision.
 
 ## Next step
 
-1. The owner answers the two open questions of the runtime spec
-   ([GEN-247](https://linear.app/gencberke/issue/GEN-247)); they concern
-   slices 5 and 6.
-2. Engine: live settings (slice 4,
+1. Engine: live settings (slice 4,
    [GEN-248](https://linear.app/gencberke/issue/GEN-248)), then the native
-   cases and a run with each installed provider for slices 3 and 4, which need
-   the owner's word because they open windows.
-3. Interface: the drawings are accepted for now, so the builds start with the
+   cases and a run with each installed provider for slices 3 and 4.
+   Shared-folder Sessions (GEN-257) can proceed alongside live settings.
+2. Interface: the drawings are accepted for now, so the builds start with the
    parts that need no new engine work: the Turn line and tables, then the
    tabbed panel with Files.
-4. Close the history repairs
+3. Close the history repairs
    ([GEN-252](https://linear.app/gencberke/issue/GEN-252)) with their native
    paging cases.
