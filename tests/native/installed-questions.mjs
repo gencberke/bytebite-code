@@ -75,7 +75,7 @@ async function answerNativeQuestion(app) {
   )
   assert.equal(settled, 'completed')
   await app.terminal('completed', { expand: false })
-  const turn = app.browser.$('[data-slot="turn-bar"]')
+  const turn = app.browser.$('[data-slot="turn-line"]')
   if ((await turn.getAttribute('aria-expanded')) === 'false') await turn.click()
   await waitForHistoryContent(app.browser)
   await receipt(app).waitForDisplayed()

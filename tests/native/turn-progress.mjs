@@ -8,16 +8,16 @@ function settled(app, position, label) {
     async () => {
       const row = await turn(app, position)
       if (!row || (await row.getAttribute('data-turn-status')) !== 'completed') return
-      return (await row.$('[data-slot="turn-bar"]').getText()).endsWith(label) ? row : undefined
+      return (await row.$('[data-slot="turn-line"]').getText()).endsWith(label) ? row : undefined
     },
     `Turn ${position + 1} completed with ${label}`
   )
 }
 
 async function captureBar(app, capture, name, row) {
-  await row.$('[data-slot="turn-bar"]').scrollIntoView({ block: 'center' })
+  await row.$('[data-slot="turn-line"]').scrollIntoView({ block: 'center' })
   const id = await row.getAttribute('data-turn-id')
-  await capture(app, name, { extraRegions: { progressBar: `[data-turn-id="${id}"] [data-slot="turn-bar"]` } })
+  await capture(app, name, { extraRegions: { progressBar: `[data-turn-id="${id}"] [data-slot="turn-line"]` } })
 }
 
 async function liveProgress(app, capture, { provider, tasks, current, contextButton, contextText }) {
@@ -54,7 +54,7 @@ export async function codexTurnProgress(app, capture) {
     contextText: /175 of 1,000 tokens/
   })
   const first = await settled(app, 0, '285 tokens')
-  assert.equal(await first.$('[data-slot="turn-bar"]').getAttribute('aria-expanded'), 'false')
+  assert.equal(await first.$('[data-slot="turn-line"]').getAttribute('aria-expanded'), 'false')
   const tasks = first.$('[data-slot="task-list"]')
   assert.equal(await tasks.getAttribute('aria-label'), 'Tasks 1/2')
   assert.equal(await tasks.$('li:first-child [aria-label="Done"]').isExisting(), true)

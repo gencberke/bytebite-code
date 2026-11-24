@@ -2,7 +2,7 @@ import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { bars, prompt } from '@/components/session-timeline/timeline-samples'
 import { ToolRun } from '@/components/session-timeline/tool-run'
-import { TurnBar } from '@/components/session-timeline/turn-bar'
+import { TurnLine } from '@/components/session-timeline/turn-line'
 import { UserMessage } from '@/components/session-timeline/user-message'
 import { ApprovalCard } from './approval-card'
 import { AwaitingRequestRow } from './awaiting-request-row'
@@ -14,7 +14,7 @@ export const pendingInPlaceOfComposer = defineFixture({
     <ChatFrame>
       <UserMessage message={{ ...prompt, text: 'Add a comment to src/a.ts.' }} />
       <div className="-mt-2 flex flex-col gap-1">
-        <TurnBar bar={{ ...bars.working, durationLabel: '34s' }} />
+        <TurnLine bar={{ ...bars.working, durationLabel: '34s' }} />
         <ToolRun
           run={{
             summary: 'Editing 1 file',

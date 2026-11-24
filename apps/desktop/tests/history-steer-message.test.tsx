@@ -132,7 +132,7 @@ test('steering guidance reads as a user message inside its Turn and folds with t
     await show({ ...turn, status: 'completed', settledAtMs: 1000 })
     assert.equal(steerRows().length, 0, 'it folds with the settled Turn')
     assert.ok(container.querySelector('[data-item-id="notice"]'), 'ordinary notices stay visible')
-    await React.act(async () => container.querySelector<HTMLButtonElement>('button[data-slot="turn-bar"]')!.click())
+    await React.act(async () => container.querySelector<HTMLButtonElement>('button[data-slot="turn-line"]')!.click())
     assert.equal(steerRows().length, 1, 'expanding the Turn shows it again')
   } finally {
     await React.act(async () => root.unmount())

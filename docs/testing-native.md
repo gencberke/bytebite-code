@@ -396,7 +396,7 @@ build/WebDriver logs, per-scenario results/screenshots, and child PID/stage logs
 `artifacts/check/<UTC-run-id>/` contains each aggregate step's log and result.
 Deterministic runs have separate `skeleton/` (test-adapter), `codex/` and `history/` results; explicit live runs use `live/`. Each suite entry in the run's `results.json` carries `evidence` (`real-adapter` or `test-adapter`), and the command's closing summary lists the two groups separately. Codex condition bounds are 15s (45s passive setup, 180s live work), and owned-process checks are 10s. Each Codex result includes actual disk effects, visible state, native response correlation and owned PIDs. Model prose is never the file/permission oracle. All artifacts are ignored by Git.
 
-Native terminal assertions require a displayed turn bar and the appropriate
+Native terminal assertions require a displayed Turn line and the appropriate
 user-visible result prefix (Worked for / Interrupted after / Failed after), with
 elapsed time left variable. Failed alerts must be displayed. The gated Stop also
 checks visible Stopping text; C6-menu checks restored interrupted history after application-menu Quit and relaunch, with the

@@ -83,7 +83,7 @@ export async function appearanceSettings(app) {
   await app.send('Keep working while I change the motion setting')
   await app.partial()
   const ring = browser.$('[data-slot="session-state-icon"] [data-slot="working-ring"]')
-  const workingLabel = browser.$('[data-slot="turn-bar"] .text-breathe')
+  const workingLabel = browser.$('[data-slot="turn-line"] .text-breathe')
   await ring.waitForExist()
   assert.notEqual((await ring.$('circle').getCSSProperty('stroke-dasharray')).value, 'none')
   assert.equal((await ring.getCSSProperty('animation-name')).value, 'none')

@@ -231,7 +231,7 @@ export class CodexApp {
     await check.click()
   }
   async expandWork() {
-    for (const bar of await this.browser.$$('[data-slot="turn-bar"][aria-expanded="false"]')) await bar.click()
+    for (const bar of await this.browser.$$('[data-slot="turn-line"][aria-expanded="false"]')) await bar.click()
     await waitForHistoryContent(this.browser)
     for (const run of await this.browser.$$('[data-slot="tool-run"]')) {
       const disclosure = run.$(':scope > span > button[aria-expanded]')
@@ -374,7 +374,7 @@ export class CodexApp {
       expected,
       `Unexpected terminal outcome: ${await this.browser.$('[data-turn-status]').getText()}`
     )
-    const bar = this.browser.$('[data-slot="turn-bar"]')
+    const bar = this.browser.$('[data-slot="turn-line"]')
     await bar.waitForDisplayed({ timeout: 10000 })
     assert.match(
       await bar.getText(),

@@ -15,6 +15,7 @@ import Markdown, { defaultUrlTransform, type Components, type UrlTransform } fro
 import remarkGfm from 'remark-gfm'
 import { cn } from '@/lib/class-names'
 import { prepareCoveredMarkdown, type CoveredMarkdown } from './covered-markdown'
+import { CanvasTable, CanvasTableCell, CanvasTableHeaderCell } from './canvas-table'
 import { ChatCodeBlock } from './chat-code-block'
 import {
   fileReferenceLabel,
@@ -68,20 +69,9 @@ const components: Components = {
   blockquote: ({ node: _node, ...props }) => (
     <blockquote className="my-2 border-l-2 pl-3 text-chat-foreground-faint" {...props} />
   ),
-  table: ({ node: _node, ...props }) => (
-    // A well, not a box: tone sets the table off; only the header keeps a rule over its rows.
-    <div className="surface-inset my-3 overflow-x-auto">
-      <table className="w-full border-collapse" {...props} />
-    </div>
-  ),
-  th: ({ node: _node, ...props }) => (
-    <th
-      // ui-check-ignore font-weight: an author's Markdown emphasis
-      className="border-b border-chat-code-border px-3 py-1.5 text-left font-semibold text-chat-foreground-strong"
-      {...props}
-    />
-  ),
-  td: ({ node: _node, ...props }) => <td className="px-3 py-1.5" {...props} />,
+  table: ({ node: _node, ...props }) => <CanvasTable {...props} />,
+  th: ({ node: _node, ...props }) => <CanvasTableHeaderCell {...props} />,
+  td: ({ node: _node, ...props }) => <CanvasTableCell {...props} />,
   pre: ({ children }) => <>{children}</>,
   code: ({ node: _node, className, children, ...props }: ComponentProps<'code'> & { node?: unknown }) => {
     const language = /language-(\S+)/.exec(className ?? '')?.[1]

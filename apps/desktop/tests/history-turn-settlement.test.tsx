@@ -148,7 +148,7 @@ test('settlement moves the authoritative reply beneath kept content with its bod
       )
     })
   const row = (id: string) => container.querySelector<HTMLElement>(`[data-item-id="${id}"]`)
-  const bar = () => container.querySelector<HTMLButtonElement>('button[data-slot="turn-bar"]')!
+  const bar = () => container.querySelector<HTMLButtonElement>('button[data-slot="turn-line"]')!
   const markdown = () => row('reply')!.querySelector('[data-slot="chat-markdown"]')!
   try {
     await show(turn)

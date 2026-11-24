@@ -41,10 +41,10 @@ export async function applicationSettings(app, capture) {
     )
     // The folded history wrapper may not count as displayed in WebKit; its bar is the visible control.
     await completed.waitForExist({ timeout: 15000 })
-    await completed.$('button[data-slot="turn-bar"]').waitForDisplayed({ timeout: 15000 })
+    await completed.$('button[data-slot="turn-line"]').waitForDisplayed({ timeout: 15000 })
   }
   const openTurn = async () => {
-    const bar = app.browser.$('[data-slot="turn-bar"]')
+    const bar = app.browser.$('[data-slot="turn-line"]')
     await bar.waitForExist()
     if ((await bar.getAttribute('aria-expanded')) === 'false') await bar.click()
     await waitForHistoryContent(app.browser)
@@ -115,7 +115,7 @@ export async function applicationSettings(app, capture) {
   const waiting = () =>
     app.browser.$(`[data-session-id="${waitingSession}"][data-turn-id="${waitingTurn}"][data-turn-status="working"]`)
   const awaiting = () => waiting().$('[data-slot="awaiting-request-row"]')
-  const waitingBar = () => waiting().$('[data-slot="turn-bar"]')
+  const waitingBar = () => waiting().$('[data-slot="turn-line"]')
   await awaiting().waitForDisplayed()
   assert.match(await awaiting().getText(), /Awaiting approval/)
   assert.match(await waitingBar().getText(), /^Working for /)

@@ -1,6 +1,7 @@
-// Pending GEN-250 composites (not approved): the settled and working Turn after the owner adopted
-// fullness proposals 2 and 3 on 2026-11-23. Approved fixtures (`session-turn`, `tool-run`,
-// `chat-markdown`) keep their states; nothing here is wired into the app.
+// Pending GEN-250 composites the owner accepted for now (D-62) that are not built yet: the Turn's
+// changes line, the remaining run wording, command titles, file and reasoning rows and an image in
+// the reply. The Turn line, tables on the canvas and the comma run sentence are built; their
+// states are in `session-turn`, `chat-markdown` and `tool-run`.
 import { useState, type ReactNode } from 'react'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
@@ -20,14 +21,13 @@ import {
 } from './pending-turn-samples'
 import { calmToolRunSummary, commandTitle } from './pending-turn-wording'
 import { ReasoningRow } from './reasoning-row'
+import { SessionTurn } from './session-turn'
 import { reasoning } from './timeline-samples'
-import type { ToolRunView, TurnBarView } from './timeline-view'
+import type { ToolRunView } from './timeline-view'
 import { toolRunSummary } from './tool-call-wording'
 import { ToolLine } from './tool-line'
 import { ToolRun } from './tool-run'
-import { TurnWorkingLine } from './turn-activity-line'
 import { TurnChangesLine } from './turn-changes-line'
-import { PendingTurn, TurnLine } from './turn-line'
 import { UserMessage } from './user-message'
 
 const noop = () => undefined
@@ -41,107 +41,12 @@ function Labeled({ name, children }: { name: string; children: ReactNode }) {
   )
 }
 
-function FoldableLine({ bar, expanded: initial = false }: { bar: TurnBarView; expanded?: boolean }) {
-  const [expanded, setExpanded] = useState(initial)
-  return <TurnLine bar={bar} expanded={expanded} onToggle={() => setExpanded(!expanded)} />
-}
-
-/** A run titled with the proposed sentence. */
-const calm = (run: ToolRunView): ToolRunView => ({ ...run, summary: calmToolRunSummary(run.calls) })
-
 const work = (
   <>
     <ReasoningRow reasoning={reasoning} />
-    <ToolRun run={calm(calmRuns.settled)} />
+    <ToolRun run={calmRuns.settled} />
   </>
 )
-
-function SettledTurn({ expanded = false }: { expanded?: boolean }) {
-  return (
-    <PendingTurn
-      user={<UserMessage message={speedPrompt} />}
-      bar={lines.settled}
-      work={work}
-      answer={<AssistantMessage message={speedAnswer} showControls />}
-      changes={<TurnChangesLine changes={changes.many} onOpen={noop} />}
-      defaultExpanded={expanded}
-    />
-  )
-}
-
-// ---------------------------------------------------------------------------------------------
-// 1. The Turn line
-
-/** Every state of the line: live lines breathe and do not fold; settled ones are disclosures. */
-export const lineStates = defineFixture({
-  render: () => (
-    <ChatFrame>
-      <Labeled name="Working">
-        <TurnLine bar={lines.working} />
-      </Labeled>
-      <Labeled name="Stopping">
-        <TurnLine bar={lines.stopping} />
-      </Labeled>
-      <Labeled name="Settled, folded">
-        <FoldableLine bar={lines.settled} />
-      </Labeled>
-      <Labeled name="Settled, expanded">
-        <FoldableLine bar={lines.settled} expanded />
-      </Labeled>
-      <Labeled name="Settled, long">
-        <FoldableLine bar={lines.long} />
-      </Labeled>
-      <Labeled name="Interrupted">
-        <FoldableLine bar={lines.interrupted} />
-      </Labeled>
-      <Labeled name="Failed">
-        <FoldableLine bar={lines.failed} />
-      </Labeled>
-    </ChatFrame>
-  )
-})
-
-export const turnSettledFolded = defineFixture({
-  render: () => (
-    <ChatFrame>
-      <SettledTurn />
-    </ChatFrame>
-  )
-})
-
-export const turnSettledExpanded = defineFixture({
-  render: () => (
-    <ChatFrame>
-      <SettledTurn expanded />
-    </ChatFrame>
-  )
-})
-
-export const turnWorking = defineFixture({
-  render: () => (
-    <ChatFrame>
-      <PendingTurn
-        user={<UserMessage message={speedPrompt} />}
-        bar={lines.working}
-        work={
-          <>
-            <ReasoningRow reasoning={reasoning} />
-            <ToolRun run={calm(calmRuns.live)} defaultExpanded />
-            <TurnWorkingLine />
-          </>
-        }
-      />
-    </ChatFrame>
-  )
-})
-
-export const turnFailed = defineFixture({
-  render: () => (
-    <ChatFrame>
-      <PendingTurn user={<UserMessage message={speedPrompt} />} bar={lines.failed} work={work} />
-    </ChatFrame>
-  )
-})
 
 // ---------------------------------------------------------------------------------------------
 // 2. The Turn's changes as one line
@@ -150,7 +55,7 @@ export const changesLine = defineFixture({
   render: () => (
     <ChatFrame>
       <Labeled name="No changes: the line is absent">
-        <PendingTurn
+        <SessionTurn
           user={<UserMessage message={{ ...speedPrompt, text: 'Were all of these done on main?' }} />}
           bar={lines.settled}
           work={work}
@@ -177,15 +82,22 @@ export const changesLine = defineFixture({
 // ---------------------------------------------------------------------------------------------
 // 4. Tool rows and their words
 
-/** Today's sentence over each run beside the proposed one, then the proposed runs drawn. */
+/** A run titled with the drawn sentence. */
+const calm = (run: ToolRunView): ToolRunView => ({ ...run, summary: calmToolRunSummary(run.calls) })
+
+/**
+ * The built sentence over each run beside the drawn one. The comma sentence is built (the settled
+ * run reads the same in both); a live run's mixed tenses and "searched 3 times" are drawn only,
+ * and the runs below show them.
+ */
 export const toolRunWording = defineFixture({
   render: () => (
     <ChatFrame>
       <table className="w-full text-left text-sm">
         <thead className="text-xs text-chat-foreground-faint">
           <tr>
-            <th className="py-1 pr-4 font-normal">Today</th>
-            <th className="py-1 font-normal">Proposed</th>
+            <th className="py-1 pr-4 font-normal">Built</th>
+            <th className="py-1 font-normal">Drawn</th>
           </tr>
         </thead>
         <tbody>
@@ -199,9 +111,6 @@ export const toolRunWording = defineFixture({
       </table>
       <Labeled name="Running">
         <ToolRun run={calm(calmRuns.live)} />
-      </Labeled>
-      <Labeled name="Settled">
-        <ToolRun run={calm(calmRuns.settled)} />
       </Labeled>
       <Labeled name="Settled, one failed, opened">
         <ToolRun run={calm(calmRuns.mixed)} defaultExpanded />

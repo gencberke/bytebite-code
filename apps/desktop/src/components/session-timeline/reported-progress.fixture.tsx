@@ -6,7 +6,7 @@ import { defineFixture } from '@/fixtures/define-fixture'
 import { DockedTaskList } from './docked-task-list'
 import { TaskList } from './task-list'
 import type { TaskListView } from './timeline-view'
-import { TurnBar } from './turn-bar'
+import { TurnLine } from './turn-line'
 
 const codexTasks: TaskListView = {
   tasks: [
@@ -82,7 +82,7 @@ export const codexSettledTasks = defineFixture({
 export const codexCompleteUsage = defineFixture({
   render: () => (
     <ChatFrame>
-      <TurnBar
+      <TurnLine
         bar={{ status: 'completed', durationLabel: '5s', model: 'Scripted Codex model', tokensLabel: '285 tokens' }}
         onToggle={() => {}}
       />
@@ -93,7 +93,7 @@ export const codexCompleteUsage = defineFixture({
 export const claudePartialUsage = defineFixture({
   render: () => (
     <ChatFrame>
-      <TurnBar
+      <TurnLine
         bar={{
           status: 'completed',
           durationLabel: '0s',
@@ -109,7 +109,7 @@ export const claudePartialUsage = defineFixture({
 export const claudeUnavailableUsage = defineFixture({
   render: () => (
     <ChatFrame>
-      <TurnBar
+      <TurnLine
         bar={{ status: 'completed', durationLabel: '0s', model: 'Claude Haiku 5.5', tokensLabel: 'Usage not reported' }}
         onToggle={() => {}}
       />

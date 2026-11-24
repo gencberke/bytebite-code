@@ -1,4 +1,4 @@
-// The words of a turn's own lines: the duration and usage on the turn bar, the line while it
+// The words of a turn's own lines: the duration and usage on the Turn line, the line while it
 // stops, and the reasoning row's title.
 
 /** "42s", or "2m 5s" from a minute on. */

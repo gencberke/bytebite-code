@@ -386,7 +386,7 @@ export async function pagingSmoke(app) {
   assert.equal(await readFile(effect, 'utf8'), 'ordinary\n')
   const rows = await turns(app)
   const latest = rows.at(-1)
-  const bar = latest.$('[data-slot="turn-bar"][aria-expanded="false"]')
+  const bar = latest.$('[data-slot="turn-line"][aria-expanded="false"]')
   if (await bar.isExisting()) await bar.click()
   await until(async () => (await latest.getText()).includes('Codex peer finished.'), 'follow-up answer visible')
   app.result.assertions.push('The same-Session follow-up displays the provider answer and recreates ordinary.txt')

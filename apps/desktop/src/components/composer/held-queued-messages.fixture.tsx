@@ -4,7 +4,7 @@ import { AssistantMessage } from '@/components/session-timeline/assistant-messag
 import { BackgroundTaskRow } from '@/components/session-timeline/background-task-row'
 import { devAnswer, devPrompt, devRun, originLines, tasks } from '@/components/session-timeline/background-task-samples'
 import { ToolRun } from '@/components/session-timeline/tool-run'
-import { PendingTurn } from '@/components/session-timeline/turn-line'
+import { SessionTurn } from '@/components/session-timeline/session-turn'
 import { UserMessage } from '@/components/session-timeline/user-message'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
@@ -16,7 +16,7 @@ const noop = () => undefined
 export const heldMessage = defineFixture({
   render: () => (
     <ChatFrame>
-      <PendingTurn
+      <SessionTurn
         user={<UserMessage message={devPrompt} />}
         bar={originLines.devSettled}
         work={<ToolRun run={devRun} />}

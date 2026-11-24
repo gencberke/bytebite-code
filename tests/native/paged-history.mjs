@@ -430,7 +430,7 @@ export async function historyTraversal(app) {
     await until(async () => (await app.browser.$$('[data-turn-status]')).length === 3, 'bounded long-Session selection')
     await ready(app)
     const turn = app.browser.$('[data-turn-id="turn-4"]')
-    await turn.$('[data-slot="turn-bar"][aria-expanded="false"]').click()
+    await turn.$('[data-slot="turn-line"][aria-expanded="false"]').click()
     await ready(app)
     await historyMetrics(app, 'huge-turn-first-page')
     const expected = app.largeHistory.orderedItemIds
@@ -455,7 +455,7 @@ export async function historyTraversal(app) {
           await app.browser.executeAsync((direction, done) => {
             const scroller = document.querySelector('[data-slot="history-scroll"]')
             const entries = [
-              ...document.querySelectorAll('[data-turn-id="turn-4"] [data-slot="turn-bar"] + div [data-item-id]')
+              ...document.querySelectorAll('[data-turn-id="turn-4"] [data-slot="turn-line"] + div [data-item-id]')
             ].filter((e) => e.getBoundingClientRect().height > 0)
             const target = direction === 'after' ? entries.at(-1) : entries[0]
             const box = target.getBoundingClientRect(),

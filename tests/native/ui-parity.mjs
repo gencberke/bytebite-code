@@ -199,7 +199,7 @@ const regions = {
   toolRun: '[data-slot="tool-run"]',
   taskDock: '[data-slot="docked-task-list"]',
   contextPopup: '[data-slot="popover-content"]',
-  progressBar: '[data-slot="turn-bar"]',
+  progressBar: '[data-slot="turn-line"]',
   settledTasks: '[data-slot="task-list"]',
   dock: '[data-slot="session-view"] > div:last-child',
   status: '[data-slot="status-bar"]',
@@ -285,7 +285,7 @@ async function openMenu(app, selector) {
 
 /** Opens settled Turns the way a reader does; their tool runs stay folded, as in the design. */
 async function openTurns(app) {
-  for (const bar of await app.browser.$$('[data-slot="turn-bar"][aria-expanded="false"]')) await bar.click()
+  for (const bar of await app.browser.$$('[data-slot="turn-line"][aria-expanded="false"]')) await bar.click()
 }
 
 const message = (app) => app.browser.$('textarea[aria-label="Message"]')
@@ -525,7 +525,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     await dispatch(app, { kind: 'pinSession', commandId: randomUUID(), sessionId: chart, pinned: true })
     await dispatch(app, { kind: 'markSession', commandId: randomUUID(), sessionId: design, unread: true })
     await app.selectSession(payments)
-    for (const bar of await app.browser.$$('[data-slot="turn-bar"][aria-expanded="true"]')) await bar.click()
+    for (const bar of await app.browser.$$('[data-slot="turn-line"][aria-expanded="true"]')) await bar.click()
     await shot(app, 'sidebar-full')
 
     // UI-5: each Session keeps its own unsent draft.
@@ -1337,7 +1337,7 @@ const fixtureStates = [
   ['session-timeline/session-turn', 'settledFolded'],
   ['session-timeline/session-turn', 'settledUnfolded'],
   ['session-timeline/session-turn', 'working'],
-  ['session-timeline/session-turn', 'barStates'],
+  ['session-timeline/session-turn', 'lineStates'],
   ['session-timeline/tool-run', 'openRunWithFailure'],
   ['session-timeline/tool-run', 'unconfirmedOutcome'],
   ['session-timeline/file-change', 'fileChangesFolded'],

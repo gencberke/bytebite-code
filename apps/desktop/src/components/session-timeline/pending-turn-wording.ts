@@ -1,16 +1,6 @@
-// Proposed words for the pending GEN-250 Turn designs (not approved). Today's wording stays in
-// `tool-call-wording.ts` and `turn-bar.tsx`; an accepted proposal replaces it there.
-import type { TurnBarView } from './timeline-view'
+// Drawn words for the pending GEN-250 Turn designs that are not built. The built wording is in
+// `tool-call-wording.ts` and `turn-line.tsx`; a built drawing moves there.
 import type { CalmToolCallView, TurnChangedFileView } from './pending-turn-view'
-
-/** The Turn line's words before its duration: "Worked for 22s", "Failed after 2s". */
-export const turnLineText: Record<TurnBarView['status'], string> = {
-  working: 'Working for',
-  stopping: 'Stopping after',
-  completed: 'Worked for',
-  interrupted: 'Interrupted after',
-  failed: 'Failed after'
-}
 
 /** Whole numbers with thousands separators, so large counts stay readable: "12,408". */
 export const countLabel = (n: number) => n.toLocaleString('en-US')

@@ -25,7 +25,11 @@ Turn line and changed-files line, canvas tables, background task rows and end
 lines, the held queued message, the sidebar's background state, the Session
 popover, the right panel's open-item tabs, the Files tree and file viewer, and
 the file-link setting ([surfaces](surfaces.md#planned-surfaces-and-choices)).
-None is built; each is compared with this revision when its issue builds it.
+The Turn line, canvas tables and the comma run sentence are built
+([GEN-249](https://linear.app/gencberke/issue/GEN-249)): their states now live in
+the approved `session-timeline/session-turn`, `chat-markdown` and `tool-run`
+fixtures, and their native fixture/app comparison is outstanding. The rest is
+not built; each is compared with this revision when its issue builds it.
 The approved tool list (`app-shell:sidePanelTools`) stays the baseline until
 the tabs replace it.
 

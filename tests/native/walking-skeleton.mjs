@@ -127,7 +127,7 @@ export async function runAcceptance({ service, binary, run, workspaceRoot, only 
     const release = async (gate = 'continue') => writeFile(join(control, gate), 'release\n')
     const terminal = async (expected) => {
       await until(async () => (await state()) === expected, `${expected} engine state`)
-      const bar = browser.$('[data-slot="turn-bar"]')
+      const bar = browser.$('[data-slot="turn-line"]')
       const outcomeText = {
         completed: /^Worked for\b/,
         interrupted: /^Interrupted after\b/,
@@ -252,7 +252,7 @@ export async function runAcceptance({ service, binary, run, workspaceRoot, only 
       'peer interrupt acknowledgement and gated terminal'
     )
     assert.equal(await test.text(), PARTIAL)
-    const stoppingBar = test.browser.$('[data-slot="turn-bar"]')
+    const stoppingBar = test.browser.$('[data-slot="turn-line"]')
     await stoppingBar.waitForDisplayed({ timeout: 12000 })
     assert.match(await stoppingBar.getText(), /^Stopping after\b/)
     test.details.visibleStoppingResult = { visible: true, text: await stoppingBar.getText() }

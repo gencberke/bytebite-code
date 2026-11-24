@@ -1,5 +1,5 @@
 // The words of tool runs: the verb before each call's target and the sentence over a run
-// ("Listed 1 directory, ran 1 command, and read 1 file"). The fixtures' samples use the same forms.
+// ("Listed 1 directory, ran 1 command, read 1 file"). The fixtures' samples use the same forms.
 import type { ToolCallKind, ToolCallView } from './timeline-view'
 
 type Status = ToolCallView['status']
@@ -59,17 +59,13 @@ const counted: Record<Family, (n: number) => string> = {
   other: (n) => plural(n, 'tool', 'tools')
 }
 
+/** The parts joined by commas, with no closing "and" (D-62). */
 function sentence(parts: string[]) {
-  const text =
-    parts.length > 2
-      ? `${parts.slice(0, -1).join(', ')}, and ${parts.at(-1)}`
-      : parts.length === 2
-        ? `${parts[0]} and ${parts[1]}`
-        : (parts[0] ?? '')
+  const text = parts.join(', ')
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-/** One sentence over a run of calls: "Running 2 commands" while live, "Ran 1 command and read 1 file" after. */
+/** One sentence over a run of calls: "Running 2 commands" while live, "Ran 1 command, read 1 file" after. */
 export function toolRunSummary(calls: Pick<ToolCallView, 'kind' | 'status' | 'target'>[], live: boolean) {
   const only = calls.length === 1 ? calls[0] : undefined
   if (only?.status === 'unknown') return `Outcome unconfirmed · ${only.target}`

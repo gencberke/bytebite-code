@@ -282,7 +282,7 @@ export async function runWorkModesAcceptance({ service, binary, run, only, live 
         await app.close()
         await app.open()
         await app.selectSession(saved.id)
-        for (const bar of await app.browser.$$('[data-slot="turn-bar"][aria-expanded="true"]')) await bar.click()
+        for (const bar of await app.browser.$$('[data-slot="turn-line"][aria-expanded="true"]')) await bar.click()
         assert.equal((await nativeTurns(app, claude)).length, before, 'opening history creates no model Turn')
         const permissions = app.browser.$('button[aria-label^="Permissions:"]')
         await until(

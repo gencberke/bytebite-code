@@ -5,7 +5,9 @@ export default galleryFixtures(fixtures, [
   'settledFolded',
   'settledUnfolded',
   'working',
-  'barStates',
+  'failed',
+  'lineStates',
+  'lineNarrow',
   'detailEverythingOpen',
   'detailReasoningHidden'
 ])

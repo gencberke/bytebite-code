@@ -65,7 +65,7 @@ export const richAnswer: AssistantMessageView = {
 }
 
 export const settledRun: ToolRunView = {
-  summary: 'Listed 1 directory, ran 1 command, and read 1 file',
+  summary: 'Listed 1 directory, ran 1 command, read 1 file',
   live: false,
   calls: [
     {
@@ -132,7 +132,13 @@ export const bars = {
   working: { status: 'working', durationLabel: '12s' },
   completed: { status: 'completed', durationLabel: '8s', model: 'GPT-6.1', tokensLabel: '12k tokens' },
   interrupted: { status: 'interrupted', durationLabel: '14s', model: 'Opus 5.5', tokensLabel: '3k tokens' },
-  failed: { status: 'failed', durationLabel: '2s', model: 'Opus 5.5' }
+  failed: { status: 'failed', durationLabel: '2s', model: 'Opus 5.5' },
+  long: {
+    status: 'completed',
+    durationLabel: '70m 44s',
+    model: 'Claude Opus 5.5 (1M context)',
+    tokensLabel: '1,482,306 tokens reported (partial)'
+  }
 } satisfies Record<string, TurnBarView>
 
 export const taskList: TaskListView = {
@@ -188,3 +194,49 @@ export const fileLinksAnswer: AssistantMessageView = {
   ].join('\n\n'),
   timeLabel: '2:20 PM'
 }
+
+/** Replies with tables: a plain one, one wider than the column, one inside a list. */
+export const tableAnswers = {
+  plain: {
+    timeLabel: '4:42 PM',
+    text: [
+      'The numbers are the median of five runs of each build in the same repository.',
+      '',
+      '| Changed files | Git processes | CPU time | Elapsed |',
+      '| --- | ---: | ---: | ---: |',
+      '| 0 | 20 → 20 | 107 → 106 ms | 139 → 139 ms |',
+      '| 50 | 122 → 36 | 642 → 205 ms | 766 → 276 ms |',
+      '| 100 | 222 → 52 | 1,269 → 332 ms | 1,653 → 424 ms |',
+      '',
+      'CPU time in the same flow fell by about **74%**.'
+    ].join('\n')
+  },
+  wide: {
+    timeLabel: '4:50 PM',
+    text: [
+      'Every run, unrounded, so the spread is visible:',
+      '',
+      '| Build | Files | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 | Median | Git processes | Peak memory | Commit |',
+      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+      '| old | 100 | 1,702 ms | 1,653 ms | 1,611 ms | 1,688 ms | 1,640 ms | 1,653 ms | 222 | 184 MB | `9143148` |',
+      '| new | 100 | 431 ms | 424 ms | 418 ms | 440 ms | 421 ms | 424 ms | 52 | 96 MB | `290bccb` |',
+      '| new, warm cache | 100 | 212 ms | 207 ms | 209 ms | 215 ms | 204 ms | 209 ms | 52 | 95 MB | `290bccb` |'
+    ].join('\n')
+  },
+  inList: {
+    timeLabel: '4:55 PM',
+    text: [
+      'Two things changed:',
+      '',
+      '1. The menu reads file details and counts together.',
+      '2. The engine compares matching files in one Git process:',
+      '',
+      '   | Changed files | Before | After |',
+      '   | ---: | ---: | ---: |',
+      '   | 50 | 122 | 36 |',
+      '   | 100 | 222 | 52 |',
+      '',
+      '3. Patches are read from the current workspace when the panel opens.'
+    ].join('\n')
+  }
+} satisfies Record<string, AssistantMessageView>

@@ -36,7 +36,7 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Turns | Per turn: its user message, Items in order, status (working, stopping, completed, interrupted, failed), duration, model and reported usage coverage. | The settled Turn bar shows complete, partial or unavailable usage. A real Finalizing state needs an explicit provider phase. |
+| Turns | Per turn: its user message, Items in order, status (working, stopping, completed, interrupted, failed), duration, model and reported usage coverage. | The settled Turn line shows complete, partial or unavailable usage. A real Finalizing state needs an explicit provider phase. |
 | User message | Text, attachments, time, delivery: sending, sent or failed. | Saved and queued messages carry `MessageAttachment` metadata. Preview reads require the Session ID, either an Item ID or a queue entry ID, and the attachment ID. See [the attachment contract](../specs/message-attachments.md#host-and-ui-connection). |
 | Assistant message | Markdown text, streamed while it arrives. | The UI reveals newly arrived text at a steady pace, without a per-word fade (D-61). Streaming text is live-only until explicit Item completion; completed content is saved under D-24 and [durable-history.md](../specs/durable-history.md). |
 | Reasoning | Text and a label such as "Thought for 12s", when the provider shares it. | Shown hidden, folded or open by the X20 setting, which is UI-side. |

@@ -142,7 +142,7 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
     }
   }
   const turn = () => container.querySelector('[data-turn-id="open-t1"]')!
-  const bar = () => turn().querySelector('[data-slot="turn-bar"]')!
+  const bar = () => turn().querySelector('[data-slot="turn-line"]')!
   const tick = (elapsed: number) =>
     React.act(async () => {
       now += elapsed
@@ -234,7 +234,7 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
     await React.act(async () => app.controller.select('saved'))
     await flush()
     assert.match(
-      container.querySelector('[data-turn-id="saved-t1"] [data-slot="turn-bar"]')?.textContent ?? '',
+      container.querySelector('[data-turn-id="saved-t1"] [data-slot="turn-line"]')?.textContent ?? '',
       /Worked for 0s/
     )
     const savedHeightReads = heightReads

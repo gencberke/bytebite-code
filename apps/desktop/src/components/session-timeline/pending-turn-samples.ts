@@ -15,12 +15,7 @@ export const speedAnswer: AssistantMessageView = {
 }
 
 export const lines = {
-  working: { status: 'working', durationLabel: '12s' },
-  stopping: { status: 'stopping', durationLabel: '14s' },
-  settled: { status: 'completed', durationLabel: '22s', model: 'GPT-6.2', tokensLabel: '18k tokens' },
-  long: { status: 'completed', durationLabel: '10m 44s', model: 'GPT-6.2', tokensLabel: '182k tokens' },
-  interrupted: { status: 'interrupted', durationLabel: '14s', model: 'Opus 5.5', tokensLabel: '3k tokens' },
-  failed: { status: 'failed', durationLabel: '2s', model: 'Opus 5.5' }
+  settled: { status: 'completed', durationLabel: '22s', model: 'GPT-6.2', tokensLabel: '18k tokens' }
 } satisfies Record<string, TurnBarView>
 
 export const changes = {
@@ -49,7 +44,7 @@ export const changes = {
   }
 } satisfies Record<string, TurnChangesSummaryView>
 
-// The fixtures title each run with today's `toolRunSummary` and the proposed `calmToolRunSummary`.
+// Each run's `summary` is the drawn sentence; the settled run's is also the built one.
 export const calmRuns = {
   settled: {
     summary: 'Read 4 files, ran 2 commands',
@@ -157,50 +152,5 @@ export const imageAnswer = {
   after: {
     timeLabel: '4:43 PM',
     text: 'At zero changed files both builds take 139 ms, so the fixed cost of the menu did not move.'
-  }
-} satisfies Record<string, AssistantMessageView>
-
-export const tableAnswers = {
-  plain: {
-    timeLabel: '4:42 PM',
-    text: [
-      'The numbers are the median of five runs of each build in the same repository.',
-      '',
-      '| Changed files | Git processes | CPU time | Elapsed |',
-      '| --- | ---: | ---: | ---: |',
-      '| 0 | 20 → 20 | 107 → 106 ms | 139 → 139 ms |',
-      '| 50 | 122 → 36 | 642 → 205 ms | 766 → 276 ms |',
-      '| 100 | 222 → 52 | 1,269 → 332 ms | 1,653 → 424 ms |',
-      '',
-      'CPU time in the same flow fell by about **74%**.'
-    ].join('\n')
-  },
-  wide: {
-    timeLabel: '4:50 PM',
-    text: [
-      'Every run, unrounded, so the spread is visible:',
-      '',
-      '| Build | Files | Run 1 | Run 2 | Run 3 | Run 4 | Run 5 | Median | Git processes | Peak memory | Commit |',
-      '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
-      '| old | 100 | 1,702 ms | 1,653 ms | 1,611 ms | 1,688 ms | 1,640 ms | 1,653 ms | 222 | 184 MB | `9143148` |',
-      '| new | 100 | 431 ms | 424 ms | 418 ms | 440 ms | 421 ms | 424 ms | 52 | 96 MB | `290bccb` |',
-      '| new, warm cache | 100 | 212 ms | 207 ms | 209 ms | 215 ms | 204 ms | 209 ms | 52 | 95 MB | `290bccb` |'
-    ].join('\n')
-  },
-  inList: {
-    timeLabel: '4:55 PM',
-    text: [
-      'Two things changed:',
-      '',
-      '1. The menu reads file details and counts together.',
-      '2. The engine compares matching files in one Git process:',
-      '',
-      '   | Changed files | Before | After |',
-      '   | ---: | ---: | ---: |',
-      '   | 50 | 122 | 36 |',
-      '   | 100 | 222 | 52 |',
-      '',
-      '3. Patches are read from the current workspace when the panel opens.'
-    ].join('\n')
   }
 } satisfies Record<string, AssistantMessageView>

@@ -20,7 +20,7 @@ import type { BackgroundTaskView } from './background-task-view'
 import { ToolRun } from './tool-run'
 import { TurnWorkingLine } from './turn-activity-line'
 import { TurnChangesLine } from './turn-changes-line'
-import { PendingTurn } from './turn-line'
+import { SessionTurn } from './session-turn'
 import { UserMessage } from './user-message'
 
 const noop = () => undefined
@@ -77,7 +77,7 @@ function DevTurn({ task, expanded }: { task: BackgroundTaskView; expanded?: bool
   const running = task.state !== 'ended'
   const row = <Row task={task} />
   return (
-    <PendingTurn
+    <SessionTurn
       user={<UserMessage message={devPrompt} />}
       bar={originLines.devSettled}
       work={
@@ -118,7 +118,7 @@ export const providerOriginWorking = defineFixture({
   render: () => (
     <ChatFrame>
       <DevTurn task={tasks.exitedFailed} />
-      <PendingTurn
+      <SessionTurn
         user={<BackgroundTaskEndLine task={tasks.exitedFailed} />}
         bar={originLines.working}
         work={
@@ -136,7 +136,7 @@ export const providerOriginSettled = defineFixture({
   render: () => (
     <ChatFrame>
       <DevTurn task={tasks.exitedFailed} />
-      <PendingTurn
+      <SessionTurn
         user={<BackgroundTaskEndLine task={tasks.exitedFailed} />}
         bar={originLines.settled}
         work={<ToolRun run={followUpWork} />}
