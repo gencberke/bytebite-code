@@ -472,13 +472,13 @@ impl TurnLoop<'_> {
                     Wake::Again => continue,
                     Wake::Shutdown => return Ok(None),
                     Wake::StopTimedOut(message) => {
-                        return Ok(Some(
-                            Outcome::Failed {
+                        return Ok(Some(TurnEnd {
+                            retain_runtime: true,
+                            ..TurnEnd::closing(Outcome::Failed {
                                 message,
                                 detail: None,
-                            }
-                            .into(),
-                        ));
+                            })
+                        }));
                     }
                 },
             };
@@ -524,6 +524,7 @@ impl TurnLoop<'_> {
                     .then(|| self.state.usage.final_usage())
                     .flatten();
                 return Ok(Some(TurnEnd {
+                    cessation_confirmed: true,
                     outcome,
                     usage,
                     retain_runtime: !self.granted_for_turn || self.runtime.tasks.retire(),

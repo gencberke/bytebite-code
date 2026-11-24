@@ -125,6 +125,9 @@ pub struct HistoryItem {
 pub struct TurnOverview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
+    pub changes: Option<super::TurnChanges>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub background_task_id: Option<String>,
     pub origin: super::TurnOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -3,6 +3,7 @@ use rusqlite::{Connection, params};
 
 fn turn(session: &str, position: u32) -> Turn {
     Turn {
+        changes: None,
         background_task_id: None,
         origin: sphyrna_contracts::TurnOrigin::User,
         automatic_restart_chain: None,
@@ -1566,6 +1567,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
         .unwrap();
     let value = page.entries.into_iter().find(|turn| turn.id == id).unwrap();
     Turn {
+        changes: None,
         background_task_id: None,
         origin: sphyrna_contracts::TurnOrigin::User,
         automatic_restart_chain: None,
@@ -2413,6 +2415,72 @@ fn indexed_startup_recovery_expires_submitted_questions_without_reading_cold_bod
             assert_eq!(store.owned_runtimes().unwrap(), tokens);
         }
     }
+}
+
+#[test]
+fn startup_resolves_pending_turn_changes_and_keeps_measured_and_legacy_rows() {
+    use sphyrna_contracts::{TurnChanges, TurnChangesUnavailableReason};
+    let mut store = HistoryStore::memory().unwrap();
+    let (session, _, _) = populated(&mut store);
+    let mut measured = turn(&session, 1);
+    measured.changes = Some(TurnChanges::Measured {
+        file_count: 0,
+        additions: 0,
+        deletions: 0,
+        kind: None,
+        single_path: None,
+    });
+    let mut pending = turn(&session, 2);
+    pending.changes = Some(TurnChanges::Pending);
+    let mut working = turn(&session, 4);
+    working.status = TurnStatus::Working;
+    working.settled_at_ms = None;
+    let mut summary = store.summaries().unwrap().remove(0);
+    summary.latest_turn_status = TurnStatus::Working;
+    store
+        .commit(
+            2,
+            &[
+                EntityUpdate::TurnChanged {
+                    session_id: session.clone(),
+                    turn: measured.clone(),
+                },
+                EntityUpdate::TurnChanged {
+                    session_id: session.clone(),
+                    turn: pending,
+                },
+                EntityUpdate::TurnChanged {
+                    session_id: session.clone(),
+                    turn: working,
+                },
+                EntityUpdate::SessionChanged { session: summary },
+            ],
+            None,
+        )
+        .unwrap();
+
+    let mut summaries = store.summaries().unwrap();
+    super::history_recovery::startup(&mut store, &mut summaries, "recovered", 123.0).unwrap();
+    let first = store.read_turns(&session, 5, HistoryWindow::First).unwrap();
+    let latest = store
+        .read_turns(&session, 5, HistoryWindow::Latest)
+        .unwrap();
+    let lost = Some(TurnChanges::Unavailable {
+        reason: TurnChangesUnavailableReason::LostBoundary,
+    });
+    let at = |position| {
+        first
+            .entries
+            .iter()
+            .chain(&latest.entries)
+            .find(|entry| entry.position == position)
+            .unwrap()
+    };
+    assert_eq!(at(0).changes, None);
+    assert_eq!(at(1).changes, measured.changes);
+    assert_eq!(at(2).changes, lost);
+    assert_eq!(at(4).changes, lost);
+    assert_eq!(at(4).status, TurnStatus::Interrupted);
 }
 
 #[test]

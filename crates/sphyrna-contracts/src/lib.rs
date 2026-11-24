@@ -134,9 +134,58 @@ impl TurnStatus {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TurnChangesKind {
+    Added,
+    Deleted,
+    Edited,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TurnChangesUnavailableReason {
+    MissingBaseline,
+    NonGit,
+    UnsupportedWorkspace,
+    CaptureFailed,
+    LostBoundary,
+    BackgroundWork,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum TurnChanges {
+    Pending,
+    Measured {
+        file_count: u32,
+        #[ts(type = "number")]
+        additions: u64,
+        #[ts(type = "number")]
+        deletions: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        kind: Option<TurnChangesKind>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        single_path: Option<String>,
+    },
+    Unavailable {
+        reason: TurnChangesUnavailableReason,
+    },
+    Ambiguous,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub changes: Option<TurnChanges>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub background_task_id: Option<String>,
@@ -1438,6 +1487,9 @@ pub fn typescript() -> String {
         TurnProgress::decl(&config),
         TurnStatus::decl(&config),
         TurnOrigin::decl(&config),
+        TurnChangesKind::decl(&config),
+        TurnChangesUnavailableReason::decl(&config),
+        TurnChanges::decl(&config),
         Turn::decl(&config),
         ItemKind::decl(&config),
         Item::decl(&config),

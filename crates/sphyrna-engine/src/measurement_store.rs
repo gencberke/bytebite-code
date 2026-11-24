@@ -116,6 +116,7 @@ pub fn generate_store(directory: &Path, spec: &StoreSpec) -> Result<StoreSummary
         for turn_index in 0..spec.turns_per_session {
             let started = created + f64::from(turn_index) * 1_000.0;
             let turn = Turn {
+                changes: None,
                 background_task_id: None,
                 origin: sphyrna_contracts::TurnOrigin::User,
                 automatic_restart_chain: None,

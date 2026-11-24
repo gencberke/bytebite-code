@@ -69,6 +69,7 @@ impl Engine {
             None => (TurnOrigin::User, ItemKind::UserMessage, new.text.clone()),
         };
         let turn = Turn {
+            changes: None,
             origin,
             background_task_id: new.background_task_id,
             automatic_restart_chain: None,

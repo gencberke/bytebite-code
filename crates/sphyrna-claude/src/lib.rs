@@ -848,6 +848,9 @@ impl AttachedRuntime {
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Option<FollowupSettings>, String> {
+        if let Some(observed_at) = self.runtime.wake_observed_at() {
+            let _ = events.send(ProviderEvent::LeadingContinuation { observed_at });
+        }
         match self.read_wake(true, controls, events).await? {
             Some(end) if end.retain_runtime => match end.outcome {
                 Outcome::Completed => Ok(None),
@@ -1124,10 +1127,9 @@ async fn read_turn(
                 }
             },
             Incoming::Deadline => {
-                return Ok(Some(if rt.tasks.retire() {
-                    Outcome::Interrupted.into()
-                } else {
-                    TurnEnd::closing(Outcome::Interrupted)
+                return Ok(Some(TurnEnd {
+                    retain_runtime: rt.tasks.retire(),
+                    ..TurnEnd::closing(Outcome::Interrupted)
                 }));
             }
             Incoming::StartupDeadline => {
@@ -1315,6 +1317,7 @@ async fn read_turn(
                         }
                     }
                     return Ok(Some(TurnEnd {
+                        cessation_confirmed: true,
                         outcome,
                         usage: final_usage,
                         retain_runtime: verified,

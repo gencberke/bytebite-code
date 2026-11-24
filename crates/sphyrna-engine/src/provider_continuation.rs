@@ -80,6 +80,7 @@ impl Engine {
         session_id: &str,
         generation: RuntimeGeneration,
         task_id: &str,
+        observed_at: std::time::Instant,
     ) -> Admission {
         let Ok(mut state) = self.0.lock_state() else {
             return Admission::Refused;
@@ -143,7 +144,9 @@ impl Engine {
         };
         let timestamp = now();
         let turn_id = id();
+        let workspace = session.summary.workspace.clone().into();
         let turn = Turn {
+            changes: None,
             position,
             id: turn_id.clone(),
             background_task_id: Some(record.task.id.clone()),
@@ -186,6 +189,17 @@ impl Engine {
             EntityUpdate::SessionChanged { session: summary },
         ];
         if !self.transition(&mut state, changes, None, true) {
+            return Admission::Refused;
+        }
+        self.register_turn_changes(
+            &mut state,
+            session_id,
+            &turn_id,
+            generation,
+            workspace,
+            Some(observed_at),
+        );
+        if Self::storage_failed(&state) {
             return Admission::Refused;
         }
         let (controls, receive) = mpsc::unbounded_channel();

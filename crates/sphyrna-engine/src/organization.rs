@@ -236,6 +236,7 @@ impl Engine {
                 .map(|attachment| attachment.finished.clone())
             {
                 state.deleting_sessions.insert(session_id.clone());
+                state.turn_changes.abandon_session_captures(&session_id);
                 self.close_attachment(&mut state, &session_id);
                 Some((
                     DeletingSession {

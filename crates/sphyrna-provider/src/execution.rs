@@ -84,6 +84,8 @@ pub struct TurnRequest {
 }
 
 pub struct TurnEnd {
+    /// True after the provider confirms this Turn has stopped doing work.
+    pub cessation_confirmed: bool,
     pub outcome: Outcome,
     pub usage: Option<TurnUsage>,
     /// False when the Turn leaves the attachment unsuitable for another prompt.
@@ -93,6 +95,7 @@ pub struct TurnEnd {
 impl TurnEnd {
     pub fn closing(outcome: Outcome) -> Self {
         Self {
+            cessation_confirmed: false,
             retain_runtime: false,
             ..outcome.into()
         }
@@ -104,6 +107,7 @@ impl From<Outcome> for TurnEnd {
         Self {
             outcome,
             usage: None,
+            cessation_confirmed: true,
             retain_runtime: true,
         }
     }
@@ -118,7 +122,10 @@ pub enum AttachmentStatus {
 /// Idle work is announced before its first frame is released to a Turn.
 pub enum RuntimeActivity {
     Exited(String),
-    Continuation { task_id: String },
+    Continuation {
+        task_id: String,
+        observed_at: std::time::Instant,
+    },
 }
 
 pub enum RuntimeTurnInput {
@@ -350,13 +357,10 @@ pub async fn drive_runtime_turn(
         attached_ready && matches!(&result, Ok(Some(terminal)) if terminal.retain_runtime);
     let result = match result {
         Err(message) => match runtime.failure_detail().await {
-            Some(detail) => Ok(Some(
-                Outcome::Failed {
-                    message,
-                    detail: Some(detail),
-                }
-                .into(),
-            )),
+            Some(detail) => Ok(Some(TurnEnd::closing(Outcome::Failed {
+                message,
+                detail: Some(detail),
+            }))),
             None => Err(message),
         },
         ok => ok,

@@ -1,6 +1,6 @@
 # Changed files per Turn
 
-Status: draft
+Status: agreed
 
 Source: [GEN-251](https://linear.app/gencberke/issue/GEN-251),
 [consolidation, part 4](../plans/pre-m2-chat-runtime-panel.md#parts),
@@ -34,7 +34,7 @@ this scope. GEN-250 approved the `TurnChangesLine` drawing in
 | Entity | Ownership and fields |
 | --- | --- |
 | Capture window | Engine-owned, identified by Session, Turn, runtime generation and canonical working-tree root. Holds the before checkpoint, terminal boundary and any overlap or capture failure. Checkpoints are temporary inputs to the summary. |
-| Turn changes | Optional durable outcome on the Turn header, projected by `TurnOverview` and the live Turn update. Outcomes are pending post-capture, measured, unavailable, or ambiguous. A measured result has a file count, total text additions and deletions, a change kind (all added, all deleted, or edited), and a workspace-relative path only for one file. A measured count of zero has zero line totals and no kind or path. Unavailable records a reason, including missing baseline, non-Git, unsupported workspace, capture failure or lost boundary. Ambiguous carries no counts or path. |
+| Turn changes | Optional durable outcome on the Turn header, projected by `TurnOverview` and the live Turn update. Outcomes are pending post-capture, measured, unavailable, or ambiguous. A measured result has a file count, total text additions and deletions, a change kind (all added, all deleted, or edited), and a workspace-relative path only for one file. A measured count of zero has zero line totals and no kind or path. Unavailable records a reason, including missing baseline, non-Git, unsupported workspace, capture failure, lost boundary or background work. Ambiguous carries no counts or path. |
 | Legacy Turn | An absent field means no measurement was recorded. Older rows load as saved, with no historical recapture or implied zero. |
 
 The result is bounded independently of the number of changed files. Persist the

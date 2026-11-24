@@ -85,6 +85,7 @@ pub(super) fn turn(db: &Connection, id: &str) -> Result<Turn, String> {
     if header.id != id
         || header.session_id != session
         || header.position != position
+        || !header.valid_changes()
         || !header.valid_failure_detail()
         || header
             .resolved_model
@@ -99,6 +100,7 @@ pub(super) fn turn(db: &Connection, id: &str) -> Result<Turn, String> {
         return Err("Normalized Turn identity differs".into());
     }
     Ok(Turn {
+        changes: header.changes,
         background_task_id: header.background_task_id,
         origin: header.origin,
         automatic_restart_chain: header.automatic_restart_chain,
@@ -278,6 +280,7 @@ pub(super) fn action_turn(db: &Connection, summary: &SessionSummary) -> Result<T
         return Err("Latest Turn does not match Session control metadata".into());
     }
     Ok(Turn {
+        changes: header.changes,
         background_task_id: header.background_task_id,
         origin: header.origin,
         automatic_restart_chain: header.automatic_restart_chain,

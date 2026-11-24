@@ -7,6 +7,11 @@ use sphyrna_contracts::{
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ProviderEvent {
+    /// An autonomous run that began before an admitted prompt could be sent.
+    #[serde(skip)]
+    LeadingContinuation {
+        observed_at: std::time::Instant,
+    },
     BackgroundTask {
         event: crate::background_task::BackgroundEvent,
     },

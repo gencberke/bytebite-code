@@ -334,6 +334,7 @@ pub(super) fn startup_with_registry(
             notice,
         )?);
         turn.header.settled_at_ms = Some(timestamp);
+        turn.header.changes = super::turn_changes::lost_boundary(turn.header.changes);
         tx.execute(
             "UPDATE paging_turns SET status=?2,header=?3 WHERE id=?1",
             params![
@@ -346,6 +347,20 @@ pub(super) fn startup_with_registry(
         interrupted.insert(turn.session);
         bump(&mut changes)?;
     }
+    // Pending measurements have no live snapshot boundary after a restart.
+    let lost = super::turn_changes::unavailable(
+        sphyrna_contracts::TurnChangesUnavailableReason::LostBoundary,
+    );
+    let resolved = tx
+        .execute(
+            "UPDATE paging_turns SET header=json_set(header,'$.changes',json(?1))
+         WHERE json_valid(header) AND json_extract(header,'$.changes.status')='pending'",
+            [serde_json::to_string(&lost).map_err(|error| error.to_string())?],
+        )
+        .map_err(|error| error.to_string())?;
+    changes = changes
+        .checked_add(u32::try_from(resolved).map_err(|_| "History sequence exhausted")?)
+        .ok_or("History sequence exhausted")?;
     for mut item in unfinished {
         if let Some(work) = &mut item.work
             && work.status != WorkStatus::Unconfirmed

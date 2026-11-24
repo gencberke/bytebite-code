@@ -34,6 +34,17 @@ impl Engine {
         generation: Option<RuntimeGeneration>,
         event: ProviderEvent,
     ) {
+        self.ingest_runtime_event(session_id, turn_id, generation, event, true);
+    }
+
+    pub(super) fn ingest_runtime_event(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        generation: Option<RuntimeGeneration>,
+        event: ProviderEvent,
+        cessation_confirmed: bool,
+    ) {
         if let ProviderEvent::BackgroundTask { event } = event {
             if let Some(generation) = generation {
                 self.ingest_background_task(session_id, Some(turn_id), generation, event);
@@ -52,6 +63,10 @@ impl Engine {
                 })
             })
         {
+            return;
+        }
+        if let ProviderEvent::LeadingContinuation { observed_at } = &event {
+            self.note_leading_continuation(&mut state, session_id, turn_id, *observed_at);
             return;
         }
         if !matches!(event, ProviderEvent::VersionDetected { .. })
@@ -277,7 +292,7 @@ impl Engine {
                             runtime.request_close();
                         }
                         drop(state);
-                        self.ingest_for_runtime(
+                        self.ingest_runtime_event(
                             session_id,
                             turn_id,
                             generation,
@@ -287,6 +302,7 @@ impl Engine {
                                     detail: None,
                                 },
                             },
+                            false,
                         );
                     }
                     return;
@@ -489,7 +505,7 @@ impl Engine {
                         runtime.request_close();
                     }
                     drop(state);
-                    self.ingest_for_runtime(
+                    self.ingest_runtime_event(
                         session_id,
                         turn_id,
                         generation,
@@ -499,6 +515,7 @@ impl Engine {
                                 detail: None,
                             },
                         },
+                    false,
                     );
                     return;
                 }
@@ -578,6 +595,7 @@ impl Engine {
                     request,
                 });
             }
+            ProviderEvent::LeadingContinuation { .. } => unreachable!("handled before history ingestion"),
             ProviderEvent::Terminal { outcome } => {
                 let mut turn = turn.clone();
                 turn.status = match outcome {
@@ -609,6 +627,9 @@ impl Engine {
                         .usage = Some(usage);
                 }
                 turn.settled_at_ms = Some(now());
+                if let Some(changes) = Self::turn_changes_at_terminal(&state, session_id, turn_id, cessation_confirmed) {
+                    turn.changes = Some(changes);
+                }
                 let summary = summary.to_mut();
                 if turn.status != TurnStatus::Completed {
                     summary.queue = sphyrna_queue::hold_waiting(
@@ -685,6 +706,7 @@ impl Engine {
             }
             if terminal {
                 revoke(&mut state, session_id);
+                self.finish_turn_changes(&mut state, turn_id, cessation_confirmed);
                 self.settle_runtime_turn(&mut state, session_id, turn_id);
             }
             if let Some(request_id) = revoke_request.take()

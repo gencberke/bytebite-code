@@ -77,6 +77,8 @@ PRAGMA user_version=7;
 #[serde(rename_all = "camelCase")]
 pub(super) struct TurnHeader {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<sphyrna_contracts::TurnChanges>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background_task_id: Option<String>,
     #[serde(default)]
     pub origin: sphyrna_contracts::TurnOrigin,
@@ -104,6 +106,36 @@ pub(super) struct TurnHeader {
 }
 
 impl TurnHeader {
+    pub(super) fn valid_changes(&self) -> bool {
+        use sphyrna_contracts::TurnChanges;
+        match &self.changes {
+            Some(TurnChanges::Pending) => !self.status.is_active(),
+            Some(TurnChanges::Measured {
+                file_count,
+                additions,
+                deletions,
+                kind,
+                single_path,
+            }) => {
+                !self.status.is_active()
+                    && match file_count {
+                        0 => {
+                            *additions == 0
+                                && *deletions == 0
+                                && kind.is_none()
+                                && single_path.is_none()
+                        }
+                        1 => {
+                            kind.is_some()
+                                && single_path.as_ref().is_some_and(|path| !path.is_empty())
+                        }
+                        _ => kind.is_some() && single_path.is_none(),
+                    }
+            }
+            _ => true,
+        }
+    }
+
     pub(super) fn valid_failure_detail(&self) -> bool {
         self.failure_detail.as_deref().is_none_or(|detail| {
             self.status == TurnStatus::Failed
@@ -491,6 +523,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
         retire_field(tx, session, owner, "error")?;
     }
     let header = TurnHeader {
+        changes: turn.changes.clone(),
         background_task_id: turn.background_task_id.clone(),
         origin: turn.origin,
         automatic_restart_chain: turn.automatic_restart_chain.clone(),

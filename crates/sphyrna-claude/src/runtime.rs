@@ -30,7 +30,7 @@ pub struct Runtime {
     pub tasks: TaskFrames,
     pub task_origin_active: bool,
     pub playing_wake: bool,
-    wake: Option<(String, Value)>,
+    wake: Option<(String, Value, std::time::Instant)>,
 }
 impl Runtime {
     pub async fn spawn(
@@ -135,7 +135,7 @@ impl Runtime {
                             return false;
                         }
                         if let Some(task_id) = tasks.take_wake(&frame) {
-                            *wake = Some((task_id, frame));
+                            *wake = Some((task_id, frame, std::time::Instant::now()));
                             return true;
                         }
                         if frame["type"] == "control_request" {
@@ -163,8 +163,12 @@ impl Runtime {
         Ok(self.wake.is_some())
     }
 
+    pub fn wake_observed_at(&self) -> Option<std::time::Instant> {
+        self.wake.as_ref().map(|(_, _, observed_at)| *observed_at)
+    }
+
     pub fn take_wake_frame(&mut self) -> Option<Value> {
-        self.wake.take().map(|(_, frame)| frame)
+        self.wake.take().map(|(_, frame, _)| frame)
     }
 
     pub async fn idle_without_task_owner(&mut self) {
@@ -177,9 +181,10 @@ impl Runtime {
         let poll = Duration::from_millis(200);
         let mut monitor = tokio::time::interval_at(tokio::time::Instant::now() + poll, poll);
         loop {
-            if let Some((task_id, _)) = &self.wake {
+            if let Some((task_id, _, observed_at)) = &self.wake {
                 return RuntimeActivity::Continuation {
                     task_id: task_id.clone(),
+                    observed_at: *observed_at,
                 };
             }
             tokio::select! {
@@ -189,7 +194,7 @@ impl Runtime {
                     Err(error) => return RuntimeActivity::Exited(error),
                     Ok(frame) => {
                         if let Some(task_id) = self.tasks.take_wake(&frame) {
-                            self.wake = Some((task_id, frame));
+                            self.wake = Some((task_id, frame, std::time::Instant::now()));
                         } else if let Err(error) = self.refuse_idle_request(&frame).await {
                             return RuntimeActivity::Exited(error);
                         }
@@ -272,7 +277,7 @@ impl Runtime {
                     result = self.read() => result?,
                 };
                 if let Some(task_id) = self.tasks.take_wake(&frame) {
-                    self.wake = Some((task_id, frame));
+                    self.wake = Some((task_id, frame, std::time::Instant::now()));
                     return Ok(SettingResponse::Wake);
                 }
                 self.refuse_idle_request(&frame).await?;

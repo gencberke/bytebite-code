@@ -217,6 +217,7 @@ pub(super) fn verify_turn_header(
     if turn.id != row.id
         || turn.session_id != row.session_id
         || turn.position != row.position
+        || !turn.valid_changes()
         || !turn.valid_failure_detail()
         || turn
             .resolved_model
@@ -1002,6 +1003,7 @@ impl HistoryStore {
             value_epoch(value, &self.epoch);
         }
         Ok(TurnOverview {
+            changes: turn.changes.clone(),
             background_task_id: turn.background_task_id,
             origin: turn.origin,
             id: turn.id,

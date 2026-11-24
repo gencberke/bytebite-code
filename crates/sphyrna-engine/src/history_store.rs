@@ -353,6 +353,14 @@ impl HistoryStore {
             migrate_turn_origin(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         }
+        // Existing stores have no changes field. Index only pending measurements
+        // so startup can resolve orphaned captures without paging settled history.
+        connection
+            .execute_batch(
+                "CREATE INDEX IF NOT EXISTS paging_turn_changes_pending ON paging_turns(id)
+             WHERE json_valid(header) AND json_extract(header,'$.changes.status')='pending'",
+            )
+            .map_err(|error| error.to_string())?;
         // Unsent drafts are scoped to an application run. Queued and
         // message-owned files remain durable.
         let abandoned = super::attachments::collect_rows(

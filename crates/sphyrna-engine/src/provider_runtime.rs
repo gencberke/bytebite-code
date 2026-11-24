@@ -11,7 +11,7 @@ use sphyrna_provider::{
     background_task::BackgroundChannel,
     execution::{
         AttachmentClose, FollowupSettings, RuntimeActivity, RuntimeReuseKey, RuntimeTurnInput,
-        drive_runtime_turn, publish_terminal,
+        drive_runtime_turn,
     },
     protocol::{Outcome, ProviderEvent},
 };
@@ -142,6 +142,20 @@ impl Engine {
             .provider
             .runtime_reuse_key(&launch)
             .map(|key| LaunchIdentity { key, version });
+        let generation = state
+            .runtime(&session_id)
+            .map_or(launch.generation, |runtime| runtime.generation);
+        self.register_turn_changes(
+            state,
+            &session_id,
+            &id,
+            generation,
+            launch.workspace.clone(),
+            None,
+        );
+        if Self::storage_failed(state) {
+            return;
+        }
         let (controls, receive) = mpsc::unbounded_channel();
         let turn = RuntimeTurn {
             id: id.clone(),
@@ -191,6 +205,7 @@ impl Engine {
         turn: RuntimeTurn,
     ) {
         let generation = admitted.launch.generation;
+        state.turn_changes.bind_generation(&turn.id, generation);
         let provider_instance = admitted.launch.provider_instance.clone();
         let check_generation = admitted.check_generation;
         let wake = Arc::new(Notify::new());
@@ -348,6 +363,9 @@ impl Engine {
         let mut close_received = false;
         'turns: loop {
             let (turn_id, input, controls) = turn;
+            if matches!(input, RuntimeTurnInput::Prompt(_)) {
+                Self::capture_turn_before(&engine, &session_id, &turn_id, generation).await;
+            }
             let prompt_engine = engine.clone();
             let prompt_session = session_id.clone();
             let prompt_turn = turn_id.clone();
@@ -364,11 +382,17 @@ impl Engine {
             let observer = first_observer.take().unwrap_or_else(|| {
                 super::measurement::TurnObserver::new(&session_id, &turn_id, &workspace)
             });
-            let ingest = |event| {
+            let ingest = |event, confirmed| {
                 #[cfg(feature = "measure")]
                 observer.observe(&event);
                 if let Some(inner) = engine.upgrade() {
-                    Self(inner).ingest_for_runtime(&session_id, &turn_id, Some(generation), event);
+                    Self(inner).ingest_runtime_event(
+                        &session_id,
+                        &turn_id,
+                        Some(generation),
+                        event,
+                        confirmed,
+                    );
                 }
             };
             let (end, reusable) = {
@@ -387,7 +411,7 @@ impl Engine {
                 loop {
                     tokio::select! {
                         biased;
-                        Some(event) = receiver.recv() => ingest(event),
+                        Some(event) = receiver.recv() => ingest(event, true),
                         end = &mut drive => break end,
                     }
                 }
@@ -395,28 +419,31 @@ impl Engine {
             if !reusable && let Some(inner) = engine.upgrade() {
                 Self(inner).mark_attachment_closing(&session_id, generation, false);
             }
-            match end {
-                Ok(Some(terminal)) => publish_terminal(terminal, &sender),
-                Ok(None) => {
-                    let _ = sender.send(ProviderEvent::Terminal {
-                        outcome: Outcome::Failed {
-                            message: "Provider ended without a terminal event".into(),
+            // Buffered adapter events precede the outcome returned by the driver.
+            while let Ok(event) = receiver.try_recv() {
+                ingest(event, true);
+            }
+            let (outcome, confirmed) = match end {
+                Ok(Some(terminal)) => {
+                    if let Some(usage) = terminal.usage {
+                        ingest(ProviderEvent::UsageFinalized { usage }, true);
+                    }
+                    (terminal.outcome, terminal.cessation_confirmed)
+                }
+                other => {
+                    let message = other
+                        .err()
+                        .unwrap_or_else(|| "Provider ended without a terminal event".into());
+                    (
+                        Outcome::Failed {
+                            message,
                             detail: None,
                         },
-                    });
+                        false,
+                    )
                 }
-                Err(message) => publish_terminal(
-                    Outcome::Failed {
-                        message,
-                        detail: None,
-                    }
-                    .into(),
-                    &sender,
-                ),
-            }
-            while let Ok(event) = receiver.try_recv() {
-                ingest(event);
-            }
+            };
+            ingest(ProviderEvent::Terminal { outcome }, confirmed);
 
             if !reusable || close_received {
                 break;
@@ -503,8 +530,8 @@ impl Engine {
                         let Some(inner) = engine.upgrade() else { break 'turns };
                         let engine = Self(inner);
                         match activity {
-                            RuntimeActivity::Continuation { task_id } => {
-                                match engine.admit_provider_continuation(&session_id, generation, &task_id) {
+                            RuntimeActivity::Continuation { task_id, observed_at } => {
+                                match engine.admit_provider_continuation(&session_id, generation, &task_id, observed_at) {
                                     super::provider_continuation::Admission::Started(id, controls) => {
                                         break 'idle_result (id, RuntimeTurnInput::Continuation, controls);
                                     }
@@ -546,6 +573,7 @@ impl Engine {
     ) -> bool {
         self.0.lock_state().is_ok_and(|state| {
             !state.closing
+                && !Self::storage_failed(&state)
                 && state.runtime(session).is_some_and(|runtime| {
                     runtime.generation == generation
                         && runtime.shutdown.is_some()
@@ -781,7 +809,7 @@ impl Engine {
         generation: RuntimeGeneration,
         message: String,
     ) {
-        self.ingest_for_runtime(
+        self.ingest_runtime_event(
             id,
             turn,
             Some(generation),
@@ -791,6 +819,7 @@ impl Engine {
                     detail: None,
                 },
             },
+            false,
         );
     }
 
@@ -889,6 +918,9 @@ impl Engine {
             {
                 break;
             }
+        }
+        if !cleanup_failed && error.is_none() {
+            Self::close_unconfirmed_change_windows(&mut state, id, generation);
         }
         let mut runtime = state.take_runtime(id).expect("generation was checked");
         state.finishing_runtimes.retain(|task| !task.is_finished());

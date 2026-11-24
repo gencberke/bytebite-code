@@ -41,6 +41,7 @@ mod session_state;
 mod session_title;
 mod shared_runtime;
 mod steering;
+mod turn_changes;
 mod turn_start;
 mod usage_history;
 mod usage_limits;
@@ -153,6 +154,7 @@ impl std::fmt::Display for RuntimeRecovery {
 /// All engine state behind the one engine lock, grouped by what it is. Unit
 /// tests reach some fields directly, so the groups are sections, not nested types.
 struct State {
+    turn_changes: turn_changes::TurnChangesState,
     // Store: the history connection, the published sequence and storage health.
     store: Option<HistoryStore>,
     epoch: String,
@@ -294,6 +296,7 @@ impl State {
                 self.projects.remove(project_id);
             }
             EntityUpdate::SessionRemoved { session_id } => {
+                self.turn_changes.cancel_session(session_id);
                 self.sessions.remove(session_id);
                 self.order.retain(|id| id != session_id);
                 if self.selected_session.as_ref() == Some(session_id) {
@@ -324,6 +327,14 @@ impl State {
                     .sessions
                     .get_mut(session_id)
                     .ok_or("Session is missing")?;
+                if session
+                    .detail
+                    .turns
+                    .last()
+                    .is_some_and(|latest| latest.position > turn.position)
+                {
+                    return Ok(());
+                }
                 session.turn(turn.clone());
                 if !turn.status.is_active() {
                     session.discard_completed();
@@ -402,6 +413,7 @@ pub(crate) const ENGINE_FAILED: &str =
 /// A command panicked without holding the engine lock; engine state is intact.
 const COMMAND_FAILED: &str = "An internal error stopped this command; try it again.";
 struct Inner {
+    turn_checkpoint_store: Option<sphyrna_checkpoint::TurnCheckpointStore>,
     state: measurement::EngineLock<State>,
     #[cfg(test)]
     queue_start_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -789,6 +801,7 @@ impl Engine {
             .map(|store| store.epoch.clone())
             .unwrap_or_else(|_| id());
         let mut state = State {
+            turn_changes: Default::default(),
             store: None,
             epoch,
             sequence: 0,
@@ -881,7 +894,14 @@ impl Engine {
         });
         let recover_runtimes =
             (!owned.is_empty() && state.store.is_some()).then(|| state.providers.clone());
+        let turn_checkpoint_store = state
+            .store
+            .as_ref()
+            .filter(|_| state.storage.is_some())
+            .and_then(|store| store.path.parent())
+            .and_then(|directory| sphyrna_checkpoint::TurnCheckpointStore::open(directory).ok());
         let engine = Self(Arc::new(Inner {
+            turn_checkpoint_store,
             state: measurement::EngineLock::new(state),
             #[cfg(test)]
             queue_start_hook: Mutex::new(None),
@@ -2951,6 +2971,8 @@ impl Engine {
                 self.stop_steer(state, &session_id);
                 if let Some(turn) = state.runtime_turn(&session_id) {
                     let _ = turn.controls.send(ProviderControl::Interrupt);
+                    let turn_id = turn.id.clone();
+                    state.turn_changes.interrupt_before(&turn_id);
                 }
             }
             Effect::Answer {
@@ -3017,6 +3039,7 @@ impl Engine {
                 Err(poisoned) => (poisoned.into_inner(), true),
             };
             state.closing = true;
+            state.turn_changes.cancel_all();
             // Provider writes are revoked before the recovery transition; the
             // rest of each Session's live work stops after it.
             for live in state.live.values() {
@@ -3253,6 +3276,7 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
             if turn.status.is_active() {
                 let mut turn = turn.clone();
                 turn.status = TurnStatus::Interrupted;
+                turn.changes = turn_changes::lost_boundary(turn.changes);
                 turn.error = Some(notice.into());
                 turn.settled_at_ms = Some(now());
                 close_requests(session, &turn.id, RequestStatus::Expired, &mut changes);

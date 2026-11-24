@@ -478,8 +478,22 @@ impl Engine {
                 _ => None,
             })
             .collect();
+        let writers: std::collections::HashSet<_> = updates
+            .iter()
+            .filter_map(|update| match update {
+                EntityUpdate::BackgroundTaskChanged { record, .. }
+                    if record.task.state.is_live() =>
+                {
+                    Some(record.task.turn_id.clone().unwrap_or_default())
+                }
+                _ => None,
+            })
+            .collect();
         if !self.transition(state, updates, None, true) {
             return;
+        }
+        for origin in writers {
+            self.background_writer_observed(state, session, &origin);
         }
         let running = state
             .store
