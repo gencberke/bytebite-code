@@ -75,20 +75,29 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     const turns = [...element.querySelectorAll<HTMLElement>('[data-turn-id]')]
     const turn = turns.find((row) => row.getBoundingClientRect().bottom > top)
     if (!turn?.dataset.turnId) return
-    const item = [...turn.querySelectorAll<HTMLElement>('[data-item-id]')].find((row) => {
+    const row = [
+      ...turn.querySelectorAll<HTMLElement>('[data-item-id], [data-request-id], [data-question-receipt]')
+    ].find((row) => {
       const box = row.getBoundingClientRect()
       return box.height > 0 && box.bottom > top
     })
-    const entry = [...(item?.querySelectorAll<HTMLElement>('[data-history-entry]') ?? [])].find((row) => {
-      const box = historyEntryBounds(row)
-      return box.bottom > top && box.height > 0
-    })
+    const itemId = row?.dataset.itemId
+    const entries = [...(row?.querySelectorAll<HTMLElement>('[data-history-entry]') ?? [])]
+    // In a receipt, prefer the answer or selected label at the reading position
+    // over its enclosing receipt marker. Keep the receipt itself as the fallback.
+    let entry = itemId ? undefined : (row?.closest<HTMLElement>('[data-history-entry]') ?? undefined)
+    for (const candidate of entries) {
+      const box = historyEntryBounds(candidate)
+      if (box.bottom <= top || box.height <= 0) continue
+      if (itemId || !entry || box.top <= top) entry = candidate
+      if (itemId || box.top > top) break
+    }
     anchor.current = {
       turnId: turn.dataset.turnId,
-      itemId: item?.dataset.itemId,
+      itemId,
       entryId: entry?.dataset.historyEntry,
       entryOffset: entry ? historyEntryBounds(entry).top - top : undefined,
-      offset: (item ?? turn).getBoundingClientRect().top - top,
+      offset: (row ?? turn).getBoundingClientRect().top - top,
       turnOffset: turn.getBoundingClientRect().top - top
     }
   }, [])

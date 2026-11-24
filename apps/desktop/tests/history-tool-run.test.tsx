@@ -60,6 +60,8 @@ type Script = {
   empty?: [number, number]
   /** The Turn has settled, so its work opens at the first page and nothing follows it. */
   settled?: boolean
+  /** An assistant reply separates the commands at this position. */
+  separator?: number
 }
 
 async function openTurn(script: Script) {
@@ -113,7 +115,12 @@ async function openTurn(script: Script) {
     sessionId: 'session',
     parentId: 'turn',
     collectionRevision: null,
-    entries: Array.from({ length: Math.max(0, to - from) }, (_, index) => item(from + index)),
+    entries: Array.from({ length: Math.max(0, to - from) }, (_, index) => {
+      const row = item(from + index)
+      return row.position === script.separator
+        ? { ...row, kind: 'assistantMessage', text: text(`${row.id}:text`, 'Between commands'), work: null }
+        : row
+    }),
     beforeCursor: to > from ? `before:${from}` : null,
     afterCursor: to > from ? `after:${to}` : null,
     hasOlder: from > 0,
@@ -257,6 +264,12 @@ async function openTurn(script: Script) {
       .filter((row) => row.top + ROW > 0 && row.top < VIEW)
   return {
     settle,
+    headers: () => [...container.querySelectorAll('[data-slot="tool-run"] > span > button')],
+    async load(window: HistoryWindow) {
+      await React.act(async () => {
+        assert.equal(await items.request(window), true)
+      })
+    },
     reads,
     inView,
     readsOf: (kind: string) =>
@@ -456,6 +469,36 @@ test('a page read just below the view stays resident while it is within reach', 
     assert.ok(down.reached && down.reads.length, 'the released pages are read again on the way down')
     assert.equal(new Set(up.reads).size, up.reads.length, `each page above is read once: ${up.reads}`)
     assert.ok(up.reached)
+  } finally {
+    await turn.close()
+  }
+})
+
+test('tool runs on either side of an unread reply keep distinct identities when it loads', async (t) => {
+  const errors = t.mock.method(console, 'error', () => {})
+  const turn = await openTurn({
+    total: 110,
+    settled: true,
+    separator: 50,
+    resident: [
+      { kind: 'before', cursor: 'before:4' },
+      { kind: 'after', cursor: 'after:104' }
+    ]
+  })
+  try {
+    assert.ok(!turn.resident().includes(50), 'the separator starts outside both retained ranges')
+    const before = turn.headers()
+    await turn.load({ kind: 'after', cursor: 'after:4' })
+    assert.ok(turn.resident().includes(50), 'the gap read reveals the assistant reply')
+    const after = turn.headers()
+    assert.equal(after.length, 2, 'the loaded reply separates the two runs')
+    const keyWarnings = errors.mock.calls
+      .map(({ arguments: args }) => args.map(String).join(' '))
+      .filter((message) => /same key/i.test(message))
+    assert.deepEqual(
+      { before: before.length, stable: after.map((header, index) => header === before[index]), keyWarnings },
+      { before: 2, stable: [true, true], keyWarnings: [] }
+    )
   } finally {
     await turn.close()
   }

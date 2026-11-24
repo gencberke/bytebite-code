@@ -245,8 +245,9 @@ can share one measured height at the matching width and font size, if
 the block has no horizontal overflow. Wrapped output keeps its actual scroll
 range. Completing an already open output does not remeasure its blocks.
 For a settled, wrapped command log the view may retain the measured block heights of its most recently opened output. A run that shares one height needs only its bounds and that measurement on reopen. Reuse requires the same text identity, revision, dropped-byte count, column width and type size. The cache holds no output text or DOM. Resizing or changing type size restores natural layout when the measured dimensions no longer apply.
-A ready append carries the matching dropped-byte count while the visible row
-waits for its next frame.
+A ready append and its matching dropped-byte count reach the visible row
+together, on the row's next frame; until then the row shows the previous body
+and count, never one without the other.
 The Engine updates the affected live text descriptor in place and publishes its
 prior revision with the fragment. Other fields retain their current descriptors.
 A streamed fragment re-renders only its own row: the collection around it renders
@@ -264,7 +265,9 @@ keeps the revealed blocks mounted and paces only newly arriving text. Definition
 meaning crosses blocks still require the whole document.
 
 When the engine identifies the final assistant Item, its mounted reply can move
-from Work to the answer slot with the same Markdown and surviving focus. The
+from Work to the answer slot with the same Markdown and surviving focus. A reply
+that is not the final answer stays mounted, with its focus, in expanded Work
+when its Turn settles. The
 settled controls use the authoritative Turn descriptor. Cold answers load directly
 from that descriptor. On long replies, unchanged plain paragraphs keep their
 measured heights during the move so WebKit can skip offscreen line layout at the
@@ -290,7 +293,11 @@ decoder/JSON and DOM/parser allocations are measured separately from this cache;
 the accounting does not promise an exact heap or peak process size.
 
 A same-Session/epoch resync keeps the frozen display until the bounded anchor
-Turn and nested Item/file window are ready. Exact ready bodies in that window
+Turn and nested Item/file window are ready, or the Request, question and
+selection window when the reader was inside a receipt. The replacement is
+admitted against its own allowance of the same limits while the frozen display
+still holds its rows; the two share the transport and construction slots, and
+retirement leaves one retained cache within the limits. Exact ready bodies in that window
 can transfer after the old owner releases its charge; mismatched revisions use
 normal reads. A transferred body that no mounted reader claims once the
 replacement's mounting effects have run (its Turn folded during the gap)

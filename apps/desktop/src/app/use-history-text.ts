@@ -21,7 +21,7 @@ export function useHistoryText(
   sequence: number,
   enabled = true,
   completed = false,
-  paused = false
+  deferAppend = false
 ) {
   const key = value.textRef.id
   const inline = enabled && value.complete
@@ -30,8 +30,8 @@ export function useHistoryText(
   const [attempt, setAttempt] = useState(0)
   const leaseRef = useRef<MountedLease | undefined>(undefined)
   const accepted = useRef<AcceptedTextLineage | undefined>(undefined)
-  const pausedRef = useRef(paused)
-  pausedRef.current = paused
+  const deferAppendRef = useRef(deferAppend)
+  deferAppendRef.current = deferAppend
   const retry = useCallback(() => {
     if (leaseRef.current?.view === view && leaseRef.current.key === key) leaseRef.current.lease.retry()
     else setAttempt((value) => value + 1)
@@ -77,9 +77,9 @@ export function useHistoryText(
       const nextReady = readyRevision(next)
       const liveAppend = nextReady !== undefined && previousReady !== undefined && next.appendFrom === previousReady
       previousReady = nextReady
-      // Covered rows read the live lease at bounded checkpoints and synchronously on uncover.
+      // The row scheduler publishes the descriptor and reads the advanced lease together.
       // Hydration, replacement and errors still wake immediately.
-      if (pausedRef.current && liveAppend) return
+      if (deferAppendRef.current && liveAppend) return
       setCurrent({ view, key, lease })
     }
     const unsubscribe = lease.subscribe(update)

@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
-import type { HistoryItem, HistoryPage, HistoryTextValue, TurnOverview } from '../src/generated/contracts'
+import type {
+  HistoryItem,
+  HistoryPage,
+  HistoryTextChunk,
+  HistoryTextValue,
+  TurnOverview
+} from '../src/generated/contracts'
 import type { HistoryReader } from '../src/app-source/history-reader'
 
 /**
@@ -45,7 +51,26 @@ type Fiber = {
 const PERFORMED_WORK = 1
 const FUNCTION_TAGS = new Set([0, 11, 14, 15])
 
-test('streaming into one message renders that message and nothing around it', async () => {
+// React keeps the first DevTools hook it sees. Route each commit to the mounted test.
+let recordCommit: ((fiber: Fiber) => void) | undefined
+const renderHook = {
+  supportsFiber: true,
+  isDisabled: false,
+  renderers: new Map(),
+  inject: () => 1,
+  checkDCE() {},
+  onScheduleFiberRoot() {},
+  onCommitFiberUnmount() {},
+  onPostCommitFiberRoot() {},
+  onCommitFiberRoot(_id: number, root: { current: Fiber }) {
+    recordCommit?.(root.current)
+  }
+}
+
+async function openHistory(
+  entries = Array.from({ length: ROWS }, (_, position) => item(position)),
+  readText?: HistoryReader['text']
+) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const window = dom.window
   class ResizeObserverStub {
@@ -72,39 +97,32 @@ test('streaming into one message renders that message and nothing around it', as
   // already held (subtrees React skips keep their previous fibers, flags included).
   let previous = new Set<Fiber>()
   let renders: Array<{ name: string; itemId?: string }> = []
-  const hook = {
-    supportsFiber: true,
-    isDisabled: false,
-    renderers: new Map(),
-    inject: () => 1,
-    checkDCE() {},
-    onScheduleFiberRoot() {},
-    onCommitFiberUnmount() {},
-    onPostCommitFiberRoot() {},
-    onCommitFiberRoot(_id: number, root: { current: Fiber }) {
-      const seen = new Set<Fiber>()
-      const stack: Fiber[] = root.current.child ? [root.current.child] : []
-      while (stack.length) {
-        const fiber = stack.pop()!
-        if (fiber.sibling) stack.push(fiber.sibling)
-        if (fiber.child) stack.push(fiber.child)
-        if (!FUNCTION_TAGS.has(fiber.tag)) continue
-        seen.add(fiber)
-        if (previous.has(fiber) || !(fiber.flags & PERFORMED_WORK)) continue
-        const type = fiber.type as { name?: string; displayName?: string; type?: { name?: string } } | undefined
-        const name = type?.displayName ?? type?.name ?? type?.type?.name ?? '?'
-        const props = fiber.memoizedProps
-        const value = props?.item as HistoryItem | undefined
-        renders.push({ name, itemId: value?.id })
-      }
-      previous = seen
+  recordCommit = (root) => {
+    const seen = new Set<Fiber>()
+    const stack: Fiber[] = root.child ? [root.child] : []
+    while (stack.length) {
+      const fiber = stack.pop()!
+      if (fiber.sibling) stack.push(fiber.sibling)
+      if (fiber.child) stack.push(fiber.child)
+      if (!FUNCTION_TAGS.has(fiber.tag)) continue
+      seen.add(fiber)
+      if (previous.has(fiber) || !(fiber.flags & PERFORMED_WORK)) continue
+      const type = fiber.type as { name?: string; displayName?: string; type?: { name?: string } } | undefined
+      const name = type?.displayName ?? type?.name ?? type?.type?.name ?? '?'
+      const props = fiber.memoizedProps
+      const value = props?.item as HistoryItem | undefined
+      renders.push({ name, itemId: value?.id })
     }
+    previous = seen
   }
   const globals = new Map<string, unknown>([
     ['window', window],
     ['document', window.document],
     ['navigator', window.navigator],
     ['HTMLElement', window.HTMLElement],
+    ['Element', window.Element],
+    ['Node', window.Node],
+    ['CustomEvent', window.CustomEvent],
     ['DOMRect', window.DOMRect],
     ['customElements', window.customElements],
     ['MutationObserver', window.MutationObserver],
@@ -113,7 +131,7 @@ test('streaming into one message renders that message and nothing around it', as
     ['requestAnimationFrame', requestAnimationFrame],
     ['cancelAnimationFrame', cancelAnimationFrame],
     ['IS_REACT_ACT_ENVIRONMENT', true],
-    ['__REACT_DEVTOOLS_GLOBAL_HOOK__', hook]
+    ['__REACT_DEVTOOLS_GLOBAL_HOOK__', renderHook]
   ])
   const saved = new Map<string, PropertyDescriptor | undefined>()
   for (const [name, value] of globals) {
@@ -124,6 +142,7 @@ test('streaming into one message renders that message and nothing around it', as
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { SessionView } = await import('../src/components/session-view/session-view')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
   const { HistoryWork } = await import('../src/screens/history-work')
   const { SessionHistoryState } = await import('../src/app/session-history-state')
   const { HistoryCacheBudget, HistoryReadPool } = await import('../src/app/history-cache-budget')
@@ -134,9 +153,9 @@ test('streaming into one message renders that message and nothing around it', as
     sessionId: 'session',
     parentId: 'turn',
     collectionRevision: null,
-    entries: Array.from({ length: ROWS }, (_, position) => item(position)),
+    entries,
     beforeCursor: 'before:0',
-    afterCursor: `after:${ROWS}`,
+    afterCursor: `after:${entries.length}`,
     hasOlder: false,
     hasNewer: false
   }
@@ -144,7 +163,8 @@ test('streaming into one message renders that message and nothing around it', as
     async items() {
       await setImmediate()
       return page
-    }
+    },
+    text: readText
   } as unknown as HistoryReader
   const history = new SessionHistoryState(
     reader,
@@ -156,6 +176,47 @@ test('streaming into one message renders that message and nothing around it', as
     () => {},
     () => {}
   )
+  const container = window.document.getElementById('root')!
+  const root = createRoot(container)
+  return {
+    React,
+    act: React.act,
+    window,
+    root,
+    container,
+    history,
+    runFrame,
+    renders: () => renders,
+    clearRenders: () => {
+      renders = []
+    },
+    async close() {
+      await React.act(async () => root.unmount())
+      history.close()
+      recordCommit = undefined
+      for (const [name, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+        else Reflect.deleteProperty(globalThis, name)
+      }
+      window.close()
+    },
+    async render(work: React.ReactNode) {
+      await React.act(async () => {
+        root.render(
+          <TooltipProvider>
+            <SessionView composer={null} timeline={work} />
+          </TooltipProvider>
+        )
+      })
+      for (let round = 0; round < 10; round++) await React.act(() => setImmediate())
+    },
+    HistoryWork
+  }
+}
+
+test('streaming into one message renders that message and nothing around it', async () => {
+  const view = await openHistory()
+  const { React, act, window, container, history, runFrame, clearRenders, HistoryWork } = view
   const turn = {
     id: 'turn',
     sessionId: 'session',
@@ -163,22 +224,12 @@ test('streaming into one message renders that message and nothing around it', as
     status: 'working',
     finalAssistantMessage: null
   } as unknown as TurnOverview
-  const container = window.document.getElementById('root')!
-  const root = createRoot(container)
   try {
-    await React.act(async () => {
-      root.render(
-        <SessionView
-          composer={null}
-          timeline={
-            <div data-turn-id="turn">
-              <HistoryWork history={history} turn={turn} active />
-            </div>
-          }
-        />
-      )
-    })
-    for (let round = 0; round < 10; round++) await React.act(() => setImmediate())
+    await view.render(
+      <div data-turn-id="turn">
+        <HistoryWork history={history} turn={turn} active />
+      </div>
+    )
     const row = () => container.querySelector(`[data-item-id="${target}"]`)?.textContent ?? ''
     // The Turn's user message heads the Turn, not its work.
     assert.equal(container.querySelectorAll('[data-item-id]').length, ROWS - 1, 'every resident answer is displayed')
@@ -196,51 +247,54 @@ test('streaming into one message renders that message and nothing around it', as
         trimStartBytes: 0,
         outputDroppedBytes: null
       })
-    const own = () => renders.filter((entry) => entry.name === 'HistoryMessage' && entry.itemId === target).length
+    const own = () =>
+      view.renders().filter((entry) => entry.name === 'HistoryMessage' && entry.itemId === target).length
 
-    renders = []
+    clearRenders()
     let streamed = `answer ${ROWS - 1}`
     const fragments = 12
     for (let index = 0; index < fragments; index++) {
-      await React.act(async () => {
+      await act(async () => {
         append(index, ` part ${index}`)
         runFrame()
       })
     }
     assert.ok(row().endsWith(` part ${fragments - 1}`), `the streamed row shows its latest text: ${row()}`)
-    const collection = renders.filter((entry) => ['HistoryCollection', 'WorkRows', 'HistoryWork'].includes(entry.name))
+    const collection = view
+      .renders()
+      .filter((entry) => ['HistoryCollection', 'WorkRows', 'HistoryWork'].includes(entry.name))
     assert.deepEqual(collection, [], 'the Turn collection does not render for a fragment')
-    const siblings = renders.filter((entry) => entry.itemId && entry.itemId !== target)
+    const siblings = view.renders().filter((entry) => entry.itemId && entry.itemId !== target)
     assert.deepEqual(siblings, [], 'no sibling row renders for a fragment')
     assert.equal(own(), fragments, 'with a frame between fragments, the message renders once per fragment')
 
     // Many fragments within one frame render once, with the latest text.
-    renders = []
-    await React.act(async () => {
+    clearRenders()
+    await act(async () => {
       for (let index = fragments; index < fragments * 2; index++) append(index, ` burst ${index}`)
     })
     assert.equal(own(), 0, 'fragments wait for the next frame')
-    await React.act(async () => runFrame())
+    await act(async () => runFrame())
     assert.equal(own(), 1, 'fragments within one frame render the message once')
     assert.ok(row().endsWith(` burst ${fragments * 2 - 1}`), `the frame shows the latest text: ${row()}`)
 
     // A window that draws no frames (hidden or covered) still shows streamed text, a little later.
-    renders = []
-    await React.act(async () => {
+    clearRenders()
+    await act(async () => {
       append(fragments * 2, ' unseen')
     })
     assert.equal(own(), 0, 'a fragment first waits for a frame')
-    await React.act(() => new Promise((resolve) => setTimeout(resolve, 150)))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)))
     assert.equal(own(), 1, 'without frames the fragment renders after a short wait')
     assert.ok(row().endsWith(' unseen'), `the wait shows the latest text: ${row()}`)
-    renders = []
-    await React.act(async () => runFrame())
+    clearRenders()
+    await act(async () => runFrame())
     assert.equal(own(), 0, 'the frame requested with it was dropped')
 
     // A hidden window renders each fragment at once: it draws no frames and slows its timers.
-    renders = []
+    clearRenders()
     Object.defineProperty(window.document, 'hidden', { configurable: true, value: true })
-    await React.act(async () => {
+    await act(async () => {
       append(fragments * 2 + 1, ' hidden')
     })
     Reflect.deleteProperty(window.document, 'hidden')
@@ -248,8 +302,8 @@ test('streaming into one message renders that message and nothing around it', as
     assert.ok(row().endsWith(' hidden'), `the hidden window shows the latest text: ${row()}`)
 
     // A fragment still waiting for its frame does not delay the completed message.
-    renders = []
-    await React.act(async () => {
+    clearRenders()
+    await act(async () => {
       append(fragments * 2 + 2, ' last')
       history.event(10 + fragments * 2 + 3, {
         kind: 'itemChanged',
@@ -263,20 +317,14 @@ test('streaming into one message renders that message and nothing around it', as
     })
     assert.ok(own() >= 1, 'the completed message renders without waiting for a frame')
     assert.ok(row().endsWith(' last'), `the completed message shows its final text: ${row()}`)
-    renders = []
-    await React.act(async () => {
+    clearRenders()
+    await act(async () => {
       runFrame()
       await new Promise((resolve) => setTimeout(resolve, 150))
     })
     assert.equal(own(), 0, 'the waiting frame and wait were dropped with the completed render')
   } finally {
-    await React.act(async () => root.unmount())
-    history.close()
-    for (const [name, descriptor] of saved) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
-      else Reflect.deleteProperty(globalThis, name)
-    }
-    window.close()
+    await view.close()
   }
 })
 
@@ -290,31 +338,21 @@ test('covered streaming crosses inline preview into leased text and shows the co
   window.HTMLElement.prototype.scrollTo = function () {}
   let previous = new Set<Fiber>()
   let renders = 0
-  const hook = {
-    supportsFiber: true,
-    isDisabled: false,
-    renderers: new Map(),
-    inject: () => 1,
-    checkDCE() {},
-    onScheduleFiberRoot() {},
-    onCommitFiberUnmount() {},
-    onPostCommitFiberRoot() {},
-    onCommitFiberRoot(_id: number, root: { current: Fiber }) {
-      const seen = new Set<Fiber>()
-      const stack: Fiber[] = root.current.child ? [root.current.child] : []
-      while (stack.length) {
-        const fiber = stack.pop()!
-        if (fiber.sibling) stack.push(fiber.sibling)
-        if (fiber.child) stack.push(fiber.child)
-        if (!FUNCTION_TAGS.has(fiber.tag)) continue
-        seen.add(fiber)
-        if (previous.has(fiber) || !(fiber.flags & PERFORMED_WORK)) continue
-        const type = fiber.type as { name?: string; displayName?: string; type?: { name?: string } } | undefined
-        const name = type?.displayName ?? type?.name ?? type?.type?.name ?? '?'
-        if (name === 'HistoryMessage') renders++
-      }
-      previous = seen
+  recordCommit = (root) => {
+    const seen = new Set<Fiber>()
+    const stack: Fiber[] = root.child ? [root.child] : []
+    while (stack.length) {
+      const fiber = stack.pop()!
+      if (fiber.sibling) stack.push(fiber.sibling)
+      if (fiber.child) stack.push(fiber.child)
+      if (!FUNCTION_TAGS.has(fiber.tag)) continue
+      seen.add(fiber)
+      if (previous.has(fiber) || !(fiber.flags & PERFORMED_WORK)) continue
+      const type = fiber.type as { name?: string; displayName?: string; type?: { name?: string } } | undefined
+      const name = type?.displayName ?? type?.name ?? type?.type?.name ?? '?'
+      if (name === 'HistoryMessage') renders++
     }
+    previous = seen
   }
   const globals = new Map<string, unknown>([
     ['window', window],
@@ -329,7 +367,7 @@ test('covered streaming crosses inline preview into leased text and shows the co
     ['requestAnimationFrame', window.requestAnimationFrame.bind(window)],
     ['cancelAnimationFrame', window.cancelAnimationFrame.bind(window)],
     ['IS_REACT_ACT_ENVIRONMENT', true],
-    ['__REACT_DEVTOOLS_GLOBAL_HOOK__', hook]
+    ['__REACT_DEVTOOLS_GLOBAL_HOOK__', renderHook]
   ])
   const saved = new Map<string, PropertyDescriptor | undefined>()
   for (const [name, value] of globals) {
@@ -476,10 +514,260 @@ test('covered streaming crosses inline preview into leased text and shows the co
   } finally {
     await React.act(async () => root.unmount())
     history.close()
+    recordCommit = undefined
     for (const [name, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor)
       else Reflect.deleteProperty(globalThis, name)
     }
     window.close()
+  }
+})
+
+for (const kind of ['reply', 'command output'] as const) {
+  test(`a hydrated ${kind} renders at most once per frame and copies the settled body`, async (t) => {
+    const isReply = kind === 'reply'
+    const id = 'streamed'
+    const field = isReply ? 'text' : 'output'
+    const textId = `${id}:${field}`
+    let body = 'An initial line with **literal** Markdown and ✓.\n'.repeat(24)
+    let revision = 0
+    const encoder = new TextEncoder()
+    const descriptor = (): HistoryTextValue => ({
+      preview: body.slice(0, 200),
+      complete: false,
+      byteLength: String(encoder.encode(body).byteLength),
+      textRef: { id: textId, revision: String(revision) }
+    })
+    const user = item(0)
+    const stream: HistoryItem = {
+      ...item(1),
+      id,
+      kind: isReply ? 'assistantMessage' : 'commandExecution',
+      completed: false,
+      text: isReply ? descriptor() : text(`${id}:text`, ''),
+      work: isReply
+        ? null
+        : {
+            title: text(`${id}:title`, 'pnpm check'),
+            status: 'running',
+            output: descriptor(),
+            outputDroppedBytes: 0,
+            changeCount: 0
+          }
+    }
+    const view = await openHistory([user, stream], async (_session, textRef): Promise<HistoryTextChunk> => {
+      assert.deepEqual(textRef, descriptor().textRef)
+      const total = descriptor().byteLength
+      return {
+        epoch: 'epoch',
+        sequence: 1 + revision,
+        sessionId: 'session',
+        textRef,
+        startByte: '0',
+        endByte: total,
+        totalBytes: total,
+        text: body,
+        beforeCursor: null,
+        afterCursor: null,
+        hasEarlier: false,
+        hasLater: false
+      }
+    })
+    const { React, act, window, container, history, runFrame } = view
+    const { HistoryTurn } = await import('../src/screens/history-turn')
+    const { TimelineDetailContext } = await import('../src/components/session-timeline/timeline-detail')
+    let copied: string | undefined
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: {
+        async writeText(value: string) {
+          copied = value
+        }
+      }
+    })
+    const turn = {
+      id: 'turn',
+      sessionId: 'session',
+      position: 0,
+      status: 'working',
+      startedAtMs: 1,
+      settledAtMs: null,
+      userMessage: user,
+      modelId: text('model', 'Codex'),
+      itemCount: 2,
+      finalAssistantMessage: null
+    } as unknown as TurnOverview
+    const render = (next: TurnOverview) =>
+      view.render(
+        <TimelineDetailContext.Provider value={{ reasoning: 'folded', toolCalls: 'open', commandOutput: 'open' }}>
+          <HistoryTurn history={history} turn={next} active={next.status === 'working'} modelLabel={(id) => id} />
+        </TimelineDetailContext.Provider>
+      )
+    const visible = () =>
+      container.querySelector(
+        isReply
+          ? '[data-slot="assistant-message"] [data-slot="chat-markdown"]'
+          : '[data-item-id="streamed"] pre:last-child'
+      )?.textContent
+    try {
+      await render(turn)
+      assert.match(visible() ?? '', /Markdown and ✓/, 'the incomplete preview has been hydrated')
+      assert.equal(visible()?.match(/Markdown and ✓/g)?.length, 24, 'the body includes lines outside the preview')
+      const bodyRenders = () =>
+        view.renders().filter(({ name }) => name === (isReply ? 'AssistantMessage' : 'ToolDetailContent')).length
+      view.clearRenders()
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      // Separate commits model separately delivered engine events before the next paint.
+      for (const fragment of ['\nFirst signed ✓', '\nSecond', '\nFinal tail  ']) {
+        await act(async () => {
+          body += fragment
+          const previousRevision = String(revision++)
+          history.event(1 + revision, {
+            kind: 'contentAppended',
+            sessionId: 'session',
+            itemId: id,
+            field,
+            previousRevision,
+            value: descriptor(),
+            fragment,
+            trimStartBytes: 0,
+            outputDroppedBytes: isReply ? null : 0
+          })
+        })
+      }
+      const beforeFrame = bodyRenders()
+      await act(async () => runFrame())
+      const throughFrame = bodyRenders()
+      assert.match(visible() ?? '', /Final tail\s*$/, 'the next frame includes the exact last fragment')
+
+      const settled: HistoryItem = {
+        ...stream,
+        completed: true,
+        text: isReply ? descriptor() : stream.text,
+        work: stream.work && { ...stream.work, status: 'succeeded', output: descriptor() }
+      }
+      await act(async () => history.event(2 + revision, { kind: 'itemChanged', sessionId: 'session', item: settled }))
+      if (isReply) {
+        await render({ ...turn, status: 'completed', settledAtMs: 2, finalAssistantMessage: settled })
+      }
+      const copy = container.querySelector<HTMLButtonElement>(
+        `button[aria-label="Copy ${isReply ? 'reply' : 'output'}"]`
+      )
+      assert.ok(copy && !copy.disabled, 'the completed body can be copied')
+      await act(async () => copy.click())
+      assert.equal(copied, body, 'Copy preserves the source, Unicode and trailing spaces')
+      assert.ok(
+        throughFrame <= 1,
+        `body committed ${beforeFrame} times before the frame and ${throughFrame} times through it`
+      )
+    } finally {
+      await view.close()
+    }
+  })
+}
+
+test('expanded Work keeps a focused non-final reply mounted when its Turn settles', async () => {
+  const interim = { ...item(1), text: text('item-1:text', '[Read the details](https://example.test)'), completed: true }
+  const view = await openHistory([item(0), interim])
+  const { React, HistoryWork, history, window, container } = view
+  const { SessionTurn } = await import('../src/components/session-timeline/session-turn')
+  const { ReplyPlacement } = await import('../src/components/session-timeline/reply-placement')
+  const final = item(2)
+  const render = (status: 'working' | 'completed') => {
+    const active = status === 'working'
+    const turn = {
+      id: 'turn',
+      status,
+      finalAssistantMessage: active ? null : final
+    } as unknown as TurnOverview
+    return view.render(
+      <ReplyPlacement scope={history.scope} turnId={turn.id}>
+        <SessionTurn
+          user={null}
+          bar={{ status }}
+          defaultExpanded
+          work={<HistoryWork history={history} turn={turn} active={active} />}
+        />
+      </ReplyPlacement>
+    )
+  }
+  const link = () => container.querySelector<HTMLAnchorElement>('[data-slot="turn-work"] [data-item-id="item-1"] a')
+  try {
+    await render('working')
+    const before = link()
+    assert.ok(before, 'the interim reply is visible in Work')
+    before.focus()
+    assert.equal(window.document.activeElement, before)
+    await render('completed')
+    const after = link()
+    assert.ok(after, 'the interim reply is still visible in expanded Work')
+    assert.deepEqual(
+      { sameNode: before === after, focused: window.document.activeElement === after },
+      { sameNode: true, focused: true }
+    )
+  } finally {
+    await view.close()
+  }
+})
+
+test('the viewport captures a nested question answer outside an Item', async () => {
+  const view = await openHistory()
+  const { React, act, root, container, window } = view
+  const { SessionView } = await import('../src/components/session-view/session-view')
+  const { HistoryEntry } = await import('../src/components/session-timeline/history-content')
+  const viewports: import('../src/components/session-view/session-view').HistoryViewport[] = []
+  try {
+    await act(async () =>
+      root.render(
+        <SessionView
+          composer={null}
+          history={{
+            firstVisiblePosition: 0,
+            hasOlder: false,
+            loading: false,
+            onLoad() {},
+            onViewport: (viewport) => viewports.push(viewport)
+          }}
+          timeline={
+            <div data-turn-id="turn">
+              <div data-item-id="work">Work</div>
+              <HistoryEntry id="receipt">
+                <div data-question-receipt="receipt">
+                  <HistoryEntry id="answer">
+                    <div id="answer-body">An answer in a kept receipt</div>
+                  </HistoryEntry>
+                </div>
+              </HistoryEntry>
+              <div data-item-id="final">Final answer</div>
+            </div>
+          }
+        />
+      )
+    )
+    const scroller = container.querySelector<HTMLElement>('[data-slot="history-scroll"]')!
+    Object.defineProperty(scroller, 'scrollHeight', { value: 400 })
+    Object.defineProperty(scroller, 'clientHeight', { value: 100 })
+    for (const [element, top, height] of [
+      [scroller, 0, 100],
+      [container.querySelector('[data-turn-id]')!, -140, 400],
+      [container.querySelector('[data-item-id="work"]')!, -100, 40],
+      [container.querySelector('[data-question-receipt]')!, -60, 140],
+      [container.querySelector('#answer-body')!, -10, 30],
+      [container.querySelector('[data-item-id="final"]')!, 80, 50]
+    ] as const) {
+      element.getBoundingClientRect = () => window.DOMRect.fromRect({ y: top, width: 200, height })
+    }
+    await act(async () => {
+      scroller.scrollTop = 140
+      scroller.dispatchEvent(new window.Event('scroll'))
+    })
+    assert.deepEqual(viewports.at(-1), {
+      visibleIds: ['turn'],
+      anchorId: 'turn',
+      anchorItemId: undefined,
+      anchorEntryId: 'answer',
+      following: false
+    })
+  } finally {
+    await view.close()
   }
 })

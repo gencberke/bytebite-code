@@ -105,14 +105,12 @@ const Placement = createContext<ReplySlots | undefined>(undefined)
 export function ReplyPlacement({
   scope,
   turnId,
-  live,
   answerId,
   answer,
   children
 }: {
   scope: { epoch: string; sessionId: string }
   turnId: string
-  live: boolean
   answerId?: string
   answer?: ReactNode
   children: ReactNode
@@ -123,27 +121,15 @@ export function ReplyPlacement({
     <Placement.Provider value={slots}>
       <ReplyLayoutCommit slots={slots} answerId={answerId}>
         {children}
-        <PlacedReplies slots={slots} live={live} answerId={answerId} answer={answer} />
+        <PlacedReplies slots={slots} answerId={answerId} answer={answer} />
       </ReplyLayoutCommit>
     </Placement.Provider>
   )
 }
 
-function PlacedReplies({
-  slots,
-  live,
-  answerId,
-  answer
-}: {
-  slots: ReplySlots
-  live: boolean
-  answerId?: string
-  answer?: ReactNode
-}) {
+function PlacedReplies({ slots, answerId, answer }: { slots: ReplySlots; answerId?: string; answer?: ReactNode }) {
   const replies = useSyncExternalStore(slots.subscribe, slots.read)
-  return Array.from(replies, ([id, { host, body }]) =>
-    id === answerId ? createPortal(answer, host.node, id) : live ? createPortal(body, host.node, id) : null
-  )
+  return Array.from(replies, ([id, { host, body }]) => createPortal(id === answerId ? answer : body, host.node, id))
 }
 
 export function WorkReplySlot({ id, children }: { id: string; children: ReactNode }) {

@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { HistoryPageState } from '@/app/history-page-state'
+import { historyGaps } from '@/app/history-window'
 import { useHistoryChild } from './use-history-child'
 import { HistoryEntry } from '@/components/session-timeline/history-content'
 import { WorkReplySlot } from '@/components/session-timeline/reply-placement'
@@ -171,8 +172,8 @@ function Output({
   failed: boolean
 }) {
   const work = item.work!
-  const output = useHistoryText(history, work.output, sequence, true, item.completed)
-  const input = useHistoryText(history, item.text, sequence, hasToolInput(item.kind), item.completed)
+  const output = useHistoryText(history, work.output, sequence, true, item.completed, true)
+  const input = useHistoryText(history, item.text, sequence, hasToolInput(item.kind), item.completed, true)
   const current = output.text !== undefined && !output.pending && !output.error
   const droppedBytes = output.advancedOutputDroppedBytes ?? work.outputDroppedBytes
   const layoutKey = useMemo(
@@ -222,7 +223,7 @@ function Item({
   active: boolean
 }) {
   if (!item.work || item.kind === 'assistantMessage' || item.kind === 'reasoning')
-    return <HistoryMessage history={history} item={item} sequence={sequence} active={active} />
+    return <HistoryMessage history={history} item={item} sequence={sequence} active={active} rowPaced />
   const header = callHeader(item, active)
   if (item.kind === 'fileChange' && item.work.status === 'succeeded')
     return (
@@ -290,7 +291,7 @@ const LiveMessage = memo(function LiveMessage({
   item: HistoryItem
 }) {
   const row = useHistoryRow(page, item)
-  return <HistoryMessage history={history} item={row.value} sequence={row.sequence} active={false} />
+  return <HistoryMessage history={history} item={row.value} sequence={row.sequence} active={false} rowPaced />
 })
 const LiveTool = memo(function LiveTool({
   history,
@@ -345,9 +346,20 @@ function WorkRows({
   active: boolean
 }) {
   const previous = useRef<Array<{ key: string; first: number; last: number }>>([])
+  const gaps = new Set(
+    historyGaps(page)
+      .filter(({ earlier, later }) => {
+        const left = page.entry(earlier.ids.at(-1)!)!.position
+        const right = page.entry(later.ids[0]!)!.position
+        // A run can lose its middle pages after we observed them together.
+        return !previous.current.some(({ first, last }) => first <= left && last >= right)
+      })
+      .map(({ later }) => later.ids[0])
+  )
   const groups: HistoryItem[][] = []
   let adjacentTools = false
   for (const item of rows) {
+    if (gaps.has(item.id)) adjacentTools = false
     if (
       item.kind === 'userMessage' ||
       (item.kind === 'notice' && !isSteerItem(item)) ||
@@ -362,21 +374,27 @@ function WorkRows({
     else groups.push([item])
     adjacentTools = tool
   }
+  const claimed = new Set<string>()
   const identified = groups.map((items) => {
     const first = items[0]!,
       last = items.at(-1)!
     const tools = items.every(groupedTool)
     const prior = tools
-      ? previous.current.find((range) => range.first <= last.position && range.last >= first.position)
+      ? previous.current.find(
+          (range) => !claimed.has(range.key) && range.first <= last.position && range.last >= first.position
+        )
       : undefined
-    return { items, tools, key: prior?.key ?? first.id, first: first.position, last: last.position }
+    let key = prior?.key ?? first.id
+    while (claimed.has(key)) key = `run:${key}`
+    claimed.add(key)
+    return { items, tools, key, first: first.position, last: last.position }
   })
   useLayoutEffect(() => {
     previous.current = identified.filter((group) => group.tools).map(({ key, first, last }) => ({ key, first, last }))
   })
   return identified.map((group) => {
     const first = group.items[0]!
-    if (first.kind === 'assistantMessage' && (turn.status === 'working' || turn.status === 'stopping'))
+    if (first.kind === 'assistantMessage')
       return <LiveReply key={group.key} history={history} page={page} item={first} active={active} />
     if (!group.tools)
       return (

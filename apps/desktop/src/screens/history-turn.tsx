@@ -46,7 +46,7 @@ export function HistoryTurn({
     <HistoryReply history={history} item={final} sequence={sequence} active={false} showControls />
   ) : undefined
   return (
-    <ReplyPlacement scope={history.scope} turnId={turn.id} live={unsettled} answerId={final?.id} answer={answer}>
+    <ReplyPlacement scope={history.scope} turnId={turn.id} answerId={final?.id} answer={answer}>
       <div data-session-id={history.scope.sessionId} data-turn-id={turn.id} data-turn-status={status}>
         <SessionTurn
           user={

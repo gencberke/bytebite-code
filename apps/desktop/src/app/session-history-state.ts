@@ -148,6 +148,23 @@ export class SessionHistoryState {
     return page
   }
 
+  /** Resolve a displayed receipt entry through the frozen resident ranges. */
+  receiptAnchor(
+    turnId: string,
+    entryId: string
+  ): { requestId: string; questionId?: string; selectionId?: string } | undefined {
+    const children = this.children.get(turnId)
+    if (!children) return
+    if (children.requests?.entry(entryId)) return { requestId: entryId }
+    for (const [requestId, questions] of children.questions)
+      if (questions.entry(entryId)) return { requestId, questionId: entryId }
+    for (const [key, selections] of children.selections) {
+      if (!selections.entry(entryId)) continue
+      const [requestId, questionId] = JSON.parse(key) as [string, string]
+      return { requestId, questionId, selectionId: entryId }
+    }
+  }
+
   requests(turnId: string) {
     const children = this.collections(turnId)
     return (children.requests ??= new HistoryPageState(

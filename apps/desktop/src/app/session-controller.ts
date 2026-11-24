@@ -184,7 +184,10 @@ export class SessionController {
   private historyEntryAnchor?: string
   private awaitingHistorySnapshot = false
   private historyResyncs = 0
-  readonly historyBudget = new HistoryCacheBudget()
+  private retainedHistoryBudget = new HistoryCacheBudget()
+  get historyBudget() {
+    return this.retainedHistoryBudget
+  }
   readonly historyReads = new HistoryReadPool()
   readonly connection: SessionConnection
   readonly source: SessionSource
@@ -325,7 +328,14 @@ export class SessionController {
     this.currentHistory = undefined
     if (preserve) previous?.disconnect()
     else this.clearHistory()
-    // At most one frozen display and one replacement share the same budget.
+    const frozen = this.state.timeline
+    const receipt =
+      anchor?.turnId && !anchor.itemId && anchor.entryId
+        ? frozen?.receiptAnchor(anchor.turnId, anchor.entryId)
+        : undefined
+    // Stage one bounded successor while the old display still owns its rows.
+    // Both generations share text construction and transport slots.
+    const budget = frozen ? new HistoryCacheBudget(this.historyBudget.construction) : this.historyBudget
     if (previous && previous !== this.state.timeline) previous.close()
     const changed = () => {
       if (this.closed || this.currentHistory !== view) return
@@ -374,7 +384,8 @@ export class SessionController {
                 .filter(({ value }) => !value.complete)
                 .map(({ value, sequence }) => ({ value, sequence, ready: old.ordinaryText.ready(value) }))
             : []
-        this.state.timeline?.close()
+        old?.close()
+        this.retainedHistoryBudget = budget
         const adopted = ready
           .filter(({ value, sequence, ready: body }) => body && view.ordinaryText.adoptReady(value, sequence, body))
           .map(({ value }) => value)
@@ -394,7 +405,7 @@ export class SessionController {
       this.source.historyReader,
       snapshot.epoch,
       selected,
-      this.historyBudget,
+      budget,
       this.historyReads,
       changed,
       () => {},
@@ -448,6 +459,38 @@ export class SessionController {
       if (this.currentHistory !== view) return
       if (!view.turns.windows().length || view.refreshing() || this.state.historyRead?.error) return
       try {
+        if (receipt && anchor?.turnId && anchor.entryId) {
+          const turnId = anchor.turnId
+          const { requestId, questionId, selectionId } = receipt
+          const requests = view.requests(turnId)
+          const removed = () => {
+            if (this.historyAnchor === turnId && this.historyEntryAnchor === anchor.entryId)
+              this.historyEntryAnchor = undefined
+            anchor.entryId = undefined
+          }
+          if (!(await this.readNestedAnchor(view, (window) => requests.request(window), requestId, 'first', removed)))
+            return
+          if (questionId && requests.entry(requestId) && anchor.entryId) {
+            const questions = view.questions(turnId, requestId)
+            if (
+              !(await this.readNestedAnchor(view, (window) => questions.request(window), questionId, 'first', removed))
+            )
+              return
+            if (selectionId && questions.entry(questionId) && anchor.entryId) {
+              const selections = view.selections(turnId, requestId, questionId)
+              if (
+                !(await this.readNestedAnchor(
+                  view,
+                  (window) => selections.request(window),
+                  selectionId,
+                  'first',
+                  removed
+                ))
+              )
+                return
+            }
+          }
+        }
         if (anchor?.turnId && anchor.itemId) {
           const turn = view.turns.entry(anchor.turnId)
           if (turn && turn.userMessage.id !== anchor.itemId && turn.finalAssistantMessage?.id !== anchor.itemId) {

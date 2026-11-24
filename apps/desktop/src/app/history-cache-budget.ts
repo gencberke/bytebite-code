@@ -29,7 +29,11 @@ export class HistoryCacheBudget {
   private owners = new Map<object, HistoryCacheCost>()
   private total: HistoryCacheCost = { bytes: 0, entries: 0 }
   /** One transient full-body replacement across every view sharing this budget. */
-  readonly construction = new HistoryReadPool(1)
+  readonly construction: HistoryReadPool
+
+  constructor(construction = new HistoryReadPool(1)) {
+    this.construction = construction
+  }
 
   usage() {
     return { ...this.total }

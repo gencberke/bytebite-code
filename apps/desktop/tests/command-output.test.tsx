@@ -172,7 +172,7 @@ test('completing an already open output preserves its reading position', async (
   }
 })
 
-test('a ready live trim shows its drop count before the next row frame', async () => {
+test('a ready live trim shows its body and drop count together on the row frame', async () => {
   const { React, container, render, close } = await mountOutput()
   const { TimelineDetailContext } = await import('../src/components/session-timeline/timeline-detail')
   const { HistoryWork } = await import('../src/screens/history-work')
@@ -274,7 +274,13 @@ test('a ready live trim shows its drop count before the next row frame', async (
         outputDroppedBytes: 6
       })
     )
-    assert.ok(displayed() === `[Output truncated: 6 bytes dropped]\n${tail}`, 'the displayed body and notice match')
+    const trimmed = `[Output truncated: 6 bytes dropped]\n${tail}`
+    // The row is paced: until its frame it still shows the previous body without a notice,
+    // never the trimmed body beside a stale count or the reverse.
+    assert.ok([initial, trimmed].includes(displayed()!), 'the displayed body and notice match before the frame')
+    // No animation frame comes in this harness, so the row publishes on its 100 ms fallback.
+    await React.act(() => new Promise((resolve) => setTimeout(resolve, 150)))
+    assert.ok(displayed() === trimmed, 'the displayed body and notice match')
   } finally {
     await close()
     history.close()

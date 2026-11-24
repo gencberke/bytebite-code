@@ -38,6 +38,7 @@ export const HistoryReply = memo(function HistoryReply({
       sequence={row.sequence}
       active={active}
       showControls={showControls}
+      rowPaced={!!page}
     />
   )
 })
@@ -48,6 +49,7 @@ export const HistoryMessage = memo(function HistoryMessage({
   sequence,
   active,
   showControls = false,
+  rowPaced = false,
   attachments
 }: {
   history: SessionHistoryState
@@ -55,13 +57,20 @@ export const HistoryMessage = memo(function HistoryMessage({
   sequence: number
   active: boolean
   showControls?: boolean
+  rowPaced?: boolean
   attachments?: ReactNode
 }) {
   if (!item.completed && item.text.byteLength === '0') return null
   const finalControls = showControls && !active && item.completed
   return (
     <div data-item-id={item.id}>
-      <HistoryText history={history} value={item.text} sequence={sequence} completed={item.completed}>
+      <HistoryText
+        history={history}
+        value={item.text}
+        sequence={sequence}
+        completed={item.completed}
+        rowPaced={rowPaced}
+      >
         {(text) => {
           if (item.kind === 'userMessage')
             return (

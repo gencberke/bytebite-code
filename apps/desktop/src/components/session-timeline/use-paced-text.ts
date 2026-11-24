@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useReducer, useRef } from 'react'
 import { motionReduced } from '@/lib/motion-preference'
 
 // The reveal advances at most once per step: every reveal re-renders and re-parses the streaming
@@ -31,8 +31,8 @@ export function usePacedText(text: string, streaming: boolean) {
   const wasCovered = useRef(false)
   const checkpoint = useRef<string>(undefined)
   const caughtUp = useRef<string | undefined>(undefined)
-  const [shown, setShown] = useState(streaming ? 0 : text.length)
-  const shownRef = useRef(shown)
+  const [, reveal] = useReducer((step: number) => step + 1, 0)
+  const shownRef = useRef(streaming ? 0 : text.length)
   const previousText = useRef(text)
   const lastStep = useRef<number | undefined>(undefined)
 
@@ -49,7 +49,6 @@ export function usePacedText(text: string, streaming: boolean) {
     previousText.current = text
     if (!streaming || resume || !extendsPrevious || motionReduced() || document.hidden) {
       shownRef.current = text.length
-      setShown(text.length)
       return
     }
     let frame = 0
@@ -60,7 +59,7 @@ export function usePacedText(text: string, streaming: boolean) {
         lastStep.current = time
         const target = shownRef.current + Math.max(SHORT_ARRIVAL, Math.ceil(backlog / CATCH_UP_STEPS))
         shownRef.current = Math.min(text.length, endOfWord(text, target))
-        setShown(shownRef.current)
+        reveal()
       }
       if (shownRef.current < text.length) frame = requestAnimationFrame(step)
     }
@@ -70,13 +69,25 @@ export function usePacedText(text: string, streaming: boolean) {
 
   if (covered) {
     // Bounded checkpoints prepare Markdown without drawing or waking React for each fragment.
-    if (streaming && text.length <= 64 * 1024 && Math.abs(text.length - (checkpoint.current?.length ?? shown)) >= 384)
+    if (
+      streaming &&
+      text.length <= 64 * 1024 &&
+      Math.abs(text.length - (checkpoint.current?.length ?? shownRef.current)) >= 384
+    )
       checkpoint.current = text
-    return { text: previousText.current.slice(0, shown), coveredSource: checkpoint.current }
+    return { text: previousText.current.slice(0, shownRef.current), coveredSource: checkpoint.current }
   }
   checkpoint.current = undefined
   // Text received behind a modal is already history. Paint it in one pass on return;
   // only later, newly visible arrivals are paced.
-  if (wasCovered.current || caughtUp.current === text) return { text }
-  return { text: streaming ? text.slice(0, shown) : text }
+  if (
+    !streaming ||
+    wasCovered.current ||
+    caughtUp.current === text ||
+    motionReduced() ||
+    document.hidden ||
+    !text.startsWith(previousText.current.slice(0, shownRef.current))
+  )
+    return { text }
+  return { text: text.slice(0, shownRef.current) }
 }

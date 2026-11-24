@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { HISTORY_CACHE_ENTRIES } from '../../apps/desktop/src/app/history-cache-budget.ts'
 import {
   ScriptedEngine,
   openRealController,
   readError,
   settle,
+  textValue,
   turnOverview,
   workItem
 } from './scripted-engine-connection.ts'
@@ -255,6 +257,98 @@ test('failed nested resync preserves the displayed anchor until Retry succeeds',
       ]
     )
     assert.equal(f.controller.read().historyRead, undefined)
+  } finally {
+    f.close()
+  }
+})
+
+test('a question receipt reading anchor loads before the frozen history is replaced', async () => {
+  const f = await selected()
+  const requestId = 'question-receipt'
+  const answerId = 'answer-150'
+  try {
+    const previous = f.controller.read().timeline
+    const label = textValue('receipt-title', 'Answers to the setup questions')
+    f.engine.changeTurn({ ...f.engine.latestTurn('s1'), requestCount: 1 })
+    f.engine.requests.set(f.turnId, [
+      {
+        id: requestId,
+        turnId: f.turnId,
+        itemId: null,
+        position: 1,
+        status: 'resolved',
+        isQuestion: true,
+        hasSelectedOption: false,
+        responseSubmitted: true,
+        uncertain: false,
+        title: label,
+        subject: label,
+        selectedOptionLabel: null,
+        questionCount: 200,
+        hasAnswers: true
+      }
+    ])
+    f.engine.questions.set(
+      requestId,
+      Array.from({ length: 200 }, (_, index) => ({
+        id: `answer-${index}`,
+        position: index,
+        header: null,
+        prompt: textValue(`prompt-${index}`, `Setup question ${index}`),
+        freeText: textValue(`text-${index}`, `Answer ${index}`),
+        skipped: false,
+        selectionCount: 0
+      }))
+    )
+    await previous.requests(f.turnId).request({ kind: 'first' })
+    await previous.questions(f.turnId, requestId).request({ kind: 'around', anchorId: answerId })
+    assert.ok(previous.questions(f.turnId, requestId).entry(answerId))
+    // A kept receipt is a history entry outside the Item collection.
+    f.controller.setHistoryAnchor(f.turnId, undefined, answerId)
+    f.engine.resync()
+    await settle()
+    const replacement = f.controller.read().timeline
+    assert.ok(replacement !== previous, 'the replacement is published')
+    assert.ok(
+      replacement.questions(f.turnId, requestId).entry(answerId),
+      'the published timeline contains the answer the reader was viewing'
+    )
+  } finally {
+    f.close()
+  }
+})
+
+test('resync can replace a frozen history window near the entry limit', async () => {
+  const f = await selected()
+  try {
+    const previous = f.controller.read().timeline
+    const items = previous.items(f.turnId, 'all')
+    // Load real bounded pages so the frozen display owns the budget being contested.
+    f.engine.items.set(
+      f.turnId,
+      Array.from({ length: 985 }, (_, index) => workItem('s1', f.turnId, `work-${index}`, index + 1))
+    )
+    assert.equal(await items.request({ kind: 'first' }), true)
+    for (let position = 100; position < 985; position += 100) {
+      assert.equal(await items.request({ kind: 'after', cursor: String(position) }), true)
+    }
+    const retained = f.controller.historyBudget.usage().entries
+    assert.ok(
+      retained >= HISTORY_CACHE_ENTRIES - 2 && retained <= HISTORY_CACHE_ENTRIES,
+      `${retained} entries retained`
+    )
+    f.controller.setHistoryAnchor(f.turnId, 'work-984')
+    f.engine.resync()
+    await settle()
+    if (f.controller.read().timeline === previous && f.controller.read().historyRead?.error) {
+      f.controller.reloadHistory()
+      await settle()
+    }
+    const state = f.controller.read()
+    assert.equal(state.historyRead?.error, undefined, 'resync or Retry can admit the replacement window')
+    assert.ok(state.timeline !== previous, 'the frozen window is retired')
+    assert.ok(state.timeline.items(f.turnId, 'all').entry('work-984'), 'the replacement preserves the reading anchor')
+    assert.ok(f.controller.historyBudget.usage().entries <= HISTORY_CACHE_ENTRIES)
   } finally {
     f.close()
   }
