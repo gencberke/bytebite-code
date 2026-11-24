@@ -83,7 +83,7 @@ export async function backgroundTasksUi(app, capture) {
   const end = browser.$('[data-slot="background-task-end-line"]')
   await end.waitForDisplayed()
   assert.match(await end.getText(), /fixture background command job-1 stopped by you/)
-  assert.equal(await stop.isExisting(), false)
+  assert.equal(await browser.$(`${taskRow} button[aria-label="Stop ${taskLabel('job-1')}"]`).isExisting(), false)
   const sibling = browser.$(`${taskRow} button[aria-label="Stop ${taskLabel('job-2')}"]`)
   assert.equal(await sibling.isExisting(), true)
   await until(
