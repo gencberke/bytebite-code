@@ -9,7 +9,7 @@ const position = ':7:3'
 /** The external Codex peer only supplies genuine assistant Markdown. The host launches System. */
 export async function editorLinks(app, capture) {
   const { browser } = app
-  const pick = (label) => browser.$('[aria-label="Preferred editor"]').$(`button=${label}`)
+  const pick = (label) => browser.$('[aria-label="Editor"]').$(`button=${label}`)
   const chosen = () =>
     browser.execute(async () => {
       const snapshot = await window.__TAURI_INTERNALS__.invoke('read_settings')
@@ -27,6 +27,17 @@ export async function editorLinks(app, capture) {
   assert.equal(await pick('System').getAttribute('data-state'), 'on')
   await select('VS Code', 'vscode')
   await select('System', 'system')
+  const destination = browser.$('[aria-label="Open file links in"]')
+  assert.equal(await destination.$('button=Side panel').getAttribute('data-state'), 'on')
+  await destination.$('button=Default app').click()
+  await until(async () => {
+    const saved = await browser.execute(async () => {
+      const snapshot = await window.__TAURI_INTERNALS__.invoke('read_settings')
+      return snapshot.settings.find((setting) => setting.key === 'general.fileLinkTarget')?.value
+    })
+    return saved === 'editor'
+  }, 'file links open in the editor')
+  await browser.$('[data-save-status="saved"]').waitForDisplayed()
   await browser.$('button[aria-label="Close settings"]').click()
 
   await app.setup()

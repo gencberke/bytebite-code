@@ -1,5 +1,6 @@
+import { ChatImageContext } from '@/components/session-timeline/chat-workspace-image'
 import { OpenFileContext } from '@/components/session-timeline/file-reference'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { AppShell } from '@/components/app-shell/app-shell'
 import { NavigationButtons } from '@/components/app-shell/navigation-buttons'
@@ -34,6 +35,8 @@ import { sessionMenuActions, useSessionShortcuts } from './session-commands'
 import { ComposerPane } from './session-composer'
 import { LaunchPane } from './session-launch'
 import { SidebarPane, TabsPane } from './session-list-panes'
+
+const unsubscribe = () => () => undefined
 
 /**
  * The Session screen. The frame subscribes only to the selection and snapshot-wide state; the
@@ -79,7 +82,28 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const storageError = frame.storage?.error
   const recoveryError = frame.runtimeRecoveryError
   const providerUpdates = providers?.updates
-  const workspaceChanges = controller.source.workspaceChanges
+  const { workspaceChanges, workspaceFiles, settings } = controller.source
+  const subscribeSettings = useCallback(
+    (listener: () => void) => settings?.subscribe(listener) ?? (() => undefined),
+    [settings]
+  )
+  const fileLinkTarget = useSyncExternalStore(subscribeSettings, () => settings?.read().committed.fileLinkTarget)
+  const fileDestination = !workspaceFiles || fileLinkTarget === 'editor' ? 'editor' : 'side-panel'
+  const savedSession = frame.selectionPending ? undefined : selected
+  const chatImageScope = useSyncExternalStore(workspaceFiles?.subscribe ?? unsubscribe, () =>
+    savedSession ? workspaceFiles?.chatImageScope(savedSession) : undefined
+  )
+  const chatImages = useMemo(
+    () =>
+      savedSession && workspaceFiles && chatImageScope
+        ? {
+            subscribe: workspaceFiles.subscribe,
+            read: (path: string) => workspaceFiles.chatImage(savedSession, path),
+            load: (path: string) => workspaceFiles.loadChatImage(savedSession, path)
+          }
+        : undefined,
+    [savedSession, workspaceFiles, chatImageScope]
+  )
   const sessionIds = useRef(new Set<string>())
   const panelToggle = useRef<HTMLButtonElement>(null)
   const panelSource = controller.source.sidePanels
@@ -195,7 +219,17 @@ export function SessionScreen({ controller }: { controller: SessionController })
   return (
     <TimelineDetailSettings source={controller.source.settings}>
       <OpenFileContext.Provider
-        value={controller.source.editor && selected && !frame.selectionPending ? controller.openEditor : undefined}
+        value={
+          savedSession && (fileDestination === 'side-panel' || controller.source.editor)
+            ? {
+                destination: fileDestination,
+                open:
+                  fileDestination === 'side-panel'
+                    ? sidePanel.showFile
+                    : ({ path, line, column }) => controller.openEditor({ path, line, column })
+              }
+            : undefined
+        }
       >
         <AppShell
           className="h-dvh"
@@ -248,11 +282,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
               }
               sidePanelOpen={sidePanel.open}
               sidePanelToggleRef={panelToggle}
-              onSidePanelOpenChange={selected && workspaceChanges ? sidePanel.toggle : undefined}
+              onSidePanelOpenChange={selected && (workspaceChanges || workspaceFiles) ? sidePanel.toggle : undefined}
             />
           }
           rightPanel={
-            !sidePanel.open || !selected || !workspaceChanges ? undefined : (
+            !sidePanel.open || !selected || !(workspaceChanges || workspaceFiles) ? undefined : (
               <SidePanelPane controller={controller} selected={selected} sidePanel={sidePanel} />
             )
           }
@@ -335,22 +369,24 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 onInspect={inspection.inspect}
               />
             ) : (
-              <ReplyCoveredContext.Provider value={settingsCovered}>
-                <OpenSession
-                  controller={controller}
-                  providers={providers}
-                  setup={setup}
-                  storageError={storageError}
-                  managed={managed}
-                  notices={notices}
-                  modelLabelFor={modelLabelFor}
-                  onOpenChanges={workspaceChanges ? () => sidePanel.showTool('changes') : undefined}
-                  savedMessageAttachments={inspection.savedMessageAttachments}
-                  onInspect={inspection.inspect}
-                  versionWarnings={versionWarnings}
-                  composer={composer}
-                />
-              </ReplyCoveredContext.Provider>
+              <ChatImageContext.Provider value={chatImages}>
+                <ReplyCoveredContext.Provider value={settingsCovered}>
+                  <OpenSession
+                    controller={controller}
+                    providers={providers}
+                    setup={setup}
+                    storageError={storageError}
+                    managed={managed}
+                    notices={notices}
+                    modelLabelFor={modelLabelFor}
+                    onOpenChanges={workspaceChanges ? () => sidePanel.showTool('changes') : undefined}
+                    savedMessageAttachments={inspection.savedMessageAttachments}
+                    onInspect={inspection.inspect}
+                    versionWarnings={versionWarnings}
+                    composer={composer}
+                  />
+                </ReplyCoveredContext.Provider>
+              </ChatImageContext.Provider>
             )}
           </>
         </AppShell>

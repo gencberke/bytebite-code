@@ -1,8 +1,9 @@
 # Editor links
 
-Status: implemented. General saves the preferred editor, and file links in a
-saved Session use it. The native System open and Retry passed. Positioning in
-installed VS Code and Cursor remains unverified.
+Status: implemented. General saves the editor for explicit editor actions and
+conversation links routed to the editor. The native System open and Retry
+passed before the routing change. Updated native routing and positioning in
+installed VS Code and Cursor remain unverified.
 
 Source: [GEN-24](https://linear.app/gencberke/issue/GEN-24),
 [GEN-119](https://linear.app/gencberke/issue/GEN-119),
@@ -15,13 +16,13 @@ documents the ambiguity of colons in positioned paths.
 
 ## Preference and request
 
-The **Preferred editor** control in General autosaves `system`, `vscode`
+The **Editor** control in General autosaves `system`, `vscode`
 or `cursor` as the `editor` setting. A failed save keeps the committed choice
 in use and exposes Retry. An absent setting selects System. An unrecognized saved value asks the
 user to choose an editor in Settings. Editor selection survives restart and
 continues to refer to the same choice if its application becomes unavailable.
 
-An explicit file link action sends the saved Session ID, path, and optional
+An editor action sends the saved Session ID, path, and optional
 one-based line and column through `open_editor`. A column requires a line. The
 host reads the Session's stored workspace and committed editor together. It
 uses the saved workspace for relative references and the specified path for
@@ -29,11 +30,11 @@ absolute references. A relative reference requires the workspace to exist at its
 recorded location. The host resolves file symlinks and opens existing regular
 files, including absolute files outside the workspace.
 
-Markdown file links may use a basename with a line, such as `README.md:42`,
-or a path with a line and column. A `#L42` anchor selects line 42. The renderer
-decodes encoded filename characters after separating the position so spaces,
-colons and hash signs reach the host as part of the literal path. Web links
-continue through the Markdown URL filter.
+[Workspace files](workspace-files.md#file-links-in-the-conversation) owns
+conversation link parsing, the **Open file links in** setting and the viewer.
+Links default to the side panel. Both **Open in editor** in the viewer and
+links with the editor destination use `open_editor`. A line range forwards
+its start, and a positioned reference forwards its column when present.
 
 ## Launch and feedback
 
@@ -72,3 +73,8 @@ the Session workspace and saved choice. The focused desktop case exercises a
 real System open, missing file recovery through Retry, and position limitation
 feedback. The named-editor launch tests capture the arguments, while installed
 VS Code and Cursor positioning remains outside the native case.
+
+Scripted desktop checks exercise the side-panel destination, inclusive range
+reveal, column forwarding, and the direct editor destination after a failed
+save is retried. The engine's confined workspace reads cover outside-workspace
+classification before file opening.

@@ -74,7 +74,7 @@ function fileState(
     case 'binary':
       return size ? { kind: 'binary', detail: size } : { kind: 'message', message: fileMessages.ioError }
     case 'missing':
-      return file.deleted ? { kind: 'deleted' } : { kind: 'message', message: fileMessages.missing }
+      return file.deleted ? { kind: 'deleted' } : { kind: 'message', message: fileMessages.missing, retry: true }
     case 'outsideWorkspace':
       return { kind: 'outside' }
     case 'unsupportedImage':
@@ -100,6 +100,7 @@ export function workspaceFileView(
     wrap: file?.wrap ?? false,
     editor: editor === 'cursor' ? 'Cursor' : editor === 'vscode' ? 'VS Code' : 'default app',
     state: fileState(target, file, notices, unavailable),
-    notices
+    notices,
+    canOpen: file?.result?.content.kind !== 'missing'
   }
 }

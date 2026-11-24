@@ -230,14 +230,18 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 
 ## Implementation review
 
-- **Review required for Files and file viewer.** The renderer connects Slice 3
-  to the workspace reads and opens current files from Changes. Complete source
-  uses Pierre Diffs and Files uses fixed-height row windowing. Native WebKit
-  interaction, comparison and performance evidence are outstanding. The scope
-  and checks for the next slice remain in [workspace files](../specs/workspace-files.md#implementation-slices-and-checks).
+- **Review required for Files, conversation links and reply images.** The
+  renderer opens Files and Changes paths in the viewer and routes conversation
+  file links to a tab or the committed General editor destination. A failed
+  first folder read has an inline Retry, and an initially missing file can
+  be retried in its tab. Reply images share the confined read boundary and
+  render only verified raster data. Scripted desktop tests cover routing,
+  save failure and Retry, range and column delivery, and image preview.
+  Native WebKit interaction, comparison and performance evidence are
+  outstanding. See [workspace files](../specs/workspace-files.md#implementation-slices-and-checks).
 
 - **State:** `no blocking findings` for engine slices 1–7 (`d76d8b7..5461b15`);
-  parts 4, 6, 7, 8 and the remaining timeline parity check are not yet built or
+  parts 4, 7, 8 and the remaining timeline parity check are not yet built or
   reviewed. On `main`: the history repairs (`46b75be`, `8702b51`), engine slices
   1 to 7 (`d76d8b7`..`7794d3e`), the `GEN-251` spec (`407ac80`), the `GEN-249`
   timeline Turn line, canvas tables and live/settled tool wording (`c7ce104`,
@@ -284,9 +288,8 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   scripted app tests); Package 2B follows on top to connect `BackgroundTaskRow`,
   `BackgroundTaskEndLine`, sidebar `background` state, held `QueuedMessages`
   and `SessionInspector`.
-- **Subsequent phases.** Phase 3 implements `GEN-251` per-Turn changed files
-  and inline image previews; Phase 4 implements `GEN-253` / `GEN-85` tabbed
-  right panel and Files after owner confirmation of the open questions in
-  `docs/specs/workspace-files.md`; Phase 5 covers final review, `GEN-62`
-  measurement and `GEN-29` M1 acceptance. Native visual parity comparisons wait
-  for owner window permission (D-48).
+- **Conversation and Files.** Phase 3 connects `GEN-251` per-Turn changed
+  files. Phase 4 connects the tabbed side panel, Files, conversation links and
+  the inline image previews (`GEN-253` / `GEN-85`). Phase 5 covers final review,
+  `GEN-62` measurement and `GEN-29` M1 acceptance. Native visual parity comparisons
+  wait for owner window permission (D-48).

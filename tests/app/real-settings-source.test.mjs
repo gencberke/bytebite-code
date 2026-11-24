@@ -322,3 +322,35 @@ test('follow-up behavior reads Steer only when saved as such and saves the choic
     [['saveSetting', key, 'steer']]
   )
 })
+
+test('file link destination defaults independently of the editor and uses only a committed save', async () => {
+  const key = 'general.fileLinkTarget'
+  let refuse = true
+  let saved = snapshot(1, { editor: 'cursor' })
+  const settings = source({
+    read: async () => saved,
+    submit: async ({ setting }) => {
+      assert.deepEqual(setting, { key, value: 'editor' })
+      if (refuse) return receipt(false, 'Read-only settings')
+      saved = snapshot(3, { editor: 'cursor', [key]: setting.value })
+      return receipt(true)
+    }
+  })
+  await settings.load()
+  assert.equal(settings.read().committed.fileLinkTarget, 'side-panel')
+  settings.event(changed(2, key, 'unknown'))
+  assert.equal(settings.read().committed.fileLinkTarget, 'side-panel')
+  settings.update({ fileLinkTarget: 'editor' })
+  await setImmediate()
+  assert.equal(settings.read().draft.fileLinkTarget, 'editor')
+  assert.equal(settings.read().committed.fileLinkTarget, 'side-panel')
+  assert.equal(settings.read().status, 'error')
+  refuse = false
+  settings.retry()
+  await setImmediate()
+  assert.equal(settings.read().status, 'saved')
+  assert.equal(settings.read().committed.fileLinkTarget, 'editor')
+  const reopened = source({ read: async () => saved })
+  await reopened.load()
+  assert.equal(reopened.read().committed.fileLinkTarget, 'editor')
+})

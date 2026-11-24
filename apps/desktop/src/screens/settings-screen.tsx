@@ -210,6 +210,7 @@ export function SettingsScreen({
             onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
             onAutoContinue={(autoContinue) => settings.update({ autoContinue })}
             onFollowUpBehavior={(followUpBehavior) => settings.update({ followUpBehavior })}
+            onFileLinkTarget={(fileLinkTarget) => settings.update({ fileLinkTarget })}
             onEditor={(editor) => settings.update({ editor })}
             onDefaultPermissions={(provider, runtimeMode) =>
               settings.update({

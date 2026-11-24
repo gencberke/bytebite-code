@@ -280,7 +280,7 @@ function BasicsStep({
         </SettingsRow>
       </SettingsGroup>
       <SettingsGroup title="Editor">
-        <SettingsRow label="Open file links in" description="Used for file and line references in a conversation.">
+        <SettingsRow label="Editor" description="Used when opening workspace files in an editor.">
           <SettingsChoice
             label="Preferred editor"
             value={value.editor}

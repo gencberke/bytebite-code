@@ -12,7 +12,7 @@ import type { Command, CommandReceipt, SettingsSnapshot } from '../generated/con
 type Values = Required<
   Pick<
     SettingsState['draft'],
-    'autoContinue' | 'detail' | 'titleModel' | 'editor' | 'defaultRuntimeModes' | 'followUpBehavior'
+    'autoContinue' | 'detail' | 'titleModel' | 'editor' | 'defaultRuntimeModes' | 'followUpBehavior' | 'fileLinkTarget'
   >
 >
 const keys = [
@@ -21,7 +21,8 @@ const keys = [
   'titleModel',
   'editor',
   'general.defaultRuntimeMode',
-  'general.followUpBehavior'
+  'general.followUpBehavior',
+  'general.fileLinkTarget'
 ] as const
 type Key = (typeof keys)[number]
 type Write = { key: Key; revision: number; command: Extract<Command, { kind: 'saveSetting' | 'clearSetting' }> }
@@ -32,6 +33,7 @@ const defaults: Values = {
   editor: 'system',
   defaultRuntimeModes: {},
   followUpBehavior: 'queue',
+  fileLinkTarget: 'side-panel',
   detail: { reasoning: 'folded', toolCalls: 'folded', commandOutput: 'folded' }
 }
 
@@ -93,6 +95,8 @@ function withSetting(values: SettingsState['draft'], key: Key, value: unknown): 
       return { ...values, defaultRuntimeModes: runtimeModesFromSetting(value) }
     case 'general.followUpBehavior':
       return { ...values, followUpBehavior: followUpFromSetting(value) }
+    case 'general.fileLinkTarget':
+      return { ...values, fileLinkTarget: value === 'editor' ? 'editor' : 'side-panel' }
   }
 }
 
@@ -108,6 +112,8 @@ function sameSetting(key: Key, a: SettingsState['draft'], b: SettingsState['draf
       return sameRuntimeModes(a.defaultRuntimeModes, b.defaultRuntimeModes)
     case 'general.followUpBehavior':
       return a.followUpBehavior === b.followUpBehavior
+    case 'general.fileLinkTarget':
+      return a.fileLinkTarget === b.fileLinkTarget
     case 'sessionView':
       return (
         a.detail.reasoning === b.detail.reasoning &&
@@ -131,6 +137,8 @@ function settingValue(key: Key, values: SettingsState['draft']) {
       return values.defaultRuntimeModes ?? {}
     case 'general.followUpBehavior':
       return values.followUpBehavior ?? 'queue'
+    case 'general.fileLinkTarget':
+      return values.fileLinkTarget ?? 'side-panel'
   }
 }
 
@@ -160,6 +168,7 @@ export class RealSettings implements SettingsSource {
     'general.autoContinue': -1,
     'general.defaultRuntimeMode': -1,
     'general.followUpBehavior': -1,
+    'general.fileLinkTarget': -1,
     sessionView: -1,
     titleModel: -1,
     editor: -1
@@ -237,6 +246,7 @@ export class RealSettings implements SettingsSource {
       titleModel: patch.titleModel === undefined ? (previous.titleModel ?? null) : patch.titleModel,
       defaultRuntimeModes: patch.defaultRuntimeModes ?? previous.defaultRuntimeModes ?? {},
       followUpBehavior: patch.followUpBehavior ?? previous.followUpBehavior ?? 'queue',
+      fileLinkTarget: patch.fileLinkTarget ?? previous.fileLinkTarget ?? 'side-panel',
       detail: { ...previous.detail, ...patch.detail }
     }
     let edited = false

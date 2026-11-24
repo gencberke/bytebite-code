@@ -8,6 +8,7 @@ export function sameTitleModel(a: TitleModelSelection | null, b: TitleModelSelec
   )
 }
 
+export type FileLinkTarget = 'side-panel' | 'editor'
 export type EditorPreference = 'vscode' | 'cursor' | 'system'
 /** What Enter does while a Turn works: queue the message as the next Turn, or steer the running one. */
 export type FollowUpBehavior = 'queue' | 'steer'
@@ -19,6 +20,7 @@ export type SettingsValues = {
   titleModel?: TitleModelSelection | null
   /** Null represents an unrecognized persisted editor and prompts for a replacement. */
   editor?: EditorPreference | null
+  fileLinkTarget?: FileLinkTarget
   /** The runtime mode new drafts start in, by provider name (GEN-222); a missing provider uses its default. */
   defaultRuntimeModes?: Record<string, string>
   /** Absent until supported; Mod+Enter does the other one for a single message. */

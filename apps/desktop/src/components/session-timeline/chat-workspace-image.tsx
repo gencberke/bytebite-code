@@ -1,0 +1,48 @@
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ChatImagePreview, ChatImageThumbnail } from './chat-image'
+import type { ChatImageView } from './pending-turn-view'
+
+type ImageSource = {
+  subscribe(listener: () => void): () => void
+  read(path: string): Omit<ChatImageView, 'alt'> | undefined
+  load(path: string): void
+}
+export const ChatImageContext = createContext<ImageSource | undefined>(undefined)
+
+const unsubscribe = () => () => undefined
+const nonLocal = /^\s*(?:[a-z][a-z0-9+.-]*:|[/\\]{2})/i
+
+function imagePath(url: string) {
+  if (nonLocal.test(url) || /^\s*#/.test(url)) return
+  try {
+    const path = decodeURIComponent(url)
+    if (path && !nonLocal.test(path) && !path.includes('\0') && !path.includes('://')) return path
+  } catch {
+    // A malformed escape is not a workspace path.
+  }
+}
+
+export function ChatWorkspaceImage({ src, alt }: { src?: string; alt?: string }) {
+  const source = useContext(ChatImageContext)
+  const path = imagePath(src ?? '')
+  const basename = path?.split('/').filter(Boolean).at(-1)
+  const label = alt || basename || 'Image'
+  const image = useSyncExternalStore(source?.subscribe ?? unsubscribe, () => (path ? source?.read(path) : undefined))
+  const [open, setOpen] = useState(false)
+  const thumbnail = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    setOpen(false)
+    if (path) source?.load(path)
+  }, [path, source])
+
+  if (!image) return <span>{label}</span>
+  const view = { ...image, alt: alt || image.name.split('/').at(-1) || label }
+  return (
+    <>
+      <ChatImageThumbnail ref={thumbnail} image={view} onOpen={() => setOpen(true)} />
+      {open && (
+        <ChatImagePreview image={view} onClose={() => setOpen(false)} returnFocus={() => thumbnail.current?.focus()} />
+      )}
+    </>
+  )
+}

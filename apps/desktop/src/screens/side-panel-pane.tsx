@@ -32,7 +32,7 @@ export function SidePanelPane({
   const store = controller.selectedSession
   const changes = useSyncExternalStore(store.subscribe, () => store.read().workspaceChanges)
   const current = changes?.sessionId === selected ? changes : undefined
-  const workspaceChanges = controller.source.workspaceChanges!
+  const workspaceChanges = controller.source.workspaceChanges
   const source = controller.source.workspaceFiles
   const active = sidePanel.tabs.find((tab) => tab.id === sidePanel.activeTabId)
   useWorkspaceFiles(
@@ -86,7 +86,7 @@ export function SidePanelPane({
       onNewTab={sidePanel.showNew}
       onClosePanel={sidePanel.close}
       actions={
-        showingChanges ? (
+        showingChanges && workspaceChanges ? (
           <ChangesRefreshButton refreshing={refreshing} onRefresh={workspaceChanges.refresh} />
         ) : source && tree && active?.kind === 'files' ? (
           <FilesActions
@@ -99,7 +99,7 @@ export function SidePanelPane({
       }
     >
       {sidePanel.fileLimitReached ? <FileTabNotice message={fileTabLimitNotice} /> : null}
-      {showingChanges ? (
+      {showingChanges && workspaceChanges ? (
         <ChangesPanel
           key={selected}
           workspace
@@ -119,6 +119,7 @@ export function SidePanelPane({
           onToggle={(row) => source.toggleFolder(selected, row.id)}
           onOpen={openRow}
           onRetry={() => source.refreshFiles(selected)}
+          onRetryFolder={(row) => source.refreshFolder(selected, row.id)}
         />
       ) : active?.kind === 'file' && source ? (
         <FileViewer
@@ -140,14 +141,19 @@ export function SidePanelPane({
           onModeChange={(mode) => source.setMode(selected, active.path, mode)}
           onRetry={() => source.refreshFile(selected, active.path)}
           onOpenInEditor={
-            controller.source.editor ? () => controller.openEditor({ path: active.path, line: active.line }) : undefined
+            controller.source.editor
+              ? () => controller.openEditor({ path: active.path, line: active.line, column: active.column })
+              : undefined
           }
         />
       ) : (
         <PanelOpenPage
           items={
             tree
-              ? [item, { id: 'files', title: filesTitle, summary: basename(tree.workspace ?? '') || unnamedWorkspace }]
+              ? [
+                  ...(workspaceChanges ? [item] : []),
+                  { id: 'files', title: filesTitle, summary: basename(tree.workspace ?? '') || unnamedWorkspace }
+                ]
               : [item]
           }
           onOpen={sidePanel.showTool}

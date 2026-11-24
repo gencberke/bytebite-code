@@ -1,8 +1,14 @@
 import { createContext } from 'react'
 
 /** A literal file path and optional one-based position. */
-export type FileReference = { path: string; line?: number; column?: number }
-export const OpenFileContext = createContext<((reference: FileReference) => void) | undefined>(undefined)
+export type FileReference = { path: string; line?: number; endLine?: number; column?: number }
+export const OpenFileContext = createContext<
+  | {
+      destination: 'side-panel' | 'editor'
+      open(reference: FileReference): void
+    }
+  | undefined
+>(undefined)
 
 const urlScheme = /^[a-z][a-z0-9+.-]*:/i
 const nonLocal = (value: string) => /^\s*[/\\]{2}/.test(value) || value.includes('://')
@@ -21,7 +27,8 @@ function withPosition(path: string, lineText: string, columnText?: string): File
 /** Markdown destinations can encode literal colons, hash signs and spaces in the filesystem path. */
 export function parseFileHref(href: string | undefined): FileReference | undefined {
   if (!href || /^\s*#/.test(href) || nonLocal(href)) return undefined
-  const anchor = /^(.*)#L(\d+)(?:-L?\d+)?$/.exec(href)
+  const anchor = /^(.*)#L(\d+)(?:-L?(\d+))?$/.exec(href)
+  if (!anchor && /#L(?:[+-]?\d|$)/.test(href)) return undefined
   const suffix = /^(.*?):(\d+)(?::(\d+))?$/.exec(href)
   // A position on a dotted basename (README.md:42) also looks like a URL scheme.
   if (urlScheme.test(href) && (!suffix || !/\.[a-z\d_+-]+$/i.test(suffix[1] ?? ''))) return undefined
@@ -34,7 +41,12 @@ export function parseFileHref(href: string | undefined): FileReference | undefin
     return undefined
   }
   if (!path || nonLocal(path) || path.includes('\0')) return undefined
-  if (anchor?.[2]) return withPosition(path, anchor[2])
+  if (anchor?.[2]) {
+    const line = position(anchor[2])
+    const endLine = anchor[3] === undefined ? undefined : position(anchor[3])
+    if (line === undefined || (anchor[3] !== undefined && (endLine === undefined || endLine < line))) return
+    return endLine === undefined ? { path, line } : { path, line, endLine }
+  }
   if (suffix?.[2]) return withPosition(path, suffix[2], suffix[3])
   return { path }
 }
@@ -46,6 +58,7 @@ export function parsePathWithLine(text: string): FileReference | undefined {
   return match?.[1] && match[2] ? withPosition(match[1], match[2], match[3]) : undefined
 }
 
-export function fileReferenceLabel({ path, line, column }: FileReference): string {
+export function fileReferenceLabel({ path, line, endLine, column }: FileReference): string {
+  if (endLine !== undefined && endLine !== line) return `${path}, lines ${line}–${endLine}`
   return line === undefined ? path : `${path}, line ${line}${column === undefined ? '' : `, column ${column}`}`
 }

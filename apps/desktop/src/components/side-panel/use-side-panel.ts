@@ -44,7 +44,7 @@ export function useSidePanel(
   }
   return {
     ...panel,
-    fileLimitReached: !!sessionId && limitedSession === sessionId,
+    fileLimitReached: !!panel.fileLimitReached || (!!sessionId && limitedSession === sessionId),
     toggle: () => act(toggleSidePanel),
     close: () => act(closeSidePanel),
     showNew: () => act(showNewPanelTab),

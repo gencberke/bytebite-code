@@ -367,3 +367,114 @@ test('an absolute path inside the workspace becomes the same persisted tab as th
   assert.equal(source.file('s', '/work/a.txt'), undefined)
   close()
 })
+
+test('chat image reads deduplicate and discard bytes across workspace replacement, resync and close', async () => {
+  const pending = []
+  const { source, close } = harness(dir, (request) => new Promise((resolve) => pending.push({ request, resolve })))
+  const finish = ({ request, resolve }, workspaceBinding, dataBase64) =>
+    resolve(
+      result(
+        request,
+        {
+          kind: 'image',
+          mimeType: 'image/png',
+          width: 10,
+          height: 5,
+          dataBase64
+        },
+        { workspaceBinding, path: 'chart.png' }
+      )
+    )
+  const path = './chart.png'
+  const read = () => source.chatImage('s', path)
+  const load = () => source.loadChatImage('s', path)
+  load()
+  load()
+  assert.equal(pending.length, 1)
+  const initial = pending.shift()
+  assert.deepEqual(initial.request, { sessionId: 's', path, line: null, endLine: null, cursor: null })
+  source.snapshot(snapshot('/new'))
+  finish(initial, 'old', 'b2xk')
+  await tick()
+  assert.equal(read(), undefined)
+  load()
+  finish(pending.shift(), 'new', 'bmV3')
+  await tick()
+  assert.deepEqual(read(), {
+    name: 'chart.png',
+    src: 'data:image/png;base64,bmV3',
+    width: 10,
+    height: 5
+  })
+  source.loadChatImage('s', 'other.png')
+  const inflight = pending.shift()
+  source.resync()
+  assert.equal(read(), undefined)
+  assert.equal(source.chatImageScope('s'), undefined)
+  load()
+  assert.equal(pending.length, 0)
+  source.snapshot(snapshot('/new'))
+  finish(inflight, 'new', 'b2xk')
+  await tick()
+  assert.equal(source.chatImage('s', 'other.png'), undefined)
+  load()
+  finish(pending.shift(), 'new', 'bmV3')
+  await tick()
+  assert.ok(read())
+  source.snapshot({ epoch: 'epoch', sessions: [] })
+  assert.equal(read(), undefined)
+  source.snapshot(snapshot('/new'))
+  load()
+  close()
+  finish(pending.shift(), 'new', 'bmV3')
+  await tick()
+  assert.equal(read(), undefined)
+})
+
+test('chat images share the four-read limit with the file viewer and release old image bytes', async () => {
+  const pending = []
+  const { source, open, close } = harness(
+    dir,
+    (request) => new Promise((resolve) => pending.push({ request, resolve }))
+  )
+  for (const path of ['one.png', 'two.png', 'three.png', 'four.png']) source.loadChatImage('s', path)
+  open({ path: 'file.txt' })
+  assert.equal(pending.length, 4)
+  const large = 'A'.repeat(9 * 1024 * 1024)
+  for (const { request, resolve } of pending.splice(0)) {
+    resolve(result(request, { kind: 'image', mimeType: 'image/png', dataBase64: large, width: 10, height: 5 }))
+  }
+  await tick()
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0].request.path, 'file.txt')
+  assert.equal(source.chatImage('s', 'one.png'), undefined)
+  assert.ok(source.chatImage('s', 'four.png'))
+  const file = pending.shift()
+  file.resolve(result(file.request, piece('file')))
+  await tick()
+  source.loadChatImage('s', 'one.png')
+  assert.equal(pending.length, 1, 'an evicted image can be reread')
+  const image = pending.shift()
+  image.resolve(
+    result(image.request, { kind: 'image', mimeType: 'image/png', dataBase64: 'YQ==', width: 1, height: 1 })
+  )
+  await tick()
+  assert.ok(source.chatImage('s', 'one.png'))
+  close()
+})
+
+test('an absolute link that resolves inside the workspace still respects the normal file tab limit', async () => {
+  const { open, settings, close } = harness(dir, async (request) =>
+    result(request, piece('local'), { path: 'local.txt' })
+  )
+  let panels = settings.sidePanels.read()
+  for (let index = 0; index < 32; index++) panels = showFileTab(panels, 's', { path: `file-${index}` })
+  settings.sidePanels.save(panels)
+  open({ path: '/work/local.txt' })
+  await tick()
+  const panel = settings.sidePanels.read().s
+  assert.equal(panel.tabs.length, 32)
+  assert.equal(panel.fileLimitReached, true)
+  assert.equal(panel.activeTabId, 'file:file-31')
+  close()
+})

@@ -17,6 +17,7 @@ import { cn } from '@/lib/class-names'
 import { prepareCoveredMarkdown, type CoveredMarkdown } from './covered-markdown'
 import { CanvasTable, CanvasTableCell, CanvasTableHeaderCell } from './canvas-table'
 import { ChatCodeBlock } from './chat-code-block'
+import { ChatImageContext, ChatWorkspaceImage } from './chat-workspace-image'
 import {
   fileReferenceLabel,
   OpenFileContext,
@@ -50,6 +51,7 @@ export const markdownDocumentComponents: Components = {
     // ui-check-ignore font-weight: an author's Markdown emphasis
     <strong className="font-semibold text-chat-foreground-strong" {...props} />
   ),
+  img: ({ src, alt }) => <MarkdownImage src={typeof src === 'string' ? src : undefined} alt={alt} />,
   a: ({ node: _node, href, children, ...props }) => {
     const reference = parseFileHref(href)
     if (reference) return <FileLink reference={reference}>{children}</FileLink>
@@ -62,7 +64,7 @@ export const markdownDocumentComponents: Components = {
         rel="noreferrer"
         {...props}
       >
-        {children}
+        <InsideLink.Provider value>{children}</InsideLink.Provider>
       </a>
     )
   },
@@ -81,7 +83,7 @@ export const markdownDocumentComponents: Components = {
       return <ChatCodeBlock code={text.replace(/\n$/, '')} language={language} />
     }
     // Inside a file link already, so no button nests in another.
-    const reference = useContext(InsideFileLink) ? undefined : parsePathWithLine(text)
+    const reference = useContext(InsideLink) ? undefined : parsePathWithLine(text)
     const code = (
       <code
         className="rounded-xs bg-chat-inline-code-surface px-1 py-px font-mono text-chat-code text-chat-code-foreground"
@@ -97,34 +99,40 @@ export const markdownDocumentComponents: Components = {
 // File destinations become buttons with structured local requests. Everything rendered
 // as an actual URL still passes through react-markdown's default protocol filter.
 const chatUrlTransform: UrlTransform = (url, key, node) => {
+  if (key === 'src' && node.tagName === 'img') return url
   if (key !== 'href' || node.tagName !== 'a') return defaultUrlTransform(url)
   if (parseFileHref(url)) return url
   return /^\s*(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(url) ? defaultUrlTransform(url) : ''
 }
 
-const InsideFileLink = createContext(false)
+const InsideLink = createContext(false)
+
+function MarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+  return useContext(InsideLink) ? <span>{alt || 'Image'}</span> : <ChatWorkspaceImage src={src} alt={alt} />
+}
 
 const linkClass =
   'break-words text-chat-link underline decoration-chat-link/40 underline-offset-4 hover:decoration-chat-link'
 
-/** A file reference in a reply (X21): opens the file at its line in the user's editor (CL11). */
 function FileLink({ reference, children }: { reference: FileReference; children: ReactNode }) {
   const openFile = useContext(OpenFileContext)
-  const title = `Open ${fileReferenceLabel(reference)} in your editor`
+  const label = fileReferenceLabel(reference)
+  const title =
+    openFile && `Open ${label} ${openFile.destination === 'side-panel' ? 'in the side panel' : 'in your editor'}`
   return (
     // ui-check-ignore raw-button: a link inside a sentence; it wraps with the text, which no control shape does
     <button
       type="button"
-      title={title}
+      title={title ?? label}
       aria-label={openFile ? title : undefined}
       disabled={!openFile}
-      onClick={() => openFile?.(reference)}
+      onClick={() => openFile?.open(reference)}
       className={cn(
         linkClass,
         'cursor-pointer rounded-xs text-left transition-control focus-ring disabled:cursor-default'
       )}
     >
-      <InsideFileLink.Provider value>{children}</InsideFileLink.Provider>
+      <InsideLink.Provider value>{children}</InsideLink.Provider>
     </button>
   )
 }
@@ -132,6 +140,7 @@ function FileLink({ reference, children }: { reference: FileReference; children:
 type ChatMarkdownProps = {
   text: string
   className?: string
+  workspaceImages?: boolean
   /** The reply is still arriving: render it block by block, so each update parses only what can change. */
   streaming?: boolean
   /** Latest source received while Settings holds the displayed text still. */
@@ -346,14 +355,21 @@ export const ChatMarkdown = memo(function ChatMarkdown({
   text,
   className,
   streaming,
-  coveredSource
+  coveredSource,
+  workspaceImages
 }: ChatMarkdownProps) {
+  const imageSource = useContext(ChatImageContext)
   const streamed = useRef(false)
   if (streaming) streamed.current = true
-  if (!streamed.current) return <ChatMarkdownDocument text={text} className={className} />
   return (
-    <div data-slot="chat-markdown" className={cn('min-w-0 break-words', className)}>
-      <StreamedMarkdown text={text} streaming={streaming} coveredSource={coveredSource} />
-    </div>
+    <ChatImageContext.Provider value={workspaceImages ? imageSource : undefined}>
+      {streamed.current ? (
+        <div data-slot="chat-markdown" className={cn('min-w-0 break-words', className)}>
+          <StreamedMarkdown text={text} streaming={streaming} coveredSource={coveredSource} />
+        </div>
+      ) : (
+        <ChatMarkdownDocument text={text} className={className} />
+      )}
+    </ChatImageContext.Provider>
   )
 })

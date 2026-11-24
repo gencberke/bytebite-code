@@ -18,6 +18,7 @@ export function AssistantMessage({ message, showControls, streaming = false }: A
     <div data-slot="assistant-message" className="flex flex-col gap-1">
       <ChatMarkdown
         text={text}
+        workspaceImages
         streaming={streaming}
         coveredSource={coveredSource}
         className="text-reading text-chat-foreground"

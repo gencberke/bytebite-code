@@ -4,6 +4,7 @@ import type {
   MarkdownMode,
   ReadingAnchor,
   VisibleWorkspaceFiles,
+  WorkspaceChatImage,
   WorkspaceFilesSource
 } from '../app-source/workspace-files-source'
 import type { SidePanelSource } from '../app-source/side-panel-source'
@@ -14,6 +15,7 @@ import type {
   Snapshot,
   WorkspaceDirectoryPage
 } from '../generated/contracts'
+import { canOpenFileTab, closePanelTab } from '../components/side-panel/side-panels.ts'
 import { readFile, type FileQuery } from './workspace-file-read.ts'
 
 type Folder = DirectoryRead & { stale?: boolean; pages: number }
@@ -23,6 +25,7 @@ type Preview = FileRead & {
   used: number
   target?: Extract<VisibleWorkspaceFiles, { kind: 'file' }>
 }
+type ChatImageRead = { pending: boolean; used: number; image?: WorkspaceChatImage }
 type SessionFiles = {
   workspace: string
   binding?: string
@@ -30,11 +33,15 @@ type SessionFiles = {
   folders: Map<string, Folder>
   expanded: Set<string>
   files: Map<string, Preview>
+  images: Map<string, ChatImageRead>
   selected?: string
   scrollTop: number
 }
 
 const emptyTree = { folders: new Map<string, DirectoryRead>(), expanded: new Set<string>(), scrollTop: 0 }
+const chatImageBudget = 32 * 1024 * 1024
+const chatImageLimit = 64
+const chatImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const inactiveBudget = 10 * 1024 * 1024
 const ancestors = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
 
@@ -100,7 +107,14 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     for (const { id, workspace } of snapshot.sessions) {
       const before = this.sessions.get(id)
       if (before && !epochChanged && before.workspace === workspace) continue
-      this.sessions.set(id, { workspace, folders: new Map(), expanded: new Set(), files: new Map(), scrollTop: 0 })
+      this.sessions.set(id, {
+        workspace,
+        folders: new Map(),
+        expanded: new Set(),
+        files: new Map(),
+        images: new Map(),
+        scrollTop: 0
+      })
       if (before && before.workspace !== workspace) this.clearFileTabs(id)
       changed = true
     }
@@ -148,6 +162,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
       this.sessions.set(id, {
         ...session,
         binding: undefined,
+        images: new Map(),
         folders: new Map(
           [...session.folders].map(([path, folder]) => [path, { ...folder, pending: false, stale: true }])
         ),
@@ -160,6 +175,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     this.closed = true
     this.waiting.clear()
     this.sessions.clear()
+    this.publish()
     this.listeners.clear()
   }
 
@@ -303,14 +319,82 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     }
   }
 
+  chatImageScope = (id: string) => (this.syncing ? undefined : this.sessions.get(id))
+  chatImage = (id: string, path: string) => this.sessions.get(id)?.images.get(path)?.image
+
+  loadChatImage = (id: string, path: string) => {
+    const session = this.sessions.get(id)
+    if (!session || this.syncing || this.closed) return
+    const previous = session.images.get(path)
+    if (previous) {
+      previous.used = ++this.clock
+      return
+    }
+    const cached = this.cachedChatImages()
+    if (cached.length >= chatImageLimit) {
+      const oldest = cached.find(({ read }) => !read.pending)
+      if (!oldest) return
+      oldest.images.delete(oldest.path)
+      this.publish()
+    }
+
+    const read: ChatImageRead = { pending: true, used: ++this.clock }
+    session.images.set(path, read)
+    const current = () => this.sessions.get(id) === session && session.images.get(path) === read
+    this.schedule(JSON.stringify([id, 'chat-image', path]), async () => {
+      if (!current()) return
+      try {
+        const result = await this.query({ sessionId: id, path, line: null, endLine: null, cursor: null })
+        if (!current()) return
+        this.check(id, session, result)
+        const content = result.content
+        if (content.kind === 'workspaceUnavailable') {
+          session.images.clear()
+        } else if (content.kind === 'image' && chatImageTypes.has(content.mimeType)) {
+          read.image = {
+            src: `data:${content.mimeType};base64,${content.dataBase64}`,
+            name: result.path,
+            width: content.width,
+            height: content.height
+          }
+        }
+      } catch {
+        // The conversation keeps its inline fallback for an unreadable image.
+      } finally {
+        if (this.sessions.get(id) === session) {
+          read.pending = false
+          let bytes = 0
+          for (const { images, path, read } of this.cachedChatImages().reverse()) {
+            const size = (read.image?.src.length ?? 0) * 2
+            if (bytes + size > chatImageBudget) images.delete(path)
+            else bytes += size
+          }
+          this.publish()
+        }
+      }
+    })
+  }
+
+  private cachedChatImages() {
+    return [...this.sessions.values()]
+      .flatMap(({ images }) => [...images].map(([path, read]) => ({ images, path, read })))
+      .sort((a, b) => a.read.used - b.read.used)
+  }
+
   private check(id: string, session: SessionFiles, response: { sessionId: string; workspaceBinding: string | null }) {
     if (this.sessions.get(id) !== session || response.sessionId !== id) throw new Error()
     const binding = response.workspaceBinding
-    if (!binding || (session.binding && session.binding !== binding)) throw new Error()
+    if (!binding) throw new Error()
+    if (session.binding && session.binding !== binding) {
+      session.images.clear()
+      this.publish()
+      throw new Error()
+    }
     session.binding = binding
   }
   private unavailable(session: SessionFiles) {
     session.unavailable = true
+    session.images.clear()
     session.folders.clear()
     session.expanded.clear()
     session.selected = undefined
@@ -490,6 +574,11 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     // A path that the host normalized is now safe to persist as workspace-relative.
     const newPath = outside ? path : normalized || path
     if (!outside && newPath === path) return
+    if (!outside && !canOpenFileTab(panel.tabs, newPath)) {
+      const next = closePanelTab(all, id, tab.id)
+      this.panels.save({ ...next, [id]: { ...next[id]!, fileLimitReached: true } })
+      return
+    }
     const idForPath = `file:${newPath}`
     const canonical = newPath !== path && panel.tabs.find((item) => item.id === idForPath)
     const replace = canonical ? canonical.id : tab.id
@@ -497,7 +586,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
       if (item.id === replace) return [{ ...tab, id: idForPath, path: newPath, transient: outside }]
       if (item.id === tab.id) return []
       if (item.kind !== 'file') return [item]
-      if (outside && session.files.get(item.path)?.result?.content.kind === 'outsideWorkspace') return []
+      if (outside && item.transient) return []
       return [item]
     })
     const activeTabId =

@@ -47,11 +47,13 @@ function tabFromSetting(value: unknown): SidePanelTab | undefined {
     return
   const line = position(tab.line)
   const endLine = position(tab.endLine)
+  const column = position(tab.column)
   return {
     id: fileTabId(path),
     kind,
     path,
     ...(line === undefined ? {} : { line }),
+    ...(line !== undefined && column !== undefined ? { column } : {}),
     ...(line !== undefined && endLine !== undefined && endLine >= line ? { endLine } : {})
   }
 }

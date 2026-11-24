@@ -66,6 +66,7 @@ export type FileViewerState =
   | { kind: 'error'; message: string }
 
 export type FileViewerView = {
+  canOpen?: boolean
   /** From the workspace root, or absolute when outside it. */
   path: string
   state: FileViewerState

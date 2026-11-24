@@ -1,3 +1,4 @@
+import { FileLinkSettings, type FileLinkTarget } from './file-link-settings'
 import { CircleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { NativeSelect } from '@/components/ui/native-select'
@@ -14,6 +15,7 @@ type Props = {
   onFollowUpBehavior?(value: NonNullable<ApplicationSettingsView['followUpBehavior']>): void
   onTitleModel?(id: string): void
   onTitleEffort?(effort: string): void
+  onFileLinkTarget?(value: FileLinkTarget): void
   onEditor?(value: NonNullable<ApplicationSettingsView['editor']>): void
   onDefaultPermissions?(provider: string, runtimeMode: string): void
 }
@@ -27,6 +29,7 @@ export function ApplicationSettings({
   onTitleModel,
   onTitleEffort,
   onEditor,
+  onFileLinkTarget,
   onDefaultPermissions
 }: Props) {
   const { title, editor, defaultPermissions } = view
@@ -135,27 +138,12 @@ export function ApplicationSettings({
         </SettingsGroup>
       ) : null}
       {editor !== undefined && onEditor ? (
-        <SettingsGroup title="Editor">
-          <SettingsRow
-            label="Open file links in"
-            description={
-              editor === null
-                ? 'The saved editor is unrecognized. Choose an editor.'
-                : 'Used for file and line references in a conversation.'
-            }
-          >
-            <SettingsChoice
-              label="Preferred editor"
-              value={editor ?? undefined}
-              choices={[
-                { value: 'system', label: 'System' },
-                { value: 'vscode', label: 'VS Code' },
-                { value: 'cursor', label: 'Cursor' }
-              ]}
-              onValueChange={onEditor}
-            />
-          </SettingsRow>
-        </SettingsGroup>
+        <FileLinkSettings
+          editor={editor}
+          openIn={view.fileLinkTarget ?? 'side-panel'}
+          onOpenIn={onFileLinkTarget}
+          onEditor={onEditor}
+        />
       ) : null}
     </>
   )

@@ -42,7 +42,10 @@ The side panel uses the approved `side-panel/panel-tabs` Changes and Open page
 states for Slice 1 of [GEN-253](https://linear.app/gencberke/issue/GEN-253).
 The Open page offers Changes and Files. Files and the read-only viewer use the
 approved `files-panel/files` states. Native WebKit verification and comparison
-against `7c427ac` are outstanding. Conversation file links are Slice 4.
+against `7c427ac` are outstanding. Conversation file links, the last General
+group (`settings/file-link-settings`), and the reply thumbnail and dialog
+(`session-timeline/pending-turn:imageThumbnail` and `imageExpanded`) are connected
+in Slice 4. Their native comparison is outstanding.
 
 **Composer, New session and app identity (2026-11-21).** [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon)
 pins `17ba7c8` for the pill composer (`composer/pill-composer:session`),

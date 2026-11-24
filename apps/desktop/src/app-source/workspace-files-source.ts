@@ -24,6 +24,8 @@ export type FileRead = {
   positionedReveal?: number
 }
 
+export type WorkspaceChatImage = { src: string; name: string; width: number; height: number }
+
 export interface WorkspaceFilesSource {
   subscribe(listener: () => void): () => void
   version(): number
@@ -36,6 +38,9 @@ export interface WorkspaceFilesSource {
     scrollTop: number
   }
   file(sessionId: string, path: string): FileRead | undefined
+  chatImageScope(sessionId: string): object | undefined
+  chatImage(sessionId: string, path: string): WorkspaceChatImage | undefined
+  loadChatImage(sessionId: string, path: string): void
   setVisible(target?: VisibleWorkspaceFiles): void
   invalidateSession(sessionId: string): void
   refreshFiles(sessionId: string): void

@@ -159,32 +159,40 @@ is in [Open questions](#open-questions).
 Both Codex and Claude Code use the same conversation file reference parser and
 routing. Retain today's local Markdown destinations and positioned inline-code
 references, including workspace-relative paths, POSIX absolute paths and
-positions of the form `path:line[:column]` and `path#Lline`. Decode a Markdown
-filename once, after separating the position, so encoded spaces, colons and
-hash signs stay literal. Keep ordinary web links in their current flow.
+positions of the form `path:line[:column]` and the inclusive ranges
+`path#L18-L20` and `path#L18-20`. Range endpoints are positive and ordered.
+Decode a Markdown filename once after separating the position so encoded
+spaces, colons and hash signs stay literal. Keep ordinary web links in their current flow.
 Validate line numbers and paths again at the host. A relative path starts
 from the Session's saved workspace, and the host reduces an admissible
 absolute path to that workspace's relative form. References in provider
-output do nothing until activated. Range parsing and lookup beyond the literal
-path are in [Open questions](#open-questions).
+output do nothing until activated. Lookup uses the literal path.
 
 With **Side panel**, activation opens or focuses a file tab. A link that
 resolves outside the workspace has the drawn outside-workspace state and an
-explicit editor action. The side panel never probes the external path and
-never automatically falls through to the editor. With the editor destination,
+explicit editor action. One transient slot per Session presents this feedback
+and can replace its current tab even at the 32 saved-file limit. The side panel
+never probes the external path or automatically falls through to the editor. With the editor destination,
 activation directly invokes the existing `open_editor` command for that Session
 and path. Tree and Changes file actions still open their own tabs. The
 destination autosaves, survives restart and takes effect when committed.
 A failed save keeps the committed destination in use and offers Retry.
-An absent destination defaults to Side panel even with a saved editor.
+An absent or unrecognized `general.fileLinkTarget` defaults to Side panel even
+with a saved editor.
 
-When the routing slice ships, update [Editor links](editor-links.md) to
-refer to this spec for conversation link parsing, destination and viewer
-behavior. Replace its direct-open premise and describe `open_editor` as the
-host operation used by explicit editor actions and the editor destination.
-Keep its preferred editor, absolute and relative editor resolution, launch,
-positioning, failure and Retry rules. Add the new routing evidence when it
-exists. Its implemented status presently describes the old route.
+[Editor links](editor-links.md) owns launch, positioning, failure and Retry
+for the editor destination and explicit editor actions in the viewer.
+
+### Images in conversation replies
+
+Local Markdown images use the same confined workspace file read. The reply
+shows a verified raster thumbnail at its natural aspect ratio, with a dialog
+for the larger preview. The source shares the four-read cap with Files and the
+viewer, and keeps a bounded in-memory image cache fenced by Session and
+workspace binding. While a read is pending or cannot yield a verified image,
+the reply shows alternative text or the filename. Remote URLs and untrusted
+data and file URLs display this same inert fallback and never cause a network
+request. Markdown in the file viewer remains inert.
 
 ## Commands and events
 
@@ -293,8 +301,11 @@ for visible slices.
    refresh with a preserved reading anchor. Compare light, dark and narrow
    views to GEN-250 and record timing, memory and bundle impact with the
    [library evaluation](../architecture.md#libraries-for-generic-interface-work).
-4. **Conversation links and General settings.** Connect only once the viewer
-   works. Test real Codex and Claude Code output fixtures through the native
+4. **Conversation links, General settings and reply images.** The desktop
+   source and component tests cover side-panel and direct editor routing,
+   range and column delivery, failed destination save and Retry, transient
+   outside paths and verified images. The remaining check uses real Codex and
+   Claude Code output fixtures through the native
    conversation path, including absolute and relative references, position,
    outside-workspace feedback, explicit editor launch, committed setting
    changes and restart. Keep System open and Retry coverage, and check

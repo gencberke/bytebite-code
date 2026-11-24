@@ -32,7 +32,7 @@ const markup = (content: WorkspaceFileContent, deleted?: boolean) =>
 test('the file viewer labels boundaries and distinguishes missing from a confirmed deletion', () => {
   const cases: [WorkspaceFileContent, RegExp, boolean][] = [
     [{ kind: 'binary' }, /Binary file, 42 KB/, false],
-    [{ kind: 'missing' }, /could not be found/, false],
+    [{ kind: 'missing' }, /could not be found/, true],
     [{ kind: 'outsideWorkspace' }, /Outside this Session/, false],
     [{ kind: 'unsupportedEncoding' }, /supported UTF-8/, false],
     [{ kind: 'unsupportedImage', reason: 'svg' }, /SVG previews are unavailable/, false],
@@ -52,7 +52,7 @@ test('the file viewer labels boundaries and distinguishes missing from a confirm
     const html = markup(content)
     assert.match(html, message)
     assert.equal(html.includes('>Retry</button>'), retry)
-    assert.match(html, /aria-label="Open in Cursor"/)
+    assert.equal(html.includes('aria-label="Open in Cursor"'), content.kind !== 'missing')
   }
   assert.match(markup({ kind: 'missing' }, true), /Deleted from the workspace/)
   const outside = markup({ kind: 'outsideWorkspace' })

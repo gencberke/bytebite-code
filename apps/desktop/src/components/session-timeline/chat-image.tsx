@@ -1,5 +1,4 @@
-// Pending GEN-250 design (not approved): an image in the agent's reply. Today's Markdown renders
-// an image as a bare element; adopted, this replaces it in `chat-markdown.tsx`.
+import type { Ref } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { ChatImageView } from './pending-turn-view'
 
@@ -8,10 +7,19 @@ import type { ChatImageView } from './pending-turn-view'
  * its natural ratio reserved before it loads. The picture is the control; a wash laid over it
  * answers the pointer and the focus ring marks it for the keyboard.
  */
-export function ChatImageThumbnail({ image, onOpen }: { image: ChatImageView; onOpen: () => void }) {
+export function ChatImageThumbnail({
+  image,
+  onOpen,
+  ref
+}: {
+  image: ChatImageView
+  onOpen: () => void
+  ref?: Ref<HTMLButtonElement>
+}) {
   return (
     // ui-check-ignore raw-button: the thumbnail itself is the control
     <button
+      ref={ref}
       type="button"
       data-slot="chat-image"
       onClick={onOpen}
@@ -30,7 +38,15 @@ export function ChatImageThumbnail({ image, onOpen }: { image: ChatImageView; on
 }
 
 /** The image at its full size within the window, named by its alternative text and file. */
-export function ChatImagePreview({ image, onClose }: { image: ChatImageView; onClose: () => void }) {
+export function ChatImagePreview({
+  image,
+  onClose,
+  returnFocus
+}: {
+  image: ChatImageView
+  onClose: () => void
+  returnFocus?: () => void
+}) {
   return (
     <Dialog
       open
@@ -38,7 +54,17 @@ export function ChatImagePreview({ image, onClose }: { image: ChatImageView; onC
         if (!open) onClose()
       }}
     >
-      <DialogContent className="sm:max-w-4xl">
+      <DialogContent
+        className="sm:max-w-4xl"
+        onKeyDown={(event) => event.stopPropagation()}
+        onCloseAutoFocus={
+          returnFocus &&
+          ((event) => {
+            event.preventDefault()
+            returnFocus()
+          })
+        }
+      >
         <DialogHeader>
           <DialogTitle className="pr-6 break-words">{image.alt}</DialogTitle>
           <DialogDescription className="font-mono text-xs">

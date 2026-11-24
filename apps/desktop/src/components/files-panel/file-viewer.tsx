@@ -2,7 +2,6 @@ import { CircleAlert, Eye, SquareArrowOutUpRight, TextWrap } from 'lucide-react'
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { FileCodeView } from './file-code-view'
 import { FileMarkdownPreview } from './file-markdown-preview'
-import { ChatMarkdownDocument } from '@/components/session-timeline/chat-markdown'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -27,7 +26,7 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
   const slash = view.path.lastIndexOf('/')
   const folders = slash < 0 ? '' : view.path.slice(0, slash)
   const name = view.path.slice(slash + 1)
-  const canOpen = state.kind !== 'deleted' && state.kind !== 'loading' && !!onOpenInEditor
+  const canOpen = state.kind !== 'deleted' && state.kind !== 'loading' && view.canOpen !== false && !!onOpenInEditor
   const mode = state.kind === 'markdown' || state.kind === 'complete' ? state.mode : undefined
   const code = state.kind === 'complete' && state.mode !== 'preview' ? state : undefined
   const showsText = !!code || state.kind === 'text' || mode === 'source'
@@ -138,7 +137,7 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
             state.mode === 'source' ? (
               <CodeLines lines={state.source} wrap={view.wrap} />
             ) : (
-              <ChatMarkdownDocument text={state.text} className="px-4 py-3 text-chat-foreground" />
+              <FileMarkdownPreview text={state.text} />
             )
           ) : state.kind === 'image' ? (
             <figure className="flex flex-col items-center gap-2 p-4">

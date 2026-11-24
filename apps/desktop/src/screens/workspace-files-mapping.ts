@@ -57,6 +57,7 @@ export function workspaceTreeView(
       const isFolder = entry.kind === 'directory'
       const open = isFolder && expanded.has(entry.path)
       const child = folders.get(entry.path)
+      const initialError = open && !child?.page ? child?.error : undefined
       rows.push({
         id: entry.path,
         name: entry.name,
@@ -65,7 +66,8 @@ export function workspaceTreeView(
         expanded: open,
         position: index + 1,
         siblings: entries.length + Number(hasAction),
-        children: open && child?.pending && !child.page ? 'loading' : undefined,
+        children: initialError ? 'error' : open && child?.pending && !child.page ? 'loading' : undefined,
+        errorMessage: initialError ? (initialError === 'folderLimit' ? folderLimit : folderReadFailed) : undefined,
         ignored: entry.ignored === 'ignored',
         selected: entry.path === selected,
         unavailable:
@@ -76,7 +78,7 @@ export function workspaceTreeView(
             ? 'deleted'
             : marks.get(entry.path)
       })
-      if (open) visit(entry.path, depth + 1)
+      if (open && child?.page) visit(entry.path, depth + 1)
     })
     if (hasAction) {
       const failed = folder?.error
@@ -84,7 +86,7 @@ export function workspaceTreeView(
       const name = pending
         ? loadingFiles
         : failed
-          ? `${folder.retryMore ? pageReadFailed : folder.page ? staleFolder : failed === 'folderLimit' ? folderLimit : folderReadFailed} ${retry}`
+          ? `${folder.retryMore ? pageReadFailed : staleFolder} ${retry}`
           : loadMore
       rows.push({
         id: `\0${path}`,

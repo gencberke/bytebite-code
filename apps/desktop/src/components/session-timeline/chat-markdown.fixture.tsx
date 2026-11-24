@@ -50,7 +50,7 @@ export const inlineCodeAndLinks = defineFixture({
 function FileLinksDemo() {
   const [opened, setOpened] = useState<FileReference>()
   return (
-    <OpenFileContext.Provider value={setOpened}>
+    <OpenFileContext.Provider value={{ destination: 'editor', open: setOpened }}>
       <ChatFrame>
         <AssistantMessage message={fileLinksAnswer} />
         <p className="text-xs text-muted-foreground">Opened: {opened ? fileReferenceLabel(opened) : 'nothing yet'}</p>

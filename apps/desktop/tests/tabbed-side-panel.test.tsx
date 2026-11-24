@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
-import { JSDOM } from 'jsdom'
-import { showFileTab } from '../src/components/side-panel/side-panels'
-import type { ListWorkspaceDirectoryRequest, ReadWorkspaceFileRequest } from '../src/generated/contracts'
+import { JSDOM, ResourceLoader } from 'jsdom'
+import { showFileTab, type SidePanelTab } from '../src/components/side-panel/side-panels'
+import type { Command, ListWorkspaceDirectoryRequest, ReadWorkspaceFileRequest } from '../src/generated/contracts'
 
 registerHooks({
   load(url, context, nextLoad) {
@@ -12,8 +12,19 @@ registerHooks({
   }
 })
 
-test('the Session panel loads counts, activates Changes, reorders tabs and restores keyboard focus', async () => {
-  const { window } = new JSDOM('<div id="root"></div>', { url: 'http://localhost', pretendToBeVisual: true })
+test('the Session panel, conversation file links, and workspace images work through the real desktop source', async () => {
+  const network: string[] = []
+  class NoNetwork extends ResourceLoader {
+    fetch(url: string) {
+      if (/^https?:/.test(url)) network.push(url)
+      return null
+    }
+  }
+  const { window } = new JSDOM('<div id="root"></div>', {
+    url: 'http://localhost',
+    pretendToBeVisual: true,
+    resources: new NoNetwork()
+  })
   const { document } = window
   Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel' })
   const scrolled: string[] = []
@@ -53,6 +64,8 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
     IntersectionObserver: ResizeObserverStub,
     navigator: window.navigator,
     HTMLElement: window.HTMLElement,
+    HTMLFormElement: window.HTMLFormElement,
+    HTMLInputElement: window.HTMLInputElement,
     Element: window.Element,
     Node: window.Node,
     NodeFilter: window.NodeFilter,
@@ -75,10 +88,52 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
   const { SessionScreen } = await import('../src/screens/session-screen')
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
   const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
-  const { ScriptedEngine, openRealController, settle } = await import(harnessUrl)
+  const { ScriptedEngine, openRealController, settle, historyItem, textValue } = await import(harnessUrl)
+  type FileReadCall = { args: { request: ReadWorkspaceFileRequest } }
   const engine = new ScriptedEngine()
-  engine.addSession('a', { summary: { workspace: '/workspace' } })
+  engine.addSession('a', { summary: { workspace: '/workspace', provider: 'Claude' } })
   engine.addSession('b', { summary: { workspace: '/workspace' } })
+  const reply = [
+    '[Range](details.md#L3-L4) and `details.md:3:5` and [Missing](missing.txt)',
+    '[Outside A](/outside/a.txt) and [Outside B](/outside/b.txt)',
+    '[Docs](https://example.invalid/guide) and [Invalid range](details.md#L4-L3)',
+    '![Workspace chart](assets/chart%20one.png) ![External image](https://example.invalid/image.png)',
+    '![Unsupported](chart.svg) ![Missing image](not-found.png) ![Outside image](/outside/image.png)',
+    '![Data image](data:image/png;base64,AAAA) ![File image](file:///outside/image.png)'
+  ].join('\n\n')
+  const turn = engine.latestTurn('b')!
+  engine.changeTurn({
+    ...turn,
+    finalAssistantMessage: historyItem('b', turn.id, 'reply', 1, { text: textValue('reply:text', reply) })
+  })
+  const claude = engine.latestTurn('a')!
+  engine.changeTurn({
+    ...claude,
+    modelProvider: textValue('claude:provider', 'Claude'),
+    finalAssistantMessage: historyItem('a', claude.id, 'claude-reply', 1, {
+      text: textValue('claude-reply:text', '[Claude reference](details.md#L3-4)')
+    })
+  })
+  let fileLinkTarget: string | undefined
+  let failSave = true
+  engine.handlers.set('read_settings', () => ({
+    sequence: engine.snapshot.sequence,
+    settings: [
+      { key: 'editor', value: 'vscode' },
+      ...(fileLinkTarget ? [{ key: 'general.fileLinkTarget', value: fileLinkTarget }] : [])
+    ]
+  }))
+  engine.decide = (command: Command) => {
+    if (command.kind !== 'saveSetting' || command.setting.key !== 'general.fileLinkTarget') return
+    if (failSave) return 'Read-only settings'
+    fileLinkTarget = String(command.setting.value)
+    engine.emit({ kind: 'settingChanged', setting: command.setting })
+  }
+  engine.handlers.set('open_editor', () => ({
+    positionForwarded: true,
+    notice: null
+  }))
+  let missing = true
   let folderFailed = false
   const entry = (path: string, kind = 'file') => ({ name: path.split('/').at(-1), path, kind, ignored: 'notIgnored' })
   engine.handlers.set('read_workspace_directory', ({ request }: { request: ListWorkspaceDirectoryRequest }) => {
@@ -115,6 +170,16 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
       ? '# File notes\n\n![external](https://example.invalid/image.png)\n\n- [x] done\n\n<img src="https://example.invalid/raw.png">'
       : 'const value = 1;\n'
     const { sessionId, path } = request
+    const special =
+      path === 'assets/chart one.png'
+        ? { kind: 'image', mimeType: 'image/png', dataBase64: 'iVBORw0KGgo=', width: 20, height: 10 }
+        : path.endsWith('.svg')
+          ? { kind: 'unsupportedImage', reason: 'unsupportedFormat' }
+          : path.startsWith('/outside/')
+            ? { kind: 'outsideWorkspace' }
+            : path === 'not-found.png' || (path === 'missing.txt' && missing)
+              ? { kind: 'missing' }
+              : undefined
     const totalLines = text.split('\n').length
     return {
       sessionId,
@@ -123,7 +188,8 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
       revision: 'file',
       sizeBytes: text.length,
       content:
-        path === 'deleted.txt'
+        special ??
+        (path === 'deleted.txt'
           ? { kind: 'missing' }
           : path === 'tail.txt'
             ? {
@@ -148,7 +214,7 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
                 eof: true,
                 clampedLine: null,
                 nextCursor: null
-              }
+              })
     }
   })
   engine.handlers.set(
@@ -188,6 +254,7 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
     })
   )
   const app = await openRealController(engine)
+  await app.source.settingsStore!.load()
   const root = createRoot(document.getElementById('root')!)
   const maybe = (selector: string) => document.querySelector<HTMLButtonElement>(selector)
   const find = (selector: string) => {
@@ -377,11 +444,12 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
     assert.equal(active(), 'files')
     await interact(() => row('nested').focus())
     await key(row('nested'), 'ArrowRight')
-    const failed = [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((element) =>
-      element.textContent?.includes('Could not read this folder')
-    )
-    assert.ok(failed)
-    await click(failed)
+    assert.match(tree.textContent ?? '', /Could not read this folder/)
+    assert.ok([...tree.querySelectorAll('[role="treeitem"]')].every((item) => !item.textContent?.includes('Retry')))
+    const folderRetry = [...tree.querySelectorAll('button')].find((element) => element.textContent === 'Retry')
+    assert.ok(folderRetry)
+    assert.equal(folderRetry.closest('[role="treeitem"]'), null)
+    await click(folderRetry)
     assert.match(row('nested/note.md').textContent ?? '', /Modified/)
     await click(button('Collapse all folders'))
     assert.equal(maybe('[data-row-id="nested/note.md"]'), null)
@@ -403,6 +471,113 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
       /Lines 1–1 of a large file.*Only part of a long line/s
     )
 
+    const replyContent = find('[data-slot="assistant-message"]')
+    assert.equal(replyContent.querySelector('a')?.getAttribute('href'), 'https://example.invalid/guide')
+    assert.ok(
+      [...replyContent.querySelectorAll('button, a')].every((control) => control.textContent !== 'Invalid range')
+    )
+    const history = find('[data-slot="history-scroll"]')
+    history.scrollTop = 127
+    const range = () => button('Open details.md, lines 3–4 in the side panel')
+    await click(range())
+    assert.equal(history.scrollTop, 127)
+    assert.equal(active(), 'file:details.md')
+    const selectedLines = () =>
+      [...(find('diffs-container').shadowRoot?.querySelectorAll('[data-selected-line][data-line]') ?? [])].map((line) =>
+        line.getAttribute('data-line')
+      )
+    assert.deepEqual(selectedLines(), ['3', '4'])
+    const reveal = () =>
+      app.source
+        .sidePanels!.read()
+        .b!.tabs.findLast((item: SidePanelTab) => item.kind === 'file' && item.path === 'details.md')?.reveal
+    const firstReveal = reveal()
+    await click(range())
+    assert.ok(reveal()! > firstReveal!)
+    assert.equal(history.scrollTop, 127)
+
+    const positioned = () => button('Open details.md, line 3, column 5 in the side panel')
+    await click(positioned())
+    assert.deepEqual(selectedLines(), ['3'])
+    await click(button('Open in VS Code'))
+    assert.deepEqual(engine.callsOf('open_editor').at(-1)?.args.request, {
+      sessionId: 'b',
+      path: 'details.md',
+      line: 3,
+      column: 5
+    })
+    assert.ok(engine.callsOf('read_workspace_file').every(({ args }: FileReadCall) => !('column' in args.request)))
+
+    await click(button('Open missing.txt in the side panel'))
+    const viewer = find('[data-slot="file-viewer"]')
+    assert.match(viewer.textContent ?? '', /missing/i)
+    assert.equal(viewer.querySelector('button[aria-label="Open in VS Code"]'), null)
+    const retry = [...viewer.querySelectorAll('button')].find((element) => element.textContent === 'Retry')
+    assert.ok(retry)
+    missing = false
+    await click(retry)
+    assert.ok(button('Open in VS Code'))
+    await click(button('Close missing.txt'))
+
+    const thumbnail = button('Open image: Workspace chart')
+    assert.equal(thumbnail.querySelector('img')?.getAttribute('src'), 'data:image/png;base64,iVBORw0KGgo=')
+    assert.equal(thumbnail.querySelector('img')?.getAttribute('width'), '20')
+    const replyBody = thumbnail.closest('[data-slot="chat-markdown"]')!
+    assert.equal(replyBody.querySelectorAll('img').length, 1)
+    assert.match(
+      replyBody.textContent ?? '',
+      /External image.*Unsupported.*Missing image.*Outside image.*Data image.*File image/s
+    )
+    assert.deepEqual(network, [])
+    assert.ok(
+      engine
+        .callsOf('read_workspace_file')
+        .every(({ args }: FileReadCall) => !/^(?:https?:|data:|file:)/.test(args.request.path))
+    )
+    await interact(() => thumbnail.focus())
+    await click(thumbnail)
+    const dialog = find('[role="dialog"]')
+    assert.equal(dialog.querySelector('img')?.getAttribute('alt'), 'Workspace chart')
+    assert.match(dialog.textContent ?? '', /assets\/chart one\.png · 20 × 10/)
+    await key(dialog, 'Escape')
+    assert.equal(maybe('[role="dialog"]'), null)
+    assert.equal(document.activeElement, thumbnail)
+
+    const targetChoice = (label: string) => {
+      const choice = [...find('[aria-label="Open file links in"]').querySelectorAll('button')].find(
+        (element) => element.textContent === label
+      )
+      assert.ok(choice, label)
+      return choice
+    }
+    await click(button('Settings'))
+    assert.equal(targetChoice('Side panel').getAttribute('data-state'), 'on')
+    await click(targetChoice('VS Code'))
+    assert.equal(targetChoice('VS Code').getAttribute('data-state'), 'on')
+    assert.equal(find('[data-save-status]').dataset.saveStatus, 'error')
+    await click(button('Close settings'))
+    const editorCalls = engine.callsOf('open_editor').length
+    await click(positioned())
+    assert.equal(engine.callsOf('open_editor').length, editorCalls)
+    assert.equal(active(), 'file:details.md')
+    failSave = false
+    await click(button('Settings'))
+    const saveRetry = [...find('[data-save-status="error"]').querySelectorAll('button')].find(
+      (element) => element.textContent === 'Retry save'
+    )
+    assert.ok(saveRetry)
+    await click(saveRetry)
+    assert.equal(fileLinkTarget, 'editor')
+    assert.equal(find('[data-save-status]').dataset.saveStatus, 'saved')
+    await click(button('Close settings'))
+    const before = reveal()
+    await click(button('Open details.md, line 3, column 5 in your editor'))
+    assert.equal(engine.callsOf('open_editor').length, editorCalls + 1)
+    assert.equal(reveal(), before)
+    await click(button('Settings'))
+    await click(targetChoice('Side panel'))
+    await click(button('Close settings'))
+
     await interact(() => {
       const panels = app.source.sidePanels!.read()
       const panel = panels.b!
@@ -418,6 +593,26 @@ test('the Session panel loads counts, activates Changes, reorders tabs and resto
     assert.match(find('[data-slot="panel-tabs"] [role="status"]').textContent ?? '', /Close a file tab/)
     await click(row('deleted.txt'))
     assert.equal(active(), 'file:deleted.txt', 'existing files can still be opened at the cap')
+    await click(button('Open /outside/a.txt in the side panel'))
+    assert.equal(active(), 'file:/outside/a.txt')
+    assert.match(find('[data-slot="file-viewer"]').textContent ?? '', /outside/i)
+    await click(button('Open /outside/b.txt in the side panel'))
+    assert.equal(active(), 'file:/outside/b.txt')
+    assert.equal(order().filter((id) => id?.startsWith('file:/outside/')).length, 1)
+    const savedPanels = engine.dispatched.findLast(
+      (command: Command) => command.kind === 'saveSetting' && command.setting.key === 'sidePanels'
+    )
+    assert.ok(savedPanels)
+    assert.doesNotMatch(JSON.stringify(savedPanels.setting.value), /\/outside\//)
+    assert.equal(engine.callsOf('open_editor').length, editorCalls + 1)
+
+    await act(async () => {
+      await app.controller.select('a')
+      await settle()
+    })
+    await click(range())
+    assert.equal(active(), 'file:details.md')
+    assert.deepEqual(selectedLines(), ['3', '4'])
   } finally {
     await act(async () => root.unmount())
     app.close()

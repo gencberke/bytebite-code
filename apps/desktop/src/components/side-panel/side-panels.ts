@@ -3,6 +3,7 @@ export type FileTabTarget = {
   path: string
   line?: number
   endLine?: number
+  column?: number
   reveal?: number
   deleted?: boolean
   transient?: boolean
@@ -10,7 +11,7 @@ export type FileTabTarget = {
 export type SidePanelTab =
   { id: PanelTool; kind: PanelTool } | ({ id: string; kind: 'file' } & FileTabTarget) | { id: 'new'; kind: 'new' }
 
-export type SidePanel = { open: boolean; tabs: SidePanelTab[]; activeTabId: string }
+export type SidePanel = { open: boolean; tabs: SidePanelTab[]; activeTabId: string; fileLimitReached?: boolean }
 export type SidePanels = Record<string, SidePanel>
 
 export const newPanelTab = { id: 'new', kind: 'new' } as const
@@ -77,25 +78,42 @@ export function togglePanelTool(panels: SidePanels, sessionId: string, tool: Pan
   return showPanelTool(panels, sessionId, tool)
 }
 
+function needsTransientTab(path: string) {
+  return (
+    path.startsWith('/') ||
+    path.startsWith('\\\\') ||
+    path.includes('://') ||
+    path.includes('\0') ||
+    path.split('/').includes('..')
+  )
+}
+
 export function canOpenFileTab(tabs: readonly SidePanelTab[], path: string): boolean {
   const files = tabs.filter((tab) => tab.kind === 'file')
   return (
+    needsTransientTab(path) ||
     files.some((tab) => tab.path === path) ||
-    files.filter((tab) => tab.kind === 'file' && !tab.transient).length < fileTabLimit
+    files.filter((tab) => !tab.transient).length < fileTabLimit
   )
 }
 
 export function showFileTab(panels: SidePanels, sessionId: string, file: FileTabTarget): SidePanels {
-  if (!canOpenFileTab(sidePanelOf(panels, sessionId).tabs, file.path)) return panels
-  return showContentTab(panels, sessionId, {
+  const panel = sidePanelOf(panels, sessionId)
+  if (!canOpenFileTab(panel.tabs, file.path)) return panels
+  const transient = file.transient || needsTransientTab(file.path)
+  const current =
+    transient || panel.fileLimitReached
+      ? set(panels, sessionId, {
+          ...panel,
+          ...(panel.fileLimitReached ? { fileLimitReached: false } : {}),
+          tabs: transient
+            ? panel.tabs.filter((tab) => tab.kind !== 'file' || !tab.transient || tab.path === file.path)
+            : panel.tabs
+        })
+      : panels
+  return showContentTab(current, sessionId, {
     ...file,
-    transient:
-      file.transient ||
-      file.path.startsWith('/') ||
-      file.path.startsWith('\\\\') ||
-      file.path.includes('://') ||
-      file.path.includes('\0') ||
-      file.path.split('/').includes('..'),
+    transient,
     ...(file.line === undefined ? {} : { reveal: ++revealSequence }),
     id: fileTabId(file.path),
     kind: 'file'
@@ -114,7 +132,12 @@ export function closePanelTab(panels: SidePanels, sessionId: string, id: string)
       : set(panels, sessionId, { ...panel, tabs: [newPanelTab], activeTabId: 'new' })
   }
   const activeTabId = panel.activeTabId === id ? ((tabs[index] ?? tabs[index - 1])?.id ?? 'new') : panel.activeTabId
-  return set(panels, sessionId, { ...panel, tabs, activeTabId })
+  return set(panels, sessionId, {
+    ...panel,
+    ...(panel.fileLimitReached && closing.kind === 'file' ? { fileLimitReached: false } : {}),
+    tabs,
+    activeTabId
+  })
 }
 
 /** Move to the destination's original index, keeping the same active tab. */

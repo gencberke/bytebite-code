@@ -80,6 +80,7 @@ export function applicationSettingsView(settings: SettingsState, providers?: Pro
     autoContinue: draft.autoContinue,
     followUpBehavior: draft.followUpBehavior,
     editor: draft.editor,
+    fileLinkTarget: draft.fileLinkTarget,
     defaultPermissions: draft.defaultRuntimeModes && defaultPermissionsView(draft.defaultRuntimeModes, providers),
     title: draft.titleModel === undefined ? undefined : titleModelView(draft.titleModel, providers),
     save:

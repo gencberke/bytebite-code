@@ -125,6 +125,13 @@ visual review; it does not replace the approved baseline.
 
 ## Planned surfaces and choices
 
+General's final **Editor** group uses the accepted `settings/file-link-settings`
+drawing. Conversation file links default to the side panel's read-only viewer,
+and can use the preferred editor directly. Verified workspace images in replies
+use `session-timeline/pending-turn:imageThumbnail` and `imageExpanded`. Unavailable
+images leave their alternative text in the reply. The native comparison for
+these connected states remains open.
+
 - Changes shows current uncommitted workspace changes with compact Staged/Unstaged/New file labels, no Turn scope picker or rollup (D-43). The real read-only query/panel is connected; provider cards are separate receipts. Open/reopen, Refresh and settled work refresh the list; external edits are not continuously watched. Non-Git remains usable with an honest state; Initialize Git and detailed Git/branch actions are later. The workspace-changes fixtures were accepted with the baseline on 2026-11-20. Search is a centered ⌘K palette with recent Sessions when empty and Session/message results while typing.
 - The real status bar shows Settings and, when there is an update state to
   report, the provider update icon (D-54). It shows an arrow for a newer

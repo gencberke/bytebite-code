@@ -5,13 +5,7 @@ export type EditorSetting = 'system' | 'vscode' | 'cursor'
 
 const editorNames: Record<EditorSetting, string> = { system: 'Default app', vscode: 'VS Code', cursor: 'Cursor' }
 
-/**
- * Pending design (GEN-250, D-62): the Editor group with where a file link in a conversation
- * opens. By default it opens in the side panel's Files tab at its line, with one action to
- * open the editor; the setting restores opening the editor directly. The editor itself stays
- * its own choice, since the Files tab's "Open in" uses it either way. It would replace the
- * Editor group of `ApplicationSettings`, whose one row is today named "Open file links in".
- */
+/** The General page's destination and external editor choices (GEN-250). */
 export function FileLinkSettings({
   openIn,
   editor,
@@ -21,7 +15,7 @@ export function FileLinkSettings({
   openIn: FileLinkTarget
   /** `null`: the saved editor is not one the app knows. */
   editor: EditorSetting | null
-  onOpenIn: (value: FileLinkTarget) => void
+  onOpenIn?: (value: FileLinkTarget) => void
   onEditor: (value: EditorSetting) => void
 }) {
   return (
@@ -37,7 +31,7 @@ export function FileLinkSettings({
             { value: 'side-panel', label: 'Side panel' },
             { value: 'editor', label: editor ? editorNames[editor] : 'Editor' }
           ]}
-          onValueChange={onOpenIn}
+          onValueChange={(value) => onOpenIn?.(value)}
         />
       </SettingsRow>
       <SettingsRow
