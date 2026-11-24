@@ -537,6 +537,7 @@ the model or chat organization does not change the architecture below.
 - **States must agree.** A state a view type shows, such as a Request being expired or a message failing to send, must come from a glossary term or a spec. Until the spec exists, the state is a placeholder, tracked as an issue (for example, the runtime mode set before the D-7 spec: [GEN-19](https://linear.app/gencberke/issue/GEN-19)). When a spec fixes the states, the views follow in the same change or get an issue.
 - **Samples are not contracts.** Fixture samples show what the UI can display. They are not evidence of engine behavior.
 - **Current workspace reads are independent.** `read_workspace_changes` resolves the folder from Session identity, performs bounded Git I/O outside the engine lock and verifies the binding again. The real feature cache fences stale selections/epochs and refreshes on open, manual request and terminal Turn updates; it has no per-Turn capture. See [workspace Changes](specs/workspace-changes.md).
+- **Background task reads are independent.** The background tasks source subscribes to Session task updates and owns the roster, historical header lookups and watched output. Session control carries the checkout and queue wait flags. See [background task reads](specs/provider-runtime-lifetime.md#slice-5-engine-and-host).
 - **What the UI needs** from the engine, surface by surface, is listed in [engine-needs.md](design/engine-needs.md). Check a spec or contract against it.
 
 ## Simplifications against T3 Code

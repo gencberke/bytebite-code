@@ -15,6 +15,9 @@ export class SessionControlState {
   private summary?: Version<SessionSummary>
   private latestTurn?: Version<TurnOverview | null>
   private runtime?: Version<boolean>
+  private checkout?: SessionControl['checkout']
+  private hasBackgroundTasks?: Version<boolean | undefined>
+  private waitingForBackgroundTasks?: Version<boolean | undefined>
   private restart?: Version<RestartContinuation | undefined>
   private requests = new Map<string, Version<ApprovalRequest>>()
   private closedRequests = new Map<string, number>()
@@ -43,6 +46,11 @@ export class SessionControlState {
     if (!this.ready || !this.summary || !this.latestTurn || !this.runtime) return undefined
     return {
       ...(this.restart?.value ? { restartContinuation: this.restart.value } : {}),
+      ...(this.checkout === undefined ? {} : { checkout: this.checkout }),
+      ...(this.hasBackgroundTasks?.value === undefined ? {} : { hasBackgroundTasks: this.hasBackgroundTasks.value }),
+      ...(this.waitingForBackgroundTasks?.value === undefined
+        ? {}
+        : { waitingForBackgroundTasks: this.waitingForBackgroundTasks.value }),
       epoch: this.epoch,
       sequence: this.sequence,
       sessionId: this.sessionId,
@@ -140,6 +148,11 @@ export class SessionControlState {
       this.runtime = { value: control.runtimePresent, sequence: control.sequence }
     if (!this.restart || this.restart.sequence <= control.sequence)
       this.restart = { value: control.restartContinuation, sequence: control.sequence }
+    this.checkout = control.checkout
+    if (!this.hasBackgroundTasks || this.hasBackgroundTasks.sequence <= control.sequence)
+      this.hasBackgroundTasks = { value: control.hasBackgroundTasks, sequence: control.sequence }
+    if (!this.waitingForBackgroundTasks || this.waitingForBackgroundTasks.sequence <= control.sequence)
+      this.waitingForBackgroundTasks = { value: control.waitingForBackgroundTasks, sequence: control.sequence }
     this.requests = nextRequests
     this.fence = control.sequence
     this.sequence = Math.max(this.sequence, control.sequence)
@@ -169,8 +182,14 @@ export class SessionControlState {
           break
         }
         case 'sessionControlChanged':
-          if (sequence <= (this.runtime?.sequence ?? -1)) return
-          this.runtime = { value: update.runtimePresent, sequence }
+          if (sequence > (this.runtime?.sequence ?? -1)) this.runtime = { value: update.runtimePresent, sequence }
+          if (update.hasBackgroundTasks !== undefined && sequence > (this.hasBackgroundTasks?.sequence ?? -1))
+            this.hasBackgroundTasks = { value: update.hasBackgroundTasks, sequence }
+          if (
+            update.waitingForBackgroundTasks !== undefined &&
+            sequence > (this.waitingForBackgroundTasks?.sequence ?? -1)
+          )
+            this.waitingForBackgroundTasks = { value: update.waitingForBackgroundTasks, sequence }
           break
         case 'restartContinuationChanged':
           if (sequence <= (this.restart?.sequence ?? -1)) return
@@ -216,6 +235,9 @@ export class SessionControlState {
     this.summary = undefined
     this.latestTurn = undefined
     this.runtime = undefined
+    this.checkout = undefined
+    this.hasBackgroundTasks = undefined
+    this.waitingForBackgroundTasks = undefined
     this.restart = undefined
     this.requests.clear()
     this.closedRequests.clear()

@@ -212,3 +212,38 @@ test('restart offer changes and cancellation survive delayed Session control rea
   state.event(103, update(scheduled))
   assert.equal(state.read().restartContinuation, undefined)
 })
+
+test('inspector checkout and background flags survive delayed control reads and clear on close', async () => {
+  const { state, load, pending } = setup()
+  const checkout = { label: 'feature', isWorktree: true, detached: false }
+  state.adopt(snapshot(100, { checkout, hasBackgroundTasks: true, waitingForBackgroundTasks: true }))
+  assert.deepEqual(state.read().checkout, checkout)
+  assert.equal(state.read().hasBackgroundTasks, true)
+  assert.equal(state.read().waitingForBackgroundTasks, true)
+
+  const refresh = state.refresh(load)
+  await setImmediate()
+  state.event(105, {
+    kind: 'sessionControlChanged',
+    sessionId: 'session',
+    runtimePresent: true,
+    hasBackgroundTasks: false,
+    waitingForBackgroundTasks: false
+  })
+  pending.shift().resolve(snapshot(104, { checkout, hasBackgroundTasks: true, waitingForBackgroundTasks: true }))
+  await refresh
+  state.event(104, {
+    kind: 'sessionControlChanged',
+    sessionId: 'session',
+    runtimePresent: true,
+    hasBackgroundTasks: true,
+    waitingForBackgroundTasks: true
+  })
+  state.event(106, { kind: 'sessionControlChanged', sessionId: 'session', runtimePresent: false })
+  assert.deepEqual(state.read().checkout, checkout)
+  assert.equal(state.read().hasBackgroundTasks, false)
+  assert.equal(state.read().waitingForBackgroundTasks, false)
+  state.close()
+  state.adopt(snapshot(110, { checkout, hasBackgroundTasks: true, waitingForBackgroundTasks: true }))
+  assert.equal(state.read(), undefined)
+})

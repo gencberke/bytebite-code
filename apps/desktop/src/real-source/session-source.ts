@@ -12,6 +12,7 @@ import { RealAttachments } from './attachment-source'
 import { RealWorkspaceChanges } from './workspace-changes-source'
 import { SettingsStore } from './settings-store'
 import { RealDiagnostics } from './diagnostics-source'
+import { RealBackgroundTasks } from './background-tasks-source'
 import { RealUsageHistory } from './usage-history-source'
 import { EditorAttempts } from '@/app/editor-attempts'
 
@@ -96,6 +97,11 @@ export function createRealSessionSource(): SessionSource & {
     () => crypto.randomUUID()
   )
   const diagnostics = new RealDiagnostics(() => invoke('read_local_error_log'))
+  const backgroundTasks = new RealBackgroundTasks(
+    (sessionId, lookup) => invoke('read_background_tasks', { sessionId, ...lookup }),
+    (sessionId, taskId) => invoke('read_background_task_output', { sessionId, taskId }),
+    submit
+  )
   const usageHistory = new RealUsageHistory(readUsageHistory)
   const attachments = new RealAttachments(
     {
@@ -116,6 +122,7 @@ export function createRealSessionSource(): SessionSource & {
   return {
     appearance: settingsStore.appearance,
     attachments,
+    backgroundTasks,
     diagnostics,
     usageHistory,
     editor,
@@ -155,6 +162,7 @@ export function createRealSessionSource(): SessionSource & {
           conversation.snapshot(snapshot)
           workspaceChanges.snapshot(snapshot)
           observer.snapshot(snapshot)
+          backgroundTasks.snapshot(snapshot)
           if (workChanged) workControl.publish()
         },
         (event) => {
@@ -167,11 +175,13 @@ export function createRealSessionSource(): SessionSource & {
           conversation.event(event)
           observer.event(event)
           workspaceChanges.event(event)
+          backgroundTasks.event(event)
         },
         () => {
           synchronizeSettings = true
           conversation.resync()
           workspaceChanges.resync()
+          backgroundTasks.resync()
           observer.resync()
         },
         observer.error
@@ -195,6 +205,7 @@ export function createRealSessionSource(): SessionSource & {
           workControl.close()
           conversation.close()
           workspaceChanges.close()
+          backgroundTasks.close()
         }
       }
     }

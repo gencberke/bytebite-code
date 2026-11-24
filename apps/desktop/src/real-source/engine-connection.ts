@@ -60,6 +60,16 @@ export function connectEngine(
         snapshot.projects = snapshot.projects.filter((project) => project.id !== update.projectId)
       } else if (update.kind === 'sessionRemoved') {
         snapshot.sessions = snapshot.sessions.filter((session) => session.id !== update.sessionId)
+        if (snapshot.backgroundTaskSessions?.includes(update.sessionId))
+          snapshot.backgroundTaskSessions = snapshot.backgroundTaskSessions.filter((id) => id !== update.sessionId)
+      } else if (update.kind === 'sessionControlChanged') {
+        const sessions = snapshot.backgroundTaskSessions ?? []
+        const present = sessions.includes(update.sessionId)
+        summaryChanged = update.hasBackgroundTasks !== undefined && update.hasBackgroundTasks !== present
+        if (summaryChanged)
+          snapshot.backgroundTaskSessions = update.hasBackgroundTasks
+            ? [...sessions, update.sessionId]
+            : sessions.filter((id) => id !== update.sessionId)
       } else if (update.kind === 'sessionChanged') {
         const exists = snapshot.sessions.some((session) => session.id === update.session.id)
         snapshot.sessions = exists

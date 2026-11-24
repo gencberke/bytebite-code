@@ -1,3 +1,4 @@
+import type { BackgroundTasksSource } from './background-tasks-source'
 import type { Command, CommandReceipt, EngineEvent, SessionControl, Snapshot } from '../generated/contracts'
 import type { HistoryReader } from './history-reader'
 import type { ConversationSource } from './conversation-source'
@@ -50,6 +51,7 @@ export interface SessionConnection {
 
 /** Existing domain contracts cross this seam; native transport and setup stay behind it. */
 export interface SessionSource {
+  readonly backgroundTasks?: BackgroundTasksSource
   readonly historyReader: HistoryReader
   readonly conversation?: ConversationSource
   readonly workspaces?: WorkspaceSource
