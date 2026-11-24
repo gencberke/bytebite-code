@@ -38,7 +38,7 @@ export function ChatImagePreview({ image, onClose }: { image: ChatImageView; onC
         if (!open) onClose()
       }}
     >
-      <DialogContent className="max-w-4xl">
+      <DialogContent className="sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle className="pr-6 break-words">{image.alt}</DialogTitle>
           <DialogDescription className="font-mono text-xs">

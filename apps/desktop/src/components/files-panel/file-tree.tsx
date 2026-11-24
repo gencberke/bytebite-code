@@ -76,6 +76,8 @@ function TreeRows({
     tree.current?.querySelector<HTMLElement>(`[data-row-id="${CSS.escape(id)}"]`)?.focus()
   }
   const onKeyDown = (event: KeyboardEvent) => {
+    // A control inside the tree, such as Retry, keeps its own keys.
+    if ((event.target as HTMLElement).getAttribute('role') !== 'treeitem') return
     const index = rows.findIndex((row) => row.id === focused)
     const row = rows[index]
     if (!row) return
@@ -88,7 +90,8 @@ function TreeRows({
       ArrowRight: () =>
         row.kind === 'folder' ? (row.expanded ? focus(rows[index + 1]?.id) : onToggle?.(row)) : undefined,
       ArrowLeft: () => (row.kind === 'folder' && row.expanded ? onToggle?.(row) : focus(parent?.id)),
-      Enter: () => (row.kind === 'folder' ? onToggle?.(row) : onOpen?.(row))
+      Enter: () => (row.kind === 'folder' ? onToggle?.(row) : onOpen?.(row)),
+      ' ': () => (row.kind === 'folder' ? onToggle?.(row) : onOpen?.(row))
     }
     const action = move[event.key]
     if (action) {
@@ -200,7 +203,11 @@ function TreeRow({
         {row.ignored ? <span className="sr-only">, ignored</span> : null}
       </div>
       {row.children === 'error' ? (
-        <div role="none" style={indent(row.depth, 1)} className="flex h-control-md items-center gap-2 pr-3 text-xs">
+        <div
+          role="none"
+          style={indent(row.depth, 1)}
+          className="flex h-control-md shrink-0 items-center gap-2 pr-3 text-xs"
+        >
           <span aria-hidden="true" className="size-3.5 shrink-0" />
           <span id={errorId} className="min-w-0 truncate text-muted-foreground">
             Could not read this folder.

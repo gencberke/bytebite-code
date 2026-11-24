@@ -28,7 +28,7 @@ export function FileLinkSettings({
     <SettingsGroup title="Editor">
       <SettingsRow
         label="Open file links in"
-        description="A file and line in a conversation opens in the Files tab of the side panel, or in your editor."
+        description="A file and line in a conversation opens in the side panel, or in your editor."
       >
         <SettingsChoice
           label="Open file links in"

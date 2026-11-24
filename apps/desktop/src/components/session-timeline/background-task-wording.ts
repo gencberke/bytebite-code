@@ -6,10 +6,10 @@ export const backgroundTaskVerb = (task: Pick<BackgroundTaskView, 'state'>) =>
   task.state === 'ended' ? 'Ran' : 'Started'
 
 /** How a task ended, short, as a tool row's meta: "exit 1", "stopped by you". */
-export function backgroundTaskEndLabel(end: BackgroundTaskEndView): string {
+export function backgroundTaskEndLabel(end: BackgroundTaskEndView, kind?: BackgroundTaskView['kind']): string {
   switch (end.reason) {
     case 'exited':
-      return end.exitCode === undefined ? 'exited' : `exit ${end.exitCode}`
+      return end.exitCode === undefined ? (kind === 'agent' ? 'finished' : 'exited') : `exit ${end.exitCode}`
     case 'stopped':
       return 'stopped by you'
     case 'closed':
@@ -29,9 +29,11 @@ export const backgroundTaskEndFailed = (end: BackgroundTaskEndView | undefined) 
  * The end line's words after the task's label, split so a non-zero exit code alone can take the
  * destructive step: "exited with " + "code 1" + " after 6m 19s".
  */
-export function backgroundTaskEndPhrase(
-  task: Pick<BackgroundTaskView, 'kind' | 'end' | 'elapsedLabel'>
-): { before: string; code?: string; after: string } {
+export function backgroundTaskEndPhrase(task: Pick<BackgroundTaskView, 'kind' | 'end' | 'elapsedLabel'>): {
+  before: string
+  code?: string
+  after: string
+} {
   const after = ` after ${task.elapsedLabel}`
   const end = task.end
   if (!end || end.reason === 'unknown') return { before: `ran ${task.elapsedLabel}, end not reported`, after: '' }

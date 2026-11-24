@@ -28,7 +28,7 @@ const thousands = (value: number) => value.toLocaleString('en-US')
 export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, onRetry }: FileViewerProps) {
   const { state } = view
   const slash = view.path.lastIndexOf('/')
-  const folders = slash < 0 ? '' : view.path.slice(0, slash + 1)
+  const folders = slash < 0 ? '' : view.path.slice(0, slash)
   const name = view.path.slice(slash + 1)
   const canOpen = state.kind !== 'deleted' && state.kind !== 'loading' && !!onOpenInEditor
   const showsText = state.kind === 'text' || (state.kind === 'markdown' && state.mode === 'source')
@@ -39,19 +39,11 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
       <div className="flex h-control-md shrink-0 items-center gap-1 border-b border-border pr-1.5 pl-3 text-xs">
         <p title={view.path} className="flex min-w-0 flex-1 items-baseline">
           <span className="min-w-0 truncate text-muted-foreground">{folders}</span>
-          <span className="max-w-full shrink-0 truncate text-foreground">{name}</span>
+          <span className="max-w-full shrink-0 truncate text-foreground">
+            {folders ? <span className="text-muted-foreground">/</span> : null}
+            {name}
+          </span>
         </p>
-        {state.kind === 'markdown' && onModeChange ? (
-          <IconButton
-            size="xs"
-            label="Preview Markdown"
-            aria-pressed={state.mode === 'preview'}
-            onClick={() => onModeChange(state.mode === 'preview' ? 'source' : 'preview')}
-            className="text-muted-foreground"
-          >
-            <Eye />
-          </IconButton>
-        ) : null}
         {showsText && onWrapChange ? (
           <IconButton
             size="xs"
@@ -61,6 +53,17 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
             className="text-muted-foreground"
           >
             <TextWrap />
+          </IconButton>
+        ) : null}
+        {state.kind === 'markdown' && onModeChange ? (
+          <IconButton
+            size="xs"
+            label="Preview Markdown"
+            aria-pressed={state.mode === 'preview'}
+            onClick={() => onModeChange(state.mode === 'preview' ? 'source' : 'preview')}
+            className="text-muted-foreground"
+          >
+            <Eye />
           </IconButton>
         ) : null}
         <CopyButton text={view.path} label="Copy path" className="text-muted-foreground" />

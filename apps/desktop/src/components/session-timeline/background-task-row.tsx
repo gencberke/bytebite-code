@@ -41,7 +41,7 @@ function TaskMeta({ task, className }: { task: BackgroundTaskView; className?: s
         : [
             task.end ? (
               <span className={cn(backgroundTaskEndFailed(task.end) && 'text-destructive')}>
-                {backgroundTaskEndLabel(task.end)}
+                {backgroundTaskEndLabel(task.end, task.kind)}
               </span>
             ) : null,
             task.elapsedLabel

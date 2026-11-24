@@ -9,7 +9,12 @@ const fileCount = new Set(countedFiles.map((file) => file.path)).size
 const additions = countedFiles.reduce((sum, file) => sum + file.additions, 0)
 const deletions = countedFiles.reduce((sum, file) => sum + file.deletions, 0)
 
-export const changesTab: PanelTabView = { id: 'changes', kind: 'changes', title: changesToolWording.title, files: fileCount }
+export const changesTab: PanelTabView = {
+  id: 'changes',
+  kind: 'changes',
+  title: changesToolWording.title,
+  files: fileCount
+}
 export const filesTab: PanelTabView = { id: 'files', kind: 'files', title: 'Files' }
 export const openTab: PanelTabView = { id: 'open', kind: 'open', title: 'New tab' }
 
@@ -21,7 +26,9 @@ export const fileTab = (path: string): PanelTabView => ({
 })
 
 export const sidePanelsTab = fileTab('apps/desktop/src/components/side-panel/side-panels.ts')
-export const readerTab = fileTab('crates/engine/src/runtime/background/tasks/output/tail/bounded_tail.rs')
+export const readerTab = fileTab(
+  'apps/desktop/src/components/session-timeline/background/output/tail/bounded-output-tail.ts'
+)
 export const specTab = fileTab('docs/specs/provider-runtime-lifetime.md')
 
 /** Changes, Files and one opened file: the usual panel. */

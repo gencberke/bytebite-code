@@ -1,5 +1,5 @@
 import { Plus, X } from 'lucide-react'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
@@ -29,7 +29,8 @@ type PanelTabsProps = {
  * Files, one per opened file, the Open page) start it, "+" follows the last tab, and the current
  * tab's actions and the panel's Close end it. A long name shortens to the tab's cap; past that
  * the tabs scroll sideways under a fixed "+", as the Session tabs above them scroll, so every tab
- * stays one click away without an overflow menu. A tab's close button shows on hover and focus.
+ * stays one click away without an overflow menu. A tab's close button shows on the current tab,
+ * and on hover and focus, as on the Session tabs.
  */
 export function PanelTabs({
   tabs,
@@ -42,12 +43,37 @@ export function PanelTabs({
   currentStyle = 'text',
   children
 }: PanelTabsProps) {
+  const strip = useRef<HTMLElement>(null)
+  // Which edges hide tabs: a scrolled edge fades, so a cut tab reads as more to reach.
+  const [hidden, setHidden] = useState({ start: false, end: false })
+  useEffect(() => {
+    const nav = strip.current
+    if (!nav) return
+    const measure = () => {
+      const start = nav.scrollLeft > 1
+      const end = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1
+      setHidden((previous) => (previous.start === start && previous.end === end ? previous : { start, end }))
+    }
+    measure()
+    nav.addEventListener('scroll', measure, { passive: true })
+    const observer = new ResizeObserver(measure)
+    observer.observe(nav)
+    return () => {
+      nav.removeEventListener('scroll', measure)
+      observer.disconnect()
+    }
+  }, [tabs.length, currentId])
   return (
     <div data-slot="panel-tabs" className="flex min-h-0 flex-1 flex-col">
-      <header data-tauri-drag-region className="flex h-bar shrink-0 items-center gap-1 pr-1.5 pl-1.5">
+      <header data-tauri-drag-region className="flex h-bar shrink-0 items-center gap-1 pr-1.5 pl-1">
         <nav
+          ref={strip}
           aria-label="Side panel tabs"
-          className="flex min-w-0 items-center gap-0.5 self-stretch overflow-x-auto"
+          className={cn(
+            'flex min-w-0 items-center gap-0.5 self-stretch overflow-x-auto',
+            hidden.start && 'mask-l-from-90%',
+            hidden.end && 'mask-r-from-90%'
+          )}
         >
           {tabs.map((tab) => (
             <PanelTab
@@ -126,7 +152,7 @@ function PanelTab({
         label={`Close ${tab.title}`}
         tooltip="Close tab"
         onClick={onClose}
-        className="absolute right-1 can-hover:opacity-0 can-hover:group-hover/tab:opacity-100 can-hover:group-focus-within/tab:opacity-100"
+        className="absolute right-1 can-hover:opacity-0 can-hover:group-hover/tab:opacity-100 can-hover:group-focus-within/tab:opacity-100 can-hover:group-data-[current=true]/tab:opacity-100"
       >
         <X />
       </IconButton>

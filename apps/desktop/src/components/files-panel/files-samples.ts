@@ -121,7 +121,7 @@ const lines = (text: string, first = 1): FileLineView[] =>
 const sourceLines = lines(source)
 
 const largeSource = Array.from({ length: 28 }, (_, index) => {
-  const n = 4_812 + index
+  const n = 4_800 + index
   return index % 7 === 0
     ? `  // Generated entry ${n}`
     : `  { id: ${n}, path: 'fixtures/generated/entry-${n}.json', bytes: ${(n * 37) % 9_000} },`
@@ -161,8 +161,8 @@ export const largeFile: FileViewerView = {
   editor: 'Cursor',
   state: {
     kind: 'text',
-    lines: lines(largeSource, 4_812),
-    highlight: { from: 4_826, to: 4_826 },
+    lines: lines(largeSource, 4_800),
+    highlight: { from: 4_814, to: 4_814 },
     plain: { from: 4_800, to: 5_200 }
   }
 }
@@ -177,7 +177,7 @@ export const binaryFile: FileViewerView = {
 export const outsideFile: FileViewerView = { ...textFile, path: '/etc/hosts', state: { kind: 'outside' } }
 export const failedFile: FileViewerView = {
   ...textFile,
-  state: { kind: 'error', message: 'Could not read this file. It may be locked or unreadable.' }
+  state: { kind: 'error', message: 'Could not read this file.' }
 }
 export const imageFile: FileViewerView = {
   ...textFile,

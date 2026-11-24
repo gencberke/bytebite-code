@@ -1,4 +1,4 @@
-import { CircleDashed, CircleStop, Folder, GitBranch, GitCompareArrows, Info } from 'lucide-react'
+import { CircleStop, Folder, GitBranch, GitCompareArrows, Info } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ContextRingMark } from '@/components/composer/context-usage-ring'
 import { ProviderMark } from '@/components/session-list/provider-mark'
@@ -35,7 +35,7 @@ export function SessionInspector({ view, onOpenChanges, onShowTask, onStopTask, 
     <Popover defaultOpen={defaultOpen}>
       <PopoverTrigger asChild>
         <IconButton
-          label={running ? `Session details, ${tasksLabel(running)} running` : 'Session details'}
+          label={running ? `Session details, ${tasksLabel(running)}` : 'Session details'}
           tooltip="Session details"
           className={cn('text-muted-foreground', running && 'w-auto gap-1.5 px-2 tabular-nums')}
         >
@@ -59,7 +59,7 @@ export function SessionInspector({ view, onOpenChanges, onShowTask, onStopTask, 
       >
         <Section label="Workspace">
           <Workspace view={view} />
-          <Changes view={view} onOpen={onOpenChanges} />
+          {view.workspace.git === 'none' ? null : <Changes view={view} onOpen={onOpenChanges} />}
         </Section>
         {running || view.tasks.ended ? (
           <Section label="Background tasks">
@@ -178,11 +178,12 @@ function Changes({ view, onOpen }: { view: SessionInspectorView; onOpen?: () => 
 function TaskRow({ task, onShow, onStop }: { task: InspectorTaskView; onShow?: () => void; onStop?: () => void }) {
   const canStop = !!onStop && (task.state === 'running' || !!task.stopUnconfirmed)
   const meta = task.state === 'running' ? task.elapsedLabel : task.stopUnconfirmed ? 'stop not confirmed' : 'stopping'
+  const spoken = task.state === 'running' ? `running ${meta}` : meta
   return (
     <div className="group/task relative flex">
       <RowButton
         variant="menu"
-        aria-label={`${task.label}, ${meta}. Show in the conversation`}
+        aria-label={`${task.label}, ${spoken}. Show in the conversation`}
         onClick={onShow}
         className="min-w-0 flex-1"
       >
@@ -221,7 +222,7 @@ function Context({ view }: { view: SessionInspectorView }) {
   const fraction = usage?.fraction === undefined ? undefined : Math.min(Math.max(usage.fraction, 0), 1)
   if (!usage || fraction === undefined) {
     return (
-      <Row icon={<CircleDashed />} className="text-muted-foreground">
+      <Row icon={<ContextRingMark fraction={0} />} className="text-muted-foreground">
         {usage ? `${usage.usedLabel} tokens, window size not reported` : 'Context not reported yet'}
       </Row>
     )
