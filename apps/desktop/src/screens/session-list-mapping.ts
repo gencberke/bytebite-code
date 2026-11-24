@@ -7,7 +7,8 @@ import { providerMark } from './provider-mapping'
 
 export function sessionRow(
   session: SessionSummary,
-  modelLabel: (model: string, providerInstance?: string) => string
+  modelLabel: (model: string, providerInstance?: string) => string,
+  hasBackgroundTasks?: boolean
 ): Omit<SessionRowView, 'project' | 'timeLabel'> & { lastActivityAtMs: number } {
   const pending = session.pendingRequests > 0
   const state = pending
@@ -16,11 +17,13 @@ export function sessionRow(
       : 'needs-answer'
     : session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping'
       ? 'working'
-      : session.latestTurnStatus === 'completed'
-        ? 'done'
-        : session.latestTurnStatus === 'failed'
-          ? 'failed'
-          : 'idle'
+      : hasBackgroundTasks
+        ? 'background'
+        : session.latestTurnStatus === 'completed'
+          ? 'done'
+          : session.latestTurnStatus === 'failed'
+            ? 'failed'
+            : 'idle'
   return {
     title: session.title,
     unread: session.unread,

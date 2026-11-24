@@ -1,5 +1,3 @@
-// Pending GEN-250 (not approved): a queued message held while background tasks run, in the
-// approved queue tray. Background tasks are not listed above the composer (owner, 2026-11-24).
 import { AssistantMessage } from '@/components/session-timeline/assistant-message'
 import { BackgroundTaskRow } from '@/components/session-timeline/background-task-row'
 import { devAnswer, devPrompt, devRun, originLines, tasks } from '@/components/session-timeline/background-task-samples'
@@ -9,7 +7,7 @@ import { UserMessage } from '@/components/session-timeline/user-message'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { ComposerDemo } from './composer-demo'
-import { HeldQueuedMessages } from './held-queued-messages'
+import { QueuedMessages } from './queued-messages'
 
 const noop = () => undefined
 
@@ -24,7 +22,9 @@ export const heldMessage = defineFixture({
         answer={<AssistantMessage message={devAnswer} showControls />}
       />
       <div className="flex flex-col gap-2">
-        <HeldQueuedMessages
+        <QueuedMessages
+          canSteer={false}
+          onSteer={noop}
           messages={[
             {
               id: 'held',
@@ -32,8 +32,7 @@ export const heldMessage = defineFixture({
               settingsLabel: 'Opus 5.5 · high · Ask'
             }
           ]}
-          reason="Claude Code needs a restart."
-          onStopTasksAndSend={noop}
+          held={{ reason: 'Claude Code needs a restart.', onStopTasksAndSend: noop }}
           onDelete={noop}
         />
         <ComposerDemo />

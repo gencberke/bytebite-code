@@ -1,8 +1,10 @@
-import { CornerDownRight, ListEnd, Pause, Play, Trash2 } from 'lucide-react'
+import { CircleStop, Hourglass, CornerDownRight, ListEnd, Pause, Play, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { AttachmentChips } from './attachment-chips'
 import type { QueuedMessageView } from './composer-view'
+
+export type HeldQueue = { reason?: string; onStopTasksAndSend: () => void; busy?: boolean }
 
 type QueuedMessagesProps = {
   messages: QueuedMessageView[]
@@ -12,6 +14,7 @@ type QueuedMessagesProps = {
   onDelete: (id: string) => void
   onInspectAttachment?: (messageId: string, attachmentId: string) => void
   /** The queue holds its messages until Resume; `reason` says why it stopped. */
+  held?: HeldQueue
   paused?: { reason?: string; onResume: () => void; resumeDisabled?: boolean }
 }
 
@@ -26,13 +29,15 @@ export function QueuedMessages({
   onSteer,
   onDelete,
   onInspectAttachment,
-  paused
+  paused,
+  held
 }: QueuedMessagesProps) {
   if (messages.length === 0) return null
+  const queueLabel = held && !paused ? 'held' : 'queued'
   return (
     <section
       data-slot="queued-messages"
-      aria-label={messages.length === 1 ? '1 queued message' : `${messages.length} queued messages`}
+      aria-label={`${messages.length} ${queueLabel} message${messages.length === 1 ? '' : 's'}`}
       className="mx-composer-tray -mb-2 rounded-t-lg rounded-b-none border-b-0 surface-glass pb-1 text-xs text-chat-foreground [[data-slot=docked-task-list]+&]:rounded-t-none"
     >
       {paused ? (
@@ -47,6 +52,18 @@ export function QueuedMessages({
           <Button size="xs" variant="ghost" onClick={paused.onResume} disabled={paused.resumeDisabled}>
             <Play />
             Resume
+          </Button>
+        </div>
+      ) : held ? (
+        <div role="status" className="flex h-control-sm min-w-0 items-center gap-2 pr-1 pl-3">
+          <Hourglass aria-hidden="true" className="size-3.5 shrink-0 text-chat-foreground-faint" />
+          <span className="shrink-0 text-chat-foreground-strong">Waiting for background tasks</span>
+          <span className="min-w-0 flex-1 truncate text-chat-foreground-faint">
+            {held.reason ?? 'Waiting for running tasks to finish.'}
+          </span>
+          <Button size="xs" variant="ghost" onClick={held.onStopTasksAndSend} disabled={held.busy}>
+            <CircleStop />
+            Stop tasks and send
           </Button>
         </div>
       ) : null}

@@ -1,12 +1,9 @@
-// Pending GEN-250 design (not approved): background work in the conversation, in the approved
-// tool row's language. A task keeps the row of the tool call that started it; the line that says
-// it ended stands where it ended, and first in a Turn the provider began because of it.
 import { Bot, CircleStop, SquareTerminal, Wrench } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { WorkingRing } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
-import type { BackgroundTaskView } from './background-task-view'
+import type { BackgroundTaskEndView, BackgroundTaskView } from './background-task-view'
 import {
   backgroundTaskEndFailed,
   backgroundTaskEndLabel,
@@ -62,10 +59,12 @@ function TaskMeta({ task, className }: { task: BackgroundTaskView; className?: s
 export function BackgroundTaskRow({
   task,
   onStop,
+  renderDetails,
   defaultExpanded = false
 }: {
   task: BackgroundTaskView
   onStop: () => void
+  renderDetails?: () => ReactNode
   defaultExpanded?: boolean
 }) {
   const [expanded, setExpanded] = useFold(defaultExpanded)
@@ -77,7 +76,7 @@ export function BackgroundTaskRow({
     ? 'can-hover:group-hover/task:invisible can-hover:group-has-[:focus-visible]/task:invisible'
     : undefined
   return (
-    <div data-slot="background-task-row" className="flex flex-col">
+    <div data-slot="background-task-row" data-background-task-id={task.id} className="flex flex-col">
       <div className="group/task relative flex min-w-0 items-center">
         <DisclosureRow
           expanded={expanded}
@@ -104,12 +103,16 @@ export function BackgroundTaskRow({
       </div>
       {expanded ? (
         <div className="mt-1 mb-2 ml-6 flex flex-col gap-2">
-          <ToolDetailContent
-            command={task.command}
-            output={task.outputTail}
-            outputDroppedBytes={task.outputDroppedBytes}
-            failed={backgroundTaskEndFailed(task.end)}
-          />
+          {renderDetails ? (
+            renderDetails()
+          ) : (
+            <BackgroundTaskDetails
+              command={task.command}
+              output={task.outputTail}
+              outputDroppedBytes={task.outputDroppedBytes}
+              end={task.end}
+            />
+          )}
         </div>
       ) : null}
     </div>
@@ -124,9 +127,11 @@ export function BackgroundTaskRow({
  */
 export function BackgroundTaskEndLine({
   task,
+  renderDetails,
   defaultExpanded = false
 }: {
   task: BackgroundTaskView
+  renderDetails?: () => ReactNode
   defaultExpanded?: boolean
 }) {
   const [expanded, setExpanded] = useFold(defaultExpanded)
@@ -142,7 +147,7 @@ export function BackgroundTaskEndLine({
       {phrase.after}
     </span>
   )
-  const hasOutput = Boolean(task.command || task.outputTail)
+  const hasOutput = Boolean(renderDetails || task.command || task.outputTail)
   return (
     <div data-slot="background-task-end-line" className="flex flex-col">
       {hasOutput ? (
@@ -157,14 +162,42 @@ export function BackgroundTaskEndLine({
       )}
       {expanded && hasOutput ? (
         <div className="mt-1 mb-2 ml-6 flex flex-col gap-2">
-          <ToolDetailContent
-            command={task.command}
-            output={task.outputTail}
-            outputDroppedBytes={task.outputDroppedBytes}
-            failed={backgroundTaskEndFailed(task.end)}
-          />
+          {renderDetails ? (
+            renderDetails()
+          ) : (
+            <BackgroundTaskDetails
+              command={task.command}
+              output={task.outputTail}
+              outputDroppedBytes={task.outputDroppedBytes}
+              end={task.end}
+            />
+          )}
         </div>
       ) : null}
     </div>
+  )
+}
+
+export function BackgroundTaskDetails({
+  command,
+  output,
+  outputDroppedBytes,
+  end,
+  outputStatus
+}: {
+  command?: string
+  output?: string
+  outputDroppedBytes?: number
+  end?: BackgroundTaskEndView
+  outputStatus?: { message: string } | { error: string }
+}) {
+  return (
+    <ToolDetailContent
+      command={command}
+      output={output}
+      outputDroppedBytes={outputDroppedBytes}
+      failed={backgroundTaskEndFailed(end)}
+      status={outputStatus}
+    />
   )
 }

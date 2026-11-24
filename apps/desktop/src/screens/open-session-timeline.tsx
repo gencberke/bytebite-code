@@ -10,6 +10,7 @@ import { TurnActivityLine, TurnWorkingLine } from '@/components/session-timeline
 import { turnStoppingLabel } from '@/components/session-timeline/turn-wording'
 import type { HistoryItem } from '@/generated/contracts'
 import { turnTaskList, turnTokensLabel } from './conversation-mapping'
+import { SessionBackgroundTasks } from './session-background-tasks'
 import { HistoryTurn } from './history-turn'
 import type { ModelLabel } from './model-labels'
 import { awaitingTitle } from './request-mapping'
@@ -41,7 +42,7 @@ export function OpenSessionTimeline({
   const { restartContinuation, error } = view
   const session = view.control?.summary
   return (
-    <>
+    <SessionBackgroundTasks.Provider value={controller}>
       {notices}
       {session && managed && !session.projectId ? <WorkspaceSessionNotice workspace={session.workspace} /> : null}
       {view.timeline?.turns.entries().map((row) => {
@@ -105,6 +106,6 @@ export function OpenSessionTimeline({
         )
       })}
       {error ? <ActionErrorNotice error={error} /> : null}
-    </>
+    </SessionBackgroundTasks.Provider>
   )
 }

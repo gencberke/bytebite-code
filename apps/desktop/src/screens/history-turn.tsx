@@ -7,7 +7,8 @@ import { HistoryContent } from '@/components/session-timeline/history-content'
 import { AnswerReplySlot, ReplyPlacement } from '@/components/session-timeline/reply-placement'
 import { useHistoryText } from '@/app/use-history-text'
 import { HistoryMessage, HistoryReply } from './history-messages'
-import { HistoryNotices, HistoryOpeningNotice, HistoryPlans, HistoryWork } from './history-work'
+import { HistoryNotices, HistoryOpeningNotice, HistoryPlans, HistoryWork, KeptBackgroundTasks } from './history-work'
+import { SessionBackgroundTaskEnd } from './session-background-tasks'
 import { HistoryReceipts } from './history-receipts'
 
 export function HistoryTurn({
@@ -40,6 +41,9 @@ export function HistoryTurn({
     turn.settledAtMs == null && unsettled && !active
       ? undefined
       : { startedAtMs: turn.startedAtMs, settledAtMs: turn.settledAtMs ?? null }
+  const openingNotice = turn.openingNotice ? (
+    <HistoryOpeningNotice history={history} item={turn.openingNotice} sequence={sequence} />
+  ) : undefined
   const final = turn.finalAssistantMessage
   const hasOutcome = !unsettled && (status === 'interrupted' || turn.hasUnfinishedMessageContent || !!turn.error)
   const answer = final ? (
@@ -63,9 +67,15 @@ export function HistoryTurn({
                 active={active}
                 attachments={attachments}
               />
-            ) : turn.openingNotice ? (
-              <HistoryOpeningNotice history={history} item={turn.openingNotice} sequence={sequence} />
-            ) : undefined
+            ) : turn.origin === 'provider' && turn.backgroundTaskId ? (
+              <SessionBackgroundTaskEnd
+                sessionId={history.scope.sessionId}
+                taskId={turn.backgroundTaskId}
+                fallback={openingNotice}
+              />
+            ) : (
+              openingNotice
+            )
           }
           bar={{
             status,
@@ -81,6 +91,7 @@ export function HistoryTurn({
           }
           kept={
             <>
+              <KeptBackgroundTasks sessionId={history.scope.sessionId} turnId={turn.id} />
               {artifacts}
               <HistoryPlans history={history} turn={turn} />
               <HistoryNotices history={history} turn={turn} />

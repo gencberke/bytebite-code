@@ -32,6 +32,7 @@ export function OpenSessionDock({
   onInspect: (target: AttachmentPreviewTarget) => void
 }) {
   const { selected, conversation, work: control } = view
+  const backgroundTasks = controller.source.backgroundTasks
   const { answer } = controller
   const turn = view.control?.latestTurn ?? undefined
   const activeProgress = turn ? conversation?.progress[turn.id] : undefined
@@ -87,6 +88,14 @@ export function OpenSessionDock({
         // Last, so it sits on the composer, under the task tray when both show.
         <QueueTray
           view={workView}
+          held={
+            backgroundTasks && view.control?.waitingForBackgroundTasks
+              ? {
+                  onStopTasksAndSend: () =>
+                    controller.workAction(() => backgroundTasks.stopAllTasks(selected, controller.commandId()))
+                }
+              : undefined
+          }
           onResume={() =>
             void controller.workAction(() => controller.source.workControl!.resume(selected, controller.commandId()))
           }

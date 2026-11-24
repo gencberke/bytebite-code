@@ -8,6 +8,7 @@ import { useShortcuts } from '@/lib/use-shortcuts'
 import { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
 import { DeleteSessionDialog } from '@/components/session-list/delete-session-dialog'
 import { RuntimeRecoveryNotice, StorageErrorNotice } from '@/components/session-timeline/state-notices'
+import { SessionInspectorPane } from './session-inspector-pane'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { ProviderUpdateIndicator } from '@/components/status-bar/provider-update-indicator'
 import { ProviderUsageIndicator } from '@/components/status-bar/provider-usage-indicator'
@@ -86,11 +87,21 @@ export function SessionScreen({ controller }: { controller: SessionController })
     [panelSource]
   )
   const sidePanel = useSidePanel(selected, { store: panelStore })
+  const [inspectorSession, setInspectorSession] = useState<string>()
+  const inspectorOpen = !!selected && inspectorSession === selected
+  const backgroundTasks = controller.source.backgroundTasks
+  useEffect(() => {
+    setInspectorSession(undefined)
+    backgroundTasks?.select(selected)
+  }, [backgroundTasks, selected])
   const showingChanges = sidePanel.tool === 'changes'
   // Opening the panel loads its summary; entering Changes refreshes the current workspace.
   useEffect(() => {
-    workspaceChanges?.open(sidePanel.open ? selected : undefined, showingChanges)
-  }, [workspaceChanges, sidePanel.open, selected, showingChanges])
+    workspaceChanges?.open(sidePanel.open || inspectorOpen ? selected : undefined, showingChanges)
+  }, [workspaceChanges, sidePanel.open, inspectorOpen, selected, showingChanges])
+  useEffect(() => {
+    if (inspectorOpen && sidePanel.open && !workspaceChanges?.read().pending) workspaceChanges?.refresh()
+  }, [workspaceChanges, inspectorOpen, sidePanel.open])
   useEffect(() => () => workspaceChanges?.open(), [workspaceChanges])
   sessionIds.current = new Set(frame.sessionIds)
   const tabs = useSessionTabs({
@@ -209,6 +220,19 @@ export function SessionScreen({ controller }: { controller: SessionController })
           tabs={<TabsPane controller={controller} tabs={tabs} sessionActions={sessionActions} />}
           titlebarActions={
             <SessionActions
+              inspector={
+                selected && (
+                  <SessionInspectorPane
+                    key={selected}
+                    controller={controller}
+                    selected={selected}
+                    modelLabelFor={modelLabelFor}
+                    open={inspectorOpen}
+                    onOpenChange={(open) => setInspectorSession(open ? selected : undefined)}
+                    onOpenChanges={workspaceChanges ? () => sidePanel.showTool('changes') : undefined}
+                  />
+                )
+              }
               sidePanelOpen={sidePanel.open}
               onSidePanelOpenChange={selected && workspaceChanges ? sidePanel.toggle : undefined}
             />

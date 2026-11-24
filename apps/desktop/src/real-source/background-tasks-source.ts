@@ -250,8 +250,12 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
     }
     const token: NonNullable<OutputWatch['pending']> = {}
     watch.pending = token
-    watch.state = { ...watch.state, loading: watch.state.revision === '', error: undefined }
-    this.publish()
+    const loading = watch.state.revision === ''
+    if (watch.state.loading !== loading || watch.state.error !== undefined) {
+      watch.state = { ...watch.state, loading, error: undefined }
+      this.publish()
+    }
+    const initialState = watch.state
     void Promise.resolve()
       .then(() => (watch.pending === token ? this.queryOutput(watch.sessionId, watch.taskId) : undefined))
       .then((result) => {
@@ -259,6 +263,7 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
         const revision = this.header(watch)?.outputRevision
         if (token.next === 'final' || (token.next === 'revision' && revision !== result.revision)) return
         token.next = undefined
+        if (watch.state.revision === result.revision && !watch.state.loading && watch.state.error === undefined) return
         watch.state = {
           ...(watch.state.revision === result.revision ? watch.state : result),
           loading: false,
@@ -272,10 +277,8 @@ export class RealBackgroundTasks implements BackgroundTasksSource {
         if (watch.pending !== token) return
         watch.pending = undefined
         if (token.next) this.refreshOutput(watch)
-        else {
-          this.scheduleOutput(watch)
-          this.publish()
-        }
+        else this.scheduleOutput(watch)
+        if (watch.state !== initialState) this.publish()
       })
   }
 

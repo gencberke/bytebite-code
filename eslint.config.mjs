@@ -65,6 +65,8 @@ const screenStateAllowed = [
   `${screens}/use-session-paging.ts`,
   // The frame's own UI state (Settings open, renaming, deleting, collapsed) and the Changes query lifetime.
   `${screens}/session-screen.tsx`,
+  // An expanded task row holds its output watch; a provider-origin turn loads its task header.
+  `${screens}/session-background-tasks.tsx`,
   // A mounted nested history collection holds its cache entry for its lifetime.
   `${screens}/use-history-child.ts`
 ]

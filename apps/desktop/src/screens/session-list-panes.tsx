@@ -6,6 +6,7 @@ import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
 import type { ModelLabel } from './model-labels'
 import { SessionSidebar } from './session-sidebar'
+import { subscribeToNothing } from './session-background-tasks'
 import { sessionTabs } from './session-list-mapping'
 
 /** The sidebar's Session list; it renders when the listed Sessions or projects change. */
@@ -24,8 +25,13 @@ export function SidebarPane({
   modelLabel: ModelLabel
 }) {
   const { sessions, projects } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
+  const source = controller.source.backgroundTasks
+  const backgroundTaskSessions = useSyncExternalStore(source?.subscribe ?? subscribeToNothing, () =>
+    source?.backgroundTaskSessions()
+  )
   return (
     <SessionSidebar
+      backgroundTaskSessions={backgroundTaskSessions}
       projects={projects}
       sessions={sessions}
       selected={props.selected}

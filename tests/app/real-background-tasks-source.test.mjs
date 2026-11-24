@@ -273,3 +273,28 @@ test('real Session connection publishes the live sidebar set and sends scoped ho
     controller.close()
   }
 })
+
+test('a poll at the same revision keeps the output snapshot and sends no notification', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { source, reply, tails } = fixture()
+  t.after(() => source.close())
+  source.select('a')
+  await setImmediate()
+  reply(10, [task()])
+  await setImmediate()
+  source.watchOutput('a', 'job')
+  await setImmediate()
+  const payload = { revision: 'old', droppedBytes: '0', tail: 'latest output' }
+  tails.shift().resolve(payload)
+  await setImmediate()
+  const previous = source.readOutput('a', 'job')
+  let notifications = 0
+  source.subscribe(() => notifications++)
+  t.mock.timers.tick(1000)
+  await setImmediate()
+  assert.equal(tails.length, 1)
+  tails.shift().resolve(payload)
+  await setImmediate()
+  assert.equal(source.readOutput('a', 'job'), previous)
+  assert.equal(notifications, 0)
+})

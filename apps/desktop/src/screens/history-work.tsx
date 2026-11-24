@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { HistoryPageState } from '@/app/history-page-state'
 import { historyGaps } from '@/app/history-window'
 import { useHistoryChild } from './use-history-child'
@@ -16,6 +16,7 @@ import { HistoryContent } from '@/components/session-timeline/history-content'
 import { HistoryMessage, HistoryReply } from './history-messages'
 import { HistoryCollection, useHistoryRow } from './history-collection'
 import { providerFileChange } from './timeline-mapping'
+import { SessionBackgroundTaskRow, SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
 import { isSteerItem } from './steer-mapping'
 
 const hasToolInput = (kind: HistoryItem['kind']) => kind === 'mcpToolCall' || kind === 'webSearch'
@@ -303,16 +304,87 @@ const LiveTool = memo(function LiveTool({
   history,
   page,
   item,
-  active
+  active,
+  checkedItems
 }: {
   history: SessionHistoryState
   page: HistoryPageState<HistoryItem>
   item: HistoryItem
   active: boolean
+  checkedItems: WeakSet<HistoryItem>
 }) {
+  const source = useContext(SessionBackgroundTasks)?.source.backgroundTasks
   const row = useHistoryRow(page, item)
+  const action = row.value.work?.action
+  const possibleTask =
+    item.kind === 'commandExecution' || (item.kind === 'tool' && (!action || action.kind === 'command'))
+  const settled = row.value.completed || !active
+  useEffect(() => {
+    // The selected-session read already brings recent tasks. Look up older command and agent
+    // headers when their tool run is opened, leaving unrelated and folded history alone.
+    if (!source || !possibleTask || !settled || checkedItems.has(item)) return
+    checkedItems.add(item)
+    void source.ensureForItem(item.sessionId, item.id)
+  }, [source, item, possibleTask, settled, checkedItems])
   return <Tool history={history} item={row.value} sequence={row.sequence} active={active} />
 })
+
+function useBackgroundTaskItems(sessionId: string, turnId: string, live: boolean) {
+  const source = useContext(SessionBackgroundTasks)?.source.backgroundTasks
+  const read = useMemo(() => {
+    let previous = new Map<string, string>()
+    let previousTasks: ReturnType<NonNullable<typeof source>['readSession']>['tasks'] | undefined
+    return () => {
+      const tasks = source?.readSession(sessionId).tasks
+      if (tasks === previousTasks) return previous
+      previousTasks = tasks
+      const next = new Map<string, string>()
+      for (const task of tasks ?? []) {
+        if (task.turnId === turnId && task.itemId && (!live || task.state.kind !== 'ended'))
+          next.set(task.itemId, task.id)
+      }
+      if (next.size !== previous.size || [...next].some(([item, task]) => previous.get(item) !== task)) previous = next
+      return previous
+    }
+  }, [source, sessionId, turnId, live])
+  return useSyncExternalStore(source?.subscribe ?? subscribeToNothing, read)
+}
+
+/** A live task remains visible below the Turn line when the work folds. */
+export function KeptBackgroundTasks({ sessionId, turnId }: { sessionId: string; turnId: string }) {
+  const items = useBackgroundTaskItems(sessionId, turnId, true)
+  return [...items].map(([item, taskId]) => (
+    <HistoryEntry key={item} id={item}>
+      <SessionBackgroundTaskRow sessionId={sessionId} taskId={taskId} />
+    </HistoryEntry>
+  ))
+}
+
+function BackgroundWorkItem({
+  history,
+  page,
+  item,
+  taskId
+}: {
+  history: SessionHistoryState
+  page: HistoryPageState<HistoryItem>
+  item: HistoryItem
+  taskId: string
+}) {
+  const { value, sequence } = useHistoryRow(page, item)
+  const work = value.work!
+  const command = useHistoryText(
+    history,
+    work.title,
+    sequence,
+    item.kind === 'commandExecution' || work.action?.kind === 'command'
+  )
+  return (
+    <HistoryEntry id={item.id}>
+      <SessionBackgroundTaskRow sessionId={item.sessionId} taskId={taskId} command={command.text} />
+    </HistoryEntry>
+  )
+}
 
 export function HistoryWork({
   history,
@@ -351,6 +423,10 @@ function WorkRows({
   rows: HistoryItem[]
   active: boolean
 }) {
+  const checkedItems = useRef(new WeakSet<HistoryItem>())
+  const taskItems = useBackgroundTaskItems(history.scope.sessionId, turn.id, false)
+  const liveTasks = useBackgroundTaskItems(history.scope.sessionId, turn.id, true)
+  const isOrdinaryTool = (item: HistoryItem) => groupedTool(item) && !taskItems.has(item.id)
   const previous = useRef<Array<{ key: string; first: number; last: number }>>([])
   const gaps = new Set(
     historyGaps(page)
@@ -375,7 +451,7 @@ function WorkRows({
       adjacentTools = false
       continue
     }
-    const tool = groupedTool(item)
+    const tool = isOrdinaryTool(item)
     if (tool && adjacentTools) groups.at(-1)!.push(item)
     else groups.push([item])
     adjacentTools = tool
@@ -384,7 +460,7 @@ function WorkRows({
   const identified = groups.map((items) => {
     const first = items[0]!,
       last = items.at(-1)!
-    const tools = items.every(groupedTool)
+    const tools = items.every(isOrdinaryTool)
     const prior = tools
       ? previous.current.find(
           (range) => !claimed.has(range.key) && range.first <= last.position && range.last >= first.position
@@ -402,6 +478,11 @@ function WorkRows({
     const first = group.items[0]!
     if (first.kind === 'assistantMessage')
       return <LiveReply key={group.key} history={history} page={page} item={first} active={active} />
+    const taskId = taskItems.get(first.id)
+    if (taskId && first.work)
+      return liveTasks.has(first.id) ? null : (
+        <BackgroundWorkItem key={group.key} history={history} page={page} item={first} taskId={taskId} />
+      )
     if (!group.tools)
       return (
         <HistoryEntry key={group.key} id={first.id}>
@@ -423,7 +504,15 @@ function WorkRows({
               data-item-id={item.id}
               data-work-status={callHeader(item, active).status}
             >
-              {expanded ? <LiveTool history={history} page={page} item={item} active={active} /> : null}
+              {expanded ? (
+                <LiveTool
+                  history={history}
+                  page={page}
+                  item={item}
+                  active={active}
+                  checkedItems={checkedItems.current}
+                />
+              ) : null}
             </div>
           ))
         }

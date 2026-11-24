@@ -28,8 +28,13 @@ the file-link setting ([surfaces](surfaces.md#planned-surfaces-and-choices)).
 The Turn line, canvas tables and the comma run sentence are built
 ([GEN-249](https://linear.app/gencberke/issue/GEN-249)): their states now live in
 the approved `session-timeline/session-turn`, `chat-markdown` and `tool-run`
-fixtures, and their native fixture/app comparison is outstanding. The rest is
-not built; each is compared with this revision when its issue builds it.
+fixtures, and their native fixture/app comparison is outstanding. The sidebar
+background state, held queue, conversation task rows and provider-origin end
+lines ([GEN-71](https://linear.app/gencberke/issue/GEN-71)), and the Session
+inspector ([GEN-255](https://linear.app/gencberke/issue/GEN-255)) are wired to
+real data and await native comparison against `7c427ac`. The M1 inspector
+omits MCP servers and Outputs because neither has an engine source. The remaining
+surfaces are compared with this revision when their issues build them.
 The approved tool list (`app-shell:sidePanelTools`) stays the baseline until
 the tabs replace it.
 

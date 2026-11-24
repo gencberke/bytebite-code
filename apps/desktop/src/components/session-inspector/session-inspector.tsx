@@ -14,6 +14,8 @@ const CRITICAL = 0.9
 
 type SessionInspectorProps = {
   view: SessionInspectorView
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   onOpenChanges?: () => void
   /** Scrolls the conversation to the row of the task. */
   onShowTask?: (id: string) => void
@@ -23,16 +25,24 @@ type SessionInspectorProps = {
 }
 
 /**
- * Pending design (GEN-250, D-62): the Session at a glance, from the window bar's end, after the
+ * The Session at a glance, from the window bar's end, after the
  * Codex app's popover (owner reference, 2026-11-24): short sections of single rows, each a quiet
  * glyph, its text and a quiet value at its end. It is where a Session's background tasks are
  * listed; while one runs, the trigger carries the ring, so the state shows without opening it.
  * Rows open nothing here: Changes opens its tab, a task scrolls to its row in the conversation.
  */
-export function SessionInspector({ view, onOpenChanges, onShowTask, onStopTask, defaultOpen }: SessionInspectorProps) {
+export function SessionInspector({
+  view,
+  open,
+  onOpenChange,
+  onOpenChanges,
+  onShowTask,
+  onStopTask,
+  defaultOpen
+}: SessionInspectorProps) {
   const running = view.tasks.live.length
   return (
-    <Popover defaultOpen={defaultOpen}>
+    <Popover open={open} onOpenChange={onOpenChange} defaultOpen={defaultOpen}>
       <PopoverTrigger asChild>
         <IconButton
           label={running ? `Session details, ${tasksLabel(running)}` : 'Session details'}
@@ -111,7 +121,7 @@ function Row({
   children: ReactNode
 }) {
   return (
-    <div className={cn('menu-item text-foreground', className)}>
+    <div className={cn('menu-item select-text text-foreground', className)}>
       <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">{icon}</span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">{children}</span>
       {trailing}
@@ -141,6 +151,13 @@ function Workspace({ view }: { view: SessionInspectorView }) {
 }
 
 function Changes({ view, onOpen }: { view: SessionInspectorView; onOpen?: () => void }) {
+  if (!('files' in view.changes)) {
+    return (
+      <Row icon={<GitCompareArrows />} className="text-muted-foreground">
+        {view.changes.pending ? 'Reading changes…' : 'Changes unavailable'}
+      </Row>
+    )
+  }
   const { files, additions, deletions } = view.changes
   const counts =
     additions !== undefined && deletions !== undefined ? (
@@ -167,7 +184,7 @@ function Changes({ view, onOpen }: { view: SessionInspectorView; onOpen?: () => 
       {body}
     </RowButton>
   ) : (
-    <div className="menu-item text-foreground">{body}</div>
+    <div className="menu-item select-text text-foreground">{body}</div>
   )
 }
 

@@ -17,6 +17,7 @@ type Props = {
   commandId: () => string
   projects: Project[]
   sessions: SessionSummary[]
+  backgroundTaskSessions?: ReadonlySet<string>
   selected?: string
   renaming?: string
   onRenameDone: () => void
@@ -32,6 +33,7 @@ type Props = {
 
 type SidebarSessionItemProps = {
   session: SessionSummary
+  hasBackgroundTasks?: boolean
   model: string
   current: boolean
   underProject: boolean
@@ -47,6 +49,7 @@ type SidebarSessionItemProps = {
 const SidebarSessionItem = memo(
   function SidebarSessionItem({
     session,
+    hasBackgroundTasks,
     model,
     current,
     underProject,
@@ -57,14 +60,16 @@ const SidebarSessionItem = memo(
     commandId,
     sessionActions
   }: SidebarSessionItemProps) {
-    const row = sessionRow(session, () => model)
+    const row = sessionRow(session, () => model, hasBackgroundTasks)
     const view = { pinned: session.pinned, unread: session.unread }
     const actions = sessionActions(session)
     return (
       <SessionContextMenu title={session.title} view={view} actions={actions}>
         <div
           data-session-row-id={session.id}
-          data-session-state={session.pendingRequests ? row.state : session.latestTurnStatus}
+          data-session-state={
+            session.pendingRequests || row.state === 'background' ? row.state : session.latestTurnStatus
+          }
           data-unread={session.unread}
         >
           <SessionRow
@@ -87,6 +92,7 @@ const SidebarSessionItem = memo(
   },
   (previous, next) =>
     previous.session === next.session &&
+    previous.hasBackgroundTasks === next.hasBackgroundTasks &&
     previous.model === next.model &&
     previous.current === next.current &&
     previous.underProject === next.underProject &&
@@ -97,6 +103,7 @@ const SidebarSessionItem = memo(
 export function SessionSidebar({
   projects,
   sessions,
+  backgroundTaskSessions,
   selected,
   renaming,
   onRenameDone,
@@ -143,6 +150,7 @@ export function SessionSidebar({
     <SidebarSessionItem
       key={session.id}
       session={session}
+      hasBackgroundTasks={backgroundTaskSessions?.has(session.id)}
       model={modelLabel(session.latestModelSelection.model, session.providerInstance)}
       current={selected === session.id}
       underProject={underProject}

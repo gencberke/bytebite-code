@@ -155,7 +155,8 @@ export function ToolDetailContent({
   outputDroppedBytes = 0,
   copyDisabled = false,
   layoutKey,
-  settledOutput = false
+  settledOutput = false,
+  status
 }: {
   command?: string
   input?: string
@@ -165,6 +166,7 @@ export function ToolDetailContent({
   copyDisabled?: boolean
   layoutKey?: OutputLayoutKey
   settledOutput?: boolean
+  status?: { message: string } | { error: string }
 }) {
   const prefix = outputDroppedBytes
     ? `[Output truncated: ${outputDroppedBytes === 4294967295 ? 'at least ' : ''}${outputDroppedBytes} bytes dropped]\n`
@@ -183,7 +185,7 @@ export function ToolDetailContent({
     return prepareOutputLayout(pre.current, segments, layoutKey)
   }, [segments, settledOutput, showingOutput, layoutKey])
   const request = input ?? command
-  if (!request && !displayed) return null
+  if (!request && !displayed && !status) return null
   // One well with the command or tool input above the output.
   return (
     <div className="surface-inset flex flex-col">
@@ -205,6 +207,11 @@ export function ToolDetailContent({
           <CopyButton text={displayed} label="Copy output" disabled={copyDisabled} className="m-1 shrink-0" />
         ) : null}
       </div>
+      {status ? (
+        <p role="status" className="px-3 py-2 text-xs text-chat-foreground-faint">
+          {'error' in status ? `Could not read output. ${status.error}` : status.message}
+        </p>
+      ) : null}
       {displayed && (
         <pre
           id={settledOutput && segments ? outputId : undefined}

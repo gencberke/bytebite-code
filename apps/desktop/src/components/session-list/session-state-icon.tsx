@@ -1,4 +1,5 @@
 import { CircleCheck, CircleDashed, CircleX, MessageCircleQuestion, ShieldAlert } from 'lucide-react'
+import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
 import { WorkingRing } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { sessionStateLabel, type SessionState } from './session-list-view'
@@ -9,6 +10,8 @@ function StateGlyph({ state }: { state: Exclude<SessionState, 'idle'> }) {
   switch (state) {
     case 'working':
       return <WorkingRing />
+    case 'background':
+      return <BackgroundTaskMark className="text-sidebar-secondary-foreground" />
     case 'needs-approval':
       return <ShieldAlert className={cn(iconClass, 'text-agent-question')} />
     case 'needs-answer':
@@ -28,10 +31,7 @@ function StateGlyph({ state }: { state: Exclude<SessionState, 'idle'> }) {
 export function SessionStateIcon({ state, className }: { state: SessionState; className?: string }) {
   if (state === 'idle') return null
   return (
-    <span
-      data-slot="session-state-icon"
-      className={cn('flex size-4 shrink-0 items-center justify-center', className)}
-    >
+    <span data-slot="session-state-icon" className={cn('flex size-4 shrink-0 items-center justify-center', className)}>
       <span aria-hidden="true" className="contents">
         <StateGlyph state={state} />
       </span>

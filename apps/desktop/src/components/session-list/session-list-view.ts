@@ -2,10 +2,19 @@
 // not engine state: the engine contracts are generated later and mapped onto these.
 
 export type SessionState =
-  'working' | 'needs-approval' | 'needs-answer' | 'done' | 'failed' | 'error' | 'delivery-unconfirmed' | 'idle'
+  | 'working'
+  | 'background'
+  | 'needs-approval'
+  | 'needs-answer'
+  | 'done'
+  | 'failed'
+  | 'error'
+  | 'delivery-unconfirmed'
+  | 'idle'
 
 export const sessionStateLabel: Record<SessionState, string> = {
   working: 'Working',
+  background: 'Background tasks running',
   'needs-approval': 'Needs approval',
   'needs-answer': 'Needs answer',
   done: 'Done',

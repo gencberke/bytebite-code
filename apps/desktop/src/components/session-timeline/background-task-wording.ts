@@ -1,5 +1,10 @@
-// Proposed words for background tasks (pending GEN-250, not approved).
 import type { BackgroundTaskEndView, BackgroundTaskView } from './background-task-view'
+
+export const backgroundTaskOutputWording = {
+  loading: 'Loading output…',
+  afterFinish: 'Output appears when this command finishes.',
+  empty: 'No output reported.'
+}
 
 /** The muted verb before a task's label: "Started npm run dev" while it runs, "Ran" once ended. */
 export const backgroundTaskVerb = (task: Pick<BackgroundTaskView, 'state'>) =>

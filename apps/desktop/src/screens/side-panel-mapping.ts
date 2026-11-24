@@ -1,3 +1,4 @@
+import { workspaceChangesCounts } from './workspace-changes-mapping'
 import type { SidePanelSource, StoredSidePanels } from '@/app-source/side-panel-source'
 import type { WorkspaceChangesState } from '@/app-source/workspace-changes-source'
 import type { SidePanels } from '@/components/side-panel/side-panels'
@@ -13,19 +14,13 @@ export function changesTool(state: WorkspaceChangesState | undefined): PanelTool
   const tool: PanelToolView = { id: 'changes', ...changesToolWording }
   const data = state?.snapshot?.data
   if (data?.kind === 'noGit') return { ...tool, summary: noGitSummary }
-  if (data?.kind !== 'ready') return tool
-  const files = new Set(data.files.map((file) => file.path)).size
-  if (files === 0) return { ...tool, summary: changedFilesSummary(files) }
-  const complete = !data.truncated && data.files.every((file) => file.availability === 'ready')
+  const counts = workspaceChangesCounts(state)
+  if (!counts) return tool
+  const { files, additions, deletions } = counts
   return {
     ...tool,
     summary: changedFilesSummary(files),
-    counts: complete
-      ? {
-          additions: data.files.reduce((sum, file) => sum + file.additions, 0),
-          deletions: data.files.reduce((sum, file) => sum + file.deletions, 0)
-        }
-      : undefined
+    counts: files && additions !== undefined && deletions !== undefined ? { additions, deletions } : undefined
   }
 }
 

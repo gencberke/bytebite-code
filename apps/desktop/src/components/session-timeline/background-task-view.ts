@@ -1,7 +1,3 @@
-// View types for the pending GEN-250 background task designs (not approved). They describe what a
-// row or an end line shows, after the runtime spec's background task
-// (docs/specs/provider-runtime-lifetime.md, Entities); the engine's records are mapped onto these.
-
 export type BackgroundTaskEndView =
   { reason: 'exited'; exitCode?: number } | { reason: 'stopped' | 'closed' | 'lost' | 'unknown' }
 

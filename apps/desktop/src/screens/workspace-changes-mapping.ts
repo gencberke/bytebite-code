@@ -27,3 +27,16 @@ export function workspaceChangesView(state: WorkspaceChangesState | undefined): 
     }))
   }
 }
+
+/** Count paths once across Git layers. Line totals require a complete read. */
+export function workspaceChangesCounts(state: WorkspaceChangesState | undefined) {
+  const data = state?.snapshot?.data
+  if (data?.kind !== 'ready') return
+  const files = new Set(data.files.map((file) => file.path)).size
+  const complete = !data.truncated && data.files.every((file) => file.availability === 'ready')
+  return {
+    files,
+    additions: complete ? data.files.reduce((sum, file) => sum + file.additions, 0) : undefined,
+    deletions: complete ? data.files.reduce((sum, file) => sum + file.deletions, 0) : undefined
+  }
+}
