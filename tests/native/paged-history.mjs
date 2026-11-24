@@ -11,7 +11,7 @@ import { settledSample } from './layout-settling.mjs'
 
 const scroll = '[data-slot="history-scroll"]'
 export { ready, peer, position, stable, transport, release, finishTransport, exactCopy }
-const card = '[data-slot="file-change-card"]:has([title$="paging.txt"])'
+const card = '[data-slot="file-change-card"][data-file-path$="paging.txt"]'
 const ready = (app) =>
   until(async () => !(await app.browser.$$('[data-slot="history-content"]')).length, 'all mounted content loaded')
 const lastStatus = async (app) => (await app.browser.$$('[data-turn-status]')).at(-1).getAttribute('data-turn-status')
@@ -238,7 +238,7 @@ export async function historyDiffRevisions(app) {
   await app.browser.$(`${card} button[aria-expanded="false"]`).click()
   await diffAtEnd(app, 0)
   await app.browser.execute(() => {
-    window.__originalPagingCard = document.querySelector('[data-slot="file-change-card"]:has([title$="paging.txt"])')
+    window.__originalPagingCard = document.querySelector('[data-slot="file-change-card"][data-file-path$="paging.txt"]')
   })
   await app.appearance('diff-revision-zero')
   await transport(app, 'read_item_changes', 'revision 1')
@@ -251,9 +251,9 @@ export async function historyDiffRevisions(app) {
     app.result.cardWhilePending = await app.browser.execute(() => ({
       same:
         window.__originalPagingCard ===
-        document.querySelector('[data-slot="file-change-card"]:has([title$="paging.txt"])'),
+        document.querySelector('[data-slot="file-change-card"][data-file-path$="paging.txt"]'),
       expanded: document
-        .querySelector('[data-slot="file-change-card"]:has([title$="paging.txt"]) button[aria-expanded]')
+        .querySelector('[data-slot="file-change-card"][data-file-path$="paging.txt"] button[aria-expanded]')
         ?.getAttribute('aria-expanded')
     }))
     await app.appearance('diff-revision-one-pending')
@@ -267,7 +267,7 @@ export async function historyDiffRevisions(app) {
       await app.browser.execute(
         () =>
           window.__originalPagingCard ===
-          document.querySelector('[data-slot="file-change-card"]:has([title$="paging.txt"])')
+          document.querySelector('[data-slot="file-change-card"][data-file-path$="paging.txt"]')
       ),
       true,
       'same card survives all revisions'
@@ -830,14 +830,11 @@ export async function historyFilePages(app) {
   await files.waitForDisplayed()
   if ((await files.getAttribute('aria-expanded')) === 'false') await files.click()
   await ready(app)
-  const selector = '[data-slot="file-change-card"]:has([title$="paging-0180.txt"])'
+  const selector = '[data-slot="file-change-card"][data-file-path$="paging-0180.txt"]'
   const fileRange = () =>
     app.browser.execute((selector) => {
       const positions = [...document.querySelectorAll('[data-slot="file-change-card"]')].flatMap((row) => {
-        const match = row
-          .querySelector('[title]')
-          ?.getAttribute('title')
-          ?.match(/paging-(\d+)\.txt$/)
+        const match = row.getAttribute('data-file-path')?.match(/paging-(\d+)\.txt$/)
         return match ? [Number(match[1])] : []
       })
       return {

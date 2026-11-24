@@ -51,7 +51,7 @@ export function FileChangeCard({
   const linked = useContext(OpenFileContext) !== undefined && file.change !== 'deleted'
 
   return (
-    <div data-slot="file-change-card" className="group/file flex flex-col">
+    <div data-slot="file-change-card" data-file-path={file.path} className="group/file flex flex-col">
       <div className="flex items-center gap-1">
         <DisclosureRow
           expanded={expanded}

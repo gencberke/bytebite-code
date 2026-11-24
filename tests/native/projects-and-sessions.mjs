@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { CodexApp, exists, until } from './codex-app.mjs'
-import { inspect, passiveStartup, currentHistorySchema } from './durable-history.mjs'
+import { assertCodexTeardown, inspect, passiveStartup, currentHistorySchema } from './durable-history.mjs'
 
 const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
 const sessions = (app) => inspect(app).history.sessions
@@ -258,7 +258,11 @@ async function managedLaunch(app) {
   const before = await saved(app, 'before-relaunch')
   await app.close()
   await app.open()
-  const checked = await passiveStartup(app, before.traffic)
+  const checked = await passiveStartup(
+    app,
+    before.traffic,
+    before.history.sessions.map((session) => session.providerConversationReference)
+  )
   for (const session of before.history.sessions) await detail(app, session.id, session)
   assert.deepEqual(await app.records(), checked)
   await app.selectSession(firstId)
@@ -465,9 +469,12 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     }, third)
     assert.equal(placement, true)
     await app.close()
-    assert.deepEqual(await app.records(), before.traffic, 'completed history stays passive through Quit')
     await app.open()
-    const checked = await passiveStartup(app, before.traffic)
+    const checked = await passiveStartup(
+      app,
+      before.traffic,
+      before.history.sessions.map((session) => session.providerConversationReference)
+    )
     for (const session of before.history.sessions) await detail(app, session.id, session)
     assert.deepEqual(await app.records(), checked)
     app.result.assertions.push('Three target histories restore under their Projects or plain folder')
@@ -671,10 +678,23 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     await draftProject(app, project)
     const survivor = await create(app, 'Surviving Session')
     const before = await saved(app, 'before-deletion')
+    const deletedThread = before.history.sessions.find((s) => s.id === active).providerConversationReference
     const workspaceFiles = await files(path)
     await sessionAction(app, active, 'Active Session', 'Delete…')
     await app.browser.$('[role="dialog"]').$('button=Delete').click()
     await until(() => !sessions(app).some((s) => s.id === active), 'Session removed')
+    await until(
+      async () =>
+        (await app.records())
+          .slice(before.traffic.length)
+          .some(
+            (record) =>
+              record.direction === 'in' &&
+              record.message.method === 'thread/closed' &&
+              record.message.params.threadId === deletedThread
+          ),
+      'deleted Session thread closed'
+    )
     await projectAction(app, project, 'Remove…')
     await app.browser.$('[role="dialog"]').$('button=Remove').click()
     await until(() => !projects(app).some((p) => p.id === project.id), 'Project removed')
@@ -685,16 +705,15 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
       { ...old, projectId: null }
     )
     assert.deepEqual(await files(path), workspaceFiles)
-    assert.deepEqual(after.traffic, before.traffic)
+    assertCodexTeardown(after.traffic, before.traffic, [deletedThread], { reaped: false, confirmed: true })
     await app.close()
-    assert.deepEqual(await app.records(), before.traffic, 'deletion and removal stay passive through Quit')
     await app.open()
-    const checked = await passiveStartup(app, before.traffic)
+    const checked = await passiveStartup(app, after.traffic, [old.providerConversationReference])
     assert.ok(!sessions(app).some((s) => s.id === active))
     await detail(app, survivor, old)
     assert.deepEqual(await app.records(), checked)
     app.result.assertions.push(
-      'Delete… on an active Session shows the refusal and keeps it, and the direct command is refused; confirmed deletion and removal preserve workspace and surviving history without provider traffic'
+      'Delete… on an active Session shows the refusal and keeps it, and the direct command is refused; confirmed deletion releases only its thread, preserving the workspace and surviving history without starting new provider work'
     )
     if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
   })
@@ -718,7 +737,7 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     )
     assert.equal(sessions(app).find((s) => s.id === id).turns.length, original.turns.length)
     await draftProject(app, missing)
-    assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+    assert.equal(await app.browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), false)
     assert.equal(await app.browser.$('button[aria-label="Send"]').isEnabled(), false)
     assert.equal(
       (await dispatch(app, { kind: 'startSession', commandId: randomUUID(), text: 'Refuse new Session' })).accepted,

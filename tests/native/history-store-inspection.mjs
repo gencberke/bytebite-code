@@ -96,6 +96,7 @@ function canonicalReader(db) {
       work = {
         title: read(row.id, 'title', h.work.title),
         status: h.work.status,
+        ...(h.work.action ? { action: h.work.action } : {}),
         output: read(row.id, 'output', h.work.output),
         outputDroppedBytes: h.work.outputDroppedBytes,
         changes

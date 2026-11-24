@@ -62,7 +62,49 @@ async function noNewProvider(app, before) {
       /cannot be continued/
     )
 }
-export async function passiveStartup(app, before) {
+export function assertCodexTeardown(records, before, threadIds, { reaped = true, confirmed = false } = {}) {
+  assert.deepEqual(records.slice(0, before.length), before, 'prior provider evidence is preserved')
+  const hosts = new Set(
+    before
+      .filter((record) => record.direction === 'out' && record.message.method === 'turn/start')
+      .map((record) => record.pid)
+  )
+  assert.equal(hosts.size, 1, 'Sessions share one conversation app-server')
+  const pending = new Map()
+  const unsubscribed = new Set()
+  const closed = new Set()
+  let reaps = 0
+  for (const { pid, direction, message } of records.slice(before.length)) {
+    assert.ok(hosts.has(pid), 'only the existing conversation host can produce teardown traffic')
+    assert.equal(reaps, 0, 'no provider traffic after the host is reaped')
+    if (direction === 'out' && message.method === 'thread/unsubscribe') {
+      const threadId = message.params.threadId
+      assert.ok(threadIds.includes(threadId), 'only expected threads may be released')
+      assert.ok(!unsubscribed.has(threadId), 'each thread is released at most once')
+      unsubscribed.add(threadId)
+      pending.set(message.id, (pending.get(message.id) ?? 0) + 1)
+    } else if (direction === 'in' && message.result?.status === 'unsubscribed') {
+      const count = pending.get(message.id)
+      assert.ok(count, 'unsubscribe reply matches a release request')
+      if (count === 1) pending.delete(message.id)
+      else pending.set(message.id, count - 1)
+    } else if (direction === 'in' && message.method === 'thread/closed') {
+      const threadId = message.params.threadId
+      assert.ok(unsubscribed.has(threadId) && !closed.has(threadId), 'closed notification matches a release request')
+      closed.add(threadId)
+    } else {
+      assert.equal(direction, 'reaped', 'teardown permits no new provider work or process')
+      reaps++
+    }
+  }
+  assert.equal(reaps, Number(reaped), 'only the expected conversation host is reaped')
+  if (confirmed) {
+    assert.equal(pending.size, 0, 'every release receives an unsubscribe reply')
+    assert.deepEqual([...closed].sort(), [...threadIds].sort(), 'every released thread confirms closure')
+  }
+}
+
+export async function passiveStartup(app, before, quittingThreads) {
   // D-39 starts one passive check on launch, and its success starts one plan limits read
   // (usage-limits spec). Fence both lifecycles before selecting history so history reads must
   // still produce exactly zero traffic.
@@ -80,10 +122,18 @@ export async function passiveStartup(app, before) {
   )
   const records = await app.records()
   assert.deepEqual(records.slice(0, before.length), before, 'prior provider evidence is preserved')
-  const startup = records.slice(before.length)
+  let startup = records.slice(before.length)
   const spawned = startup.filter((record) => record.direction === 'spawn')
-  const reaped = startup.filter((record) => record.direction === 'reaped')
   assert.equal(spawned.length, 2, 'exactly one startup passive app-server and one limits read')
+  if (quittingThreads) {
+    // Quit can end the host before every unsubscribe is traced. The host's
+    // reap belongs to the previous launch even if it lands after the baseline.
+    const probes = new Set(spawned.map((record) => record.pid))
+    const teardown = startup.filter((record) => !probes.has(record.pid))
+    assertCodexTeardown([...before, ...teardown], before, quittingThreads)
+    startup = startup.filter((record) => probes.has(record.pid))
+  }
+  const reaped = startup.filter((record) => record.direction === 'reaped')
   assert.equal(reaped.length, 2, 'both startup app-servers are reaped before reading history')
   const sentBy = (pid) =>
     startup.filter((record) => record.direction === 'out' && record.pid === pid).map((record) => record.message)
@@ -104,7 +154,9 @@ export async function passiveStartup(app, before) {
   for (const page of pages) {
     assert.equal(page.method, 'model/list', 'startup permits no conversation, Turn, answer or login')
     assert.equal(page.params.cursor, cursor)
-    const response = startup.find((record) => record.direction === 'in' && record.message.id === page.id)?.message
+    const response = startup.find(
+      (record) => record.pid === check.pid && record.direction === 'in' && record.message.id === page.id
+    )?.message
     assert.ok(Array.isArray(response?.result?.data), 'each startup catalog page succeeds')
     cursor = response.result.nextCursor ?? null
   }

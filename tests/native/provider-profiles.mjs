@@ -37,7 +37,7 @@ export const providerRow = (app, name, status) =>
   )
 
 export async function addProfile(app, { name, home, provider = 'Codex' }) {
-  await app.browser.$('button=Add instance').click()
+  await app.browser.$('button=Add account').click()
   const editor = dialog(app)
   await editor.waitForDisplayed()
   const selector = 'select[aria-label="Instance provider"]'
@@ -107,7 +107,7 @@ export async function providerProfiles(app, capture) {
     await app.browser.$('[data-provider-instance="default"] button[aria-label^="Actions for "]').isExisting(),
     false
   )
-  await app.browser.$('button=Add instance').click()
+  await app.browser.$('button=Add account').click()
   const editor = dialog(app)
   await editor.waitForDisplayed()
   await capture('profile-add')

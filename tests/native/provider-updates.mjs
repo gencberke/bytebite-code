@@ -89,8 +89,12 @@ async function openUpdate(app, label) {
     async () => (await entry(app).getAttribute('aria-label')).includes(label),
     `provider update indicator ${label}`
   )
-  if (!(await popover(app).isDisplayed())) await entry(app).click()
-  await popover(app).waitForDisplayed()
+  await until(async () => {
+    if (await popover(app).isDisplayed()) return true
+    // An opening popover may be mounted before its entrance animation finishes.
+    if (!(await popover(app).isExisting())) await entry(app).click()
+    return false
+  }, 'provider updates popover opened')
 }
 
 async function openSettings(app) {
@@ -100,7 +104,10 @@ async function openSettings(app) {
   await browser.$('h1=Providers').waitForDisplayed()
 }
 
-const closeSettings = (app) => app.browser.$('button[aria-label="Close settings"]').click()
+async function closeSettings(app) {
+  await app.browser.$('button[aria-label="Close settings"]').click()
+  await app.browser.$('[role="dialog"].settings-window').waitForExist({ reverse: true })
+}
 const checks = (app) => app.browser.$('button[aria-label="Check for provider updates"]')
 const checkState = (app, enabled) =>
   until(async () => (await checks(app).getAttribute('aria-checked')) === String(enabled), `update checks ${enabled}`)

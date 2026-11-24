@@ -1,5 +1,12 @@
 use serde_json::{Value, json};
-use std::{fs::OpenOptions, io::Write, path::PathBuf, process::Stdio, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs::OpenOptions,
+    io::Write,
+    path::PathBuf,
+    process::Stdio,
+    time::Duration,
+};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 /// The `streamed` scenario's agent-message deltas; the first is the shared partial text.
@@ -499,6 +506,69 @@ async fn background_item(
 #[path = "scripted_codex/shared.rs"]
 mod shared;
 
+#[derive(Default)]
+struct ScriptedThread {
+    resumed: bool,
+    turn: String,
+    prompt_count: u32,
+    thread_sandbox: Value,
+    effective_settings: Value,
+    workspace: PathBuf,
+    active: bool,
+    approval_sent: bool,
+    answered: Option<(Value, Value)>,
+    interrupted: bool,
+    held_steer: Option<Value>,
+    correlated: HashMap<String, Value>,
+    first_resolved: bool,
+    request_closed: bool,
+    question_wrong_sent: bool,
+    foreign_sent: bool,
+    refusal_received: bool,
+    second_question_sent: bool,
+    second_answered: bool,
+    second_resolved: bool,
+    paging_burst: bool,
+    paging_revision: u32,
+    pressure_source_emitted: bool,
+    pressure_more_emitted: bool,
+    streamed_more: bool,
+    measure: Option<MeasureStream>,
+    measure_emitted: bool,
+    background_tasks: BTreeSet<&'static str>,
+    background_origin: String,
+    namespace_requests: bool,
+}
+
+#[derive(Default)]
+struct FixtureRequests {
+    // Keep a route after a reply so a duplicate still reaches the fixture's assertion.
+    owners: HashMap<String, (String, Value)>,
+}
+
+impl FixtureRequests {
+    fn wire_id(thread: &str, namespace: bool, id: &Value) -> Value {
+        if namespace {
+            json!(format!("{thread}:{id}"))
+        } else {
+            id.clone()
+        }
+    }
+
+    async fn send(&mut self, thread: &str, namespace: bool, mut message: Value) {
+        let id = message["id"].clone();
+        let wire_id = Self::wire_id(thread, namespace, &id);
+        self.owners.insert(wire_id.to_string(), (thread.into(), id));
+        message["id"] = wire_id;
+        send(message).await;
+    }
+
+    async fn resolve(thread: &str, namespace: bool, mut params: Value) {
+        params["requestId"] = Self::wire_id(thread, namespace, &params["requestId"]);
+        notify("serverRequest/resolved", params).await;
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let scenario = std::env::var("SPHYRNA_CODEX_SCENARIO").unwrap_or_else(|_| "ordinary".into());
@@ -558,46 +628,17 @@ async fn main() {
         "danger-full-access" => json!({"type":"dangerFullAccess"}),
         _ => json!({"type":"workspaceWrite","networkAccess":false,"writableRoots":[]}),
     };
-    let mut thread = String::new();
-    let mut resumed = false;
-    let progress_turn = format!("native-turn-{}", std::process::id());
-    let mut turn = if scenario == "turn-progress" {
-        progress_turn.as_str()
-    } else {
-        "native-turn"
-    };
-    let mut prompt_count = 0;
+    let mut threads = BTreeMap::<String, ScriptedThread>::new();
+    let mut requests = FixtureRequests::default();
     let mut attachments = 0;
-    let mut thread_sandbox = sandbox_wire.clone();
-    let mut effective_settings = Value::Null;
-    let mut next_turn;
-    let mut workspace = std::env::current_dir().unwrap();
+    let initial_turn = if scenario == "turn-progress" {
+        format!("native-turn-{}", std::process::id())
+    } else {
+        "native-turn".into()
+    };
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut ticker = tokio::time::interval(Duration::from_millis(10));
-    let mut active = false;
-    let mut approval_sent = false;
-    let mut answered: Option<(Value, Value)> = None;
-    let mut interrupted = false;
-    let mut held_steer = None;
-    let mut correlated = std::collections::HashMap::<String, Value>::new();
-    let mut first_resolved = false;
-    let mut request_closed = false;
-    let mut question_wrong_sent = false;
-    let mut foreign_sent = false;
-    let mut refusal_received = false;
-    let mut second_question_sent = false;
-    let mut second_answered = false;
-    let mut second_resolved = false;
-    let mut paging_burst = false;
-    let mut paging_revision = 0;
-    let mut pressure_source_emitted = false;
-    let mut pressure_more_emitted = false;
-    let mut streamed_more = false;
-    let mut measure: Option<MeasureStream> = None;
-    let mut measure_emitted = false;
     let background = scenario.starts_with("background-");
-    let mut background_tasks = std::collections::BTreeSet::new();
-    let mut background_origin = String::new();
     let approval_kind = if scenario.contains("file") {
         "fileChange"
     } else if scenario.contains("permission") {
@@ -612,7 +653,11 @@ async fn main() {
     } else {
         json!(7)
     };
-    journal(&dir, "spawned", json!({"cwd": workspace}));
+    journal(
+        &dir,
+        "spawned",
+        json!({"cwd": std::env::current_dir().unwrap()}),
+    );
     loop {
         tokio::select! {
             line=lines.next_line()=>{
@@ -652,15 +697,19 @@ async fn main() {
                         assert_eq!(p["approvalsReviewer"],"user");
                         let shared=p["config"]["thread_unload_delay_secs"]==0;
                         if !shared { assert_eq!(p["approvalPolicy"],approval);assert_eq!(p["sandbox"],sandbox); }
-                        thread_sandbox = if shared { shared::sandbox(&p["sandbox"]) } else { sandbox_wire.clone() };
-                        workspace=PathBuf::from(p["cwd"].as_str().unwrap());
-                        thread=format!("native-thread-{}",std::process::id());
+                        let thread_sandbox = if shared { shared::sandbox(&p["sandbox"]) } else { sandbox_wire.clone() };
+                        let workspace=PathBuf::from(p["cwd"].as_str().unwrap());
+                        let mut thread=format!("native-thread-{}",std::process::id());
                         attachments += 1;
                         if attachments > 1 { thread.push_str(&format!("-{attachments}")); }
-                        resumed=false;
                         if p["ephemeral"] == false { std::fs::write(dir.join(format!("conversation-{thread}")), workspace.to_string_lossy().as_bytes()).unwrap(); }
                         journal(&dir,"conversation-started",json!({"id":thread,"ephemeral":p["ephemeral"]}));
                         send(json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":p["ephemeral"],"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandbox":if scenario=="modes-thread-conflict" {json!({"type":"dangerFullAccess"})} else {thread_sandbox.clone()}}})).await;
+                        threads.insert(thread.clone(), ScriptedThread {
+                            workspace, thread_sandbox, turn: initial_turn.clone(),
+                            namespace_requests: attachments > 1, ..Default::default()
+                        });
+                        let turn = &initial_turn;
                         if dir.join("idle-output").exists() {
                             for _ in 0..8 {
                                 notify("item/agentMessage/delta", json!({"threadId":thread,"turnId":turn,"itemId":"idle","delta":"outside a Turn","padding":"x".repeat(128 * 1024)})).await;
@@ -669,8 +718,9 @@ async fn main() {
                         }
                     },
                     Some("thread/resume") if p.get("cwd").is_none() => {
+                        let thread = p["threadId"].as_str().unwrap();
                         assert_eq!(p, &json!({"threadId":thread,"excludeTurns":true}));
-                        let mut result = effective_settings.clone();
+                        let mut result = threads[thread].effective_settings.clone();
                         result["thread"] = json!({"id":thread});
                         result["reasoningEffort"] = result["effort"].take();
                         result["sandbox"] = result["sandboxPolicy"].take();
@@ -683,7 +733,7 @@ async fn main() {
                         send(json!({"id":id,"result":result})).await;
                     },
                     Some("thread/resume")=>{
-                        thread=p["threadId"].as_str().unwrap().to_owned();
+                        let thread=p["threadId"].as_str().unwrap().to_owned();
                         journal(&dir,"conversation-resume",json!({"id":thread,"params":p}));
                         if dir.join("resume-missing").exists() || !dir.join(format!("conversation-{thread}")).exists() {
                             send(json!({"id":id,"error":{"code":-32600,"message":format!("no rollout found for thread id {thread}")}})).await;
@@ -692,8 +742,8 @@ async fn main() {
                         assert_eq!(p["approvalsReviewer"],"user");
                         let shared=p["config"]["thread_unload_delay_secs"]==0;
                         if !shared { assert_eq!(p["approvalPolicy"],approval);assert_eq!(p["sandbox"],sandbox); }
-                        thread_sandbox = if shared { shared::sandbox(&p["sandbox"]) } else { sandbox_wire.clone() };
-                        workspace=PathBuf::from(p["cwd"].as_str().unwrap());resumed=true;
+                        let thread_sandbox = if shared { shared::sandbox(&p["sandbox"]) } else { sandbox_wire.clone() };
+                        let workspace=PathBuf::from(p["cwd"].as_str().unwrap());
                         // Resume can report conversation telemetry for an earlier Turn.
                         notify("thread/tokenUsage/updated",json!({"threadId":thread,"turnId":"completed-prior-turn","tokenUsage":{"total":{},"last":{}}})).await;
                         let network=dir.join("resume-mismatch").exists();
@@ -712,7 +762,7 @@ async fn main() {
                             response["result"]["reasoningEffort"]=if scenario == "modes-resume-effort-conflict" {json!("high")} else {p["config"]["model_reasoning_effort"].clone()};
                         }
                         if scenario == "turn-progress" {
-                            let previous = std::fs::read_to_string(dir.join("progress-turn")).unwrap();
+                            let previous = std::fs::read_to_string(dir.join(format!("progress-turn-{thread}"))).unwrap();
                             if p["excludeTurns"] != true {
                                 response["result"]["thread"]["turns"] = json!([{"id":previous,"status":"completed","items":[]}]);
                             }
@@ -722,90 +772,100 @@ async fn main() {
                         if dir.join("long-history").exists() && p["excludeTurns"] != true {
                             response["result"]["thread"]["turns"] = json!([{"id":"old","status":"completed","items":[{"id":"old-item","type":"agentMessage","text":"x".repeat(8 * 1024 * 1024)}]}]);
                         }
+                        attachments += 1;
+                        assert!(threads.insert(thread, ScriptedThread {
+                            workspace, thread_sandbox, turn: initial_turn.clone(), resumed: true,
+                            namespace_requests: attachments > 1, ..Default::default()
+                        }).is_none(), "resumed an already attached thread");
                         send(response).await;
                     },
                     Some("thread/turns/list")=>{
-                        assert_eq!(p["threadId"],thread.as_str());
+                        let thread = p["threadId"].as_str().unwrap();
+                        assert!(threads.contains_key(thread));
                         if dir.join("no-turns-list-response").exists() {continue;}
-                        let latest = std::fs::read_to_string(dir.join("progress-turn")).ok();
+                        let latest = std::fs::read_to_string(dir.join(format!("progress-turn-{thread}"))).ok();
                         let data = latest.map(|id| vec![json!({"id":id,"status":"completed","items":[]})]).unwrap_or_default();
                         send(json!({"id":id,"result":{"data":data,"nextCursor":null}})).await;
                     },
                     Some("thread/settings/update") => {
-                        assert_eq!(p["threadId"],thread.as_str());
-                        effective_settings = p.clone();
+                        let thread = p["threadId"].as_str().unwrap();
+                        let thread_state = threads.get_mut(thread).expect("known thread");
+                        thread_state.effective_settings = p.clone();
                         send(json!({"id":id,"result":{}})).await;
-                        notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":effective_settings})).await;
+                        notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":thread_state.effective_settings})).await;
                     },
                     Some("thread/unsubscribe") => {
                         let released = p["threadId"].as_str().unwrap();
-                        if released == thread {
-                            active = false;
-                            background_tasks.clear();
+                        if threads.remove(released).is_some() {
+                            requests.owners.retain(|_, (owner, _)| owner != released);
+                            send(json!({"id":id,"result":{"status":"unsubscribed"}})).await;
+                            notify("thread/closed",json!({"threadId":released})).await;
+                        } else {
+                            send(json!({"id":id,"result":{"status":"notLoaded"}})).await;
                         }
-                        send(json!({"id":id,"result":{"status":"unsubscribed"}})).await;
-                        notify("thread/closed",json!({"threadId":released})).await;
                     },
                     Some("thread/backgroundTerminals/clean") => {
-                        assert_eq!(p["threadId"],thread.as_str());
-                        background_tasks.clear();
+                        let thread = p["threadId"].as_str().unwrap();
+                        let thread_state = threads.get_mut(thread).expect("known thread");
+                        thread_state.background_tasks.clear();
                         send(json!({"id":id,"result":{}})).await;
                     },
                     Some("turn/start")=>{
-                        assert!(!active, "second prompt before the first Turn settled");
-                        if prompt_count == 0 {
-                            assert_eq!(p["sandboxPolicy"],thread_sandbox);
+                        let thread = p["threadId"].as_str().unwrap();
+                        let thread_state = threads.get_mut(thread).expect("known thread");
+                        assert!(!thread_state.active, "second prompt before the first Turn settled");
+                        if thread_state.prompt_count == 0 {
+                            assert_eq!(p["sandboxPolicy"],thread_state.thread_sandbox);
                         } else {
-                            next_turn = format!("native-turn-{}-{}", std::process::id(), prompt_count + 1);
-                            turn = &next_turn;
+                            thread_state.turn = format!("native-turn-{}-{}", std::process::id(), thread_state.prompt_count + 1);
                         }
-                        prompt_count += 1;
-                        approval_sent = false;
-                        answered = None;
-                        interrupted = false;
-                        streamed_more = false;
-                        held_steer = None;
-                        assert_eq!(p["threadId"],thread.as_str());
+                        thread_state.prompt_count += 1;
+                        thread_state.approval_sent = false;
+                        thread_state.answered = None;
+                        thread_state.interrupted = false;
+                        thread_state.streamed_more = false;
+                        thread_state.held_steer = None;
+                        let turn = thread_state.turn.as_str();
                         let warm = scenario.starts_with("modes-warm-");
-                        let suppress_echo = warm && prompt_count > 1
-                            && !(scenario == "modes-warm-switch-back" && prompt_count == 2)
+                        let suppress_echo = warm && thread_state.prompt_count > 1
+                            && !(scenario == "modes-warm-switch-back" && thread_state.prompt_count == 2)
                             && scenario != "modes-warm-conflict";
-                        let mut settings=json!({"collaborationMode":p["collaborationMode"],"model":p["model"],"effort":p["effort"],"cwd":workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandboxPolicy":p["sandboxPolicy"]});
+                        let mut settings=json!({"collaborationMode":p["collaborationMode"],"model":p["model"],"effort":p["effort"],"cwd":thread_state.workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandboxPolicy":p["sandboxPolicy"]});
                         if !suppress_echo {
                             if scenario=="modes-settings-conflict" { settings["collaborationMode"]["mode"]=json!("default"); }
                             if scenario == "modes-warm-drift" {
                                 settings["sandboxPolicy"]["excludeSlashTmp"] = json!(true);
                             }
-                            if scenario == "modes-warm-conflict" && prompt_count > 1 {
+                            if scenario == "modes-warm-conflict" && thread_state.prompt_count > 1 {
                                 settings["approvalPolicy"] = json!("never");
                             }
-                            effective_settings = settings.clone();
-                            if scenario != "modes-no-settings" && !(resumed && scenario.starts_with("modes-resume-") && scenario != "modes-resume-changed") {
+                            thread_state.effective_settings = settings.clone();
+                            if scenario != "modes-no-settings" && !(thread_state.resumed && scenario.starts_with("modes-resume-") && scenario != "modes-resume-changed") {
                                 notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":settings})).await;
                             }
                         } else if scenario == "modes-warm-foreign-echo" {
                             notify("thread/settings/updated",json!({"threadId":"foreign-thread","threadSettings":settings})).await;
                         }
                         send(json!({"id":id,"result":{"turn":{"id":turn,"status":if scenario=="question-not-live"{"completed"}else{"inProgress"},"items":[]}}})).await;
-                        active=true;journal(&dir,"turn-started",json!({"cwd":workspace,"model":p["model"]}));
+                        thread_state.active=true;journal(&dir,"turn-started",json!({"cwd":thread_state.workspace,"model":p["model"]}));
                         if warm {
                             notify("turn/started",json!({"threadId":thread,"turn":{"id":turn,"status":"inProgress","items":[]}})).await;
                         }
                         if background {
                             journal(&dir, "background-prompt", p["input"].clone());
-                            if prompt_count == 1 && !resumed {
-                                background_origin = turn.into();
+                            if thread_state.prompt_count == 1 && !thread_state.resumed {
+                                thread_state.background_origin = turn.into();
                                 let jobs: &[&str] = if matches!(scenario.as_str(), "background-continuation" | "background-foreground") { &["job-1"] } else { &["job-1", "job-2"] };
                                 for &task in jobs {
                                     if scenario != "background-roster" {
-                                        background_item(&thread, turn, &workspace, task, "inProgress").await;
+                                        background_item(thread, turn, &thread_state.workspace, task, "inProgress").await;
                                     }
-                                    background_tasks.insert(task);
+                                    thread_state.background_tasks.insert(task);
                                 }
-                                background_item("foreign-thread", turn, &workspace, "foreign-job", "inProgress").await;
+                                background_item("foreign-thread", turn, &thread_state.workspace, "foreign-job", "inProgress").await;
                                 if scenario == "background-foreground" {
                                     // A delayed start and settlement from an older Turn cannot create a task here.
-                                    background_item(&thread, "previous-turn", &workspace, "stale-job", "inProgress").await;
+                                    background_item(thread, "previous-turn", &thread_state.workspace, "stale-job", "inProgress").await;
                                     notify("turn/completed", json!({"threadId":thread,"turn":{"id":"previous-turn","status":"completed","items":[]}})).await;
                                 }
                                 if scenario != "background-foreground" && scenario != "background-roster" {
@@ -814,9 +874,9 @@ async fn main() {
                                         "item":{"id":"after-command","type":"agentMessage","text":""}})).await;
                                 }
                                 if scenario == "background-grant" {
-                                    send(json!({"id":approval_id,"method":"item/commandExecution/requestApproval","params":{
+                                    requests.send(thread, thread_state.namespace_requests, json!({"id":approval_id,"method":"item/commandExecution/requestApproval","params":{
                                         "threadId":thread,"turnId":turn,"itemId":"job-1",
-                                        "command":"fixture background command job-1","cwd":workspace,"kind":"command"
+                                        "command":"fixture background command job-1","cwd":thread_state.workspace,"kind":"command"
                                     }})).await;
                                 }
                             }
@@ -831,12 +891,12 @@ async fn main() {
                             eprintln!("Error: successful diagnostic sentinel");
                         }
                         if scenario == "external-tools" {
-                            external_tools(&thread, turn, false).await;
+                            external_tools(thread, turn, false).await;
                             continue;
                         }
                         if scenario == "titled-work" {
-                            titled_work(&workspace, &thread, turn).await;
-                            active = false;
+                            titled_work(&thread_state.workspace, thread, turn).await;
+                            thread_state.active = false;
                             continue;
                         }
                         if scenario == "turn-progress" {
@@ -847,20 +907,20 @@ async fn main() {
                             notify("turn/plan/updated",json!({"threadId":thread,"turnId":turn,"explanation":"Reported tasks","plan":steps(false)})).await;
                             // A sparse account update: the five-hour window moved, nothing else is known.
                             notify("account/rateLimits/updated",json!({"rateLimits":{"limitId":"codex","planType":null,"primary":{"usedPercent":55,"windowDurationMins":null,"resetsAt":null},"secondary":null}})).await;
-                            let reports = if prompt_count > 1 || resumed {
-                                let prior = 80 * (prompt_count as u32 - 1 + u32::from(resumed));
-                                let prior_output = 14 * (prompt_count as u32 - 1 + u32::from(resumed));
+                            let reports = if thread_state.prompt_count > 1 || thread_state.resumed {
+                                let prior = 80 * (thread_state.prompt_count - 1 + u32::from(thread_state.resumed));
+                                let prior_output = 14 * (thread_state.prompt_count - 1 + u32::from(thread_state.resumed));
                                 [((230 + prior,17 + prior_output),(50,6)), ((260 + prior,25 + prior_output),(30,8))]
                             } else {
                                 [((100,10),(100,10)), ((260,25),(160,15))]
                             };
                             for (total, last) in reports {
-                                usage(&thread, turn, total, last).await;
-                                usage(&thread, turn, total, last).await;
+                                usage(thread, turn, total, last).await;
+                                usage(thread, turn, total, last).await;
                             }
-                            if resumed {
-                                let old = std::fs::read_to_string(dir.join("progress-turn")).unwrap();
-                                usage(&thread, &old, (990, 990), (990, 990)).await;
+                            if thread_state.resumed {
+                                let old = std::fs::read_to_string(dir.join(format!("progress-turn-{thread}"))).unwrap();
+                                usage(thread, &old, (990, 990), (990, 990)).await;
                                 notify("turn/plan/updated",json!({"threadId":thread,"turnId":old,"plan":[]})).await;
                             }
                             while dir.join("hold-progress").exists() && !dir.join("advance-progress").exists() {
@@ -870,51 +930,51 @@ async fn main() {
                             notify("turn/plan/updated",json!({"threadId":thread,"turnId":turn,"plan":[{"step":"Invalid","status":"unknown"}]})).await;
                             notify("item/plan/delta",json!({"threadId":thread,"turnId":turn,"itemId":"plan","delta":"Draft plan"})).await;
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":{"id":"plan","type":"plan","text":"Final written plan"}})).await;
-                            std::fs::write(dir.join("progress-turn"), turn).unwrap();
+                            std::fs::write(dir.join(format!("progress-turn-{thread}")), turn).unwrap();
                             notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
-                            active=false;continue;
+                            thread_state.active=false;continue;
                         }
                         if scenario.starts_with("modes-") {
                             notify("item/plan/delta",json!({"threadId":thread,"turnId":turn,"itemId":"plan","delta":"Draft plan"})).await;
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":{"id":"plan","type":"plan","text":"Authoritative plan"}})).await;
                             notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
-                            if scenario == "modes-warm-drift" && prompt_count == 1 {
-                                effective_settings["sandboxPolicy"]["excludeSlashTmp"] = json!(false);
-                                notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":effective_settings})).await;
+                            if scenario == "modes-warm-drift" && thread_state.prompt_count == 1 {
+                                thread_state.effective_settings["sandboxPolicy"]["excludeSlashTmp"] = json!(false);
+                                notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":thread_state.effective_settings})).await;
                             }
-                            active=false;continue;
+                            thread_state.active=false;continue;
                         }
-                        notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"inProgress")})).await;
+                        notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&thread_state.workspace,"inProgress")})).await;
                         if scenario != "measure-reply" {
                             notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":STREAMED_CHUNKS[0]})).await;
                         }
                         if !scenario.starts_with("mcp-approval") && scenario != "measure-reply" {
-                            notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"inProgress")})).await;
+                            notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&thread_state.workspace,"inProgress")})).await;
                         }
                         if scenario == "paged-history" {
                             if dir.join("pressure-output").exists() {
                                 std::fs::write(dir.join("active-peer.pid"), std::process::id().to_string()).unwrap();
                                 for id in ["pressure-a", "pressure-b"] {
-                                    let mut call = item(id, "commandExecution", &workspace, "inProgress");
+                                    let mut call = item(id, "commandExecution", &thread_state.workspace, "inProgress");
                                     call["command"] = json!(format!("sh scripts/{id}.sh {id}.txt"));
                                     notify("item/started", json!({"threadId":thread,"turnId":turn,"item":call})).await;
                                 }
-                                pressure_stream(&workspace, "pressure-a.txt", "pressure-a", &thread, turn).await;
-                                pressure_stream(&workspace, "pressure-b.txt", "pressure-b", &thread, turn).await;
-                                pressure_source_emitted = true;
+                                pressure_stream(&thread_state.workspace, "pressure-a.txt", "pressure-a", thread, turn).await;
+                                pressure_stream(&thread_state.workspace, "pressure-b.txt", "pressure-b", thread, turn).await;
+                                thread_state.pressure_source_emitted = true;
                                 journal(&dir,"pressure-source-emitted",json!({"aBytes":8*1024*1024,"bBytes":7*1024*1024}));
                             }
-                            if dir.join("many-items").exists() { paging_items(&workspace, &thread, turn).await; }
+                            if dir.join("many-items").exists() { paging_items(&thread_state.workspace, thread, turn).await; }
                             if dir.join("live-diff").exists() {
-                                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&workspace, 0)})).await;
+                                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&thread_state.workspace, 0)})).await;
                             }
                         }
                         if scenario == "measure-stream" || scenario == "measure-reply" {
-                            measure = Some(MeasureStream::load(&dir));
-                            measure_emitted = false;
-                            approval_sent = false;
-                            answered = None;
-                            request_closed = false;
+                            thread_state.measure = Some(MeasureStream::load(&dir));
+                            thread_state.measure_emitted = false;
+                            thread_state.approval_sent = false;
+                            thread_state.answered = None;
+                            thread_state.request_closed = false;
                         }
                         if scenario == "continuation-output" {
                             notify("item/started",json!({"threadId":thread,"turnId":turn,"item":{"id":"new-kind","type":"futureActivity","summary":"fixture activity"}})).await;
@@ -922,7 +982,7 @@ async fn main() {
                             notify("item/commandExecution/outputDelta",json!({"threadId":thread,"turnId":turn,"itemId":"work","delta":"TAIL_MARKER_T8"})).await;
                         }
                         if scenario == "large-output" {
-                            let body = std::fs::read_to_string(workspace.join("large-command-source.txt")).unwrap();
+                            let body = std::fs::read_to_string(thread_state.workspace.join("large-command-source.txt")).unwrap();
                             let mut start = 0;
                             while start < body.len() {
                                 let mut end = (start + 65536).min(body.len());
@@ -932,7 +992,7 @@ async fn main() {
                             }
                         }
                         if scenario == "history-crash" {
-                            let mut complete=item("assistant","agentMessage",&workspace,"completed");complete["text"]=json!("Completed before application loss.");
+                            let mut complete=item("assistant","agentMessage",&thread_state.workspace,"completed");complete["text"]=json!("Completed before application loss.");
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":complete})).await;
                             notify("item/started",json!({"threadId":thread,"turnId":turn,"item":{"id":"unfinished-message","type":"agentMessage","text":""}})).await;
                             notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"unfinished-message","delta":"UNFINISHED_SECRET_FRAGMENT_H2"})).await;
@@ -940,21 +1000,21 @@ async fn main() {
                         }
 
                         if scenario.starts_with("history-terminal-") {
-                            let mut complete=item("assistant","agentMessage",&workspace,"completed");complete["text"]=json!("Completed before terminal snapshot.");
+                            let mut complete=item("assistant","agentMessage",&thread_state.workspace,"completed");complete["text"]=json!("Completed before terminal snapshot.");
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":complete})).await;
-                            let mut complete=item("work","commandExecution",&workspace,"completed");complete["aggregatedOutput"]=json!("CONFIRMED_BEFORE_TERMINAL");
+                            let mut complete=item("work","commandExecution",&thread_state.workspace,"completed");complete["aggregatedOutput"]=json!("CONFIRMED_BEFORE_TERMINAL");
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":complete})).await;
-                            let mut complete=item("completed-file","fileChange",&workspace,"completed");complete["changes"][0]["diff"]=json!("confirmed before terminal\n");
+                            let mut complete=item("completed-file","fileChange",&thread_state.workspace,"completed");complete["changes"][0]["diff"]=json!("confirmed before terminal\n");
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":complete})).await;
                             journal(&dir,"terminal-history-ready",json!({}));
                         }
-                        if scenario.starts_with("detached-") || scenario=="running" || (scenario=="continuation-detached" && resumed) {
+                        if scenario.starts_with("detached-") || scenario=="running" || (scenario=="continuation-detached" && thread_state.resumed) {
                             let script = "import os,sys,time\nfrom pathlib import Path\nd=Path(sys.argv[1])\nwhile not (d/'detach-now').exists():time.sleep(.005)\np=os.fork()\nif p==0:\n os.setsid();p=os.fork()\n if p:os._exit(0)\n for fd in (0,1,2):os.close(fd)\n (d/'detached.pid').write_text(str(os.getpid()))\n while not (d/'after-cleanup').exists():time.sleep(.005)\n (d/'after-cleanup.txt').write_text('escaped work ran after cleanup')\n time.sleep(120);os._exit(0)\nos.waitpid(p,0)\n";
                             let mut child=std::process::Command::new("/usr/bin/python3").args(["-c",script,dir.to_str().unwrap()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(std::fs::File::create(dir.join("detached-error.txt")).unwrap()).spawn().unwrap();
                             std::thread::spawn(move || { let _=child.wait(); });
                         }
                         if scenario=="running" || scenario=="failure" {
-                            std::fs::write(workspace.join("ordinary.txt"),"ordinary\n").unwrap();
+                            std::fs::write(thread_state.workspace.join("ordinary.txt"),"ordinary\n").unwrap();
                             let mut command=std::process::Command::new("sleep");command.arg("120").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
                             #[cfg(unix)] {use std::os::unix::process::CommandExt;command.process_group(0);}
                             let mut child=command.spawn().unwrap();journal(&dir,"work-child",json!({"pid":child.id()}));
@@ -962,447 +1022,470 @@ async fn main() {
                         }
                     },
                     Some("turn/steer")=>{
-                        if !active || interrupted || p["threadId"] != thread || p["expectedTurnId"] != turn || dir.join("steer-refuse").exists() {
+                        let thread = p["threadId"].as_str().unwrap();
+                        let Some(thread_state) = threads.get_mut(thread) else {
+                            send(json!({"id":id,"error":{"code":-32600,"message":"scripted steer refused"}})).await;
+                            continue;
+                        };
+                        let turn = thread_state.turn.as_str();
+                        if !thread_state.active || thread_state.interrupted || p["expectedTurnId"] != turn || dir.join("steer-refuse").exists() {
                             send(json!({"id":id,"error":{"code":-32600,"message":"scripted steer refused"}})).await;
                         } else if dir.join("steer-hold").exists() {
-                            held_steer=Some(id.clone());
+                            thread_state.held_steer=Some(id.clone());
                         } else {
                             send(json!({"id":id,"result":{"turnId":turn}})).await;
                         }
                     },
                     Some("thread/backgroundTerminals/list") => {
-                        assert_eq!(p["threadId"],thread.as_str());
-                        let data: Vec<_> = background_tasks.iter().map(|task| json!({
-                            "processId":task,"itemId":task,"command":format!("fixture background command {task}"),"cwd":workspace
+                        let thread = p["threadId"].as_str().unwrap();
+                        let thread_state = threads.get_mut(thread).expect("known thread");
+                        let data: Vec<_> = thread_state.background_tasks.iter().map(|task| json!({
+                            "processId":task,"itemId":task,"command":format!("fixture background command {task}"),"cwd":thread_state.workspace
                         })).collect();
                         send(json!({"id":id,"result":{"data":data,"nextCursor":null}})).await;
                     },
                     Some("thread/backgroundTerminals/terminate") if background => {
-                        assert_eq!(p["threadId"],thread.as_str());
+                        let thread = p["threadId"].as_str().unwrap();
+                        let thread_state = threads.get_mut(thread).expect("known thread");
                         if dir.join("ignore-task-stop").exists() { continue; }
                         let task=p["processId"].as_str().unwrap();
-                        let terminated=background_tasks.remove(task);
+                        let terminated=thread_state.background_tasks.remove(task);
                         send(json!({"id":id,"result":{"terminated":terminated}})).await;
                         if terminated {
-                            background_item(&thread,&background_origin,&workspace,task,"failed").await;
+                            background_item(thread,&thread_state.background_origin,&thread_state.workspace,task,"failed").await;
                         }
                     },
-                    Some("turn/interrupt")=>{interrupted=true;send(json!({"id":id,"result":{}})).await;journal(&dir,"interrupt",json!({}));},
+                    Some("turn/interrupt")=>{
+                        let thread = p["threadId"].as_str().unwrap();
+                        let thread_state = threads.get_mut(thread).expect("known thread");
+                        thread_state.interrupted=true;
+                        send(json!({"id":id,"result":{}})).await;
+                        journal(&dir,"interrupt",json!({}));
+                    },
                     None if message.get("error").is_some()=>{
-                        journal(&dir,"refusal",message.clone());refusal_received=true;
+                        let (thread, _) = &requests.owners[&id.to_string()];
+                        let thread_state = threads.get_mut(thread).expect("known request thread");
+                        journal(&dir,"refusal",message.clone());thread_state.refusal_received=true;
                     },
                     None if message.get("result").is_some()=>{
+                        let (thread, id) = requests.owners[&id.to_string()].clone();
+                        let thread_state = threads.get_mut(&thread).expect("known request thread");
                         if scenario == "mcp-approval-stop" && id == "late-mcp" {
-                            assert!(correlated.insert("late-mcp".into(),message["result"].clone()).is_none(),"duplicate late approval response");
+                            assert!(thread_state.correlated.insert("late-mcp".into(),message["result"].clone()).is_none(),"duplicate late approval response");
                             journal(&dir,"answer",json!({"id":id,"result":message["result"]}));
                             continue;
                         }
                         if scenario.starts_with("question-") {
-                            if id == json!("7") && second_question_sent { assert!(!second_answered); second_answered = true; }
-                            else { assert_eq!(id, approval_id); assert!(answered.is_none(),"duplicate question response"); answered=Some((id.clone(),message["result"].clone())); }
+                            if id == json!("7") && thread_state.second_question_sent { assert!(!thread_state.second_answered); thread_state.second_answered = true; }
+                            else { assert_eq!(id, approval_id); assert!(thread_state.answered.is_none(),"duplicate question response"); thread_state.answered=Some((id.clone(),message["result"].clone())); }
                             journal(&dir,"answer",message.clone());
                             continue;
                         }
-                        if scenario=="correlation" {let key=serde_json::to_string(&id).unwrap();assert!(correlated.insert(key,message["result"].clone()).is_none(),"duplicate approval response");}
-                        else {assert_eq!(id,approval_id);assert!(answered.is_none(),"duplicate approval response");answered=Some((id.clone(),message["result"].clone()));}
+                        if scenario=="correlation" {let key=serde_json::to_string(&id).unwrap();assert!(thread_state.correlated.insert(key,message["result"].clone()).is_none(),"duplicate approval response");}
+                        else {assert_eq!(id,approval_id);assert!(thread_state.answered.is_none(),"duplicate approval response");thread_state.answered=Some((id.clone(),message["result"].clone()));}
                         if scenario=="correlation" {journal(&dir,"answer",json!({"id":id,"result":message["result"]}));} else {journal(&dir,"answer",message["result"].clone());}
                     },
                     _=>panic!("Unexpected client message: {message}"),
                 }
             },
-            _=ticker.tick(),if active || background=>{
-                if background {
-                if !background_tasks.is_empty() && dir.join("lose-background").exists() {
-                    std::process::exit(23);
-                }
-                if dir.join("drop-from-task-roster").exists() {
-                    background_tasks.remove("job-1");
-                }
-                if dir.join("finish-background").exists() {
-                    for task in std::mem::take(&mut background_tasks) {
-                        background_item(&thread,&background_origin,&workspace,task,"completed").await;
-                        if scenario == "background-continuation" {
-                            background_item(&thread,&background_origin,&workspace,task,"completed").await;
+            _=ticker.tick(),if !threads.is_empty()=>{
+                for (thread, thread_state) in &mut threads {
+                    if !thread_state.active && !background { continue; }
+                    let thread = thread.as_str();
+                    let turn = thread_state.turn.as_str();
+                    if background {
+                        if !thread_state.background_tasks.is_empty() && dir.join("lose-background").exists() {
+                            std::process::exit(23);
                         }
-                    }
-                }
-                if active && (interrupted || (scenario == "background-grant" && answered.is_some())
-                    || dir.join("complete-user-turn").exists()) {
-                    if answered.is_some() {
-                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":approval_id})).await;
-                    }
-                    let status=if interrupted {"interrupted"} else {"completed"};
-                    notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":status,"error":null,"items":[]}})).await;
-                    active=false;
-                    journal(&dir,"terminal",json!(status));
-                }
-                continue;
-                }
-                if dir.join("steer-reply").exists() && let Some(id) = held_steer.take() {
-                    send(json!({"id":id,"error":{"code":-32600,"message":"late steer refusal"}})).await;
-                }
-                if interrupted {
-                    if scenario == "mcp-approval-stop" && !request_closed {
-                        send(json!({"id":"late-mcp","method":"mcpServer/elicitation/request","params":{
-                            "threadId":thread,"turnId":turn,"serverName":"calendar-tools","mode":"url",
-                            "message":"Sign in to Calendar","url":"https://example.invalid/sign-in","elicitationId":"late-url"
-                        }})).await;
-                        request_closed = true;
-                    }
-                    if !dir.join("interrupt-terminal").exists(){continue;}
-                    if scenario == "mcp-approval-stop" && !correlated.contains_key("late-mcp") {continue;}
-                    if scenario=="correlation" {notify("serverRequest/resolved",json!({"threadId":thread,"requestId":"7"})).await;}
-                    notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"interrupted","error":null,"items":[]}})).await;active=false;journal(&dir,"terminal",json!("interrupted"));continue;
-                }
-                if scenario == "external-tools" {
-                    if dir.join("finish-external-tools").exists() {
-                        external_tools(&thread, turn, true).await;
-                        notify("turn/completed", json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
-                        active=false;
-                    }
-                    continue;
-                }
-                if scenario.starts_with("mcp-approval") {
-                    if !approval_sent {
-                        let (mode, requested_schema) = match scenario.as_str() {
-                            "mcp-approval-input" => ("form", json!({"type":"object","properties":{"email":{"type":"string","format":"email"}},"required":["email"]})),
-                            "mcp-approval-url" => ("url", Value::Null),
-                            "mcp-approval-persistence" => ("openaiForm", json!({"type":"object","properties":{
-                                "remember":{"type":"boolean","default":true},
-                                "persist":{"type":"string","enum":["once","always"],"default":"always"}
-                            },"required":["remember","persist"]})),
-                            _ => ("openai/form", json!({"type":"object","properties":{"approval":{"type":"string","oneOf":[
-                                {"const":"once","title":"Allow once"},
-                                {"const":"always_allow_this_session","title":"Allow for this session"},
-                                {"const":"always","title":"Always allow Calendar"}
-                            ]}},"required":["approval"]})),
-                        };
-                        let mut params = json!({
-                            "threadId":thread,"turnId":turn,"serverName":"calendar-tools","mode":mode,
-                            "message":"Allow Codex to use Calendar?","requestedSchema":requested_schema,
-                            "_meta":{"app_name":"Calendar","persist":["session","always"]}
-                        });
-                        match scenario.as_str() {
-                            "mcp-approval-url" => {
-                                params.as_object_mut().unwrap().remove("requestedSchema");
-                                params["url"] = json!("https://example.invalid/sign-in");
-                                params["elicitationId"] = json!("sign-in");
+                        if dir.join("drop-from-task-roster").exists() {
+                            thread_state.background_tasks.remove("job-1");
+                        }
+                        if dir.join("finish-background").exists() {
+                            for task in std::mem::take(&mut thread_state.background_tasks) {
+                                background_item(thread,&thread_state.background_origin,&thread_state.workspace,task,"completed").await;
+                                if scenario == "background-continuation" {
+                                    background_item(thread,&thread_state.background_origin,&thread_state.workspace,task,"completed").await;
+                                }
                             }
-                            "mcp-approval-no-turn" => params["turnId"] = Value::Null,
-                            "mcp-approval-wrong-turn" => params["turnId"] = json!("another-turn"),
-                            "mcp-approval-wrong-thread" => params["threadId"] = json!("another-thread"),
-                            "mcp-approval-unnamed" => {
-                                params.as_object_mut().unwrap().remove("serverName");
+                        }
+                        if thread_state.active && (thread_state.interrupted || (scenario == "background-grant" && thread_state.answered.is_some())
+                            || dir.join("complete-user-turn").exists()) {
+                            if thread_state.answered.is_some() {
+                                FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":thread,"requestId":approval_id})).await;
                             }
-                            _ => (),
+                            let status=if thread_state.interrupted {"interrupted"} else {"completed"};
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":status,"error":null,"items":[]}})).await;
+                            thread_state.active=false;
+                            journal(&dir,"terminal",json!(status));
                         }
-                        send(json!({"id":approval_id,"method":"mcpServer/elicitation/request","params":params})).await;
-                        approval_sent = true;
-                    }
-                    if scenario == "mcp-approval-exit" && dir.join("exit-mcp-approval").exists() {
-                        std::process::exit(23);
-                    }
-                    let automatically_declined = matches!(scenario.as_str(),
-                        "mcp-approval-input" | "mcp-approval-url" | "mcp-approval-no-turn" |
-                        "mcp-approval-wrong-turn" | "mcp-approval-wrong-thread" | "mcp-approval-unnamed");
-                    if answered.is_some() && (automatically_declined || dir.join("resolution").exists()) {
-                        let request_thread = if scenario == "mcp-approval-wrong-thread" { "another-thread" } else { &thread };
-                        notify("serverRequest/resolved",json!({"threadId":request_thread,"requestId":approval_id})).await;
-                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"completed")})).await;
-                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
-                        active = false;
-                    }
-                    continue;
-                }
-                if scenario=="history-crash" || (scenario=="continuation-detached" && resumed && dir.join("hold-resume").exists()) { continue; }
-                // Codex's own subagent runs in another thread of the same app-server.
-                if scenario=="other-thread" {
-                    if !foreign_sent {
-                        let foreign="subagent-thread";
-                        let mut child=item("subagent-message","agentMessage",&workspace,"completed");child["text"]=json!("Subagent reply.");
-                        notify("item/started",json!({"threadId":foreign,"turnId":"subagent-turn","item":item("subagent-message","agentMessage",&workspace,"inProgress")})).await;
-                        notify("item/agentMessage/delta",json!({"threadId":foreign,"turnId":"subagent-turn","itemId":"subagent-message","delta":"Subagent reply."})).await;
-                        notify("item/completed",json!({"threadId":foreign,"turnId":"subagent-turn","item":child})).await;
-                        notify("error",json!({"threadId":foreign,"turnId":"subagent-turn","error":{"message":"subagent failure"},"willRetry":false})).await;
-                        notify("turn/completed",json!({"threadId":foreign,"turn":{"id":"subagent-turn","status":"failed","error":{"message":"subagent failure"},"items":[]}})).await;
-                        send(json!({"id":"foreign-approval","method":"item/commandExecution/requestApproval","params":{"threadId":foreign,"turnId":"subagent-turn","itemId":"subagent-work","startedAtMs":0,"command":"true","cwd":workspace}})).await;
-                        foreign_sent=true;journal(&dir,"foreign-sent",json!({}));
-                    }
-                    if !refusal_received {continue;}
-                    notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"completed")})).await;
-                    notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
-                    active=false;journal(&dir,"terminal",json!("completed"));
-                    continue;
-                }
-                if scenario.starts_with("history-terminal-") {
-                    if !dir.join("continue").exists(){continue;}
-                    let mut stale_command=item("work","commandExecution",&workspace,"inProgress");stale_command["aggregatedOutput"]=json!("UNFINISHED_TERMINAL_STALE_COMMAND");
-                    let mut stale_file=item("completed-file","fileChange",&workspace,"inProgress");stale_file["changes"][0]["diff"]=json!("UNFINISHED_TERMINAL_STALE_DIFF");
-                    let mut unfinished_command=item("unfinished-terminal-command","commandExecution",&workspace,"inProgress");unfinished_command["aggregatedOutput"]=json!("UNFINISHED_TERMINAL_NEW_COMMAND");
-                    let mut unfinished_file=item("unfinished-terminal-file","fileChange",&workspace,"inProgress");unfinished_file["changes"][0]["diff"]=json!("UNFINISHED_TERMINAL_NEW_DIFF");
-                    let mut final_message=item("terminal-final-message","agentMessage",&workspace,"completed");final_message["text"]=json!("Final terminal message.");
-                    let mut confirmed_command=item("terminal-confirmed-command","commandExecution",&workspace,"completed");confirmed_command["aggregatedOutput"]=json!("CONFIRMED_TERMINAL_OUTPUT");
-                    let mut confirmed_file=item("terminal-confirmed-file","fileChange",&workspace,"completed");confirmed_file["changes"][0]["diff"]=json!("confirmed terminal change\n");
-                    let mut failed_command=item("terminal-failed-command","commandExecution",&workspace,"failed");failed_command["aggregatedOutput"]=json!("CONFIRMED_TERMINAL_FAILURE");
-                    let declined_file=item("terminal-declined-file","fileChange",&workspace,"declined");
-                    let outcome=if scenario.ends_with("interrupted"){"interrupted"}else{"completed"};
-                    notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":outcome,"error":null,"items":[stale_command,stale_file,unfinished_command,unfinished_file,final_message,confirmed_command,confirmed_file,failed_command,declined_file]}})).await;
-                    active=false;journal(&dir,"terminal",json!(outcome));continue;
-                }
-                if scenario.starts_with("question-") {
-                    if !approval_sent {
-                        let mut params=json!({"threadId":thread,"turnId":turn,"itemId":"question-item-one","isBlocking":true,"autoResolutionMs":null,"questions":[
-                            {"id":"color","header":"Color","question":"Which color?","options":[{"label":"Amber","description":"Select amber."},{"label":"Blue","description":"Select blue."}],"isOther":true,"isSecret":false},
-                            {"id":"shape","header":"Shape","question":"Which shape?","options":[{"label":"Circle","description":"Select circle."},{"label":"Square","description":"Select square."}],"isOther":true,"isSecret":false}
-                        ]});
-                        match scenario.as_str() {
-                            "question-secret"=>{params["questions"][0]["isSecret"]=json!(true);params["questions"][0]["question"]=json!("SECRET_PROVIDER_PAYLOAD");},
-                            "question-unverifiable-secret"=>{params["questions"][0]["isSecret"]=Value::Null;},
-                            "question-nonblocking"=>params["isBlocking"]=json!(false),
-                            "question-duplicate-label"=>params["questions"][0]["options"][1]["label"]=json!(" Amber "),
-                            "question-duplicate-id"=>params["questions"][1]["id"]=json!("color"),
-                            "question-missing-item"=>{params.as_object_mut().unwrap().remove("itemId");},
-                            "question-auto"=>params["autoResolutionMs"]=json!(10),
-                            "question-unknown"=>{
-                                params["uiHint"]=json!({"source":"fixture"});
-                                params["questions"][0]["uiHint"]=json!({"style":"compact"});
-                                params["questions"][0]["options"][0]["badge"]=json!("recommended");
-                            },
-                            "question-optional-flags"=>{
-                                let question=params["questions"][0].as_object_mut().unwrap();
-                                question.remove("isSecret");
-                                question.remove("isOther");
-                            },
-                            "question-unverifiable-other"=>params["questions"][0]["isOther"]=json!("false"),
-                            "question-missing-option-description"=>{params["questions"][0]["options"][0].as_object_mut().unwrap().remove("description");},
-                            "question-null-options"=>params["questions"][0]["options"]=Value::Null,
-                            "question-request-wrong-thread"=>params["threadId"]=json!("another-thread"),
-                            "question-request-wrong-turn"=>params["turnId"]=json!("another-turn"),
-                            _=>{}
-                        }
-                        send(json!({"id":approval_id,"method":"item/tool/requestUserInput","params":params})).await;
-                        approval_sent=true;journal(&dir,"question",json!({"id":approval_id}));
-                    }
-                    if matches!(scenario.as_str(), "question-nonblocking" | "question-request-wrong-thread" | "question-request-wrong-turn") && refusal_received && dir.join("continue").exists() {
-                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;active=false;continue;
-                    }
-                    if scenario=="question-preclose" && !request_closed && dir.join("preclose").exists() {
-                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":approval_id})).await;
-                        request_closed=true;
-                    }
-                    if request_closed && scenario=="question-preclose" && dir.join("continue").exists() {
-                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;active=false;
-                    }
-                    if answered.is_none() {continue;}
-                    if !question_wrong_sent && dir.join("wrong").exists() {
-                        let params=match scenario.as_str() {
-                            "question-wrong-thread"=>json!({"threadId":"another-thread","requestId":approval_id}),
-                            "question-wrong-turn"=>json!({"threadId":thread,"turnId":"another-turn","requestId":approval_id}),
-                            _=>json!({"threadId":thread,"requestId":if approval_id.is_string(){json!(7)}else{json!("7")}}),
-                        };
-                        notify("serverRequest/resolved",params).await;
-                        notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":" Wrong notification sent."})).await;question_wrong_sent=true;
-                    }
-                    if !request_closed && dir.join("resolution").exists() {
-                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":approval_id})).await;request_closed=true;
-                        if scenario!="question-cleanup-exit" {notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":" Resolution notification sent."})).await;}
-                        if scenario=="question-cleanup-exit" {std::process::exit(23);}
-                    }
-                    if matches!(scenario.as_str(), "question-pair" | "question-reused-id") && request_closed && !second_question_sent {
-                        let second_id=if scenario=="question-reused-id"{approval_id.clone()}else{json!("7")};
-                        send(json!({"id":second_id,"method":"item/tool/requestUserInput","params":{"threadId":thread,"turnId":turn,"itemId":"question-item-two","isBlocking":true,"questions":[{"id":"color","header":"Color","question":"Choose again?","options":[{"label":"Amber","description":"Select amber."},{"label":"Blue","description":"Select blue."}],"isOther":false,"isSecret":false}]}})).await;
-                        second_question_sent=true;
-                    }
-                    if scenario=="question-pair" && second_answered && !second_resolved && dir.join("second-resolution").exists() {
-                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":"7"})).await;second_resolved=true;
-                    }
-                    if request_closed && dir.join("continue").exists() && (scenario!="question-pair" || second_resolved) {
-                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;active=false;
-                    }
-                    continue;
-                }
-                if scenario=="paged-history" {
-                    if !paging_burst && dir.join("burst").exists() {
-                        for i in 0..600 {
-                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":format!(" stream-{i}🙂")})).await;
-                        }
-                        paging_burst=true;
-                        journal(&dir,"burst-emitted",json!({"fragments":600}));
-                    }
-                    if paging_revision==0 && dir.join("diff-next").exists() {
-                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&workspace, 1)})).await;
-                        paging_revision=1;
-                        journal(&dir,"diff-replaced",json!({"revision":1}));
-                    }
-                    if paging_revision==1 && dir.join("diff-last").exists() {
-                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&workspace, 2)})).await;
-                        paging_revision=2;
-                        journal(&dir,"diff-replaced",json!({"revision":2}));
-                    }
-                    if pressure_source_emitted && !pressure_more_emitted && dir.join("pressure-more").exists() {
-                        pressure_stream(&workspace, "pressure-more.txt", "pressure-b", &thread, turn).await;
-                        notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":" pressure-more-delivered"})).await;
-                        pressure_more_emitted = true;
-                        journal(&dir,"pressure-more-emitted",json!({"bytes":3*1024*1024/2}));
-                    }
-                    if pressure_source_emitted { continue; }
-                }
-                if let Some(stream) = measure.as_mut() {
-                    if stream.approval && !approval_sent && dir.join("measure-approval").exists() {
-                        send(json!({"id":approval_id,"method":"item/commandExecution/requestApproval","params":{
-                            "threadId":thread,"turnId":turn,"itemId":"work","startedAtMs":0,
-                            "reason":"Measured answer during a stream","command":"measure answer","cwd":workspace,"kind":"command"
-                        }})).await;
-                        approval_sent=true;journal(&dir,"approval",json!({"id":approval_id,"kind":"commandExecution"}));
-                    }
-                    // The provider confirms an answer as soon as it arrives.
-                    if answered.is_some() && !request_closed {
-                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":approval_id})).await;
-                        request_closed=true;
-                    }
-                    if !dir.join("measure-hold").exists() {
-                        for delta in stream.next() {
-                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":delta})).await;
-                        }
-                    }
-                    if stream.finished() && !measure_emitted {
-                        measure_emitted=true;
-                        journal(&dir,"measure-stream-emitted",json!({"bytes":stream.text.len(),"fragmentBytes":stream.fragment}));
-                    }
-                    if dir.join("continue").exists() {
-                        if scenario != "measure-reply" {
-                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"completed")})).await;
-                        }
-                        let prefix = if scenario == "measure-reply" { "" } else { STREAMED_CHUNKS[0] };
-                        let mut reply=item("assistant","agentMessage",&workspace,"completed");
-                        reply["text"]=json!(format!("{prefix}{}", &stream.text[..stream.emitted]));
-                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
-                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
-                        active=false;journal(&dir,"terminal",json!("completed"));
-                    }
-                    continue;
-                }
-                if scenario=="streamed" {
-                    if !streamed_more && dir.join("more").exists() {
-                        for delta in &STREAMED_CHUNKS[1..] {
-                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":delta})).await;
-                        }
-                        streamed_more=true;journal(&dir,"streamed-more",json!({"chunks":STREAMED_CHUNKS.len()}));
-                    }
-                    if streamed_more && dir.join("continue").exists() {
-                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"completed")})).await;
-                        let mut reply=item("assistant","agentMessage",&workspace,"completed");reply["text"]=json!(STREAMED_CHUNKS.concat());
-                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
-                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
-                        active=false;journal(&dir,"terminal",json!("completed"));
-                    }
-                    continue;
-                }
-                // The provider reports its own Turn failure; the streamed message stays unfinished.
-                if scenario=="reported-failure" {
-                    if dir.join("continue").exists() {
-                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&workspace,"completed")})).await;
-                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"failed","error":{"message":REPORTED_FAILURE,"codexErrorInfo":null,"additionalDetails":null},"items":[]}})).await;
-                        active=false;journal(&dir,"terminal",json!("failed"));
-                    }
-                    continue;
-                }
-                // Exit mid-Turn with a distinct code, no terminal event and nothing on stderr.
-                if scenario=="silent-exit" {
-                    if dir.join("continue").exists() {
-                        journal(&dir,"exiting",json!({"code":SILENT_EXIT_CODE}));
-                        std::process::exit(SILENT_EXIT_CODE);
-                    }
-                    continue;
-                }
-                let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"setup"|"running"|"closed-input"|"continuation-detached"|"older-version"|"newer-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
-                if requires_approval && !approval_sent {
-                    if approval_kind=="fileChange" {notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&workspace,"inProgress")})).await;}
-                    let mut params=json!({"threadId":thread,"turnId":turn,"itemId":if approval_kind=="fileChange"{"approval-work"}else{"work"},"startedAtMs":0,"reason":"Access requires a provider-native decision"});
-                    if approval_kind=="commandExecution" {params["command"]=json!(if scenario=="paged-history" {std::fs::read_to_string(workspace.join("paging-approval-command.txt")).unwrap()} else {format!("write {}",workspace.join("approved.txt").display())});params["cwd"]=json!(workspace);params["kind"]=json!("command");params["networkApprovalContext"]=json!({"host":"example.invalid","protocol":"https"});}
-                    else if approval_kind=="fileChange" {params["grantRoot"]=json!(workspace.join(".codex"));}
-                    else {params["cwd"]=json!(workspace);params["permissions"]=json!({"fileSystem":{"write":[workspace.join("approved.txt")]}});}
-                    if scenario=="correlation" {
-                        params["proposedExecpolicyAmendment"]=json!(["fixture-command","--safe"]);
-                        params["proposedNetworkPolicyAmendments"]=json!([{"host":"example.invalid","action":"deny"}]);
-                        params["additionalPermissions"]=json!({"fileSystem":{"write":[workspace.join("first.txt")]}});
-                        send(json!({"id":7,"method":"item/commandExecution/requestApproval","params":params})).await;
-                        send(json!({"id":"7","method":"item/permissions/requestApproval","params":{"threadId":thread,"turnId":turn,"itemId":"work","startedAtMs":0,"cwd":workspace,"permissions":{"fileSystem":{"write":[workspace.join("second.txt")]}},"reason":"Independent permission request"}})).await;
-                    } else {send(json!({"id":approval_id,"method":format!("item/{approval_kind}/requestApproval"),"params":params})).await;}
-                    approval_sent=true;journal(&dir,"approval",json!({"id":approval_id,"kind":approval_kind}));
-                }
-                if scenario=="resolve-without-answer" {
-                    if !request_closed && dir.join("resolve-without-answer").exists() {
-                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":approval_id})).await;request_closed=true;
-                    }
-                    if request_closed && dir.join("continue").exists() {
-                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;active=false;
-                    }
-                    continue;
-                }
-                                                if scenario=="correlation" {
-                    if correlated.contains_key("7") && !first_resolved && dir.join("resolve-first").exists() {
-                        assert_eq!(correlated["7"]["decision"]["acceptWithExecpolicyAmendment"]["execpolicy_amendment"],json!(["fixture-command","--safe"]));
-                        std::fs::write(workspace.join("first.txt"),"approved").unwrap();
-                        notify("serverRequest/resolved",json!({"threadId":thread,"requestId":7})).await;first_resolved=true;
-                    }
-                    continue;
-                }
-                if scenario=="failure" && dir.join("continue").exists(){
-                    emit_failure_stderr(&dir);
-                    std::process::exit(23);
-                }
-                // A blocking request no adapter path supports. Questions are supported
-                // now, so a question here would test question validation instead.
-                if scenario=="unsupported" && dir.join("continue").exists(){send(json!({"id":"unsupported","method":"fixture/unsupportedBlockingRequest","params":{"threadId":thread,"turnId":turn,"itemId":"unsupported-work"}})).await;active=false;continue;}
-                if requires_approval && answered.is_none(){continue;}
-                if requires_approval && !dir.join("resolution").exists(){continue;}
-                if !requires_approval && !dir.join("continue").exists(){continue;}
-                let allowed=answered.as_ref().map(|(_,r)|r["decision"]=="accept" || r["decision"]=="acceptForSession" || r["decision"].is_object() || r["permissions"].as_object().is_some_and(|o|!o.is_empty())).unwrap_or(true);
-                if requires_approval {
-                    if allowed {std::fs::write(workspace.join("approved.txt"),"approved\n").unwrap();
-                        if approval_kind=="fileChange" {std::fs::write(workspace.join("updated.txt"),"++ count\nkeep\nfiller 3\nfiller 4\nfiller 5\nfiller 6\nfiller 7\nnew last\n").unwrap();std::fs::remove_file(workspace.join("deleted.txt")).unwrap();}
-                    }
-                    notify("serverRequest/resolved",json!({"threadId":thread,"requestId":approval_id})).await;
-                } else {std::fs::write(workspace.join("ordinary.txt"),"ordinary\n").unwrap();}
-                if !requires_approval {
-                    let mut change=item("ordinary-change","fileChange",&workspace,"completed");change["changes"][0]["path"]=json!(workspace.join("ordinary.txt"));change["changes"][0]["diff"]=json!("ordinary\n");
-                    if scenario=="diff-large" {change["changes"]=json!([large_file_change(&workspace)]);}
-                    if scenario=="diff-unavailable" {change["changes"]=json!([{"path":workspace.join("ordinary.txt"),"kind":{"type":"update","move_path":null},"diff":"provider body without a valid patch hunk"}]);}
-                    notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":change})).await;
-                    let mut recovered=item("recoverable-failure","commandExecution",&workspace,"completed");recovered["exitCode"]=json!(1);recovered["command"]=json!("Initial fixture attempt");recovered["aggregatedOutput"]=json!("The provider recovered from this command failure.");
-                    notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":recovered})).await;
-                }
-                if requires_approval && approval_kind=="fileChange" {notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&workspace,if allowed{"completed"}else{"declined"})})).await;}
-                let mut completed_work=item("work","commandExecution",&workspace,if allowed{"completed"}else{"declined"});
-                if scenario=="continuation-output" || scenario=="large-output" {completed_work["aggregatedOutput"]=Value::Null;}
-                if scenario=="large-content" {completed_work["aggregatedOutput"]=json!(std::fs::read_to_string(workspace.join("large-command-source.txt")).unwrap());}
-                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":completed_work})).await;
-                let mut reply=item("assistant","agentMessage",&workspace,"completed");
-                if scenario=="large-content" {reply["text"]=json!(std::fs::read_to_string(workspace.join("large-reply-source.md")).unwrap());}
-                if scenario=="workspace-preview" {
-                    reply["text"]=json!("[Field notes](specs/field%20notes%3Aphase%23draft.txt:7:3) and [TypeScript notes](src/notes.ts#L7).");
-                }
-                if scenario=="editor-links" {
-                    reply["text"]=json!("[Field notes](specs/field%20notes%3Aphase%23draft.txt:7:3), [Readme](README.md:5), [Documentation](https://example.invalid/guide), and [Blocked](javascript:alert%281%29).");
-                }
-                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
-                notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
-                active=false;journal(&dir,"terminal",json!("completed"));
-                if dir.join("idle-output").exists() {
-                    let delta = "outside a Turn".repeat(8192);
-                    for _ in 0..24 {
-                        notify("item/agentMessage/delta", json!({"threadId":thread,"turnId":turn,"itemId":"idle","delta":delta})).await;
-                    }
-                    std::fs::write(dir.join("idle-after-result"), "").unwrap();
-                    if dir.join("idle-oversized").exists() {
-                        notify("fixture/oversized", json!({"data":"x".repeat(8 * 1024 * 1024)})).await;
                         continue;
                     }
-                    // Tokio's blocking stdin read may still be pending.
-                    std::process::exit(0);
+                    if dir.join("steer-reply").exists() && let Some(id) = thread_state.held_steer.take() {
+                        send(json!({"id":id,"error":{"code":-32600,"message":"late steer refusal"}})).await;
+                    }
+                    if thread_state.interrupted {
+                        if scenario == "mcp-approval-stop" && !thread_state.request_closed {
+                            requests.send(thread, thread_state.namespace_requests, json!({"id":"late-mcp","method":"mcpServer/elicitation/request","params":{
+                                "threadId":thread,"turnId":turn,"serverName":"calendar-tools","mode":"url",
+                                "message":"Sign in to Calendar","url":"https://example.invalid/sign-in","elicitationId":"late-url"
+                            }})).await;
+                            thread_state.request_closed = true;
+                        }
+                        if !dir.join("interrupt-terminal").exists(){continue;}
+                        if scenario == "mcp-approval-stop" && !thread_state.correlated.contains_key("late-mcp") {continue;}
+                        if scenario=="correlation" {FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":thread,"requestId":"7"})).await;}
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"interrupted","error":null,"items":[]}})).await;thread_state.active=false;journal(&dir,"terminal",json!("interrupted"));continue;
+                    }
+                    if scenario == "external-tools" {
+                        if dir.join("finish-external-tools").exists() {
+                            external_tools(thread, turn, true).await;
+                            notify("turn/completed", json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                            thread_state.active=false;
+                        }
+                        continue;
+                    }
+                    if scenario.starts_with("mcp-approval") {
+                        if !thread_state.approval_sent {
+                            let (mode, requested_schema) = match scenario.as_str() {
+                                "mcp-approval-input" => ("form", json!({"type":"object","properties":{"email":{"type":"string","format":"email"}},"required":["email"]})),
+                                "mcp-approval-url" => ("url", Value::Null),
+                                "mcp-approval-persistence" => ("openaiForm", json!({"type":"object","properties":{
+                                    "remember":{"type":"boolean","default":true},
+                                    "persist":{"type":"string","enum":["once","always"],"default":"always"}
+                                },"required":["remember","persist"]})),
+                                _ => ("openai/form", json!({"type":"object","properties":{"approval":{"type":"string","oneOf":[
+                                    {"const":"once","title":"Allow once"},
+                                    {"const":"always_allow_this_session","title":"Allow for this session"},
+                                    {"const":"always","title":"Always allow Calendar"}
+                                ]}},"required":["approval"]})),
+                            };
+                            let mut params = json!({
+                                "threadId":thread,"turnId":turn,"serverName":"calendar-tools","mode":mode,
+                                "message":"Allow Codex to use Calendar?","requestedSchema":requested_schema,
+                                "_meta":{"app_name":"Calendar","persist":["session","always"]}
+                            });
+                            match scenario.as_str() {
+                                "mcp-approval-url" => {
+                                    params.as_object_mut().unwrap().remove("requestedSchema");
+                                    params["url"] = json!("https://example.invalid/sign-in");
+                                    params["elicitationId"] = json!("sign-in");
+                                }
+                                "mcp-approval-no-turn" => params["turnId"] = Value::Null,
+                                "mcp-approval-wrong-turn" => params["turnId"] = json!("another-turn"),
+                                "mcp-approval-wrong-thread" => params["threadId"] = json!("another-thread"),
+                                "mcp-approval-unnamed" => {
+                                    params.as_object_mut().unwrap().remove("serverName");
+                                }
+                                _ => (),
+                            }
+                            requests.send(thread, thread_state.namespace_requests, json!({"id":approval_id,"method":"mcpServer/elicitation/request","params":params})).await;
+                            thread_state.approval_sent = true;
+                        }
+                        if scenario == "mcp-approval-exit" && dir.join("exit-mcp-approval").exists() {
+                            std::process::exit(23);
+                        }
+                        let automatically_declined = matches!(scenario.as_str(),
+                            "mcp-approval-input" | "mcp-approval-url" | "mcp-approval-no-turn" |
+                            "mcp-approval-wrong-turn" | "mcp-approval-wrong-thread" | "mcp-approval-unnamed");
+                        if thread_state.answered.is_some() && (automatically_declined || dir.join("resolution").exists()) {
+                            let request_thread = if scenario == "mcp-approval-wrong-thread" { "another-thread" } else { thread };
+                            FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":request_thread,"requestId":approval_id})).await;
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&thread_state.workspace,"completed")})).await;
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                            thread_state.active = false;
+                        }
+                        continue;
+                    }
+                    if scenario=="history-crash" || (scenario=="continuation-detached" && thread_state.resumed && dir.join("hold-resume").exists()) { continue; }
+                    // Codex's own subagent runs in another thread of the same app-server.
+                    if scenario=="other-thread" {
+                        if !thread_state.foreign_sent {
+                            let foreign="subagent-thread";
+                            let mut child=item("subagent-message","agentMessage",&thread_state.workspace,"completed");child["text"]=json!("Subagent reply.");
+                            notify("item/started",json!({"threadId":foreign,"turnId":"subagent-turn","item":item("subagent-message","agentMessage",&thread_state.workspace,"inProgress")})).await;
+                            notify("item/agentMessage/delta",json!({"threadId":foreign,"turnId":"subagent-turn","itemId":"subagent-message","delta":"Subagent reply."})).await;
+                            notify("item/completed",json!({"threadId":foreign,"turnId":"subagent-turn","item":child})).await;
+                            notify("error",json!({"threadId":foreign,"turnId":"subagent-turn","error":{"message":"subagent failure"},"willRetry":false})).await;
+                            notify("turn/completed",json!({"threadId":foreign,"turn":{"id":"subagent-turn","status":"failed","error":{"message":"subagent failure"},"items":[]}})).await;
+                            requests.send(thread, thread_state.namespace_requests, json!({"id":"foreign-approval","method":"item/commandExecution/requestApproval","params":{"threadId":foreign,"turnId":"subagent-turn","itemId":"subagent-work","startedAtMs":0,"command":"true","cwd":thread_state.workspace}})).await;
+                            thread_state.foreign_sent=true;journal(&dir,"foreign-sent",json!({}));
+                        }
+                        if !thread_state.refusal_received {continue;}
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&thread_state.workspace,"completed")})).await;
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
+                        thread_state.active=false;journal(&dir,"terminal",json!("completed"));
+                        continue;
+                    }
+                    if scenario.starts_with("history-terminal-") {
+                        if !dir.join("continue").exists(){continue;}
+                        let mut stale_command=item("work","commandExecution",&thread_state.workspace,"inProgress");stale_command["aggregatedOutput"]=json!("UNFINISHED_TERMINAL_STALE_COMMAND");
+                        let mut stale_file=item("completed-file","fileChange",&thread_state.workspace,"inProgress");stale_file["changes"][0]["diff"]=json!("UNFINISHED_TERMINAL_STALE_DIFF");
+                        let mut unfinished_command=item("unfinished-terminal-command","commandExecution",&thread_state.workspace,"inProgress");unfinished_command["aggregatedOutput"]=json!("UNFINISHED_TERMINAL_NEW_COMMAND");
+                        let mut unfinished_file=item("unfinished-terminal-file","fileChange",&thread_state.workspace,"inProgress");unfinished_file["changes"][0]["diff"]=json!("UNFINISHED_TERMINAL_NEW_DIFF");
+                        let mut final_message=item("terminal-final-message","agentMessage",&thread_state.workspace,"completed");final_message["text"]=json!("Final terminal message.");
+                        let mut confirmed_command=item("terminal-confirmed-command","commandExecution",&thread_state.workspace,"completed");confirmed_command["aggregatedOutput"]=json!("CONFIRMED_TERMINAL_OUTPUT");
+                        let mut confirmed_file=item("terminal-confirmed-file","fileChange",&thread_state.workspace,"completed");confirmed_file["changes"][0]["diff"]=json!("confirmed terminal change\n");
+                        let mut failed_command=item("terminal-failed-command","commandExecution",&thread_state.workspace,"failed");failed_command["aggregatedOutput"]=json!("CONFIRMED_TERMINAL_FAILURE");
+                        let declined_file=item("terminal-declined-file","fileChange",&thread_state.workspace,"declined");
+                        let outcome=if scenario.ends_with("interrupted"){"interrupted"}else{"completed"};
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":outcome,"error":null,"items":[stale_command,stale_file,unfinished_command,unfinished_file,final_message,confirmed_command,confirmed_file,failed_command,declined_file]}})).await;
+                        thread_state.active=false;journal(&dir,"terminal",json!(outcome));continue;
+                    }
+                    if scenario.starts_with("question-") {
+                        if !thread_state.approval_sent {
+                            let mut params=json!({"threadId":thread,"turnId":turn,"itemId":"question-item-one","isBlocking":true,"autoResolutionMs":null,"questions":[
+                                {"id":"color","header":"Color","question":"Which color?","options":[{"label":"Amber","description":"Select amber."},{"label":"Blue","description":"Select blue."}],"isOther":true,"isSecret":false},
+                                {"id":"shape","header":"Shape","question":"Which shape?","options":[{"label":"Circle","description":"Select circle."},{"label":"Square","description":"Select square."}],"isOther":true,"isSecret":false}
+                            ]});
+                            match scenario.as_str() {
+                                "question-secret"=>{params["questions"][0]["isSecret"]=json!(true);params["questions"][0]["question"]=json!("SECRET_PROVIDER_PAYLOAD");},
+                                "question-unverifiable-secret"=>{params["questions"][0]["isSecret"]=Value::Null;},
+                                "question-nonblocking"=>params["isBlocking"]=json!(false),
+                                "question-duplicate-label"=>params["questions"][0]["options"][1]["label"]=json!(" Amber "),
+                                "question-duplicate-id"=>params["questions"][1]["id"]=json!("color"),
+                                "question-missing-item"=>{params.as_object_mut().unwrap().remove("itemId");},
+                                "question-auto"=>params["autoResolutionMs"]=json!(10),
+                                "question-unknown"=>{
+                                    params["uiHint"]=json!({"source":"fixture"});
+                                    params["questions"][0]["uiHint"]=json!({"style":"compact"});
+                                    params["questions"][0]["options"][0]["badge"]=json!("recommended");
+                                },
+                                "question-optional-flags"=>{
+                                    let question=params["questions"][0].as_object_mut().unwrap();
+                                    question.remove("isSecret");
+                                    question.remove("isOther");
+                                },
+                                "question-unverifiable-other"=>params["questions"][0]["isOther"]=json!("false"),
+                                "question-missing-option-description"=>{params["questions"][0]["options"][0].as_object_mut().unwrap().remove("description");},
+                                "question-null-options"=>params["questions"][0]["options"]=Value::Null,
+                                "question-request-wrong-thread"=>params["threadId"]=json!("another-thread"),
+                                "question-request-wrong-turn"=>params["turnId"]=json!("another-turn"),
+                                _=>{}
+                            }
+                            requests.send(thread, thread_state.namespace_requests, json!({"id":approval_id,"method":"item/tool/requestUserInput","params":params})).await;
+                            thread_state.approval_sent=true;journal(&dir,"question",json!({"id":approval_id}));
+                        }
+                        if matches!(scenario.as_str(), "question-nonblocking" | "question-request-wrong-thread" | "question-request-wrong-turn") && thread_state.refusal_received && dir.join("continue").exists() {
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;thread_state.active=false;continue;
+                        }
+                        if scenario=="question-preclose" && !thread_state.request_closed && dir.join("preclose").exists() {
+                            FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":thread,"requestId":approval_id})).await;
+                            thread_state.request_closed=true;
+                        }
+                        if thread_state.request_closed && scenario=="question-preclose" && dir.join("continue").exists() {
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;thread_state.active=false;
+                        }
+                        if thread_state.answered.is_none() {continue;}
+                        if !thread_state.question_wrong_sent && dir.join("wrong").exists() {
+                            let params=match scenario.as_str() {
+                                "question-wrong-thread"=>json!({"threadId":"another-thread","requestId":approval_id}),
+                                "question-wrong-turn"=>json!({"threadId":thread,"turnId":"another-turn","requestId":approval_id}),
+                                _=>json!({"threadId":thread,"requestId":if approval_id.is_string(){json!(7)}else{json!("7")}}),
+                            };
+                            FixtureRequests::resolve(thread, thread_state.namespace_requests,params).await;
+                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":" Wrong notification sent."})).await;thread_state.question_wrong_sent=true;
+                        }
+                        if !thread_state.request_closed && dir.join("resolution").exists() {
+                            FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":thread,"requestId":approval_id})).await;thread_state.request_closed=true;
+                            if scenario!="question-cleanup-exit" {notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":" Resolution notification sent."})).await;}
+                            if scenario=="question-cleanup-exit" {std::process::exit(23);}
+                        }
+                        if matches!(scenario.as_str(), "question-pair" | "question-reused-id") && thread_state.request_closed && !thread_state.second_question_sent {
+                            let second_id=if scenario=="question-reused-id"{approval_id.clone()}else{json!("7")};
+                            requests.send(thread, thread_state.namespace_requests, json!({"id":second_id,"method":"item/tool/requestUserInput","params":{"threadId":thread,"turnId":turn,"itemId":"question-item-two","isBlocking":true,"questions":[{"id":"color","header":"Color","question":"Choose again?","options":[{"label":"Amber","description":"Select amber."},{"label":"Blue","description":"Select blue."}],"isOther":false,"isSecret":false}]}})).await;
+                            thread_state.second_question_sent=true;
+                        }
+                        if scenario=="question-pair" && thread_state.second_answered && !thread_state.second_resolved && dir.join("second-resolution").exists() {
+                            FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":thread,"requestId":"7"})).await;thread_state.second_resolved=true;
+                        }
+                        if thread_state.request_closed && dir.join("continue").exists() && (scenario!="question-pair" || thread_state.second_resolved) {
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;thread_state.active=false;
+                        }
+                        continue;
+                    }
+                    if scenario=="paged-history" {
+                        if !thread_state.paging_burst && dir.join("burst").exists() {
+                            for i in 0..600 {
+                                notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":format!(" stream-{i}🙂")})).await;
+                            }
+                            thread_state.paging_burst=true;
+                            journal(&dir,"burst-emitted",json!({"fragments":600}));
+                        }
+                        if thread_state.paging_revision==0 && dir.join("diff-next").exists() {
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&thread_state.workspace, 1)})).await;
+                            thread_state.paging_revision=1;
+                            journal(&dir,"diff-replaced",json!({"revision":1}));
+                        }
+                        if thread_state.paging_revision==1 && dir.join("diff-last").exists() {
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":paging_file(&thread_state.workspace, 2)})).await;
+                            thread_state.paging_revision=2;
+                            journal(&dir,"diff-replaced",json!({"revision":2}));
+                        }
+                        if thread_state.pressure_source_emitted && !thread_state.pressure_more_emitted && dir.join("pressure-more").exists() {
+                            pressure_stream(&thread_state.workspace, "pressure-more.txt", "pressure-b", thread, turn).await;
+                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":" pressure-more-delivered"})).await;
+                            thread_state.pressure_more_emitted = true;
+                            journal(&dir,"pressure-more-emitted",json!({"bytes":3*1024*1024/2}));
+                        }
+                        if thread_state.pressure_source_emitted { continue; }
+                    }
+                    if let Some(stream) = thread_state.measure.as_mut() {
+                        if stream.approval && !thread_state.approval_sent && dir.join("measure-approval").exists() {
+                            requests.send(thread, thread_state.namespace_requests, json!({"id":approval_id,"method":"item/commandExecution/requestApproval","params":{
+                                "threadId":thread,"turnId":turn,"itemId":"work","startedAtMs":0,
+                                "reason":"Measured answer during a stream","command":"measure answer","cwd":thread_state.workspace,"kind":"command"
+                            }})).await;
+                            thread_state.approval_sent=true;journal(&dir,"approval",json!({"id":approval_id,"kind":"commandExecution"}));
+                        }
+                        // The provider confirms an answer as soon as it arrives.
+                        if thread_state.answered.is_some() && !thread_state.request_closed {
+                            FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":thread,"requestId":approval_id})).await;
+                            thread_state.request_closed=true;
+                        }
+                        if !dir.join("measure-hold").exists() {
+                            for delta in stream.next() {
+                                notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":delta})).await;
+                            }
+                        }
+                        if stream.finished() && !thread_state.measure_emitted {
+                            thread_state.measure_emitted=true;
+                            journal(&dir,"measure-stream-emitted",json!({"bytes":stream.text.len(),"fragmentBytes":stream.fragment}));
+                        }
+                        if dir.join("continue").exists() {
+                            if scenario != "measure-reply" {
+                                notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&thread_state.workspace,"completed")})).await;
+                            }
+                            let prefix = if scenario == "measure-reply" { "" } else { STREAMED_CHUNKS[0] };
+                            let mut reply=item("assistant","agentMessage",&thread_state.workspace,"completed");
+                            reply["text"]=json!(format!("{prefix}{}", &stream.text[..stream.emitted]));
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
+                            thread_state.active=false;journal(&dir,"terminal",json!("completed"));
+                        }
+                        continue;
+                    }
+                    if scenario=="streamed" {
+                        if !thread_state.streamed_more && dir.join("more").exists() {
+                            for delta in &STREAMED_CHUNKS[1..] {
+                                notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":delta})).await;
+                            }
+                            thread_state.streamed_more=true;journal(&dir,"streamed-more",json!({"chunks":STREAMED_CHUNKS.len()}));
+                        }
+                        if thread_state.streamed_more && dir.join("continue").exists() {
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&thread_state.workspace,"completed")})).await;
+                            let mut reply=item("assistant","agentMessage",&thread_state.workspace,"completed");reply["text"]=json!(STREAMED_CHUNKS.concat());
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
+                            thread_state.active=false;journal(&dir,"terminal",json!("completed"));
+                        }
+                        continue;
+                    }
+                    // The provider reports its own Turn failure; the streamed message stays unfinished.
+                    if scenario=="reported-failure" {
+                        if dir.join("continue").exists() {
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("work","commandExecution",&thread_state.workspace,"completed")})).await;
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"failed","error":{"message":REPORTED_FAILURE,"codexErrorInfo":null,"additionalDetails":null},"items":[]}})).await;
+                            thread_state.active=false;journal(&dir,"terminal",json!("failed"));
+                        }
+                        continue;
+                    }
+                    // Exit mid-Turn with a distinct code, no terminal event and nothing on stderr.
+                    if scenario=="silent-exit" {
+                        if dir.join("continue").exists() {
+                            journal(&dir,"exiting",json!({"code":SILENT_EXIT_CODE}));
+                            std::process::exit(SILENT_EXIT_CODE);
+                        }
+                        continue;
+                    }
+                    let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"setup"|"running"|"closed-input"|"continuation-detached"|"older-version"|"newer-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
+                    if requires_approval && !thread_state.approval_sent {
+                        if approval_kind=="fileChange" {notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&thread_state.workspace,"inProgress")})).await;}
+                        let mut params=json!({"threadId":thread,"turnId":turn,"itemId":if approval_kind=="fileChange"{"approval-work"}else{"work"},"startedAtMs":0,"reason":"Access requires a provider-native decision"});
+                        if approval_kind=="commandExecution" {params["command"]=json!(if scenario=="paged-history" {std::fs::read_to_string(thread_state.workspace.join("paging-approval-command.txt")).unwrap()} else {format!("write {}",thread_state.workspace.join("approved.txt").display())});params["cwd"]=json!(thread_state.workspace);params["kind"]=json!("command");params["networkApprovalContext"]=json!({"host":"example.invalid","protocol":"https"});}
+                        else if approval_kind=="fileChange" {params["grantRoot"]=json!(thread_state.workspace.join(".codex"));}
+                        else {params["cwd"]=json!(thread_state.workspace);params["permissions"]=json!({"fileSystem":{"write":[thread_state.workspace.join("approved.txt")]}});}
+                        if scenario=="correlation" {
+                            params["proposedExecpolicyAmendment"]=json!(["fixture-command","--safe"]);
+                            params["proposedNetworkPolicyAmendments"]=json!([{"host":"example.invalid","action":"deny"}]);
+                            params["additionalPermissions"]=json!({"fileSystem":{"write":[thread_state.workspace.join("first.txt")]}});
+                            requests.send(thread, thread_state.namespace_requests, json!({"id":7,"method":"item/commandExecution/requestApproval","params":params})).await;
+                            requests.send(thread, thread_state.namespace_requests, json!({"id":"7","method":"item/permissions/requestApproval","params":{"threadId":thread,"turnId":turn,"itemId":"work","startedAtMs":0,"cwd":thread_state.workspace,"permissions":{"fileSystem":{"write":[thread_state.workspace.join("second.txt")]}},"reason":"Independent permission request"}})).await;
+                        } else {requests.send(thread, thread_state.namespace_requests, json!({"id":approval_id,"method":format!("item/{approval_kind}/requestApproval"),"params":params})).await;}
+                        thread_state.approval_sent=true;journal(&dir,"approval",json!({"id":approval_id,"kind":approval_kind}));
+                    }
+                    if scenario=="resolve-without-answer" {
+                        if !thread_state.request_closed && dir.join("resolve-without-answer").exists() {
+                            FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":thread,"requestId":approval_id})).await;thread_state.request_closed=true;
+                        }
+                        if thread_state.request_closed && dir.join("continue").exists() {
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;thread_state.active=false;
+                        }
+                        continue;
+                    }
+                                                    if scenario=="correlation" {
+                        if thread_state.correlated.contains_key("7") && !thread_state.first_resolved && dir.join("resolve-first").exists() {
+                            assert_eq!(thread_state.correlated["7"]["decision"]["acceptWithExecpolicyAmendment"]["execpolicy_amendment"],json!(["fixture-command","--safe"]));
+                            std::fs::write(thread_state.workspace.join("first.txt"),"approved").unwrap();
+                            FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":thread,"requestId":7})).await;thread_state.first_resolved=true;
+                        }
+                        continue;
+                    }
+                    if scenario=="failure" && dir.join("continue").exists(){
+                        emit_failure_stderr(&dir);
+                        std::process::exit(23);
+                    }
+                    // A blocking request no adapter path supports. Questions are supported
+                    // now, so a question here would test question validation instead.
+                    if scenario=="unsupported" && dir.join("continue").exists(){requests.send(thread, thread_state.namespace_requests, json!({"id":"unsupported","method":"fixture/unsupportedBlockingRequest","params":{"threadId":thread,"turnId":turn,"itemId":"unsupported-work"}})).await;thread_state.active=false;continue;}
+                    if requires_approval && thread_state.answered.is_none(){continue;}
+                    if requires_approval && !dir.join("resolution").exists(){continue;}
+                    if !requires_approval && !dir.join("continue").exists(){continue;}
+                    let allowed=thread_state.answered.as_ref().map(|(_,r)|r["decision"]=="accept" || r["decision"]=="acceptForSession" || r["decision"].is_object() || r["permissions"].as_object().is_some_and(|o|!o.is_empty())).unwrap_or(true);
+                    if requires_approval {
+                        if allowed {std::fs::write(thread_state.workspace.join("approved.txt"),"approved\n").unwrap();
+                            if approval_kind=="fileChange" {std::fs::write(thread_state.workspace.join("updated.txt"),"++ count\nkeep\nfiller 3\nfiller 4\nfiller 5\nfiller 6\nfiller 7\nnew last\n").unwrap();std::fs::remove_file(thread_state.workspace.join("deleted.txt")).unwrap();}
+                        }
+                        FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":thread,"requestId":approval_id})).await;
+                    } else {std::fs::write(thread_state.workspace.join("ordinary.txt"),"ordinary\n").unwrap();}
+                    if !requires_approval {
+                        let mut change=item("ordinary-change","fileChange",&thread_state.workspace,"completed");change["changes"][0]["path"]=json!(thread_state.workspace.join("ordinary.txt"));change["changes"][0]["diff"]=json!("ordinary\n");
+                        if scenario=="diff-large" {change["changes"]=json!([large_file_change(&thread_state.workspace)]);}
+                        if scenario=="diff-unavailable" {change["changes"]=json!([{"path":thread_state.workspace.join("ordinary.txt"),"kind":{"type":"update","move_path":null},"diff":"provider body without a valid patch hunk"}]);}
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":change})).await;
+                        let mut recovered=item("recoverable-failure","commandExecution",&thread_state.workspace,"completed");recovered["exitCode"]=json!(1);recovered["command"]=json!("Initial fixture attempt");recovered["aggregatedOutput"]=json!("The provider recovered from this command failure.");
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":recovered})).await;
+                    }
+                    if requires_approval && approval_kind=="fileChange" {notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&thread_state.workspace,if allowed{"completed"}else{"declined"})})).await;}
+                    let mut completed_work=item("work","commandExecution",&thread_state.workspace,if allowed{"completed"}else{"declined"});
+                    if scenario=="continuation-output" || scenario=="large-output" {completed_work["aggregatedOutput"]=Value::Null;}
+                    if scenario=="large-content" {completed_work["aggregatedOutput"]=json!(std::fs::read_to_string(thread_state.workspace.join("large-command-source.txt")).unwrap());}
+                    notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":completed_work})).await;
+                    let mut reply=item("assistant","agentMessage",&thread_state.workspace,"completed");
+                    if scenario=="large-content" {reply["text"]=json!(std::fs::read_to_string(thread_state.workspace.join("large-reply-source.md")).unwrap());}
+                    if scenario=="workspace-preview" {
+                        reply["text"]=json!("[Field notes](specs/field%20notes%3Aphase%23draft.txt:7:3) and [TypeScript notes](src/notes.ts#L7).");
+                    }
+                    if scenario=="editor-links" {
+                        reply["text"]=json!("[Field notes](specs/field%20notes%3Aphase%23draft.txt:7:3), [Readme](README.md:5), [Documentation](https://example.invalid/guide), and [Blocked](javascript:alert%281%29).");
+                    }
+                    notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
+                    notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
+                    thread_state.active=false;journal(&dir,"terminal",json!("completed"));
+                    if dir.join("idle-output").exists() {
+                        let delta = "outside a Turn".repeat(8192);
+                        for _ in 0..24 {
+                            notify("item/agentMessage/delta", json!({"threadId":thread,"turnId":turn,"itemId":"idle","delta":delta})).await;
+                        }
+                        std::fs::write(dir.join("idle-after-result"), "").unwrap();
+                        if dir.join("idle-oversized").exists() {
+                            notify("fixture/oversized", json!({"data":"x".repeat(8 * 1024 * 1024)})).await;
+                            continue;
+                        }
+                        // Tokio's blocking stdin read may still be pending.
+                        std::process::exit(0);
+                    }
+                    if scenario=="closed-input" {std::process::exit(0);}
                 }
-                if scenario=="closed-input" {std::process::exit(0);}
             }
         }
     }

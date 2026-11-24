@@ -120,8 +120,8 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
         const actual = migrated.history.sessions[0]
         assert.deepEqual(actual.queue, {
           entries: [],
-          paused: kind === 'pending',
-          pauseReason: kind === 'pending' ? 'Application restarted or closed' : null
+          paused: false,
+          pauseReason: null
         })
         assert.equal(actual.id, old.id)
         assert.equal(actual.turns[0].id, old.turns[0].id)
