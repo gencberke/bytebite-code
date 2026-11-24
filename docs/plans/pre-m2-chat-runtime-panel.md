@@ -250,7 +250,7 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   follow-up with the exited task's output. Scripted Claude attached a permission
   request to its own continuation and restored the Turn after renderer reload.
   Both showed the task notice without an extra user message. The current notice
-  and Turn summary still differ from the accepted timeline composite.
+  still differs from the accepted task end line.
   The focused native history checks passed after the paging repairs. Late
   reads stayed in their Session, a failed resync preserved the open output
   and its reading position, and Retry restored the exact retained output
@@ -263,7 +263,8 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   2026-11-24; its broken and inconsistent states were fixed in `7c427ac`. No
   independent review of the engine slices yet.
 - **Open findings:** from the design review, left for the builds: the wide
-  table has no keyboard scrolling or edge cue, the popover's static rows
+  table now has a focusable scrolling region and an edge cue in source; their
+  native check is pending. The popover's static rows
   cannot be selected, the held queued message drops what the approved tray
   shows, and hover, focus and motion were not seen in pictures. The native
   Codex continuation case on the slice 3 build observed process reuse and
@@ -279,8 +280,39 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
   resumed the conversation on a fresh process with that permission. Both
   Writes completed with the requested file contents.
 
-## Next step
+## Pause and resume point · 2026-11-24
 
-1. Interface: finish the Turn line and tables on top of the tool-row changes,
-   compare the assembled timeline with the accepted drawings, then build the
-   tabbed panel with Files.
+Work paused at the owner's request after the timeline landed on main in
+`c7ce1040`. No further test or implementation run is scheduled.
+
+- **Verified engine.** Two Sessions in one folder shared a Codex process.
+  Approvals and Stop reached the intended Session, both Changes panels
+  showed the shared edit, and stopping one background task preserved its
+  siblings. Installed Codex and Claude each completed one automatic reply
+  after a real background task ended. Both recalled the conversation on a
+  warm process and after Quit. Claude's installed permission fallback is
+  recorded above. Changes to a different Claude model or effort have
+  scripted coverage only.
+- **Evidence boundary.** The shared-runtime build passed all 15 quick checks
+  (`artifacts/check/2026-11-24T17-55-04.297Z/results.json`). The installed
+  Claude cases are under `artifacts/native/` at `2026-11-24T18-10-16.961Z`
+  (task), `2026-11-24T18-10-37.756Z` (recall) and
+  `2026-11-24T18-13-52.512Z` (permissions). A subsequent quick run stopped
+  while staging engine test binaries because the disk was full. The
+  temporary build cache from the timeline worktree was cleaned. The
+  assembled timeline still needs its own checks and native comparison.
+- **Timeline on main.** The left-aligned Turn line, Markdown tables on the
+  chat canvas, and comma-separated settled tool summaries are implemented.
+  The approved reference is `7c427ac`. The timeline worktree has light and
+  dark fixture captures under `artifacts/ui-capture/gen-249/`.
+- **Resume here.** Finish the tool summary wording in GEN-249. An uncommitted
+  regression in `apps/desktop/tests/tool-run-summary.test.tsx` reproduces
+  “Using 2 tools” where the drawing says “Read 1 file, running a command”,
+  and “directory” where it says “folder”. Retain failed, declined and
+  unconfirmed outcomes. Then verify folding, table keyboard scrolling and
+  copy in the assembled app and compare it with the drawings. Existing
+  passing runtime cases do not need repeating for the wording change.
+- **Subsequent work.** Per-Turn change totals (omit ambiguous counts for
+  overlapping Turns), the task rows and their Stop controls, the Session
+  inspector, inline images and the tabbed Files panel remain open. The
+  per-Turn spec investigation was stopped before it produced a draft.
