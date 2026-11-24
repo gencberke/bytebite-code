@@ -27,10 +27,10 @@ opens at its position in the side panel by default, and the user can send the
 file to their chosen external editor. File editing, workspace search, composer
 file mentions, watching and the Background tasks tab are outside this scope.
 
-Today the side panel shows a launcher or Changes, and a conversation file link
-calls the editor directly. Its saved visibility and tool selection are the
-starting point for migration.
-[Panel tool state](../../apps/desktop/src/components/side-panel/side-panels.ts),
+Slice 1 wires Changes and the Open page into the tabbed side panel. A
+conversation file link still calls the editor directly. The settings reader
+migrates saved visibility and tool selection into per-Session tabs.
+[Panel tab state](../../apps/desktop/src/components/side-panel/side-panels.ts),
 [saved panel state](../../apps/desktop/src/real-source/side-panel-source.ts),
 [conversation file links](../../apps/desktop/src/components/session-timeline/chat-markdown.tsx).
 

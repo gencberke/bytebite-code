@@ -521,7 +521,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             'live file appears in real Changes panel'
           )
           await app.capture('file-changes')
-          await changes.$('button[aria-label="Close changes"]').click()
+          await app.browser.$('button[aria-label="Close side panel"]').click()
           const saved = inspect(app).history.sessions[0]
           assert.equal(saved.providerInstance, 'claude')
           assert.equal(saved.modelSelection?.model ?? saved.turns[0].modelSelection.model, 'haiku')

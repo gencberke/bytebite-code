@@ -5,12 +5,7 @@ import type { PanelOpenItemView } from './panel-tabs-view'
 
 const icons: Record<PanelOpenItemView['id'], LucideIcon> = { changes: GitCompareArrows, files: FolderTree }
 
-/**
- * Pending design (GEN-250, D-62): what "+" opens, and the panel when nothing else is open; the
- * successor of the approved tool list. After the Codex app's new-tab page (owner reference,
- * 2026-11-24): an "Open" group of quiet tiles, each with what it holds now. The approved tool
- * list's letter keys are not drawn: whether a bare letter opens a tab is decided with the build.
- */
+/** The Open page offers the available tabs and summarizes what each contains. */
 export function PanelOpenPage({
   items,
   onOpen
@@ -19,7 +14,12 @@ export function PanelOpenPage({
   onOpen: (id: PanelOpenItemView['id']) => void
 }) {
   return (
-    <div role="group" aria-labelledby="panel-open-heading" className="flex flex-col gap-2 px-3 pt-2 pb-3">
+    <div
+      data-slot="panel-open-page"
+      role="group"
+      aria-labelledby="panel-open-heading"
+      className="flex flex-col gap-2 px-3 pt-2 pb-3"
+    >
       <h2 id="panel-open-heading" className="text-xs text-muted-foreground">
         Open
       </h2>

@@ -38,8 +38,10 @@ the approved `session-timeline/pending-turn:changesLine` and opens the
 Session’s current Changes view. Native comparison is outstanding. The M1 inspector
 omits MCP servers and Outputs because neither has an engine source. The remaining
 surfaces are compared with this revision when their issues build them.
-The approved tool list (`app-shell:sidePanelTools`) stays the baseline until
-the tabs replace it.
+The side panel uses the approved `side-panel/panel-tabs` Changes and Open page
+states for Slice 1 of [GEN-253](https://linear.app/gencberke/issue/GEN-253).
+The Open page offers Changes. Workspace reads, Files and the file viewer
+remain pending Slices 2–4. Native comparison of the tabbed panel is outstanding.
 
 **Composer, New session and app identity (2026-11-21).** [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon)
 pins `17ba7c8` for the pill composer (`composer/pill-composer:session`),

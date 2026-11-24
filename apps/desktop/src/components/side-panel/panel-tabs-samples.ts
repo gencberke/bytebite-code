@@ -16,7 +16,7 @@ export const changesTab: PanelTabView = {
   files: fileCount
 }
 export const filesTab: PanelTabView = { id: 'files', kind: 'files', title: 'Files' }
-export const openTab: PanelTabView = { id: 'open', kind: 'open', title: 'New tab' }
+export const openTab: PanelTabView = { id: 'new', kind: 'new', title: 'New tab' }
 
 export const fileTab = (path: string): PanelTabView => ({
   id: path,

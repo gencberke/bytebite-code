@@ -1,51 +1,46 @@
-import { workspaceChangesCounts } from './workspace-changes-mapping'
-import type { SidePanelSource, StoredSidePanels } from '@/app-source/side-panel-source'
+import { workspaceChangesCounts } from './workspace-changes-mapping.ts'
+import type { SidePanelSource } from '@/app-source/side-panel-source'
 import type { WorkspaceChangesState } from '@/app-source/workspace-changes-source'
 import type { SidePanels } from '@/components/side-panel/side-panels'
-import type { PanelToolView } from '@/components/side-panel/side-panel-view'
+import type { PanelOpenItemView } from '@/components/side-panel/panel-tabs-view'
 import type { SidePanelStore } from '@/components/side-panel/use-side-panel'
-import { changedFilesSummary, changesToolWording, noGitSummary } from '@/components/side-panel/panel-tool-wording'
+import {
+  changedFilesSummary,
+  changesLoadingSummary,
+  changesToolWording,
+  changesUnavailableSummary,
+  noGitSummary
+} from '../components/side-panel/panel-tool-wording.ts'
 
-/**
- * The Changes entry of the side panel's tool list. It reads what the Changes panel would show:
- * the file count, with the line counts only when the panel would print them too.
- */
-export function changesTool(state: WorkspaceChangesState | undefined): PanelToolView {
-  const tool: PanelToolView = { id: 'changes', ...changesToolWording }
+export function changesOpenItem(state: WorkspaceChangesState | undefined): PanelOpenItemView {
+  const item = { id: 'changes', title: changesToolWording.title } as const
   const data = state?.snapshot?.data
-  if (data?.kind === 'noGit') return { ...tool, summary: noGitSummary }
+  if (data?.kind === 'noGit') return { ...item, summary: noGitSummary }
+  if (state?.error || data?.kind === 'unavailable') return { ...item, summary: changesUnavailableSummary }
   const counts = workspaceChangesCounts(state)
-  if (!counts) return tool
+  if (!counts) return { ...item, summary: changesLoadingSummary }
   const { files, additions, deletions } = counts
   return {
-    ...tool,
+    ...item,
     summary: changedFilesSummary(files),
     counts: files && additions !== undefined && deletions !== undefined ? { additions, deletions } : undefined
   }
 }
 
-/**
- * The stored panels as the side panel reads them: a tool the app no longer offers opens the tool
- * list instead. Saving drops the panels of Sessions that no longer exist.
- */
-export function sidePanelStore(source: SidePanelSource, exists: (sessionId: string) => boolean): SidePanelStore {
-  let raw: StoredSidePanels | undefined
-  let panels: SidePanels = {}
+/** Saving drops the panels of Sessions that no longer exist. */
+export function sidePanelStore(
+  source: SidePanelSource,
+  exists: (sessionId: string) => boolean
+): SidePanelStore & { prune(): void } {
+  const existing = (panels: SidePanels) => Object.fromEntries(Object.entries(panels).filter(([id]) => exists(id)))
   return {
-    read() {
-      const current = source.read()
-      if (current !== raw) {
-        raw = current
-        panels = Object.fromEntries(
-          Object.entries(current).map(([id, panel]) => [
-            id,
-            panel.tool === 'changes' ? { open: panel.open, tool: 'changes' as const } : { open: panel.open }
-          ])
-        )
-      }
-      return panels
-    },
+    read: () => source.read(),
     subscribe: (listener) => source.subscribe(listener),
-    save: (next) => source.save(Object.fromEntries(Object.entries(next).filter(([id]) => exists(id))))
+    save: (next) => source.save(existing(next)),
+    prune() {
+      const current = source.read()
+      const next = existing(current)
+      if (Object.keys(next).length !== Object.keys(current).length) source.save(next)
+    }
   }
 }

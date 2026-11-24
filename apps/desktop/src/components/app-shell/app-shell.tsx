@@ -160,7 +160,11 @@ export function AppShell({
           >
             <main className="flex min-w-0 flex-1 flex-col">{children}</main>
             {rightPanel ? (
-              <aside style={{ width: rightWidth }} className="relative flex shrink-0 flex-col border-l">
+              <aside
+                data-slot="side-panel"
+                style={{ width: rightWidth }}
+                className="relative flex shrink-0 flex-col border-l"
+              >
                 <PanelResizeHandle
                   edge="left"
                   label="Resize panel"

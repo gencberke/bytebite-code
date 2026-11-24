@@ -1,6 +1,6 @@
 import type { WorkspaceChangesState } from '@/app-source/workspace-changes-source'
 import type { ChangesState } from '@/components/changes-panel/changes-view'
-import { changeLayerLabels } from '@/components/changes-panel/changes-wording'
+import { changeLayerLabels } from '../components/changes-panel/changes-wording.ts'
 
 export function workspaceChangesView(state: WorkspaceChangesState | undefined): ChangesState {
   if (state?.countsOnly) return { kind: 'loading' }

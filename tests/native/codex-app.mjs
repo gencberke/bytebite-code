@@ -63,10 +63,10 @@ export async function chooseHarness(browser, name, timeout = 15000) {
 /** Wait for visible lazy history reads; an error is evidence, not a settled capture. */
 /**
  * Opens Changes in the side panel: the panel button, then Changes when the panel opens on its
- * tool list. Panels survive a restart, so a reopened Session may already show either.
+ * Open page. Panels survive a restart, so a reopened Session may already show either.
  */
 export async function showChanges(browser) {
-  const tools = browser.$('[data-slot="panel-tools"]')
+  const tools = browser.$('[data-slot="panel-open-page"]')
   const changes = browser.$('[data-slot="changes-panel"]')
   if (await changes.isExisting()) return
   if (!(await tools.isExisting())) await browser.$('button[aria-label="Show side panel"]').click()

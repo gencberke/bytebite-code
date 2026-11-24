@@ -1,9 +1,16 @@
+import {
+  canOpenFileTab,
+  fileTabId,
+  newPanelTab,
+  type SidePanels,
+  type SidePanelTab
+} from '../components/side-panel/side-panels.ts'
+
 /** Each Session's side panel as the settings store keeps it, by Session id. */
-export type StoredSidePanels = Record<string, { open: boolean; tool?: string }>
+export type StoredSidePanels = SidePanels
 
 /**
- * Side panels kept across restarts, as T3 Code keeps its right panel per thread (owner choice
- * 2026-11-20). Saving is best effort: the panels are view state, so a failed save leaves the
+ * Side panels kept across restarts. Saving is best effort: a failed save leaves the
  * window as the user set it and the next save tries again.
  */
 export interface SidePanelSource {
@@ -12,15 +19,53 @@ export interface SidePanelSource {
   save(panels: StoredSidePanels): void
 }
 
-/** Reads a stored value leniently: an entry that does not decode is dropped. */
-export function sidePanelsFromSetting(value: unknown): StoredSidePanels {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-  const panels: StoredSidePanels = {}
-  for (const [id, entry] of Object.entries(value)) {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
-    const { open, tool } = entry as Record<string, unknown>
-    if (typeof open !== 'boolean') continue
-    panels[id] = typeof tool === 'string' ? { open, tool } : { open }
+function record(value: unknown): Record<string, unknown> | undefined {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>
+}
+
+function position(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value
+}
+
+function tabFromSetting(value: unknown): SidePanelTab | undefined {
+  const tab = record(value)
+  if (!tab) return
+  const { kind, path } = tab
+  if (kind === 'new') return newPanelTab
+  if (kind === 'changes' || kind === 'files') return { id: kind, kind }
+  if (kind !== 'file' || typeof path !== 'string' || !path) return
+  const line = position(tab.line)
+  const endLine = position(tab.endLine)
+  return {
+    id: fileTabId(path),
+    kind,
+    path,
+    ...(line === undefined ? {} : { line }),
+    ...(line !== undefined && endLine !== undefined && endLine >= line ? { endLine } : {})
   }
-  return panels
+}
+
+/** Migrate legacy tools and restore the transient Open page only when it was current or needed. */
+export function sidePanelsFromSetting(value: unknown): StoredSidePanels {
+  const entries = Object.entries(record(value) ?? {})
+  return Object.fromEntries(
+    entries.flatMap(([id, value]) => {
+      const entry = record(value)
+      if (!entry || typeof entry.open !== 'boolean') return []
+      const { open, activeTabId, tool } = entry
+      const saved: unknown[] = Array.isArray(entry.tabs) ? entry.tabs : [{ kind: tool === 'changes' ? tool : 'new' }]
+      const tabs: SidePanelTab[] = []
+      const ids = new Set<string>()
+      for (const value of saved) {
+        const tab = tabFromSetting(value)
+        if (!tab || ids.has(tab.id) || (tab.kind === 'file' && !canOpenFileTab(tabs, tab.path))) continue
+        tabs.push(tab)
+        ids.add(tab.id)
+      }
+      const restored = ids.size > 1 && activeTabId !== 'new' ? tabs.filter((tab) => tab.kind !== 'new') : tabs
+      if (!restored.length) restored.push(newPanelTab)
+      const current = restored.find((tab) => tab.id === activeTabId) ?? restored[0] ?? newPanelTab
+      return [[id, { open, tabs: restored, activeTabId: current.id }]]
+    })
+  )
 }

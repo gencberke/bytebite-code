@@ -33,6 +33,7 @@ import { ChangesPanel } from '@/components/changes-panel/changes-panel'
 import { workspaceFiles } from '@/components/changes-panel/changes-samples'
 import { PanelTools } from '@/components/side-panel/panel-tools'
 import { changesTool } from '@/components/side-panel/side-panel-samples'
+import { showNewPanelTab, showPanelTool } from '@/components/side-panel/side-panels'
 import { useSidePanel } from '@/components/side-panel/use-side-panel'
 import { NewSessionDemo } from '@/components/new-session/new-session-demo'
 import { gitProject } from '@/components/new-session/new-session-samples'
@@ -82,7 +83,12 @@ function SessionScreen({
   const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsed)
   const [view, setView] = useState(initialView)
   const panel = useSidePanel('fixture', {
-    initial: initialPanel ? { fixture: { open: true, tool: initialPanel === 'changes' ? 'changes' : undefined } } : {}
+    initial:
+      initialPanel === 'changes'
+        ? showPanelTool({}, 'fixture', 'changes')
+        : initialPanel
+          ? showNewPanelTab({}, 'fixture')
+          : {}
   })
   // A turn's changes card opens Changes, which shows the workspace's current changes (D-43).
   const openTurnChanges = () => panel.showTool('changes')
@@ -143,17 +149,23 @@ function SessionScreen({
           )
         }
         rightPanel={
-          !panel.open || center ? undefined : panel.tool === 'changes' ? (
+          !panel.open || center ? undefined : panel.activeTabId === 'changes' ? (
             <ChangesPanel
               workspace
               state={{ kind: 'ready', files: workspaceFiles }}
-              onBack={panel.showTools}
+              onBack={panel.showNew}
               onClose={panel.close}
               onRefresh={() => undefined}
               onRetry={() => undefined}
             />
           ) : (
-            <PanelTools tools={[changesTool]} onOpen={panel.showTool} onClose={panel.close} />
+            <PanelTools
+              tools={[changesTool]}
+              onOpen={(tool) => {
+                if (tool === 'changes') panel.showTool(tool)
+              }}
+              onClose={panel.close}
+            />
           )
         }
         statusBar={<StatusBarDemo />}

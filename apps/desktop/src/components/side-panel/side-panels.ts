@@ -1,38 +1,105 @@
-import type { PanelToolId } from './side-panel-view'
+export type PanelTool = 'changes' | 'files'
+export type FileTabTarget = { path: string; line?: number; endLine?: number }
+export type SidePanelTab =
+  { id: PanelTool; kind: PanelTool } | ({ id: string; kind: 'file' } & FileTabTarget) | { id: 'new'; kind: 'new' }
 
-/** One Session's side panel: whether it is open, and the tool it shows (none: the tool list). */
-export type SidePanel = { open: boolean; tool?: PanelToolId }
-
-/** Each Session's side panel, by Session id. View state: a restart opens every panel closed. */
+export type SidePanel = { open: boolean; tabs: SidePanelTab[]; activeTabId: string }
 export type SidePanels = Record<string, SidePanel>
 
-const closed: SidePanel = { open: false }
+export const newPanelTab = { id: 'new', kind: 'new' } as const
+export const fileTabId = (path: string) => `file:${path}`
+export const fileTabLimit = 32
+
+const closed: SidePanel = { open: false, tabs: [], activeTabId: '' }
 
 export const sidePanelOf = (panels: SidePanels, sessionId: string) => panels[sessionId] ?? closed
 
 const set = (panels: SidePanels, sessionId: string, panel: SidePanel): SidePanels => ({ ...panels, [sessionId]: panel })
 
-/** The panel button: opens on the tool the Session showed last, or on the tool list. */
 export function toggleSidePanel(panels: SidePanels, sessionId: string): SidePanels {
   const panel = sidePanelOf(panels, sessionId)
+  if (!panel.tabs.length) return showNewPanelTab(panels, sessionId)
   return set(panels, sessionId, { ...panel, open: !panel.open })
 }
 
 export function closeSidePanel(panels: SidePanels, sessionId: string): SidePanels {
-  return set(panels, sessionId, { ...sidePanelOf(panels, sessionId), open: false })
-}
-
-export function showPanelTool(panels: SidePanels, sessionId: string, tool: PanelToolId): SidePanels {
-  return set(panels, sessionId, { open: true, tool })
-}
-
-/** Back from a tool to the tool list. */
-export function showPanelTools(panels: SidePanels, sessionId: string): SidePanels {
-  return set(panels, sessionId, { open: true })
-}
-
-/** A tool's own shortcut: shows the tool, or closes the panel when it already shows it. */
-export function togglePanelTool(panels: SidePanels, sessionId: string, tool: PanelToolId): SidePanels {
   const panel = sidePanelOf(panels, sessionId)
-  return panel.open && panel.tool === tool ? closeSidePanel(panels, sessionId) : showPanelTool(panels, sessionId, tool)
+  return panel.open ? set(panels, sessionId, { ...panel, open: false }) : panels
+}
+
+export function selectPanelTab(panels: SidePanels, sessionId: string, id: string): SidePanels {
+  const panel = sidePanelOf(panels, sessionId)
+  if (!panel.tabs.some((tab) => tab.id === id)) return panels
+  if (panel.open && panel.activeTabId === id) return panels
+  return set(panels, sessionId, { ...panel, open: true, activeTabId: id })
+}
+
+export function showNewPanelTab(panels: SidePanels, sessionId: string): SidePanels {
+  const panel = sidePanelOf(panels, sessionId)
+  if (panel.tabs.some((tab) => tab.kind === 'new')) return selectPanelTab(panels, sessionId, 'new')
+  return set(panels, sessionId, { open: true, tabs: [...panel.tabs, newPanelTab], activeTabId: 'new' })
+}
+
+function showContentTab(panels: SidePanels, sessionId: string, target: SidePanelTab): SidePanels {
+  const panel = sidePanelOf(panels, sessionId)
+  const existing = panel.tabs.find((tab) => tab.id === target.id)
+  const consumeNew = panel.activeTabId === 'new'
+  if (existing && !consumeNew && target.kind !== 'file') return selectPanelTab(panels, sessionId, target.id)
+
+  const tabs = panel.tabs.flatMap((tab) => {
+    if (consumeNew && tab.kind === 'new') return existing ? [] : [target]
+    if (tab.id === target.id && target.kind === 'file' && target.line !== undefined) return [target]
+    return [tab]
+  })
+  if (!existing && !consumeNew) tabs.push(target)
+  return set(panels, sessionId, { open: true, tabs, activeTabId: target.id })
+}
+
+export function showPanelTool(panels: SidePanels, sessionId: string, tool: PanelTool): SidePanels {
+  return showContentTab(panels, sessionId, { id: tool, kind: tool })
+}
+
+export function togglePanelTool(panels: SidePanels, sessionId: string, tool: PanelTool): SidePanels {
+  const panel = sidePanelOf(panels, sessionId)
+  if (panel.open && panel.activeTabId === tool) return closeSidePanel(panels, sessionId)
+  if (panel.tabs.some((tab) => tab.id === tool)) return selectPanelTab(panels, sessionId, tool)
+  return showPanelTool(panels, sessionId, tool)
+}
+
+export function canOpenFileTab(tabs: readonly SidePanelTab[], path: string): boolean {
+  const files = tabs.filter((tab) => tab.kind === 'file')
+  return files.length < fileTabLimit || files.some((tab) => tab.path === path)
+}
+
+export function showFileTab(panels: SidePanels, sessionId: string, file: FileTabTarget): SidePanels {
+  if (!canOpenFileTab(sidePanelOf(panels, sessionId).tabs, file.path)) return panels
+  return showContentTab(panels, sessionId, { ...file, id: fileTabId(file.path), kind: 'file' })
+}
+
+export function closePanelTab(panels: SidePanels, sessionId: string, id: string): SidePanels {
+  const panel = sidePanelOf(panels, sessionId)
+  const index = panel.tabs.findIndex((tab) => tab.id === id)
+  const closing = panel.tabs[index]
+  if (!closing) return panels
+  const tabs = panel.tabs.filter((tab) => tab.id !== id)
+  if (!tabs.length) {
+    return closing.kind === 'new'
+      ? set(panels, sessionId, closed)
+      : set(panels, sessionId, { ...panel, tabs: [newPanelTab], activeTabId: 'new' })
+  }
+  const activeTabId = panel.activeTabId === id ? ((tabs[index] ?? tabs[index - 1])?.id ?? 'new') : panel.activeTabId
+  return set(panels, sessionId, { ...panel, tabs, activeTabId })
+}
+
+/** Move to the destination's original index, keeping the same active tab. */
+export function movePanelTab(panels: SidePanels, sessionId: string, id: string, destinationId: string): SidePanels {
+  const panel = sidePanelOf(panels, sessionId)
+  const from = panel.tabs.findIndex((tab) => tab.id === id)
+  const to = panel.tabs.findIndex((tab) => tab.id === destinationId)
+  const tab = panel.tabs[from]
+  if (!tab || to < 0 || from === to) return panels
+  const tabs = [...panel.tabs]
+  tabs.splice(from, 1)
+  tabs.splice(to, 0, tab)
+  return set(panels, sessionId, { ...panel, tabs })
 }

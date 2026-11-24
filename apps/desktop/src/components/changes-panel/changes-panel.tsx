@@ -44,11 +44,7 @@ type ChangesPanelProps = {
   onInitializeGit?: () => void
   onRetry?: () => void
   onLoadDiff?: (path: string) => void
-  /**
-   * Pending design (GEN-250): shown in the side panel's Changes tab, whose strip names it and
-   * holds Close and Refresh, so the panel's own header is left out. Everything below it is
-   * unchanged.
-   */
+  /** The side panel's tab strip supplies the header and its actions. */
   inTab?: boolean
 }
 
@@ -128,11 +124,7 @@ export function ChangesPanel({
             </DropdownMenu>
           )}
           <div data-tauri-drag-region className="flex-1 self-stretch" />
-          {onRefresh ? (
-            <PanelIconButton size="sm" label="Refresh changes" disabled={refreshing} onClick={onRefresh}>
-              {refreshing ? <Spinner /> : <RefreshCw />}
-            </PanelIconButton>
-          ) : null}
+          {onRefresh ? <ChangesRefreshButton refreshing={refreshing} onRefresh={onRefresh} /> : null}
           <PanelIconButton size="sm" label="Close changes" onClick={onClose}>
             <X />
           </PanelIconButton>
@@ -255,6 +247,14 @@ function PanelMessage({ children }: { children: ReactNode }) {
     <div className="flex h-full min-h-40 items-center justify-center gap-2 px-6 text-center text-row text-muted-foreground">
       {children}
     </div>
+  )
+}
+
+export function ChangesRefreshButton({ refreshing, onRefresh }: { refreshing: boolean; onRefresh: () => void }) {
+  return (
+    <PanelIconButton size="sm" label="Refresh changes" disabled={refreshing} onClick={onRefresh}>
+      {refreshing ? <Spinner /> : <RefreshCw />}
+    </PanelIconButton>
   )
 }
 

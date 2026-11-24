@@ -1,16 +1,20 @@
 import { useState, useSyncExternalStore } from 'react'
-import type { PanelToolId } from './side-panel-view'
 import {
+  closePanelTab,
   closeSidePanel,
+  movePanelTab,
+  selectPanelTab,
+  showFileTab,
+  showNewPanelTab,
   showPanelTool,
-  showPanelTools,
   sidePanelOf,
   toggleSidePanel,
   togglePanelTool,
+  type FileTabTarget,
+  type PanelTool,
   type SidePanels
 } from './side-panels'
 
-/** Where the panels are kept beyond this component, such as the engine's settings store. */
 export type SidePanelStore = {
   read(): SidePanels
   subscribe(listener: () => void): () => void
@@ -19,30 +23,34 @@ export type SidePanelStore = {
 
 const unsubscribed = () => () => undefined
 
-/**
- * The side panel of the shown Session. Every Session keeps its own: leaving a Session with
- * Changes open and coming back shows Changes again. With a store the panels also survive a
- * restart, as T3 Code's right panel does; without one (fixtures) they live in this component.
- */
+/** View state follows the selected Session, and survives restart when backed by a store. */
 export function useSidePanel(
   sessionId: string | undefined,
-  { store, initial = {} }: { store?: SidePanelStore; initial?: SidePanels } = {}
+  { store, initial = {}, onHide }: { store?: SidePanelStore; initial?: SidePanels; onHide?: () => void } = {}
 ) {
   const [local, setLocal] = useState(initial)
   const stored = useSyncExternalStore(store?.subscribe ?? unsubscribed, () => (store ? store.read() : local))
-  const panel = sessionId ? sidePanelOf(stored, sessionId) : undefined
+  const panel = sidePanelOf(stored, sessionId ?? '')
   const act = (change: (panels: SidePanels, id: string) => SidePanels) => {
     if (!sessionId) return
-    if (store) store.save(change(store.read(), sessionId))
-    else setLocal((current) => change(current, sessionId))
+    const current = store?.read() ?? local
+    const next = change(current, sessionId)
+    if (next === current) return
+    if (sidePanelOf(current, sessionId).open && !sidePanelOf(next, sessionId).open) onHide?.()
+    if (store) store.save(next)
+    else setLocal(next)
   }
   return {
-    open: !!panel?.open,
-    tool: panel?.open ? panel.tool : undefined,
+    ...panel,
     toggle: () => act(toggleSidePanel),
     close: () => act(closeSidePanel),
-    showTools: () => act(showPanelTools),
-    showTool: (tool: PanelToolId) => act((current, id) => showPanelTool(current, id, tool)),
-    toggleTool: (tool: PanelToolId) => act((current, id) => togglePanelTool(current, id, tool))
+    showNew: () => act(showNewPanelTab),
+    selectTab: (tabId: string) => act((current, id) => selectPanelTab(current, id, tabId)),
+    closeTab: (tabId: string) => act((current, id) => closePanelTab(current, id, tabId)),
+    moveTab: (tabId: string, destinationId: string) =>
+      act((current, id) => movePanelTab(current, id, tabId, destinationId)),
+    showTool: (tool: PanelTool) => act((current, id) => showPanelTool(current, id, tool)),
+    toggleTool: (tool: PanelTool) => act((current, id) => togglePanelTool(current, id, tool)),
+    showFile: (target: FileTabTarget) => act((current, id) => showFileTab(current, id, target))
   }
 }

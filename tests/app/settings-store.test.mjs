@@ -17,6 +17,13 @@ const changed = (sequence, key, value) => ({ sequence, update: { kind: 'settingC
 const receipt = (accepted, error = null) => partialWire({ accepted, error })
 const detail = { reasoning: 'folded', toolCalls: 'folded', commandOutput: 'folded' }
 
+/** @type {(open: boolean, kind: 'changes' | 'new') => import('../../apps/desktop/src/components/side-panel/side-panels.ts').SidePanel} */
+const panel = (open, kind) => ({
+  open,
+  tabs: [kind === 'new' ? { id: 'new', kind: 'new' } : { id: 'changes', kind: 'changes' }],
+  activeTabId: kind
+})
+
 test('one startup read fills the theme, the side panels and the settings form, and each event reaches its view once', async () => {
   let reads = 0
   let id = 0
@@ -40,7 +47,7 @@ test('one startup read fills the theme, the side panels and the settings form, a
   await store.load()
   assert.equal(reads, 1)
   assert.equal(store.appearance.read().draft.mode, 'dark')
-  assert.deepEqual(store.sidePanels.read(), { a: { open: true, tool: 'changes' } })
+  assert.deepEqual(store.sidePanels.read(), { a: panel(true, 'changes') })
   assert.equal(store.settings.read().load, undefined)
   assert.equal(store.settings.read().committed.autoContinue, true)
 
@@ -51,7 +58,7 @@ test('one startup read fills the theme, the side panels and the settings form, a
   store.event({ sequence: 7, update: { kind: 'settingRemoved', key: 'general.autoContinue' } })
   assert.equal(reads, 1, 'events need no further read')
   assert.equal(store.appearance.read().draft.mode, 'light')
-  assert.deepEqual(store.sidePanels.read(), { b: { open: true } })
+  assert.deepEqual(store.sidePanels.read(), { b: panel(true, 'new') })
   assert.deepEqual(store.settings.read().committed.detail, { ...detail, reasoning: 'hidden' })
   assert.equal(store.settings.read().committed.autoContinue, false)
   assert.deepEqual(published, { appearance: 1, sidePanels: 1, settings: 2 })
@@ -95,7 +102,7 @@ test('a refused change to one key does not stop a later change to another key in
   await setImmediate()
   assert.equal(store.appearance.read().status, 'error')
   store.settings.update({ autoContinue: true })
-  store.sidePanels.save({ a: { open: true } })
+  store.sidePanels.save({ a: panel(true, 'new') })
   await setImmediate()
   assert.equal(store.settings.read().committed.autoContinue, true)
   assert.equal(store.settings.read().error, reason, 'the refused title model still shows')
@@ -134,9 +141,9 @@ test('rapid appearance and panel edits persist in order without holding back oth
   )
   await store.load()
   store.appearance.update({ mode: 'dark' })
-  store.sidePanels.save({ a: { open: true } })
+  store.sidePanels.save({ a: panel(true, 'new') })
   store.appearance.update({ mode: 'light', colorTheme: 'warm' })
-  const panels = { a: { open: false }, b: { open: true, tool: 'changes' } }
+  const panels = { a: panel(false, 'new'), b: panel(true, 'changes') }
   store.sidePanels.save(panels)
   store.settings.update({ autoContinue: true })
 

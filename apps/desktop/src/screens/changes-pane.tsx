@@ -1,12 +1,14 @@
 import { useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
-import { ChangesPanel } from '@/components/changes-panel/changes-panel'
-import { PanelTools } from '@/components/side-panel/panel-tools'
+import { ChangesPanel, ChangesRefreshButton } from '@/components/changes-panel/changes-panel'
+import { PanelOpenPage } from '@/components/side-panel/panel-open-page'
+import { PanelTabs } from '@/components/side-panel/panel-tabs'
+import type { PanelTabView } from '@/components/side-panel/panel-tabs-view'
 import type { useSidePanel } from '@/components/side-panel/use-side-panel'
-import { changesTool } from './side-panel-mapping'
-import { workspaceChangesView } from './workspace-changes-mapping'
+import { newTabTitle } from '@/components/side-panel/panel-tool-wording'
+import { changesOpenItem } from './side-panel-mapping'
+import { workspaceChangesCounts, workspaceChangesView } from './workspace-changes-mapping'
 
-/** The selected Session's Changes side panel; it renders when its workspace changes do. */
 export function ChangesPane({
   controller,
   selected,
@@ -20,18 +22,45 @@ export function ChangesPane({
   const changes = useSyncExternalStore(store.subscribe, () => store.read().workspaceChanges)
   const current = changes?.sessionId === selected ? changes : undefined
   const workspaceChanges = controller.source.workspaceChanges!
-  return sidePanel.tool === 'changes' ? (
-    <ChangesPanel
-      key={`workspace:${selected}`}
-      workspace
-      state={workspaceChangesView(current)}
-      refreshing={!current || current.pending || Boolean(current.countsOnly)}
-      onBack={sidePanel.showTools}
-      onClose={sidePanel.close}
-      onRefresh={workspaceChanges.refresh}
-      onRetry={workspaceChanges.refresh}
-    />
-  ) : (
-    <PanelTools tools={[changesTool(current)]} onOpen={sidePanel.showTool} onClose={sidePanel.close} />
+  const item = changesOpenItem(current)
+  const files = workspaceChangesCounts(current)?.files
+  const showingChanges = sidePanel.activeTabId === 'changes'
+  const refreshing = !current || current.pending || Boolean(current.countsOnly)
+  const tabs: PanelTabView[] = sidePanel.tabs.flatMap((tab): PanelTabView[] => {
+    if (tab.kind === 'changes') return [{ id: 'changes', kind: 'changes', title: item.title, files }]
+    if (tab.kind === 'new') return [{ ...tab, title: newTabTitle }]
+    return []
+  })
+  // Files and file tabs are stored for the next slice. Until they have content, use the Open page.
+  const currentId = showingChanges ? 'changes' : 'new'
+  const hasNew = tabs.some((tab) => tab.kind === 'new')
+  if (!showingChanges && !hasNew) tabs.push({ id: 'new', kind: 'new', title: newTabTitle })
+  return (
+    <PanelTabs
+      tabs={tabs}
+      currentId={currentId}
+      onSelect={sidePanel.selectTab}
+      onCloseTab={(id) => (id === 'new' && !hasNew ? sidePanel.close() : sidePanel.closeTab(id))}
+      onMoveTab={sidePanel.moveTab}
+      onNewTab={sidePanel.showNew}
+      onClosePanel={sidePanel.close}
+      actions={
+        showingChanges ? <ChangesRefreshButton refreshing={refreshing} onRefresh={workspaceChanges.refresh} /> : null
+      }
+    >
+      {showingChanges ? (
+        <ChangesPanel
+          key={selected}
+          workspace
+          inTab
+          state={workspaceChangesView(current)}
+          refreshing={refreshing}
+          onClose={sidePanel.close}
+          onRetry={workspaceChanges.refresh}
+        />
+      ) : (
+        <PanelOpenPage items={[item]} onOpen={sidePanel.showTool} />
+      )}
+    </PanelTabs>
   )
 }

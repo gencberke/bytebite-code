@@ -32,7 +32,17 @@ export class RealSidePanels implements SidePanelSource {
   setting(sequence: number, value: unknown) {
     if (sequence <= this.sequence) return
     this.sequence = sequence
-    if (!this.pending) this.set(sidePanelsFromSetting(value))
+    if (this.pending) return
+    const next = sidePanelsFromSetting(value)
+    // A late save echo must not discard a New tab that is still open in this window.
+    const current = sidePanelsFromSetting(this.panels)
+    const ids = Object.keys(next)
+    if (
+      ids.length === Object.keys(current).length &&
+      ids.every((id) => JSON.stringify(next[id]) === JSON.stringify(current[id]))
+    )
+      return
+    this.set(next)
   }
 
   read() {

@@ -1,4 +1,4 @@
-// Fixture support (GEN-250, pending): the tabbed side panel assembled from its tabs' composites,
+// Fixture support (GEN-250): the tabbed side panel assembled from its tabs' composites,
 // with local state so tabs open, switch and close in the gallery.
 import { ChevronsDownUp, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
@@ -11,7 +11,14 @@ import type { FileTreeState, FileViewerView } from '@/components/files-panel/fil
 import { IconButton } from '@/components/ui/icon-button'
 import { PanelOpenPage } from './panel-open-page'
 import { PanelTabs } from './panel-tabs'
-import { changesTab, countedFiles, filesTab, openItems as defaultOpenItems, openTab, usualTabs } from './panel-tabs-samples'
+import {
+  changesTab,
+  countedFiles,
+  filesTab,
+  openItems as defaultOpenItems,
+  openTab,
+  usualTabs
+} from './panel-tabs-samples'
 import type { PanelOpenItemView, PanelTabView } from './panel-tabs-view'
 
 const ignore = () => undefined
@@ -29,7 +36,7 @@ type PanelTabsDemoProps = {
 
 export function PanelTabsDemo({
   tabs: initialTabs = usualTabs,
-  current: initial = initialTabs[0]?.id ?? 'open',
+  current: initial = initialTabs[0]?.id ?? 'new',
   changes = { kind: 'ready', files: countedFiles },
   tree = { kind: 'ready', rows: treeRows },
   file = textFile,

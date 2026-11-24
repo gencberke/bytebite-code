@@ -1,7 +1,3 @@
-// Pending GEN-250 composites (D-62): the side panel as tabs of what is open in it, after T3 Code's
-// panel tabs and the Codex app's panel (owner reference, 2026-11-24). The approved tool-list
-// fixtures (panel-tools) stay as they are until the owner accepts these. Background tasks are not
-// a tab: they live in the Session popover and the conversation.
 import type { ReactNode } from 'react'
 import { SessionTabsDemo } from '@/components/session-tabs/session-tabs-demo'
 import { defineFixture } from '@/fixtures/define-fixture'
@@ -22,7 +18,7 @@ export const changes = defineFixture({
 export const openPage = defineFixture({
   render: () => (
     <PanelFrame width={480}>
-      <PanelTabsDemo tabs={[changesTab, filesTab, openTab]} current="open" />
+      <PanelTabsDemo tabs={[changesTab, filesTab, openTab]} current="new" />
     </PanelFrame>
   )
 })
@@ -31,7 +27,7 @@ export const openPage = defineFixture({
 export const nothingOpen = defineFixture({
   render: () => (
     <PanelFrame width={480}>
-      <PanelTabsDemo tabs={[openTab]} current="open" openItems={cleanOpenItems} />
+      <PanelTabsDemo tabs={[openTab]} current="new" openItems={cleanOpenItems} />
     </PanelFrame>
   )
 })

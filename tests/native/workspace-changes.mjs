@@ -32,12 +32,12 @@ async function loaded(app, count) {
   await until(
     async () =>
       (await panel(app).$$('[data-change-path]')).length === count &&
-      (await panel(app).$('button[aria-label="Refresh changes"]').isEnabled()),
+      (await app.browser.$('button[aria-label="Refresh changes"]').isEnabled()),
     `${count} current workspace entries`
   )
 }
 async function refresh(app, count) {
-  await panel(app).$('button[aria-label="Refresh changes"]').click()
+  await app.browser.$('button[aria-label="Refresh changes"]').click()
   if (count !== undefined) await loaded(app, count)
 }
 async function signedRows(app, path, layer) {
@@ -240,7 +240,7 @@ export async function workspaceChanges(app) {
   const session = (await app.identity()).session
   const before = await identity(app)
   await app.browser.$('button[aria-label="Show side panel"]').click()
-  const chooser = app.browser.$('[data-slot="panel-tools"]').$('button*=Changes')
+  const chooser = app.browser.$('[data-slot="panel-open-page"]').$('button*=Changes')
   await until(async () => {
     const text = await chooser.getProperty('textContent')
     return text.includes('3 files') && text.includes('3 added, 3 removed')
@@ -332,17 +332,17 @@ export async function workspaceChanges(app) {
   )
   await app.browser.setWindowSize(1280, 850)
   await app.browser.$('button[aria-label="Show sidebar"]').click()
-  await panel(app).$('button[aria-label="Side panel tools"]').click()
-  await writeFile(join(app.workspace, 'new.txt'), 'Edited from the tool list\n')
-  await app.browser.$('[data-slot="panel-tools"]').waitForDisplayed()
+  await app.browser.$('[data-slot="panel-tabs"] button[aria-label="New tab"]').click()
+  await writeFile(join(app.workspace, 'new.txt'), 'Edited from the Open page\n')
+  await app.browser.$('[data-slot="panel-open-page"]').waitForDisplayed()
   await showChanges(app.browser)
   await loaded(app, 6)
   await expand(app, 'new.txt', 'untracked')
   await until(
-    async () => (await rows(app, 'new.txt', 'untracked')).includes('Edited from the tool list'),
+    async () => (await rows(app, 'new.txt', 'untracked')).includes('Edited from the Open page'),
     'external edit seen on returning to Changes'
   )
-  await panel(app).$('button[aria-label="Close changes"]').click()
+  await app.browser.$('button[aria-label="Close side panel"]').click()
   await writeFile(join(app.workspace, 'reopened.txt'), 'Read on reopen\n')
   await showChanges(app.browser)
   await loaded(app, 7)
@@ -369,7 +369,7 @@ export async function workspaceChanges(app) {
   const otherWorkspace = originalWorkspace + '-other'
   await mkdir(otherWorkspace)
   await writeFile(join(otherWorkspace, 'fixture.txt'), 'SPHYRNA fixture 42\n')
-  await panel(app).$('button[aria-label="Close changes"]').click()
+  await app.browser.$('button[aria-label="Close side panel"]').click()
   await app.newSession()
   await app.seedProject(otherWorkspace)
   await app.chooseProject(basename(otherWorkspace))

@@ -81,12 +81,25 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const providerUpdates = providers?.updates
   const workspaceChanges = controller.source.workspaceChanges
   const sessionIds = useRef(new Set<string>())
+  const panelToggle = useRef<HTMLButtonElement>(null)
   const panelSource = controller.source.sidePanels
   const panelStore = useMemo(
-    () => panelSource && sidePanelStore(panelSource, (id) => !sessionIds.current.size || sessionIds.current.has(id)),
+    () => panelSource && sidePanelStore(panelSource, (id) => sessionIds.current.has(id)),
     [panelSource]
   )
-  const sidePanel = useSidePanel(selected, { store: panelStore })
+  const sidePanel = useSidePanel(selected, {
+    store: panelStore,
+    onHide: () => {
+      if (document.activeElement?.closest('[data-slot="side-panel"], [data-panel-tab-menu]')) {
+        requestAnimationFrame(() => panelToggle.current?.focus())
+      }
+    }
+  })
+  useEffect(() => {
+    if (!frame.connected || !panelStore) return
+    panelStore.prune()
+    return panelStore.subscribe(panelStore.prune)
+  }, [frame.connected, frame.sessionIds, panelStore])
   const [inspectorSession, setInspectorSession] = useState<string>()
   const inspectorOpen = !!selected && inspectorSession === selected
   const backgroundTasks = controller.source.backgroundTasks
@@ -94,7 +107,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     setInspectorSession(undefined)
     backgroundTasks?.select(selected)
   }, [backgroundTasks, selected])
-  const showingChanges = sidePanel.tool === 'changes'
+  const showingChanges = sidePanel.open && sidePanel.activeTabId === 'changes'
   // Opening the panel loads its summary; entering Changes refreshes the current workspace.
   useEffect(() => {
     workspaceChanges?.open(sidePanel.open || inspectorOpen ? selected : undefined, showingChanges)
@@ -234,6 +247,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 )
               }
               sidePanelOpen={sidePanel.open}
+              sidePanelToggleRef={panelToggle}
               onSidePanelOpenChange={selected && workspaceChanges ? sidePanel.toggle : undefined}
             />
           }
