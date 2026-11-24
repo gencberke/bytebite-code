@@ -376,6 +376,22 @@ impl Engine {
         }
         let workspace = PathBuf::from(&session.detail.workspace);
         let head = &session.summary.queue.entries[0];
+        let continuation = match head.background_task_id.as_deref() {
+            Some(id) => {
+                match super::provider_continuation::queued_prompt(&state, &session_id, id) {
+                    Ok(prompt) => Some(prompt),
+                    Err(reason) => {
+                        self.hold_queue_head(
+                            &mut state,
+                            &session_id,
+                            AdmissionVerdict::Pause(reason),
+                        );
+                        return;
+                    }
+                }
+            }
+            None => None,
+        };
         let attached = if let Some(expected) = &head.attachments {
             if !provider.descriptor().capabilities.attachments {
                 Err("The original provider cannot send the queued attachments.".into())
@@ -519,7 +535,8 @@ impl Engine {
                 runtime_mode: RuntimeModeLabel::Chosen(entry.runtime_mode),
                 provider_instance: provider_instance.clone(),
                 workspace,
-                text: entry.text,
+                opening_notice: continuation.as_ref().map(|_| entry.text.clone()),
+                text: continuation.unwrap_or(entry.text),
                 attachment_summaries: entry.attachments,
                 // An attachment refusal returned above.
                 attachment_input: attached.unwrap_or_default(),

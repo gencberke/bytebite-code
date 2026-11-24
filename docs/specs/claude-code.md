@@ -196,7 +196,7 @@ task controls. See [runtime lifetime](provider-runtime-lifetime.md#slice-5-engin
 
 ## Result correlation
 
-Each Turn's user message carries a fresh prompt `uuid`. Claude Code versions
+An accepted user message carries a fresh prompt `uuid`. Claude Code versions
 that support it echo that uuid (`user_message_uuid`, `user_message_uuids` or a
 `command_lifecycle` frame); older ones echo nothing. A `result` settles the Turn
 unless the frame itself proves it belongs elsewhere:
@@ -213,6 +213,15 @@ unless the frame itself proves it belongs elsewhere:
 Root text or user frames identified as belonging to a different prompt or
 conversation are ignored as well. Blocking requests still follow their own
 verification rules.
+
+When a known background task emits a terminal notification, the adapter
+looks for a root continuation from that same live conversation. Notification
+or roster changes alone do not start a Turn. If Claude starts a run while the
+Session is idle, its first frame waits for the saved provider-origin Turn.
+The adapter uses the existing attachment and drives its Requests and Stop
+without writing a user prompt. When a compatible user Turn wins admission
+first, the adapter accepts leading Claude work on the admitted Turn and waits
+for the user's own result to settle it.
 
 Source: T3 Code `bbdc7dc`, `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`
 (`isClaudeResultForOtherTurn`, the result-text fallback). Installed Claude

@@ -272,7 +272,8 @@ pub(super) fn startup_with_registry(
             .iter()
             .find(|summary| summary.id == turn.session)
             .expect("validated active Session");
-        if turn.header.status == TurnStatus::Working
+        if turn.header.origin == sphyrna_contracts::TurnOrigin::User
+            && turn.header.status == TurnStatus::Working
             && turn.pending.is_empty()
             && summary.queue.entries.is_empty()
             && summary

@@ -149,6 +149,7 @@ impl Engine {
         let StartedTurn { turn, item, effect } = self.start_turn(
             state,
             NewTurn {
+                opening_notice: None,
                 session_id: session_id.clone(),
                 turn_position,
                 item_position,

@@ -63,7 +63,7 @@ export function OpenSessionTimeline({
             active={active}
             modelLabel={modelLabel}
             tokensLabel={turnTokensLabel(row.progress?.usage)}
-            attachments={savedMessageAttachments(row.userMessage)}
+            attachments={row.userMessage ? savedMessageAttachments(row.userMessage) : undefined}
             workFooter={
               <>
                 {pending.map((request) => (

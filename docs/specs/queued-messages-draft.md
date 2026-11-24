@@ -40,9 +40,15 @@ waits for confirmed cleanup in its Session. Selecting a different Session does
 not change this. The queue can advance while another Session in the same
 workspace is working or cleaning up.
 
-Queue dispatch atomically removes the head and creates its Turn and user message
-before starting the provider. A crash after this transaction is represented as
-an interrupted Turn, not replayed automatically; remaining entries are paused.
+Queue dispatch atomically removes the head and creates its Turn and opening
+Item before starting the provider. A user entry opens with its message. A
+Codex task continuation opens with a task notice. The engine appends that
+entry with the confirmed task exit, captures the latest Turn's model, effort
+and work modes, and reads the bounded task output when it dispatches. The entry
+honors queue holds and can be removed before dispatch. It starts as a whole
+Turn and is unavailable for steering. A crash after dispatch leaves an
+interrupted Turn and pauses any remaining entries. The dispatched entry is
+never replayed automatically.
 The queue is also paused, without removing its head, when dispatch cannot verify
 the Session's original provider instance, continuation identity, workspace
 availability, or the version gate. An obstacle that refuses a

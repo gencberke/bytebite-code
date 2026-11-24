@@ -216,6 +216,7 @@ export function turnOverview(
     modelEffort: null,
     runtimeMode: textValue(`${id}:mode`, 'Default'),
     error: null,
+    origin: 'user',
     userMessage: historyItem(sessionId, id, `${id}-user`, 0, { kind: 'userMessage' }),
     finalAssistantMessage: null,
     itemCount: 1,

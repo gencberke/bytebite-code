@@ -2,7 +2,7 @@ use crate::background_task::TaskFrames;
 use serde_json::{Value, json};
 use sphyrna_provider::{
     ProviderControl, RuntimeRegistry, background_task::BackgroundChannel,
-    execution::FollowupSettings,
+    execution::RuntimeActivity,
 };
 use sphyrna_runtime::{
     Input, Job, JsonlReadFailure, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
@@ -14,6 +14,13 @@ use uuid::Uuid;
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
 
+pub enum SettingResponse {
+    Ready,
+    Interrupted,
+    Rejected(String),
+    Wake,
+}
+
 pub struct Runtime {
     pub job: Job,
     input: Option<Input>,
@@ -22,6 +29,8 @@ pub struct Runtime {
     stdout_closed: bool,
     pub tasks: TaskFrames,
     pub task_origin_active: bool,
+    pub playing_wake: bool,
+    wake: Option<(String, Value)>,
 }
 impl Runtime {
     pub async fn spawn(
@@ -41,6 +50,8 @@ impl Runtime {
             stdout_closed: false,
             tasks: TaskFrames::default(),
             task_origin_active: false,
+            playing_wake: false,
+            wake: None,
         })
     }
     pub async fn write(&mut self, value: &Value) -> Result<(), String> {
@@ -71,7 +82,13 @@ impl Runtime {
                     let (bytes, old) = result.map_err(|failure| self.read_error(failure))?;
                     let frame: Value = serde_json::from_slice(&bytes)
                         .map_err(|e| format!("Claude protocol: invalid JSON: {e}"))?;
-                    if self.tasks.observe(&frame, self.task_origin_active && !old) || old {
+                    if self.tasks.observe(&frame, self.task_origin_active && (!old || self.playing_wake)) {
+                        continue;
+                    }
+                    if old && self.task_origin_active && !self.playing_wake
+                        && !self.tasks.has_wake_candidate()
+                    {
+                        self.refuse_idle_request(&frame).await?;
                         continue;
                     }
                     return Ok(frame);
@@ -93,16 +110,49 @@ impl Runtime {
             JsonlReadFailure::Oversized => "Claude protocol frame exceeds 8 MiB".into(),
         }
     }
-    pub async fn drain_before_prompt(&mut self) -> Result<(), String> {
-        let tasks = &mut self.tasks;
-        self.output
-            .before_prompt(|bytes| {
-                if let Ok(frame) = serde_json::from_slice(bytes) {
-                    tasks.observe(&frame, false);
-                }
-            })
-            .await
-            .map_err(|failure| self.read_error(failure))
+    pub async fn check_for_wake(&mut self) -> Result<bool, String> {
+        while self.wake.is_none() {
+            let tasks = &mut self.tasks;
+            let wake = &mut self.wake;
+            let mut idle_request = None;
+            let mut invalid = None;
+            self.output
+                .before_prompt_until(|bytes| match serde_json::from_slice::<Value>(bytes) {
+                    Ok(frame) => {
+                        if tasks.observe(&frame, false) {
+                            return false;
+                        }
+                        if let Some(task_id) = tasks.take_wake(&frame) {
+                            *wake = Some((task_id, frame));
+                            return true;
+                        }
+                        if frame["type"] == "control_request" {
+                            idle_request = Some(frame);
+                            return true;
+                        }
+                        false
+                    }
+                    Err(error) => {
+                        invalid = Some(error);
+                        true
+                    }
+                })
+                .await
+                .map_err(|failure| self.read_error(failure))?;
+            if let Some(error) = invalid {
+                return Err(format!("Claude protocol: invalid JSON: {error}"));
+            }
+            if let Some(frame) = idle_request {
+                self.refuse_idle_request(&frame).await?;
+            } else {
+                break;
+            }
+        }
+        Ok(self.wake.is_some())
+    }
+
+    pub fn take_wake_frame(&mut self) -> Option<Value> {
+        self.wake.take().map(|(_, frame)| frame)
     }
 
     pub async fn idle_without_task_owner(&mut self) {
@@ -111,32 +161,41 @@ impl Runtime {
         }
     }
 
-    pub async fn wait_for_exit(&mut self) -> String {
+    pub async fn wait_for_activity(&mut self) -> RuntimeActivity {
         let poll = Duration::from_millis(200);
         let mut monitor = tokio::time::interval_at(tokio::time::Instant::now() + poll, poll);
         loop {
+            if let Some((task_id, _)) = &self.wake {
+                return RuntimeActivity::Continuation {
+                    task_id: task_id.clone(),
+                };
+            }
             tokio::select! {
                 biased;
-                _ = monitor.tick() => {
-                    if self.job.root_exited() { return "Claude runtime exited".into() }
-                }
                 frame = self.read() => match frame {
-                    Err(_) if self.stdout_closed => return "Claude runtime exited".into(),
-                    Err(error) => return error,
+                    Err(_) if self.stdout_closed => return RuntimeActivity::Exited("Claude runtime exited".into()),
+                    Err(error) => return RuntimeActivity::Exited(error),
                     Ok(frame) => {
-                        if let Err(error) = self.refuse_idle_request(&frame).await { return error }
+                        if let Some(task_id) = self.tasks.take_wake(&frame) {
+                            self.wake = Some((task_id, frame));
+                        } else if let Err(error) = self.refuse_idle_request(&frame).await {
+                            return RuntimeActivity::Exited(error);
+                        }
                     }
+                },
+                _ = monitor.tick() => {
+                    if self.job.root_exited() { return RuntimeActivity::Exited("Claude runtime exited".into()) }
                 }
             }
         }
     }
 
-    async fn refuse_idle_request(&mut self, frame: &Value) -> Result<(), String> {
+    pub async fn refuse_idle_request(&mut self, frame: &Value) -> Result<(), String> {
         if frame["type"] == "control_request"
             && let Some(id) = frame["request_id"].as_str()
         {
             self.write(&json!({"type":"control_response","response":{
-                "subtype":"error","request_id":id,"error":"No active user Turn for this request"
+                "subtype":"error","request_id":id,"error":"No active Turn for this request"
             }}))
             .await?;
         }
@@ -182,7 +241,7 @@ impl Runtime {
         requested: &str,
         request: Value,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
-    ) -> Result<FollowupSettings, String> {
+    ) -> Result<SettingResponse, String> {
         let id = Uuid::new_v4().to_string();
         self.write(&json!({"type":"control_request","request_id":id,"request":request}))
             .await?;
@@ -193,20 +252,24 @@ impl Runtime {
                     control = controls.recv() => {
                         match control {
                             Some(ProviderControl::Interrupt | ProviderControl::Shutdown) | None => {
-                                return Ok(FollowupSettings::Interrupted);
+                                return Ok(SettingResponse::Interrupted);
                             }
                             _ => continue,
                         }
                     }
                     result = self.read() => result?,
                 };
+                if let Some(task_id) = self.tasks.take_wake(&frame) {
+                    self.wake = Some((task_id, frame));
+                    return Ok(SettingResponse::Wake);
+                }
                 self.refuse_idle_request(&frame).await?;
                 let response = &frame["response"];
                 if frame["type"] == "control_response" && response["request_id"] == id {
                     return Ok(if response["subtype"] == "success" {
-                        FollowupSettings::Ready
+                        SettingResponse::Ready
                     } else {
-                        FollowupSettings::Rejected(format!(
+                        SettingResponse::Rejected(format!(
                             "Claude {setting} mismatch: requested {requested}, the live change was refused"
                         ))
                     });
@@ -215,7 +278,7 @@ impl Runtime {
         })
         .await;
         response.unwrap_or_else(|_| {
-            Ok(FollowupSettings::Rejected(format!(
+            Ok(SettingResponse::Rejected(format!(
                 "Claude {setting} mismatch: requested {requested}, the live change timed out"
             )))
         })

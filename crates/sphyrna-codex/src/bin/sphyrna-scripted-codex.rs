@@ -754,9 +754,11 @@ async fn main() {
                             notify("turn/started",json!({"threadId":thread,"turn":{"id":turn,"status":"inProgress","items":[]}})).await;
                         }
                         if background {
+                            journal(&dir, "background-prompt", p["input"].clone());
                             if prompt_count == 1 && !resumed {
                                 background_origin = turn.into();
-                                for task in ["job-1", "job-2"] {
+                                let jobs: &[&str] = if scenario == "background-continuation" { &["job-1"] } else { &["job-1", "job-2"] };
+                                for &task in jobs {
                                     if scenario != "background-roster" {
                                         background_item(&thread, turn, &workspace, task, "inProgress").await;
                                     }
@@ -971,6 +973,9 @@ async fn main() {
                 if dir.join("finish-background").exists() {
                     for task in std::mem::take(&mut background_tasks) {
                         background_item(&thread,&background_origin,&workspace,task,"completed").await;
+                        if scenario == "background-continuation" {
+                            background_item(&thread,&background_origin,&workspace,task,"completed").await;
+                        }
                     }
                 }
                 if active && (interrupted || (scenario == "background-grant" && answered.is_some())

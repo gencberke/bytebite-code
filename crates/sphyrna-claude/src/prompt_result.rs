@@ -81,6 +81,14 @@ impl Prompt {
     }
 }
 
+pub fn has_prompt_echo(frame: &Value) -> bool {
+    !echoed(frame).is_empty()
+}
+
+pub fn task_notification(frame: &Value) -> bool {
+    frame["origin"]["kind"] == "task-notification"
+}
+
 fn echoed(frame: &Value) -> Vec<&str> {
     match frame["user_message_uuids"].as_array() {
         Some(uuids) => uuids.iter().filter_map(Value::as_str).collect(),

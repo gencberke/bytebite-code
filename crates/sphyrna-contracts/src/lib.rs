@@ -95,6 +95,10 @@ pub struct MessageQueue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedMessage {
+    // The text is the task notice. The provider input is read from the task record at dispatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub background_task_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub attachments: Option<Vec<MessageAttachment>>,
@@ -116,6 +120,14 @@ pub enum TurnStatus {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum TurnOrigin {
+    #[default]
+    User,
+    Provider,
+}
+
 impl TurnStatus {
     pub fn is_active(self) -> bool {
         matches!(self, Self::Working | Self::Stopping)
@@ -125,6 +137,8 @@ impl TurnStatus {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
+    #[serde(default)]
+    pub origin: TurnOrigin,
     // Recent contiguous automatic recovery attempts, in chronological order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -1420,6 +1434,7 @@ pub fn typescript() -> String {
         TurnContextUsage::decl(&config),
         TurnProgress::decl(&config),
         TurnStatus::decl(&config),
+        TurnOrigin::decl(&config),
         Turn::decl(&config),
         ItemKind::decl(&config),
         Item::decl(&config),

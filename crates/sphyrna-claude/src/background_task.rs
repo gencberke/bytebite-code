@@ -3,7 +3,10 @@ use sphyrna_contracts::BackgroundTaskKind;
 use sphyrna_provider::background_task::{
     BackgroundChannel, BackgroundControl, BackgroundEvent, DescribedTask,
 };
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -12,6 +15,8 @@ pub(crate) struct TaskFrames {
     pub channel: Option<BackgroundChannel>,
     pub conversation: Option<String>,
     pending: HashMap<String, (BackgroundControl, Instant)>,
+    awaiting_notification: HashSet<String>,
+    wake_task: Option<String>,
 }
 
 impl TaskFrames {
@@ -108,6 +113,8 @@ impl TaskFrames {
                     .map(|task| describe(task, false))
                     .collect::<Option<Vec<_>>>()
             {
+                self.awaiting_notification
+                    .extend(tasks.iter().map(|task| task.id.clone()));
                 channel.emit(BackgroundEvent::Roster(tasks));
             }
             return true;
@@ -116,6 +123,7 @@ impl TaskFrames {
             if frame["is_backgrounded"] == true
                 && let Some(task) = describe(frame, active)
             {
+                self.awaiting_notification.insert(task.id.clone());
                 channel.emit(BackgroundEvent::Observed(task));
             }
             return true;
@@ -132,6 +140,9 @@ impl TaskFrames {
             details["status"].as_str(),
             Some("completed" | "failed" | "stopped" | "killed")
         ) {
+            if subtype == Some("task_notification") && self.awaiting_notification.remove(id) {
+                self.wake_task = Some(id.into());
+            }
             let stopped = details["status"] == "stopped" || details["status"] == "killed";
             channel.emit(BackgroundEvent::Ended {
                 id: id.into(),
@@ -139,9 +150,50 @@ impl TaskFrames {
                     .as_i64()
                     .and_then(|code| i32::try_from(code).ok()),
                 stopped,
+                request_continuation: false,
             });
         }
         true
+    }
+
+    pub fn take_wake(&mut self, frame: &Value) -> Option<String> {
+        if self.wake_task.is_none()
+            || frame["session_id"]
+                .as_str()
+                .is_some_and(|id| Some(id) != self.conversation.as_deref())
+            || crate::prompt_result::has_prompt_echo(frame)
+        {
+            return None;
+        }
+
+        let starts = match frame["type"].as_str() {
+            Some("system") => {
+                frame["subtype"] == "init"
+                    && frame["session_id"].as_str() == self.conversation.as_deref()
+            }
+            Some("stream_event") => {
+                frame["parent_tool_use_id"].is_null() && frame["event"]["type"] == "message_start"
+            }
+            Some("assistant" | "user") => frame["parent_tool_use_id"].is_null(),
+            Some("control_request") => true,
+            Some("result") if crate::prompt_result::task_notification(frame) => {
+                if frame["num_turns"].as_u64().unwrap_or_default() == 0 {
+                    self.wake_task = None;
+                    return None;
+                }
+                true
+            }
+            _ => false,
+        };
+        if starts { self.wake_task.take() } else { None }
+    }
+
+    pub fn has_wake_candidate(&self) -> bool {
+        self.wake_task.is_some()
+    }
+
+    pub fn clear_wake_candidate(&mut self) {
+        self.wake_task = None;
     }
 }
 

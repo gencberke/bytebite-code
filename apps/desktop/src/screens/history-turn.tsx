@@ -7,7 +7,7 @@ import { HistoryContent } from '@/components/session-timeline/history-content'
 import { AnswerReplySlot, ReplyPlacement } from '@/components/session-timeline/reply-placement'
 import { useHistoryText } from '@/app/use-history-text'
 import { HistoryMessage, HistoryReply } from './history-messages'
-import { HistoryNotices, HistoryPlans, HistoryWork } from './history-work'
+import { HistoryNotices, HistoryOpeningNotice, HistoryPlans, HistoryWork } from './history-work'
 import { HistoryReceipts } from './history-receipts'
 
 export function HistoryTurn({
@@ -47,16 +47,25 @@ export function HistoryTurn({
   ) : undefined
   return (
     <ReplyPlacement scope={history.scope} turnId={turn.id} answerId={final?.id} answer={answer}>
-      <div data-session-id={history.scope.sessionId} data-turn-id={turn.id} data-turn-status={status}>
+      <div
+        data-session-id={history.scope.sessionId}
+        data-turn-id={turn.id}
+        data-turn-status={status}
+        data-turn-origin={turn.origin}
+      >
         <SessionTurn
           user={
-            <HistoryMessage
-              history={history}
-              item={turn.userMessage}
-              sequence={sequence}
-              active={active}
-              attachments={attachments}
-            />
+            turn.userMessage ? (
+              <HistoryMessage
+                history={history}
+                item={turn.userMessage}
+                sequence={sequence}
+                active={active}
+                attachments={attachments}
+              />
+            ) : turn.openingNotice ? (
+              <HistoryOpeningNotice history={history} item={turn.openingNotice} sequence={sequence} />
+            ) : undefined
           }
           bar={{
             status,

@@ -1850,3 +1850,237 @@ async fn claude_holds_a_launch_setting_change_until_its_task_and_final_output_fi
     );
     engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_records_the_idle_wake_before_its_request_in_the_owning_session() {
+    use sphyrna_contracts::{EngineUpdate, TurnOrigin};
+
+    let fixture = Fixture::new();
+    for file in ["background-tasks", "wake-background", "wake-approval"] {
+        fs::write(fixture.control.join(file), "").unwrap();
+    }
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    let conversation = prompts(&fixture.control)[0]["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // A separate runtime is active in the exact same workspace.
+    fs::write(fixture.control.join("leave-turn-active"), "").unwrap();
+    let other = engine.dispatch(Command::StartSession {
+        command_id: "other-session".into(),
+        text: "independent work".into(),
+        expected_draft_revision: None,
+    });
+    assert!(other.accepted, "{other:?}");
+    let other = other.session_id.unwrap();
+    wait(|| prompts(&fixture.control).len() == 2).await;
+    let mut subscription = engine.subscribe();
+    fs::write(
+        fixture
+            .control
+            .join(format!("finish-background-{conversation}")),
+        "",
+    )
+    .unwrap();
+
+    let (wake, request) = timeout(Duration::from_secs(10), async {
+        let mut started = None;
+        loop {
+            let event = subscription.events.recv().await.unwrap();
+            match event.update {
+                EngineUpdate::TurnChanged { session_id, turn }
+                    if session_id == session && turn.origin == TurnOrigin::Provider =>
+                {
+                    assert!(turn.user_message.is_none());
+                    assert_eq!(turn.status, TurnStatus::Working);
+                    assert!(
+                        turn.opening_notice
+                            .as_ref()
+                            .unwrap()
+                            .text
+                            .preview
+                            .contains("Fixture background command")
+                    );
+                    started = Some(turn.id);
+                }
+                EngineUpdate::RequestChanged {
+                    session_id,
+                    request: Some(request),
+                    ..
+                } if session_id == session => {
+                    assert_eq!(started.as_deref(), Some(request.turn_id.as_str()));
+                    break (started.unwrap(), request.id);
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("a durable provider Turn before an actionable request");
+    let control = engine.read_session_control(&session).unwrap();
+    assert_eq!(control.latest_turn.as_ref().unwrap().id, wake);
+    assert_eq!(control.pending_requests.len(), 1);
+    let independent = engine.read_session_control(&other).unwrap();
+    assert_eq!(
+        independent.latest_turn.as_ref().unwrap().origin,
+        TurnOrigin::User
+    );
+    assert_eq!(
+        independent.latest_turn.as_ref().unwrap().status,
+        TurnStatus::Working
+    );
+    assert!(independent.pending_requests.is_empty());
+    assert_eq!(
+        prompts(&fixture.control).len(),
+        2,
+        "Claude initiated the work"
+    );
+
+    fs::remove_file(fixture.control.join("leave-turn-active")).unwrap();
+    let queued = engine.dispatch(Command::QueueMessage {
+        command_id: "after-wake".into(),
+        session_id: session.clone(),
+        text: "the next user message".into(),
+        model_selection: control.summary.latest_model_selection,
+    });
+    assert!(queued.accepted, "{queued:?}");
+    let answer = engine.dispatch(Command::AnswerRequest {
+        command_id: "deny-wake-tool".into(),
+        session_id: session.clone(),
+        request_id: request,
+        option_id: "deny".into(),
+    });
+    assert!(answer.accepted, "{answer:?}");
+    wait_turn(&engine, &session, 3).await;
+    assert_eq!(prompts(&fixture.control).len(), 3);
+    let saved = engine.detail(&session).unwrap().session;
+    assert_eq!(saved.turns[1].id, wake);
+    assert_eq!(saved.turns[1].origin, TurnOrigin::Provider);
+    assert_eq!(saved.turns[1].status, TurnStatus::Completed);
+    assert_eq!(saved.turns[2].origin, TurnOrigin::User);
+    assert!(saved.items.iter().any(|item| item.turn_id == wake
+        && item.kind == ItemKind::AssistantMessage
+        && item.text == "Claude handled the background result."));
+    assert!(
+        saved
+            .items
+            .iter()
+            .all(|item| item.turn_id != wake || item.kind != ItemKind::UserMessage)
+    );
+
+    engine.shutdown().await;
+    drop(engine);
+    let reopened = fixture.open("claude");
+    let saved = reopened.detail(&session).unwrap().session;
+    assert_eq!(saved.turns[1].id, wake);
+    assert_eq!(saved.turns[1].origin, TurnOrigin::Provider);
+    reopened.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_admitted_claude_prompt_waits_through_a_wake_during_settings_acknowledgement() {
+    use sphyrna_contracts::{HistoryWindow, TurnOrigin};
+
+    let fixture = Fixture::new();
+    for file in ["background-tasks", "wake-background", "wake-approval"] {
+        fs::write(fixture.control.join(file), "").unwrap();
+    }
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    fs::write(fixture.control.join("hold-settings-acks"), "").unwrap();
+
+    select_model(&engine, &session, "raise-effort-for-wake", "haiku", "high");
+    follow(&engine, &session, "competing-user-turn");
+    wait(|| {
+        journal(&fixture.control, "turn-wire.jsonl")
+            .iter()
+            .any(|event| event["event"] == "settings-request")
+    })
+    .await;
+    fs::write(fixture.control.join("finish-background"), "").unwrap();
+    let read = || engine.read_session_control(&session).unwrap();
+    wait(|| !read().pending_requests.is_empty()).await;
+    let control = read();
+    let user = control.latest_turn.unwrap();
+    assert_eq!(user.origin, TurnOrigin::User);
+    assert!(user.user_message.is_some());
+    assert_eq!(control.pending_requests[0].turn_id, user.id);
+    assert_eq!(prompts(&fixture.control).len(), 1);
+
+    // The in-flight acknowledgement belongs to settings, not to either Turn.
+    fs::write(fixture.control.join("release-apply_flag_settings"), "").unwrap();
+    wait(|| {
+        journal(&fixture.control, "turn-wire.jsonl")
+            .iter()
+            .any(|event| event["event"] == "settings-ack")
+    })
+    .await;
+    let answer = engine.dispatch(Command::AnswerRequest {
+        command_id: "deny-leading-tool".into(),
+        session_id: session.clone(),
+        request_id: control.pending_requests[0].id.clone(),
+        option_id: "deny".into(),
+    });
+    assert!(answer.accepted, "{answer:?}");
+    wait_turn(&engine, &session, 2).await;
+    let history = engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(history.entries.len(), 2);
+    assert_eq!(history.entries[1].id, user.id);
+    assert_eq!(history.entries[1].status, TurnStatus::Completed);
+    assert_eq!(prompts(&fixture.control).len(), 2);
+    assert_eq!(prompts(&fixture.control)[1]["effort"], "high");
+    assert!(
+        !history.entries[1]
+            .final_assistant_message
+            .as_ref()
+            .unwrap()
+            .text
+            .preview
+            .contains("background result")
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_distinguishes_a_wake_at_prompt_write_from_the_user_result_without_echoes() {
+    use sphyrna_contracts::{HistoryWindow, TurnOrigin};
+
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("background-tasks"), "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+
+    fs::write(fixture.control.join("wake-before-user-init"), "").unwrap();
+    follow(&engine, &session, "prompt-racing-claude-wake");
+    wait_turn(&engine, &session, 2).await;
+    let history = engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    let turn = &history.entries[1];
+    assert_eq!(turn.origin, TurnOrigin::User);
+    assert_eq!(turn.status, TurnStatus::Completed, "{:?}", turn.error);
+    assert_eq!(
+        turn.user_message.as_ref().unwrap().text.preview,
+        "follow-up message"
+    );
+    assert!(
+        turn.final_assistant_message
+            .as_ref()
+            .unwrap()
+            .text
+            .preview
+            .starts_with("Hello, ")
+    );
+    assert_eq!(prompts(&fixture.control).len(), 2);
+    engine.shutdown().await;
+}

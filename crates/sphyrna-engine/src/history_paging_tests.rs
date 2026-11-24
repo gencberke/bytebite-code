@@ -3,6 +3,7 @@ use rusqlite::{Connection, params};
 
 fn turn(session: &str, position: u32) -> Turn {
     Turn {
+        origin: sphyrna_contracts::TurnOrigin::User,
         automatic_restart_chain: None,
         work_modes: None,
         id: format!("turn-{position}"),
@@ -889,7 +890,7 @@ fn current_v6_fixture_migrates_atomically_and_preserves_original_records() {
                 .connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 10);
+            assert_eq!(version, 11);
             for (id, payload) in payloads {
                 let original: Item = serde_json::from_str(&payload).unwrap();
                 assert_eq!(
@@ -1467,7 +1468,7 @@ fn genuine_runtime_v6_fixtures_preserve_records_and_question_receipts() {
                 .connection
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(actual_version, 10);
+            assert_eq!(actual_version, 11);
             let stored_summary: SessionSummary = serde_json::from_str(
                 &store
                     .connection
@@ -1564,6 +1565,7 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
         .unwrap();
     let value = page.entries.into_iter().find(|turn| turn.id == id).unwrap();
     Turn {
+        origin: sphyrna_contracts::TurnOrigin::User,
         automatic_restart_chain: None,
         work_modes: None,
         id: value.id,
@@ -1903,7 +1905,7 @@ fn v8_canonical_migration_preserves_genuine_v6_records_and_request_foreign_key()
             .connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, 11);
         for table in ["turns", "items"] {
             let exists: bool = store
                 .connection
@@ -2417,6 +2419,7 @@ fn indexed_recovery_pauses_settled_queues_and_preserves_empty_answer_uncertainty
     let (session, _, _) = populated(&mut store);
     let mut summary = store.summaries().unwrap().remove(0);
     summary.queue.entries.push(QueuedMessage {
+        background_task_id: None,
         attachments: None,
         work_modes: None,
         id: "queued".into(),
@@ -2497,6 +2500,7 @@ fn indexed_recovery_does_not_publish_summary_on_late_storage_failure() {
     populated(&mut store);
     let mut summary = store.summaries().unwrap().remove(0);
     summary.queue.entries.push(QueuedMessage {
+        background_task_id: None,
         attachments: None,
         work_modes: None,
         id: "queued".into(),
@@ -2555,7 +2559,7 @@ fn r5_j06_r3_existing_v8_recovery_refuses_corrupt_active_headers_atomically() {
             .connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 10);
+        assert_eq!(version, 11);
         let command: String = store
             .connection
             .query_row(
@@ -5831,6 +5835,7 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
             let mut summary = state.sessions[&session].summary.clone();
             let instance = summary.provider_instance.clone();
             summary.queue.entries.push(QueuedMessage {
+                background_task_id: None,
                 id: "queued-guidance".into(),
                 attachments: None,
                 text: "Keep original wording".into(),
@@ -6168,4 +6173,51 @@ async fn an_idle_runtime_ends_without_changing_the_settled_turn() {
         assert_eq!(saved.detail.turns.last().unwrap().id, turn_id);
         assert!(saved.detail.turns.last().unwrap().error.is_none());
     }
+}
+
+#[test]
+fn v10_history_migrates_with_implicit_user_origin_and_preserves_missing_message_errors() {
+    use sphyrna_contracts::TurnOrigin;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (session, original) = {
+        let mut store = HistoryStore::open(dir.path()).unwrap();
+        let (session, _, _) = populated(&mut store);
+        store.connection.execute_batch(
+            "UPDATE paging_turns SET header=json_remove(header,'$.origin'); PRAGMA user_version=10;",
+        ).unwrap();
+        let original: String = store
+            .connection
+            .query_row(
+                "SELECT header FROM paging_turns WHERE id='turn-0'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        (session, original)
+    };
+    let store = HistoryStore::open(dir.path()).unwrap();
+    let version: u32 = store
+        .connection
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 11);
+    let migrated: String = store
+        .connection
+        .query_row(
+            "SELECT header FROM paging_turns WHERE id='turn-0'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(migrated, original);
+    let user = store.read_one_turn(&session, "turn-0").unwrap();
+    assert_eq!(user.origin, TurnOrigin::User);
+    assert_eq!(user.user_message.unwrap().text.preview, "user 0");
+    assert!(user.opening_notice.is_none());
+
+    store.connection.execute_batch(
+        "DELETE FROM paging_items WHERE id='item-0'; UPDATE paging_turns SET user_item_id=NULL WHERE id='turn-0';",
+    ).unwrap();
+    assert!(store.read_one_turn(&session, "turn-0").is_err());
 }

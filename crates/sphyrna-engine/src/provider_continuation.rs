@@ -1,0 +1,204 @@
+//! Durable admission for provider-origin work.
+use super::{Engine, RuntimeTurn, State, background_task_store, id, now};
+use sphyrna_contracts::{
+    BackgroundTask, BackgroundTaskEnd, BackgroundTaskRecord, BackgroundTaskState, EntityUpdate,
+    Item, ItemKind, QueuedMessage, Turn, TurnOrigin, TurnStatus,
+};
+
+use sphyrna_provider::{ProviderControl, RuntimeGeneration};
+use tokio::sync::mpsc;
+
+pub(super) fn notice(task: &BackgroundTask) -> String {
+    format!("Background task ended: {}", task.label)
+}
+
+pub(super) fn enqueue(
+    state: &State,
+    session_id: &str,
+    record: &BackgroundTaskRecord,
+) -> Option<EntityUpdate> {
+    if state.deleting_sessions.contains(session_id) {
+        return None;
+    }
+    let session = state.sessions.get(session_id)?;
+    let latest = session.detail.turns.last()?;
+    let mut summary = session.summary.clone();
+    summary.queue = sphyrna_queue::without_stale_pause(&summary.queue);
+    summary.queue.entries.push(QueuedMessage {
+        id: id(),
+        background_task_id: Some(record.task.id.clone()),
+        text: notice(&record.task),
+        attachments: None,
+        work_modes: latest.work_modes.clone(),
+        model_selection: latest.model_selection.clone(),
+        runtime_mode: latest.runtime_mode.clone(),
+    });
+    if matches!(
+        latest.status,
+        TurnStatus::Stopping | TurnStatus::Interrupted | TurnStatus::Failed
+    ) {
+        summary.queue = sphyrna_queue::hold_waiting(
+            &summary.queue,
+            "The previous Turn did not complete normally",
+        );
+    }
+    Some(EntityUpdate::SessionChanged { session: summary })
+}
+
+pub(super) fn queued_prompt(state: &State, session: &str, task: &str) -> Result<String, String> {
+    let record = state
+        .store
+        .as_ref()
+        .ok_or("History is unavailable")?
+        .background_task_record(session, task)
+        .map_err(|error| error.to_string())?
+        .ok_or("The completed background task could not be found")?;
+    let BackgroundTaskState::Ended {
+        reason: BackgroundTaskEnd::Exited,
+        exit_code,
+        ..
+    } = record.task.state
+    else {
+        return Err("The background task has no confirmed exit".into());
+    };
+    let exit = exit_code.map_or_else(|| "unreported".into(), |code| code.to_string());
+    Ok(format!(
+        "A background task in this conversation finished. Continue the work in light of its result.\n\nTask: {}\nExit code: {exit}\nEarlier output bytes omitted: {}\nOutput tail:\n{}",
+        record.task.label, record.output.dropped_bytes, record.output.tail,
+    ))
+}
+
+pub(super) enum Admission {
+    Started(String, mpsc::UnboundedReceiver<ProviderControl>),
+    PromptWaiting,
+    Refused,
+}
+
+impl Engine {
+    pub(super) fn admit_provider_continuation(
+        &self,
+        session_id: &str,
+        generation: RuntimeGeneration,
+        task_id: &str,
+    ) -> Admission {
+        let Ok(mut state) = self.0.lock_state() else {
+            return Admission::Refused;
+        };
+        if state.closing
+            || Self::storage_failed(&state)
+            || state.deleting_sessions.contains(session_id)
+        {
+            return Admission::Refused;
+        }
+        let Some(runtime) = state
+            .runtime(session_id)
+            .filter(|runtime| runtime.shutdown.is_some() && runtime.generation == generation)
+        else {
+            return Admission::Refused;
+        };
+        if runtime.turn.is_some() {
+            return Admission::PromptWaiting;
+        }
+        let Some(attachment) = runtime.attachment.as_ref() else {
+            return Admission::Refused;
+        };
+        let Some(verified) = attachment.last_verified_turn.as_ref() else {
+            return Admission::Refused;
+        };
+        if attachment.tasks.continued.contains(task_id) {
+            return Admission::Refused;
+        }
+        let Some(store) = state.store.as_ref() else {
+            return Admission::Refused;
+        };
+        let record = match background_task_store::native_record(
+            store,
+            session_id,
+            &attachment.tasks.generation,
+            task_id,
+        ) {
+            Ok(Some(record)) if !record.task.state.is_live() => record,
+            Ok(_) => return Admission::Refused,
+            Err(error) => {
+                self.fail_storage_read(&mut state, &error);
+                return Admission::Refused;
+            }
+        };
+        let Some(session) = state.sessions.get(session_id) else {
+            return Admission::Refused;
+        };
+        if session
+            .detail
+            .turns
+            .last()
+            .is_none_or(|turn| turn.status.is_active())
+        {
+            return Admission::Refused;
+        }
+        let (Ok(position), Ok(first_item)) = (
+            u32::try_from(session.next_turn),
+            u32::try_from(session.next_item),
+        ) else {
+            return Admission::Refused;
+        };
+        let timestamp = now();
+        let turn_id = id();
+        let turn = Turn {
+            position,
+            id: turn_id.clone(),
+            origin: TurnOrigin::Provider,
+            automatic_restart_chain: None,
+            progress: None,
+            error: None,
+            failure_detail: None,
+            status: TurnStatus::Working,
+            started_at_ms: timestamp,
+            settled_at_ms: None,
+            ..verified.clone()
+        };
+        let item = Item {
+            position: first_item,
+            id: id(),
+            session_id: session_id.into(),
+            turn_id: turn_id.clone(),
+            kind: ItemKind::Notice,
+            text: notice(&record.task),
+            created_at_ms: timestamp,
+            completed: true,
+            attachments: None,
+            provider_reference: None,
+            work: None,
+        };
+        let mut summary = session.summary.clone();
+        summary.latest_turn_status = TurnStatus::Working;
+        summary.latest_model_selection = turn.model_selection.clone();
+        summary.last_activity_at_ms = timestamp;
+        let changes = vec![
+            EntityUpdate::TurnChanged {
+                session_id: session_id.into(),
+                turn,
+            },
+            EntityUpdate::ItemChanged {
+                session_id: session_id.into(),
+                item,
+            },
+            EntityUpdate::SessionChanged { session: summary },
+        ];
+        if !self.transition(&mut state, changes, None, true) {
+            return Admission::Refused;
+        }
+        let (controls, receive) = mpsc::unbounded_channel();
+        let runtime = state.runtime_mut(session_id).expect("admitted generation");
+        let attachment = runtime.attachment.as_mut().expect("admitted attachment");
+        attachment.quiet_since = None;
+        attachment.tasks.continued.insert(task_id.into());
+        runtime.turn = Some(RuntimeTurn {
+            controls,
+            id: turn_id.clone(),
+            final_usage: None,
+            started: true,
+        });
+        self.publish_control(&mut state, session_id.into(), true);
+        Admission::Started(turn_id, receive)
+    }
+}

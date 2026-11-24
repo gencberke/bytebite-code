@@ -83,6 +83,8 @@ impl From<String> for CommitError {
     }
 }
 
+const CURRENT_SCHEMA: u32 = 11;
+
 const SCHEMA: &str = "
 CREATE TABLE metadata (id INTEGER PRIMARY KEY CHECK(id=1), sequence INTEGER NOT NULL);
 INSERT INTO metadata VALUES (1, 0);
@@ -96,6 +98,19 @@ const RUNTIME_SCHEMA: &str = "CREATE TABLE owned_runtimes (id TEXT PRIMARY KEY, 
 const PROJECT_SCHEMA: &str = "CREATE TABLE projects (id TEXT PRIMARY KEY, root TEXT NOT NULL UNIQUE, position INTEGER NOT NULL, payload TEXT NOT NULL); PRAGMA user_version=4;";
 const SETTINGS_SCHEMA: &str = "CREATE TABLE settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL); PRAGMA user_version=5;";
 const RUNTIME_INSTANCE_SCHEMA: &str = "ALTER TABLE owned_runtimes ADD COLUMN provider_instance TEXT NOT NULL DEFAULT 'default'; PRAGMA user_version=6;";
+
+fn migrate_background_tasks(tx: &Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(super::background_task_store::SCHEMA)
+        .map_err(|error| error.to_string())?;
+    migrate_turn_origin(tx)
+}
+
+fn migrate_turn_origin(tx: &Transaction<'_>) -> Result<(), String> {
+    // Legacy headers and queue entries have implicit user origin. Publishing
+    // schema 11 prevents an older reader from dispatching a task as user work.
+    tx.pragma_update(None, "user_version", CURRENT_SCHEMA)
+        .map_err(|error| error.to_string())
+}
 
 impl HistoryStore {
     pub fn memory() -> Result<Self, String> {
@@ -166,9 +181,9 @@ impl HistoryStore {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(|e| e.to_string())?;
-        if version > 10 {
+        if version > CURRENT_SCHEMA {
             return Err(format!(
-                "History schema {version} is newer than supported schema 10"
+                "History schema {version} is newer than supported schema {CURRENT_SCHEMA}"
             ));
         }
         if version == 0 {
@@ -254,8 +269,7 @@ impl HistoryStore {
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
-            tx.execute_batch(super::background_task_store::SCHEMA)
-                .map_err(|e| e.to_string())?;
+            migrate_background_tasks(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 2 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -271,8 +285,7 @@ impl HistoryStore {
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
-            tx.execute_batch(super::background_task_store::SCHEMA)
-                .map_err(|e| e.to_string())?;
+            migrate_background_tasks(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 3 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -286,8 +299,7 @@ impl HistoryStore {
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
-            tx.execute_batch(super::background_task_store::SCHEMA)
-                .map_err(|e| e.to_string())?;
+            migrate_background_tasks(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 4 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -299,8 +311,7 @@ impl HistoryStore {
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
-            tx.execute_batch(super::background_task_store::SCHEMA)
-                .map_err(|e| e.to_string())?;
+            migrate_background_tasks(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 5 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -310,8 +321,7 @@ impl HistoryStore {
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
-            tx.execute_batch(super::background_task_store::SCHEMA)
-                .map_err(|e| e.to_string())?;
+            migrate_background_tasks(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 6 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
@@ -319,28 +329,28 @@ impl HistoryStore {
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
-            tx.execute_batch(super::background_task_store::SCHEMA)
-                .map_err(|e| e.to_string())?;
+            migrate_background_tasks(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 7 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             super::history_canonical::migrate(&tx)?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
-            tx.execute_batch(super::background_task_store::SCHEMA)
-                .map_err(|e| e.to_string())?;
+            migrate_background_tasks(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 8 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             tx.execute_batch(super::attachments::SCHEMA)
                 .map_err(|e| e.to_string())?;
-            tx.execute_batch(super::background_task_store::SCHEMA)
-                .map_err(|e| e.to_string())?;
+            migrate_background_tasks(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         } else if version == 9 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
-            tx.execute_batch(super::background_task_store::SCHEMA)
-                .map_err(|e| e.to_string())?;
+            migrate_background_tasks(&tx)?;
+            tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 10 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            migrate_turn_origin(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         }
         // Unsent drafts are scoped to an application run. Queued and
@@ -1000,7 +1010,7 @@ mod tests {
                     .connection
                     .pragma_query_value(None, "user_version", |r| r.get(0))
                     .unwrap();
-                assert_eq!(version, 10);
+                assert_eq!(version, CURRENT_SCHEMA);
             }
         }
     }
@@ -1068,7 +1078,7 @@ mod tests {
                     .connection
                     .pragma_query_value(None, "user_version", |r| r.get(0))
                     .unwrap();
-                assert_eq!(migrated, 10);
+                assert_eq!(migrated, CURRENT_SCHEMA);
             }
         }
     }
@@ -1152,7 +1162,7 @@ mod tests {
                 .connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 10);
+            assert_eq!(version, CURRENT_SCHEMA);
             for table in ["projection", "events", "effects"] {
                 assert!(
                     store

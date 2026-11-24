@@ -25,6 +25,7 @@ mod measurement_store;
 mod model_memory;
 mod organization;
 mod provider_checks;
+mod provider_continuation;
 mod provider_ingest;
 mod provider_maintenance;
 mod provider_profiles;
@@ -2352,6 +2353,7 @@ impl Engine {
                             } = self.start_turn(
                                 &state,
                                 NewTurn {
+                                    opening_notice: None,
                                     session_id: session_id.clone(),
                                     turn_position: 0,
                                     item_position: 0,

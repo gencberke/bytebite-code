@@ -63,7 +63,7 @@ export function QueuedMessages({
               ) : message.settingsLabel ? (
                 <span className="max-w-2/5 shrink-0 truncate text-chat-foreground-faint">{message.settingsLabel}</span>
               ) : null}
-              {canSteer && !message.attachments?.length ? (
+              {canSteer && message.canSteer !== false && !message.attachments?.length ? (
                 <Button variant="ghost" size="xs" onClick={() => onSteer(message.id)}>
                   <CornerDownRight />
                   Steer

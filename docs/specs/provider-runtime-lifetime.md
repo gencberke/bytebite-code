@@ -267,8 +267,31 @@ attachment is retired for prompting. Its existing tasks can finish, be read,
 or be stopped. Queued user work starts after cleanup on a fresh attachment.
 This uses the scopes already approved by the user and does not add a grant.
 
-Provider-origin Turns, the shared Codex process and the task interface close in
-their own slices.
+### Slice 6 engine and history
+
+A Claude task notification identifies the ended task. The attachment waits for
+evidence that a root run began, such as initialization, root model output, a
+blocking Request or a task-origin result reporting model work. It carries the
+first frame into the new Turn only after the engine commits the Turn and its
+notice on that Session and generation. If a user Turn has already been admitted,
+Claude's leading work can be handled on that Turn while the adapter keeps its
+own settlement separate from the user's prompt result.
+
+Explicit Codex command completion or failure can create a queue entry. The
+same transaction records the first confirmed exit and appends its continuation
+behind the existing queue. A task Stop prevents this entry even if completion
+races the stop acknowledgement. A roster disappearance alone cannot queue work.
+Dispatch reads the saved task's label, exit code if available, and bounded output
+tail, then commits queue removal, the provider-origin Turn and its notice before
+sending. A retired attachment closes before dispatch. An already queued entry
+survives restart under the ordinary queue hold.
+
+History without an origin field decodes as user-origin. The overview of a
+provider-origin Turn carries its opening notice in place of a user message.
+Startup interrupts an unfinished provider-origin Turn without offering to
+repeat it; automatic restart continuation applies to eligible user-origin Turns.
+
+The shared Codex process and the task interface close in their own slices.
 
 ## Open questions
 

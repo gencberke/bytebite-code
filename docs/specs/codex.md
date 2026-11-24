@@ -143,6 +143,12 @@ that uncertainty visible and retire the dead response path. Do not retry it on a
 new runtime or report execution success from the local click alone. Late native
 events cannot reopen a settled Turn or make a closed Request answerable.
 
+The first explicit terminal event for a tracked background command that
+completed or failed can enqueue a [provider-origin continuation](provider-runtime-lifetime.md#continuation).
+The provider input gives the label, reported exit code and retained output.
+The queue honors holds and any required attachment replacement. An absent
+roster entry, a stopped task and loss or Quit create no follow-up.
+
 ### Command actions
 
 Codex reports `commandActions` with each `commandExecution` (GEN-212). When every

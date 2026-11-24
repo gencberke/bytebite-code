@@ -123,6 +123,7 @@ pub struct HistoryItem {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnOverview {
+    pub origin: super::TurnOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub progress: Option<TurnProgress>,
@@ -143,7 +144,10 @@ pub struct TurnOverview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub failure_detail: Option<String>,
-    pub user_message: HistoryItem,
+    pub user_message: Option<HistoryItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub opening_notice: Option<HistoryItem>,
     pub final_assistant_message: Option<HistoryItem>,
     pub item_count: u32,
     pub request_count: u32,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import type { HistoryReader } from '../src/app-source/history-reader'
-import type { HistoryItem, HistoryTextValue, TurnOverview } from '../src/generated/contracts'
+import type { HistoryItem, HistoryItemCollection, HistoryTextValue, TurnOverview } from '../src/generated/contracts'
 
 const text = (id: string, preview: string, revision = '1'): HistoryTextValue => ({
   preview,
@@ -73,6 +73,7 @@ test('settlement moves the authoritative reply beneath kept content with its bod
   const entries = [userMessage, reply, later, empty]
   const turn: TurnOverview = {
     id: 'turn',
+    origin: 'user',
     sessionId: 'session',
     position: 0,
     status: 'working',
@@ -94,7 +95,7 @@ test('settlement moves the authoritative reply beneath kept content with its bod
   }
   let reads = 0
   const reader = {
-    async items() {
+    async items(_: string, __: string, collection: HistoryItemCollection) {
       reads++
       return {
         epoch: 'epoch',
@@ -102,7 +103,7 @@ test('settlement moves the authoritative reply beneath kept content with its bod
         sessionId: 'session',
         parentId: 'turn',
         collectionRevision: null,
-        entries,
+        entries: collection === 'notices' ? entries.filter((row) => row.kind === 'notice') : entries,
         beforeCursor: null,
         afterCursor: null,
         hasOlder: false,
@@ -124,6 +125,7 @@ test('settlement moves the authoritative reply beneath kept content with its bod
   const history = newHistory()
   const resumed = newHistory()
   const replacement = newHistory('new epoch')
+  const providerHistory = newHistory()
   const container = document.getElementById('root')!
   const root = createRoot(container)
   const clock = { now: () => 1000, subscribe: () => () => {} }
@@ -204,11 +206,25 @@ test('settlement moves the authoritative reply beneath kept content with its bod
     assert.equal(markdown().textContent, 'Replacement history')
     assert.ok(markdown() !== body, 'a new engine epoch with matching IDs mounts its own answer')
     assert.equal(reads, previousReads, 'a cold answer needs no work page')
+
+    const openingNotice: HistoryItem = {
+      ...item('task-notice', 0, 'Background task ended: Run checks', true),
+      kind: 'notice'
+    }
+    entries.push(openingNotice, { ...item('other-notice', 4, 'Work detail', true), kind: 'notice' })
+    await show({ ...settled, origin: 'provider', userMessage: null, openingNotice, noticeCount: 2 }, providerHistory)
+    assert.equal(row('user'), null)
+    assert.equal(container.querySelectorAll('[data-item-id="task-notice"]').length, 1)
+    assert.equal(row('task-notice')!.textContent, 'Background task ended: Run checks')
+    assert.ok(row('task-notice')!.compareDocumentPosition(bar()) & window.Node.DOCUMENT_POSITION_FOLLOWING)
+    assert.ok(row('other-notice'))
+    assert.ok(markdown())
   } finally {
     await React.act(async () => root.unmount())
     history.close()
     resumed.close()
     replacement.close()
+    providerHistory.close()
     for (const [name, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor)
       else Reflect.deleteProperty(globalThis, name)

@@ -31,6 +31,7 @@ const turn = (position) =>
     modelEffort: null,
     runtimeMode: value('mode'),
     error: null,
+    origin: 'user',
     userMessage: { id: `user-${position}`, text: value(`text-${position}`), work: null },
     finalAssistantMessage: null
   })

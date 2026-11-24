@@ -27,7 +27,9 @@ pub(super) struct RuntimeTasks {
     pub stop_all_pending: bool,
     output_requests: HashMap<String, Instant>,
     pub final_outputs: HashSet<String>,
+    pub continued: HashSet<String>,
     stop_attempts: HashMap<String, String>,
+    stop_requested: HashSet<String>,
     missing: HashMap<String, String>,
 }
 
@@ -40,7 +42,9 @@ impl RuntimeTasks {
             stop_all_pending: false,
             output_requests: HashMap::new(),
             final_outputs: HashSet::new(),
+            continued: HashSet::new(),
             stop_attempts: HashMap::new(),
+            stop_requested: HashSet::new(),
             missing: HashMap::new(),
         }
     }
@@ -190,6 +194,7 @@ impl Engine {
             return;
         };
         let durable_generation = attachment.tasks.generation.clone();
+        let mut continuation = false;
         let result = match event {
             BackgroundEvent::FinalOutputSettled { id } => {
                 self.release_final_output_pin(&mut state, session, generation, &id);
@@ -211,8 +216,23 @@ impl Engine {
                 id,
                 exit_code,
                 stopped,
+                request_continuation,
             } => {
+                let user_stopped = attachment.tasks.stop_requested.remove(&id);
                 self.change_background_record(&state, session, &durable_generation, &id, |record| {
+                    // A roster omission can precede the explicit terminal. Only the
+                    // first confirmed exit of an unstopped task can enqueue work.
+                    continuation = request_continuation
+                        && !stopped
+                        && !user_stopped
+                        && matches!(
+                            record.task.state,
+                            BackgroundTaskState::Running
+                                | BackgroundTaskState::Ended {
+                                    reason: BackgroundTaskEnd::Unknown,
+                                    ..
+                                }
+                        );
                     match &mut record.task.state {
                         BackgroundTaskState::Ended {
                             reason,
@@ -248,6 +268,7 @@ impl Engine {
                 })
             }
             BackgroundEvent::StopConfirmed { id, awaits_output } => {
+                attachment.tasks.stop_requested.remove(&id);
                 let result = self.change_background_record(
                     &state,
                     session,
@@ -286,6 +307,15 @@ impl Engine {
                 })
             }
         };
+        let result = result.map(|mut updates| {
+            if continuation
+                && let Some(EntityUpdate::BackgroundTaskChanged { record, .. }) = updates.first()
+                && let Some(queue) = super::provider_continuation::enqueue(&state, session, record)
+            {
+                updates.push(queue);
+            }
+            updates
+        });
         self.commit_background_updates(&mut state, session, result);
     }
 
@@ -396,6 +426,9 @@ impl Engine {
             Ok(_) => return,
             Err(error) => return self.fail_storage_read(state, &error),
         };
+        let dispatch = updates.iter().any(|update| {
+            matches!(update, EntityUpdate::SessionChanged { session } if !session.queue.paused)
+        });
         let ended_tasks: Vec<_> = updates
             .iter()
             .filter_map(|update| match update {
@@ -460,7 +493,11 @@ impl Engine {
             attachment.live_tasks = running as usize;
             if changed {
                 self.background_pin_changed(state, session);
+                return;
             }
+        }
+        if dispatch && !state.runtime_blocks(session) {
+            self.schedule_queue(state, session.into());
         }
     }
 
@@ -608,6 +645,7 @@ impl Engine {
         };
         for provider_id in tasks {
             let attempt = id();
+            attachment.tasks.stop_requested.insert(provider_id.clone());
             attachment
                 .tasks
                 .stop_attempts

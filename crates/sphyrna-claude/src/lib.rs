@@ -17,13 +17,14 @@ use async_trait::async_trait;
 use runtime::Runtime;
 use serde_json::{Value, json};
 use sphyrna_contracts::{
-    InteractionMode, ItemKind, ModelInfo, ProviderAvailability, ProviderCapabilities, ToolAction,
-    WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
+    InteractionMode, ItemKind, ModelInfo, ModelSelection, ProviderAvailability,
+    ProviderCapabilities, ToolAction, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes,
+    WorkStatus,
 };
 use sphyrna_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
-    execution::FollowupSettings,
+    execution::{FollowupSettings, RuntimeActivity},
     protocol::{Outcome, ProviderEvent},
 };
 use sphyrna_runtime::{Job, ProbeFailure, ProviderExecutable, with_cleanup_error};
@@ -652,6 +653,7 @@ impl Provider for ClaudeProvider {
             version: v,
             catalog: Value::Null,
             prompted: false,
+            verified_settings: None,
         }))
     }
 }
@@ -665,6 +667,7 @@ struct AttachedRuntime {
     catalog: Value,
     settings: turn_settings::Applied,
     prompted: bool,
+    verified_settings: Option<(ModelSelection, Mode)>,
 }
 
 #[async_trait]
@@ -701,6 +704,7 @@ impl ProviderRuntime for AttachedRuntime {
         &mut self,
         request: &TurnRequest,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<FollowupSettings, String> {
         let mode = Mode::selected(request.work_modes.as_ref(), self.launch_mode)?;
         if mode.tool_restrictions() != self.launch_mode.tool_restrictions() {
@@ -709,15 +713,32 @@ impl ProviderRuntime for AttachedRuntime {
                 mode.reported()
             )));
         }
-        self.settings
-            .apply(
-                &mut self.runtime,
-                &self.catalog,
-                &request.model_selection,
-                mode,
-                controls,
-            )
-            .await
+        use runtime::SettingResponse;
+        loop {
+            if self.runtime.check_for_wake().await?
+                && let Some(end) = self.absorb_wake(controls, events).await?
+            {
+                return Ok(end);
+            }
+            match self
+                .settings
+                .apply(
+                    &mut self.runtime,
+                    &self.catalog,
+                    &request.model_selection,
+                    mode,
+                    controls,
+                )
+                .await?
+            {
+                SettingResponse::Ready => return Ok(FollowupSettings::Ready),
+                SettingResponse::Interrupted => return Ok(FollowupSettings::Interrupted),
+                SettingResponse::Rejected(message) => {
+                    return Ok(FollowupSettings::Rejected(message));
+                }
+                SettingResponse::Wake => continue,
+            }
+        }
     }
 
     async fn send_turn(
@@ -733,8 +754,16 @@ impl ProviderRuntime for AttachedRuntime {
         result
     }
 
-    async fn wait_for_exit(&mut self) -> String {
-        self.runtime.wait_for_exit().await
+    async fn wait_for_activity(&mut self) -> RuntimeActivity {
+        self.runtime.wait_for_activity().await
+    }
+
+    async fn continue_turn(
+        &mut self,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Option<TurnEnd>, String> {
+        self.read_wake(false, controls, events).await
     }
 
     async fn failure_detail(&mut self) -> Option<String> {
@@ -750,6 +779,69 @@ impl ProviderRuntime for AttachedRuntime {
             .map_err(|e| format!("Claude cleanup failed: {e}"))
     }
 }
+impl AttachedRuntime {
+    async fn read_wake(
+        &mut self,
+        leading: bool,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Option<TurnEnd>, String> {
+        let (selection, mode) = self
+            .verified_settings
+            .clone()
+            .ok_or("Claude continuation has no verified settings")?;
+        let frame = self
+            .runtime
+            .take_wake_frame()
+            .ok_or("Claude continuation has no start frame")?;
+        self.runtime.playing_wake = true;
+        self.runtime.task_origin_active = true;
+        let result = read_turn(
+            self,
+            ClaudeTurn {
+                selection: &selection,
+                mode,
+                fresh: false,
+                prompt: None,
+                first_frame: Some(frame),
+                leading,
+            },
+            controls,
+            events,
+        )
+        .await;
+        self.runtime.task_origin_active = false;
+        self.runtime.playing_wake = false;
+        result
+    }
+
+    /// The user won admission while Claude was waking. Handle that leading
+    /// work on the same Turn, then write the user's still-unsent prompt.
+    async fn absorb_wake(
+        &mut self,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Option<FollowupSettings>, String> {
+        match self.read_wake(true, controls, events).await? {
+            Some(end) if end.retain_runtime => match end.outcome {
+                Outcome::Completed => Ok(None),
+                Outcome::Interrupted => Ok(Some(FollowupSettings::Interrupted)),
+                Outcome::Failed { message, .. } => {
+                    let _ = events.send(ProviderEvent::ItemUpdated {
+                        completed: true,
+                        reference: format!("claude-wake-failed:{}", Uuid::new_v4()),
+                        item_kind: ItemKind::Notice,
+                        text: message,
+                        work: None,
+                    });
+                    Ok(None)
+                }
+            },
+            _ => Err("Claude ended before the user's prompt was sent".into()),
+        }
+    }
+}
+
 fn verify_init(
     frame: &Value,
     workspace: &Path,
@@ -799,32 +891,85 @@ async fn run_turn(
     controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
     events: &mpsc::UnboundedSender<ProviderEvent>,
 ) -> Result<Option<TurnEnd>, String> {
+    let fresh = !attached.prompted && attached.launch.conversation_reference.is_none();
+    let mode = Mode::selected(request.work_modes.as_ref(), attached.launch_mode)?;
+    let selection = &request.model_selection;
+    turn_settings::resolve(&attached.catalog, selection)?;
+    if !attached.settings.matches(selection, mode) {
+        return Err("Claude settings were not acknowledged before this Turn".into());
+    }
+    while attached.runtime.check_for_wake().await? {
+        if attached.absorb_wake(controls, events).await?.is_some() {
+            return Ok(Some(Outcome::Interrupted.into()));
+        }
+    }
+    // A fresh prompt uuid per Turn lets Claude Code echo it on its frames.
+    let prompt = prompt_result::Prompt::new();
+    attached.runtime.write(&json!({"type":"user","uuid":prompt.uuid(),"message":{"role":"user","content":attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null})).await?;
+    attached.runtime.task_origin_active = true;
+    read_turn(
+        attached,
+        ClaudeTurn {
+            selection,
+            mode,
+            fresh,
+            prompt: Some(prompt),
+            first_frame: None,
+            leading: false,
+        },
+        controls,
+        events,
+    )
+    .await
+}
+
+struct ClaudeTurn<'a> {
+    selection: &'a ModelSelection,
+    mode: Mode,
+    fresh: bool,
+    prompt: Option<prompt_result::Prompt>,
+    first_frame: Option<Value>,
+    leading: bool,
+}
+
+async fn read_turn(
+    attached: &mut AttachedRuntime,
+    turn: ClaudeTurn<'_>,
+    controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+) -> Result<Option<TurnEnd>, String> {
     let AttachedRuntime {
         runtime: rt,
         launch,
         reference,
-        launch_mode,
         catalog,
-        settings,
-        prompted,
+        verified_settings,
         ..
     } = attached;
-    let fresh = !*prompted && launch.conversation_reference.is_none();
-    let mode = Mode::selected(request.work_modes.as_ref(), *launch_mode)?;
+    let ClaudeTurn {
+        selection,
+        mode,
+        fresh,
+        mut prompt,
+        mut first_frame,
+        leading,
+    } = turn;
     let reference = reference.as_str();
-    let selection = &request.model_selection;
     let resolved = turn_settings::resolve(catalog, selection)?;
-    if !settings.matches(selection, mode) {
-        return Err("Claude settings were not acknowledged before this Turn".into());
+    let autonomous = prompt.is_none();
+    // A continuation inherits the already-verified attachment. Some versions
+    // send another init before model frames, while a request can come first.
+    let mut saw_init = false;
+    let mut init_may_be_wake = false;
+    let mut permit_user_init = false;
+    if autonomous && !leading {
+        let _ = events.send(ProviderEvent::ModelResolved {
+            model: resolved.into(),
+        });
     }
-    // A fresh prompt uuid per Turn lets Claude Code echo it on this prompt's frames.
-    rt.drain_before_prompt().await?;
-    let mut prompt = prompt_result::Prompt::new();
-    rt.write(&json!({"type":"user","uuid":prompt.uuid(),"message":{"role":"user","content":attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null})).await?;
-    rt.task_origin_active = true;
     // Whether a completed root reply reached the Turn; streaming alone is provisional.
     let mut answered = false;
-    let mut verified = false;
+    let mut verified = autonomous;
     let mut pending = request::Requests::new();
     let mut submitted: HashMap<String, request::Submitted> = HashMap::new();
     let mut seen = HashSet::new();
@@ -853,7 +998,12 @@ async fn run_turn(
             control=controls.recv(), if !stopping => Incoming::Control(control),
             _=async {if let Some(d)=deadline {time::sleep_until(d).await} else {std::future::pending::<()>().await}}, if stopping => Incoming::Deadline,
             _=time::sleep_until(startup_deadline), if !verified && !stopping => Incoming::StartupDeadline,
-            frame=rt.read()=>Incoming::Frame(frame),
+            frame=async {
+                match first_frame.take() {
+                    Some(frame) => Ok(frame),
+                    None => rt.read().await,
+                }
+            }=>Incoming::Frame(frame),
             _=monitor.tick(), if exit_deadline.is_none() => Incoming::Monitor,
             _=async {if let Some(d)=exit_deadline {time::sleep_until(d).await} else {std::future::pending::<()>().await}}, if exit_deadline.is_some() => Incoming::ExitDeadline,
         };
@@ -959,7 +1109,21 @@ async fn run_turn(
                     }
                 };
                 let kind = frame["type"].as_str().unwrap_or("");
-                prompt.observe(&frame);
+                if let Some(prompt) = &mut prompt {
+                    prompt.observe(&frame);
+                }
+                if autonomous
+                    && (frame["session_id"]
+                        .as_str()
+                        .is_some_and(|id| id != reference)
+                        || prompt_result::has_prompt_echo(&frame)
+                        || frame["origin"]["kind"] == "human")
+                {
+                    if kind == "control_request" {
+                        rt.refuse_idle_request(&frame).await?;
+                    }
+                    continue;
+                }
                 // Account-wide usage, independent of this Turn's verification.
                 if kind == usage_limits::EVENT_TYPE {
                     if let Some(update) = usage_limits::update(&frame) {
@@ -973,9 +1137,30 @@ async fn run_turn(
                         && frame["subtype"] == "success"
                         && !prompt_result::interrupted(&frame)
                         && failed.is_none();
-                    match prompt.owner(&frame, reference) {
+                    let owner = prompt
+                        .as_ref()
+                        .map_or(prompt_result::Owner::Turn, |p| p.owner(&frame, reference));
+                    // Claude may start a wake in the gap between our last
+                    // idle read and its receipt of a follow-up prompt.
+                    let preceding_wake = (init_may_be_wake
+                        || (!autonomous && !saw_init && rt.tasks.has_wake_candidate()))
+                        && prompt_result::task_notification(&frame)
+                        && frame["num_turns"].as_u64().is_some_and(|count| count > 0)
+                        && !prompt_result::has_prompt_echo(&frame)
+                        && frame["session_id"].as_str() == Some(reference);
+                    if preceding_wake && !stopping {
+                        permit_user_init = true;
+                        rt.tasks.clear_wake_candidate();
+                        continue;
+                    }
+                    match owner {
                         // A background task notification or another prompt settles nothing here.
-                        prompt_result::Owner::OtherPrompt => continue,
+                        prompt_result::Owner::OtherPrompt => {
+                            if prompt_result::task_notification(&frame) {
+                                rt.tasks.clear_wake_candidate();
+                            }
+                            continue;
+                        }
                         prompt_result::Owner::OtherConversation if stopping => {
                             return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                         }
@@ -991,9 +1176,10 @@ async fn run_turn(
                     // A completion racing Stop remains a completion; anything else is the interruption.
                     if prompt_result::interrupted(&frame)
                         || (stopping
-                            && !(verified
-                                && completed
-                                && prompt_result::confirmed_completion(&frame)))
+                            && (leading
+                                || !(verified
+                                    && completed
+                                    && prompt_result::confirmed_completion(&frame))))
                     {
                         return Ok(Some(Outcome::Interrupted.into()));
                     }
@@ -1046,7 +1232,16 @@ async fn run_turn(
                         let reference = unfinished
                             .filter(|_| item_kind == ItemKind::AssistantMessage)
                             .map(str::to_owned)
-                            .unwrap_or_else(|| format!("claude-result:{}", prompt.uuid()));
+                            .unwrap_or_else(|| {
+                                format!(
+                                    "claude-result:{}",
+                                    prompt
+                                        .as_ref()
+                                        .map(|p| p.uuid())
+                                        .or_else(|| frame["uuid"].as_str())
+                                        .unwrap_or("continuation")
+                                )
+                            });
                         let _ = events.send(ProviderEvent::ItemUpdated {
                             completed: true,
                             reference,
@@ -1078,6 +1273,11 @@ async fn run_turn(
                         }
                         final_usage = turn_progress::result_usage(&frame, fresh, completed);
                     }
+                    if leading {
+                        for reference in seen {
+                            let _ = events.send(ProviderEvent::RequestExpired { reference });
+                        }
+                    }
                     return Ok(Some(TurnEnd {
                         outcome,
                         usage: final_usage,
@@ -1089,11 +1289,18 @@ async fn run_turn(
                 }
                 if matches!(kind, "assistant" | "stream_event" | "user")
                     && turn_progress::root(&frame)
-                    && prompt.owner(&frame, reference) != prompt_result::Owner::Turn
+                    && prompt
+                        .as_ref()
+                        .is_some_and(|p| p.owner(&frame, reference) != prompt_result::Owner::Turn)
                 {
                     continue;
                 }
                 if kind == "system" && frame["subtype"] == "init" {
+                    if let Some(prompt) = &prompt
+                        && prompt.owner(&frame, reference) == prompt_result::Owner::OtherPrompt
+                    {
+                        continue;
+                    }
                     if let Err(error) = verify_init(
                         &frame,
                         &launch.workspace,
@@ -1105,13 +1312,33 @@ async fn run_turn(
                         let _ = rt.write(&json!({"type":"control_request","request_id":"sphyrna:interrupt","request":{"subtype":"interrupt"}})).await;
                         return Err(error);
                     }
-                    if verified {
-                        return Err("Claude sent duplicate initialization".into());
+                    if saw_init {
+                        if !permit_user_init {
+                            return Err("Claude sent duplicate initialization".into());
+                        }
+                        for reference in seen.drain() {
+                            let _ = events.send(ProviderEvent::RequestExpired { reference });
+                        }
+                        pending.clear();
+                        submitted.clear();
+                        streams = stream::Streams::default();
+                        answered = false;
+                        usage = turn_progress::Usage::default();
+                        tasks = turn_progress::Tasks::default();
+                        tools.clear();
+                        permit_user_init = false;
                     }
+                    saw_init = true;
+                    init_may_be_wake = !autonomous
+                        && rt.tasks.has_wake_candidate()
+                        && !prompt_result::has_prompt_echo(&frame);
                     verified = true;
-                    let _ = events.send(ProviderEvent::ModelResolved {
-                        model: resolved.to_owned(),
-                    });
+                    *verified_settings = Some((selection.clone(), mode));
+                    if !leading {
+                        let _ = events.send(ProviderEvent::ModelResolved {
+                            model: resolved.to_owned(),
+                        });
+                    }
                     if fresh {
                         let _ = events.send(ProviderEvent::ConversationConfirmed {
                             reference: reference.into(),
@@ -1131,6 +1358,17 @@ async fn run_turn(
                         mode.reported(),
                         reported
                     ));
+                }
+                if kind == "control_request"
+                    && (frame["session_id"]
+                        .as_str()
+                        .is_some_and(|id| id != reference)
+                        || prompt.as_ref().is_some_and(|p| {
+                            p.owner(&frame, reference) == prompt_result::Owner::OtherPrompt
+                        }))
+                {
+                    rt.refuse_idle_request(&frame).await?;
+                    continue;
                 }
                 let native = &frame["request"];
                 let is_elicitation =

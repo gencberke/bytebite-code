@@ -1,7 +1,10 @@
-use crate::{Mode, runtime::Runtime};
+use crate::{
+    Mode,
+    runtime::{Runtime, SettingResponse},
+};
 use serde_json::{Value, json};
 use sphyrna_contracts::ModelSelection;
-use sphyrna_provider::{ProviderControl, execution::FollowupSettings};
+use sphyrna_provider::ProviderControl;
 use tokio::sync::mpsc;
 
 pub(super) fn resolve<'a>(
@@ -61,20 +64,19 @@ impl Applied {
         selection: &ModelSelection,
         mode: Mode,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
-    ) -> Result<FollowupSettings, String> {
+    ) -> Result<SettingResponse, String> {
         if self.matches(selection, mode) {
-            return Ok(FollowupSettings::Ready);
+            return Ok(SettingResponse::Ready);
         }
         let resolved = match resolve(catalog, selection) {
             Ok(resolved) => resolved,
-            Err(error) => return Ok(FollowupSettings::Rejected(error)),
+            Err(error) => return Ok(SettingResponse::Rejected(error)),
         };
         let effort = selection
             .effort
             .as_deref()
             .expect("selection was validated");
         let permission_mode = mode.reported();
-        runtime.drain_before_prompt().await?;
         for (applied, requested, setting, request) in [
             (
                 &mut self.model,
@@ -105,10 +107,10 @@ impl Applied {
                 .acknowledge_setting(setting, requested, request, controls)
                 .await?
             {
-                FollowupSettings::Ready => *applied = Some(requested.into()),
+                SettingResponse::Ready => *applied = Some(requested.into()),
                 end => return Ok(end),
             }
         }
-        Ok(FollowupSettings::Ready)
+        Ok(SettingResponse::Ready)
     }
 }

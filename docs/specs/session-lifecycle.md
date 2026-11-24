@@ -20,6 +20,9 @@ Turn Stop leaves tracked background tasks running. Their state and output are
 Session-owned and remain readable after the originating Turn leaves the history
 window. Task Stop, runtime loss and Quit follow the
 [background task lifecycle](provider-runtime-lifetime.md#background-tasks).
+A [provider-origin Turn](provider-runtime-lifetime.md#continuation) uses the
+same Stop, Request and settlement path once its task notice and Turn are saved.
+Its overview has an origin and an opening notice, with no user message.
 
 A healthy attachment stays ready across Turns under the [runtime lifetime
 rules](provider-runtime-lifetime.md#runtime-and-attachment). A quiet attachment

@@ -68,6 +68,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
             }
             queue = without_stale_pause(&queue);
             queue.entries.push(QueuedMessage {
+                background_task_id: None,
                 attachments,
                 work_modes: input.work_modes.cloned(),
                 id: entry_id,

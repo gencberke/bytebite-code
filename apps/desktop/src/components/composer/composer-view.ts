@@ -80,6 +80,7 @@ export type AttachmentView = {
 }
 
 export type QueuedMessageView = {
+  canSteer?: boolean
   id: string
   text: string
   attachments?: AttachmentView[]

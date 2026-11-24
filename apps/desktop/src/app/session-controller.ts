@@ -354,7 +354,8 @@ export class SessionController {
         const candidates: { value: HistoryTextValue; sequence: number }[] = []
         for (const turn of view.turns.entries()) {
           const sequence = view.turns.sequenceFor(turn.id) ?? 0
-          candidates.push({ value: turn.userMessage.text, sequence })
+          const opening = turn.userMessage ?? turn.openingNotice
+          if (opening) candidates.push({ value: opening.text, sequence })
           if (turn.finalAssistantMessage) candidates.push({ value: turn.finalAssistantMessage.text, sequence })
         }
         if (anchor?.turnId && anchor.itemId) {
@@ -493,7 +494,12 @@ export class SessionController {
         }
         if (anchor?.turnId && anchor.itemId) {
           const turn = view.turns.entry(anchor.turnId)
-          if (turn && turn.userMessage.id !== anchor.itemId && turn.finalAssistantMessage?.id !== anchor.itemId) {
+          if (
+            turn &&
+            turn.userMessage?.id !== anchor.itemId &&
+            turn.openingNotice?.id !== anchor.itemId &&
+            turn.finalAssistantMessage?.id !== anchor.itemId
+          ) {
             const items = view.items(turn.id, 'all')
             const active = turn.status === 'working' || turn.status === 'stopping'
             // A removed nested anchor falls back within its surviving parent,

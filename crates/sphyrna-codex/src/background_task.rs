@@ -199,6 +199,8 @@ impl TaskFrames {
             Some("item/completed") => {
                 let item = &params["item"];
                 if item["type"] == "commandExecution"
+                    && let Some(status @ ("completed" | "failed" | "declined")) =
+                        item["status"].as_str()
                     && let Some(id) = item["id"].as_str()
                     && self.owns_item(id, params["turnId"].as_str())
                 {
@@ -212,7 +214,8 @@ impl TaskFrames {
                         exit_code: item["exitCode"]
                             .as_i64()
                             .and_then(|code| i32::try_from(code).ok()),
-                        stopped: false,
+                        stopped: status == "declined",
+                        request_continuation: status != "declined",
                     });
                     channel.emit(BackgroundEvent::FinalOutputSettled { id: id.into() });
                 }

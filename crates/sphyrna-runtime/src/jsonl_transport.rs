@@ -157,25 +157,45 @@ impl RuntimeOutput {
         &mut self,
         mut attachment_frame: impl FnMut(&[u8]),
     ) -> Result<(), JsonlReadFailure> {
+        self.before_prompt_until(|bytes| {
+            attachment_frame(bytes);
+            false
+        })
+        .await
+    }
+
+    /// Leave the remaining frames in order when the caller finds work it must
+    /// hand off before proceeding. Any partial idle frame keeps its fence tag.
+    pub async fn before_prompt_until(
+        &mut self,
+        mut stop_at: impl FnMut(&[u8]) -> bool,
+    ) -> Result<(), JsonlReadFailure> {
         let (acknowledge, acknowledged) = oneshot::channel();
-        let _ = self
-            .reader_commands
-            .send(ReaderCommand::Fence(acknowledge))
-            .await;
-        tokio::pin!(acknowledged);
+        let commands = self.reader_commands.clone();
+        let fence = async move {
+            // An earlier fence may still be draining when a caller starts
+            // another. Keep reading while waiting to send this request.
+            let _ = commands.send(ReaderCommand::Fence(acknowledge)).await;
+            acknowledged.await
+        };
+        tokio::pin!(fence);
         loop {
             tokio::select! {
                 biased;
-                result = &mut acknowledged => {
+                result = &mut fence => {
                     if result.is_err() {
-                        loop { attachment_frame(&self.read_frame().await?); }
+                        loop {
+                            if stop_at(&self.read_frame().await?) { return Ok(()) }
+                        }
                     }
                     while let Ok(frame) = self.frames.try_recv() {
-                        attachment_frame(&frame?.0);
+                        if stop_at(&frame?.0) { return Ok(()) }
                     }
                     return Ok(());
                 }
-                frame = self.read_frame() => attachment_frame(&frame?),
+                frame = self.read_frame() => {
+                    if stop_at(&frame?) { return Ok(()) }
+                },
             }
         }
     }
@@ -256,4 +276,42 @@ pub async fn write_jsonl_line<W: AsyncWrite + Unpin>(
         .await
         .map_err(|_| JsonlWriteFailure::TimedOut)?
         .map_err(JsonlWriteFailure::Io)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn successive_partial_fences_keep_draining_in_order() {
+        let (mut writer, reader) = tokio::io::duplex(128);
+        writer
+            .write_all(b"one\ntwo\nthree\nfour\nfive\n")
+            .await
+            .unwrap();
+        let mut output = RuntimeOutput::new(reader);
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            for expected in [
+                b"one\n".as_slice(),
+                b"two\n",
+                b"three\n",
+                b"four\n",
+                b"five\n",
+            ] {
+                let mut seen = false;
+                let read = output
+                    .before_prompt_until(|bytes| {
+                        assert_eq!(bytes, expected);
+                        seen = true;
+                        true
+                    })
+                    .await;
+                assert!(read.is_ok());
+                assert!(seen);
+            }
+        })
+        .await
+        .expect("fences and reads must make progress together");
+    }
 }

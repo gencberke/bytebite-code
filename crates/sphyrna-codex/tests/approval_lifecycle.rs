@@ -888,6 +888,15 @@ async fn background_task_stops_and_output_are_scoped_across_sessions_sharing_a_f
             .all(|task| task.state == BackgroundTaskState::Running)
     );
     let output = h.engine.read_background_task_output(&first, &a.id).unwrap();
+    assert!(
+        h.engine
+            .read_session_control(&first)
+            .unwrap()
+            .summary
+            .queue
+            .entries
+            .is_empty()
+    );
     assert!(output.tail.len() <= 256 * 1024);
     assert_eq!(
         output.dropped_bytes.parse::<usize>().unwrap() + output.tail.len(),
@@ -940,10 +949,29 @@ async fn a_codex_turn_grant_drains_background_work_before_a_fresh_attachment_sen
 
     h.gate("finish-background");
     h.gate("complete-user-turn");
-    h.wait(|s| {
-        s.sessions[0].turns.len() == 2 && s.sessions[0].turns[1].status == TurnStatus::Completed
-    })
-    .await;
+    let settled = h
+        .wait(|s| {
+            s.sessions[0].turns.len() == 4 && s.sessions[0].turns[3].status == TurnStatus::Completed
+        })
+        .await;
+    use sphyrna_contracts::TurnOrigin;
+    assert_eq!(settled.sessions[0].turns[1].origin, TurnOrigin::User);
+    assert!(
+        settled.sessions[0].turns[2..]
+            .iter()
+            .all(|turn| turn.origin == TurnOrigin::Provider)
+    );
+    let prompts = background_prompts(h.dir.path());
+    assert_eq!(prompts.len(), 4);
+    assert_ne!(
+        prompts[0]["pid"], prompts[1]["pid"],
+        "retire the scoped grant"
+    );
+    assert!(
+        prompts[1..]
+            .iter()
+            .all(|prompt| prompt["pid"] == prompts[1]["pid"])
+    );
     let tasks = h.engine.read_background_tasks(&session).unwrap().tasks;
     assert_eq!(tasks.len(), 2);
     assert!(tasks.iter().all(|task| matches!(
@@ -999,5 +1027,183 @@ async fn codex_discovers_unseen_background_tasks_and_reconciles_roster_disappear
             .iter()
             .any(|task| task.label.ends_with("job-2") && task.state.is_live())
     );
+    h.engine.shutdown().await;
+}
+
+fn background_prompts(dir: &std::path::Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(dir.join("peer.jsonl"))
+        .unwrap()
+        .split_inclusive('\n')
+        .filter(|line| line.ends_with('\n'))
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|event| event["stage"] == "background-prompt")
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_task_completion_queues_once_after_stop_and_survives_relaunch_in_fifo_order() {
+    use sphyrna_contracts::{HistoryWindow, ItemKind, TurnOrigin};
+
+    let h = Harness::new("background-continuation");
+    h.start().await;
+    let session_id = h.engine.snapshot().sessions[0].id.clone();
+    h.wait(|_| {
+        h.engine
+            .read_background_tasks(&session_id)
+            .unwrap()
+            .tasks
+            .len()
+            == 1
+    })
+    .await;
+    let active = h.engine.read_session_control(&session_id).unwrap();
+    let queued = h.engine.dispatch(Command::QueueMessage {
+        command_id: "queued-user".into(),
+        session_id: session_id.clone(),
+        text: "older queued user work".into(),
+        model_selection: active.summary.latest_model_selection,
+    });
+    assert!(queued.accepted, "{queued:?}");
+
+    h.stop();
+    h.wait(|s| s.sessions[0].turns[0].status == TurnStatus::Interrupted)
+        .await;
+    h.gate("finish-background");
+    h.wait(|_| {
+        h.engine
+            .read_session_control(&session_id)
+            .unwrap()
+            .summary
+            .queue
+            .entries
+            .len()
+            == 2
+    })
+    .await;
+    let task = h
+        .engine
+        .read_background_tasks(&session_id)
+        .unwrap()
+        .tasks
+        .remove(0);
+    let queued = h
+        .engine
+        .read_session_control(&session_id)
+        .unwrap()
+        .summary
+        .queue;
+    assert!(queued.paused);
+    assert_eq!(queued.pause_reason.as_deref(), Some("Stopped by the user"));
+    assert_eq!(queued.entries[0].text, "older queued user work");
+    assert_eq!(
+        queued.entries[1].background_task_id.as_deref(),
+        Some(task.id.as_str())
+    );
+    assert!(
+        queued.entries[1]
+            .text
+            .contains("fixture background command job-1")
+    );
+    assert_eq!(background_prompts(h.dir.path()).len(), 1);
+
+    h.engine.shutdown().await;
+    let Harness { engine, dir } = h;
+    drop(engine);
+    let engine = Engine::open(
+        dir.path().into(),
+        Arc::new(CodexProvider::new(dir.path().join("codex"))),
+        dir.path().join("store"),
+    );
+    let h = Harness { engine, dir };
+    assert_eq!(
+        h.engine
+            .read_session_control(&session_id)
+            .unwrap()
+            .summary
+            .queue,
+        queued
+    );
+    h.gate("complete-user-turn");
+    let resumed = h.engine.dispatch(Command::ResumeQueue {
+        command_id: "release-queue".into(),
+        session_id: session_id.clone(),
+    });
+    assert!(resumed.accepted, "{resumed:?}");
+    let settled = h
+        .wait(|s| {
+            s.sessions[0].turns.len() == 3 && s.sessions[0].turns[2].status == TurnStatus::Completed
+        })
+        .await;
+    let session = &settled.sessions[0];
+    let wake = &session.turns[2];
+    assert_eq!(session.turns[1].origin, TurnOrigin::User);
+    assert_eq!(wake.origin, TurnOrigin::Provider);
+    assert!(
+        session
+            .items
+            .iter()
+            .all(|item| item.turn_id != wake.id || item.kind != ItemKind::UserMessage)
+    );
+    let history = h
+        .engine
+        .read_session_history(&session_id, HistoryWindow::Latest)
+        .unwrap();
+    let wake_overview = history.entries.last().unwrap();
+    assert!(wake_overview.user_message.is_none());
+    assert!(
+        wake_overview
+            .opening_notice
+            .as_ref()
+            .unwrap()
+            .text
+            .preview
+            .contains("fixture background command job-1")
+    );
+    let prompts = background_prompts(h.dir.path());
+    assert_eq!(prompts.len(), 3);
+    assert_eq!(prompts[1]["value"][0]["text"], "older queued user work");
+    let input = prompts[2]["value"][0]["text"].as_str().unwrap();
+    let output = h
+        .engine
+        .read_background_task_output(&session_id, &task.id)
+        .unwrap();
+    assert!(input.contains("Task: fixture background command job-1\nExit code: 0\n"));
+    assert!(input.contains(&format!(
+        "Earlier output bytes omitted: {}",
+        output.dropped_bytes
+    )));
+    assert!(input.ends_with(&output.tail));
+    assert!(output.tail.len() <= 256 * 1024);
+    h.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_codex_attachment_continues_a_completed_task_without_a_new_user_turn() {
+    use sphyrna_contracts::{HistoryWindow, TurnOrigin};
+
+    let h = Harness::new("background-continuation");
+    h.start().await;
+    h.gate("complete-user-turn");
+    let settled = h
+        .wait(|s| s.sessions[0].turns[0].status == TurnStatus::Completed)
+        .await;
+    let session = &settled.sessions[0].id;
+    h.gate("finish-background");
+    h.wait(|s| {
+        s.sessions[0].turns.len() == 2 && s.sessions[0].turns[1].status == TurnStatus::Completed
+    })
+    .await;
+    let history = h
+        .engine
+        .read_session_history(session, HistoryWindow::Latest)
+        .unwrap();
+    assert_eq!(history.entries[0].origin, TurnOrigin::User);
+    let continued = &history.entries[1];
+    assert_eq!(continued.origin, TurnOrigin::Provider);
+    assert!(continued.user_message.is_none());
+    assert!(continued.opening_notice.is_some());
+    let prompts = background_prompts(h.dir.path());
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(prompts[0]["pid"], prompts[1]["pid"]);
     h.engine.shutdown().await;
 }

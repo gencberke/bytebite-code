@@ -28,7 +28,8 @@ function turnText(turn: TurnOverview): HistoryTextValue[] {
     turn.runtimeMode,
     ...(turn.modelEffort ? [turn.modelEffort] : []),
     ...(turn.error ? [turn.error] : []),
-    ...itemText(turn.userMessage),
+    ...(turn.userMessage ? itemText(turn.userMessage) : []),
+    ...(turn.openingNotice ? itemText(turn.openingNotice) : []),
     ...(turn.finalAssistantMessage ? itemText(turn.finalAssistantMessage) : [])
   ]
 }

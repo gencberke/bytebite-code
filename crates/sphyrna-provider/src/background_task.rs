@@ -67,6 +67,9 @@ pub enum BackgroundEvent {
         id: String,
         exit_code: Option<i32>,
         stopped: bool,
+        /// Explicit terminal evidence from a provider that needs an engine prompt.
+        #[serde(default)]
+        request_continuation: bool,
     },
     StopConfirmed {
         id: String,

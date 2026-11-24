@@ -81,6 +81,11 @@ impl Engine {
                     receipt.error = Some("Queued message not found or already dispatched".into());
                     return None;
                 };
+                if entry.background_task_id.is_some() {
+                    receipt.error =
+                        Some("A background task continuation starts as its own Turn".into());
+                    return None;
+                }
                 if entry
                     .attachments
                     .as_ref()

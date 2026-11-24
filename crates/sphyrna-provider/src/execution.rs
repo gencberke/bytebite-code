@@ -88,6 +88,17 @@ pub enum AttachmentStatus {
     Ended(Option<TurnEnd>),
 }
 
+/// Idle work is announced before its first frame is released to a Turn.
+pub enum RuntimeActivity {
+    Exited(String),
+    Continuation { task_id: String },
+}
+
+pub enum RuntimeTurnInput {
+    Prompt(TurnRequest),
+    Continuation,
+}
+
 pub enum FollowupSettings {
     Ready,
     Interrupted,
@@ -115,6 +126,7 @@ pub trait ProviderRuntime: Send {
         &mut self,
         _request: &TurnRequest,
         _controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        _events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<FollowupSettings, String> {
         Ok(FollowupSettings::Ready)
     }
@@ -126,6 +138,20 @@ pub trait ProviderRuntime: Send {
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Option<TurnEnd>, String>;
+
+    /// Poll the idle attachment without releasing the continuation's first frame.
+    async fn wait_for_activity(&mut self) -> RuntimeActivity {
+        RuntimeActivity::Exited(self.wait_for_exit().await)
+    }
+
+    /// Drive the continuation already started by this attachment without a prompt.
+    async fn continue_turn(
+        &mut self,
+        _controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        _events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Option<TurnEnd>, String> {
+        Err("This provider does not start its own continuations".into())
+    }
 
     /// Drain runtime-level frames and report a connection or process end.
     /// Cancel-safe: an explicit close can take over the reader at any time.
@@ -197,8 +223,15 @@ pub async fn run_runtime_turn(
         Ok(runtime) => runtime,
         Err(error) => return (None, Err(error)),
     };
-    let (result, _) =
-        drive_runtime_turn(runtime.as_mut(), true, request, controls, close, &events).await;
+    let (result, _) = drive_runtime_turn(
+        runtime.as_mut(),
+        true,
+        RuntimeTurnInput::Prompt(request),
+        controls,
+        close,
+        &events,
+    )
+    .await;
     // Close on settlement in the current lifetime. A retained runtime can
     // instead wait here for its own close signal or a process exit.
     let (_, cleanup) = end_runtime(runtime, std::future::ready(())).await;
@@ -214,7 +247,7 @@ pub async fn run_runtime_turn(
 pub async fn drive_runtime_turn(
     runtime: &mut dyn ProviderRuntime,
     attach: bool,
-    request: TurnRequest,
+    input: RuntimeTurnInput,
     mut controls: mpsc::UnboundedReceiver<ProviderControl>,
     close: impl Future<Output = ()> + Send,
     events: &mpsc::UnboundedSender<ProviderEvent>,
@@ -251,7 +284,14 @@ pub async fn drive_runtime_turn(
             match attached {
                 Ok(AttachmentStatus::Ready) => {
                     attached_ready = true;
-                    runtime.send_turn(request, &mut turn_rx, events).await
+                    match input {
+                        RuntimeTurnInput::Prompt(request) => {
+                            runtime.send_turn(request, &mut turn_rx, events).await
+                        }
+                        RuntimeTurnInput::Continuation => {
+                            runtime.continue_turn(&mut turn_rx, events).await
+                        }
+                    }
                 }
                 Ok(AttachmentStatus::Ended(terminal)) => Ok(terminal),
                 Err(error) => Err(error),

@@ -30,7 +30,7 @@ of waiting work.
 | --- | --- |
 | Provider conversation reference | The provider's handle for a Session's conversation, stored with the Session together with the provider instance it belongs to. A reference, never an identity. Written once, when the provider confirms the conversation exists. |
 | Session | **Continuable** when it has a reference; otherwise readable only. Legacy Sessions without a reference, and a Session whose first Turn ended before the provider confirmed a conversation, have none and never gain one. |
-| Turn | A Session has Turns in order. Each records its own model selection and runtime mode. At most one is active. |
+| Turn | A Session has Turns in order. Each records its own origin, model selection and runtime mode. At most one is active. |
 | Provider runtime | A live provider process and connection. Each Session can keep one across Turns under the [runtime lifetime rules](provider-runtime-lifetime.md#runtime-and-attachment). |
 | Owned-runtime record | A durable note of a runtime this store's application run has started, enough for a later run to find and end it. Written before provider work can begin and removed when cleanup is confirmed. |
 
@@ -40,7 +40,8 @@ of waiting work.
 | --- | --- | --- |
 | New Session, first message | Provider confirms the conversation | Store the reference with the Session before the Turn can be reported complete. The conversation is created as durable on the provider side, not ephemeral. |
 | Continuable Session, no active Turn | Send a message | Refused while older queued entries remain ([queued messages](queued-messages-draft.md)). Otherwise accept once, add a Turn with the user's message, send it on the ready, compatible attachment or resume the stored conversation on a new runtime. A closing attachment finishes cleanup before the new runtime opens. Use the same workspace and verify the settings captured for the Turn. The follow-up can proceed while a different Session in that workspace is working or cleaning up. |
-| Any Session, Turn active | Send a message | Refused with a visible reason. Stop remains available. |
+| Any Session, Turn active | Submit a message | The composer queues it or offers steering where available. A direct Send command is refused. Stop remains available. |
+| Background task completes | The provider starts or needs a follow-up | A provider-origin Turn starts according to the [background continuation rules](provider-runtime-lifetime.md#continuation). Its opening Item names the task. |
 | Session without a reference | Send a message | Refused. The composer is read-only and says this Session cannot be continued; "New session" is offered. No provider is contacted. |
 | Follow-up starting | Provider or its sign-in is unavailable, or the workspace no longer exists | The workspace case, and a Session's provider instance that is no longer registered ([provider registry](provider-registry.md)), are refused before a Turn is created. The others fail the new Turn with an actionable message; the user's message stays in history. |
 | Follow-up starting | The provider no longer has the conversation | The Turn fails and says the provider conversation is no longer available. No replacement conversation is started. The Session keeps its reference; a later attempt behaves the same way. |
@@ -61,7 +62,7 @@ restart continuation controls.
 
 ## Restart continuation
 
-An unexpected restart can offer continuation for the last Turn when it was
+An unexpected restart can offer continuation for the last user-origin Turn when it was
 working, has a saved provider Item showing that work began, and has a confirmed
 conversation reference. The original provider instance and its home must still
 be available. A Turn already stopping, a Quit, a lost callback, or any held

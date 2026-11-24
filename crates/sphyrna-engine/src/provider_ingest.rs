@@ -4,8 +4,8 @@ use super::session_state::SessionState;
 use super::{Engine, close_requests, has_proposed_response, id, now, question, revoke};
 use sphyrna_contracts::{
     ApprovalRequest, ContentField, EntityUpdate, HistoryItem, Item, ItemKind, QuestionRequest,
-    RequestStatus, SessionSummary, TurnProgress, TurnStatus, TurnUsageCoverage, WorkItem,
-    WorkStatus,
+    RequestStatus, SessionSummary, TurnOrigin, TurnProgress, TurnStatus, TurnUsageCoverage,
+    WorkItem, WorkStatus,
 };
 use sphyrna_provider::RuntimeGeneration;
 use sphyrna_provider::protocol::{Outcome, ProviderEvent};
@@ -205,6 +205,8 @@ impl Engine {
             ProviderEvent::RequestCancelled { .. } => Some(RequestStatus::Cancelled),
             _ => None,
         };
+        let verified_prompt = matches!(&event, ProviderEvent::ModelResolved { .. })
+            && turn.origin == TurnOrigin::User;
         match event {
             ProviderEvent::VersionDetected { .. }
             | ProviderEvent::UsageFinalized { .. }
@@ -659,6 +661,18 @@ impl Engine {
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
         if self.transition(&mut state, changes, None, durable) {
+            if verified_prompt
+                && let Some(turn) = state
+                    .sessions
+                    .get(session_id)
+                    .and_then(|session| session.detail.turns.last())
+                    .cloned()
+                && let Some(attachment) = state
+                    .runtime_mut(session_id)
+                    .and_then(|runtime| runtime.attachment.as_mut())
+            {
+                attachment.last_verified_turn = Some(turn);
+            }
             if let Some(previous) = previous_preview
                 && let Some(session) = state.sessions.get(session_id)
                 && session.live_preview() != previous

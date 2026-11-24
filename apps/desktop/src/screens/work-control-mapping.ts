@@ -46,6 +46,7 @@ export function workControlView(
     messages: control.queue.map((message) => ({
       id: message.id,
       text: message.text,
+      ...(message.backgroundTaskId ? { canSteer: false } : {}),
       attachments: message.attachments?.map(queuedAttachmentChip),
       settingsLabel: workOptionsLabel(message.options, modelLabel, control.catalog)
     })),

@@ -61,6 +61,7 @@ test('steering guidance reads as a user message inside its Turn and folds with t
   const entries = [userMessage, item('work', 1, 'assistantMessage', 'Rebuilding'), steer, notice]
   const turn: TurnOverview = {
     id: 'turn',
+    origin: 'user',
     sessionId: 'session',
     position: 0,
     status: 'working',

@@ -1,9 +1,9 @@
-//! A new Turn, its user message and the provider start that runs it, built
-//! the same way for a first message, a follow-up and a dispatched queue head.
+//! A prompted Turn, its opening Item and its provider start, from a first
+//! message, a follow-up or a dispatched queue head.
 
 use super::{Effect, Engine, State, StoreRuntimeRegistry, id};
 use sphyrna_contracts::{
-    Item, ItemKind, MessageAttachment, ModelSelection, Turn, TurnStatus, WorkModes,
+    Item, ItemKind, MessageAttachment, ModelSelection, Turn, TurnOrigin, TurnStatus, WorkModes,
 };
 use sphyrna_provider::{
     RuntimeGeneration, RuntimeLaunch, TurnRequest, attached_input::PreparedAttachment,
@@ -32,13 +32,14 @@ pub(super) struct NewTurn {
     pub provider_instance: String,
     pub workspace: PathBuf,
     pub text: String,
+    pub opening_notice: Option<String>,
     pub attachment_summaries: Option<Vec<MessageAttachment>>,
     pub attachment_input: Vec<PreparedAttachment>,
     pub conversation_reference: Option<String>,
     pub timestamp: f64,
 }
 
-/// A started Turn, its user message and the effect that starts the provider.
+/// A started Turn, its opening Item and the effect that starts the provider.
 pub(super) struct StartedTurn {
     pub turn: Turn,
     pub item: Item,
@@ -62,7 +63,12 @@ impl Engine {
             RuntimeModeLabel::Chosen(label) => label,
         };
         let turn_id = id();
+        let (origin, kind, text) = match new.opening_notice {
+            Some(notice) => (TurnOrigin::Provider, ItemKind::Notice, notice),
+            None => (TurnOrigin::User, ItemKind::UserMessage, new.text.clone()),
+        };
         let turn = Turn {
+            origin,
             automatic_restart_chain: None,
             work_modes: modes.clone(),
             position: new.turn_position,
@@ -85,8 +91,8 @@ impl Engine {
             id: id(),
             session_id: new.session_id.clone(),
             turn_id: turn_id.clone(),
-            kind: ItemKind::UserMessage,
-            text: new.text.clone(),
+            kind,
+            text,
             created_at_ms: new.timestamp,
             provider_reference: None,
             work: None,

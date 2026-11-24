@@ -956,9 +956,33 @@ impl HistoryStore {
         if user != first_user || final_item != last_assistant {
             return Err(invalid());
         }
-        let user = user.ok_or_else(invalid)?;
-        let user_message =
-            self.stored_item(session, &identity.id, &user, ItemKind::UserMessage, false)?;
+        let (user_message, opening_notice) = match (turn.origin, user) {
+            (sphyrna_contracts::TurnOrigin::User, Some(user)) => (
+                Some(self.stored_item(
+                    session,
+                    &identity.id,
+                    &user,
+                    ItemKind::UserMessage,
+                    false,
+                )?),
+                None,
+            ),
+            (sphyrna_contracts::TurnOrigin::Provider, None) => {
+                let first: Option<(String, String)> = self.connection.query_row(
+                    "SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END, kind FROM paging_items WHERE session_id=?1 AND turn_id=?2 ORDER BY position LIMIT 1",
+                    params![session, identity.id], |row| Ok((row.get(0)?, row.get(1)?)),
+                ).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
+                let (id, kind) = first.ok_or_else(invalid)?;
+                if kind != "\"notice\"" {
+                    return Err(invalid());
+                }
+                (
+                    None,
+                    Some(self.stored_item(session, &identity.id, &id, ItemKind::Notice, true)?),
+                )
+            }
+            _ => return Err(invalid()),
+        };
         let final_assistant_message = if turn.status.is_active() {
             None
         } else {
@@ -978,6 +1002,7 @@ impl HistoryStore {
             value_epoch(value, &self.epoch);
         }
         Ok(TurnOverview {
+            origin: turn.origin,
             id: turn.id,
             session_id: turn.session_id,
             position: turn.position,
@@ -993,6 +1018,7 @@ impl HistoryStore {
             error: turn.error,
             failure_detail: turn.failure_detail,
             user_message,
+            opening_notice,
             final_assistant_message,
             item_count: items,
             request_count: requests,

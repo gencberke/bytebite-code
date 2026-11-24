@@ -5,11 +5,14 @@ use super::{
     AdmissionResult, Engine, Inner, PreparedVersion, Runtime, RuntimeTurn, State, close_requests,
     revoke,
 };
-use sphyrna_contracts::{EntityUpdate, RequestStatus};
+use sphyrna_contracts::{EntityUpdate, RequestStatus, Turn};
 use sphyrna_provider::{
     Provider, ProviderControl, RuntimeGeneration, RuntimeLaunch, TurnRequest,
     background_task::BackgroundChannel,
-    execution::{FollowupSettings, RuntimeReuseKey, drive_runtime_turn, publish_terminal},
+    execution::{
+        FollowupSettings, RuntimeActivity, RuntimeReuseKey, RuntimeTurnInput, drive_runtime_turn,
+        publish_terminal,
+    },
     protocol::{Outcome, ProviderEvent},
 };
 use std::{
@@ -26,7 +29,7 @@ const QUIET_LIMIT: Duration = Duration::from_secs(30 * 60);
 const QUIET_CAP: usize = 5;
 
 /// Everything the next generation needs if the attached runtime cannot take
-/// the Turn. Admission has already committed the Turn and its user message.
+/// the Turn. Admission has already committed the Turn and its opening Item.
 struct AdmittedTurn {
     id: String,
     launch: Box<RuntimeLaunch>,
@@ -47,8 +50,9 @@ struct LaunchIdentity {
 pub(super) struct Attachment {
     identity: Option<LaunchIdentity>,
     pub(super) stale: bool,
+    pub(super) last_verified_turn: Option<Turn>,
     // Sequence breaks ties when several Turns settle at the same clock instant.
-    quiet_since: Option<(Instant, u32)>,
+    pub(super) quiet_since: Option<(Instant, u32)>,
     wake: Arc<Notify>,
     next: Option<AdmittedTurn>,
     pub(super) finished: watch::Receiver<bool>,
@@ -226,6 +230,7 @@ impl Engine {
                 attachment: Some(Attachment {
                     identity,
                     stale: false,
+                    last_verified_turn: None,
                     quiet_since: None,
                     wake,
                     next: None,
@@ -290,11 +295,15 @@ impl Engine {
                 Self(inner).ingest_background_task(&session_id, None, generation, event);
             }
         };
-        let mut turn = (first.id, first.request, first.controls);
+        let mut turn = (
+            first.id,
+            RuntimeTurnInput::Prompt(first.request),
+            first.controls,
+        );
         let mut attach = true;
         let mut close_received = false;
         'turns: loop {
-            let (turn_id, request, controls) = turn;
+            let (turn_id, input, controls) = turn;
             #[cfg(feature = "measure")]
             let observer = first_observer.take().unwrap_or_else(|| {
                 super::measurement::TurnObserver::new(&session_id, &turn_id, &workspace)
@@ -310,7 +319,7 @@ impl Engine {
                 let drive = drive_runtime_turn(
                     runtime.as_mut(),
                     attach,
-                    request,
+                    input,
                     controls,
                     async {
                         let _ = (&mut close).await;
@@ -381,30 +390,35 @@ impl Engine {
                             current.attachment.as_mut()?.next.take()
                         });
                         if let Some(mut next) = next {
+                            let ingest_leading_work = |event| {
+                                if let Some(inner) = engine.upgrade() {
+                                    Self(inner).ingest_for_runtime(&session_id, &next.id, Some(generation), event);
+                                }
+                            };
                             let settings = tokio::select! {
                                 biased;
                                 _ = &mut close => break 'turns,
                                 result = async {
-                                    let settings = runtime.apply_followup_settings(&next.request, &mut next.controls);
+                                    let settings = runtime.apply_followup_settings(&next.request, &mut next.controls, &sender);
                                     tokio::pin!(settings);
                                     loop {
                                         tokio::select! {
                                             biased;
-                                            Some(event) = receiver.recv() => ingest_idle(event),
+                                            Some(event) = receiver.recv() => ingest_leading_work(event),
                                             result = &mut settings => break result,
                                         }
                                     }
                                 } => result,
                             };
                             while let Ok(event) = receiver.try_recv() {
-                                ingest_idle(event);
+                                ingest_leading_work(event);
                             }
                             let Some(inner) = engine.upgrade() else { break 'turns };
                             let engine = Self(inner);
                             match settings {
                                 Ok(FollowupSettings::Ready) => {
                                     if engine.attachment_ready_to_prompt(&session_id, generation) {
-                                        break 'idle_result (next.id, next.request, next.controls);
+                                        break 'idle_result (next.id, RuntimeTurnInput::Prompt(next.request), next.controls);
                                     }
                                     engine.fail_runtime_turn(&session_id, &next.id, generation,
                                         "The provider changed before this Turn could start. Send the message again.".into());
@@ -426,19 +440,36 @@ impl Engine {
                         }
                     }
                     Some(event) = receiver.recv() => ingest_idle(event),
+                    activity = runtime.wait_for_activity() => {
+                        while let Ok(event) = receiver.try_recv() {
+                            ingest_idle(event);
+                        }
+                        let Some(inner) = engine.upgrade() else { break 'turns };
+                        let engine = Self(inner);
+                        match activity {
+                            RuntimeActivity::Continuation { task_id } => {
+                                match engine.admit_provider_continuation(&session_id, generation, &task_id) {
+                                    super::provider_continuation::Admission::Started(id, controls) => {
+                                        break 'idle_result (id, RuntimeTurnInput::Continuation, controls);
+                                    }
+                                    // The admitted prompt will pick up the buffered frames first.
+                                    super::provider_continuation::Admission::PromptWaiting => {}
+                                    super::provider_continuation::Admission::Refused => {
+                                        engine.mark_attachment_closing(&session_id, generation, false);
+                                        break 'turns;
+                                    }
+                                }
+                            }
+                            RuntimeActivity::Exited(_) => {
+                                engine.mark_attachment_closing(&session_id, generation, true);
+                                break 'turns;
+                            }
+                        }
+                    }
                     _ = quiet_deadline(quiet) => {
                         if let Some(inner) = engine.upgrade() {
                             Self(inner).expire_quiet_attachment(&session_id, generation, quiet);
                         }
-                    }
-                    _ = runtime.wait_for_exit() => {
-                        while let Ok(event) = receiver.try_recv() {
-                            ingest_idle(event);
-                        }
-                        if let Some(inner) = engine.upgrade() {
-                            Self(inner).mark_attachment_closing(&session_id, generation, true);
-                        }
-                        break 'turns;
                     }
                 }
             };

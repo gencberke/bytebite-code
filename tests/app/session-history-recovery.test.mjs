@@ -47,6 +47,7 @@ const turn = (id, position) => ({
   modelEffort: null,
   runtimeMode: text(`${id}:mode`),
   error: null,
+  origin: 'user',
   userMessage: { ...item(`${id}-user`, id, 0, 0), kind: 'userMessage', work: null },
   finalAssistantMessage: null,
   itemCount: 2,

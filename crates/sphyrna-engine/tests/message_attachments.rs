@@ -308,7 +308,8 @@ async fn originals_and_prepared_content_are_claimed_once_and_reopen_with_the_mes
         .unwrap()
         .latest_turn
         .unwrap()
-        .user_message;
+        .user_message
+        .unwrap();
     assert_eq!(message.attachments.as_deref(), Some(selected.as_slice()));
     assert!(engine.read_draft_attachment(None, &image.id).is_err());
     assert!(
@@ -330,7 +331,12 @@ async fn originals_and_prepared_content_are_claimed_once_and_reopen_with_the_mes
         .read_session_history(session, HistoryWindow::Latest)
         .unwrap();
     assert_eq!(
-        page.entries[0].user_message.attachments.as_deref(),
+        page.entries[0]
+            .user_message
+            .as_ref()
+            .unwrap()
+            .attachments
+            .as_deref(),
         Some(selected.as_slice())
     );
     let saved = engine
@@ -517,17 +523,15 @@ async fn queued_attachment_holds_then_transfers_to_a_followup_in_the_original_se
         .latest_turn
         .unwrap();
     assert_eq!(message.status, TurnStatus::Working);
-    assert_eq!(
-        message.user_message.attachments.unwrap(),
-        vec![attachment.clone()]
-    );
+    let user_message = message.user_message.unwrap();
+    assert_eq!(user_message.attachments.unwrap(), vec![attachment.clone()]);
     assert!(
         engine
             .read_queued_attachment(session, &entry, &attachment.id)
             .is_err()
     );
     let saved = engine
-        .read_message_attachment(session, &message.user_message.id, &attachment.id)
+        .read_message_attachment(session, &user_message.id, &attachment.id)
         .unwrap();
     assert_eq!(
         STANDARD.decode(saved.data_base64).unwrap(),
@@ -792,7 +796,7 @@ async fn saved_history_stays_readable_and_navigable_after_a_refused_settings_wri
     let page = engine
         .read_session_history(&b, HistoryWindow::Latest)
         .unwrap();
-    let message = &page.entries[0].user_message;
+    let message = page.entries[0].user_message.as_ref().unwrap();
     let body = engine
         .read_history_text(&b, message.text.text_ref.clone(), HistoryTextWindow::Head)
         .unwrap();

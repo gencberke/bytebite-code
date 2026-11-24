@@ -14,6 +14,7 @@ export type WorkControlOptions = {
   interactionMode?: WorkModes['interactionMode']
 }
 export type QueuedWork = {
+  backgroundTaskId?: string
   id: string
   text: string
   options: WorkControlOptions & { runtimeMode: string }

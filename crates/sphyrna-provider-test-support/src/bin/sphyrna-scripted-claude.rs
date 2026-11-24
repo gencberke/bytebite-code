@@ -375,6 +375,7 @@ struct Peer {
     prompt_count: usize,
     settings_ack: Option<(String, String)>,
     background_live: bool,
+    background_waking: bool,
     descendant: Option<Child>,
 }
 
@@ -684,6 +685,12 @@ impl Peer {
                 frame["message"]["content"].to_string(),
             )
             .map_err(|error| format!("record attachment blocks: {error}"))?;
+        }
+        if self.background_live && self.directory.join("wake-before-user-init").exists() {
+            self.end_background("completed")?;
+            self.init()?;
+            self.finish_wake()?;
+            self.finished = false;
         }
         self.init()?;
         if self.directory.join("emit-stderr").exists() {
@@ -1049,6 +1056,15 @@ impl Peer {
 
     fn answer(&mut self, frame: &Value) -> Result<(), String> {
         let response = &frame["response"];
+        if response["request_id"] == "background-wake-approval" {
+            if !self.background_waking || response["subtype"] != "success" {
+                return Err("Claude background wake did not receive an actionable answer".into());
+            }
+            self.turn_wire(
+                json!({"event":"wake-answer","decision":response["response"]["behavior"]}),
+            )?;
+            return self.finish_wake();
+        }
         if self.scenario == Scenario::McpApproval {
             return self.answer_elicitation(response);
         }
@@ -1324,9 +1340,42 @@ impl Peer {
         )
     }
 
+    fn finish_wake(&mut self) -> Result<(), String> {
+        let terminal = json!({"type":"result","subtype":"success","is_error":false,
+            "session_id":self.session,"num_turns":1,"terminal_reason":"completed",
+            "origin":{"kind":"task-notification","producer":"session-task","runId":"background-wake"},
+            "result":"Claude handled the background result."});
+        send(terminal.clone())?;
+        self.background_waking = false;
+        self.finished = true;
+        // Repeated lifecycle data must not open a second continuation.
+        self.end_background("completed")?;
+        send(terminal)
+    }
+
     fn release_gates(&mut self) -> Result<(), String> {
-        if self.background_live && self.directory.join("finish-background").exists() {
+        if self.background_live
+            && (self.directory.join("finish-background").exists()
+                || self
+                    .directory
+                    .join(format!("finish-background-{}", self.session))
+                    .exists())
+        {
             self.end_background("completed")?;
+            if self.directory.join("wake-background").exists() {
+                self.background_waking = true;
+                self.finished = false;
+                if self.directory.join("wake-approval").exists() {
+                    send(
+                        json!({"type":"control_request","request_id":"background-wake-approval",
+                        "request":{"subtype":"can_use_tool","tool_name":"Write",
+                            "tool_use_id":"wake-tool","input":self.tool_input(),"permission_suggestions":[]}}),
+                    )?;
+                } else {
+                    self.init()?;
+                    self.finish_wake()?;
+                }
+            }
         }
         if self.background_live && self.directory.join("lose-background").exists() {
             std::process::exit(23);
@@ -1477,6 +1526,7 @@ fn run() -> Result<(), String> {
         prompt_count: 0,
         settings_ack: None,
         background_live: false,
+        background_waking: false,
         descendant: None,
     };
     let (sender, receiver) = mpsc::channel();

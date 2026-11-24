@@ -63,6 +63,11 @@ owner for runtime records, backfilling earlier records as `default`. Migration
 steps share one transaction, preserve existing data and follow the same
 non-destructive rules on failure or unknown newer versions.
 
+Schema 11 adds provider-origin work without rewriting older rows. Saved Turn
+headers and queue entries without the new fields default to user work.
+A provider-origin Turn commits with a leading task notice and no user Item.
+A Codex continuation's queue entry commits with the confirmed task exit.
+
 Startup recovery interrupts every active Turn, expires live Requests and is idempotent. It does not replay effects. History is readable without provider availability and while owned-runtime recovery runs. Before any new provider work, application-owned runtime records are reaped; failure retains the record and refuses work. Cleanup identifies only owned work, not unrelated processes. This does not undo workspace changes or prove their cessation at the instant of host loss.
 
 Recovery saves the interruption and settles lost Requests before exposing any

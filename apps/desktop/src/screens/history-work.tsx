@@ -432,6 +432,22 @@ function WorkRows({
   })
 }
 
+export function HistoryOpeningNotice({
+  history,
+  item,
+  sequence
+}: {
+  history: SessionHistoryState
+  item: HistoryItem
+  sequence: number
+}) {
+  return (
+    <HistoryEntry id={item.id}>
+      <HistoryMessage history={history} item={item} sequence={sequence} active={false} />
+    </HistoryEntry>
+  )
+}
+
 export function HistoryNotices({ history, turn }: { history: SessionHistoryState; turn: TurnOverview }) {
   const page = useHistoryChild(
     history,
@@ -439,12 +455,12 @@ export function HistoryNotices({ history, turn }: { history: SessionHistoryState
     () => history.items(turn.id, 'notices'),
     (expected) => history.releaseItems(turn.id, 'notices', expected)
   )
-  if (!turn.noticeCount) return null
+  if (turn.noticeCount <= (turn.openingNotice ? 1 : 0)) return null
   return (
     <HistoryCollection page={page}>
       {(rows) =>
         rows
-          .filter((item) => !isSteerItem(item))
+          .filter((item) => item.id !== turn.openingNotice?.id && !isSteerItem(item))
           .map((item) => (
             <HistoryEntry key={item.id} id={item.id}>
               <LiveMessage history={history} page={page} item={item} />
