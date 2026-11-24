@@ -21,14 +21,21 @@ use tokio::{
 };
 
 const USAGE_PREDECESSOR_REQUEST: &str = "sphyrna:latest-turn";
+pub(crate) const SETTINGS_READ_PREFIX: &str = "sphyrna:thread-settings:";
 
 /// What Codex confirmed while the Turn started.
 struct Startup {
     thread_id: String,
     turn_id: String,
     turn_live: bool,
-    settings_confirmed: bool,
+    confirmed_sandbox: Option<Value>,
+    requested_settings: Value,
     predecessor: Option<String>,
+}
+
+struct ConfirmedSettings {
+    request: Value,
+    sandbox: Value,
 }
 
 pub(crate) struct Conversation {
@@ -36,6 +43,8 @@ pub(crate) struct Conversation {
     resumed: bool,
     predecessor: Option<String>,
     settings: Value,
+    confirmed_turn_settings: Option<ConfirmedSettings>,
+    settings_reads: u64,
     workspace: PathBuf,
     sent: bool,
     usage_baseline: Option<TokenCounts>,
@@ -71,14 +80,13 @@ pub(crate) async fn drive(
     let state = RunState {
         usage: turn_progress::Usage::new(!thread.resumed && !thread.sent, startup.predecessor)
             .with_baseline(thread.usage_baseline),
-        settings_confirmed: startup.settings_confirmed,
+        confirmed_sandbox: startup.confirmed_sandbox,
         thread_id: startup.thread_id,
         turn_id: startup.turn_id,
         turn_live: startup.turn_live,
         selected_policy: policy,
-        modes,
-        selection: request.model_selection.clone(),
-        workspace: thread.workspace.clone(),
+        interaction_mode: modes.interaction_mode,
+        requested_settings: startup.requested_settings,
         approvals: HashMap::new(),
         questions: HashMap::new(),
         seen_question_ids: HashSet::new(),
@@ -101,6 +109,15 @@ pub(crate) async fn drive(
     };
     let end = run.run().await;
     thread.sent = true;
+    if matches!(&end, Ok(Some(end)) if end.retain_runtime) {
+        thread.confirmed_turn_settings =
+            run.state
+                .confirmed_sandbox
+                .map(|sandbox| ConfirmedSettings {
+                    request: run.state.requested_settings,
+                    sandbox,
+                });
+    }
     thread.predecessor = Some(run.state.turn_id);
     thread.usage_baseline = run.state.usage.last_total();
     end
@@ -190,6 +207,8 @@ pub(crate) async fn attach(
         resumed,
         predecessor,
         settings: thread,
+        confirmed_turn_settings: None,
+        settings_reads: 0,
         workspace: request.workspace.clone(),
         sent: false,
         usage_baseline: None,
@@ -198,7 +217,7 @@ pub(crate) async fn attach(
 
 async fn start_turn(
     runtime: &mut Runtime,
-    thread: &Conversation,
+    thread: &mut Conversation,
     request: &TurnRequest,
     modes: &WorkModes,
     policy: ModePolicy,
@@ -211,14 +230,6 @@ async fn start_turn(
         InteractionMode::Plan => "plan",
     };
     let predecessor = thread.predecessor.clone();
-    let resumed_mode = &thread.settings["collaborationMode"];
-    let settings_confirmed = thread.resumed
-        && !thread.sent
-        && resumed_mode["mode"] == interaction
-        && resumed_mode["settings"]["model"] == request.model_selection.model
-        && resumed_mode["settings"].get("reasoning_effort")
-            == Some(&json!(request.model_selection.effort))
-        && thread.settings.get("reasoningEffort") == Some(&json!(request.model_selection.effort));
     // Preserve earlier usage only as a baseline. Other pre-prompt frames
     // belong to the runtime and cannot satisfy this Turn's protocol.
     runtime.early.retain(|message| {
@@ -234,37 +245,102 @@ async fn start_turn(
     } else {
         policy.turn_sandbox()
     };
-    runtime.discard_before_prompt().await?;
-    let turn = runtime
-        .rpc(
-            "sphyrna:turn",
-            "turn/start",
-            json!({
-                "threadId": thread_id,
-                "cwd": thread.workspace,
+    let requested_settings = json!({
+        "threadId": thread_id,
+        "cwd": thread.workspace,
+        "model": request.model_selection.model,
+        "effort": request.model_selection.effort,
+        "approvalPolicy": policy.approval,
+        "approvalsReviewer": "user",
+        "sandboxPolicy": sandbox,
+        "collaborationMode": {
+            "mode": interaction,
+            "settings": {
                 "model": request.model_selection.model,
-                "effort": request.model_selection.effort,
-                "approvalPolicy": policy.approval,
-                "approvalsReviewer": "user",
-                "sandboxPolicy": sandbox,
-                "collaborationMode": {
-                    "mode": interaction,
-                    "settings": {
-                        "model": request.model_selection.model,
-                        "reasoning_effort": request.model_selection.effort,
-                    },
-                },
-                "input": attached_input::codex_content(&request.text, &request.attachments),
-            }),
-        )
-        .await?;
+                "reasoning_effort": request.model_selection.effort,
+            },
+        },
+    });
+    let mut confirmed_sandbox = (thread.resumed
+        && !thread.sent
+        && confirms_settings(
+            policy,
+            &requested_settings,
+            &thread.settings,
+            "reasoningEffort",
+            "sandbox",
+        ))
+    .then(|| thread.settings["sandbox"].clone());
+    if let Some(previous) = thread
+        .confirmed_turn_settings
+        .take()
+        .filter(|previous| previous.request == requested_settings)
+    {
+        // Idle output is drained, so the previous confirmation alone cannot
+        // prove that these settings are still effective. Rejoin the loaded
+        // thread for its current snapshot, without overrides or history.
+        thread.settings_reads += 1;
+        runtime.discard_before_prompt().await?;
+        let preceding_frames = runtime.early.len();
+        let snapshot = runtime
+            .rpc_with_response_timeout(
+                &format!("{SETTINGS_READ_PREFIX}{}", thread.settings_reads),
+                "thread/resume",
+                json!({"threadId": thread_id, "excludeTurns": true}),
+                Duration::from_secs(1),
+            )
+            .await;
+        runtime.early.truncate(preceding_frames);
+        confirmed_sandbox = snapshot
+            .ok()
+            .filter(|snapshot| {
+                snapshot["thread"]["id"] == thread_id.as_str()
+                    && snapshot["sandbox"] == previous.sandbox
+                    && confirms_settings(
+                        policy,
+                        &requested_settings,
+                        snapshot,
+                        "reasoningEffort",
+                        "sandbox",
+                    )
+            })
+            .map(|mut snapshot| snapshot["sandbox"].take());
+    }
+    runtime.discard_before_prompt().await?;
+    let mut params = requested_settings.clone();
+    params["input"] = Value::Array(attached_input::codex_content(
+        &request.text,
+        &request.attachments,
+    ));
+    let turn = runtime.rpc("sphyrna:turn", "turn/start", params).await?;
     Ok(Startup {
         thread_id: thread_id.clone(),
         turn_id: str_field(&turn["turn"], "id")?.to_string(),
         turn_live: turn["turn"]["status"] == "inProgress",
-        settings_confirmed,
+        confirmed_sandbox,
+        requested_settings,
         predecessor,
     })
+}
+
+pub(crate) fn confirms_settings(
+    policy: ModePolicy,
+    requested: &Value,
+    effective: &Value,
+    effort_field: &str,
+    sandbox_field: &str,
+) -> bool {
+    let mode = &effective["collaborationMode"];
+    let expected_mode = &requested["collaborationMode"];
+    ["model", "cwd", "approvalPolicy", "approvalsReviewer"]
+        .into_iter()
+        .all(|field| effective.get(field) == Some(&requested[field]))
+        && effective.get(effort_field) == Some(&requested["effort"])
+        && mode["mode"] == expected_mode["mode"]
+        && mode["settings"]["model"] == expected_mode["settings"]["model"]
+        && mode["settings"].get("reasoning_effort")
+            == Some(&expected_mode["settings"]["reasoning_effort"])
+        && policy.verify_sandbox(&effective[sandbox_field])
 }
 
 /// The resumed conversation's latest Turn, whose usage totals are this Turn's
@@ -360,8 +436,12 @@ impl TurnLoop<'_> {
                     Wake::Shutdown => return Ok(None),
                 },
             };
-            // A late reply to the optional usage lookup is no longer needed.
-            if message["id"] == USAGE_PREDECESSOR_REQUEST && message.get("method").is_none() {
+            // Late replies to the bounded reads cannot confirm anything.
+            if message.get("method").is_none()
+                && message["id"].as_str().is_some_and(|id| {
+                    id == USAGE_PREDECESSOR_REQUEST || id.starts_with(SETTINGS_READ_PREFIX)
+                })
+            {
                 continue;
             }
             if steering::handle_response(
@@ -395,8 +475,8 @@ impl TurnLoop<'_> {
         if !self.steering_ready
             && !self.stopping
             && self.state.turn_live
-            && self.state.modes.interaction_mode == InteractionMode::Default
-            && self.state.settings_confirmed
+            && self.state.interaction_mode == InteractionMode::Default
+            && self.state.confirmed_sandbox.is_some()
             && self.runtime.early.is_empty()
         {
             self.steering_ready = true;

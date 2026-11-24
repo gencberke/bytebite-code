@@ -44,15 +44,22 @@ at settlement so the next Turn starts without that grant.
 Planning is a separate native collaboration setting. Every Turn explicitly sends
 `plan` or `default`, including when resuming, with the selected model and effort.
 Plan does not narrow the chosen sandbox; Read only is the permission choice for
-restricting writes. Successful completion requires either an explicitly matching
-effective collaboration mode in the same conversation’s `thread/resume` response
-or a matching `thread/settings/updated` notification after the new Turn request.
-Mode, model, effort, workspace and permission policy must match. Older queued
-notifications cannot confirm a new Turn; absent or conflicting evidence fails
-closed. The installed CLI may omit a notification when collaboration settings
-are unchanged. Post-start acknowledgement is not a pre-execution filesystem boundary. Native proposed Plan deltas become Plan
-Items and completed native text replaces streamed text. Plans remain visible
-when completed work folds and are paged separately in saved history. The task
+restricting writes. Codex must confirm the effective mode, model, effort,
+workspace, sandbox, approval policy and reviewer. A matching `thread/resume`
+response on attachment or a matching `thread/settings/updated` notification
+after the new Turn request can establish that confirmation.
+Codex can omit the notification for unchanged settings. When a follow-up sends
+the same settings as the preceding confirmed Turn on the same live attachment,
+the adapter reads the running conversation with a metadata-only `thread/resume`
+before sending the prompt. The current snapshot must fully match, including the
+previously confirmed effective sandbox. If settings
+drifted while idle, the read failed, or the request changed any setting, the
+Turn needs a fresh matching notification. Earlier queued frames and notifications
+from other conversations cannot confirm the Turn. A conflicting update for
+the active conversation fails the Turn even if the read matched. Post-start
+acknowledgement is not a pre-execution filesystem boundary. Native proposed
+Plan deltas become Plan Items and completed native text replaces streamed text.
+Plans remain visible when completed work folds and are paged separately in saved history. The task
 progress list (`turn/plan/updated`) is a separate [Turn progress](turn-progress.md) snapshot.
 
 Selections configure the next accepted message. Active Turns and existing queue

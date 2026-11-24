@@ -1,7 +1,10 @@
 #![cfg(unix)]
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::{InteractionMode, ItemKind, ModelSelection, WorkModes};
-use sphyrna_provider::{Provider, protocol::ProviderEvent};
+use sphyrna_provider::{
+    AttachmentStatus, Provider, RuntimeGeneration, RuntimeLaunch, TurnRequest,
+    protocol::{Outcome, ProviderEvent},
+};
 use sphyrna_provider_test_support::execution::StartRequest;
 use std::{path::Path, time::Duration};
 use tempfile::TempDir;
@@ -213,6 +216,139 @@ async fn completion_without_native_mode_acknowledgement_is_not_success() {
             .unwrap_err()
             .contains("did not confirm the selected work mode")
     );
+}
+
+async fn warm_turns(
+    scenario: &str,
+    interactions: &[InteractionMode],
+) -> (Vec<(Result<Outcome, String>, bool)>, Vec<serde_json::Value>) {
+    let (dir, provider) = setup(scenario);
+    let (events, mut received) = mpsc::unbounded_channel();
+    let (_control, mut controls) = mpsc::unbounded_channel();
+    let selection = ModelSelection {
+        provider: "Codex".into(),
+        model: "scripted-model".into(),
+        effort: (scenario != "modes-warm-partial").then(|| "low".into()),
+    };
+    let launch = RuntimeLaunch {
+        provider_instance: "codex".into(),
+        generation: RuntimeGeneration::next(),
+        workspace: dir.path().canonicalize().unwrap(),
+        runtime_registry: None,
+        conversation_reference: None,
+        model_selection: selection.clone(),
+        work_modes: None,
+    };
+    let mut runtime = provider.open_runtime(launch, &events).await.unwrap();
+    assert!(matches!(
+        runtime.attach(&mut controls, &events).await.unwrap(),
+        AttachmentStatus::Ready
+    ));
+    let mut results = Vec::new();
+    for (index, interaction_mode) in interactions.iter().copied().enumerate() {
+        let result = timeout(
+            Duration::from_secs(5),
+            runtime.send_turn(
+                TurnRequest {
+                    model_selection: selection.clone(),
+                    work_modes: Some(WorkModes {
+                        runtime_mode: "workspace-write".into(),
+                        interaction_mode,
+                    }),
+                    attachments: vec![],
+                    text: format!("Message {}", index + 1),
+                },
+                &mut controls,
+                &events,
+            ),
+        )
+        .await
+        .expect("scripted Turn deadline");
+        let mut steering_ready = false;
+        while let Ok(event) = received.try_recv() {
+            steering_ready |= matches!(event, ProviderEvent::SteeringReady);
+        }
+        results.push((
+            result.map(|end| end.expect("terminal Turn").outcome),
+            steering_ready,
+        ));
+    }
+    runtime.close().await.unwrap();
+    (results, journal(dir.path()))
+}
+
+#[tokio::test]
+async fn unchanged_settings_need_no_redundant_echo_on_the_live_conversation() {
+    let (results, records) =
+        warm_turns("modes-warm-unchanged", &[InteractionMode::Default; 2]).await;
+    let turns: Vec<_> = records
+        .iter()
+        .filter(|entry| entry["stage"] == "received" && entry["value"]["method"] == "turn/start")
+        .collect();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[0]["pid"], turns[1]["pid"]);
+    let settings = |turn: &serde_json::Value| {
+        let mut params = turn["value"]["params"].as_object().unwrap().clone();
+        params.remove("input");
+        params
+    };
+    assert_eq!(settings(turns[0]), settings(turns[1]));
+    assert_eq!(
+        records
+            .iter()
+            .filter(|entry| entry["stage"] == "sent"
+                && entry["value"]["method"] == "thread/settings/updated")
+            .count(),
+        1
+    );
+    for (result, steering_ready) in results {
+        assert!(matches!(result.unwrap(), Outcome::Completed));
+        assert!(steering_ready);
+    }
+}
+
+#[tokio::test]
+async fn warm_turn_still_requires_current_complete_settings_for_its_own_thread() {
+    use InteractionMode::{Default, Plan};
+    for (scenario, modes, expected_error) in [
+        (
+            "modes-warm-drift",
+            &[Default, Default][..],
+            "did not confirm",
+        ),
+        ("modes-warm-partial", &[Default, Default], "did not confirm"),
+        (
+            "modes-warm-foreign-read",
+            &[Default, Default],
+            "did not confirm",
+        ),
+        (
+            "modes-warm-foreign-echo",
+            &[Default, Plan],
+            "did not confirm",
+        ),
+        (
+            "modes-warm-switch-back",
+            &[Default, Plan, Default],
+            "did not confirm",
+        ),
+        (
+            "modes-warm-conflict",
+            &[Default, Default],
+            "different effective work mode",
+        ),
+    ] {
+        let (mut results, _) = warm_turns(scenario, modes).await;
+        let (unconfirmed, steering_ready) = results.pop().unwrap();
+        assert!(
+            unconfirmed.unwrap_err().contains(expected_error),
+            "{scenario}"
+        );
+        assert!(!steering_ready, "{scenario}");
+        for (earlier, _) in results {
+            assert!(matches!(earlier.unwrap(), Outcome::Completed), "{scenario}");
+        }
+    }
 }
 
 #[tokio::test]

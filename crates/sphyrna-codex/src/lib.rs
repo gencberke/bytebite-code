@@ -703,14 +703,13 @@ impl ProviderRuntime for AttachedRuntime {
 
 struct RunState {
     usage: turn_progress::Usage,
-    settings_confirmed: bool,
+    confirmed_sandbox: Option<Value>,
     thread_id: String,
     turn_id: String,
     turn_live: bool,
     selected_policy: ModePolicy,
-    modes: WorkModes,
-    selection: sphyrna_contracts::ModelSelection,
-    workspace: PathBuf,
+    interaction_mode: InteractionMode,
+    requested_settings: Value,
     approvals: HashMap<String, approval::Approval>,
     questions: HashMap<String, question::Request>,
     seen_question_ids: HashSet<String>,
@@ -1102,30 +1101,18 @@ impl RunState {
         if params["threadId"].as_str() != Some(self.thread_id.as_str()) {
             return Err("Codex settings update has no matching thread".into());
         }
-        let settings = &params["threadSettings"];
-        let interaction = match self.modes.interaction_mode {
-            InteractionMode::Default => "default",
-            InteractionMode::Plan => "plan",
-        };
-        let selection = &self.selection;
-        if settings["collaborationMode"]["mode"] != interaction
-            || settings["collaborationMode"]["settings"]["model"] != selection.model
-            || settings["collaborationMode"]["settings"]["reasoning_effort"]
-                != json!(selection.effort)
-            || settings["model"] != selection.model
-            || settings["effort"] != json!(selection.effort)
-            || settings["approvalPolicy"] != self.selected_policy.approval
-            || settings["approvalsReviewer"] != "user"
-            || !self
-                .selected_policy
-                .verify_sandbox(&settings["sandboxPolicy"])
-            || settings["cwd"].as_str() != self.workspace.to_str()
-        {
+        if !turn_run::confirms_settings(
+            self.selected_policy,
+            &self.requested_settings,
+            &params["threadSettings"],
+            "effort",
+            "sandboxPolicy",
+        ) {
             return Err(
                 "Codex reported a different effective work mode, model or workspace".into(),
             );
         }
-        self.settings_confirmed = true;
+        self.confirmed_sandbox = Some(params["threadSettings"]["sandboxPolicy"].clone());
         Ok(())
     }
 
@@ -1276,7 +1263,7 @@ impl RunState {
                 }
             }
         }
-        if turn["status"] == "completed" && !self.settings_confirmed {
+        if turn["status"] == "completed" && self.confirmed_sandbox.is_none() {
             return Err("Codex did not confirm the selected work mode".into());
         }
         Ok(match str_field(turn, "status")? {

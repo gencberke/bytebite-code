@@ -270,10 +270,17 @@ impl Runtime {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        if direction == "in" && id == "sphyrna:config" && message.get("error").is_some() {
+        if direction == "in"
+            && (id == "sphyrna:config" || id.starts_with(crate::turn_run::SETTINGS_READ_PREFIX))
+            && message.get("error").is_some()
+        {
             message["error"] = json!({
                 "code": message["error"]["code"],
-                "message": "Provider configuration could not be read"
+                "message": if id == "sphyrna:config" {
+                    "Provider configuration could not be read"
+                } else {
+                    "Provider settings could not be read"
+                }
             });
         }
         if direction == "in" && message.get("result").is_some() {
@@ -284,7 +291,9 @@ impl Runtime {
                 message["result"] = json!({"approvalPolicy":c["approval_policy"],"reviewer":c["approvals_reviewer"],"sandbox":c["sandbox_mode"]});
             } else if id == "sphyrna:init" {
                 message["result"] = json!({"userAgent":message["result"]["userAgent"]});
-            } else if id == "sphyrna:thread" {
+            } else if id == "sphyrna:thread"
+                || id.starts_with(crate::turn_run::SETTINGS_READ_PREFIX)
+            {
                 let r = &message["result"];
                 let mut result = json!({"threadId":r["thread"]["id"],"cwd":r["cwd"],"model":r["model"],"approvalPolicy":r["approvalPolicy"],"approvalsReviewer":r["approvalsReviewer"],"sandbox":r["sandbox"]});
                 if let Some(effort) = r.get("reasoningEffort") {

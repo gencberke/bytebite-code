@@ -464,6 +464,7 @@ async fn main() {
         "native-turn"
     };
     let mut prompt_count = 0;
+    let mut effective_settings = Value::Null;
     let mut next_turn;
     let mut workspace = std::env::current_dir().unwrap();
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
@@ -553,6 +554,20 @@ async fn main() {
                             std::fs::write(dir.join("idle-before-prompt"), "").unwrap();
                         }
                     },
+                    Some("thread/resume") if p.get("cwd").is_none() => {
+                        assert_eq!(p, &json!({"threadId":thread,"excludeTurns":true}));
+                        let mut result = effective_settings.clone();
+                        result["thread"] = json!({"id":thread});
+                        result["reasoningEffort"] = result["effort"].take();
+                        result["sandbox"] = result["sandboxPolicy"].take();
+                        if scenario == "modes-warm-partial" {
+                            result["collaborationMode"]["settings"].as_object_mut().unwrap().remove("reasoning_effort");
+                        }
+                        if scenario == "modes-warm-foreign-read" {
+                            result["thread"]["id"] = json!("foreign-thread");
+                        }
+                        send(json!({"id":id,"result":result})).await;
+                    },
                     Some("thread/resume")=>{
                         thread=p["threadId"].as_str().unwrap().to_owned();
                         journal(&dir,"conversation-resume",json!({"id":thread,"params":p}));
@@ -614,13 +629,31 @@ async fn main() {
                         streamed_more = false;
                         held_steer = None;
                         assert_eq!(p["threadId"],thread.as_str());
-                        if scenario != "modes-no-settings" && !(resumed && scenario.starts_with("modes-resume-") && scenario != "modes-resume-changed") {
-                            let mut settings=json!({"collaborationMode":p["collaborationMode"],"model":p["model"],"effort":p["effort"],"cwd":workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandboxPolicy":p["sandboxPolicy"]});
+                        let warm = scenario.starts_with("modes-warm-");
+                        let suppress_echo = warm && prompt_count > 1
+                            && !(scenario == "modes-warm-switch-back" && prompt_count == 2)
+                            && scenario != "modes-warm-conflict";
+                        let mut settings=json!({"collaborationMode":p["collaborationMode"],"model":p["model"],"effort":p["effort"],"cwd":workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandboxPolicy":p["sandboxPolicy"]});
+                        if !suppress_echo {
                             if scenario=="modes-settings-conflict" { settings["collaborationMode"]["mode"]=json!("default"); }
-                            notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":settings})).await;
+                            if scenario == "modes-warm-drift" {
+                                settings["sandboxPolicy"]["excludeSlashTmp"] = json!(true);
+                            }
+                            if scenario == "modes-warm-conflict" && prompt_count > 1 {
+                                settings["approvalPolicy"] = json!("never");
+                            }
+                            effective_settings = settings.clone();
+                            if scenario != "modes-no-settings" && !(resumed && scenario.starts_with("modes-resume-") && scenario != "modes-resume-changed") {
+                                notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":settings})).await;
+                            }
+                        } else if scenario == "modes-warm-foreign-echo" {
+                            notify("thread/settings/updated",json!({"threadId":"foreign-thread","threadSettings":settings})).await;
                         }
                         send(json!({"id":id,"result":{"turn":{"id":turn,"status":if scenario=="question-not-live"{"completed"}else{"inProgress"},"items":[]}}})).await;
                         active=true;journal(&dir,"turn-started",json!({"cwd":workspace,"model":p["model"]}));
+                        if warm {
+                            notify("turn/started",json!({"threadId":thread,"turn":{"id":turn,"status":"inProgress","items":[]}})).await;
+                        }
                         if dir.join("stale-turn-notifications").exists() {
                             // Late output and the terminal of an earlier Turn on this thread.
                             notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":"completed-prior-turn","itemId":"old-item","delta":"late unrelated text"})).await;
@@ -672,6 +705,10 @@ async fn main() {
                             notify("item/plan/delta",json!({"threadId":thread,"turnId":turn,"itemId":"plan","delta":"Draft plan"})).await;
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":{"id":"plan","type":"plan","text":"Authoritative plan"}})).await;
                             notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                            if scenario == "modes-warm-drift" && prompt_count == 1 {
+                                effective_settings["sandboxPolicy"]["excludeSlashTmp"] = json!(false);
+                                notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":effective_settings})).await;
+                            }
                             active=false;continue;
                         }
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&workspace,"inProgress")})).await;
