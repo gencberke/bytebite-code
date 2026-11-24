@@ -1363,3 +1363,34 @@ authorization is standing and has no count limit.
 Any other model or effort still needs the owner's word. Live runs stay out of
 the default checks, and this does not change when native test windows may open
 over the owner's work ([D-48](#d-48-agents-carry-work-to-the-end-the-owner-tries-the-app)).
+
+## D-64: A provider runtime outlives its Turn
+
+Status: proposed
+
+Lead proposal of 2026-11-24 for the owner, carrying out
+[D-62](#d-62-daily-one-session-work-is-consolidated-before-m2); it replaces
+[D-31](#d-31-one-provider-runtime-per-turn) when the
+[runtime spec](specs/provider-runtime-lifetime.md) is agreed. Until then D-31
+describes the built behavior.
+
+1. A provider runtime stays after its Turn and takes the Session's next Turn.
+   It is closed when it has been quiet for a set time, when too many quiet
+   runtimes exist, when it no longer matches what a new launch would use, when
+   its Session is deleted, and on Quit.
+2. A runtime whose Session has a running background task or a pending Request
+   is never closed for being idle.
+3. One Codex runtime serves the Sessions of a provider instance; a Claude Code
+   runtime serves one Session.
+4. Restarting and following up are no longer one path: a follow-up may use the
+   live runtime or resume on a new one, and both are tested.
+
+Costs: idle memory (about 150 MiB for the Codex runtime and about 275 MiB for
+each Claude Code runtime, measured on 2026-11-24), a second continuation path,
+and owned-runtime records that live as long as their process. Gain: about 2.5
+seconds per message for Codex and about half a second for Claude Code, and
+work the agent started survives its Turn.
+
+Open with the owner: the quiet time and cap for Claude Code, whether Stop of a
+Turn leaves background tasks running, and whether a Turn the provider starts
+itself may run beside another Session's Turn in one workspace.
