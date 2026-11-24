@@ -3,11 +3,13 @@ import test from 'node:test'
 import { toolRunSummary } from '../src/components/session-timeline/tool-call-wording'
 import type { ToolCallView } from '../src/components/session-timeline/timeline-view'
 
-const call = (kind: ToolCallView['kind'], target: string): Pick<ToolCallView, 'kind' | 'status' | 'target'> => ({
+const call = (kind: ToolCallView['kind'], target: string, status: ToolCallView['status'] = 'succeeded') => ({
   kind,
-  status: 'succeeded',
+  status,
   target
 })
+
+const runningCommand = call('command', 'cargo test', 'running')
 
 test('a folded run lists what it did with commas and no closing "and" (D-62)', () => {
   const reads = ['a.rs', 'b.rs', 'c.rs', 'd.rs'].map((path) => call('read', path))
@@ -17,7 +19,85 @@ test('a folded run lists what it did with commas and no closing "and" (D-62)', (
   )
   assert.equal(
     toolRunSummary([call('list', 'src'), call('command', 'ls'), call('read', 'README.md')], false),
-    'Listed 1 directory, ran 1 command, read 1 file'
+    'Listed 1 folder, ran 1 command, read 1 file'
   )
   assert.equal(toolRunSummary([call('read', 'a.rs')], false), 'Read 1 file')
+})
+
+test('settled runs describe search frequency and distinguish creation from editing', () => {
+  const search = call('search', 'ToolKind in crates')
+  const web = call('web', 'Rust documentation')
+  assert.equal(toolRunSummary([search], false), 'Searched once')
+  assert.equal(toolRunSummary([search, search], false), 'Searched 2 times')
+  assert.equal(toolRunSummary([web], false), 'Searched the web')
+  assert.equal(toolRunSummary([web, web], false), 'Searched the web 2 times')
+  assert.equal(toolRunSummary([call('create', 'a.rs'), call('edit', 'b.rs')], false), 'Created 1 file, edited 1 file')
+})
+
+test('live runs report finished work in first appearance order before active work', () => {
+  const read = call('read', 'README.md')
+  assert.equal(toolRunSummary([read, runningCommand], true), 'Read 1 file, running a command')
+  assert.equal(
+    toolRunSummary([runningCommand, read, call('command', 'git status'), call('read', 'notes.md')], true),
+    'Read 2 files, ran 1 command, running a command'
+  )
+})
+
+test('active calls use present tense for each family', () => {
+  assert.equal(toolRunSummary([runningCommand], true), 'Running a command')
+  assert.equal(toolRunSummary([runningCommand, runningCommand], true), 'Running 2 commands')
+  assert.equal(toolRunSummary([call('mcp', 'docs.lookup', 'running')], true), 'Using a tool')
+  const search = call('search', 'ToolKind in crates', 'running')
+  const web = call('web', 'Rust documentation', 'running')
+  assert.equal(toolRunSummary([search], true), 'Searching')
+  assert.equal(toolRunSummary([web], true), 'Searching the web')
+  assert.equal(toolRunSummary([runningCommand, web], true), 'Running a command, searching the web')
+})
+
+test('large counts use thousands separators in settled and live wording', () => {
+  assert.equal(
+    toolRunSummary(
+      Array.from({ length: 12408 }, () => call('list', 'src')),
+      false
+    ),
+    'Listed 12,408 folders'
+  )
+  assert.equal(
+    toolRunSummary(
+      Array.from({ length: 12408 }, () => call('search', 'use')),
+      false
+    ),
+    'Searched 12,408 times'
+  )
+  assert.equal(
+    toolRunSummary(
+      Array.from({ length: 12408 }, () => runningCommand),
+      true
+    ),
+    'Running 12,408 commands'
+  )
+})
+
+test('failed and interrupted calls are counted while declines count only in all-declined runs', () => {
+  const failed = call('command', 'cargo test', 'failed')
+  const interrupted = call('read', 'README.md', 'interrupted')
+  const declined = call('edit', 'a.rs', 'declined')
+  assert.equal(toolRunSummary([declined, failed, interrupted], false), 'Ran 1 command, read 1 file')
+  assert.equal(
+    toolRunSummary([declined, failed, runningCommand, interrupted], true),
+    'Ran 1 command, read 1 file, running a command'
+  )
+  assert.equal(toolRunSummary([declined], false), 'Did not edit 1 file')
+  assert.equal(toolRunSummary([declined, declined], false), 'Did not edit 2 files')
+})
+
+test('unconfirmed outcomes keep a target for single calls and a count for mixed runs', () => {
+  const unknown = call('command', 'Provider work', 'unknown')
+  const read = call('read', 'README.md')
+  assert.equal(toolRunSummary([unknown], false), 'Outcome unconfirmed · Provider work')
+  assert.equal(toolRunSummary([read, unknown, unknown], false), 'Read 1 file, ran 2 commands · 2 outcome unconfirmed')
+  assert.equal(
+    toolRunSummary([read, unknown, runningCommand], true),
+    'Read 1 file, ran 1 command, running a command · 1 outcome unconfirmed'
+  )
 })

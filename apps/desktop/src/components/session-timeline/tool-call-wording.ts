@@ -1,5 +1,5 @@
 // The words of tool runs: the verb before each call's target and the sentence over a run
-// ("Listed 1 directory, ran 1 command, read 1 file"). The fixtures' samples use the same forms.
+// ("Listed 1 folder, ran 1 command, read 1 file"). The fixtures' samples use the same forms.
 import type { ToolCallKind, ToolCallView } from './timeline-view'
 
 type Status = ToolCallView['status']
@@ -32,8 +32,9 @@ export function toolCallVerb(kind: ToolCallKind, status: Status) {
   return verbs[family(kind)][status]
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-const times = (n: number) => (n === 1 ? 'once' : `${n} times`)
+const countLabel = (n: number) => n.toLocaleString('en-US')
+const plural = (n: number, one: string, many: string) => `${countLabel(n)} ${n === 1 ? one : many}`
+const times = (n: number) => (n === 1 ? 'once' : `${countLabel(n)} times`)
 
 export function toolCallTarget(
   action: Pick<ToolCallView, 'kind' | 'target'> | undefined,
@@ -47,16 +48,23 @@ export function toolCallTarget(
   return action?.target || (action?.kind === 'command' ? 'command' : title)
 }
 
-/** The counted object after a family's verb: "3 files", "code twice". */
+/** The counted object after a family's verb: "3 files", "the web 2 times". */
 const counted: Record<Family, (n: number) => string> = {
   command: (n) => plural(n, 'command', 'commands'),
   read: (n) => plural(n, 'file', 'files'),
-  list: (n) => plural(n, 'directory', 'directories'),
-  search: (n) => `code ${times(n)}`,
+  list: (n) => plural(n, 'folder', 'folders'),
+  search: times,
   edit: (n) => plural(n, 'file', 'files'),
   create: (n) => plural(n, 'file', 'files'),
-  web: (n) => `the web ${times(n)}`,
+  web: (n) => (n === 1 ? 'the web' : `the web ${times(n)}`),
   other: (n) => plural(n, 'tool', 'tools')
+}
+
+const activeObjects: Partial<Record<Family, (n: number) => string>> = {
+  command: (n) => (n === 1 ? 'a command' : counted.command(n)),
+  search: () => '',
+  web: () => 'the web',
+  other: (n) => (n === 1 ? 'a tool' : counted.other(n))
 }
 
 /** The parts joined by commas, with no closing "and" (D-62). */
@@ -65,22 +73,30 @@ function sentence(parts: string[]) {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-/** One sentence over a run of calls: "Running 2 commands" while live, "Ran 1 command, read 1 file" after. */
+/** Finished work precedes active work, with each family ordered by its first appearance. */
 export function toolRunSummary(calls: Pick<ToolCallView, 'kind' | 'status' | 'target'>[], live: boolean) {
   const only = calls.length === 1 ? calls[0] : undefined
   if (only?.status === 'unknown') return `Outcome unconfirmed · ${only.target}`
   const unconfirmed = calls.filter((call) => call.status === 'unknown').length
-  // A declined call did nothing, so a settled run counts it only when nothing else ran;
-  // the run reports its declined calls on their own line.
-  const acted = live ? calls : calls.filter((call) => call.status !== 'declined')
-  const counting = acted.length ? acted : calls
-  const tense = acted.length ? 'succeeded' : 'declined'
-  const tally = new Map<Family, number>()
-  for (const call of counting) tally.set(family(call.kind), (tally.get(family(call.kind)) ?? 0) + 1)
-  const kinds = [...tally.keys()]
-  const liveKind = kinds.length === 1 ? kinds[0]! : 'other'
-  const text = live
-    ? `${verbs[liveKind].running} ${counted[liveKind](calls.length)}`
-    : sentence(kinds.map((kind) => `${verbs[kind][tense].toLowerCase()} ${counted[kind](tally.get(kind)!)}`))
-  return unconfirmed ? `${text} · ${unconfirmed} outcome unconfirmed` : text
+
+  // Declines have their own line. Count them in the sentence only when every call was declined.
+  const allDeclined = calls.every((call) => call.status === 'declined')
+  const finished = new Map<Family, number>()
+  const active = new Map<Family, number>()
+  for (const call of calls) {
+    if (call.status === 'declined' && !allDeclined) continue
+    const kind = family(call.kind)
+    const tally = live && call.status === 'running' ? active : finished
+    tally.set(kind, (tally.get(kind) ?? 0) + 1)
+  }
+
+  const tense = allDeclined ? 'declined' : 'succeeded'
+  const text = sentence([
+    ...[...finished].map(([kind, n]) => `${verbs[kind][tense].toLowerCase()} ${counted[kind](n)}`),
+    ...[...active].map(([kind, n]) => {
+      const object = (activeObjects[kind] ?? counted[kind])(n)
+      return `${verbs[kind].running.toLowerCase()} ${object}`.trimEnd()
+    })
+  ])
+  return unconfirmed ? `${text} · ${countLabel(unconfirmed)} outcome unconfirmed` : text
 }

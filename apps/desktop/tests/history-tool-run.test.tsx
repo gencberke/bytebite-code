@@ -368,7 +368,7 @@ test('history tool titles show the command target and named or counted file chan
   })
   try {
     await turn.expand()
-    assert.match(turn.headers()[0]!.textContent, /Ran 1 command and created 1 file/)
+    assert.match(turn.headers()[0]!.textContent, /Ran 1 command, created 1 file/)
     const button = (row: HistoryItem) => {
       const disclosure = turn.container.querySelector<HTMLButtonElement>(
         `[data-item-id="${row.id}"] [data-slot="tool-line"] > button`

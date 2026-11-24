@@ -40,7 +40,7 @@ export type ToolCallView = {
 }
 
 export type ToolRunView = {
-  /** One sentence over the whole run: "Listed 1 directory, ran 1 command, read 1 file". */
+  /** One sentence over the whole run: "Listed 1 folder, ran 1 command, read 1 file". */
   summary: string
   calls: ToolCallView[]
   live: boolean

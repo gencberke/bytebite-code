@@ -65,7 +65,7 @@ export const richAnswer: AssistantMessageView = {
 }
 
 export const settledRun: ToolRunView = {
-  summary: 'Listed 1 directory, ran 1 command, read 1 file',
+  summary: 'Listed 1 folder, ran 1 command, read 1 file',
   live: false,
   calls: [
     {
@@ -104,7 +104,7 @@ export const cleanRun: ToolRunView = {
 }
 
 export const liveRun: ToolRunView = {
-  summary: 'Running 2 commands',
+  summary: 'Ran 1 command, running a command',
   live: true,
   calls: [
     {
