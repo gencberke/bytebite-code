@@ -1,12 +1,24 @@
-import { Check, Wrench } from 'lucide-react'
+import { Pencil, Search, SquareTerminal, Wrench } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import { DisclosureRow } from './disclosure-row'
 import { useFold, useTimelineDetail } from './timeline-detail'
-import type { ToolRunView } from './timeline-view'
+import type { ToolCallKind, ToolRunView } from './timeline-view'
 import { ToolLine, toolKindIcon } from './tool-line'
 
 const callsClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
+
+/**
+ * The glyph over a run names its most telling work: one kind keeps its own, a run that changed
+ * files is an edit, one that only explored files is a search, otherwise commands or general tools.
+ */
+function runIcon(kinds: Set<ToolCallKind>) {
+  if (kinds.size === 1) return toolKindIcon[[...kinds][0]!]
+  if (kinds.has('edit') || kinds.has('create')) return Pencil
+  if (kinds.has('read') || kinds.has('search') || kinds.has('list')) return Search
+  if ([...kinds].every((kind) => kind === 'command')) return SquareTerminal
+  return Wrench
+}
 
 /** Consecutive tool calls under one header sentence, folded or open as the detail setting says (X20). */
 export function ToolRun({
@@ -27,16 +39,15 @@ export function ToolRun({
   const failed = run.calls.filter((call) => call.status === 'failed').length
   const interrupted = run.calls.filter((call) => call.status === 'interrupted').length
   const declined = run.calls.filter((call) => call.status === 'declined').length
-  const kinds = new Set(run.calls.map((call) => call.kind))
-  const onlyKind = kinds.size === 1 ? [...kinds][0] : undefined
-  const Icon = onlyKind ? toolKindIcon[onlyKind] : Wrench
+  const Icon = runIcon(new Set(run.calls.map((call) => call.kind)))
   const latest = run.calls.at(-1)
-  const settledClean = !run.live && run.calls.every((call) => call.status === 'succeeded')
 
   return (
     <div data-slot="tool-run" className="flex flex-col">
       <span data-history-entry={historyEntryId} className="contents">
+        {/* A heading line: the chevron stays beside the sentence. A settled clean run says nothing more. */}
         <DisclosureRow
+          inline
           expanded={expanded}
           onToggle={() => setExpanded(!expanded)}
           icon={<Icon aria-hidden="true" className="size-3.5" />}
@@ -54,7 +65,6 @@ export function ToolRun({
           </span>
           {failed > 0 && <span className="shrink-0 text-xs">· {failed} failed</span>}
           {interrupted > 0 && <span className="shrink-0 text-xs">· {interrupted} interrupted</span>}
-          {settledClean && <Check aria-label="All succeeded" className="size-3 shrink-0" />}
         </DisclosureRow>
       </span>
       {declined > 0 && <span className="text-xs text-chat-foreground-faint">{declined} declined</span>}

@@ -303,3 +303,47 @@ test('a failed call says so beside its intent, and a non-zero exit code alone sa
     await close()
   }
 })
+
+test('a named file opens from its name without folding the row, and no control nests in another', async () => {
+  const { React, container, render, close } = await mountOutput()
+  const { ToolLine } = await import('../src/components/session-timeline/tool-line')
+  const { OpenFileContext } = await import('../src/components/session-timeline/file-reference')
+  const opened: string[] = []
+  const call = {
+    id: 'read',
+    kind: 'read',
+    verb: 'Read',
+    target: 'docs/status.md',
+    path: 'docs/status.md',
+    status: 'succeeded',
+    output: 'Status'
+  } as const
+  try {
+    await render(
+      <OpenFileContext.Provider value={{ destination: 'side-panel', open: ({ path }) => opened.push(path) }}>
+        <ToolLine call={call} />
+      </OpenFileContext.Provider>
+    )
+    const toggle = container.querySelector<HTMLButtonElement>('[data-slot="tool-line"] button[aria-expanded]')!
+    const name = container.querySelector<HTMLButtonElement>('button[title="Open docs/status.md in the side panel"]')!
+    assert.equal(container.querySelector('button button'), null)
+    // The row's text names the toggle, the file name included.
+    const label = container.querySelector(`[id="${toggle.getAttribute('aria-labelledby')}"]`)!
+    assert.match(label.textContent, /Read\s*docs\/status\.md/)
+
+    await React.act(async () => name.click())
+    assert.deepEqual(opened, ['docs/status.md'])
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false')
+
+    await React.act(async () => toggle.click())
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true')
+    assert.equal(container.querySelector('[data-slot="tool-line"] pre')?.textContent, 'Status')
+
+    // With nowhere to open it, the name is plain text inside the one disclosure.
+    await render(<ToolLine call={call} />)
+    assert.equal(container.querySelectorAll('[data-slot="tool-line"] button').length, 1)
+    assert.match(container.querySelector('[data-slot="tool-line"] > button')!.textContent, /Read\s*docs\/status\.md/)
+  } finally {
+    await close()
+  }
+})

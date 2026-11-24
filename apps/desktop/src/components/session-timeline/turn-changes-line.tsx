@@ -1,4 +1,4 @@
-import { FilePen } from 'lucide-react'
+import { Pencil } from 'lucide-react'
 import { RowButton } from '@/components/ui/row-button'
 
 export type TurnChangesLineView = {
@@ -44,7 +44,7 @@ export function TurnChangesLine({ changes, onOpen }: { changes?: TurnChangesLine
     >
       <span className="flex min-w-0 items-center gap-1">
         <span className="flex size-4 shrink-0 items-center justify-center">
-          <FilePen aria-hidden="true" className="size-3.5" />
+          <Pencil aria-hidden="true" className="size-3.5" />
         </span>
         <span className="min-w-0 overflow-hidden text-ellipsis whitespace-pre">{label}</span>
       </span>

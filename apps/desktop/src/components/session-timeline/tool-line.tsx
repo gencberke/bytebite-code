@@ -1,10 +1,12 @@
-import { Eye, FilePen, Folder, Globe, Plug, Search, SquareTerminal, Wrench } from 'lucide-react'
-import { useId, useLayoutEffect, useMemo, useRef } from 'react'
+import { BookOpen, Folder, Globe, Pencil, Plug, Search, SquareTerminal, Wrench } from 'lucide-react'
+import { useContext, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from './copy-button'
 import { DisclosureRow } from './disclosure-row'
+import { OpenFileContext } from './file-reference'
+import { FileTargetLink } from './file-target-link'
 import { prepareOutputLayout, type OutputLayoutKey } from './repeated-output-layout'
 import { useFold, useTimelineDetail } from './timeline-detail'
 import type { ReactNode } from 'react'
@@ -12,11 +14,11 @@ import type { ToolCallKind, ToolCallView } from './timeline-view'
 
 export const toolKindIcon: Record<ToolCallKind, typeof Wrench> = {
   command: SquareTerminal,
-  read: Eye,
+  read: BookOpen,
   list: Folder,
   search: Search,
-  edit: FilePen,
-  create: FilePen,
+  edit: Pencil,
+  create: Pencil,
   web: Globe,
   mcp: Plug,
   other: Wrench
@@ -62,13 +64,22 @@ export function ToolLine({
   const Icon = toolKindIcon[call.kind]
   const failed = call.status === 'failed'
   const hasDetail = hasContent ?? Boolean(call.command || call.input || call.output)
+  // A named file opens from its name; the rest of the row still folds.
+  const canOpen = useContext(OpenFileContext) !== undefined
+  const linked = canOpen && !call.intent && call.path !== undefined
 
   const label = call.intent ? (
     <span className="min-w-0 truncate text-chat-foreground">{call.intent}</span>
   ) : (
     <>
       <span className="shrink-0">{call.verb}</span>
-      <span className="min-w-0 truncate text-chat-foreground">{call.target}</span>
+      {linked ? (
+        <FileTargetLink path={call.path!} className="text-chat-foreground">
+          {call.target}
+        </FileTargetLink>
+      ) : (
+        <span className="min-w-0 truncate text-chat-foreground">{call.target}</span>
+      )}
     </>
   )
   const icon = <Icon aria-hidden="true" className={cn('size-3.5', failed && 'text-destructive/70')} />
@@ -81,6 +92,7 @@ export function ToolLine({
           onToggle={() => setExpanded(!expanded)}
           icon={icon}
           trailing={<ToolCallResult call={call} />}
+          nested={linked}
         >
           {label}
         </DisclosureRow>

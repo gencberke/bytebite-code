@@ -18,9 +18,9 @@ export function PanelOpenPage({
       data-slot="panel-open-page"
       role="group"
       aria-labelledby="panel-open-heading"
-      className="flex flex-col gap-2 px-3 pt-2 pb-3"
+      className="flex flex-col gap-3 p-4"
     >
-      <h2 id="panel-open-heading" className="text-xs text-muted-foreground">
+      <h2 id="panel-open-heading" className="px-1 text-xs text-muted-foreground">
         Open
       </h2>
       <ul className="grid grid-cols-2 gap-2">
@@ -28,7 +28,11 @@ export function PanelOpenPage({
           const Icon = icons[item.id]
           return (
             <li key={item.id} className="min-w-0">
-              <RowButton onClick={() => onOpen(item.id)} className="flex-col items-start gap-3 rounded-lg bg-inset p-3">
+              {/* A tile separates by tone alone; the icon leads and the name and summary settle at its foot. */}
+              <RowButton
+                onClick={() => onOpen(item.id)}
+                className="min-h-24 flex-col items-start justify-between gap-4 rounded-xl bg-inset p-4"
+              >
                 <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
                 <span className="flex w-full min-w-0 flex-col gap-0.5">
                   <span className="text-row text-foreground">{item.title}</span>

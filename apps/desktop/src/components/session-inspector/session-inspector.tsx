@@ -63,7 +63,7 @@ export function SessionInspector({
       <PopoverContent
         align="end"
         aria-label="Session details"
-        className="flex w-72 flex-col gap-1 p-1"
+        className="flex w-72 flex-col p-1"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
         // A fixture shows the popover at rest; opened from the keyboard, focus moves into it.
         onCloseAutoFocus={(event) => {
@@ -113,9 +113,13 @@ export function SessionInspector({
   )
 }
 
+/** Each section after the first starts under a hairline, as a menu's groups do. */
 function Section({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <section aria-label={label} className="flex flex-col">
+    <section
+      aria-label={label}
+      className="flex flex-col not-first:mt-1 not-first:border-t not-first:border-border not-first:pt-1"
+    >
       <h3 className="menu-label">{label}</h3>
       {children}
     </section>

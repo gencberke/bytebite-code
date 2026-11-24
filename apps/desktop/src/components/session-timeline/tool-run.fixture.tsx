@@ -1,7 +1,8 @@
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
+import { OpenFileContext } from './file-reference'
 import { ReasoningRow } from './reasoning-row'
-import { cleanRun, liveRun, reasoning, settledRun } from './timeline-samples'
+import { cleanRun, editedRun, liveRun, reasoning, settledRun } from './timeline-samples'
 import { ToolLine } from './tool-line'
 import { ToolRun } from './tool-run'
 import { toolCallVerb, toolRunSummary } from './tool-call-wording'
@@ -16,6 +17,26 @@ export const foldedRuns = defineFixture({
         <ToolRun run={cleanRun} />
         <ToolRun run={liveRun} />
       </div>
+    </ChatFrame>
+  )
+})
+
+const openInPanel = { destination: 'side-panel' as const, open: () => {} }
+const exploredRun = {
+  summary: 'Read 2 files, searched once',
+  live: false,
+  calls: editedRun.calls.filter((call) => call.kind === 'read' || call.kind === 'search')
+}
+
+export const exploredAndEdited = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <OpenFileContext.Provider value={openInPanel}>
+        <div className="flex flex-col gap-1">
+          <ToolRun run={exploredRun} />
+          <ToolRun run={editedRun} defaultExpanded />
+        </div>
+      </OpenFileContext.Provider>
     </ChatFrame>
   )
 })

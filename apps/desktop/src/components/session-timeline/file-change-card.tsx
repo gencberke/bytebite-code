@@ -1,10 +1,12 @@
-import { FileMinus2, FilePen, FilePlus2 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { FileMinus2, FilePlus2, Pencil } from 'lucide-react'
+import { useContext, useMemo, useState } from 'react'
 import { ChangeCounts } from './change-counts'
 import { CopyButton } from './copy-button'
 import { diffText } from './diff-lines'
 import { FileChangeDiff } from './file-change-diff'
 import { DisclosureRow } from './disclosure-row'
+import { OpenFileContext } from './file-reference'
+import { FileTargetLink } from './file-target-link'
 import type { DeferredFileChangeView, FileChangeView } from './timeline-view'
 
 type CardFile = FileChangeView | DeferredFileChangeView
@@ -16,7 +18,7 @@ const verb: Record<FileChangeView['change'], string> = {
   renamed: 'Renamed'
 }
 
-const icon = { added: FilePlus2, modified: FilePen, deleted: FileMinus2, renamed: FilePen }
+const icon = { added: FilePlus2, modified: Pencil, deleted: FileMinus2, renamed: Pencil }
 
 function baseName(path: string) {
   return path.split('/').at(-1) ?? path
@@ -45,6 +47,8 @@ export function FileChangeCard({
   const [expanded, setExpanded] = useState(defaultExpanded)
   const Icon = icon[file.change]
   const hasPatch = 'hunks' in file ? file.hunks.length > 0 : file.hasPatch
+  // A file that still exists opens from its name; the rest of the row folds its patch.
+  const linked = useContext(OpenFileContext) !== undefined && file.change !== 'deleted'
 
   return (
     <div data-slot="file-change-card" className="group/file flex flex-col">
@@ -54,14 +58,21 @@ export function FileChangeCard({
           onToggle={() => setExpanded((value) => !value)}
           icon={<Icon aria-hidden="true" className="size-3.5" />}
           className="flex-1"
+          nested={linked}
         >
           <span className="shrink-0">{verb[file.change]}</span>
           {file.previousPath && (
             <span className="truncate text-chat-foreground-faint line-through">{baseName(file.previousPath)}</span>
           )}
-          <span title={file.path} className="truncate text-chat-foreground">
-            {baseName(file.path)}
-          </span>
+          {linked ? (
+            <FileTargetLink path={file.path} className="text-chat-foreground">
+              {baseName(file.path)}
+            </FileTargetLink>
+          ) : (
+            <span title={file.path} className="truncate text-chat-foreground">
+              {baseName(file.path)}
+            </span>
+          )}
           <ChangeCounts additions={file.additions} deletions={file.deletions} />
         </DisclosureRow>
         {hasPatch && (

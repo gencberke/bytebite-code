@@ -9,7 +9,12 @@ import type { SessionHistoryState } from '@/app/session-history-state'
 import type { DeferredFileChangeView, ToolCallView } from '@/components/session-timeline/timeline-view'
 import { ToolRun } from '@/components/session-timeline/tool-run'
 import { ToolLine, ToolDetailContent } from '@/components/session-timeline/tool-line'
-import { toolCallTarget, toolCallVerb, toolRunSummary } from '@/components/session-timeline/tool-call-wording'
+import {
+  toolCallPath,
+  toolCallTarget,
+  toolCallVerb,
+  toolRunSummary
+} from '@/components/session-timeline/tool-call-wording'
 import { FileChangeCard } from '@/components/session-timeline/file-change-card'
 import { useHistoryText } from '@/app/use-history-text'
 import { HistoryContent } from '@/components/session-timeline/history-content'
@@ -44,7 +49,8 @@ function callHeader(item: HistoryItem, active: boolean, title = item.work?.title
     status: outcome,
     verb: toolCallVerb(kind, outcome),
     target: toolCallTarget(action, title, item.kind === 'fileChange' ? item.work?.changeCount : undefined),
-    intent: action?.intent
+    intent: action?.intent,
+    path: toolCallPath(action, item.kind === 'fileChange' ? item.work?.changeCount : undefined)
   }
 }
 const FileChange = memo(function FileChange({

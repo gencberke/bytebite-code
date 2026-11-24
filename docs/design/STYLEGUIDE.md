@@ -17,7 +17,7 @@ The system exists so that the next screen already looks like the rest without an
 
 ## Identity
 
-Monochrome and quiet. Neutral grays carry the chrome; color is reserved for state (focus ring, destructive, agent status, diff). The app frames a conversation and the work an agent does, so its own chrome should recede. When in doubt:
+Monochrome and quiet. Neutral grays carry the chrome; color is reserved for state (focus ring, destructive, agent status, diff) and for the syntax of code in the file viewer. The app frames a conversation and the work an agent does, so its own chrome should recede. When in doubt:
 
 - Reach for a step of tone before a line, and `muted` / `accent` before color.
 - Reach for a CSS variable before a hex value.
@@ -77,6 +77,7 @@ Tokens pair a surface with a foreground that meets contrast on it; use them toge
 | `agent-working`, `agent-question`  | Agent run state: working, waiting on the user                                                            | Generic warning or emphasis            |
 | `status-success`, `status-warning` | Result and needs-attention states                                                                        | Decoration                             |
 | `git-decoration-*`, `diff-*`       | Git status and diff lines                                                                                | Any other state                        |
+| `syntax-*`                         | Keywords, types, functions, strings, numbers and constants in the file viewer (`FileCodeView`); each keeps 4.5:1 on the editor surface and a highlighted line | Chrome, state, the transcript's tool icons |
 | `chart-1` … `chart-4`              | Chart series and legends (the Usage page): steps of the text color, strongest first                      | State, surfaces, text                  |
 
 List rows: idle transparent, hover `bg-accent`, the persistent current row is `bg-accent` plus `data-current="true"`. Never invent a "selected" color. `RowButton` carries these states ([Controls](#controls)).
@@ -111,6 +112,7 @@ The session view is the product's main surface and has its own token family (`ch
 - A Turn is headed by one quiet line at the reply's left edge, "Worked for 22s · GPT-6.2 · 18k tokens" with its disclosure chevron, in `text-chat-foreground-faint` (failed: `text-destructive`); no rules frame it (`TurnLine`, D-62). Model and tokens join once the Turn settles.
 - A Markdown table in a reply sits on the canvas, not in a well: a rule under the header and one between rows, the first column on the reply's edge, values that never break inside a cell. A table wider than the column scrolls sideways; its scroll area then takes keyboard focus as a named region and fades the edge that hides columns (`CanvasTable`).
 - A folded run of tools says what it did in one sentence joined by commas, with no closing "and": "Read 4 files, ran 2 commands".
+- A run's header hugs its sentence with the chevron beside it, like the Turn line. Its glyph names the most telling work: one kind keeps its own; an edit or create makes it a pencil; reading, searching or listing a search; commands alone a terminal; anything else a wrench. A clean settled run adds nothing; only failures, interruptions and declines speak. Inside, each call keeps its quiet glyph (book for a read, pencil for an edit) and its exit code and time at the end. A call that names one file underlines the name in a muted dotted line; the name opens the file where conversation file links go, and the rest of the row folds (`FileTargetLink`).
 
 The conversation's content uses three sizes and no others. Controls inside the session view (buttons, pickers, menu rows) keep the interface size from [Typography](#typography).
 

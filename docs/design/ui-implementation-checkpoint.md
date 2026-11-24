@@ -47,6 +47,20 @@ group (`settings/file-link-settings`), and the reply thumbnail and dialog
 (`session-timeline/pending-turn:imageThumbnail` and `imageExpanded`) are connected
 in Slice 4. Their native comparison is outstanding.
 
+**Design buff after Codex desktop (2026-11-25).** Against the owner's Codex
+references, within the M1 surfaces: a tool run's header hugs its sentence with
+the chevron beside it, picks its glyph from its most telling work and no longer
+ends a clean run with a check; calls read with a book, pencil or terminal glyph,
+and a named file is underlined and opens from its name (`session-timeline/tool-run:exploredAndEdited`).
+The Session popover separates its sections with hairlines; the Open page has more
+room and larger tiles. At the owner's request the file viewer colors its syntax
+with the `syntax-*` tokens instead of the monochrome theme
+(`files-panel/files:fileHighlighted`). These states differ from `7c427ac` and
+await the owner's look and native comparison
+([GEN-249](https://linear.app/gencberke/issue/GEN-249),
+[GEN-255](https://linear.app/gencberke/issue/GEN-255),
+[GEN-253](https://linear.app/gencberke/issue/GEN-253)).
+
 **Composer, New session and app identity (2026-11-21).** [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon)
 pins `17ba7c8` for the pill composer (`composer/pill-composer:session`),
 the launch canvas (`new-session/pill-new-session:gitProjectReady` and

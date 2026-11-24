@@ -201,6 +201,7 @@ SOFTWARE.
 - Dependency: `@pierre/diffs@1.6.4`, Apache-2.0, Copyright 2025 Pierre Computer Company.
 - Upstream: [Pierre Diffs](https://diffs.com/); [versioned license](https://unpkg.com/@pierre/diffs@1.6.4/LICENSE.md).
 - Used through its public root and React APIs in `apps/desktop/src/components/session-timeline/file-change-diff.tsx` for file-card rendering and local row virtualization. Sphyrna supplies token styling and a presentation-model adapter; no library fork/internal import or T3 package patch is shipped. The dependency retains its upstream license material.
+- The file viewer's `--syntax-*` colors in `apps/desktop/src/styles/main.css` adapt hues from the `pierre-light` and `pierre-dark` themes of `@pierre/theme@2.0.0` (Apache-2.0, Copyright 2025 Pierre Computer Company; a dependency of `@pierre/diffs`), darkened or lightened for contrast on Sphyrna's editor surface. The scope mapping in `apps/desktop/src/components/files-panel/file-code-view.tsx` is Sphyrna's own.
 
 ## Apple macOS process interfaces
 

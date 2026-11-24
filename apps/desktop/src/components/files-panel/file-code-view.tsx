@@ -3,11 +3,15 @@ import { CodeView, type CodeViewHandle } from '@pierre/diffs/react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FileCodePosition } from './files-view'
 
+const syntax = (foreground: string, scope: string[]) => ({ scope, settings: { foreground } })
+
 /**
- * The monochrome syntax theme the plain-text lines draw (`CodeLines`): code in the code
- * foreground, comments a step back. Both are tokens, so light and dark follow the app's theme.
+ * The syntax theme of a highlighted file: keywords, types, functions, strings, numbers and
+ * constants in the `--syntax-*` hues (main.css); plain code, punctuation and operators in the
+ * code foreground; comments a step back. Every color is a token, so light and dark follow the
+ * app's theme and the code stays readable on the editor surface and on a highlighted line.
  */
-export const codeTheme = 'sphyrna-monochrome'
+export const codeTheme = 'sphyrna-syntax'
 registerCustomTheme(
   codeTheme,
   async () => ({
@@ -16,7 +20,48 @@ registerCustomTheme(
     colors: { 'editor.foreground': 'var(--chat-code-foreground)', 'editor.background': 'transparent' },
     tokenColors: [
       { settings: { foreground: 'var(--chat-code-foreground)' } },
-      { scope: ['comment', 'punctuation.definition.comment'], settings: { foreground: 'var(--chat-foreground-faint)' } }
+      syntax('var(--syntax-keyword)', [
+        'keyword',
+        'storage',
+        'variable.language',
+        'entity.name.tag',
+        'markup.heading',
+        'keyword.operator.new',
+        'keyword.operator.expression',
+        'keyword.operator.word'
+      ]),
+      // Operators and punctuation read as part of the plain code, as in the monochrome view.
+      syntax('var(--chat-code-foreground)', ['keyword.operator', 'punctuation']),
+      syntax('var(--syntax-type)', [
+        'entity.name.type',
+        'entity.name.class',
+        'entity.other.inherited-class',
+        'support.type',
+        'support.class'
+      ]),
+      syntax('var(--syntax-function)', [
+        'entity.name.function',
+        'support.function',
+        'meta.decorator',
+        'markup.underline.link'
+      ]),
+      syntax('var(--syntax-string)', [
+        'string',
+        'punctuation.definition.string',
+        'constant.other.symbol',
+        'markup.inline.raw'
+      ]),
+      syntax('var(--syntax-number)', ['constant.numeric', 'constant.language', 'constant.character.escape']),
+      syntax('var(--syntax-constant)', [
+        'variable.other.constant',
+        'variable.other.enummember',
+        'support.constant',
+        'entity.name.namespace',
+        'entity.name.type.namespace',
+        'entity.other.attribute-name',
+        'support.type.property-name'
+      ]),
+      syntax('var(--chat-foreground-faint)', ['comment', 'punctuation.definition.comment'])
     ]
   }),
   'textmate'

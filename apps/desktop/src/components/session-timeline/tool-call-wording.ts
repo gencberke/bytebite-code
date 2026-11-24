@@ -48,6 +48,19 @@ export function toolCallTarget(
   return action?.target || (action?.kind === 'command' ? 'command' : title)
 }
 
+const fileKinds: ReadonlySet<ToolCallKind> = new Set(['read', 'edit', 'create'])
+
+/**
+ * The file a call names, when it names exactly one: a read, edit or create whose target is a
+ * path. Several files ("docs/a.md, b.md", "2 files") and a fetched URL name none.
+ */
+export function toolCallPath(action: Pick<ToolCallView, 'kind' | 'target'> | undefined, fileCount?: number) {
+  if (!action || !fileKinds.has(action.kind) || (fileCount ?? 0) > 1) return undefined
+  const target = action.target.trim()
+  if (!target || target.includes(', ') || /^[a-z][a-z0-9+.-]*:\/\//i.test(target)) return undefined
+  return target
+}
+
 /** The counted object after a family's verb: "3 files", "the web 2 times". */
 const counted: Record<Family, (n: number) => string> = {
   command: (n) => plural(n, 'command', 'commands'),

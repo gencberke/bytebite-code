@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { toolRunSummary } from '../src/components/session-timeline/tool-call-wording'
+import { toolCallPath, toolRunSummary } from '../src/components/session-timeline/tool-call-wording'
 import type { ToolCallView } from '../src/components/session-timeline/timeline-view'
 
 const call = (kind: ToolCallView['kind'], target: string, status: ToolCallView['status'] = 'succeeded') => ({
@@ -100,4 +100,16 @@ test('unconfirmed outcomes keep a target for single calls and a count for mixed 
     toolRunSummary([read, unknown, runningCommand], true),
     'Read 1 file, ran 1 command, running a command · 1 outcome unconfirmed'
   )
+})
+
+test('only a read, edit or create naming one file links to it', () => {
+  assert.equal(toolCallPath({ kind: 'read', target: 'docs/status.md' }), 'docs/status.md')
+  assert.equal(toolCallPath({ kind: 'create', target: '/elsewhere/a.rs' }), '/elsewhere/a.rs')
+  assert.equal(toolCallPath({ kind: 'edit', target: 'README.md' }, 1), 'README.md')
+  assert.equal(toolCallPath({ kind: 'edit', target: '2 files' }, 2), undefined)
+  assert.equal(toolCallPath({ kind: 'read', target: 'docs/a.md, b.md' }), undefined)
+  assert.equal(toolCallPath({ kind: 'read', target: 'https://example.com/a.md' }), undefined)
+  assert.equal(toolCallPath({ kind: 'command', target: 'cat README.md' }), undefined)
+  assert.equal(toolCallPath({ kind: 'search', target: 'x in src' }), undefined)
+  assert.equal(toolCallPath(undefined), undefined)
 })

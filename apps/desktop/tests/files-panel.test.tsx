@@ -114,7 +114,7 @@ const treeOf = (root: DirectoryRead) =>
 const treeMarkup = (state: ReturnType<typeof treeOf>) =>
   renderToStaticMarkup(<FileTree state={state} onRetry={() => {}} onRetryFolder={() => {}} />)
 
-test('the highlighted view numbers lines as the engine counts them, in the monochrome theme', async () => {
+test('the highlighted view numbers lines as the engine counts them, in the token syntax theme', async () => {
   // The engine's totals: LF, CRLF and a lone CR each end a line; a final break starts an empty line.
   const cases: [string, number][] = [
     ['', 1],
@@ -137,8 +137,11 @@ test('the highlighted view numbers lines as the engine counts them, in the monoc
     file: codeFile('code.ts', '// note\nconst value = 1\n'),
     options: { theme: codeTheme, disableFileHeader: true, preferredHighlighter: 'shiki-js' }
   })
+  // Every color is a token, so the theme follows light and dark; operators stay plain code.
   assert.match(prerenderedHTML, /<span style="color:var\(--chat-foreground-faint\)">\/\/ note<\/span>/)
-  assert.match(prerenderedHTML, /<span style="color:var\(--chat-code-foreground\)">const value = 1<\/span>/)
+  assert.match(prerenderedHTML, /<span style="color:var\(--syntax-keyword\)">const<\/span>/)
+  assert.match(prerenderedHTML, /<span style="color:var\(--chat-code-foreground\)"> = <\/span>/)
+  assert.match(prerenderedHTML, /<span style="color:var\(--syntax-number\)">1<\/span>/)
 })
 
 test('a failed refresh keeps the previous rows under its message and Retry', () => {

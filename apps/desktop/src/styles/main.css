@@ -431,6 +431,17 @@
   --diff-removed-background: color-mix(in srgb, var(--diff-removed) 11%, transparent);
   --diff-removed-gutter: color-mix(in srgb, var(--diff-removed) 22%, transparent);
   --diff-removed-emphasis: color-mix(in srgb, var(--diff-removed) 15%, transparent);
+  /*
+   * Syntax colors of the file viewer (FileCodeView): Pierre's light and dark hues, darkened or
+   * lightened where needed to keep 4.5:1 on the editor surface and on a highlighted line. Plain
+   * code, punctuation and operators stay in the code foreground; comments in the faint step.
+   */
+  --syntax-keyword: #c8285b;
+  --syntax-type: #a631be;
+  --syntax-function: #693acf;
+  --syntax-string: #107b32;
+  --syntax-number: #117490;
+  --syntax-constant: #90600f;
 }
 
 .dark {
@@ -461,6 +472,12 @@
   --diff-removed-background: color-mix(in srgb, var(--diff-removed) 18%, transparent);
   --diff-removed-gutter: color-mix(in srgb, var(--diff-removed) 32%, transparent);
   --diff-removed-emphasis: color-mix(in srgb, var(--diff-removed) 20%, transparent);
+  --syntax-keyword: #ff6a8f;
+  --syntax-type: #d776eb;
+  --syntax-function: #ad89fb;
+  --syntax-string: #5ecc71;
+  --syntax-number: #68cdf2;
+  --syntax-constant: #ffab16;
 }
 
 /*

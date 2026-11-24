@@ -90,7 +90,72 @@ export const settledRun: ToolRunView = {
       command: 'git log -3 --oneline',
       output: '9143148 Initial demo files'
     },
-    { id: 'read', kind: 'read', verb: 'Read', target: 'README.md', status: 'succeeded', durationLabel: '1ms' }
+    {
+      id: 'read',
+      kind: 'read',
+      verb: 'Read',
+      target: 'README.md',
+      path: 'README.md',
+      status: 'succeeded',
+      durationLabel: '1ms'
+    }
+  ]
+}
+
+/** A settled run that explored, edited and checked, as a Codex-shaped Turn does. */
+export const editedRun: ToolRunView = {
+  summary: 'Ran 2 commands, read 2 files, searched once, edited 2 files',
+  live: false,
+  calls: [
+    {
+      id: 'status',
+      kind: 'command',
+      verb: 'Ran',
+      target: 'git status',
+      status: 'succeeded',
+      exitCode: 0,
+      durationLabel: '18ms',
+      command: 'git status --short',
+      output: ' M README.md'
+    },
+    { id: 'readme', kind: 'read', verb: 'Read', target: 'README.md', path: 'README.md', status: 'succeeded' },
+    {
+      id: 'decisions',
+      kind: 'read',
+      verb: 'Read',
+      target: 'docs/decisions.md',
+      path: 'docs/decisions.md',
+      status: 'succeeded'
+    },
+    { id: 'grep', kind: 'search', verb: 'Searched', target: 'prepare_wrapper in native.rs', status: 'succeeded' },
+    {
+      id: 'edit-readme',
+      kind: 'edit',
+      verb: 'Edited',
+      target: 'README.md',
+      path: 'README.md',
+      status: 'succeeded',
+      output: '+4 −0'
+    },
+    {
+      id: 'edit-decisions',
+      kind: 'edit',
+      verb: 'Edited',
+      target: 'docs/decisions.md',
+      path: 'docs/decisions.md',
+      status: 'succeeded'
+    },
+    {
+      id: 'check',
+      kind: 'command',
+      verb: 'Ran',
+      target: 'pnpm check --quick',
+      status: 'succeeded',
+      exitCode: 0,
+      durationLabel: '41s',
+      command: 'pnpm check --quick',
+      output: 'All 15 checks passed.'
+    }
   ]
 }
 
