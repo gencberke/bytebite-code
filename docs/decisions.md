@@ -1391,6 +1391,10 @@ and owned-runtime records that live as long as their process. Gain: about 2.5
 seconds per message for Codex and about half a second for Claude Code, and
 work the agent started survives its Turn.
 
-Open with the owner: the quiet time and cap for Claude Code, whether Stop of a
-Turn leaves background tasks running, and whether a Turn the provider starts
-itself may run beside another Session's Turn in one workspace.
+Decided by the owner on 2026-11-24: a quiet runtime is kept 30 minutes, and at
+most 5 quiet Claude Code runtimes are kept, the least recently used closing
+first.
+
+Open with the owner: whether Stop of a Turn leaves background tasks running,
+and whether a Turn the provider starts itself may run beside another Session's
+Turn in one workspace.

@@ -60,7 +60,7 @@ end.
 | Session without a runtime | A Turn is accepted | Open a runtime with the Turn's settings, or attach to the instance's Codex runtime, resume the stored conversation as today, then send the Turn. |
 | Attachment quiet or pinned, runtime ready and not stale | A Turn is accepted | Apply the Turn's settings to the live runtime (see [Settings](#settings-on-a-live-runtime)), then send the Turn on it. No new process starts. |
 | Attachment busy | The Turn settles | The runtime stays. The attachment becomes pinned if a task is running or a Request is pending, otherwise quiet. Requests of the settled Turn expire as today. |
-| Attachment quiet | Its quiet time passes, or more quiet runtimes exist than the quiet cap allows | Close it without a notice: the least recently used first. The Session stays continuable and its next Turn resumes the conversation on a new runtime. |
+| Attachment quiet | It has been quiet for 30 minutes, or more than 5 quiet Claude Code runtimes exist | Close it without a notice: the least recently used first. The Session stays continuable and its next Turn resumes the conversation on a new runtime. |
 | Attachment pinned | Time passes | Nothing. A runtime is never closed for idleness while one of its Sessions has a running task or a pending Request. |
 | Runtime ready | It becomes stale: the provider was updated, or its profile or environment changed | It takes no new Turn. Quiet attachments are closed at once. A busy one finishes its Turn; a pinned one keeps its tasks. It is closed when it is quiet. |
 | Attachment pinned, runtime stale or the Turn needs a setting only a new runtime can take | A message is sent | The message is accepted into the queue and held, with the reason that background tasks are running. It is released when the tasks have ended or were stopped; the runtime is then replaced and the conversation resumed. |
@@ -72,7 +72,8 @@ end.
 | Application | Launch with owned-runtime records | End every recorded process before any work can start, as today. Then every task still recorded as running or stopping ends as `lost`, or as `closed` when a Quit had recorded it. Nothing is started on their behalf. |
 
 A Codex runtime is shared by the Sessions of one provider instance. It closes
-when it has no attachment left and has been quiet for the quiet time. Releasing
+when it has no attachment left and has been quiet for 30 minutes. The cap of 5
+counts Claude Code runtimes only, since each is its own process. Releasing
 one attachment unloads that conversation and never ends the process while
 another attachment is busy or pinned.
 
@@ -151,8 +152,8 @@ when each slice lands.
    next launch.
 6. A task recorded as running always has a live runtime of the generation that
    reported it. After a launch no task is running or stopping.
-7. A runtime with a busy or pinned attachment is never closed by the quiet time
-   or the quiet cap.
+7. A runtime with a busy or pinned attachment is never closed for being quiet
+   or to keep the cap.
 8. The number of quiet runtimes never exceeds the cap for longer than one
    closing takes.
 9. Stopping a Turn never ends a background task, and stopping a task never ends
@@ -173,7 +174,7 @@ when each slice lands.
 
 | Failure | Required behavior |
 | --- | --- |
-| The quiet time passes at the moment a message is accepted | The close and the send decide on one runtime generation. Either the Turn starts on the live runtime and the close is abandoned, or the runtime closes and the Turn starts on a new one. The prompt is never written to a closing runtime. |
+| The 30 minutes pass at the moment a message is accepted | The close and the send decide on one runtime generation. Either the Turn starts on the live runtime and the close is abandoned, or the runtime closes and the Turn starts on a new one. The prompt is never written to a closing runtime. |
 | A live setting is refused or times out | As in [Settings](#settings-on-a-live-runtime): replace, or fail before the prompt. |
 | The provider does not confirm a task's stop | The task stays stopping and says so. Stop all remains available. |
 | The process dies while a task runs | The task ends as `lost`; no continuation is started; the next message resumes the conversation. |
@@ -186,6 +187,9 @@ when each slice lands.
 
 ## Differences from the reference
 
+- **At most 5 quiet Claude Code runtimes are kept.** T3 Code keeps a quiet
+  session 30 minutes, as here, but has no cap. The owner chose 30 minutes and 5
+  on 2026-11-24, because each quiet Claude Code process holds about 275 MiB.
 - **A pinned runtime has no time limit.** T3 Code releases a session with
   pending work after four hours without provider activity. Here it stays until
   the task ends, the user stops it, the Session is deleted or the application
@@ -217,7 +221,7 @@ changes them ([Session continuation](session-continuation.md),
    with today's lifetime: open, send, close for each Turn.
 2. **A runtime is read for its whole life**, with generation fences, process
    loss outside a Turn, and Quit closing every runtime.
-3. **A follow-up uses the live runtime**, with the quiet time and cap; one
+3. **A follow-up uses the live runtime**, with the 30 minutes and the cap; one
    runtime per Session for both providers.
 4. **Settings are applied live**, and a stale or unsuitable runtime is
    replaced.
@@ -233,15 +237,10 @@ not yet the behavior of this spec.
 
 ## Open questions
 
-1. **How long is a quiet runtime kept, and how many?** T3 Code keeps each for
-   30 minutes with no cap. Recommended: follow it for Codex, whose one process
-   serves every Session at about 150 MiB. For Claude, where each quiet process
-   holds about 275 MiB and saves about half a second per message, 10 minutes
-   and at most 3 quiet runtimes, the least recently used closing first.
-2. **Does Stop of a Turn leave background tasks running?** Recommended and
+1. **Does Stop of a Turn leave background tasks running?** Recommended and
    written above: yes; tasks have their own Stop. T3 Code's Stop can also end
    tracked commands.
-3. **May a provider-origin Turn run in a workspace where another Session's
+2. **May a provider-origin Turn run in a workspace where another Session's
    Turn is active?** T3 Code has no such rule. Claude has already begun the
    work when the engine learns of it, so refusing would mean interrupting it.
    Recommended: record and show it as an exception to D-30, and let it occupy

@@ -111,7 +111,7 @@ answer and returning to the owner where the proposal departs from it.
 
 | Question | Proposal to test in the spec |
 | --- | --- |
-| How long is a quiet runtime kept? | T3 Code keeps it 30 minutes and has no cap. Proposed: the Codex app-server follows that. A Claude process costs about 275 MiB each and saves about 0.5 s, so a shorter time and a small cap are proposed for Claude and decided after measuring the resume of a long conversation. A runtime with a live background task or a pending request is never closed for idleness. |
+| How long is a quiet runtime kept? | Decided by the owner on 2026-11-24: 30 minutes, and at most 5 quiet Claude Code runtimes, the least recently used closing first. T3 Code keeps 30 minutes without a cap. A runtime with a live background task or a pending request is never closed for idleness. |
 | One Codex app-server for every Session, or one per Session? | T3 Code shares one per provider instance. Sharing saves memory and start-up; it also means one crash or one cleanup reaches every Codex Session, and the owned-process record covers several Sessions. |
 | What does a permission change do on Claude while a task runs? | T3 Code replaces the query for a permission change and blocks that while background work exists. `set_permission_mode` was observed to work on a live process, so the replacement may be avoidable. |
 | Who continues after a Codex task ends? | Codex did not start a turn by itself. T3 Code starts one from the completion text. |
@@ -207,9 +207,10 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 - **Answered by research:** one task can be stopped on its own on both
   providers; the history layer is repaired, not replaced; keeping a runtime
   saves real time.
-- **For the owner, with the runtime spec:** the idle time and cap for Claude,
-  and any other row of the design questions where the proposal departs from
-  T3 Code.
+- **For the owner, with the [runtime spec](../specs/provider-runtime-lifetime.md#open-questions):**
+  whether Stop of a Turn leaves background tasks running, and whether a Turn
+  the provider starts itself may run beside another Session's Turn in one
+  workspace.
 - **For the owner, now:** whether "Keep sessions running when the window
   closes" ([GEN-76](https://linear.app/gencberke/issue/GEN-76), M2) joins this
   phase, and the remaining fullness proposals
@@ -224,7 +225,12 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 
 ## Next step
 
-1. Write the spec for parts 1 and 2 and bring its departures from T3 Code to
-   the owner.
-2. Draw the fixtures and put them In Review for the owner.
-3. Start part 5 and the small adapter fixes of part 3.
+1. The owner answers the two open questions of the runtime spec
+   ([GEN-247](https://linear.app/gencberke/issue/GEN-247)).
+2. Review and merge the first engine slice
+   ([GEN-256](https://linear.app/gencberke/issue/GEN-256)) and the fixtures
+   ([GEN-250](https://linear.app/gencberke/issue/GEN-250)), then put the
+   fixtures before the owner.
+3. Finish the history repairs
+   ([GEN-252](https://linear.app/gencberke/issue/GEN-252)): the unused
+   raw-range mode and the empty pages remain.
