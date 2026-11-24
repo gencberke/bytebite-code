@@ -243,9 +243,19 @@ export class CodexApp {
     )
     if (this.live) {
       const wanted = { model: 'gpt-6-luna', effort: 'medium' }
-      const catalog = (await this.records())
-        .filter((r) => r.direction === 'in')
-        .flatMap((r) => r.message.result?.data ?? [])
+      const catalog = await until(
+        async () => {
+          const pages = (await this.records()).filter(
+            (r) => r.direction === 'in' && r.message.id?.toString().startsWith('sphyrna:models:')
+          )
+          const last = pages.at(-1)?.message
+          if (last?.error) throw new Error('Codex could not read the model catalog')
+          if (!last?.result || last.result.nextCursor != null) return false
+          return pages.flatMap((r) => r.message.result.data)
+        },
+        'live Codex model catalog received',
+        45000
+      )
       const model = catalog.find((entry) => entry.model === wanted.model)
       assert.ok(model, `Required live model ${wanted.model} is unavailable; no substitution`)
       assert.ok(model.supportedReasoningEfforts.some((entry) => entry.reasoningEffort === wanted.effort))

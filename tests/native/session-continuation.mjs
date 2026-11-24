@@ -530,11 +530,16 @@ export async function runContinuationAcceptance({ service, binary, run, only, li
       assert.equal(await readFile(join(app.workspace, 'continuation-second.txt'), 'utf8'), `${chatTag}\n`)
       const records = await app.records()
       const resume = records.filter((r) => r.direction === 'out' && r.message.method === 'thread/resume')
-      assert.equal(resume.length, 2)
-      assert.ok(resume.every((record) => record.message.params.threadId === first.providerConversationReference))
-      assert.equal(records.filter((r) => r.direction === 'out' && r.message.method === 'turn/start').length, 3)
+      const starts = records.filter((r) => r.direction === 'out' && r.message.method === 'turn/start')
+      assert.equal(starts.length, 3)
+      assert.ok(starts.every((record) => record.message.params.threadId === first.providerConversationReference))
+      assert.equal(starts[1].pid, starts[0].pid, 'the immediate follow-up uses the original process')
+      assert.notEqual(starts[2].pid, starts[0].pid, 'relaunch starts a new provider process')
+      assert.equal(resume.length, 1)
+      assert.equal(resume[0].pid, starts[2].pid)
+      assert.equal(resume[0].message.params.threadId, first.providerConversationReference)
       app.result.assertions.push(
-        'Three live Turns recall the chat tag before and after Quit/relaunch on one conversation'
+        'The warm follow-up recalls the tag on the same process. After Quit, a fresh process resumes the original conversation and recalls the tag.'
       )
     })
     await scenario('LT2', 'live', async (app) => {
