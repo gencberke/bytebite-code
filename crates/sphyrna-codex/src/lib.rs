@@ -683,6 +683,7 @@ impl ProviderRuntime for AttachedRuntime {
             .thread
             .as_mut()
             .ok_or("Codex conversation is not attached")?;
+        self.runtime.tasks.set_in_turn(true);
         let result = turn_run::drive(
             &mut self.runtime,
             thread,
@@ -692,6 +693,7 @@ impl ProviderRuntime for AttachedRuntime {
             events,
         )
         .await;
+        self.runtime.tasks.set_in_turn(false);
         if matches!(result, Ok(Some(_))) {
             self.runtime.tasks.schedule_scan();
         }

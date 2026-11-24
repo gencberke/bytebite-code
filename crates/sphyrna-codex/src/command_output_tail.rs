@@ -3,12 +3,12 @@ use std::collections::VecDeque;
 
 /// Retains the latest UTF-8-aligned command bytes between Codex notifications.
 #[derive(Default)]
-pub(super) struct CommandOutputTail {
+pub(super) struct CommandOutputTail<const LIMIT: usize = OUTPUT_LIMIT> {
     bytes: VecDeque<u8>,
     dropped_bytes: u32,
 }
 
-impl CommandOutputTail {
+impl<const LIMIT: usize> CommandOutputTail<LIMIT> {
     pub(super) fn from_output(output: String, dropped_bytes: u32) -> Self {
         Self {
             bytes: output.into_bytes().into(),
@@ -18,7 +18,7 @@ impl CommandOutputTail {
 
     pub(super) fn append(&mut self, delta: &str) -> u32 {
         let previous = self.bytes.len();
-        let cut = (previous + delta.len()).saturating_sub(OUTPUT_LIMIT);
+        let cut = (previous + delta.len()).saturating_sub(LIMIT);
         let mut from_tail = cut.min(previous);
         while self
             .bytes
@@ -33,7 +33,7 @@ impl CommandOutputTail {
         let retained = &delta.as_bytes()[from_delta..];
         let needed = self.bytes.len() + retained.len();
         if needed > self.bytes.capacity() {
-            let capacity = needed.next_power_of_two().min(OUTPUT_LIMIT);
+            let capacity = needed.next_power_of_two().min(LIMIT);
             self.bytes.reserve_exact(capacity - self.bytes.len());
         }
         self.bytes.extend(retained);
@@ -65,7 +65,7 @@ mod tests {
 
     #[test]
     fn keeps_valid_output_when_a_scalar_spans_the_deque_wrap() {
-        let mut tail = CommandOutputTail::default();
+        let mut tail = CommandOutputTail::<OUTPUT_LIMIT>::default();
         assert_eq!(tail.append(&"a".repeat(OUTPUT_LIMIT - 1)), 0);
         assert_eq!(tail.append("🙂"), 3);
         let (output, dropped) = tail.materialize();
@@ -75,8 +75,10 @@ mod tests {
 
     #[test]
     fn rounds_a_cut_inside_a_retained_scalar() {
-        let mut tail =
-            CommandOutputTail::from_output(format!("🙂{}", "x".repeat(OUTPUT_LIMIT - 4)), 0);
+        let mut tail = CommandOutputTail::<OUTPUT_LIMIT>::from_output(
+            format!("🙂{}", "x".repeat(OUTPUT_LIMIT - 4)),
+            0,
+        );
         assert_eq!(tail.append("z"), 4);
         assert_eq!(
             tail.materialize(),
@@ -86,7 +88,7 @@ mod tests {
 
     #[test]
     fn rounds_a_cut_inside_the_delta_and_saturates_the_total() {
-        let mut tail = CommandOutputTail::from_output("é".into(), u32::MAX - 1);
+        let mut tail = CommandOutputTail::<OUTPUT_LIMIT>::from_output("é".into(), u32::MAX - 1);
         let retained = "b".repeat(OUTPUT_LIMIT - 1);
         assert_eq!(tail.append(&format!("🙂{retained}")), 6);
         assert_eq!(tail.materialize(), (retained, u32::MAX));
@@ -95,7 +97,7 @@ mod tests {
     #[test]
     fn bounds_capacity_after_growing_a_partial_aggregate() {
         let initial = "a".repeat(OUTPUT_LIMIT / 2 + 5);
-        let mut tail = CommandOutputTail::from_output(initial.clone(), 0);
+        let mut tail = CommandOutputTail::<OUTPUT_LIMIT>::from_output(initial.clone(), 0);
         assert_eq!(tail.append("🙂"), 0);
         assert!(tail.bytes.capacity() <= OUTPUT_LIMIT);
         assert_eq!(tail.materialize(), (format!("{initial}🙂"), 0));

@@ -757,7 +757,7 @@ async fn main() {
                             journal(&dir, "background-prompt", p["input"].clone());
                             if prompt_count == 1 && !resumed {
                                 background_origin = turn.into();
-                                let jobs: &[&str] = if scenario == "background-continuation" { &["job-1"] } else { &["job-1", "job-2"] };
+                                let jobs: &[&str] = if matches!(scenario.as_str(), "background-continuation" | "background-foreground") { &["job-1"] } else { &["job-1", "job-2"] };
                                 for &task in jobs {
                                     if scenario != "background-roster" {
                                         background_item(&thread, turn, &workspace, task, "inProgress").await;
@@ -765,6 +765,16 @@ async fn main() {
                                     background_tasks.insert(task);
                                 }
                                 background_item("foreign-thread", turn, &workspace, "foreign-job", "inProgress").await;
+                                if scenario == "background-foreground" {
+                                    // A delayed start and settlement from an older Turn cannot create a task here.
+                                    background_item(&thread, "previous-turn", &workspace, "stale-job", "inProgress").await;
+                                    notify("turn/completed", json!({"threadId":thread,"turn":{"id":"previous-turn","status":"completed","items":[]}})).await;
+                                }
+                                if scenario != "background-foreground" && scenario != "background-roster" {
+                                    // The model resumed generating text while its commands were still running.
+                                    notify("item/started", json!({"threadId":thread,"turnId":turn,
+                                        "item":{"id":"after-command","type":"agentMessage","text":""}})).await;
+                                }
                                 if scenario == "background-grant" {
                                     send(json!({"id":approval_id,"method":"item/commandExecution/requestApproval","params":{
                                         "threadId":thread,"turnId":turn,"itemId":"job-1",

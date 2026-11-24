@@ -143,6 +143,13 @@ that uncertainty visible and retire the dead response path. Do not retry it on a
 new runtime or report execution success from the local click alone. Late native
 events cannot reopen a settled Turn or make a closed Request answerable.
 
+A unified-exec process ID can identify a foreground command. Even a command
+that Codex is still awaiting can appear in its terminal roster. During a Turn,
+track a new command as background only if it remains live when the same Turn
+starts another model message or reasoning Item, or completes normally. An idle
+roster can also discover a surviving command. A foreground command that exits
+before that evidence stays an ordinary command Item.
+
 The first explicit terminal event for a tracked background command that
 completed or failed can enqueue a [provider-origin continuation](provider-runtime-lifetime.md#continuation).
 The provider input gives the label, reported exit code and retained output.

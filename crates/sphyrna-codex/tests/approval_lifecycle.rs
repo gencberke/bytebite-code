@@ -1041,6 +1041,51 @@ fn background_prompts(dir: &std::path::Path) -> Vec<serde_json::Value> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_foreground_pty_command_does_not_create_a_task_or_a_followup() {
+    let h = Harness::new("background-foreground");
+    h.start().await;
+    let session = h.engine.snapshot().sessions[0].id.clone();
+    // Installed Codex reports a PTY id even for a foreground command. The
+    // command may also appear in the terminal roster while it is being awaited.
+    h.wait(|s| {
+        s.sessions[0]
+            .items
+            .iter()
+            .any(|item| item.provider_reference.as_deref() == Some("job-1"))
+    })
+    .await;
+    h.gate("finish-background");
+    h.wait(|s| {
+        s.sessions[0]
+            .items
+            .iter()
+            .any(|item| item.provider_reference.as_deref() == Some("job-1") && item.completed)
+    })
+    .await;
+    h.gate("complete-user-turn");
+    h.wait(|s| s.sessions[0].turns[0].status == TurnStatus::Completed)
+        .await;
+    assert!(
+        h.engine
+            .read_background_tasks(&session)
+            .unwrap()
+            .tasks
+            .is_empty()
+    );
+    assert!(
+        h.engine
+            .read_session_control(&session)
+            .unwrap()
+            .summary
+            .queue
+            .entries
+            .is_empty()
+    );
+    assert_eq!(h.engine.detail(&session).unwrap().session.turns.len(), 1);
+    h.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_task_completion_queues_once_after_stop_and_survives_relaunch_in_fifo_order() {
     use sphyrna_contracts::{HistoryWindow, ItemKind, TurnOrigin};
 

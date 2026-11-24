@@ -93,6 +93,7 @@ pub(crate) async fn drive(
         Err(message) => return Err(message),
     };
     let stopping = startup_control.stop_deadline.is_some();
+    runtime.tasks.active_turn = Some(startup.turn_id.clone());
     let state = RunState {
         usage: turn_progress::Usage::new(!thread.resumed && !thread.sent, startup.predecessor)
             .with_baseline(thread.usage_baseline),
@@ -446,7 +447,17 @@ impl TurnLoop<'_> {
                 self.interrupt().await;
             }
             let message = match self.runtime.early.pop_front() {
-                Some(message) => message,
+                Some(message) => {
+                    // turn/start can return after the first Items. Their native
+                    // Turn is known now. Other Turns were already routed on read.
+                    let params = &message["params"];
+                    if params["turnId"].as_str().or(params["turn"]["id"].as_str())
+                        == Some(self.state.turn_id.as_str())
+                    {
+                        self.runtime.tasks.observe(&message);
+                    }
+                    message
+                }
                 None => match self.next_message().await? {
                     Wake::Message(message) => message,
                     Wake::Again => continue,

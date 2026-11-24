@@ -256,7 +256,9 @@ output requests a refresh at most once per second per task. A separate final
 read is attempted when a Claude task ends.
 
 Codex uses its thread-scoped terminal roster and termination RPCs and command
-Item notifications. It can deliver output deltas and a final aggregate, but
+Item notifications. The adapter distinguishes foreground calls from commands
+that survived model progress or Turn completion as described in the
+[Codex spec](codex.md). It can deliver output deltas and a final aggregate, but
 the inspected protocol has no direct live-output read for these terminals.
 Claude tracks the background roster and task lifecycle, and uses its task
 control requests for Stop and output.

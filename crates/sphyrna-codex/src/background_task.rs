@@ -1,7 +1,8 @@
+use crate::command_output_tail::CommandOutputTail;
 use serde_json::{Value, json};
 use sphyrna_contracts::BackgroundTaskKind;
 use sphyrna_provider::background_task::{
-    BackgroundChannel, BackgroundControl, BackgroundEvent, DescribedTask,
+    BackgroundChannel, BackgroundControl, BackgroundEvent, DescribedTask, OUTPUT_TAIL_BYTES,
 };
 use std::{
     collections::{HashMap, VecDeque},
@@ -18,6 +19,11 @@ pub(crate) struct TaskFrames {
     pub channel: Option<BackgroundChannel>,
     pub thread: Option<String>,
     commands: HashMap<String, Terminal>,
+    // Unified exec also assigns process ids to foreground calls. A roster lists
+    // those while they are awaited, so neither source alone proves a task.
+    pending: HashMap<String, PendingCommand>,
+    in_turn: bool,
+    pub active_turn: Option<String>,
     stops: HashMap<String, (String, Instant)>,
     roster: Option<Roster>,
     poll_at: Option<Instant>,
@@ -33,6 +39,14 @@ struct Terminal {
     missing_since: Option<Instant>,
 }
 
+struct PendingCommand {
+    turn: String,
+    process: String,
+    task: DescribedTask,
+    output: CommandOutputTail<OUTPUT_TAIL_BYTES>,
+    dropped: u64,
+}
+
 struct Roster {
     request: String,
     received: Vec<(DescribedTask, String)>,
@@ -41,6 +55,36 @@ struct Roster {
 }
 
 impl TaskFrames {
+    pub fn set_in_turn(&mut self, active: bool) {
+        self.in_turn = active;
+        self.membership_revision += 1;
+        if !active {
+            self.active_turn = None;
+            self.pending.clear();
+        }
+    }
+
+    fn confirm_commands(&mut self, turn: &str) {
+        let Some(channel) = &self.channel else { return };
+        for (id, command) in self.pending.extract_if(|_, command| command.turn == turn) {
+            channel.emit(BackgroundEvent::Observed(command.task));
+            let (output, _) = command.output.materialize();
+            if !output.is_empty() {
+                channel.emit_output(id.clone(), &output, true, command.dropped);
+            }
+            self.commands.insert(
+                id,
+                Terminal {
+                    process: command.process,
+                    turn: Some(command.turn),
+                    missing_since: None,
+                },
+            );
+            self.membership_revision += 1;
+            self.poll_at.get_or_insert(Instant::now() + POLL_INTERVAL);
+        }
+    }
+
     pub fn retire(&self) -> bool {
         if let Some(channel) = &self.channel {
             channel.emit(BackgroundEvent::RetireAfterTasks);
@@ -175,29 +219,55 @@ impl TaskFrames {
                         params["turnId"].as_str(),
                     )
                 {
-                    self.membership_revision += 1;
-                    self.commands.insert(
-                        id.into(),
-                        Terminal {
-                            process: process.into(),
-                            turn: Some(turn.into()),
-                            missing_since: None,
-                        },
-                    );
-                    channel.emit(BackgroundEvent::Observed(describe(id, item, false)));
-                    self.poll_at.get_or_insert(Instant::now() + POLL_INTERVAL);
+                    if self.active_turn.as_deref() == Some(turn) && !self.commands.contains_key(id)
+                    {
+                        self.pending
+                            .entry(id.into())
+                            .or_insert_with(|| PendingCommand {
+                                turn: turn.into(),
+                                process: process.into(),
+                                task: describe(id, item, true),
+                                output: Default::default(),
+                                dropped: 0,
+                            });
+                        self.membership_revision += 1;
+                    }
+                } else if matches!(item["type"].as_str(), Some("agentMessage" | "reasoning"))
+                    && let Some(turn) = params["turnId"].as_str()
+                {
+                    self.confirm_commands(turn);
+                }
+            }
+            Some("turn/completed") if params["turn"]["status"] == "completed" => {
+                if let Some(turn) = params["turn"]["id"].as_str() {
+                    self.confirm_commands(turn);
                 }
             }
             Some("item/commandExecution/outputDelta") => {
                 if let (Some(id), Some(text)) =
                     (params["itemId"].as_str(), params["delta"].as_str())
-                    && self.owns_item(id, params["turnId"].as_str())
                 {
-                    channel.emit_output(id.into(), text, false, 0);
+                    if self.owns_item(id, params["turnId"].as_str()) {
+                        channel.emit_output(id.into(), text, false, 0);
+                    } else if let Some(command) = self.pending.get_mut(id)
+                        && Some(command.turn.as_str()) == params["turnId"].as_str()
+                    {
+                        command.dropped += u64::from(command.output.append(text));
+                    }
                 }
             }
             Some("item/completed") => {
                 let item = &params["item"];
+                if let Some(id) = item["id"].as_str()
+                    && item["type"] == "commandExecution"
+                    && self.pending.get(id).is_some_and(|command| {
+                        Some(command.turn.as_str()) == params["turnId"].as_str()
+                    })
+                {
+                    self.pending.remove(id);
+                    self.membership_revision += 1;
+                    return false;
+                }
                 if item["type"] == "commandExecution"
                     && let Some(status @ ("completed" | "failed" | "declined")) =
                         item["status"].as_str()
@@ -306,6 +376,11 @@ impl TaskFrames {
         let mut present = std::collections::HashSet::new();
         let mut tasks = Vec::new();
         for (task, process) in roster.received {
+            // During a Turn, an unknown roster entry may still be a foreground
+            // call. The post-Turn scan can discover a terminal that survived.
+            if self.in_turn && !self.commands.contains_key(&task.id) {
+                continue;
+            }
             present.insert(task.id.clone());
             let command = self
                 .commands

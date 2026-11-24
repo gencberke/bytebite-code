@@ -39,6 +39,13 @@ The vendored Codex schema is 0.167.0; the calls below marked experimental need
 | stdin closes | The task finishes, the provider runs its continuation, then exits | The app-server and the task end within 2 s |
 | SIGTERM to the provider | The task tree is gone within 2 s | The same |
 
+A follow-up Codex probe ran `/bin/sleep 8` with a ten-second tool wait.
+While the caller was waiting, the command had a unified-exec process ID and
+appeared in the terminal roster. Its command Item completed before the next
+model message. In the native L6 run the yielded command stayed live through
+the model's next message and the end of the Turn. The foreground trace is
+`x-foreground-task-classification.jsonl` under the evidence directory above.
+
 Not verified: a change to a different model or effort on a live process (the
 live runs were held to the two authorized models), the resume cost of a long
 conversation (the samples resumed a short one), and how identical command lines
