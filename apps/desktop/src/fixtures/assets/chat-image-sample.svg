@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" font-family="-apple-system, Helvetica, Arial, sans-serif">
+<rect width="960" height="600" fill="#f4f4f5"/>
+<rect x="24" y="24" width="912" height="552" rx="12" fill="#ffffff"/>
+<text x="56" y="76" font-size="22" fill="#18181b">Menu open to Changes panel, M2 Air</text>
+<text x="56" y="104" font-size="15" fill="#71717a">Elapsed ms, median of five runs</text>
+<line x1="120" x2="900" y1="520" y2="520" stroke="#e4e4e7"/>
+<text x="108" y="525" font-size="13" fill="#a1a1aa" text-anchor="end">0</text>
+<line x1="120" x2="900" y1="420" y2="420" stroke="#e4e4e7"/>
+<text x="108" y="425" font-size="13" fill="#a1a1aa" text-anchor="end">500</text>
+<line x1="120" x2="900" y1="320" y2="320" stroke="#e4e4e7"/>
+<text x="108" y="325" font-size="13" fill="#a1a1aa" text-anchor="end">1000</text>
+<line x1="120" x2="900" y1="220" y2="220" stroke="#e4e4e7"/>
+<text x="108" y="225" font-size="13" fill="#a1a1aa" text-anchor="end">1500</text>
+<rect x="200" y="492" width="56" height="28" rx="4" fill="#a1a1aa"/>
+<text x="228" y="484" font-size="13" fill="#52525b" text-anchor="middle">139</text>
+<rect x="270" y="492" width="56" height="28" rx="4" fill="#27272a"/>
+<text x="298" y="484" font-size="13" fill="#52525b" text-anchor="middle">139</text>
+<text x="263" y="550" font-size="14" fill="#52525b" text-anchor="middle">0 files</text>
+<rect x="440" y="367" width="56" height="153" rx="4" fill="#a1a1aa"/>
+<text x="468" y="359" font-size="13" fill="#52525b" text-anchor="middle">766</text>
+<rect x="510" y="465" width="56" height="55" rx="4" fill="#27272a"/>
+<text x="538" y="457" font-size="13" fill="#52525b" text-anchor="middle">276</text>
+<text x="503" y="550" font-size="14" fill="#52525b" text-anchor="middle">50 files</text>
+<rect x="680" y="189" width="56" height="331" rx="4" fill="#a1a1aa"/>
+<text x="708" y="181" font-size="13" fill="#52525b" text-anchor="middle">1653</text>
+<rect x="750" y="435" width="56" height="85" rx="4" fill="#27272a"/>
+<text x="778" y="427" font-size="13" fill="#52525b" text-anchor="middle">424</text>
+<text x="743" y="550" font-size="14" fill="#52525b" text-anchor="middle">100 files</text>
+<rect x="660" y="64" width="14" height="14" rx="3" fill="#a1a1aa"/><text x="682" y="76" font-size="14" fill="#52525b">Before</text>
+<rect x="760" y="64" width="14" height="14" rx="3" fill="#27272a"/><text x="782" y="76" font-size="14" fill="#52525b">After</text>
+</svg>
