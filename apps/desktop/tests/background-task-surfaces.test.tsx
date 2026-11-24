@@ -137,7 +137,8 @@ test('the selected Session shows, opens, stops and follows background tasks thro
     sessionRow({ ...server, ...patch }, (id) => id, hasBackgroundTasks).state
   assert.equal(stateFor({ latestTurnStatus: 'working' }), 'working')
   assert.equal(stateFor({ latestTurnStatus: 'stopping' }), 'working')
-  assert.equal(stateFor({ latestTurnStatus: 'failed' }), 'background')
+  assert.equal(stateFor({ latestTurnStatus: 'failed' }), 'failed')
+  assert.equal(stateFor({ latestTurnStatus: 'completed' }), 'background')
   assert.equal(stateFor({ latestTurnStatus: 'working', pendingRequests: 1 }), 'needs-approval')
   assert.equal(stateFor({ latestTurnStatus: 'working', pendingRequests: 1, pendingQuestions: 1 }), 'needs-answer')
   assert.equal(stateFor({ latestTurnStatus: 'completed' }, false), 'done')

@@ -17,12 +17,12 @@ export function sessionRow(
       : 'needs-answer'
     : session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping'
       ? 'working'
-      : hasBackgroundTasks
-        ? 'background'
-        : session.latestTurnStatus === 'completed'
-          ? 'done'
-          : session.latestTurnStatus === 'failed'
-            ? 'failed'
+      : session.latestTurnStatus === 'failed'
+        ? 'failed'
+        : hasBackgroundTasks
+          ? 'background'
+          : session.latestTurnStatus === 'completed'
+            ? 'done'
             : 'idle'
   return {
     title: session.title,
