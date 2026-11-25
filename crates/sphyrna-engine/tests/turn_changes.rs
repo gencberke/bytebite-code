@@ -755,3 +755,184 @@ async fn a_branch_switch_under_an_open_window_is_not_measured_as_the_turns_edits
     );
     h.engine.shutdown().await;
 }
+
+fn commit_all(workspace: &Path, message: &str) {
+    git_run(workspace, &["add", "-A"]);
+    git_run(
+        workspace,
+        &[
+            "-c",
+            "user.name=Checkpoint Test",
+            "-c",
+            "user.email=checkpoint@example.invalid",
+            "commit",
+            "-qm",
+            message,
+        ],
+    );
+}
+
+fn session_switch(session_id: &str, branch: &str, create: bool) -> SwitchBranchRequest {
+    SwitchBranchRequest {
+        target: BranchTarget::Session {
+            session_id: session_id.into(),
+        },
+        branch: branch.into(),
+        create,
+        confirmed: true,
+        expected_draft_revision: None,
+    }
+}
+
+#[tokio::test]
+async fn a_switch_that_changes_nothing_keeps_the_open_window_measured() {
+    let _exclusive = CHECKPOINT_TESTS.lock().await;
+    let mut h = Harness::new(true);
+    let workspace = h.workspace.clone();
+    std::fs::write(workspace.join("base.txt"), "base\n").unwrap();
+    commit_all(&workspace, "base");
+    git_run(&workspace, &["branch", "-M", "main"]);
+
+    let (idle, started) = h.start("idle").await;
+    assert_eq!(
+        finish(&h.engine, &idle, started).await,
+        measured(0, 0, 0, None, None)
+    );
+    let (working, started) = h.start("edits nothing").await;
+    // Picking the current branch, or one Git would refuse, runs no checkout.
+    for (branch, create) in [
+        ("main", false),
+        ("-option", false),
+        ("bad..name", false),
+        ("missing", false),
+        ("main", true),
+    ] {
+        let outcome = h
+            .engine
+            .switch_branch(session_switch(&idle, branch, create));
+        if branch == "main" && !create {
+            assert!(
+                matches!(outcome, Ok(BranchSwitchOutcome::Switched { .. })),
+                "{outcome:?}"
+            );
+        } else {
+            assert!(
+                matches!(outcome, Ok(BranchSwitchOutcome::Refused { .. })),
+                "{branch}: {outcome:?}"
+            );
+        }
+    }
+    assert_eq!(
+        finish(&h.engine, &working, started).await,
+        measured(0, 0, 0, None, None)
+    );
+    h.engine.shutdown().await;
+}
+
+/// Puts a `git` that logs its arguments ahead of the real one on `PATH`,
+/// and restores `PATH` when dropped. Safe only while no other test runs:
+/// every test in this file holds `CHECKPOINT_TESTS`.
+struct LoggedGit {
+    path: Option<std::ffi::OsString>,
+    log: PathBuf,
+}
+
+impl LoggedGit {
+    fn install(directory: &Path) -> Self {
+        let real = Git::new("sh")
+            .args(["-c", "command -v git"])
+            .output()
+            .unwrap();
+        let real = String::from_utf8(real.stdout).unwrap().trim().to_owned();
+        let bin = directory.join("logged-bin");
+        std::fs::create_dir(&bin).unwrap();
+        let log = directory.join("git.log");
+        let script = bin.join("git");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{real}' \"$@\"\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var_os("PATH");
+        let mut joined = bin.into_os_string();
+        if let Some(path) = &path {
+            joined.push(":");
+            joined.push(path);
+        }
+        // SAFETY: the tests in this binary are serialized by CHECKPOINT_TESTS,
+        // so no other thread reads the environment while it changes.
+        unsafe { std::env::set_var("PATH", joined) };
+        Self { path, log }
+    }
+
+    fn calls(&self, needle: &str) -> Vec<String> {
+        std::fs::read_to_string(&self.log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|line| line.contains(needle))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+impl Drop for LoggedGit {
+    fn drop(&mut self) {
+        // SAFETY: as in `install`.
+        unsafe {
+            match &self.path {
+                Some(path) => std::env::set_var("PATH", path),
+                None => std::env::remove_var("PATH"),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn idle_sessions_in_the_worktree_cost_a_switch_no_git_process_each() {
+    let _exclusive = CHECKPOINT_TESTS.lock().await;
+    let mut h = Harness::new(true);
+    let workspace = h.workspace.canonicalize().unwrap();
+    std::fs::write(workspace.join("base.txt"), "base\n").unwrap();
+    commit_all(&workspace, "base");
+    git_run(&workspace, &["branch", "feature"]);
+    let select = h.engine.dispatch(Command::SelectProvider {
+        command_id: "select default".into(),
+        provider_instance: "default".into(),
+    });
+    assert!(select.accepted, "{select:?}");
+    let mut sessions = Vec::new();
+    for folder in ["a", "b", "c", "d"] {
+        let folder = workspace.join(folder);
+        std::fs::create_dir(&folder).unwrap();
+        let configure = h.engine.dispatch(Command::Configure {
+            command_id: format!("configure {}", folder.display()),
+            workspace: folder.to_string_lossy().into_owned(),
+            project_id: None,
+            model: None,
+            effort: None,
+        });
+        assert!(configure.accepted, "{configure:?}");
+        let (session, started) = h.start(&format!("idle in {}", folder.display())).await;
+        finish(&h.engine, &session, started).await;
+        sessions.push(session);
+    }
+
+    let git = LoggedGit::install(h._root.path());
+    let outcome = h
+        .engine
+        .switch_branch(session_switch(&sessions[0], "feature", false));
+    let probes = git.calls("rev-parse --show-toplevel");
+    drop(git);
+    assert!(
+        matches!(outcome, Ok(BranchSwitchOutcome::Switched { .. })),
+        "{outcome:?}"
+    );
+    // One worktree lookup for the switching Session; none for the idle ones.
+    assert_eq!(probes.len(), 1, "{probes:#?}");
+    h.engine.shutdown().await;
+}
