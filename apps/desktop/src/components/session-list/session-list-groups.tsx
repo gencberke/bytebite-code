@@ -90,7 +90,7 @@ export function ProjectGroup({
       aria-label={project.name}
       data-slot="project-group"
       data-project-id={project.id}
-      className="flex flex-col gap-0.5 not-first:mt-3"
+      className="flex flex-col gap-0.5 not-first-of-type:mt-3"
     >
       <div className="group/project flex h-control-md items-center gap-1 rounded-md pr-1 text-sidebar-foreground transition-colors can-hover:hover:bg-sidebar-row-hover has-[[data-state=open]]:bg-sidebar-row-hover">
         {renaming && onRenameCommit && onRenameCancel ? (
@@ -116,7 +116,7 @@ export function ProjectGroup({
             className="h-full flex-1 gap-2 pl-2 disabled:opacity-100"
           >
             <ProjectIcon open={expanded} className="text-sidebar-secondary-foreground" />
-            <span className="min-w-0 flex-1 truncate text-row">{project.name}</span>
+            <span className="min-w-0 flex-1 text-fade text-row">{project.name}</span>
           </RowButton>
         )}
         {onNewSession ? (

@@ -1,6 +1,6 @@
 import { useContext, useSyncExternalStore, type ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
-import type { SessionRowView } from './session-list-view'
+import type { SessionRowView, SessionState } from './session-list-view'
 import { PresentationClock } from '@/lib/presentation-clock'
 import { SessionMetaLine } from './session-meta-line'
 import { activityTimeLabel } from './session-list-wording'
@@ -29,10 +29,37 @@ type SessionRowProps = {
 
 /** Only the displayed age subscribes to minute ticks, and only a changed label renders again. */
 function SessionActivityTime({ timestamp }: { timestamp: number }) {
+  return useMinuteValue((now) => activityTimeLabel(timestamp, now))
+}
+
+const unsubscribed = () => () => {}
+
+/** A value of the minute clock; `active: false` reads it once without waking on later minutes. */
+function useMinuteValue<T>(read: (now: number) => T, active = true): T {
   const clock = useContext(PresentationClock)
-  const subscribe = clock.subscribeMinute ?? clock.subscribe
+  const subscribe = active ? (clock.subscribeMinute ?? clock.subscribe) : unsubscribed
   const now = clock.getMinuteSnapshot ?? clock.getSnapshot ?? clock.now
-  return useSyncExternalStore(subscribe, () => activityTimeLabel(timestamp, now()))
+  return useSyncExternalStore(subscribe, () => read(now()))
+}
+
+/** While these last, the state itself is the news; an age beside it adds nothing. */
+const statesWithoutAge = new Set<SessionState>(['working', 'background', 'needs-approval', 'needs-answer'])
+
+/** How long a read Session keeps its Done tick after it finished. Unread keeps it until read. */
+const readDoneTickMs = 5 * 60_000
+
+/**
+ * The state the row shows. A Done the user has read fades back to idle a few minutes after the
+ * Session finished, so ticks mark only news (after T3 Code's unseen completion).
+ */
+function useShownState(session: SessionRowProps['session']): SessionState {
+  const finishedAt =
+    session.state === 'done' && !session.unread && 'lastActivityAtMs' in session ? session.lastActivityAtMs : undefined
+  const clock = useContext(PresentationClock)
+  // Only a read Done whose tick has not faded yet waits for the minute that fades it.
+  const fading = finishedAt !== undefined && clock.now() - finishedAt < readDoneTickMs
+  const fresh = useMinuteValue((now) => now - (finishedAt ?? now) < readDoneTickMs, fading)
+  return finishedAt === undefined || (fading && fresh) ? session.state : 'idle'
 }
 
 /**
@@ -52,6 +79,13 @@ export function SessionRow({
   onToggleChildren,
   actions
 }: SessionRowProps) {
+  const state = useShownState(session)
+  const showAge = !statesWithoutAge.has(state)
+  // With a pointer, the actions take the end of the row instead of narrowing it: the age's place,
+  // or the state mark's when no age is shown (the button is as wide as the mark and its gap).
+  const hiddenUnderActions =
+    actions &&
+    'can-hover:group-hover/session:invisible can-hover:group-focus-within/session:invisible can-hover:group-has-[[data-state=open]]/session:invisible'
   return (
     <SessionSurface
       label={session.title}
@@ -63,21 +97,16 @@ export function SessionRow({
         {renaming && onRenameCommit && onRenameCancel ? (
           <SessionTitleEditor title={session.title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
         ) : (
-          <span className={cn('min-w-0 flex-1 truncate text-row', session.unread && 'font-medium')}>
+          <span className={cn('min-w-0 flex-1 text-fade text-row', session.unread && 'font-medium')}>
             {session.title}
           </span>
         )}
-        <SessionStateIcon state={session.state} />
-        <span
-          className={cn(
-            'shrink-0 text-xs text-sidebar-secondary-foreground tabular-nums',
-            // With a pointer, the actions take the time's place instead of narrowing the row.
-            actions &&
-              'can-hover:group-hover/session:invisible can-hover:group-focus-within/session:invisible can-hover:group-has-[[data-state=open]]/session:invisible'
-          )}
-        >
-          {'timeLabel' in session ? session.timeLabel : <SessionActivityTime timestamp={session.lastActivityAtMs} />}
-        </span>
+        <SessionStateIcon state={state} className={showAge ? undefined : hiddenUnderActions || undefined} />
+        {showAge ? (
+          <span className={cn('shrink-0 text-xs text-sidebar-secondary-foreground tabular-nums', hiddenUnderActions)}>
+            {'timeLabel' in session ? session.timeLabel : <SessionActivityTime timestamp={session.lastActivityAtMs} />}
+          </span>
+        ) : null}
         {actions ? (
           <div
             className="flex can-hover:absolute can-hover:inset-y-0 can-hover:right-0 can-hover:items-center can-hover:opacity-0 can-hover:group-hover/session:opacity-100 can-hover:group-focus-within/session:opacity-100 can-hover:group-has-[[data-state=open]]/session:opacity-100"

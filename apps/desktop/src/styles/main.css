@@ -1157,6 +1157,16 @@
   height: min(42rem, calc(100vh - 4rem));
 }
 
+/*
+ * One line of text that fades out at its end instead of ending in an ellipsis (after Codex's
+ * sidebar). The fade covers the last 1.5rem of the box, so text that fits is never touched.
+ */
+@utility text-fade {
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent);
+}
+
 /* Content fades out along its foot instead of being cut: the transcript under the composer, a folded plan. */
 @utility history-fade {
   mask-image: linear-gradient(to top, transparent, black 1.5rem);
