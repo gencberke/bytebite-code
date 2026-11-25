@@ -103,6 +103,13 @@ export class SessionControlState {
     if (notify) this.changed()
   }
 
+  /** A branch switch this Session made reports its new checkout before the next control read. */
+  adoptCheckout(checkout: NonNullable<SessionControl['checkout']>) {
+    if (this.closed || !this.ready) return
+    this.checkout = checkout
+    this.changed()
+  }
+
   private install(control: SessionControl) {
     if (
       control.epoch !== this.epoch ||

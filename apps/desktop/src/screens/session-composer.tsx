@@ -20,6 +20,7 @@ import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
 import type { DraftState } from '@/generated/contracts'
 import { attachmentChip, attachmentDetail } from './attachment-mapping'
+import { ComposerBranchPicker } from './composer-branch-picker'
 import { ComposerDropOwner } from './composer-drop-owner'
 import { composerBlock, composerTurn } from './composer-mapping'
 import { contextUsageView } from './conversation-mapping'
@@ -148,7 +149,20 @@ export function ComposerPane({
       locationControls={
         locationControls ??
         (session?.workspace ? (
-          <ComposerLocation workspace={session.workspace} projectName={projectName} checkout={view.checkout} />
+          <ComposerLocation
+            workspace={session.workspace}
+            projectName={projectName}
+            checkoutControl={
+              view.checkout ? (
+                <ComposerBranchPicker
+                  controller={controller}
+                  target={{ kind: 'session', sessionId: session.id }}
+                  checkout={view.checkout}
+                  working={workingTurn}
+                />
+              ) : undefined
+            }
+          />
         ) : null)
       }
       attachments={attached.map(attachmentChip)}

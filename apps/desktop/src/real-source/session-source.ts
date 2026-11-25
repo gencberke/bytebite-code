@@ -8,6 +8,7 @@ import { realHistoryReader } from './history-reader'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { AttachmentDragEvent } from '@/app-source/attachment-source'
+import type { BranchSource } from '@/app-source/branch-source'
 import { RealAttachments } from './attachment-source'
 import { RealWorkspaceFiles } from './workspace-files-source'
 import { RealWorkspaceChanges } from './workspace-changes-source'
@@ -126,6 +127,10 @@ export function createRealSessionSource(): SessionSource & {
     () => crypto.randomUUID()
   )
   const editor = new EditorAttempts((request) => invoke('open_editor', { request }))
+  const branches: BranchSource = {
+    read: (target) => invoke('read_branches', { target }),
+    switch: (request) => invoke('switch_branch', { request })
+  }
   return {
     appearance: settingsStore.appearance,
     attachments,
@@ -133,6 +138,7 @@ export function createRealSessionSource(): SessionSource & {
     diagnostics,
     usageHistory,
     editor,
+    branches,
     settings: settingsStore.settings,
     firstRun: settingsStore.firstRun,
     settingsStore,

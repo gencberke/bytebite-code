@@ -15,6 +15,7 @@ import type { UsageHistorySource } from './usage-history-source'
 import type { NativeAttachmentSource } from './attachment-source'
 import type { EditorSource } from './editor-source'
 import type { FirstRunSource } from './first-run-source'
+import type { BranchSource } from './branch-source'
 
 export type AttachedDraftDispatch = (
   command: Extract<Command, { kind: 'submitAttachedMessage' }>,
@@ -68,6 +69,7 @@ export interface SessionSource {
   readonly usageHistory?: UsageHistorySource
   readonly attachments?: NativeAttachmentSource
   readonly editor?: EditorSource
+  readonly branches?: BranchSource
   connect(observer: SessionObserver): SessionConnection
   submit(command: Command): Promise<CommandReceipt>
   /** Fence launch submission against draft reconfiguration during attachment preparation. */

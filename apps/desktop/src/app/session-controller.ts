@@ -1,5 +1,6 @@
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
+import { BranchFlow } from './branch-flow.ts'
 import type {
   Command,
   DraftState,
@@ -128,6 +129,8 @@ function missingEntity(error: unknown, sessionId: string, entityId: string) {
  */
 export class SessionController {
   readonly composer: ComposerFlow
+  /** The composer's branch picker and New session's pending branch. */
+  readonly branches: BranchFlow
   readonly sidebar = new ViewStore<SidebarView>({ sessions: [], projects: [] })
   readonly frame = new ViewStore<FrameView>({
     selectionPending: true,
@@ -193,6 +196,11 @@ export class SessionController {
     this.source = source
     this.platform = platform
     this.composer = new ComposerFlow(source, this.composerContext)
+    this.branches = new BranchFlow(source.branches, (target, checkout) => {
+      // The draft's checkout arrives with its next snapshot.
+      if (target.kind === 'session' && this.currentHistory?.scope.sessionId === target.sessionId)
+        this.currentHistory.control.adoptCheckout(checkout)
+    })
     this.connection = source.connect({
       snapshot: (snapshot) => {
         const { sessions } = snapshot
@@ -958,6 +966,7 @@ export class SessionController {
       target,
       isCurrent: currentTarget,
       canSubmitDraft: () => currentTarget() && configureGeneration === this.configureGeneration,
+      prepareLaunch: selected ? undefined : this.branches.prepareLaunch,
       draftRevision: selected ? undefined : (this.state.snapshot?.draft?.workModeRevision ?? null),
       turnId: control?.latestTurn?.id,
       block: this.block,
@@ -1098,6 +1107,8 @@ export class SessionController {
     }
   }
   chooseTarget = async (path: string, projectId: string | null) => {
+    if (path !== this.state.workspaceDraft.value || projectId !== this.state.draftProjectId)
+      this.branches.clearDraftChoice()
     this.desiredProjectId = projectId
     this.update({ draftProjectId: projectId, workspaceDraft: { value: path, checked: false } })
     await this.configure(null, null, path, projectId)
@@ -1142,6 +1153,7 @@ export class SessionController {
     this.closed = true
     this.clearHistory()
     this.composer.close()
+    this.branches.close()
     this.stopComposer?.()
     this.stopProviders?.()
     this.stopWorkControl?.()

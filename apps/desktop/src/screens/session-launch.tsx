@@ -2,13 +2,13 @@ import { useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
-import { ComposerCheckout } from '@/components/composer/composer-location'
 import { LaunchConnectionNotice } from '@/components/new-session/launch-connection'
 import { NewSessionLaunch, newSessionPlaceholder } from '@/components/new-session/new-session-launch'
 import { ProjectPicker } from '@/components/new-session/project-picker'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import type { DraftState } from '@/generated/contracts'
 import { providerTarget, versionNoticeOf, type VersionWarnings } from './provider-target'
+import { ComposerBranchPicker } from './composer-branch-picker'
 import { ComposerPane } from './session-composer'
 import { orderedProjects, orderedSessions, projectViews, recentFolders } from './session-list-mapping'
 
@@ -89,7 +89,9 @@ export function LaunchPane({
                   void addProject()
                 }}
               />
-              {setup.checkout ? <ComposerCheckout checkout={setup.checkout} /> : null}
+              {setup.checkout ? (
+                <ComposerBranchPicker controller={controller} target={{ kind: 'draft' }} checkout={setup.checkout} />
+              ) : null}
             </>
           }
         />

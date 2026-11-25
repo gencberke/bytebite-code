@@ -9,6 +9,7 @@ import type {
 import { UnconfirmedCommand, type SessionSource } from '../app-source/session-source.ts'
 import type { SendBlock } from './send-block'
 import type { AttachedMessageTarget, Command, CommandReceipt } from '../generated/contracts'
+import type { LaunchPreparation } from './branch-flow'
 
 export type ComposerSendMode = 'send' | 'queue' | 'steer'
 type PrimarySendMode = Exclude<ComposerSendMode, 'steer'>
@@ -75,6 +76,11 @@ type ComposerContext = {
   block?: SendBlock
   isCurrent?: () => boolean
   canSubmitDraft?: () => boolean
+  /**
+   * Runs before a first message is sent, once the send is under way: New session's pending
+   * branch is checked out here. Nothing is sent unless it proceeds.
+   */
+  prepareLaunch?: () => Promise<LaunchPreparation>
   /** Runs as an accepted action starts; `mode` says which action the user chose. */
   beforeSend(mode: ComposerSendMode): void
   firstMessageAccepted(sessionId: string): void
@@ -335,6 +341,14 @@ export class ComposerFlow {
     this.patch(key, { sending: true, error: undefined })
     let consumeIds: string[] | undefined
     try {
+      if (!selected && context.prepareLaunch) {
+        const prepared = await context.prepareLaunch()
+        if (this.closed) return
+        if (!prepared.proceed) {
+          if (prepared.error !== undefined) fail(prepared.error)
+          return
+        }
+      }
       let receipt: CommandReceipt
       const commandId = this.source.commandId()
       if (native && attachments.length) {

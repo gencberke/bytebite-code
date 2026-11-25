@@ -83,7 +83,7 @@ its receipt or a settled Turn is releasing its runtime. The draft stays visible.
 Below the bar, frameless controls (D-59) select the Project or workspace on the
 left—followed immediately by its current Git checkout when in a repository; in
 an open Session they identify the Project/folder on the left and its current
-checkout (branch, detached HEAD or worktree) immediately to its right. On the
+checkout (branch, detached HEAD or worktree) immediately to its right. The checkout label opens the branch picker: search, the local branches with the current one checked, and "Create branch <name>" for a new name; in New session the pick waits for the first message, and while the Session's own Turn works the label is disabled ([branch switching](../specs/branch-switching.md), D-65). On the
 right, one track holds access, and the next holds the model chip and context
 ([GEN-191](https://linear.app/gencberke/issue/GEN-191)). The model chip
 shows the whole effort; a long model name shortens first. The harness has no

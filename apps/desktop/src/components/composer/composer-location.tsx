@@ -1,4 +1,5 @@
 import { FolderClosed, FolderGit2, GitBranch } from 'lucide-react'
+import type { ReactNode } from 'react'
 import type { ComposerCheckoutView } from './composer-view'
 
 /** The current Git checkout (branch, detached HEAD or linked worktree) beside the project chip. */
@@ -21,15 +22,18 @@ export function ComposerCheckout({ checkout }: { checkout: ComposerCheckoutView 
   )
 }
 
-/** The workspace and current checkout of an open Session. Both are facts and have no picker. */
+/** The workspace and current checkout of an open Session. The checkout may be a branch picker in its place. */
 export function ComposerLocation({
   workspace,
   projectName,
-  checkout
+  checkout,
+  checkoutControl
 }: {
   workspace: string
   projectName?: string
   checkout?: ComposerCheckoutView
+  /** Replaces the read-only checkout label, such as with the branch picker. */
+  checkoutControl?: ReactNode
 }) {
   const label = projectName ?? (workspace.split(/[\\/]/).filter(Boolean).at(-1) || workspace)
   return (
@@ -42,7 +46,7 @@ export function ComposerLocation({
         <FolderClosed className="size-4 shrink-0" aria-hidden="true" />
         <span className="truncate">{label}</span>
       </span>
-      {checkout ? <ComposerCheckout checkout={checkout} /> : null}
+      {checkoutControl ?? (checkout ? <ComposerCheckout checkout={checkout} /> : null)}
     </>
   )
 }
