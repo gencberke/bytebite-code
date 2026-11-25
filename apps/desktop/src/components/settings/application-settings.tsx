@@ -6,7 +6,14 @@ import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { modKeyLabel } from '@/lib/platform-keys'
 import { SettingsChoice, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
-import type { ApplicationSettingsView } from './application-settings-view'
+import type { ApplicationSettingsView, DefaultPermissionView } from './application-settings-view'
+
+const permissionChoices: { value: DefaultPermissionView; label: string }[] = [
+  { value: 'provider', label: "Each provider's default" },
+  { value: 'approval-required', label: 'Supervised' },
+  { value: 'auto-accept-edits', label: 'Accept edits' },
+  { value: 'full-access', label: 'Full access' }
+]
 
 type Props = {
   view: ApplicationSettingsView
@@ -17,7 +24,7 @@ type Props = {
   onTitleEffort?(effort: string): void
   onFileLinkTarget?(value: FileLinkTarget): void
   onEditor?(value: NonNullable<ApplicationSettingsView['editor']>): void
-  onDefaultPermissions?(provider: string, runtimeMode: string): void
+  onDefaultPermission?(value: DefaultPermissionView): void
 }
 
 /** Pending M1 contents in the existing Settings anatomy. */
@@ -30,9 +37,9 @@ export function ApplicationSettings({
   onTitleEffort,
   onEditor,
   onFileLinkTarget,
-  onDefaultPermissions
+  onDefaultPermission
 }: Props) {
-  const { title, editor, defaultPermissions } = view
+  const { title, editor, defaultPermission } = view
   return (
     <>
       <SettingsGroup title="Sessions">
@@ -74,24 +81,29 @@ export function ApplicationSettings({
             />
           </SettingsRow>
         ) : null}
+        {defaultPermission !== undefined && onDefaultPermission ? (
+          <SettingsRow
+            label="Default permissions"
+            description="New sessions start with these permissions, in each provider's matching mode. You can still change them in the composer."
+          >
+            <NativeSelect
+              aria-label="Default permissions"
+              className="w-64 shrink-0"
+              value={defaultPermission}
+              onChange={(event) => {
+                const choice = permissionChoices.find((entry) => entry.value === event.target.value)
+                if (choice) onDefaultPermission(choice.value)
+              }}
+            >
+              {permissionChoices.map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
+            </NativeSelect>
+          </SettingsRow>
+        ) : null}
       </SettingsGroup>
-      {defaultPermissions?.length && onDefaultPermissions ? (
-        <SettingsGroup
-          title="Default permissions"
-          description="New sessions start with these permissions. You can still change them in the composer."
-        >
-          {defaultPermissions.map((row) => (
-            <SettingsRow key={row.provider} label={row.provider}>
-              <SettingsChoice
-                label={`Default permissions for ${row.provider}`}
-                value={row.selected}
-                choices={row.choices}
-                onValueChange={(runtimeMode) => onDefaultPermissions(row.provider, runtimeMode)}
-              />
-            </SettingsRow>
-          ))}
-        </SettingsGroup>
-      ) : null}
       {title && onTitleModel ? (
         <SettingsGroup
           title="Session titles"

@@ -212,11 +212,7 @@ export function SettingsScreen({
             onFollowUpBehavior={(followUpBehavior) => settings.update({ followUpBehavior })}
             onFileLinkTarget={(fileLinkTarget) => settings.update({ fileLinkTarget })}
             onEditor={(editor) => settings.update({ editor })}
-            onDefaultPermissions={(provider, runtimeMode) =>
-              settings.update({
-                defaultRuntimeModes: { ...settingsState.draft.defaultRuntimeModes, [provider]: runtimeMode }
-              })
-            }
+            onDefaultPermission={(value) => settings.update({ defaultPermission: value === 'provider' ? null : value })}
             onTitleModel={(id) => {
               if (!id) {
                 settings.update({ titleModel: null })

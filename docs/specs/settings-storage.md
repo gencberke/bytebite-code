@@ -129,21 +129,23 @@ or enforce that restriction on arbitrary values.
   the catalog default; an unreadable value counts as empty.
 
 - `general.defaultRuntimeMode` ([GEN-222](https://linear.app/gencberke/issue/GEN-222)):
-  the runtime mode (permissions) a new draft starts in, as an object of runtime
-  mode ids by provider name, for example `{ "Codex": "full-access" }`. It follows
-  T3 Code's `defaultRuntimeMode`, kept per provider because runtime modes are
-  provider-native. Every instance of a provider shares the value. A provider
-  with no entry, or with an id its catalog does not offer, starts in the
-  catalog's default; when the whole key is absent this is today's behavior,
-  not T3's Full access. The engine refuses a value that is not an object of
-  strings. The interaction mode always starts as the default (D-60). The value
-  applies when a draft is created: at startup and when a provider is selected.
-  Saving or clearing it also moves the open draft if the draft still sits in
-  the previous default, as T3 Code's draft follows the setting until a mode is
-  picked in the composer; a mode chosen in the draft stays. Saved Sessions keep
-  their own modes. Settings → General shows one row per provider with runtime
-  modes, offering that provider's own modes and autosaving like the other
-  General settings. No secrets.
+  the permissions a new draft starts in, one value for every provider, as in
+  T3 Code's global `defaultRuntimeMode`: `"approval-required"`,
+  `"auto-accept-edits"` or `"full-access"`. Runtime modes stay provider-native
+  (D-60), so each provider's catalog marks every mode with its level, and a draft
+  starts in its provider's mode at the saved level (Codex `read-only`, Claude
+  `manual` for `approval-required`). Absent, or for a provider with no mode at
+  that level, a draft starts in the catalog's default; absent is today's
+  behavior, not T3's Full access. The engine refuses any other value; an
+  earlier per-provider object reads as absent. The interaction mode always
+  starts as the default (D-60). The value applies when a draft is created: at
+  startup and when a provider is selected. Saving or clearing it also moves the
+  open draft if the draft still sits in the previous default, as T3 Code's
+  draft follows the setting until a mode is picked in the composer; a mode
+  chosen in the draft stays. Saved Sessions keep their own modes. Settings →
+  General → Sessions shows one Default permissions select (Each provider's
+  default, Supervised, Accept edits, Full access); Each provider's default
+  clears the key. It autosaves like the other General settings. No secrets.
 
 - `general.followUpBehavior`: what Enter does while a Turn works, `"queue"` or
   `"steer"`; Mod+Enter does the other for one message

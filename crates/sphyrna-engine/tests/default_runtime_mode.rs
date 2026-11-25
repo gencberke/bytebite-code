@@ -1,9 +1,10 @@
-//! GEN-222: new drafts start in the runtime mode (permissions) chosen per provider in Settings.
+//! GEN-222: new drafts start at the permission level chosen once in Settings, each provider in its
+//! own runtime mode for that level.
 use async_trait::async_trait;
 use serde_json::json;
 use sphyrna_contracts::{
-    Command, DraftState, InteractionMode, ProviderAvailability, ProviderCapabilities, Setting,
-    WorkModeCatalog, WorkModeInfo, WorkModes,
+    Command, DraftState, InteractionMode, PermissionLevel, ProviderAvailability,
+    ProviderCapabilities, Setting, WorkModeCatalog, WorkModeInfo, WorkModes,
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider::{Provider, ProviderDescriptor, RuntimeRegistry};
@@ -11,17 +12,25 @@ use std::{path::PathBuf, sync::Arc};
 
 const KEY: &str = "general.defaultRuntimeMode";
 
+/// A fake provider whose catalog names its modes its own way: (id, label, level), default first.
 #[derive(Clone)]
-struct Peer(&'static str);
+struct Peer(
+    &'static str,
+    &'static [(&'static str, &'static str, PermissionLevel)],
+);
 
-fn mode(id: &str, label: &str) -> WorkModeInfo {
-    WorkModeInfo {
-        id: id.into(),
-        label: label.into(),
-        description: String::new(),
-        warning: false,
-    }
-}
+/// Alpha offers every level and starts in "edits".
+const ALPHA: &[(&str, &str, PermissionLevel)] = &[
+    ("edits", "Accept edits", PermissionLevel::AutoAcceptEdits),
+    ("ask", "Ask first", PermissionLevel::ApprovalRequired),
+    ("full-access", "Full access", PermissionLevel::FullAccess),
+];
+
+/// Beta uses other ids for the same levels, has no approval-required mode and starts in "accept".
+const BETA: &[(&str, &str, PermissionLevel)] = &[
+    ("accept", "Accept", PermissionLevel::AutoAcceptEdits),
+    ("all", "Everything", PermissionLevel::FullAccess),
+];
 
 fn modes(runtime_mode: &str) -> WorkModes {
     WorkModes {
@@ -46,11 +55,18 @@ impl Provider for Peer {
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
         Some(WorkModeCatalog {
             plan_runtime_label: None,
-            default_modes: modes("edits"),
-            runtime_modes: vec![
-                mode("edits", "Accept edits"),
-                mode("full-access", "Full access"),
-            ],
+            default_modes: modes(self.1[0].0),
+            runtime_modes: self
+                .1
+                .iter()
+                .map(|&(id, label, level)| WorkModeInfo {
+                    id: id.into(),
+                    label: label.into(),
+                    description: String::new(),
+                    warning: false,
+                    level,
+                })
+                .collect(),
             supports_plan: true,
         })
     }
@@ -71,9 +87,9 @@ impl Provider for Peer {
 }
 
 fn open(directory: &std::path::Path, workspace: &std::path::Path) -> Engine {
-    let mut registry = ProviderRegistry::new("alpha-id", Arc::new(Peer("alpha"))).unwrap();
+    let mut registry = ProviderRegistry::new("alpha-id", Arc::new(Peer("alpha", ALPHA))).unwrap();
     registry
-        .register("beta-id", Arc::new(Peer("beta")))
+        .register("beta-id", Arc::new(Peer("beta", BETA)))
         .unwrap();
     Engine::open_with_registry(workspace.into(), registry, directory.into())
 }
@@ -109,50 +125,53 @@ fn select(engine: &Engine, instance: &str) {
     assert!(receipt.accepted, "{receipt:?}");
 }
 
-fn full() -> (String, String) {
-    ("full-access".into(), "Full access".into())
+fn clear(engine: &Engine) {
+    let receipt = engine.dispatch(Command::ClearSetting {
+        command_id: uuid(),
+        key: KEY.into(),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
 }
 
-fn edits() -> (String, String) {
-    ("edits".into(), "Accept edits".into())
+fn started(id: &str, label: &str) -> (String, String) {
+    (id.into(), label.into())
 }
 
 #[tokio::test]
-async fn new_drafts_start_in_the_chosen_runtime_mode_for_their_provider() {
+async fn one_default_starts_every_provider_in_its_own_mode_for_that_level() {
     let directory = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let engine = open(directory.path(), workspace.path());
     assert_eq!(
         started_in(&engine),
-        edits(),
+        started("edits", "Accept edits"),
         "no choice keeps the provider's default"
     );
 
     // The open, untouched draft follows the new default at once.
-    assert!(save(&engine, json!({ "alpha": "full-access" })).accepted);
-    assert_eq!(started_in(&engine), full());
+    assert!(save(&engine, json!("full-access")).accepted);
+    assert_eq!(started_in(&engine), started("full-access", "Full access"));
 
-    // Another provider without a choice keeps its own default; coming back restores the choice.
+    // The same value starts another provider in its own full-access mode.
     select(&engine, "beta-id");
-    assert_eq!(started_in(&engine), edits());
+    assert_eq!(started_in(&engine), started("all", "Everything"));
+
+    // A level a provider does not offer leaves it in its default; one that has it moves there.
+    assert!(save(&engine, json!("approval-required")).accepted);
+    assert_eq!(started_in(&engine), started("accept", "Accept"));
     select(&engine, "alpha-id");
-    assert_eq!(started_in(&engine), full());
+    assert_eq!(started_in(&engine), started("ask", "Ask first"));
 
     // The first draft after a restart starts there too.
     drop(engine);
     let engine = open(directory.path(), workspace.path());
-    assert_eq!(started_in(&engine), full());
+    assert_eq!(started_in(&engine), started("ask", "Ask first"));
 
-    // Clearing the setting returns new drafts to the provider's default.
-    assert!(
-        engine
-            .dispatch(Command::ClearSetting {
-                command_id: uuid(),
-                key: KEY.into(),
-            })
-            .accepted
-    );
-    assert_eq!(started_in(&engine), edits());
+    // Clearing the setting returns new drafts to each provider's default.
+    clear(&engine);
+    assert_eq!(started_in(&engine), started("edits", "Accept edits"));
+    select(&engine, "beta-id");
+    assert_eq!(started_in(&engine), started("accept", "Accept"));
 }
 
 #[tokio::test]
@@ -160,7 +179,7 @@ async fn a_mode_chosen_in_the_draft_survives_a_changed_default() {
     let directory = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let engine = open(directory.path(), workspace.path());
-    assert!(save(&engine, json!({ "alpha": "full-access" })).accepted);
+    assert!(save(&engine, json!("full-access")).accepted);
 
     let receipt = engine.dispatch(Command::ConfigureWorkModes {
         command_id: uuid(),
@@ -171,30 +190,41 @@ async fn a_mode_chosen_in_the_draft_survives_a_changed_default() {
     });
     assert!(receipt.accepted, "{receipt:?}");
     // The draft is not in the previous default any more, so the new one leaves it alone.
-    assert!(
-        save(
-            &engine,
-            json!({ "alpha": "full-access", "beta": "full-access" })
-        )
-        .accepted
-    );
-    assert_eq!(started_in(&engine), edits());
+    assert!(save(&engine, json!("approval-required")).accepted);
+    assert_eq!(started_in(&engine), started("edits", "Accept edits"));
 }
 
 #[tokio::test]
-async fn an_unusable_choice_starts_in_the_default_and_a_malformed_one_is_refused() {
+async fn a_malformed_value_is_refused_and_an_earlier_per_provider_value_reads_as_no_choice() {
     let directory = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let engine = open(directory.path(), workspace.path());
 
-    let refused = save(&engine, json!("full-access"));
-    assert!(!refused.accepted);
-    assert_eq!(
-        refused.error.as_deref(),
-        Some("Default permissions require a runtime mode id per provider")
-    );
+    for value in [
+        json!("read-only"),
+        json!({ "alpha": "full-access" }),
+        json!(null),
+    ] {
+        let refused = save(&engine, value);
+        assert!(!refused.accepted);
+        assert_eq!(
+            refused.error.as_deref(),
+            Some("Default permissions require approval-required, auto-accept-edits or full-access")
+        );
+    }
+    assert_eq!(started_in(&engine), started("edits", "Accept edits"));
 
-    // A mode id the catalog does not offer (another provider's, or a removed one) is kept but unused.
-    assert!(save(&engine, json!({ "alpha": "read-only" })).accepted);
-    assert_eq!(started_in(&engine), edits());
+    // A store written by the earlier per-provider setting opens and starts in the defaults.
+    drop(engine);
+    let db = rusqlite::Connection::open(directory.path().join("history.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO settings VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        [KEY, r#"{"alpha":"full-access","beta":"all"}"#],
+    )
+    .unwrap();
+    drop(db);
+    let engine = open(directory.path(), workspace.path());
+    assert_eq!(started_in(&engine), started("edits", "Accept edits"));
+    select(&engine, "beta-id");
+    assert_eq!(started_in(&engine), started("accept", "Accept"));
 }

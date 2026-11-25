@@ -1,20 +1,26 @@
 use super::{ProviderRegistry, State, id};
-use sphyrna_contracts::{DraftState, EntityUpdate, InteractionMode, Setting, WorkModes};
+use sphyrna_contracts::{
+    DraftState, EntityUpdate, InteractionMode, PermissionLevel, Setting, WorkModes,
+};
 use std::collections::BTreeMap;
 
-/// The runtime mode (permissions) a new draft starts with, per provider (GEN-222): `{ "Codex": "full-access" }`.
-/// Keyed by the provider's name, so every instance of a provider shares it, and valued with that
-/// provider's own runtime mode id (D-60 keeps modes provider-native). A provider without a value,
-/// or with an id its catalog does not offer, starts in the catalog's default, as before.
+/// The permissions a new draft starts with (GEN-222), one global value on T3 Code's ladder:
+/// `"approval-required"`, `"auto-accept-edits"` or `"full-access"`. Each provider starts in the
+/// runtime mode its catalog places at that level (D-60 keeps the modes themselves provider-native);
+/// a provider without a mode at that level, or no value at all, starts in the catalog's default.
 pub(super) const SETTING_KEY: &str = "general.defaultRuntimeMode";
 
-/// Refuses a value that is not an object of mode ids; an unknown provider or id is kept, since a
-/// provider that is not installed now may be later, and simply starts in its default meanwhile.
+/// Refuses anything but one of the three permission levels.
 pub(super) fn validate(setting: &Setting) -> Result<(), String> {
-    match setting.value.as_object() {
-        Some(modes) if modes.values().all(|mode| mode.is_string()) => Ok(()),
-        _ => Err("Default permissions require a runtime mode id per provider".into()),
-    }
+    level(setting).map(|_| ()).ok_or_else(|| {
+        "Default permissions require approval-required, auto-accept-edits or full-access".into()
+    })
+}
+
+/// The stored level, or `None` for a value that is not one, such as the earlier per-provider
+/// object, which therefore reads as no choice.
+fn level(setting: &Setting) -> Option<PermissionLevel> {
+    serde_json::from_value(setting.value.clone()).ok()
 }
 
 /// The work modes a new draft for this instance starts with, or `None` for a provider without
@@ -25,11 +31,13 @@ pub(super) fn start_modes(
     instance: &str,
 ) -> Option<WorkModes> {
     let catalog = providers.get(instance)?.work_mode_catalog()?;
-    let provider = providers.descriptor(instance)?.name;
-    let chosen = settings
-        .get(SETTING_KEY)
-        .and_then(|setting| setting.value.get(&provider)?.as_str().map(str::to_owned))
-        .filter(|id| catalog.runtime_modes.iter().any(|mode| &mode.id == id));
+    let chosen = settings.get(SETTING_KEY).and_then(level).and_then(|level| {
+        catalog
+            .runtime_modes
+            .iter()
+            .find(|mode| mode.level == level)
+            .map(|mode| mode.id.clone())
+    });
     Some(match chosen {
         Some(runtime_mode) => WorkModes {
             runtime_mode,

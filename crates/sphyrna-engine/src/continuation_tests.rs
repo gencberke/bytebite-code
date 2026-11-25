@@ -580,6 +580,11 @@ impl Provider for ModesProvider {
                     label: id.into(),
                     description: id.into(),
                     warning: false,
+                    level: match id {
+                        "safe" => sphyrna_contracts::PermissionLevel::ApprovalRequired,
+                        "full" => sphyrna_contracts::PermissionLevel::AutoAcceptEdits,
+                        _ => sphyrna_contracts::PermissionLevel::FullAccess,
+                    },
                 })
                 .collect(),
             supports_plan: true,

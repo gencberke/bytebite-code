@@ -7,8 +7,9 @@ use async_trait::async_trait;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sphyrna_contracts::{
     AttachedMessageTarget, Command, CommandReceipt, InteractionMode, ModelInfo, ModelSelection,
-    ProviderAvailability, ProviderCapabilities, ProviderDriver, ProviderProfileConfig,
-    ProviderUpdateState, TurnStatus, WorkModeCatalog, WorkModeInfo, WorkModes,
+    PermissionLevel, ProviderAvailability, ProviderCapabilities, ProviderDriver,
+    ProviderProfileConfig, ProviderUpdateState, TurnStatus, WorkModeCatalog, WorkModeInfo,
+    WorkModes,
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider::{
@@ -79,6 +80,7 @@ fn catalog() -> WorkModeCatalog {
         label: id.into(),
         description: id.into(),
         warning: false,
+        level: PermissionLevel::ApprovalRequired,
     };
     WorkModeCatalog {
         plan_runtime_label: None,

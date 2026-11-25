@@ -30,7 +30,7 @@ function Sample({ openIn, editor }: { openIn: FileLinkTarget; editor: EditorSett
           onFollowUpBehavior={ignore}
           onTitleModel={ignore}
           onTitleEffort={ignore}
-          onDefaultPermissions={ignore}
+          onDefaultPermission={ignore}
         />
       </SettingsPage>
     </div>

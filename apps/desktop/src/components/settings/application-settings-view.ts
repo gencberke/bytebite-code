@@ -1,8 +1,8 @@
 import type { FileLinkTarget } from './file-link-settings'
 
 export type TitleChoiceView = { id: string; label: string }
-/** One provider's starting permissions: its own runtime modes, and the one new sessions start in. */
-export type DefaultPermissionsView = { provider: string; selected: string; choices: { value: string; label: string }[] }
+/** The permissions every new session starts in; `provider` leaves each provider in its own default. */
+export type DefaultPermissionView = 'provider' | 'approval-required' | 'auto-accept-edits' | 'full-access'
 export type ApplicationSettingsView = {
   keepRunning?: boolean
   autoContinue: boolean
@@ -10,7 +10,7 @@ export type ApplicationSettingsView = {
   followUpBehavior?: 'queue' | 'steer'
   fileLinkTarget?: FileLinkTarget
   editor?: 'system' | 'vscode' | 'cursor' | null
-  defaultPermissions?: DefaultPermissionsView[]
+  defaultPermission?: DefaultPermissionView
   title?: { selected: string; choices: TitleChoiceView[]; effort: string | null; efforts: string[]; notice?: string }
   save: { status: 'saved' | 'saving' | 'error' | 'loading' | 'read-error'; error?: string }
 }

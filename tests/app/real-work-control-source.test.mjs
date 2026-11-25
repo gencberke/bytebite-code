@@ -297,8 +297,8 @@ test('mode commands capture the draft identity and receipts never replace a newe
   const catalog = {
     defaultModes: { runtimeMode: 'workspace-write', interactionMode: 'default' },
     runtimeModes: [
-      { id: 'workspace-write', label: 'Accept edits', description: '', warning: false },
-      { id: 'full-access', label: 'Full access', description: '', warning: true }
+      { id: 'workspace-write', label: 'Accept edits', description: '', warning: false, level: 'auto-accept-edits' },
+      { id: 'full-access', label: 'Full access', description: '', warning: true, level: 'full-access' }
     ],
     supportsPlan: true,
     planRuntimeLabel: null

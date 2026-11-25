@@ -49,6 +49,16 @@ pub struct WorkModes {
     pub interaction_mode: InteractionMode,
 }
 
+/// Where a provider-native runtime mode sits on the shared permission ladder (T3 Code's runtime
+/// modes), so one global default can pick the matching mode in every provider's catalog.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "kebab-case")]
+pub enum PermissionLevel {
+    ApprovalRequired,
+    AutoAcceptEdits,
+    FullAccess,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkModeInfo {
@@ -56,6 +66,7 @@ pub struct WorkModeInfo {
     pub label: String,
     pub description: String,
     pub warning: bool,
+    pub level: PermissionLevel,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -1475,6 +1486,7 @@ pub fn typescript() -> String {
         ApprovalRequest::decl(&config),
         InteractionMode::decl(&config),
         WorkModes::decl(&config),
+        PermissionLevel::decl(&config),
         WorkModeInfo::decl(&config),
         WorkModeCatalog::decl(&config),
         ModelSelection::decl(&config),

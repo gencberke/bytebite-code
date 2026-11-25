@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use runtime::Runtime;
 use serde_json::{Value, json};
 use sphyrna_contracts::{
-    InteractionMode, ItemKind, ModelInfo, ModelSelection, ProviderAvailability,
+    InteractionMode, ItemKind, ModelInfo, ModelSelection, PermissionLevel, ProviderAvailability,
     ProviderCapabilities, ToolAction, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes,
     WorkStatus,
 };
@@ -426,12 +426,14 @@ impl Provider for ClaudeProvider {
                     label: "Manual".into(),
                     description: "Ask before actions that require permission.".into(),
                     warning: false,
+                    level: PermissionLevel::ApprovalRequired,
                 },
                 WorkModeInfo {
                     id: "accept-edits".into(),
                     label: "Accept edits".into(),
                     description: "Accept file edits and ask about other actions.".into(),
                     warning: false,
+                    level: PermissionLevel::AutoAcceptEdits,
                 },
                 WorkModeInfo {
                     id: "full-access".into(),
@@ -439,6 +441,7 @@ impl Provider for ClaudeProvider {
                     description:
                         "Skip routine permission prompts; provider restrictions still apply.".into(),
                     warning: true,
+                    level: PermissionLevel::FullAccess,
                 },
             ],
             supports_plan: true,

@@ -26,8 +26,8 @@ use command_output_tail::CommandOutputTail;
 use runtime::{Runtime, TraceOutput};
 use serde_json::{Value, json};
 use sphyrna_contracts::{
-    FileChange, InteractionMode, ItemKind, ModelInfo, ProviderAvailability, ToolAction,
-    ToolActionKind, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
+    FileChange, InteractionMode, ItemKind, ModelInfo, PermissionLevel, ProviderAvailability,
+    ToolAction, ToolActionKind, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
 };
 use sphyrna_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
@@ -419,18 +419,21 @@ impl Provider for CodexProvider {
                     description: "Inspect without workspace writes; request approval when needed."
                         .into(),
                     warning: false,
+                    level: PermissionLevel::ApprovalRequired,
                 },
                 WorkModeInfo {
                     id: "workspace-write".into(),
                     label: "Accept edits".into(),
                     description: "Work in the workspace and ask when approval is needed.".into(),
                     warning: false,
+                    level: PermissionLevel::AutoAcceptEdits,
                 },
                 WorkModeInfo {
                     id: "full-access".into(),
                     label: "Full access".into(),
                     description: "Work without approval prompts.".into(),
                     warning: true,
+                    level: PermissionLevel::FullAccess,
                 },
             ],
             supports_plan: true,

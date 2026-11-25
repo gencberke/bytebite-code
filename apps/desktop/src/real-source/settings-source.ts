@@ -7,12 +7,12 @@ import {
   type SettingsState,
   type TitleModelSelection
 } from '../app-source/settings-source.ts'
-import type { Command, CommandReceipt, SettingsSnapshot } from '../generated/contracts'
+import type { Command, CommandReceipt, PermissionLevel, SettingsSnapshot } from '../generated/contracts'
 
 type Values = Required<
   Pick<
     SettingsState['draft'],
-    'autoContinue' | 'detail' | 'titleModel' | 'editor' | 'defaultRuntimeModes' | 'followUpBehavior' | 'fileLinkTarget'
+    'autoContinue' | 'detail' | 'titleModel' | 'editor' | 'defaultPermission' | 'followUpBehavior' | 'fileLinkTarget'
   >
 >
 const keys = [
@@ -31,7 +31,7 @@ const defaults: Values = {
   autoContinue: false,
   titleModel: null,
   editor: 'system',
-  defaultRuntimeModes: {},
+  defaultPermission: null,
   followUpBehavior: 'queue',
   fileLinkTarget: 'side-panel',
   detail: { reasoning: 'folded', toolCalls: 'folded', commandOutput: 'folded' }
@@ -61,18 +61,11 @@ function titleFromSetting(value: unknown): TitleModelSelection | null {
   return { providerInstance: selection.providerInstance, model: selection.model, effort: selection.effort ?? null }
 }
 
-/** Only string mode ids by provider name; anything else reads as no choice, as the engine does. */
-function runtimeModesFromSetting(value: unknown): Record<string, string> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
-  return Object.fromEntries(
-    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
-  )
-}
+const permissionLevels: readonly PermissionLevel[] = ['approval-required', 'auto-accept-edits', 'full-access']
 
-function sameRuntimeModes(a: Record<string, string> = {}, b: Record<string, string> = {}) {
-  const keys = Object.keys(a)
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
-}
+/** One level of the ladder; anything else, such as the earlier per-provider object, reads as no choice, as the engine does. */
+const permissionFromSetting = (value: unknown): PermissionLevel | null =>
+  permissionLevels.find((level) => level === value) ?? null
 
 /** Steer only when saved as such; anything else, or no value, queues as before the setting existed. */
 const followUpFromSetting = (value: unknown): FollowUpBehavior => (value === 'steer' ? 'steer' : 'queue')
@@ -92,7 +85,7 @@ function withSetting(values: SettingsState['draft'], key: Key, value: unknown): 
     case 'general.autoContinue':
       return { ...values, autoContinue: value === true }
     case 'general.defaultRuntimeMode':
-      return { ...values, defaultRuntimeModes: runtimeModesFromSetting(value) }
+      return { ...values, defaultPermission: permissionFromSetting(value) }
     case 'general.followUpBehavior':
       return { ...values, followUpBehavior: followUpFromSetting(value) }
     case 'general.fileLinkTarget':
@@ -109,7 +102,7 @@ function sameSetting(key: Key, a: SettingsState['draft'], b: SettingsState['draf
     case 'general.autoContinue':
       return a.autoContinue === b.autoContinue
     case 'general.defaultRuntimeMode':
-      return sameRuntimeModes(a.defaultRuntimeModes, b.defaultRuntimeModes)
+      return (a.defaultPermission ?? null) === (b.defaultPermission ?? null)
     case 'general.followUpBehavior':
       return a.followUpBehavior === b.followUpBehavior
     case 'general.fileLinkTarget':
@@ -134,7 +127,7 @@ function settingValue(key: Key, values: SettingsState['draft']) {
     case 'general.autoContinue':
       return values.autoContinue
     case 'general.defaultRuntimeMode':
-      return values.defaultRuntimeModes ?? {}
+      return values.defaultPermission ?? null
     case 'general.followUpBehavior':
       return values.followUpBehavior ?? 'queue'
     case 'general.fileLinkTarget':
@@ -244,7 +237,8 @@ export class RealSettings implements SettingsSource {
       autoContinue: patch.autoContinue ?? previous.autoContinue,
       editor: patch.editor === undefined ? (previous.editor === undefined ? 'system' : previous.editor) : patch.editor,
       titleModel: patch.titleModel === undefined ? (previous.titleModel ?? null) : patch.titleModel,
-      defaultRuntimeModes: patch.defaultRuntimeModes ?? previous.defaultRuntimeModes ?? {},
+      defaultPermission:
+        patch.defaultPermission === undefined ? (previous.defaultPermission ?? null) : patch.defaultPermission,
       followUpBehavior: patch.followUpBehavior ?? previous.followUpBehavior ?? 'queue',
       fileLinkTarget: patch.fileLinkTarget ?? previous.fileLinkTarget ?? 'side-panel',
       detail: { ...previous.detail, ...patch.detail }
@@ -316,7 +310,7 @@ export class RealSettings implements SettingsSource {
         key,
         revision,
         command:
-          key === 'titleModel' && value === null
+          (key === 'titleModel' || key === 'general.defaultRuntimeMode') && value === null
             ? { kind: 'clearSetting', commandId, key }
             : { kind: 'saveSetting', commandId, setting: { key, value } }
       }

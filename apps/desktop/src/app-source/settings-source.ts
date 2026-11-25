@@ -1,4 +1,4 @@
-import type { SessionViewPreferences } from '../generated/contracts'
+import type { PermissionLevel, SessionViewPreferences } from '../generated/contracts'
 
 export type SettingsDetail = SessionViewPreferences
 export type TitleModelSelection = { providerInstance: string; model: string; effort: string | null }
@@ -21,8 +21,11 @@ export type SettingsValues = {
   /** Null represents an unrecognized persisted editor and prompts for a replacement. */
   editor?: EditorPreference | null
   fileLinkTarget?: FileLinkTarget
-  /** The runtime mode new drafts start in, by provider name (GEN-222); a missing provider uses its default. */
-  defaultRuntimeModes?: Record<string, string>
+  /**
+   * The permissions new drafts start in, for every provider (GEN-222): each starts in its own mode
+   * at that level. Null leaves each provider in its own default.
+   */
+  defaultPermission?: PermissionLevel | null
   /** Absent until supported; Mod+Enter does the other one for a single message. */
   followUpBehavior?: FollowUpBehavior
 }

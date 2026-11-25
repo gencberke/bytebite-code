@@ -283,23 +283,32 @@ test('a corrupt saved editor stays unselected until the user commits System', as
   assert.equal(settings.read().committed.editor, 'system')
 })
 
-test('default permissions read string mode ids by provider and save the whole choice under one key (GEN-222)', async () => {
+test('default permissions are one level for every provider: saved as a string, cleared for provider defaults (GEN-222)', async () => {
   const key = 'general.defaultRuntimeMode'
   const writes = []
+  // The earlier per-provider object reads as no choice, as the engine reads it.
+  /** @type {Record<string, unknown>} */
+  let saved = { [key]: { Codex: 'full-access' } }
   const settings = source({
-    read: async () => snapshot(1, { [key]: { Codex: 'full-access', Claude: 3 } }),
+    read: async () => snapshot(writes.length + 1, saved),
     submit: async (command) => {
       writes.push(command)
+      saved = command.kind === 'saveSetting' ? { [key]: command.setting.value } : {}
       return receipt(true)
     }
   })
   await settings.load()
-  assert.deepEqual(settings.read().committed.defaultRuntimeModes, { Codex: 'full-access' })
-  settings.update({ defaultRuntimeModes: { ...settings.read().draft.defaultRuntimeModes, Claude: 'accept-edits' } })
+  assert.equal(settings.read().committed.defaultPermission, null)
+  settings.update({ defaultPermission: 'full-access' })
+  await setImmediate()
+  settings.update({ defaultPermission: null })
   await setImmediate()
   assert.deepEqual(
-    writes.map((command) => [command.kind, command.setting?.key, command.setting?.value]),
-    [['saveSetting', key, { Codex: 'full-access', Claude: 'accept-edits' }]]
+    writes.map((command) => [command.kind, command.setting?.key ?? command.key, command.setting?.value]),
+    [
+      ['saveSetting', key, 'full-access'],
+      ['clearSetting', key, undefined]
+    ]
   )
 })
 
