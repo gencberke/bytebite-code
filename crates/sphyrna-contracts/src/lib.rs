@@ -166,6 +166,8 @@ pub enum TurnChangesUnavailableReason {
     CaptureFailed,
     LostBoundary,
     BackgroundWork,
+    /// A branch switch changed the worktree before the after snapshot sealed.
+    BranchSwitch,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -714,6 +716,11 @@ pub enum EngineUpdate {
     },
     RuntimeRecoveryChanged {
         error: Option<String>,
+    },
+    /// A branch switch replaced the files of these Sessions' Git worktree, wherever in
+    /// it their folder lies; a distinct linked worktree is not included.
+    CheckoutSwitched {
+        session_ids: Vec<String>,
     },
 }
 

@@ -279,7 +279,7 @@ export type TurnOrigin = "user" | "provider";
 
 export type TurnChangesKind = "added" | "deleted" | "edited";
 
-export type TurnChangesUnavailableReason = "missingBaseline" | "nonGit" | "unsupportedWorkspace" | "captureFailed" | "lostBoundary" | "backgroundWork";
+export type TurnChangesUnavailableReason = "missingBaseline" | "nonGit" | "unsupportedWorkspace" | "captureFailed" | "lostBoundary" | "backgroundWork" | "branchSwitch";
 
 export type TurnChanges = { "status": "pending" } | { "status": "measured", fileCount: number, additions: number, deletions: number, kind?: TurnChangesKind, singlePath?: string, } | { "status": "unavailable", reason: TurnChangesUnavailableReason, } | { "status": "ambiguous" };
 
@@ -307,7 +307,7 @@ export type CommandReceipt = { providerProfileId?: string, projectId: string | n
 
 export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, latestTurnPreview: string | null, latestModelSelection: ModelSelection, pendingRequests: number, pendingQuestions: number, };
 
-export type EngineUpdate = { "kind": "providerUpdatesChanged", updates: ProviderUpdates, } | { "kind": "usageLimitsChanged", limits: ProviderUsageLimits, } | { "kind": "usageLimitsRemoved", providerInstance: string, } | { "kind": "providerProfilesChanged", profiles: Array<ProviderProfile>, } | { "kind": "providerCheckRemoved", providerInstance: string, } | { "kind": "providerCheckChanged", check: ProviderCheck, } | { "kind": "settingChanged", setting: Setting, } | { "kind": "settingRemoved", key: string, } | { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "turnChanged", sessionId: string, turn: TurnOverview, } | { "kind": "itemChanged", sessionId: string, item: HistoryItem, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest | null, history: HistoryRequest, } | { "kind": "backgroundTaskChanged", sessionId: string, task: BackgroundTask, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, previousRevision: string, value: HistoryTextValue, fragment: string, trimStartBytes: number, outputDroppedBytes: number | null, } | { "kind": "restartContinuationChanged", sessionId: string, continuation: RestartContinuation | null, } | { "kind": "sessionControlChanged", sessionId: string, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, } | { "kind": "draftChanged", draft: DraftState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, };
+export type EngineUpdate = { "kind": "providerUpdatesChanged", updates: ProviderUpdates, } | { "kind": "usageLimitsChanged", limits: ProviderUsageLimits, } | { "kind": "usageLimitsRemoved", providerInstance: string, } | { "kind": "providerProfilesChanged", profiles: Array<ProviderProfile>, } | { "kind": "providerCheckRemoved", providerInstance: string, } | { "kind": "providerCheckChanged", check: ProviderCheck, } | { "kind": "settingChanged", setting: Setting, } | { "kind": "settingRemoved", key: string, } | { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "turnChanged", sessionId: string, turn: TurnOverview, } | { "kind": "itemChanged", sessionId: string, item: HistoryItem, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest | null, history: HistoryRequest, } | { "kind": "backgroundTaskChanged", sessionId: string, task: BackgroundTask, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, previousRevision: string, value: HistoryTextValue, fragment: string, trimStartBytes: number, outputDroppedBytes: number | null, } | { "kind": "restartContinuationChanged", sessionId: string, continuation: RestartContinuation | null, } | { "kind": "sessionControlChanged", sessionId: string, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, } | { "kind": "draftChanged", draft: DraftState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, } | { "kind": "checkoutSwitched", sessionIds: Array<string>, };
 
 export type ContentField = "text" | "output";
 
@@ -389,7 +389,12 @@ create: boolean,
 /**
  * The user accepted switching while other Sessions in the folder are working.
  */
-confirmed: boolean, };
+confirmed: boolean, 
+/**
+ * The draft's `workModeRevision` the choice was made in; required for the draft
+ * target and absent for a Session. A different draft refuses before Git runs.
+ */
+expectedDraftRevision: string | null, };
 
 export type BranchSwitchOutcome = { "kind": "switched", checkout: WorkspaceCheckout, } | { "kind": "needsConfirmation", workingSessions: Array<string>, } | { "kind": "refused", message: string, };
 

@@ -45,7 +45,10 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
   }
   event(value: EngineEvent) {
     const update = value.update
-    if (
+    const id = this.state.sessionId
+    if (update.kind === 'checkoutSwitched') {
+      if (id && update.sessionIds.includes(id)) this.refresh()
+    } else if (
       update.kind === 'turnChanged' &&
       update.turn.sessionId === this.state.sessionId &&
       ['completed', 'failed', 'interrupted'].includes(update.turn.status)

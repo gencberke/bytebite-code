@@ -80,7 +80,7 @@ type ComposerContext = {
    * Runs before a first message is sent, once the send is under way: New session's pending
    * branch is checked out here. Nothing is sent unless it proceeds.
    */
-  prepareLaunch?: () => Promise<LaunchPreparation>
+  prepareLaunch?: (draftRevision: string | null) => Promise<LaunchPreparation>
   /** Runs as an accepted action starts; `mode` says which action the user chose. */
   beforeSend(mode: ComposerSendMode): void
   firstMessageAccepted(sessionId: string): void
@@ -342,7 +342,7 @@ export class ComposerFlow {
     let consumeIds: string[] | undefined
     try {
       if (!selected && context.prepareLaunch) {
-        const prepared = await context.prepareLaunch()
+        const prepared = await context.prepareLaunch(draftRevision)
         if (this.closed) return
         if (!prepared.proceed) {
           if (prepared.error !== undefined) fail(prepared.error)

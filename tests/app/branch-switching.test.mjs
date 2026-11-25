@@ -62,7 +62,9 @@ test('New session switches to the picked branch before it sends the first messag
     await f.controller.send('send')
     await settle()
     assert.deepEqual(launchOrder(engine), ['switch', 'startSession'])
-    assert.deepEqual(requests, [{ target: { kind: 'draft' }, branch: 'feature', create: false, confirmed: false }])
+    assert.deepEqual(requests, [
+      { target: { kind: 'draft' }, branch: 'feature', create: false, confirmed: false, expectedDraftRevision: 'r1' }
+    ])
     assert.equal(branches.read().draftChoice, undefined)
   } finally {
     f.close()
@@ -103,8 +105,11 @@ test('New session asks before switching under working Sessions, then switches an
     await settle()
     assert.deepEqual(launchOrder(engine), ['switch', 'switch', 'startSession'])
     assert.deepEqual(
-      requests.map((request) => request.confirmed),
-      [false, true]
+      requests.map((request) => [request.confirmed, request.expectedDraftRevision]),
+      [
+        [false, 'r1'],
+        [true, 'r1']
+      ]
     )
   } finally {
     f.close()
@@ -123,6 +128,26 @@ test('cancelling the confirmation keeps the New session draft unsent', async () 
     assert.deepEqual(launchOrder(engine), ['switch'])
     assert.equal(f.controller.composer.readDraft(), 'Start here')
     assert.equal(f.controller.composer.status().error, undefined)
+  } finally {
+    f.close()
+  }
+})
+
+test('moving New session to another folder dismisses a confirmation asked for the old one', async () => {
+  const { engine, f } = await openDraft([{ kind: 'needsConfirmation', workingSessions: ['Work in A'] }])
+  try {
+    await f.controller.branches.pick({ kind: 'draft' }, 'feature', false)
+    f.controller.setDraft('Start here')
+    const sending = f.controller.send('send')
+    await settle()
+    assert.ok(f.controller.branches.read().confirmation)
+    await f.controller.chooseTarget('/elsewhere', null)
+    assert.equal(f.controller.branches.read().confirmation, undefined)
+    // A late Switch on the dismissed dialog authorizes nothing.
+    f.controller.branches.confirm(true)
+    await sending
+    await settle()
+    assert.deepEqual(launchOrder(engine), ['switch'])
   } finally {
     f.close()
   }
@@ -163,9 +188,15 @@ test("an open Session's checkout label follows its switch at once", async () => 
 test('a switch reads the open file and Changes again from the new branch', async () => {
   const engine = new ScriptedEngine()
   engine.addSession('s1')
-  // Another Session in the same folder sees the same checkout.
-  engine.addSession('s2')
+  // Another Session in a folder inside the same worktree sees the same checkout.
+  engine.addSession('s2', { summary: { workspace: '/workspace/src' } })
   branchHost(engine, [{ kind: 'switched', checkout: { ...main, label: 'feature' } }])
+  const answer = engine.handlers.get('switch_branch')
+  // The engine names the Sessions of the switched worktree before it answers.
+  engine.handlers.set('switch_branch', (args) => {
+    engine.emit({ kind: 'checkoutSwitched', sessionIds: ['s1', 's2'] })
+    return answer(args)
+  })
   let branch = 'main'
   engine.handlers.set('read_workspace_file', (args) => {
     const request = /** @type {ReadWorkspaceFileRequest} */ (args.request)

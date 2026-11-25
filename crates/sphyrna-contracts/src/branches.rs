@@ -45,6 +45,9 @@ pub struct SwitchBranchRequest {
     pub create: bool,
     /// The user accepted switching while other Sessions in the folder are working.
     pub confirmed: bool,
+    /// The draft's `workModeRevision` the choice was made in; required for the draft
+    /// target and absent for a Session. A different draft refuses before Git runs.
+    pub expected_draft_revision: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
