@@ -1,11 +1,14 @@
 //! Real-Git branch list, switch and create (`docs/specs/branch-switching.md`).
 #![cfg(unix)]
-use sphyrna_checkpoint::{create_branch, list_local_branches, switch_branch};
+use sphyrna_checkpoint::{
+    BranchCheckout, create_branch, list_local_branches, read_workspace_checkout, switch_branch,
+};
 use sphyrna_contracts::{BranchEntry, BranchSwitchOutcome, WorkspaceCheckout};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
+    time::{Duration, Instant},
 };
 use tempfile::TempDir;
 
@@ -30,30 +33,7 @@ impl Repo {
         &self.path
     }
     fn git(&self, args: &[&str]) -> String {
-        let output = Command::new("git")
-            .current_dir(self.path())
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .args([
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "commit.gpgsign=false",
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.invalid",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
+        git_at(self.path(), args)
     }
     fn write(&self, path: &str, contents: &str) {
         fs::write(self.path().join(path), contents).unwrap();
@@ -63,10 +43,48 @@ impl Repo {
     }
     /// Commits everything with a fixed committer date so the list order is deterministic.
     fn commit_at(&self, message: &str, seconds: u64) {
-        self.git(&["add", "-A"]);
+        commit_at(self.path(), message, seconds);
+    }
+    fn head(&self) -> String {
+        self.git(&["symbolic-ref", "--short", "HEAD"])
+            .trim()
+            .to_string()
+    }
+}
+
+fn git_at(path: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(path)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn commit_at(path: &Path, message: &str, seconds: u64) {
+    {
+        git_at(path, &["add", "-A"]);
         let date = format!("{seconds} +0000");
         let output = Command::new("git")
-            .current_dir(self.path())
+            .current_dir(path)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_COMMITTER_DATE", &date)
@@ -87,11 +105,6 @@ impl Repo {
             .output()
             .unwrap();
         assert!(output.status.success());
-    }
-    fn head(&self) -> String {
-        self.git(&["symbolic-ref", "--short", "HEAD"])
-            .trim()
-            .to_string()
     }
 }
 
@@ -406,4 +419,111 @@ fn a_checkout_with_more_output_than_the_read_cap_runs_to_completion() {
     assert_eq!(repo.head(), "feature");
     assert_eq!(repo.read("big.txt"), "feature contents\n");
     assert!(!repo.path().join(".git/index.lock").exists());
+}
+
+/// A repository whose `feature` branch adds `big.txt` through the smudge filter `smudge`.
+fn filtered(smudge: &str) -> Repo {
+    let repo = Repo::new();
+    repo.git(&["config", "filter.slow.smudge", smudge]);
+    repo.git(&["config", "filter.slow.clean", "cat"]);
+    repo.git(&["checkout", "-qb", "feature"]);
+    repo.write(".gitattributes", "big.txt filter=slow\n");
+    repo.write("big.txt", "feature contents\n");
+    repo.commit_at("feature", 1_000_000_100);
+    repo.git(&["checkout", "-q", "main"]);
+    repo
+}
+
+#[test]
+fn a_filter_child_that_outlives_git_does_not_hold_the_switch() {
+    let scratch = tempfile::tempdir().unwrap();
+    let pid_file = scratch.path().join("lingering.pid");
+    // The background child keeps Git's stderr open for 30 seconds after Git exits.
+    let repo = filtered(&format!(
+        "sleep 30 >/dev/null & echo $! > '{}'; cat",
+        pid_file.display()
+    ));
+
+    let started = Instant::now();
+    let outcome = switch_branch(repo.path(), "feature");
+    let elapsed = started.elapsed();
+    if let Ok(pid) = fs::read_to_string(&pid_file) {
+        let _ = Command::new("kill").arg(pid.trim()).status();
+    }
+    assert_eq!(outcome, switched("feature"));
+    assert!(elapsed < Duration::from_secs(10), "waited {elapsed:?}");
+    assert_eq!(repo.read("big.txt"), "feature contents\n");
+}
+
+#[test]
+fn a_hung_checkout_is_stopped_with_sigterm_and_reported() {
+    let repo = filtered("sleep 30; cat");
+    let checkout = BranchCheckout::open(repo.path())
+        .unwrap()
+        .with_checkout_limit(Duration::from_secs(1));
+
+    let started = Instant::now();
+    let message = refused_message(checkout.switch("feature", false));
+    let elapsed = started.elapsed();
+    assert_eq!(
+        message,
+        "Git did not finish switching branch in 1 second and was stopped. \
+         The working tree may be partly switched; check `git status`."
+    );
+    assert!(elapsed < Duration::from_secs(10), "waited {elapsed:?}");
+    // Git's own SIGTERM cleanup removed its lock; nothing was killed mid-write.
+    assert!(!repo.path().join(".git/index.lock").exists());
+}
+
+#[test]
+fn a_submodule_switches_and_a_copy_of_it_is_refused() {
+    let source = Repo::new();
+    let superproject = Repo::new();
+    superproject.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        source.path().to_str().unwrap(),
+        "sub",
+    ]);
+    let sub = superproject.path().join("sub");
+    git_at(&sub, &["branch", "feature"]);
+    assert!(
+        fs::read_to_string(sub.join(".git"))
+            .unwrap()
+            .contains("modules")
+    );
+
+    let list = list_local_branches(&sub);
+    assert_eq!(list.unavailable, None);
+    assert_eq!(names(&list.branches), ["main", "feature"]);
+    assert_eq!(
+        read_workspace_checkout(&sub).map(|checkout| checkout.label),
+        Some("main".into())
+    );
+    assert_eq!(switch_branch(&sub, "feature"), switched("feature"));
+    assert_eq!(
+        git_at(&sub, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "feature"
+    );
+
+    // A copy beside it keeps the `.git` file, which still reaches the module,
+    // but the module's worktree is the original folder.
+    let copy = superproject.path().join("copy");
+    let status = Command::new("cp")
+        .args(["-R", sub.to_str().unwrap(), copy.to_str().unwrap()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let message = refused_message(switch_branch(&copy, "main"));
+    assert!(message.contains("Git metadata"), "{message}");
+    assert!(list_local_branches(&copy).unavailable.is_some());
+    // The label agrees: the copy shows none.
+    assert_eq!(read_workspace_checkout(&copy), None);
+    assert_eq!(
+        git_at(&sub, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "feature"
+    );
 }

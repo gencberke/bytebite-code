@@ -4,7 +4,7 @@
 //! before reporting. While a switch changes a checkout, its worktree root is
 //! claimed in state and no Turn starts in a workspace under it.
 use super::{Engine, State, draft};
-use sphyrna_checkpoint::BranchCheckout;
+use sphyrna_checkpoint::{BranchCheckout, SwitchPreparation};
 use sphyrna_contracts::{
     BranchList, BranchSwitchOutcome, BranchTarget, EngineUpdate, EntityUpdate, SwitchBranchRequest,
     WorkspaceCheckout,
@@ -197,6 +197,30 @@ impl Engine {
             Err(message) => return refused(&message),
         };
         let root = checkout.root().to_path_buf();
+        // Everything that changes nothing comes first: the branch already
+        // current, an invalid name or a missing branch settle here, before
+        // any claim, confirmation or invalidated change window.
+        let prepared = match checkout.prepare(&branch, create) {
+            SwitchPreparation::Ready(prepared) => prepared,
+            SwitchPreparation::Settled(outcome) => {
+                let state = self.0.lock_state()?;
+                if !unchanged(&state) {
+                    return Err(SWITCH_CHANGED.into());
+                }
+                return Ok(outcome);
+            }
+        };
+        // Which saved folders lie in this worktree, worked out before the
+        // claim and without Git: no Session, idle or not, costs the claimed
+        // switch a process.
+        let mut folders = std::collections::HashMap::<String, bool>::new();
+        folders.insert(workspace.clone(), true);
+        let saved = folders_under(&*self.0.lock_state()?, &root);
+        for folder in saved {
+            folders
+                .entry(folder)
+                .or_insert_with_key(|folder| same_worktree(Path::new(folder), &root));
+        }
         #[cfg(test)]
         self.branch_switch_stage("opened");
         // Claim the checkout: from here no Turn starts under its root, and a
@@ -241,13 +265,12 @@ impl Engine {
             )
         };
         // Sessions in this same worktree, wherever in it their folder is; a linked
-        // worktree nested inside the root is another checkout.
-        let mut folders = std::collections::HashMap::<String, bool>::new();
-        folders.insert(workspace.clone(), true);
+        // worktree nested inside the root is another checkout. A folder saved
+        // since the scan above is looked at now.
         let mut in_worktree = |folder: &str| {
             *folders
                 .entry(folder.to_owned())
-                .or_insert_with(|| same_worktree(folder, &root))
+                .or_insert_with(|| same_worktree(Path::new(folder), &root))
         };
         let candidates: Vec<_> = candidates
             .into_iter()
@@ -267,15 +290,26 @@ impl Engine {
                 working_sessions: working.into_iter().map(|(_, title)| title).collect(),
             });
         }
-        {
-            // The switch begins: an after snapshot still open in this worktree
-            // would read the new branch as the Turn's edits.
-            let mut state = self.0.lock_state()?;
-            self.branch_switch_began(&mut state, &root);
-        }
         #[cfg(test)]
         self.branch_switch_stage("claimed");
-        let outcome = checkout.switch(&branch, create);
+        {
+            // The mutation boundary: the draft may have moved on while the
+            // claim was taken. Otherwise the checkout begins, and an after
+            // snapshot still open in this worktree would read the new branch
+            // as the Turn's edits.
+            let mut state = self.0.lock_state()?;
+            if !target_revision_matches(&state, &target, expected) {
+                claim.release(&mut state);
+                return refused(DRAFT_CHANGED);
+            }
+            if !unchanged(&state) {
+                claim.release(&mut state);
+                return Err(SWITCH_CHANGED.into());
+            }
+            self.branch_switch_began(&mut state, &root);
+        }
+        // Returns only once Git has exited; the claim is held until then.
+        let outcome = checkout.run(prepared);
         // Every draft bound to this worktree shows the new branch, not only one
         // that asked for the switch.
         let draft_folder = {
@@ -350,9 +384,34 @@ struct Candidate {
     folder: String,
 }
 
-/// Whether `folder` is in the worktree at `root` rather than in a linked worktree inside it.
-fn same_worktree(folder: &str, root: &Path) -> bool {
-    BranchCheckout::open(Path::new(folder)).is_ok_and(|other| other.root() == root)
+/// The distinct saved Session folders under `root`.
+fn folders_under(state: &State, root: &Path) -> Vec<String> {
+    let mut folders: Vec<_> = state
+        .sessions
+        .values()
+        .map(|session| &session.summary.workspace)
+        .filter(|folder| Path::new(folder).starts_with(root))
+        .cloned()
+        .collect();
+    folders.sort();
+    folders.dedup();
+    folders
+}
+
+/// Whether `folder` is in the worktree at `root` rather than in another
+/// checkout inside it. A nested repository, linked worktree or submodule has
+/// its own `.git` entry between the root and the folder, so a few `lstat`
+/// calls answer this without running Git. A folder that cannot be looked at
+/// (gone, unreadable) still lies in the worktree and counts as in it.
+fn same_worktree(folder: &Path, root: &Path) -> bool {
+    let Ok(inside) = folder.strip_prefix(root) else {
+        return false;
+    };
+    let mut current = root.to_path_buf();
+    inside.components().all(|part| {
+        current.push(part);
+        std::fs::symlink_metadata(current.join(".git")).is_err()
+    })
 }
 
 #[cfg(test)]
@@ -897,6 +956,41 @@ mod tests {
             Ok(BranchSwitchOutcome::Switched { .. })
         ));
         assert_eq!(head(&second), "feature");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_draft_that_moves_on_while_the_checkout_is_claimed_switches_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = repository(dir.path());
+        let engine = Engine::open(workspace.clone(), Arc::new(Peer), dir.path().join("store"));
+        draft_at(&engine, &workspace);
+        let request = draft_switch(&engine, "feature", true);
+        {
+            let engine_in_hook = engine.clone();
+            on_stage(&engine, move |stage| {
+                if stage == "claimed" {
+                    // The user moves New session on after the claim, before Git runs.
+                    engine_in_hook
+                        .0
+                        .state
+                        .lock()
+                        .unwrap()
+                        .draft
+                        .as_mut()
+                        .unwrap()
+                        .work_mode_revision = "moved on".into();
+                }
+            });
+        }
+
+        assert_eq!(
+            engine.switch_branch(request),
+            Ok(BranchSwitchOutcome::Refused {
+                message: DRAFT_CHANGED.into()
+            })
+        );
+        assert_eq!(head(&workspace), "main");
+        assert!(engine.0.state.lock().unwrap().branch_switches.is_empty());
     }
 
     #[tokio::test]
