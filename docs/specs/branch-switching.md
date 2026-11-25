@@ -53,9 +53,14 @@ stashing, and watching HEAD for changes made outside the app.
 Git commands run in the workspace with the checkpoint library's process
 settings (inherited `GIT_*` cleared, hooks and fsmonitor off, optional locks
 off): list `git for-each-ref --sort=-committerdate
---format=%(refname:short)%00%(HEAD)%00%(worktreepath) refs/heads`; switch
+--format=%(refname:lstrip=2)%00%(HEAD)%00%(worktreepath) refs/heads`, so a branch
+that shares a tag's name keeps its literal name; switch
 `git checkout <name> --`; create `git checkout -b <name>`. Probes time out after
-5 seconds, the switch after 10. All Git I/O runs outside the engine state lock;
+5 seconds. The checkout itself is never killed: it runs to exit with bounded
+output retention, so Git is never stopped while it rewrites files. Every
+command, the checkout included, pins `GIT_DIR`, `GIT_COMMON_DIR` and
+`GIT_WORK_TREE` to directories validated as pointing back to the workspace's
+worktree; a copied linked worktree whose metadata points elsewhere is refused. All Git I/O runs outside the engine state lock;
 the engine resolves the target's workspace first and checks that it has not
 changed before it reports. It opens the workspace folder once, without
 following links, asks Git for its worktree root, and claims that root under
