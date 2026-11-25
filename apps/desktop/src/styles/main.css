@@ -72,8 +72,12 @@
   --spacing-bar: 2.25rem;
   --spacing-bar-sm: 1.75rem;
 
-  /* The 56px message bar leaves an 8px inset around its 40px buttons. */
-  --radius-composer: 1.75rem;
+  /*
+   * Concentric with the 36px round buttons: their 18px radius plus the 4px inset and 1px border.
+   * A one-line bar is a full pill; a taller one (wrapped draft, attachments) keeps the buttons'
+   * curve in its corners, so the gap around them stays even when the focused border shows it.
+   */
+  --radius-composer: 1.4375rem;
   /* The pill is 46px for one line: a 36px send circle inset by 4px inside a 1px border (D-59). */
   --spacing-composer-inset: calc(0.3125rem - 1px);
   /* The task tray on top of the pill is inset by the pill's corner, so its sides meet the straight edge. */

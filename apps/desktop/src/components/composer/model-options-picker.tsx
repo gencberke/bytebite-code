@@ -1,4 +1,4 @@
-import { Check, ChevronDown } from 'lucide-react'
+import { Check } from 'lucide-react'
 import { useId, useState } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import type { ProviderView } from '@/components/session-list/session-list-view'
@@ -130,7 +130,6 @@ export function ModelOptionsPicker({
               <span className="shrink-0 whitespace-pre">{' · ' + summary.join(' · ')}</span>
             ) : null}
           </span>
-          <ChevronDown />
         </Button>
       </PopoverTrigger>
       <PopoverContent

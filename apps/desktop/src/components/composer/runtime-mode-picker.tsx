@@ -1,4 +1,4 @@
-import { ChevronDown, FilePenLine, Hand, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { FilePenLine, Hand, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -59,7 +59,6 @@ export function RuntimeModePicker({
         >
           <CurrentIcon />
           <span className="truncate">{effectiveLabel ?? current.label}</span>
-          <ChevronDown />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent

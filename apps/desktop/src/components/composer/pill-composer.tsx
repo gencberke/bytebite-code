@@ -13,18 +13,16 @@ type PillComposerProps = {
   draft?: string
   placeholder?: string
   /** The left capsule: where the work happens (project, branch or workspace). */
-  leading: ReactNode
+  leading?: ReactNode
   /** The right capsule: how it runs (access, provider, model and effort, context). */
-  trailing: ReactNode
+  trailing?: ReactNode
   autoFocus?: boolean
 }
 
 /**
- * Geometry: the bar is 56px tall at one line with an 8px padding, so its corner radius is 28
- * and the round buttons inside are 40px (radius 20): concentric. When the draft wraps, the
- * corners keep the 28px curve and the buttons stay at the bottom, still concentric with them.
- * The capsules are 40px with a 4px padding around 32px chips (radii 20 / 16), and the row is
- * inset by the bar's padding, so each capsule's outer edge lines up with the button above it.
+ * Geometry (D-59): the bar is 46px tall at one line, a 1px border and 4px padding around 36px
+ * round buttons, so its 23px corner radius is concentric with theirs. When the draft wraps, the
+ * corners keep that curve and the buttons stay at the bottom, still concentric with them.
  */
 export function PillComposer({
   turn = 'idle',
@@ -46,7 +44,7 @@ export function PillComposer({
 
   return (
     <div data-slot="pill-composer" className="flex flex-col gap-1.5">
-      <div className="flex items-end gap-2 rounded-composer p-composer-inset surface-glass transition-control focus-field-within">
+      <div className="z-10 flex items-end gap-2 rounded-composer p-composer-inset surface-glass transition-control focus-field-within">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -72,10 +70,12 @@ export function PillComposer({
         />
         <SendCircle turn={turn} hasDraft={draft.trim().length > 0} onSend={() => setDraft('')} />
       </div>
-      <div className="flex items-center justify-between gap-2 px-1.5">
-        <Capsule className="shrink! [&_button]:min-w-0 [&_button]:shrink!">{leading}</Capsule>
-        <Capsule className="shrink-0">{trailing}</Capsule>
-      </div>
+      {leading || trailing ? (
+        <div className="flex items-center justify-between gap-2 px-1.5">
+          <Capsule className="shrink! [&_button]:min-w-0 [&_button]:shrink!">{leading}</Capsule>
+          <Capsule className="shrink-0">{trailing}</Capsule>
+        </div>
+      ) : null}
     </div>
   )
 }

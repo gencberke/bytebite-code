@@ -152,8 +152,9 @@ One family, few sizes, two weights: hierarchy comes from the text color steps an
 - Three elevation levels: (1) tone, the default: a surface sits one step off the one beneath it ([Surfaces](#surfaces)); (2) `shadow-xs` with an edge for controls (outline buttons, fields) and raised cards; (3) `shadow-floating` for popovers, menus and dialogs. One card may come forward while it is in use, between (2) and (3): the composer holding the draft (`--elevation-lifted`, through `focus-field-within`). A dialog dims and softly blurs the app behind it (`bg-scrim backdrop-blur-xs`). Nothing else adds a shadow.
 - Two layers: `z-10` inside a surface, `z-50` for floating surfaces.
 
-The rounded message bar has a 28px radius and 4px padding inside its 1px
-border. A single-line draft gives it a 46px height; the placeholder stays on
+The rounded message bar has a 23px radius and 4px padding inside its 1px
+border, so its corners are concentric with the 36px circles inside (18 + 4 + 1)
+at any height. A single-line draft gives it a 46px height; the placeholder stays on
 that one line and is cut at the bar's edge. Attach and Send or Stop have 36px
 circular targets (`size-control-lg`). Below the bar the controls sit as plain
 icon and text with no frame (`composer-track`, D-59): 28px chips in the faint
