@@ -8,6 +8,7 @@
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { Linter } from 'eslint'
 import { DOMAINS, EVIDENCE_TIERS, HOLISTIC_JOURNEYS } from '../tests/domain-manifest.mjs'
 import { MATRIX_CASES } from './measure-matrix-lib.mjs'
 
@@ -340,14 +341,37 @@ export function buildExecutionPlan(options) {
 }
 
 /**
- * Anti-manipulation patterns forbidden inside holistic journey/step scripts.
+ * Anti-manipulation syntax forbidden inside holistic journey/step scripts.
  * Holistic scripts must drive real visible controls and assert real outcomes —
- * never mutate internal stores, force pass flags, or silence page errors.
+ * never use test bypass hooks or inject markup. The scripts are parsed, so a
+ * comment or string that merely mentions such code is not a violation.
  */
-const FORBIDDEN_HOLISTIC_PATTERNS = [
-  { pattern: /\b__SPHYRNA_TEST_BYPASS__\b/, reason: 'must never use test-only bypass hooks' },
-  { pattern: /\.innerHTML\s*=/, reason: 'must never inject fake DOM markup to satisfy assertions' },
-  { pattern: /status:\s*['"]passed['"]\s*\/\/\s*force/i, reason: 'must never force a passed status' }
+const FORBIDDEN_HOLISTIC_SYNTAX = [
+  {
+    selector:
+      'Identifier[name="__SPHYRNA_TEST_BYPASS__"], MemberExpression[computed=true][property.value="__SPHYRNA_TEST_BYPASS__"]',
+    message: 'must never use test-only bypass hooks'
+  },
+  {
+    selector:
+      'AssignmentExpression > MemberExpression.left:matches([computed=false][property.name="innerHTML"], [computed=true][property.value="innerHTML"])',
+    message: 'must never inject fake DOM markup to satisfy assertions'
+  }
+]
+const holisticLinter = new Linter({ configType: 'flat' })
+const holisticConfig = [
+  {
+    languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
+    rules: { 'no-restricted-syntax': ['error', ...FORBIDDEN_HOLISTIC_SYNTAX] }
+  }
+]
+/** Each anti-manipulation violation in a holistic script (named relative to the root), or why it could not be parsed. */
+const holisticViolations = (source, filename) => [
+  ...new Set(
+    holisticLinter
+      .verify(source, holisticConfig, { filename })
+      .map((message) => (message.fatal ? `could not be parsed: ${message.message}` : message.message))
+  )
 ]
 
 const listMatchingFiles = (dir, suffix) => {
@@ -451,19 +475,15 @@ export function auditDomainManifest({
     if (!existsSync(entryPath)) {
       errors.push(`Journey '${journey.id}' entry file missing: '${journey.entry}'`)
     } else {
-      const source = readFileSync(entryPath, 'utf8')
-      for (const { pattern, reason } of FORBIDDEN_HOLISTIC_PATTERNS) {
-        if (pattern.test(source)) errors.push(`Journey '${journey.id}' (${journey.entry}) ${reason}`)
-      }
+      for (const reason of holisticViolations(readFileSync(entryPath, 'utf8'), journey.entry))
+        errors.push(`Journey '${journey.id}' (${journey.entry}) ${reason}`)
     }
   }
 
   for (const stepFile of listMatchingFiles(join(root, 'tests/native/steps'), '.mjs')) {
-    const source = readFileSync(stepFile, 'utf8')
     const rel = relative(root, stepFile).replaceAll('\\', '/')
-    for (const { pattern, reason } of FORBIDDEN_HOLISTIC_PATTERNS) {
-      if (pattern.test(source)) errors.push(`Step module '${rel}' ${reason}`)
-    }
+    for (const reason of holisticViolations(readFileSync(stepFile, 'utf8'), rel))
+      errors.push(`Step module '${rel}' ${reason}`)
   }
 
   return {

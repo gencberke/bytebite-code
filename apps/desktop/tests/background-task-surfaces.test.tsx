@@ -372,9 +372,8 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   })
   await click(button('Session details, 2 background tasks'))
   await click(inspector().querySelector<HTMLButtonElement>('button[aria-label^="off-window task"]')!)
-  assert.ok(!inspector(), 'inspector closed')
+  assert.ok(inspector(), 'a task whose Turn is not loaded keeps the inspector open')
   assert.equal(ui.scrolled.length, 1)
-  await click(button('Session details, 2 background tasks'))
   await ui.act(async () => {
     engine.changeTurn({
       ...engine.latestTurn(server.id)!,

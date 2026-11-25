@@ -416,6 +416,34 @@ test('a failed chat image can be read once again per invalidation', async () => 
   close()
 })
 
+test('a chat image read that saw the image missing before an invalidation is read again', async () => {
+  // The provider writes the image while the first read is in flight; the Turn settles before
+  // that read answers that it is missing.
+  const answers = []
+  let requests = 0
+  const { source, close } = harness(dir, (request) => {
+    requests++
+    return new Promise((resolve) => answers.push((content) => resolve(result(request, content))))
+  })
+  const image = { kind: 'image', mimeType: 'image/png', dataBase64: 'YQ==', width: 1, height: 1 }
+  const scope = source.chatImageScope('s')
+  source.loadChatImage('s', 'chart.png')
+  await tick()
+  assert.equal(requests, 1)
+  source.invalidateSession('s')
+  answers.shift()({ kind: 'missing' })
+  await tick()
+  assert.equal(source.chatImage('s', 'chart.png'), undefined)
+  assert.notEqual(source.chatImageScope('s'), scope, 'the conversation asks for the image again')
+  source.loadChatImage('s', 'chart.png')
+  await tick()
+  assert.equal(requests, 2, 'the late missing answer was not kept as final')
+  answers.shift()(image)
+  await tick()
+  assert.ok(source.chatImage('s', 'chart.png'))
+  close()
+})
+
 test('inactive bodies are evicted and a confirmed deletion releases bytes', async () => {
   const body = 'a'.repeat(1024 * 1024)
   let missing = false

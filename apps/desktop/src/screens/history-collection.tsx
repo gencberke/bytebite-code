@@ -331,10 +331,13 @@ export function HistoryCollection<T extends { id: string; position: number }>({
     }
   }, [page, first, load, failure, shape, layout])
   useEffect(() => {
-    if (first === 'latest' && layout?.following) following.current = true
-    if (first !== 'latest' || !following.current || pending || failure || !hasNewer) return
+    if (first !== 'latest') return
+    // The conversation's follow state decides: a reader who moved up, even within the near-end
+    // zone, is not followed here and no newer page loads on their behalf.
+    if (layout) following.current = layout.following()
+    if (!following.current || pending || failure || !hasNewer) return
     void load(edges.last?.afterCursor ? { kind: 'after', cursor: edges.last.afterCursor } : { kind: first })
-  }, [version, pending, failure, hasNewer, edges.last?.afterCursor, load, first, layout?.following])
+  }, [version, pending, failure, hasNewer, edges.last?.afterCursor, load, first, layout])
   const retry = () => {
     if (failure) void load(failure.window)
   }

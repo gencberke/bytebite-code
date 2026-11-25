@@ -17,7 +17,7 @@ type SessionInspectorProps = {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   onOpenChanges?: () => void
-  /** Scrolls to the task and returns its disclosure for focus after closing. */
+  /** Scrolls to the task and returns its disclosure for focus after closing; undefined keeps it open. */
   onShowTask?: (id: string) => HTMLButtonElement | undefined
   onStopTask?: (id: string) => void
   /** Fixtures only: render open and stay open when focus moves. */
@@ -88,7 +88,11 @@ export function SessionInspector({
                 onShow={
                   onShowTask &&
                   (() => {
-                    taskDisclosure.current = onShowTask(task.id)
+                    // A task whose Turn is not loaded in the conversation has no row to show yet;
+                    // the Inspector stays open rather than closing onto nothing.
+                    const disclosure = onShowTask(task.id)
+                    if (!disclosure) return
+                    taskDisclosure.current = disclosure
                     onOpenChange?.(false)
                   })
                 }

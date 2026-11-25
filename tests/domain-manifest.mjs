@@ -211,6 +211,7 @@ export const DOMAINS = [
       'apps/desktop/tests/chat-workspace-image.test.tsx',
       'apps/desktop/tests/command-output.test.tsx',
       'apps/desktop/tests/history-latest-viewport.test.tsx',
+      'apps/desktop/tests/history-nested-follow.test.tsx',
       'apps/desktop/tests/history-steer-message.test.tsx',
       'apps/desktop/tests/history-stream-render.test.tsx',
       'apps/desktop/tests/history-text-remount.test.tsx',

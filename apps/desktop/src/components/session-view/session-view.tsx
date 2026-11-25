@@ -287,11 +287,14 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     }
     previousGeometry.current = { height, client }
   }, [acceptScroll, restoreAnchor, scrollToEnd, recordGeometryClamp])
+  // A new value when the reader returns to the end (or jumps there) lets nested collections
+  // resume following; the follow state itself is read from `following` when they use it.
   const layout = useMemo(
     () => ({
       settle: settleLayout,
       automatic: (top: number) => automaticTop.current === top,
-      following: !awayFromEnd,
+      // Read when used, so nested collections never act on a follow state the reader has left.
+      following: () => following.current,
       observe(listener: () => void) {
         layoutListeners.current.add(listener)
         return () => {

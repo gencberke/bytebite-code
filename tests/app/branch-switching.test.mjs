@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ScriptedEngine, openRealController, settle } from './scripted-engine-connection.ts'
-/** @import { BranchList, BranchSwitchOutcome, BranchTarget, SwitchBranchRequest } from '../../apps/desktop/src/generated/contracts.ts' */
+/** @import { BranchList, BranchSwitchOutcome, BranchTarget, ReadWorkspaceFileRequest, SwitchBranchRequest } from '../../apps/desktop/src/generated/contracts.ts' */
 
 // The branch picker's switch through the real controller and source over a
 // scripted engine (branch-switching spec): New session switches before its first
@@ -155,6 +155,74 @@ test("an open Session's checkout label follows its switch at once", async () => 
     await f.controller.branches.pick(target, 'feature', false)
     assert.equal(f.controller.composerView.read().checkout?.label, 'feature')
     assert.equal(f.controller.branches.read().open, undefined)
+  } finally {
+    f.close()
+  }
+})
+
+test('a switch reads the open file and Changes again from the new branch', async () => {
+  const engine = new ScriptedEngine()
+  engine.addSession('s1')
+  // Another Session in the same folder sees the same checkout.
+  engine.addSession('s2')
+  branchHost(engine, [{ kind: 'switched', checkout: { ...main, label: 'feature' } }])
+  let branch = 'main'
+  engine.handlers.set('read_workspace_file', (args) => {
+    const request = /** @type {ReadWorkspaceFileRequest} */ (args.request)
+    return {
+      sessionId: request.sessionId,
+      workspaceBinding: 'binding',
+      path: request.path,
+      revision: branch,
+      sizeBytes: branch.length,
+      content: {
+        kind: 'textComplete',
+        text: `${branch}\n`,
+        startByte: 0,
+        endByte: branch.length + 1,
+        startLine: 1,
+        endLine: 1,
+        totalLines: 1,
+        eof: true,
+        clampedLine: null,
+        nextCursor: null
+      }
+    }
+  })
+  const changesRead = []
+  engine.handlers.set('read_workspace_changes', ({ sessionId }) => {
+    changesRead.push(branch)
+    return { epoch: engine.snapshot.epoch, sessionId, workspace: '/workspace', data: { kind: 'noGit' } }
+  })
+  const f = await openRealController(engine)
+  try {
+    await f.controller.select('s1')
+    const files = f.source.workspaceFiles
+    const fileText = (sessionId) => {
+      const content = files.file(sessionId, 'notes.md')?.result?.content
+      return content?.kind === 'textComplete' ? content.text : undefined
+    }
+    files.setVisible({ kind: 'file', sessionId: 's2', path: 'notes.md' })
+    await settle()
+    files.setVisible({ kind: 'file', sessionId: 's1', path: 'notes.md' })
+    f.source.workspaceChanges.open('s1', true)
+    await settle()
+    assert.equal(fileText('s1'), 'main\n')
+    assert.equal(fileText('s2'), 'main\n')
+    assert.deepEqual(changesRead, ['main'])
+
+    branch = 'feature'
+    /** @type {BranchTarget} */
+    const target = { kind: 'session', sessionId: 's1' }
+    await f.controller.branches.pick(target, 'feature', false)
+    await settle()
+    assert.equal(fileText('s1'), 'feature\n', 'the open file shows the new branch')
+    assert.deepEqual(changesRead, ['main', 'feature'], 'Changes are read again')
+
+    // The other Session's file, read before the switch, is read again when it is shown.
+    files.setVisible({ kind: 'file', sessionId: 's2', path: 'notes.md' })
+    await settle()
+    assert.equal(fileText('s2'), 'feature\n')
   } finally {
     f.close()
   }

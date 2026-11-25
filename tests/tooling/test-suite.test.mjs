@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { DOMAINS, HOLISTIC_JOURNEYS } from '../domain-manifest.mjs'
 import {
@@ -87,6 +90,33 @@ test('anti-manipulation audit catches mislabeled fake-adapter evidence and unlab
   assert.equal(audit.ok, false)
   assert.ok(audit.errors.some((e) => e.includes("evidenceTier='native-test-adapter'")))
   assert.ok(audit.errors.some((e) => e.includes('MUST set live: true')))
+})
+
+test('holistic scripts are judged by their code, not by comments or strings that mention it', () => {
+  const root = mkdtempSync(join(tmpdir(), 'suite-audit-'))
+  try {
+    mkdirSync(join(root, 'tests/native/steps'), { recursive: true })
+    writeFileSync(
+      join(root, 'tests/native/journey.mjs'),
+      [
+        '// Never write row.innerHTML = markup here: drive the visible controls.',
+        "const hint = 'window.__SPHYRNA_TEST_BYPASS__ is forbidden'",
+        'export const run = () => hint'
+      ].join('\n')
+    )
+    writeFileSync(
+      join(root, 'tests/native/steps/markup.mjs'),
+      "export const fake = (row) => {\n  row['innerHTML'] = '<b>done</b>'\n  return window.__SPHYRNA_TEST_BYPASS__\n}\n"
+    )
+    const journey = { ...HOLISTIC_JOURNEYS[0], domainsCovered: [], entry: 'tests/native/journey.mjs' }
+    const audit = auditDomainManifest({ root, domains: [], journeys: [journey], matrixCases: [] })
+    assert.deepEqual(audit.errors, [
+      "Step module 'tests/native/steps/markup.mjs' must never inject fake DOM markup to satisfy assertions",
+      "Step module 'tests/native/steps/markup.mjs' must never use test-only bypass hooks"
+    ])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('formatSuiteReport separates evidence tiers and records skipped windowed layers truthfully', () => {

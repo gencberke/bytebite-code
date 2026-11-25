@@ -27,7 +27,8 @@ export const HistoryLayout = createContext<
   | {
       settle(): void
       automatic(top: number): boolean
-      following: boolean
+      /** Whether the conversation follows its end; any upward move of the reader releases it. */
+      following(): boolean
       /** Calls `listener` whenever the conversation's layout settles, such as after a run opens. */
       observe(listener: () => void): () => void
     }

@@ -25,7 +25,8 @@ type Preview = FileRead & {
   used: number
   target?: Extract<VisibleWorkspaceFiles, { kind: 'file' }>
 }
-type ChatImageRead = { pending: boolean; used: number; image?: WorkspaceChatImage }
+/** `invalidated`: the workspace may have changed while this read was in flight. */
+type ChatImageRead = { pending: boolean; used: number; image?: WorkspaceChatImage; invalidated?: boolean }
 type SessionFiles = {
   workspace: string
   settledTurns: Set<string>
@@ -264,7 +265,8 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     let retryImages = session.imageRetryNeeded
     session.imageRetryNeeded = false
     for (const [path, read] of session.images) {
-      if (!read.pending && !read.image) {
+      if (read.pending) read.invalidated = true
+      else if (!read.image) {
         session.images.delete(path)
         retryImages = true
       }
@@ -408,6 +410,12 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
       } finally {
         if (this.sessions.get(id) === session) {
           read.pending = false
+          // A read that began before an invalidation may have seen the image just before it was
+          // written: it is not kept as the final answer, and the image is read once more.
+          if (!read.image && read.invalidated && session.images.get(path) === read) {
+            session.images.delete(path)
+            session.imageScope = {}
+          }
           let bytes = 0
           for (const { session: owner, images, path, read } of this.cachedChatImages().reverse()) {
             const size = (read.image?.src.length ?? 0) * 2
