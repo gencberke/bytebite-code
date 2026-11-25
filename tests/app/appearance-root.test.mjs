@@ -45,3 +45,13 @@ test('the font and type sizes reach the root, where every text size derives from
   assert.equal('font' in element.dataset, false, 'the system face needs no attribute')
   assert.equal(styles.get(element)?.['--ui-font-size'], '14px')
 })
+
+test('transparency levels reach data-window-material on the root and clear when off', () => {
+  const element = root()
+  for (const level of /** @type {const} */ (['low', 'medium', 'high'])) {
+    applyAppearance(element, { ...defaultAppearance, translucency: level }, false)
+    assert.equal(element.dataset.windowMaterial, level)
+  }
+  applyAppearance(element, { ...defaultAppearance, translucency: 'off' }, false)
+  assert.equal('windowMaterial' in element.dataset, false, 'Off removes the window material attribute')
+})

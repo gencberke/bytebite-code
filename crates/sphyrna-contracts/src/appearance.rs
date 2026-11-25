@@ -36,17 +36,18 @@ pub enum Contrast {
     High,
 }
 
-/// How the window lets the desktop through (D-59): one choice for the sidebar, the conversation,
-/// the composer and Settings together. `Translucent` draws the system's sidebar material, which
-/// keeps text easiest to read; `LiquidGlass` lets more of the desktop through and reads lighter in
-/// dark mode (macOS before Liquid Glass falls back to the sidebar material).
+/// How much of the desktop shows through the window over the system's sidebar material (D-66):
+/// `Off`, or three transparency levels (`Low` 20%, `Medium` 40%, `High` 60%) for the sidebar,
+/// conversation, composer and Settings together. Liquid Glass was retired for GPU cost; legacy
+/// `translucent` and `liquidGlass` values migrate to `Medium`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Translucency {
     #[default]
     Off,
-    Translucent,
-    LiquidGlass,
+    Low,
+    Medium,
+    High,
 }
 
 /// Whether the interface animates: as the system says, always, or as little as possible.
@@ -126,25 +127,33 @@ impl AppearancePreferences {
         if let Some(Ok(contrast)) = field("contrast").map(serde_json::from_value) {
             preferences.contrast = contrast;
         }
-        preferences.translucency = match field("translucency").map(serde_json::from_value) {
-            Some(Ok(translucency)) => translucency,
-            // Before D-59 each surface had its own switch and the material was separate: any
-            // translucent surface keeps the app translucent, in the material that was chosen.
-            _ => {
+        preferences.translucency = match field("translucency") {
+            Some(value) => match serde_json::from_value::<Translucency>(value.clone()) {
+                Ok(translucency) => translucency,
+                // D-59 saved `translucent` or `liquidGlass`; migrate both to `Medium` (40%) over
+                // the system sidebar material (D-66). Any other unknown value keeps the default.
+                Err(_) if matches!(value.as_str(), Some("translucent" | "liquidGlass")) => {
+                    Translucency::Medium
+                }
+                Err(_) => Translucency::Off,
+            },
+            // Before D-59 each surface had its own switch and an optional `transparency` preset.
+            None => {
                 let on = |name: &str| field(name) == Some(serde_json::Value::Bool(true));
                 if !(on("translucentSidebar")
                     || on("translucentConversation")
                     || on("translucentComposer"))
                 {
                     Translucency::Off
-                } else if field("material")
-                    .and_then(|v| v.as_str().map(String::from))
-                    .as_deref()
-                    == Some("liquidGlass")
-                {
-                    Translucency::LiquidGlass
                 } else {
-                    Translucency::Translucent
+                    match field("transparency")
+                        .and_then(|v| v.as_str().map(String::from))
+                        .as_deref()
+                    {
+                        Some("low") => Translucency::Low,
+                        Some("high") => Translucency::High,
+                        _ => Translucency::Medium,
+                    }
                 }
             }
         };
@@ -182,16 +191,20 @@ mod tests {
 
     #[test]
     fn unreadable_fields_keep_their_defaults_and_the_rest_is_used() {
-        let stored = json!({"mode": "dark", "colorTheme": "sepia", "contrast": "high", "translucency": "liquidGlass", "motion": "reduced"});
+        let stored = json!({"mode": "dark", "colorTheme": "sepia", "contrast": "high", "translucency": "high", "motion": "reduced"});
         assert_eq!(
             AppearancePreferences::from_setting(&stored),
             AppearancePreferences {
                 mode: AppearanceMode::Dark,
                 contrast: Contrast::High,
-                translucency: Translucency::LiquidGlass,
+                translucency: Translucency::High,
                 motion: MotionPreference::Reduced,
                 ..AppearancePreferences::default()
             }
+        );
+        assert_eq!(
+            AppearancePreferences::from_setting(&json!({"translucency": "mica"})).translucency,
+            Translucency::Off
         );
         assert_eq!(
             AppearancePreferences::from_setting(&json!({"motion": "slow"})).motion,
@@ -204,24 +217,42 @@ mod tests {
     }
 
     #[test]
-    fn per_surface_switches_saved_before_d59_become_one_translucency() {
+    fn legacy_translucency_and_pre_d59_switches_migrate_to_levels() {
         let read = |value| AppearancePreferences::from_setting(&value).translucency;
+        assert_eq!(
+            read(json!({"translucency": "translucent"})),
+            Translucency::Medium
+        );
+        assert_eq!(
+            read(json!({"translucency": "liquidGlass"})),
+            Translucency::Medium
+        );
+        assert_eq!(read(json!({"translucency": "low"})), Translucency::Low);
+        assert_eq!(
+            read(json!({"translucency": "medium"})),
+            Translucency::Medium
+        );
+        assert_eq!(read(json!({"translucency": "high"})), Translucency::High);
         assert_eq!(
             read(json!({"translucentSidebar": false, "material": "liquidGlass"})),
             Translucency::Off
         );
         assert_eq!(
             read(json!({"translucentComposer": true, "transparency": "high"})),
-            Translucency::Translucent
+            Translucency::High
+        );
+        assert_eq!(
+            read(json!({"translucentSidebar": true, "transparency": "low"})),
+            Translucency::Low
         );
         assert_eq!(
             read(json!({"translucentConversation": true, "material": "liquidGlass"})),
-            Translucency::LiquidGlass
+            Translucency::Medium
         );
         assert_eq!(
             read(json!({"translucency": "off", "translucentSidebar": true})),
             Translucency::Off,
-            "a value saved after D-59 wins over leftover switches"
+            "an explicit translucency value wins over leftover switches"
         );
     }
 

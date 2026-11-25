@@ -43,7 +43,7 @@ export type ColorTheme = "neutral" | "warm" | "cool" | "midnight" | "forest" | "
 
 export type Contrast = "standard" | "high";
 
-export type Translucency = "off" | "translucent" | "liquidGlass";
+export type Translucency = "off" | "low" | "medium" | "high";
 
 export type MotionPreference = "system" | "full" | "reduced";
 

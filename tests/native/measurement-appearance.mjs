@@ -22,7 +22,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 
-const LABELS = { off: 'Off', translucent: 'Translucent', liquidGlass: 'Liquid Glass' }
+const LABELS = { off: 'Off', low: '20%', medium: '40%', high: '60%' }
 const MODES = { light: 'Light', dark: 'Dark' }
 const MOTIONS = { full: 'Full', reduced: 'Reduced', system: 'System' }
 
@@ -59,7 +59,7 @@ const PAGE_PROBES = {
 function requested() {
   const translucency = process.env.SPHYRNA_MEASURE_TRANSLUCENCY
   if (translucency !== undefined && !Object.hasOwn(LABELS, translucency))
-    throw new Error(`SPHYRNA_MEASURE_TRANSLUCENCY must be off, translucent or liquidGlass, not '${translucency}'`)
+    throw new Error(`SPHYRNA_MEASURE_TRANSLUCENCY must be off, low, medium or high, not '${translucency}'`)
   for (const name of ['SPHYRNA_MEASURE_BACKDROP', 'SPHYRNA_MEASURE_WINDOW_MATERIAL', 'SPHYRNA_MEASURE_WINDOW_SHADOW']) {
     const value = process.env[name]
     if (value !== undefined && value !== 'none') throw new Error(`${name} accepts only 'none', not '${value}'`)

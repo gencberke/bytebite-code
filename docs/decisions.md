@@ -13,7 +13,7 @@ The linked entries carry the decision, its status and any later corrections.
 | Engine, shell and storage | [Rust (D-1)](#d-1-the-engine-is-written-in-rust), [desktop shell (D-2)](#d-2-desktop-shell-is-tauri-2-ui-is-react-tailwind-4-and-shadcn), [engine boundary (D-3)](#d-3-the-engine-is-a-ui-independent-core-behind-a-typed-protocol), [SQLite (D-14)](#d-14-sqlite-for-local-durable-storage) |
 | Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-64)](#d-64-a-provider-runtime-outlives-its-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access), [consolidation before M2 (D-62)](#d-62-daily-one-session-work-is-consolidated-before-m2) |
 | Provider setup and work controls | [Claude integration (D-44)](#d-44-claude-code-integration-modes-and-sign-in), [queue (D-51)](#d-51-queued-work-pauses-on-stop-and-recovery), [provider login (D-52)](#d-52-a-provider-login-belongs-to-its-configuration-directory), [versions and updates (D-54)](#d-54-provider-versions-follow-t3-code) |
-| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade) |
+| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade), [transparency levels without Liquid Glass (D-66)](#d-66-retire-liquid-glass-and-keep-three-transparency-levels) |
 | Implementation, checks and evidence | [Real-app-first (D-42)](#d-42-real-application-first-development-and-two-stage-recovery), [completion (D-48)](#d-48-agents-carry-work-to-the-end-the-owner-tries-the-app), [evidence (D-49)](#d-49-evidence-is-three-lines-in-the-issue), [T3 Code default (D-50)](#d-50-t3-code-is-the-default-for-unspecified-behavior), [hardening and mock retirement (D-56)](#d-56-hardening-round-choices-before-the-critique), [standing live runs (D-63)](#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission) |
 
 ## D-1: The engine is written in Rust
@@ -1436,4 +1436,29 @@ the default for the rest (D-50).
    app names them and asks first.
 3. The Session's own working Turn does block it.
 4. Remote branches, pull request checkout and worktrees stay later (GEN-74).
+
+## D-66: Retire Liquid Glass and keep three transparency levels
+
+Status: accepted
+
+Owner, 2026-11-25, amending D-59 item 3 after quiet-desktop and active-motion GPU
+ablation measurements on Apple M2 (`artifacts/measure-matrix/2026-11-25T13-07-58.546Z`).
+
+1. **Retire Liquid Glass (`NSGlassEffectView`).** Full-window Liquid Glass held
+   38–48.5% median device GPU at rest and 46–51% while working or streaming even
+   with its working animations suppressed and with CSS `backdrop-filter` removed,
+   while `NSVisualEffectView` (`Effect::Sidebar`) returned to 0–1% GPU at rest,
+   9% while streaming, and 13% during active working animations in Full motion.
+2. **Transparency levels: Off, 20%, 40%, 60%.** Settings offers `Off`, `20%`
+   (`low`), `40%` (`medium`) and `60%` (`high`) over the single native sidebar
+   material (`Effect::Sidebar`). Levels change only CSS surface opacity tokens
+   (`--translucent-sidebar`, `--translucent-conversation`, `--translucent-composer`),
+   keeping the conversation panel more opaque than the chrome for contrast and
+   keeping the native window backing intact when stepping between levels.
+3. **Migration.** Saved `translucent` and `liquidGlass` values decode to `medium`
+   (40%), matching the prior tuned opacity without regressing readability.
+
+Why: lightweight, low-GPU daily use outweighs the Liquid Glass visual effect, and
+CSS alpha levels over `NSVisualEffectView` preserve transparency customization at
+zero extra GPU cost.
 

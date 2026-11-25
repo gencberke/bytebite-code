@@ -27,43 +27,43 @@ export const MATRIX_CASES = [
     enabled: true
   },
   {
-    id: 'idle-translucent-full',
+    id: 'idle-translucent-20-full',
     group: 'appearance',
     tags: ['idle', 'gpu', 'translucency'],
     workload: 'idle-window',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'translucent', SPHYRNA_MEASURE_MOTION: 'full' },
-    description: 'Translucent (NSVisualEffectView) window at rest with Full motion',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'low', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: '20% translucent (NSVisualEffectView) window at rest with Full motion',
     enabled: true
   },
   {
-    id: 'idle-glass-full',
+    id: 'idle-translucent-40-full',
     group: 'appearance',
-    tags: ['idle', 'gpu', 'glass'],
+    tags: ['idle', 'gpu', 'translucency'],
     workload: 'idle-window',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'liquidGlass', SPHYRNA_MEASURE_MOTION: 'full' },
-    description: 'Liquid Glass (NSGlassEffectView) window at rest with Full motion',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: '40% translucent (NSVisualEffectView) window at rest with Full motion',
     enabled: true
   },
   {
-    id: 'idle-glass-reduced',
+    id: 'idle-translucent-60-full',
     group: 'appearance',
-    tags: ['idle', 'gpu', 'glass', 'motion'],
+    tags: ['idle', 'gpu', 'translucency'],
     workload: 'idle-window',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'liquidGlass', SPHYRNA_MEASURE_MOTION: 'reduced' },
-    description: 'Liquid Glass window at rest with Reduced motion (isolates animation cost)',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'high', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: '60% translucent (NSVisualEffectView) window at rest with Full motion',
     enabled: true
   },
   {
-    id: 'idle-glass-nobackdrop',
+    id: 'idle-translucent-40-nobackdrop',
     group: 'appearance',
-    tags: ['idle', 'gpu', 'glass', 'ablation'],
+    tags: ['idle', 'gpu', 'translucency', 'ablation'],
     workload: 'idle-window',
     env: {
-      SPHYRNA_MEASURE_TRANSLUCENCY: 'liquidGlass',
+      SPHYRNA_MEASURE_TRANSLUCENCY: 'medium',
       SPHYRNA_MEASURE_MOTION: 'full',
       SPHYRNA_MEASURE_BACKDROP: 'none'
     },
-    description: 'Liquid Glass with Full motion and CSS backdrop-filter stripped (isolates composer blur)',
+    description: '40% translucent with Full motion and CSS backdrop-filter stripped (isolates composer blur)',
     enabled: true
   },
 
@@ -78,18 +78,18 @@ export const MATRIX_CASES = [
     enabled: true
   },
   {
-    id: 'markdown-panel-glass',
+    id: 'markdown-panel-40',
     group: 'markdown',
-    tags: ['markdown', 'memory', 'glass', 'side-panel'],
+    tags: ['markdown', 'memory', 'translucency', 'side-panel'],
     workload: 'side-panel-markdown',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'liquidGlass', SPHYRNA_MEASURE_MOTION: 'full' },
-    description: 'Attached idle Codex runtime + large Markdown source/preview/scroll/focus/close in Liquid Glass',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: 'Attached idle Codex runtime + large Markdown source/preview/scroll/focus/close at 40% transparency',
     enabled: true
   },
 
   // ── Active Motion, Working Animations & Streaming Ablations ───────────────
   // Measures real Spinner + text-breathe continuous working animations (8 s)
-  // followed by a 10 s paced streaming reply with SPHYRRNA_MEASURE_FRAMES=none
+  // followed by a 10 s paced streaming reply with SPHYRNA_MEASURE_FRAMES=none
   // so no artificial rAF recorder distorts GPU/CPU on translucent surfaces.
   {
     id: 'motion-off-full',
@@ -111,13 +111,13 @@ export const MATRIX_CASES = [
     tags: ['motion', 'streaming', 'gpu', 'translucency'],
     workload: 'short-reply',
     env: {
-      SPHYRNA_MEASURE_TRANSLUCENCY: 'translucent',
+      SPHYRNA_MEASURE_TRANSLUCENCY: 'medium',
       SPHYRNA_MEASURE_MOTION: 'full',
       SPHYRNA_MEASURE_WORKING_SECONDS: '8',
       SPHYRNA_MEASURE_FRAMES: 'none'
     },
     description:
-      'Translucent (NSVisualEffectView) window during working animations (8 s) and streaming with Full motion',
+      '40% translucent (NSVisualEffectView) window during working animations (8 s) and streaming with Full motion',
     enabled: true
   },
   {
@@ -126,26 +126,13 @@ export const MATRIX_CASES = [
     tags: ['motion', 'streaming', 'gpu', 'translucency'],
     workload: 'short-reply',
     env: {
-      SPHYRNA_MEASURE_TRANSLUCENCY: 'translucent',
+      SPHYRNA_MEASURE_TRANSLUCENCY: 'medium',
       SPHYRNA_MEASURE_MOTION: 'reduced',
       SPHYRNA_MEASURE_WORKING_SECONDS: '8',
       SPHYRNA_MEASURE_FRAMES: 'none'
     },
-    description: 'Translucent window during working (8 s) and streaming with Reduced motion (isolates animation cost)',
-    enabled: true
-  },
-  {
-    id: 'motion-glass-full',
-    group: 'motion',
-    tags: ['motion', 'streaming', 'gpu', 'glass'],
-    workload: 'short-reply',
-    env: {
-      SPHYRNA_MEASURE_TRANSLUCENCY: 'liquidGlass',
-      SPHYRNA_MEASURE_MOTION: 'full',
-      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
-      SPHYRNA_MEASURE_FRAMES: 'none'
-    },
-    description: 'Liquid Glass window during working (8 s) and streaming with Full motion',
+    description:
+      '40% translucent window during working (8 s) and streaming with Reduced motion (isolates animation cost)',
     enabled: true
   },
 
@@ -160,12 +147,12 @@ export const MATRIX_CASES = [
     enabled: true
   },
   {
-    id: 'short-reply-glass',
+    id: 'short-reply-40',
     group: 'core',
-    tags: ['streaming', 'cpu', 'glass'],
+    tags: ['streaming', 'cpu', 'translucency'],
     workload: 'short-reply',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'liquidGlass', SPHYRNA_MEASURE_MOTION: 'full' },
-    description: 'Short streamed reply CPU, RSS and frame cadence in Liquid Glass',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: 'Short streamed reply CPU, RSS and frame cadence at 40% transparency',
     enabled: true
   },
   {

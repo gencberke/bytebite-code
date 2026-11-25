@@ -25,8 +25,8 @@ test('measure-matrix parses groups, tags, case lists, dry-run, list and compare 
   )
   assert.equal(picked.dryRun, true)
 
-  const byTag = parseMatrixArguments(['--tag', 'glass'])
-  assert.ok(byTag.selected.length > 0 && byTag.selected.every((c) => c.tags.includes('glass')))
+  const byTag = parseMatrixArguments(['--tag', 'translucency'])
+  assert.ok(byTag.selected.length > 0 && byTag.selected.every((c) => c.tags.includes('translucency')))
 
   const listed = parseMatrixArguments(['--list'])
   assert.equal(listed.list, true)

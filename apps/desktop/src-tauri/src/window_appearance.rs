@@ -38,11 +38,10 @@ fn apply_theme(window: &WebviewWindow, mode: AppearanceMode) {
 fn apply_material(window: &WebviewWindow, translucency: Translucency) {
     let material = match translucency {
         Translucency::Off => None,
-        // The system's sidebar material: text over a busy desktop keeps its contrast in light and
-        // dark. Liquid Glass lets more of the desktop through and reads lighter in dark mode;
-        // macOS before Liquid Glass falls back to the sidebar material (GEN-47, D-59).
-        Translucency::Translucent => Some(Effect::Sidebar),
-        Translucency::LiquidGlass => Some(Effect::LiquidGlassRegular),
+        // The system's sidebar material (NSVisualEffectView): blurs the desktop once in
+        // WindowServer without Liquid Glass's continuous idle GPU cost; the webview's CSS
+        // opacity tokens set the 20% / 40% / 60% transparency level (GEN-47, D-66).
+        Translucency::Low | Translucency::Medium | Translucency::High => Some(Effect::Sidebar),
     };
     let effects = material.map(|effect| WindowEffectsConfig {
         effects: vec![effect],
@@ -151,8 +150,9 @@ pub fn follow(engine: Engine, window: WebviewWindow) {
             if next.mode != current.mode {
                 apply_theme(&window, next.mode);
             }
-            // Tauri replaces the native material view on every set_effects call.
-            if next.translucency != current.translucency {
+            // Tauri replaces the native material view on every set_effects call; stepping between
+            // 20% / 40% / 60% keeps the same NSVisualEffectView backing and changes only CSS alpha.
+            if next.translucent() != current.translucent() {
                 apply_material(&window, next.translucency);
             }
             current = next;

@@ -245,7 +245,7 @@ export const DOMAINS = [
         description: 'Live provider durable history verification (H6)'
       }
     ],
-    measureCases: ['short-reply-off', 'short-reply-glass', 'memory-large-output'],
+    measureCases: ['short-reply-off', 'short-reply-40', 'memory-large-output'],
     enabled: true
   },
 
@@ -571,7 +571,7 @@ export const DOMAINS = [
         description: 'Opening session files in external editor with retry feedback'
       }
     ],
-    measureCases: ['markdown-panel-off', 'markdown-panel-glass'],
+    measureCases: ['markdown-panel-off', 'markdown-panel-40'],
     enabled: true
   },
 
@@ -668,14 +668,13 @@ export const DOMAINS = [
     ],
     measureCases: [
       'idle-off-full',
-      'idle-translucent-full',
-      'idle-glass-full',
-      'idle-glass-reduced',
-      'idle-glass-nobackdrop',
+      'idle-translucent-20-full',
+      'idle-translucent-40-full',
+      'idle-translucent-60-full',
+      'idle-translucent-40-nobackdrop',
       'motion-off-full',
       'motion-translucent-full',
-      'motion-translucent-reduced',
-      'motion-glass-full'
+      'motion-translucent-reduced'
     ],
     enabled: true
   },
@@ -756,7 +755,7 @@ export const HOLISTIC_JOURNEYS = [
       'providers-codex'
     ],
     description:
-      'One continuous real-app session: Settings (Translucent + Full motion) -> real Turn send & streamed reply -> Files panel Markdown Source/Preview & focus/tab DOM preservation -> real Git edit & Changes diff -> full app restart & SQLite persistence check.',
+      'One continuous real-app session: Settings (40% transparency + Full motion) -> real Turn send & streamed reply -> Files panel Markdown Source/Preview & focus/tab DOM preservation -> real Git edit & Changes diff -> full app restart & SQLite persistence check.',
     enabled: true
   }
 ]

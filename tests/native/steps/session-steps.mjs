@@ -88,7 +88,7 @@ export async function configureAppearanceViaSettings(app, { theme, transparency,
 
   // Verify the real root DOM attributes and macOS window opacity match what the user chose.
   if (transparency) {
-    const expectedRoot = { Off: null, Translucent: 'translucent', 'Liquid Glass': 'liquidGlass' }[transparency]
+    const expectedRoot = { Off: null, '20%': 'low', '40%': 'medium', '60%': 'high' }[transparency]
     const expectedOpaque = transparency === 'Off'
     await until(
       async () =>
@@ -169,7 +169,7 @@ export async function restartAndVerifyPersistence(app, { expectedSessionId, expe
 
   // Verify appearance survived restart directly from the real SQLite store.
   if (expectedTransparency) {
-    const expectedRoot = { Off: null, Translucent: 'translucent', 'Liquid Glass': 'liquidGlass' }[expectedTransparency]
+    const expectedRoot = { Off: null, '20%': 'low', '40%': 'medium', '60%': 'high' }[expectedTransparency]
     await until(
       async () =>
         (await browser.execute(() => document.documentElement.dataset.windowMaterial ?? null)) === expectedRoot,

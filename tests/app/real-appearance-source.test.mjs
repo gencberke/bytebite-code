@@ -6,7 +6,7 @@ const saved = {
   mode: 'dark',
   colorTheme: 'warm',
   contrast: 'high',
-  translucency: 'liquidGlass',
+  translucency: 'medium',
   motion: 'reduced',
   font: 'geist',
   uiFontSize: 15,
@@ -63,7 +63,7 @@ test('a saved value from another version keeps the fields it can read and defaul
   assert.deepEqual(source.read().draft, source.read().committed)
 })
 
-test('per-surface switches saved before D-59 become one transparency choice', async () => {
+test('legacy translucency values and pre-D-59 switches migrate to 20/40/60% levels', async () => {
   const load = async (/** @type {Record<string, unknown>} */ value) => {
     const source = appearanceSource(
       async (command) => receipt(command),
@@ -73,9 +73,14 @@ test('per-surface switches saved before D-59 become one transparency choice', as
     await source.load()
     return source.read().committed.translucency
   }
+  assert.equal(await load({ translucency: 'translucent' }), 'medium')
+  assert.equal(await load({ translucency: 'liquidGlass' }), 'medium')
+  assert.equal(await load({ translucency: 'low' }), 'low')
+  assert.equal(await load({ translucency: 'high' }), 'high')
   assert.equal(await load({ translucentSidebar: false, material: 'liquidGlass' }), 'off')
-  assert.equal(await load({ translucentComposer: true, transparency: 'high' }), 'translucent')
-  assert.equal(await load({ translucentConversation: true, material: 'liquidGlass' }), 'liquidGlass')
+  assert.equal(await load({ translucentComposer: true, transparency: 'high' }), 'high')
+  assert.equal(await load({ translucentSidebar: true, transparency: 'low' }), 'low')
+  assert.equal(await load({ translucentConversation: true, material: 'liquidGlass' }), 'medium')
   assert.equal(await load({ translucency: 'off', translucentSidebar: true }), 'off')
 })
 

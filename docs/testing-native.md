@@ -639,7 +639,7 @@ peer are the only data. Each workload opens its own windows, one at a time:
 | `large-diff` | The 10,003-row Work diff opens, scrolls and closes three times. It records cold open, slower reopen, longest scroll frame, peak mounted rows and WebContent RSS before, during and ten seconds after the last close. |
 
 `idle-window` and `short-reply` measure with transparency Off unless
-`SPHYRNA_MEASURE_TRANSLUCENCY` is `off`, `translucent` or `liquidGlass`. Then the
+`SPHYRNA_MEASURE_TRANSLUCENCY` is `off`, `low`, `medium` or `high`. Then the
 window chooses it in the real Settings page before sampling. The run asserts the
 page root, the shell and the native window opacity and records the result as
 `raw.appearance`; `run.json` lists the variables under `conditions`. Four

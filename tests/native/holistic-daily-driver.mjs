@@ -47,9 +47,9 @@ async function runDailyDriverJourney({ service, binary, run }) {
     phases.push({ phase: 'seed-git-workspace', status: 'passed' })
 
     // Phase 2: Settings -> Appearance (real clicks + native window check).
-    await configureAppearanceViaSettings(app, { transparency: 'Translucent', motion: 'Full' })
+    await configureAppearanceViaSettings(app, { transparency: '40%', motion: 'Full' })
     await assertNoRuntimeErrors(app.browser, 'settings-appearance')
-    phases.push({ phase: 'settings-appearance', transparency: 'Translucent', motion: 'Full', status: 'passed' })
+    phases.push({ phase: 'settings-appearance', transparency: '40%', motion: 'Full', status: 'passed' })
 
     // Phase 3: Real Turn send, working transition, and completed reply.
     const turn = await sendPromptAndVerifyCompletedReply(
@@ -77,7 +77,7 @@ async function runDailyDriverJourney({ service, binary, run }) {
     // Phase 6: Full desktop process restart & SQLite durability verification.
     const persisted = await restartAndVerifyPersistence(app, {
       expectedSessionId: turn.identity.session,
-      expectedTransparency: 'Translucent',
+      expectedTransparency: '40%',
       expectedMotion: 'Full'
     })
     assert.equal(
@@ -95,7 +95,7 @@ async function runDailyDriverJourney({ service, binary, run }) {
       phases
     }
     app.result.assertions.push(
-      'Holistic daily-driver journey verified live Settings (Translucent + Full), real Codex Turn completion, side-panel Markdown Preview with focus DOM preservation, real Git Changes refresh, and full process restart SQLite durability with zero runtime errors.'
+      'Holistic daily-driver journey verified live Settings (40% transparency + Full motion), real Codex Turn completion, side-panel Markdown Preview with focus DOM preservation, real Git Changes refresh, and full process restart SQLite durability with zero runtime errors.'
     )
   })
 

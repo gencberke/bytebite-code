@@ -485,13 +485,26 @@
 }
 
 /*
- * How opaque the translucent surfaces stay over the window material (D-59: one value, tuned
- * once). The conversation stays more opaque than the chrome so its text keeps its contrast.
+ * How opaque the translucent surfaces stay over the system's sidebar window material (D-66).
+ * The three levels name how much of the desktop shows through the chrome: Low 20%, Medium 40%
+ * (also the default for translucent fixtures), and High 60%. The conversation stays more opaque
+ * than the chrome so reading text keeps its contrast.
  */
-:root {
+:root,
+:root[data-window-material='medium'] {
   --translucent-sidebar: 60%;
   --translucent-conversation: 75%;
   --translucent-composer: 66%;
+}
+:root[data-window-material='low'] {
+  --translucent-sidebar: 80%;
+  --translucent-conversation: 88%;
+  --translucent-composer: 84%;
+}
+:root[data-window-material='high'] {
+  --translucent-sidebar: 40%;
+  --translucent-conversation: 60%;
+  --translucent-composer: 50%;
 }
 /*
  * Over the window material a translucent surface reads lighter or darker than its token, so its
@@ -759,18 +772,6 @@
     animation: text-breathe 2.2s ease-in-out infinite;
     will-change: opacity;
   }
-}
-
-/* Continuous working indicators composite the full native glass at display rate. */
-[data-window-material='liquidGlass'] :is([data-slot='tool-run-summary'], .text-breathe),
-[data-window-material='liquidGlass'] [data-slot='tool-line'] [data-slot='spinner'] {
-  animation: none;
-  will-change: auto;
-}
-
-/* Draw attention when the request arrives, then let the glass rest while the user decides. */
-[data-window-material='liquidGlass'] [data-slot='awaiting-request-label'] {
-  animation-iteration-count: 1;
 }
 
 @keyframes text-breathe {

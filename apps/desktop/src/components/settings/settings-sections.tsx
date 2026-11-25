@@ -135,13 +135,14 @@ const sizeChoices = (sizes: readonly number[]): ChoiceView<string>[] =>
 const uiSizeChoices = sizeChoices([13, 14, 15, 16])
 const codeSizeChoices = sizeChoices([12, 13, 14])
 
-/** How the window lets the desktop through: off, the system's sidebar material, or Liquid Glass. */
-export type TranslucencySetting = 'off' | 'translucent' | 'liquidGlass'
+/** How much of the desktop shows through the blurred window material: off, 20%, 40% or 60% (D-66). */
+export type TranslucencySetting = 'off' | 'low' | 'medium' | 'high'
 
 const translucencyChoices: ChoiceView<TranslucencySetting>[] = [
   { value: 'off', label: 'Off' },
-  { value: 'translucent', label: 'Translucent' },
-  { value: 'liquidGlass', label: 'Liquid Glass' }
+  { value: 'low', label: '20%' },
+  { value: 'medium', label: '40%' },
+  { value: 'high', label: '60%' }
 ]
 
 const paletteChoices: ChoiceView<PaletteSetting>[] = [
@@ -236,7 +237,7 @@ export function AppearanceSettings({
       <SettingsGroup title="Transparency">
         <SettingsRow
           label="Transparency"
-          description="The desktop shows through the sidebar, the conversation, the composer and Settings, blurred. Translucent keeps text easiest to read; Liquid Glass shows more of the desktop and looks lighter in dark mode."
+          description="How much of the desktop shows through the sidebar, the conversation, the composer and Settings, blurred. The conversation stays more opaque so text stays easy to read."
         >
           <SettingsChoice
             label="Transparency"
