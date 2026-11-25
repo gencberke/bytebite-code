@@ -1,6 +1,6 @@
 # Branch switching
 
-Status: built (D-65, [GEN-263](https://linear.app/gencberke/issue/GEN-263)); reviewed twice on 2026-11-26 (Codex passes 1 and 2), findings fixed
+Status: implemented (D-65, [GEN-263](https://linear.app/gencberke/issue/GEN-263)); reviewed twice on 2026-11-26 (Codex passes 1 and 2), findings fixed
 Upstream reference (read-only): T3 Code, `apps/web/src/components/BranchToolbarBranchSelector.tsx`,
 `BranchPicker.tsx`, `apps/server/src/vcs/GitVcsDriverCore.ts` (`switchRef`)
 
