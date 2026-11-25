@@ -588,7 +588,8 @@ export const DOMAINS = [
       'apps/desktop/tests/changed-file-counts.test.tsx',
       'apps/desktop/tests/changed-file-diff.test.tsx',
       'apps/desktop/tests/turn-changes-line.test.tsx',
-      'apps/desktop/tests/branch-picker.test.tsx'
+      'apps/desktop/tests/branch-picker.test.tsx',
+      'apps/desktop/tests/branch-flow.test.tsx'
     ],
     toolingTests: [],
     engineSuites: [
