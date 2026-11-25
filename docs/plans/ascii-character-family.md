@@ -1,32 +1,190 @@
-# The ASCII character family and where it decorates the app
+# ByteBite's ASCII identity: the ocean scene, the character family and where they appear
 
-Status: draft. Awaits the owner's choices listed under [Owner choices](#owner-choices);
-nothing here is approved to build yet ([GEN-271](https://linear.app/gencberke/issue/GEN-271)).
+Status: draft. A prototype of the ocean scene is built and measured; nothing is
+approved to build into the app yet. Awaits the owner's choices under
+[Owner choices](#owner-choices) ([GEN-271](https://linear.app/gencberke/issue/GEN-271)).
 
 ## Goal
 
 ByteBite Code has one ASCII hammerhead today, in one pose, on two screens. The
-owner wants that style kept and widened: ByteBite in several poses, the nine
-crew members drawn the same way, an app icon from the same shapes, and a few
-quiet places in the app that carry a drawing. The app should feel a little more
-alive without getting louder.
+owner wants the app to have a character of its own: an ocean drawn in
+characters behind New session, with ByteBite circling and the crew passing by,
+a faint sea blue in the water, and the same animals as still drawings on a few
+quiet surfaces and in the app icon. A still but richer background is already
+enough; a slowly moving one is the wish, on one condition: it must cost next to
+nothing.
 
-## Why this route
+## What is settled
 
-Two other routes were tried on 2026-11-25 and rejected by the owner
-([GEN-270](https://linear.app/gencberke/issue/GEN-270)): generated pictures
-painted in the text color, and those pictures converted to characters. Both
-start from a cartoon whose identity is its outline and its small face, and
-neither survives characters five pixels tall.
+- **The drawing style stays.** Generated pictures painted in the text color and
+  those pictures converted to characters were both tried and rejected on
+  2026-11-25 ([GEN-270](https://linear.app/gencberke/issue/GEN-270)). The
+  hammerhead works because it was built for characters: one silhouette from
+  above as polygons in body coordinates, posed along a centerline, filled with
+  a density ramp that grows denser where the body is thick. Everything in this
+  plan is built that way.
+- **Two style guide rules may give way** (owner, 2026-11-26): the hammerhead is
+  "still characters" drawn as text, and "nothing moves for decoration". Both
+  yield to the scene if it looks good and its cost is proven small. Until then
+  they stand.
 
-The hammerhead works because it was built for characters. `scripts/hammerhead-sketches.mjs`
-holds one top-down silhouette as polygons in body coordinates, bends it along a
-centerline to pose it, and fills it with a density ramp that grows denser where
-the shape is thick. The app icon's layers come from the same silhouette. A new
-pose is a new centerline; a new animal is a new silhouette. This plan extends
-that script instead of replacing it.
+## One source, three uses
 
-## What gets drawn
+A silhouette in body coordinates is the only thing drawn by hand. From it come:
+
+| Use | What it is | Drawn as |
+| --- | --- | --- |
+| The ocean scene | The sea from above behind New session: light on the water, ByteBite, the crew | One canvas, characters picked on the GPU |
+| Character drawings | ByteBite in a pose, or a crew member, on an empty surface | Text in a `<pre>`, as today |
+| The app icon | The Solid silhouette as layers | SVG layers, as today |
+
+A new pose is a new centerline; a new animal is a new silhouette; both then
+appear in all three uses.
+
+## The ocean scene
+
+### What the reader sees
+
+The sea from straight above, filling the area behind the greeting and the
+composer. The water carries a slow net of light, brighter toward the top right
+where today's glow sits, drawn in a faint sea blue. Swimmers are drawn in the
+text color with the hammerhead's shading. Depth is ink, not size alone: ByteBite
+is nearest, largest and fully inked and circles one loop; a second hammerhead
+circles lower and fainter; crew members cross far below, faint and small. A
+later swimmer passes over an earlier one.
+
+### How it is drawn
+
+Two passes on one WebGL 2 canvas (`ocean-renderer.ts`):
+
+1. **The scene, one pixel for each character cell.** A picture as small as the
+   grid (266 × 80 for a 960 × 600 area) holds, per cell, how dense its character
+   is and whether a swimmer is there. The water is a few sines; each swimmer is
+   looked up in a sheet of depth pictures (how deep a point lies inside the
+   silhouette), rotated to its heading, with the tail's swing and the bow of a
+   turning body applied in the lookup.
+2. **The characters.** Every pixel of the canvas finds its cell, reads that one
+   value and picks its character from a sheet of the ramp ` .,:-=+*#%@`, drawn
+   once with the app's mono font in whole device pixels. Water cells take the
+   water color, swimmer cells the text color.
+
+This is the usual ASCII-shader method (brightness sampled down to a cell grid,
+then a glyph sheet) with the picture replaced by a scene computed directly at
+cell size, so there is no large picture to shrink. The processor's share of a
+frame is placing nine swimmers and issuing two draws.
+
+### The prototype
+
+Fixture only; the app does not use it. `apps/desktop/src/components/brand/`:
+`ocean-scene.tsx` (the component and its rest rules), `ocean-renderer.ts` (the
+two passes), `ocean-swimmers.ts` (the cast and its courses), `ocean-sprites.ts`
+and `assets/brand/ocean-sprites.png` (generated by `scripts/ocean-sprites.mjs`
+from `scripts/hammerhead-silhouette.mjs`), and `ocean-scene.fixture.tsx` with
+the states `still`, `moving`, `movingWithPreferences`, `cost`,
+`behindNewSession` and `behindNewSessionMoving`. `scripts/ocean-scene-cost.mjs`
+repeats the measurements below.
+
+What it proves: the scene draws in characters with the hammerhead's shading, in
+light and dark, alone and behind the real New session greeting and composer; it
+moves; its cost in Chromium is small.
+
+What is weak in its look, for the look pass to fix:
+
+- The water is sparse next to the dense reference scenes the owner showed. How
+  dense a background behind a composer may be is a choice to make from pictures.
+- A far swimmer reads as a blob: at low ink its shading has three characters to
+  work with. Far swimmers need their outline, not only less ink.
+- ByteBite's body bows too much on its loop and its fins barely show; the hammer
+  reads as a bar at small sizes; the fish are one or two characters.
+- There are no outline characters (`/ \ | _` chosen by edge direction), which is
+  what makes the reference scenes read as drawn.
+- The crew is three stand-in shapes (manta, turtle, fish), not the nine members.
+- In the fixture, New session's own dot grid still shows under the scene.
+
+### Measurements
+
+Apple M2, 2026-11-26. One core is 100%.
+
+| What | Where | Result |
+| --- | --- | --- |
+| One frame, script and GPU together, on a 3200 × 2000 pixel canvas (458 × 134 characters) | Chromium, GPU forced to finish each frame (`cost` state) | 0.76 ms; at 12 frames a second that is 0.9% of a core |
+| Still scene alone, over 15 s | Headless Chrome 158 | Main thread 0.03%, GPU process 0.08%: nothing |
+| New session with the still scene behind it | Headless Chrome 158 | Main thread 0.17%, page process 0.7%, GPU process 0.05%: the page's own idle |
+| New session with the moving scene behind it, 1920 × 1200 pixel canvas, 12 frames a second | Headless Chrome 158 | Main thread 0.9% (script 0.26%), page process 2.8%, GPU process 3.3% |
+| Memory over 15 s of movement | Headless Chrome 158 | No growth |
+| Download | The sprite sheet | 3.4 KB |
+
+So in Chromium the moving scene costs about 6% of one core in all, most of it
+the browser presenting a changed canvas, not the scene's own work; the still
+scene costs one draw and then nothing.
+
+**Not measured, and it decides the question:** the app runs in WKWebView in a
+transparent window. A moving gradient there once cost a quarter of a core
+(GEN-193, style guide, Motion). A canvas is its own layer and is not repainted
+the way that gradient was, but what the window costs to present twelve changed
+frames a second is unknown until it is measured in the packaged app. Energy use
+and typing latency with the scene moving are also unmeasured.
+
+### Where cost can come from, and what answers each
+
+| Source of cost | Answer in the prototype | Further lever if the budget is missed |
+| --- | --- | --- |
+| Scene math | Computed at cell size: 21,000 cells, not 2.3 million pixels | None needed |
+| Characters, per pixel | Two texture reads a pixel; 0.76 ms for the largest window | None needed |
+| Waking up | One timer and one display refresh a frame at 12 frames a second, not 60 to 120 refreshes; characters change in steps anyway | 8, then 6 frames a second |
+| Presenting the canvas in the transparent window | Unmeasured | Lower rate; move only while the pointer or keyboard was used recently; keep the water still and move only the swimmers on a smaller canvas; fall back to the still scene |
+| Running when nobody looks | Rests when the window is hidden, not focused, the canvas is off screen, or reduced motion is asked; scene time does not advance while resting | Rest after a minute without input, so an app left open on New session stops |
+| Competing with real work | The scene exists only on New session, where nothing streams; it is removed when a Session opens | Rest for a moment after each keystroke in the composer |
+| Starting up | One small picture, two small shaders | Create the scene after the first paint so launch is not delayed |
+| Memory | One WebGL context; the canvas's own pixels are the large part (about 9 MB a buffer at 1920 × 1200) | Release the context when New session leaves, which `dispose` does |
+| Garbage | Nine small objects a frame | Write swimmer values straight into the two arrays; look uniform locations up once |
+
+Considered and not needed: drawing in a worker with `OffscreenCanvas` (script is
+a quarter of a percent), and drawing the moving scene as text in the DOM (21,000
+changing characters would lay out and paint every frame, which is the cost this
+design exists to avoid).
+
+To build before the scene ships, missing from the prototype: handling a lost
+WebGL context, the fallback where WebGL 2 is unavailable (today's glow and Turn
+sketch stay), the app's oldest supported macOS checked for WebGL 2, and a calm
+zone so no swimmer's ink sits under the greeting or the composer (a static mask
+on the canvas, as today's glow has).
+
+### Budget and stop rule
+
+The moving scene ships only if, in the packaged app on the owner's machine with
+a default-size window:
+
+- the app's processes together use at most 5% of one core more than with the
+  still scene, over a minute;
+- typing in the composer and opening a Session feel and measure the same with
+  the scene moving as with it still;
+- at rest the scene causes no wake-ups at all.
+
+If the first measurement misses, the levers above are tried in order (rate,
+recent-input rule, swimmers only). If it still misses, the scene stays still.
+The still scene carries no such risk and does not wait for this.
+
+### Motion and the reader's settings
+
+- The scene is decoration: hidden from assistive technology, takes no pointer,
+  never carries meaning.
+- The owner's Mac has macOS Reduce Motion on. With the style guide's rule the
+  scene would never move there, so this needs a choice: a setting of the app's
+  own (Settings, Appearance: ocean motion on or off, off by default where
+  Reduce Motion is on), or always following the system. See the owner choices.
+- A still scene need not be the same picture every time: it can show one of a
+  few composed moments, so New session differs a little from visit to visit at
+  no cost.
+
+### Color
+
+The water's light is the only colored thing; swimmers, text and controls keep
+the monochrome rules. This is a second identity exception to "color is for
+state" beside the model makers' marks. It becomes one token per theme, used by
+the scene alone. The prototype's values (`ocean-scene.tsx`) are placeholders.
+
+## Character drawings
 
 **No faces.** A silhouette carries two eyes and nothing else. Mood comes from
 the pose and at most one small mark beside the animal (`z`, `!`, `?`, bubbles).
@@ -35,16 +193,15 @@ the pose and at most one small mark beside the animal (`z`, `!`, `?`, bubbles).
 
 | Pose | What it shows | First use |
 | --- | --- | --- |
-| Turn | The body on an arc, head swinging up. Exists and is approved (D-57). | New session |
-| Glide | Straight and level, a few bubbles behind. | Onboarding welcome |
+| Turn | The body on an arc, head swinging up. Exists and is approved (D-57). | Onboarding welcome; New session until the scene replaces it |
+| Glide | Straight and level, a few bubbles behind. | Onboarding welcome, if the scene takes New session |
 | Rest | Straight, low, a `z` above. | An empty surface: nothing here yet |
 | Circle | A tight turn, nose near tail. | Looking for something |
 | Dive | Head down and away, leaving the frame. | Finished, nothing left to show |
 | Rise | Head toward the reader with a `!`. | Kept for later: something needs you |
 
 Each pose is drawn in two builds: a fine one for the `hero` size and a bolder
-one with fewer columns for the `mark` size, the way the icon already uses a
-bolder build than the sketch.
+one with fewer columns for the `mark` size.
 
 ### The crew
 
@@ -52,123 +209,148 @@ Each member is drawn from the view that makes it recognizable, with one feature
 that sets it apart. The generated pictures in the art pack are reference for
 proportions only.
 
-| Member | View | The feature that identifies it |
-| --- | --- | --- |
-| Manta, manta ray | from above | Diamond wings, two horns, a whip tail |
-| Tide, sea turtle | from above | Oval shell with seams cut out of the fill, four flippers |
-| Kali, octopus | from above | Round mantle, eight curling arms |
-| Puff, pufferfish | from above | A ball with short spikes |
-| Bala, whale shark | from above | Broad blunt head, spots cut out of the fill |
-| Thres, thresher shark | from above, turning | A tail as long as the body |
-| Reef, reef shark | from above | Pointed snout, small, fin tips denser than the body |
-| Lumo, anglerfish | from the side | Round body, a lure on a stalk, a wide jaw |
-| Nori, seahorse | from the side | An S-curve with a curled tail and a snout |
+| Member | View | The feature that identifies it | In the scene |
+| --- | --- | --- | --- |
+| Manta, manta ray | from above | Diamond wings, two horns, a whip tail | Yes |
+| Tide, sea turtle | from above | Oval shell with seams cut out of the fill, four flippers | Yes |
+| Kali, octopus | from above | Round mantle, eight curling arms | Yes |
+| Puff, pufferfish | from above | A ball with short spikes | Yes |
+| Bala, whale shark | from above | Broad blunt head, spots cut out of the fill | Yes |
+| Thres, thresher shark | from above, turning | A tail as long as the body | Yes |
+| Reef, reef shark | from above | Pointed snout, small, fin tips denser than the body | Yes |
+| Lumo, anglerfish | from the side | Round body, a lure on a stalk, a wide jaw | No: drawing only |
+| Nori, seahorse | from the side | An S-curve with a curled tail and a snout | No: drawing only |
 
-The order above is the build order: the four most distinct shapes first, then
-the three sharks (the hard part is keeping them apart from ByteBite and from
-each other), then the two side views, which need a second way to pose a shape.
-A member is done when the owner recognizes it at the `mark` size without its
-caption. The crew is the cast for Bots, which is still a proposed feature
-(glossary), so the crew lives on a fixture sheet until a Bot surface exists.
+The order above is the build order. A member is done when the owner recognizes
+it at the `mark` size without its caption. The crew is the cast for Bots, which
+is still a proposed feature (glossary); until a Bot surface exists the crew
+lives in the scene and on a fixture sheet.
 
-## Where a drawing goes
+## Where things go
 
 Rules, to be added to the style guide when this is accepted:
 
-- One drawing on a screen, never two.
-- Only where the surface is empty or introducing itself. Never in the timeline,
-  a row, a notice, a picker, a dialog or the status bar: those are working
-  moments, and the style guide's "truthful and calm" rule governs them.
-- Still. Nothing moves for decoration (style guide, Motion).
+- The scene appears behind New session only. Onboarding may take it later.
+- One drawing on a screen, never two, and none on a screen that has the scene.
+- A drawing goes only where a surface is empty or introducing itself. Never in
+  the timeline, a row, a notice, a picker, a dialog or the status bar.
+- Drawings are still. Only the scene may move, under the rules above.
 - Beside the real text, never instead of it; hidden from assistive technology;
   it gives way when the surface is short, as the hero does today.
 - A pose that claims a state (Rise, Circle) appears only where that state is real.
 
-Proposed first set:
-
 | Surface | Today | Proposed |
 | --- | --- | --- |
-| New session | Turn, hero | Unchanged |
-| Onboarding welcome | The same Turn, hero | Glide, so the two screens differ |
+| New session | Glow, dot grid and the Turn sketch | The ocean scene, still first; the sketch and the dot grid go |
+| Onboarding welcome | The same Turn, hero | Unchanged for now |
 | Sidebar with no Project | Nothing; the section is empty | Rest, mark, above "No projects yet" and the Add project button |
 | Usage with no history in the period | One line of text | Dive, mark, above the line |
 | Files panel, workspace without files | One line of text | Rest, mark, above the line |
 
-Possible later, each the owner's call: the Changes panel when the tree is clean
-(seen often, so a drawing there may tire); the search palette before any session
-exists; an About section in Settings with the large drawing and the version,
-which would be a new surface.
+Possible later, each the owner's call: the Changes panel when the tree is clean;
+the search palette before any session exists; an About section in Settings.
 
 ## The app icon
 
 Today's icon is already this family: the Solid hammerhead from the same
 silhouette, built as layers so macOS can draw its Clear and Tinted looks, and
 approved in every appearance (D-57, `hammerhead-appearances.fixture.tsx`). The
-character picture tried as an icon is dropped. After the drawing kit exists, two
-or three compositions from the improved silhouette are shown beside today's in
-the same appearance sheet, and the owner keeps today's or picks one. A chosen
-icon is then checked once in the real Dock from a packaged build, which needs
-the owner's word.
+character picture tried as an icon is dropped. After the silhouettes are
+improved, two or three compositions are shown beside today's in the same
+appearance sheet (`fixtures/macos-icon-appearances.tsx`), and the owner keeps
+today's or picks one. A chosen icon is checked once in the real Dock from a
+packaged build, which needs the owner's word.
 
 ## Steps
 
-1. **Drawing kit.** Split `scripts/hammerhead-sketches.mjs` into the renderer
-   (silhouette to characters, silhouette to icon layers) and the character
-   definitions. Add what the family needs: more centerlines, a bolder build per
-   size, shapes cut out of the fill, and faint marks beside the animal. One
-   generated catalog and one component replace `HammerheadArt`'s single string.
-   Guard: the regenerated Turn sketch is identical, character for character, to
-   the approved one.
-2. **ByteBite's poses**, on a pending fixture sheet in light and dark.
-3. **The first surfaces**, as pending fixture states, then the parity workflow
-   and an independent design review before the real app changes.
-4. **The crew**, on a pending fixture sheet. Can run beside step 3.
-5. **The icon compositions**, after step 1.
-6. **Retire the picture route**: the raster drawings and their script, the
-   converter and its generated drawings, and their fixtures. The shared Dock
-   sheet (`fixtures/macos-icon-appearances.tsx`) stays.
+1. **Scene look pass, on fixtures only.** Outline characters, clearer far
+   swimmers, ByteBite's turn, two or three water densities, the calm zone, a few
+   composed moments, the water token in light and dark and in the color themes.
+   Ends with pictures for the owner and an independent design review, since
+   this is a new composite.
+2. **The still scene in New session.** Replaces the glow, dot grid and sketch;
+   context loss and the fallback; the parity workflow. This step alone gives
+   the app its background and has no cost risk.
+3. **Measure movement in the packaged app** against the budget, with the
+   owner's word for the native run, and apply the levers if needed. Ends in a
+   go or a stop, recorded as a decision.
+4. **Turn movement on**, with the setting the owner chose. Only after a go.
+5. **Drawing kit.** Split `scripts/hammerhead-sketches.mjs` into the renderer
+   and the character definitions (the silhouette is already apart in
+   `scripts/hammerhead-silhouette.mjs`); add more centerlines, a bolder build
+   per size, shapes cut out of the fill and marks beside the animal. Guard: the
+   regenerated Turn sketch is identical, character for character.
+6. **ByteBite's poses and the crew**, each silhouette once, used by the scene's
+   sprite sheet and the drawings. Pending fixture sheets in light and dark.
+7. **The first drawing surfaces**, as pending fixture states, then the parity
+   workflow and a design review before the real app changes.
+8. **The icon compositions.**
+9. **Retire the picture route**: the raster drawings and their script, the
+   converter and its generated drawings, and their fixtures.
 
-Steps 2 to 5 each become an issue when the owner accepts the plan. Step 6 waits
-until no session is editing the converter.
+Steps 1 to 4 are the scene and run in that order. Steps 5 to 8 are the
+drawings; step 6 feeds step 1's cast, so the crew's top-down silhouettes are
+best drawn early. Each step becomes an issue when the owner accepts the plan.
+Step 9 waits until no session is editing the converter.
 
 ## Scope and exclusions
 
-In: the drawings, their fixtures, the surfaces in the first set, icon
-compositions. Out: animation, drawings bound to live session state, any Bot
-surface, a new About page, changing the approved Turn sketch or today's icon
-without the owner's pick.
+In: the scene on New session, its measurement and setting, the drawings, their
+fixtures, the first drawing surfaces, icon compositions. Out: the scene behind
+a Session or any working surface, swimmers bound to live session state, sound,
+pointer interaction with the scene, any Bot surface, a new About page, changing
+today's icon without the owner's pick.
 
 ## Owners, dependencies, checks
 
-- Completion owner: the session that takes each issue. Paths: `scripts/hammerhead-sketches.mjs`
-  and its split, `apps/desktop/src/components/brand/`, the `ascii-art` rule in
-  `apps/desktop/src/styles/main.css`, and the components of the surfaces above.
-- Depends on nothing in the engine. Step 3 touches components other work may be
-  editing; coordinate through the issue.
+- Completion owner: the session that takes each issue. Paths:
+  `apps/desktop/src/components/brand/`, `scripts/ocean-sprites.mjs`,
+  `scripts/hammerhead-*.mjs`, `apps/desktop/src/components/new-session/` for
+  step 2, the `ascii-art` rule and the new token in
+  `apps/desktop/src/styles/main.css`, and the components of the drawing surfaces.
+- Depends on nothing in the engine. Steps 2 and 7 touch components other work
+  may be editing; coordinate through the issue. Another session has uncommitted
+  work in `scripts/bytebite-ascii.mjs` and its generated file.
 - Checks by impact: `pnpm check --quick` for every step; captures of the changed
-  fixture states in light and dark; the parity workflow and design review for
-  step 3; a packaged build for the icon only with the owner's word.
+  fixture states in light and dark; `node scripts/ocean-scene-cost.mjs` when the
+  scene's drawing changes; the parity workflow and design review for steps 1, 2
+  and 7; the native measurement of step 3 and a packaged build for the icon
+  only with the owner's word.
 
 ## Known decisions
 
-D-53 and D-57 make the still ASCII hammerhead the mark and the Solid silhouette
-the icon; D-58 keeps both. Accepting this plan needs a new decision that widens
-the mark to a family and records the placement rules, and adds ByteBite and the
-crew to the glossary.
+D-53 and D-57 make the still ASCII hammerhead the mark, put the Turn sketch,
+glow and dot grid on New session, and make the Solid silhouette the icon; D-58
+keeps them. Accepting this plan needs a new decision that: replaces New
+session's sketch and dot grid with the scene; allows one canvas and, after a
+measured go, one decorative motion, both for the scene alone; adds the water
+color as an identity exception; widens the mark to a family with the placement
+rules; and adds ByteBite, the crew and the ocean scene to the glossary. The
+style guide's identity and Motion sections change with it.
 
 ## Owner choices
 
-1. Is the first set of surfaces right, or should one be dropped or added?
-2. Mood by pose and one mark, with no faces: acceptable?
-3. The crew is drawn now and shown only on a sheet until Bots exist: acceptable?
-4. Icon: explore new compositions, or keep today's and skip step 5?
+1. Is the scene's direction right from the prototype: this view, this cast, the
+   blue water? What should change first: denser water, larger animals, more of
+   them?
+2. Still scene first in New session, movement only after the native measurement
+   passes: acceptable order?
+3. Movement and macOS Reduce Motion, which is on on your Mac: an app setting
+   that can turn the ocean's movement on regardless, or always follow the
+   system (the scene then stays still for you)?
+4. Does the scene replace the Turn sketch on New session, or does the sketch
+   stay in front of it?
+5. Is the first set of drawing surfaces right, or should one be dropped or added?
+6. Mood by pose and one mark, with no faces: acceptable?
+7. Icon: explore new compositions, or keep today's and skip step 8?
 
 ## Implementation review
 
-- **State:** not applicable; no implementation yet.
+- **State:** not applicable; a fixture prototype only, not adopted.
 - **Last review:** none.
 - **Open findings:** not assessed.
 
 ## Next step
 
-The owner answers the four choices. Step 1 then starts.
+The owner looks at the prototype (`ocean-scene` fixture, the `moving` and
+`behindNewSessionMoving` states) and answers the choices. Step 1 then starts.
