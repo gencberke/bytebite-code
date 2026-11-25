@@ -57,34 +57,57 @@ fn locate_git_dir(workspace: &Path) -> Option<(PathBuf, bool)> {
             Ok(meta) => meta,
             Err(_) => continue,
         };
-        if meta.is_dir() {
-            return Some((dot_git, false));
+        if !meta.is_dir() && !meta.is_file() {
+            continue;
         }
-        if meta.is_file() {
-            let content = read_bounded(&dot_git)?;
-            let raw = content
-                .lines()
-                .next()?
-                .trim()
-                .strip_prefix("gitdir:")?
-                .trim();
-            if raw.is_empty() {
-                return None;
-            }
-            let git_dir = PathBuf::from(raw);
-            let resolved = if git_dir.is_absolute() {
-                git_dir
-            } else {
-                ancestor.join(git_dir)
-            };
-            if !resolved.is_dir() {
-                return None;
-            }
-            let is_worktree = resolved.join("commondir").is_file();
-            return Some((resolved, is_worktree));
-        }
+        #[cfg(unix)]
+        return validated_git_dir(ancestor);
+        #[cfg(not(unix))]
+        return unvalidated_git_dir(ancestor, &dot_git, meta.is_dir());
     }
     None
+}
+
+/// The Git directory under the same rule as branch switching and the Files
+/// reader: a `.git` file must point at metadata that names this folder back,
+/// so a copied worktree or submodule shows no label.
+#[cfg(unix)]
+fn validated_git_dir(folder: &Path) -> Option<(PathBuf, bool)> {
+    let directory = crate::workspace_tree::OpenWorkspace::open(folder)
+        .and_then(|folder| folder.entry(Path::new(""), true))
+        .ok()?
+        .file;
+    let dirs = crate::repository_identity::TreeGitDirectories::open(folder, &directory).ok()??;
+    let is_worktree = dirs.git_path != dirs.common_path;
+    Some((dirs.git_path, is_worktree))
+}
+
+#[cfg(not(unix))]
+fn unvalidated_git_dir(folder: &Path, dot_git: &Path, directory: bool) -> Option<(PathBuf, bool)> {
+    if directory {
+        return Some((dot_git.to_owned(), false));
+    }
+    let content = read_bounded(dot_git)?;
+    let raw = content
+        .lines()
+        .next()?
+        .trim()
+        .strip_prefix("gitdir:")?
+        .trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let git_dir = PathBuf::from(raw);
+    let resolved = if git_dir.is_absolute() {
+        git_dir
+    } else {
+        folder.join(git_dir)
+    };
+    if !resolved.is_dir() {
+        return None;
+    }
+    let is_worktree = resolved.join("commondir").is_file();
+    Some((resolved, is_worktree))
 }
 
 /// Reads the workspace's current Git checkout label (branch or detached short SHA)
@@ -164,17 +187,23 @@ mod tests {
         );
 
         let wt = TempDir::new().unwrap();
-        let wt_git = git_dir.join("worktrees/feat");
+        let wt_path = wt.path().canonicalize().unwrap();
+        let wt_git = git_dir.canonicalize().unwrap().join("worktrees/feat");
         fs::create_dir_all(&wt_git).unwrap();
         fs::write(wt_git.join("commondir"), "../..\n").unwrap();
         fs::write(wt_git.join("HEAD"), "ref: refs/heads/wt-branch\n").unwrap();
         fs::write(
-            wt.path().join(".git"),
+            wt_git.join("gitdir"),
+            format!("{}\n", wt_path.join(".git").display()),
+        )
+        .unwrap();
+        fs::write(
+            wt_path.join(".git"),
             format!("gitdir: {}\n", wt_git.display()),
         )
         .unwrap();
         assert_eq!(
-            read_workspace_checkout(wt.path()),
+            read_workspace_checkout(&wt_path),
             Some(WorkspaceCheckout {
                 label: "wt-branch".into(),
                 is_worktree: true,

@@ -235,13 +235,17 @@ fn marker(directory: &File, name: &std::ffi::CStr) -> Result<Marker> {
 }
 
 /// Administrative directories for the workspace tree, resolved before Git can
-/// read any configuration. An external Git directory must be a linked
-/// worktree with a matching backlink and common directory.
+/// read any configuration. An external Git directory must name this tree
+/// back: a linked worktree with a matching backlink and common directory, or
+/// a submodule's directory under `modules/` whose configured worktree (or,
+/// without one, the modules layout) is this tree.
 pub(crate) struct TreeGitDirectories {
     pub git_path: PathBuf,
     pub common_path: PathBuf,
     pub common: File,
     identity: (Node, Node),
+    /// The `.git` entry, the common-directory marker, and what names the tree
+    /// back (a linked worktree's `gitdir`, a submodule's `config`).
     markers: (Marker, Marker, Marker),
 }
 
@@ -255,18 +259,22 @@ impl TreeGitDirectories {
                 let Some(path) = bytes.strip_prefix(b"gitdir: ") else {
                     return Ok(None);
                 };
-                let path = metadata_path(workspace, path)?;
-                if path
-                    .parent()
-                    .and_then(Path::file_name)
-                    .is_none_or(|name| name != "worktrees")
-                {
-                    return Ok(None);
-                }
-                path
+                metadata_path(workspace, path)?
             }
             _ => return Ok(None),
         };
+        let linked = git_path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == "worktrees");
+        let submodule = !linked
+            && git_path != local
+            && git_path
+                .components()
+                .any(|part| part.as_os_str() == "modules");
+        if git_path != local && !linked && !submodule {
+            return Ok(None);
+        }
         let git = open_tree_directory(&git_path)?;
         let git_id = node(&git)?;
         let (common_path, common_marker, backlink) = if git_path == local {
@@ -275,6 +283,21 @@ impl TreeGitDirectories {
                 return Ok(None);
             }
             (git_path.clone(), common_marker, Marker::Missing)
+        } else if submodule {
+            // A submodule's Git directory is its own common directory. A copied
+            // submodule folder still points here, but its worktree names the
+            // original folder.
+            let common_marker = marker(&git, c"commondir")?;
+            let config = marker(&git, c"config")?;
+            let Marker::File(_, contents) = &config else {
+                return Ok(None);
+            };
+            if common_marker != Marker::Missing
+                || submodule_worktree(&git_path, contents).as_deref() != Some(workspace)
+            {
+                return Ok(None);
+            }
+            (git_path.clone(), common_marker, config)
         } else {
             // A linked worktree must name this exact marker before we read
             // any common-directory metadata.
@@ -358,6 +381,55 @@ fn metadata_path(base: &Path, bytes: &[u8]) -> Result<PathBuf> {
         }
     }
     Ok(resolved)
+}
+
+/// The worktree a submodule's Git directory serves: its `core.worktree`,
+/// relative to the Git directory, or without one the folder that the
+/// `<superproject>/.git/modules/<path>` layout names.
+fn submodule_worktree(git_path: &Path, config: &[u8]) -> Option<PathBuf> {
+    if let Some(worktree) = configured_worktree(config) {
+        return metadata_path(git_path, worktree.as_bytes()).ok();
+    }
+    let parts: Vec<_> = git_path.components().collect();
+    let start = parts
+        .windows(2)
+        .position(|pair| pair[0].as_os_str() == ".git" && pair[1].as_os_str() == "modules")?;
+    let inside = &parts[start + 2..];
+    // A nested submodule's layout does not spell its path; it needs core.worktree.
+    if inside.is_empty() || inside.iter().any(|part| part.as_os_str() == "modules") {
+        return None;
+    }
+    let mut worktree: PathBuf = parts[..start].iter().collect();
+    worktree.extend(inside);
+    Some(worktree)
+}
+
+/// The last `worktree` value of the `[core]` section, as Git's own config
+/// file spells it. Includes are not followed.
+fn configured_worktree(config: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(config).ok()?;
+    let mut core = false;
+    let mut worktree = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(section) = line.strip_prefix('[') {
+            let name = section.split(']').next().unwrap_or_default().trim();
+            core = name.eq_ignore_ascii_case("core");
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if core && key.trim().eq_ignore_ascii_case("worktree") {
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+                .unwrap_or(value);
+            worktree = Some(value.to_owned());
+        }
+    }
+    worktree
 }
 
 fn verify_directory(path: &Path, expected: &Node) -> Result<()> {
