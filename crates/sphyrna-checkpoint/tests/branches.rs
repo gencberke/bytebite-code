@@ -313,3 +313,97 @@ fn a_workspace_replaced_by_a_symlink_is_not_followed() {
         ["main", "feature"]
     );
 }
+
+#[test]
+fn a_copied_linked_worktree_cannot_switch_the_original() {
+    let repo = Repo::new();
+    repo.git(&["branch", "feature"]);
+    let linked = tempfile::tempdir().unwrap();
+    let linked_path = linked.path().canonicalize().unwrap().join("linked");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "elsewhere",
+        linked_path.to_str().unwrap(),
+    ]);
+    // A copy keeps the `.git` file, which still names the original's
+    // administrative directory.
+    let copy = linked.path().canonicalize().unwrap().join("copy");
+    let status = Command::new("cp")
+        .args(["-R", linked_path.to_str().unwrap(), copy.to_str().unwrap()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let admin = PathBuf::from(
+        fs::read_to_string(linked_path.join(".git"))
+            .unwrap()
+            .trim()
+            .strip_prefix("gitdir: ")
+            .unwrap(),
+    );
+    let head = fs::read(admin.join("HEAD")).unwrap();
+    let index = fs::read(admin.join("index")).unwrap();
+
+    let message = refused_message(switch_branch(&copy, "feature"));
+    assert!(message.contains("Git metadata"), "{message}");
+    assert!(sphyrna_checkpoint::BranchCheckout::open(&copy).is_err());
+    assert_eq!(fs::read(admin.join("HEAD")).unwrap(), head);
+    assert_eq!(fs::read(admin.join("index")).unwrap(), index);
+
+    // The original linked worktree still switches normally.
+    assert_eq!(
+        switch_branch(&linked_path, "feature"),
+        BranchSwitchOutcome::Switched {
+            checkout: WorkspaceCheckout {
+                label: "feature".into(),
+                is_worktree: true,
+                detached: false,
+            },
+        }
+    );
+}
+
+#[test]
+fn a_branch_sharing_a_tag_name_is_listed_and_switchable() {
+    let repo = Repo::new();
+    repo.git(&["tag", "release"]);
+    repo.git(&["checkout", "-qb", "release"]);
+    repo.write("file.txt", "release branch\n");
+    repo.commit_at("release", 1_000_000_100);
+    repo.git(&["checkout", "-q", "main"]);
+
+    let list = list_local_branches(repo.path());
+    assert_eq!(list.unavailable, None);
+    assert_eq!(names(&list.branches), ["main", "release"]);
+
+    assert_eq!(switch_branch(repo.path(), "release"), switched("release"));
+    // `--short` would itself answer `heads/release` here.
+    assert_eq!(repo.git(&["symbolic-ref", "HEAD"]), "refs/heads/release\n");
+    assert_eq!(repo.read("file.txt"), "release branch\n");
+}
+
+#[test]
+fn a_checkout_with_more_output_than_the_read_cap_runs_to_completion() {
+    let repo = Repo::new();
+    // A smudge filter that writes far past the subprocess error cap while
+    // Git is replacing files. The checkout must not be killed for it.
+    repo.git(&[
+        "config",
+        "filter.noisy.smudge",
+        "head -c 200000 /dev/zero | tr '\\0' x >&2; cat",
+    ]);
+    repo.git(&["config", "filter.noisy.clean", "cat"]);
+    repo.git(&["checkout", "-qb", "feature"]);
+    repo.write(".gitattributes", "big.txt filter=noisy\n");
+    repo.write("big.txt", "feature contents\n");
+    repo.commit_at("feature", 1_000_000_100);
+    repo.git(&["checkout", "-q", "main"]);
+    assert!(!repo.path().join("big.txt").exists());
+
+    assert_eq!(switch_branch(repo.path(), "feature"), switched("feature"));
+    assert_eq!(repo.head(), "feature");
+    assert_eq!(repo.read("big.txt"), "feature contents\n");
+    assert!(!repo.path().join(".git/index.lock").exists());
+}

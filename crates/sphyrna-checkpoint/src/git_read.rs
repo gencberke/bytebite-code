@@ -43,7 +43,8 @@ impl Drop for ReadChild {
     }
 }
 
-fn drain(
+/// Reads a pipe to its end, keeping at most `limit` bytes and flagging any excess.
+pub(crate) fn drain(
     mut reader: impl Read,
     limit: usize,
     exceeded: Arc<AtomicBool>,
