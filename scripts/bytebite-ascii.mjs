@@ -1,10 +1,12 @@
-// Turns the raw ByteBite pictures into drawings made of characters (GEN-270): ByteBite swimming
-// and the crew. ByteBite's faces are not converted; they are composed by hand in bytebite-faces.ts.
+// Turns the raw ByteBite pictures into drawings made of characters (GEN-270), in the manner of the
+// ASCII hammerhead (hammerhead-sketches.mjs): a filled shape whose characters grow denser toward
+// its middle, so thick parts read as volume.
 //
-// A raw picture is black line and gray fills on white. Each character cell is read three ways:
-// a cell the black line passes through takes the stroke that runs the line's way (- _ | / \),
-// a cell filled with gray takes a tone character, and a solid black cell (an eye) takes `@`.
-// So the outline stays a line and the fills stay tone, as in the drawing.
+// A raw picture is black line and gray fills on white. The figure is everything the white around
+// the drawing cannot reach, where that white does not pass through a narrow opening: a drawing's
+// lines do not always close. A cell's character comes from how deep in the figure it lies and how
+// dark the picture's fill is there; a line drawn inside the figure (an eye, a mouth, a gill) takes
+// the densest characters, so it reads on the fill.
 //
 //   node scripts/bytebite-ascii.mjs [folder with the raw pictures] [--print name|all]
 //
@@ -22,27 +24,59 @@ const source =
   join(repo, 'artifacts/identity/2026-11-25-art-pack/outputs')
 const output = join(repo, 'apps/desktop/src/components/brand/bytebite-ascii.ts')
 
+const faces = ['neutral', 'happy', 'focused', 'thinking', 'needsYou', 'surprised', 'oops', 'tired', 'asleep']
 const crew = ['bala', 'thres', 'reef', 'puff', 'manta', 'lumo', 'kali', 'tide', 'nori']
 
-/** `cols` is the drawing's width in characters; `smile` is the box of a mouth to turn over. */
+/** The mouths the pictures draw as an arc that curves down, as boxes in the picture's pixels. */
+const frowns = {
+  '030-new-session-hero.png': [{ x: 1030, y: 398, width: 110, height: 38 }],
+  '020-expressions.png': [
+    { x: 262, y: 182, width: 76, height: 26 },
+    { x: 731, y: 515, width: 76, height: 26 }
+  ]
+}
+
+/** The face sheet is a grid of three columns; its rows start at these pixels. */
+const FACE_ROWS = [0, 335, 655, 1024]
+
+/**
+ * `cols` is the drawing's width in characters, fewer when it would be taller than `rows`. `cell`
+ * picks one face of the sheet. `opening` is the widest gap in a drawing's outline that still
+ * closes the figure, in line thicknesses: wide for the crew, whose lines are loose; narrow for a
+ * face, whose mark above the head must stay apart from it. A face's open neck is closed instead.
+ */
 const drawings = [
-  {
-    group: 'swimming',
-    name: 'swimming',
-    file: '030-new-session-hero.png',
-    cols: 96,
-    smile: { x: 1030, y: 398, width: 110, height: 38 }
-  },
-  ...crew.map((name, i) => ({ group: 'crew', name, file: `${330 + i * 10}-crew-${name}.png`, cols: 52 }))
+  { group: 'swimming', name: 'swimming', file: '030-new-session-hero.png', cols: 96, opening: 3.5 },
+  ...faces.map((name, i) => ({
+    group: 'faces',
+    name,
+    file: '020-expressions.png',
+    cell: i,
+    cols: 64,
+    opening: 0.5,
+    closeNeck: true
+  })),
+  ...crew.map((name, i) => ({
+    group: 'crew',
+    name,
+    file: `${330 + i * 10}-crew-${name}.png`,
+    cols: 56,
+    rows: 26,
+    opening: 3.5
+  }))
 ]
 
-// A character cell is about twice as tall as it is wide.
+// Ink from faint to dense, as in the hammerhead. A character cell is about twice as tall as wide.
+const ramp = ' .,:-=+*#%@'
 const CELL_ASPECT = 0.5
 // Ink is how dark a pixel is, from 0 (white) to 1 (black). The line is black; fills are gray.
 const WHITE = 238
 const BLACK = 26
-const LINE = 0.88
-const FILL = 0.22
+const LINE = 0.8
+// The white around the drawing is lighter than this; a fill or the edge of a line is not.
+const PAPER = 0.15
+// The darkest fill the pictures use.
+const DARKEST_FILL = 0.7
 
 function inkOf(picture, region) {
   const { x, y, width, height } = region
@@ -56,14 +90,106 @@ function inkOf(picture, region) {
   return { ink, width, height }
 }
 
-/** The box around everything drawn, so the characters start at the drawing and not at the canvas. */
-function trim({ ink, width, height }) {
+/** Joins the two ends of the lowest lines with a stroke, so a face's open neck encloses the head. */
+function closeNeck({ ink, width }, thickness) {
+  let bottom = -1
+  for (let i = ink.length - 1; i >= 0 && bottom < 0; i--) if (ink[i] >= LINE) bottom = Math.floor(i / width)
+  if (bottom < 0) return
+  let left = width
+  let right = -1
+  const top = Math.max(bottom - thickness, 0)
+  for (let y = top; y <= bottom; y++) {
+    for (let x = 0; x < width; x++) {
+      if (ink[y * width + x] < LINE) continue
+      if (x < left) left = x
+      if (x > right) right = x
+    }
+  }
+  for (let y = top; y <= bottom; y++) for (let x = left; x <= right; x++) ink[y * width + x] = 1
+}
+
+/**
+ * For each pixel, the distance in pixels to the nearest pixel where `from` holds: two sweeps,
+ * down and right, then up and left.
+ */
+function distanceFrom(from, width, height) {
+  const distance = new Float32Array(width * height)
+  for (let i = 0; i < distance.length; i++) distance[i] = from(i) ? 0 : 1e9
+  const DIAGONAL = Math.SQRT2
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x
+      let best = distance[i]
+      if (x > 0) best = Math.min(best, distance[i - 1] + 1)
+      if (y > 0) {
+        best = Math.min(best, distance[i - width] + 1)
+        if (x > 0) best = Math.min(best, distance[i - width - 1] + DIAGONAL)
+        if (x < width - 1) best = Math.min(best, distance[i - width + 1] + DIAGONAL)
+      }
+      distance[i] = best
+    }
+  }
+  for (let y = height - 1; y >= 0; y--) {
+    for (let x = width - 1; x >= 0; x--) {
+      const i = y * width + x
+      let best = distance[i]
+      if (x < width - 1) best = Math.min(best, distance[i + 1] + 1)
+      if (y < height - 1) {
+        best = Math.min(best, distance[i + width] + 1)
+        if (x < width - 1) best = Math.min(best, distance[i + width + 1] + DIAGONAL)
+        if (x > 0) best = Math.min(best, distance[i + width - 1] + DIAGONAL)
+      }
+      distance[i] = best
+    }
+  }
+  return distance
+}
+
+/**
+ * How far each pixel of the figure lies from the white around the drawing, in pixels; 0 for that
+ * white itself. The white around the drawing is what a disc of radius `opening` can sweep when it
+ * starts at the picture's edges and stays on pale pixels: it does not enter the figure through a
+ * gap in the outline, an open neck or the space between two tentacles.
+ */
+function depthOf({ ink, width, height }, opening) {
+  const clearance = distanceFrom((i) => ink[i] >= PAPER, width, height)
+  const swept = new Uint8Array(width * height)
+  const queue = []
+  const reach = (i) => {
+    if (swept[i] || clearance[i] <= opening) return
+    swept[i] = 1
+    queue.push(i)
+  }
+  for (let x = 0; x < width; x++) {
+    reach(x)
+    reach((height - 1) * width + x)
+  }
+  for (let y = 0; y < height; y++) {
+    reach(y * width)
+    reach(y * width + width - 1)
+  }
+  while (queue.length) {
+    const i = queue.pop()
+    const x = i % width
+    if (x > 0) reach(i - 1)
+    if (x < width - 1) reach(i + 1)
+    if (i >= width) reach(i - width)
+    if (i < width * (height - 1)) reach(i + width)
+  }
+  // The disc's center stayed `opening` away from the drawing; the disc itself reached this far.
+  const fromSwept = distanceFrom((i) => swept[i] === 1, width, height)
+  return distanceFrom((i) => ink[i] < PAPER && fromSwept[i] <= opening, width, height)
+}
+
+function toCharacters(image, { cols, rows: mostRows, opening }, thickness) {
+  const { ink, width, height } = image
+  const depth = depthOf(image, thickness * opening)
   let left = width
   let top = height
   let right = -1
   let bottom = -1
-  for (let i = 0; i < ink.length; i++) {
-    if (ink[i] < FILL) continue
+  for (let i = 0; i < depth.length; i++) {
+    if (!depth[i]) continue
     const x = i % width
     const y = (i - x) / width
     if (x < left) left = x
@@ -72,178 +198,104 @@ function trim({ ink, width, height }) {
     if (y > bottom) bottom = y
   }
   if (right < 0) throw new Error('nothing is drawn in this region')
-  return { left, top, right, bottom }
-}
 
-/**
- * Thins the black line to one pixel (Zhang and Suen's thinning), so a stroke lands in one row of
- * cells however thick it was drawn. Returns 1 where the thinned line runs.
- */
-function thin({ ink, width, height }) {
-  const on = new Uint8Array(width * height)
-  for (let i = 0; i < ink.length; i++) on[i] = ink[i] >= LINE ? 1 : 0
-  const clear = []
-  for (let changed = true; changed;) {
-    changed = false
-    for (const first of [true, false]) {
-      clear.length = 0
-      for (let y = 1; y < height - 1; y++) {
-        for (let x = 1; x < width - 1; x++) {
+  // A tall drawing takes fewer columns, so every drawing of a group fits the same height.
+  const tallest = mostRows ? Math.floor((mostRows * (right - left + 1)) / (CELL_ASPECT * (bottom - top + 1))) : cols
+  cols = Math.min(cols, tallest)
+  const cellWidth = (right - left + 1) / cols
+  const cellHeight = cellWidth / CELL_ASPECT
+  const rows = Math.ceil((bottom - top + 1) / cellHeight)
+  // A line this deep in the figure is not its outline: it is drawn inside the figure.
+  const inside = thickness * 1.5
+
+  const cells = []
+  let deepest = 0
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const x0 = Math.round(left + col * cellWidth)
+      const x1 = Math.min(Math.round(left + (col + 1) * cellWidth), width)
+      const y0 = Math.round(top + row * cellHeight)
+      const y1 = Math.min(Math.round(top + (row + 1) * cellHeight), height)
+      let count = 0
+      let figure = 0
+      let depthSum = 0
+      let fill = 0
+      let fillCount = 0
+      let line = 0
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          count++
           const i = y * width + x
-          if (!on[i]) continue
-          const n = on[i - width]
-          const ne = on[i - width + 1]
-          const e = on[i + 1]
-          const se = on[i + width + 1]
-          const s = on[i + width]
-          const sw = on[i + width - 1]
-          const w = on[i - 1]
-          const nw = on[i - width - 1]
-          const neighbours = n + ne + e + se + s + sw + w + nw
-          if (neighbours < 2 || neighbours > 6) continue
-          const ring = [n, ne, e, se, s, sw, w, nw, n]
-          let steps = 0
-          for (let k = 0; k < 8; k++) if (!ring[k] && ring[k + 1]) steps++
-          if (steps !== 1) continue
-          if (first ? n * e * s || e * s * w : n * e * w || n * s * w) continue
-          clear.push(i)
+          if (!depth[i]) continue
+          figure++
+          depthSum += depth[i]
+          if (ink[i] < LINE) {
+            fill += ink[i]
+            fillCount++
+          } else if (depth[i] > inside) line++
         }
       }
-      for (const i of clear) on[i] = 0
-      if (clear.length) changed = true
+      const cell = {
+        cover: count ? figure / count : 0,
+        depth: figure ? depthSum / figure : 0,
+        fill: fillCount ? fill / fillCount : 0,
+        line: count ? line / count : 0
+      }
+      if (cell.cover >= 0.5) deepest = Math.max(deepest, cell.depth)
+      cells.push(cell)
     }
   }
-  return on
-}
-
-/**
- * Finds what is drawn solid black instead of as a line: an eye, a dark cap. A pixel is solid when
- * black reaches further around it than a line is thick. Returns 1 for those pixels.
- */
-function solids({ ink, width, height }, thinned) {
-  let black = 0
-  let length = 0
-  for (let i = 0; i < ink.length; i++) {
-    if (ink[i] >= LINE) black++
-    if (thinned[i]) length++
-  }
-  // Black area over the thinned line's length is about the thickness of the line.
-  const reach = Math.max(2, Math.round((0.8 * black) / Math.max(length, 1)))
-  const rows = new Uint8Array(width * height)
-  for (let y = 0; y < height; y++) {
-    let run = 0
-    for (let x = 0; x < width; x++) {
-      run = ink[y * width + x] >= LINE ? run + 1 : 0
-      // A run of 2 * reach + 1 black pixels ending here is centered `reach` pixels back.
-      if (run > 2 * reach) rows[y * width + x - reach] = 1
-    }
-  }
-  const solid = new Uint8Array(width * height)
-  for (let x = 0; x < width; x++) {
-    let run = 0
-    for (let y = 0; y < height; y++) {
-      run = rows[y * width + x] ? run + 1 : 0
-      if (run > 2 * reach) solid[(y - reach) * width + x] = 1
-    }
-  }
-  return solid
-}
-
-function toCharacters(image, cols) {
-  const { ink, width } = image
-  const box = trim(image)
-  const thinned = thin(image)
-  const solid = solids(image, thinned)
-  const cellWidth = (box.right - box.left + 1) / cols
-  const cellHeight = cellWidth / CELL_ASPECT
-  const rows = Math.ceil((box.bottom - box.top + 1) / cellHeight)
-  // A stroke counts in a cell when the thinned line runs through a good part of it.
-  const enough = cellWidth * 0.45
 
   const lines = []
   for (let row = 0; row < rows; row++) {
     let text = ''
     for (let col = 0; col < cols; col++) {
-      const x0 = Math.round(box.left + col * cellWidth)
-      const x1 = Math.round(box.left + (col + 1) * cellWidth)
-      const y0 = Math.round(box.top + row * cellHeight)
-      const y1 = Math.min(Math.round(box.top + (row + 1) * cellHeight), image.height)
-      let count = 0
-      let core = 0
-      let tone = 0
-      let gray = 0
-      const run = []
-      for (let y = y0; y < y1; y++) {
-        for (let x = x0; x < x1; x++) {
-          count++
-          const value = ink[y * width + x]
-          if (value < LINE) {
-            tone += value
-            gray++
-          }
-          if (solid[y * width + x]) core++
-          if (thinned[y * width + x]) run.push([x - x0, y - y0])
-        }
+      const cell = cells[row * cols + col]
+      if (cell.cover < 0.12) {
+        text += ' '
+        continue
       }
-      const fill = gray ? tone / gray : 0
-      if (core / count >= 0.1) text += '@'
-      else if (run.length >= enough) text += stroke(run, y1 - y0)
-      else if (fill < 0.1) text += ' '
-      else if (fill < 0.26) text += '.'
-      else if (fill < 0.5) text += ':'
-      else if (fill < 0.66) text += '+'
-      else text += '#'
+      const volume = 0.18 + 0.82 * Math.min(cell.depth / deepest, 1) ** 0.6
+      const tone = 0.7 + 0.3 * Math.min(cell.fill / DARKEST_FILL, 1)
+      const body = cell.cover * volume * tone
+      // A line through half a cell stands well above the fill around it.
+      const level = Math.min(body + 0.45 * Math.min(cell.line * 2.2, 1), 1)
+      text += ramp[Math.max(1, Math.min(ramp.length - 1, Math.round(level * (ramp.length - 1))))]
     }
-    lines.push(single(text).replace(/\s+$/, ''))
+    lines.push(text.replace(/\s+$/, ''))
   }
   while (lines.length && !lines[0]) lines.shift()
   while (lines.length && !lines.at(-1)) lines.pop()
-  return lines.join('\n')
+  const indent = Math.min(...lines.filter(Boolean).map((line) => line.length - line.trimStart().length))
+  return lines.map((line) => line.slice(indent)).join('\n')
 }
 
-/**
- * A slanted or upright line often crosses two or three cells of a row, which draws it double.
- * Keeps the middle stroke of each such run, so the line is one character wide.
- */
-function single(text) {
-  return text.replace(/\/{2,}|\\{2,}|\|{2,}/g, (run) => {
-    const keep = (run.length - 1) >> 1
-    return ' '.repeat(keep) + run[0] + ' '.repeat(run.length - 1 - keep)
-  })
-}
-
-/** The character for a cell the line passes through: the stroke that runs the line's way. */
-function stroke(run, cellHeight) {
-  let meanX = 0
-  let meanY = 0
-  for (const [x, y] of run) {
-    meanX += x
-    meanY += y
+const pictures = new Map()
+function read(file) {
+  if (!pictures.has(file)) {
+    const picture = readLuminance(join(source, file))
+    for (const box of frowns[file] ?? []) flipBox(picture, box)
+    pictures.set(file, picture)
   }
-  meanX /= run.length
-  meanY /= run.length
-  let xx = 0
-  let yy = 0
-  let xy = 0
-  for (const [x, y] of run) {
-    xx += (x - meanX) ** 2
-    yy += (y - meanY) ** 2
-    xy += (x - meanX) * (y - meanY)
-  }
-  const angle = ((0.5 * Math.atan2(2 * xy, xx - yy) * 180) / Math.PI + 180) % 180
-  const height = meanY / cellHeight
-  if (angle < 24 || angle > 156) return height > 0.62 ? '_' : height < 0.3 ? '"' : '-'
-  if (angle > 66 && angle < 114) return '|'
-  // Image y grows downward: an angle below 90 runs down to the right.
-  return angle < 90 ? '\\' : '/'
+  return pictures.get(file)
 }
 
 const result = {}
 for (const drawing of drawings) {
-  const picture = readLuminance(join(source, drawing.file))
-  if (drawing.smile) flipBox(picture, drawing.smile)
+  const picture = read(drawing.file)
   const region = { x: 0, y: 0, width: picture.width, height: picture.height }
-  const text = toCharacters(inkOf(picture, region), drawing.cols)
+  if (drawing.cell !== undefined) {
+    const row = Math.floor(drawing.cell / 3)
+    region.width = Math.floor(picture.width / 3)
+    region.x = (drawing.cell % 3) * region.width
+    region.y = FACE_ROWS[row]
+    region.height = FACE_ROWS[row + 1] - region.y
+  }
+  // The pictures draw one even line, about this many pixels thick.
+  const thickness = Math.round(picture.width / 130)
+  const image = inkOf(picture, region)
+  if (drawing.closeNeck) closeNeck(image, thickness)
+  const text = toCharacters(image, drawing, thickness)
   if (drawing.group === drawing.name) result[drawing.name] = text
   else (result[drawing.group] ??= {})[drawing.name] = text
   if (print === drawing.name || print === 'all') console.log(`\n--- ${drawing.name}\n${text}`)
@@ -252,7 +304,7 @@ for (const drawing of drawings) {
 if (!print) {
   writeFileSync(
     output,
-    `// Generated by scripts/bytebite-ascii.mjs from the raw pictures. Do not edit.\n\n/** Drawings in characters: ByteBite swimming, and each member of the crew. */\nexport const bytebiteAscii = ${JSON.stringify(result, null, 2)} as const\n`
+    `// Generated by scripts/bytebite-ascii.mjs from the raw pictures. Do not edit.\n\n/** Drawings in characters: ByteBite swimming, ByteBite's faces, and each member of the crew. */\nexport const bytebiteAscii = ${JSON.stringify(result, null, 2)} as const\n`
   )
   console.log(`${drawings.length} drawings written`)
 }

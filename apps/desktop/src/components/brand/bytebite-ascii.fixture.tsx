@@ -1,7 +1,6 @@
-// Design (pending, GEN-270): the ByteBite drawings as characters, for the owner to judge against
-// the pictures in bytebite-art.fixture.tsx. New session with each kind of drawing and the empty
-// Projects section, then the sheets: ByteBite's faces, composed by hand; the crew, converted from
-// the pictures; and three of the crew drawn by hand.
+// Design (pending, GEN-270): the ByteBite drawings as characters, in the manner of the ASCII
+// hammerhead, for the owner to judge against the pictures in bytebite-art.fixture.tsx. New session
+// and the empty Projects section, then the two sheets: ByteBite's faces and the crew.
 import type { ReactNode } from 'react'
 import { PlusIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
@@ -13,23 +12,18 @@ import { defineFixture } from '@/fixtures/define-fixture'
 import { SidebarFrame } from '@/fixtures/sidebar-frame'
 import { AsciiDrawing } from './ascii-drawing'
 import { bytebiteAscii } from './bytebite-ascii'
-import { bytebiteFaces, type ByteBiteExpression } from './bytebite-faces'
-import { crewSketches } from './crew-sketches'
 
 /** The same frame as the New session fixture, so the two can be compared. */
-function NewSession({ text }: { text: string }) {
-  return (
+export const newSession = defineFixture({
+  render: () => (
     <div className="flex h-150 w-200 flex-col bg-chat-canvas">
-      <NewSessionDemo location={gitProject} art={<AsciiDrawing text={text} size="hero" className="self-center" />} />
+      <NewSessionDemo
+        location={gitProject}
+        art={<AsciiDrawing text={bytebiteAscii.swimming} size="hero" className="self-center" />}
+      />
     </div>
   )
-}
-
-/** The face composed by hand, where the ASCII hammerhead is today. */
-export const newSessionFace = defineFixture({ render: () => <NewSession text={bytebiteFaces.happy} /> })
-
-/** The whole shark, converted from the picture. */
-export const newSessionSwimming = defineFixture({ render: () => <NewSession text={bytebiteAscii.swimming} /> })
+})
 
 export const emptyProjects = defineFixture({
   render: () => (
@@ -42,7 +36,10 @@ export const emptyProjects = defineFixture({
           </IconButton>
         }
       >
-        <ProjectsEmpty onAddProject={() => undefined} art={<AsciiDrawing text={bytebiteFaces.happy} size="mark" />} />
+        <ProjectsEmpty
+          onAddProject={() => undefined}
+          art={<AsciiDrawing text={bytebiteAscii.faces.happy} size="mark" />}
+        />
       </SessionSection>
     </SidebarFrame>
   )
@@ -61,7 +58,9 @@ function Drawing({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-const expressionNames: Record<ByteBiteExpression, string> = {
+type Face = keyof typeof bytebiteAscii.faces
+
+const faceNames: Record<Face, string> = {
   neutral: 'Neutral',
   happy: 'Happy',
   focused: 'Focused',
@@ -73,22 +72,22 @@ const expressionNames: Record<ByteBiteExpression, string> = {
   asleep: 'Asleep'
 }
 
-const expressions = Object.keys(expressionNames) as ByteBiteExpression[]
-
 /** Each face at the size it would have beside an empty surface's title. */
 export const faces = defineFixture({
   render: () => (
     <Sheet>
-      {expressions.map((expression) => (
-        <Drawing key={expression} label={expressionNames[expression]}>
-          <AsciiDrawing text={bytebiteFaces[expression]} size="mark" />
+      {(Object.keys(faceNames) as Face[]).map((face) => (
+        <Drawing key={face} label={faceNames[face]}>
+          <AsciiDrawing text={bytebiteAscii.faces[face]} size="mark" />
         </Drawing>
       ))}
     </Sheet>
   )
 })
 
-const crewNames: Record<keyof typeof bytebiteAscii.crew, string> = {
+type CrewMember = keyof typeof bytebiteAscii.crew
+
+const crewNames: Record<CrewMember, string> = {
   bala: 'Bala · whale shark',
   thres: 'Thres · thresher shark',
   reef: 'Reef · reef shark',
@@ -100,34 +99,12 @@ const crewNames: Record<keyof typeof bytebiteAscii.crew, string> = {
   nori: 'Nori · seahorse'
 }
 
-const crewMembers = Object.keys(crewNames) as (keyof typeof bytebiteAscii.crew)[]
-
 export const crew = defineFixture({
   render: () => (
     <Sheet>
-      {crewMembers.map((member) => (
+      {(Object.keys(crewNames) as CrewMember[]).map((member) => (
         <Drawing key={member} label={crewNames[member]}>
           <AsciiDrawing text={bytebiteAscii.crew[member]} size="mark" />
-        </Drawing>
-      ))}
-    </Sheet>
-  )
-})
-
-const sketchNames: Record<keyof typeof crewSketches, string> = {
-  puff: 'Puff · pufferfish',
-  manta: 'Manta · manta ray',
-  kali: 'Kali · octopus'
-}
-
-const sketched = Object.keys(sketchNames) as (keyof typeof crewSketches)[]
-
-export const crewByHand = defineFixture({
-  render: () => (
-    <Sheet>
-      {sketched.map((member) => (
-        <Drawing key={member} label={sketchNames[member]}>
-          <AsciiDrawing text={crewSketches[member]} size="mark" />
         </Drawing>
       ))}
     </Sheet>
