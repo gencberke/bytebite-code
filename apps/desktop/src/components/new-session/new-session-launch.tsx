@@ -1,5 +1,6 @@
 import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
-import { useRef, type ReactNode, type RefObject } from 'react'
+import { useRef, useState, type ReactNode, type RefObject } from 'react'
+import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { OceanScene } from '@/components/brand/ocean-scene'
 import type { LaunchLocationView } from './new-session-view'
 
@@ -9,7 +10,10 @@ type NewSessionLaunchProps = {
   /** Whether Git status is known. Defaults to the fixture behavior. */
   gitKnown?: boolean
   notice?: ReactNode
-  /** What stands above the greeting. Defaults to open water, where ByteBite swims in the scene. */
+  /**
+   * What stands above the greeting. Defaults to open water, where ByteBite swims in the scene, or
+   * the Turn sketch where the scene cannot be drawn.
+   */
   art?: ReactNode
   /**
    * What fills the canvas behind everything, given the greeting and composer to keep clear of.
@@ -30,6 +34,8 @@ export function NewSessionLaunch({
   backdrop
 }: NewSessionLaunchProps) {
   const quiet = useRef<HTMLDivElement>(null)
+  // Where the scene cannot be drawn, the glow and the Turn sketch it replaced come back (D-68).
+  const [sceneDrawn, setSceneDrawn] = useState(true)
   return (
     <div
       data-slot="new-session"
@@ -39,11 +45,20 @@ export function NewSessionLaunch({
         {backdrop ? (
           backdrop(quiet)
         ) : (
-          <OceanScene quiet={quiet} fallback={<div className="new-session-glow size-full" />} />
+          <OceanScene
+            quiet={quiet}
+            fallback={<div className="new-session-glow size-full" />}
+            onUnavailable={() => setSceneDrawn(false)}
+          />
         )}
       </div>
       <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center gap-8 pt-12 pb-24">
-        {art ?? <div className="h-40 shrink-0" />}
+        {art ??
+          (sceneDrawn || backdrop ? (
+            <div className="h-40 shrink-0" />
+          ) : (
+            <HammerheadArt size="hero" className="-mb-2 max-w-full self-center overflow-hidden" />
+          ))}
         <div ref={quiet} className="flex flex-col gap-8">
           <div className="flex flex-col items-center gap-1 text-center">
             <p className="text-sm text-chat-foreground-faint">Welcome back</p>

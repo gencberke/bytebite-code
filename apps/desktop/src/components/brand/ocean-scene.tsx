@@ -50,6 +50,8 @@ type OceanSceneProps = {
   onFrame?: (frame: OceanFrame) => void
   /** Shown instead where WebGL 2 is unavailable or its context cannot be restored. */
   fallback?: ReactNode
+  /** Told once when the scene gives way to `fallback`, so a surface can restore what it replaced. */
+  onUnavailable?: () => void
   className?: string
 }
 
@@ -322,6 +324,7 @@ export function OceanScene({
   moment,
   onFrame,
   fallback,
+  onUnavailable,
   className
 }: OceanSceneProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -364,6 +367,12 @@ export function OceanScene({
   useEffect(() => {
     stageRef.current?.update(settingsRef.current)
   }, [moving, framesPerSecond, always, water, quiet, start])
+
+  const onUnavailableRef = useRef(onUnavailable)
+  onUnavailableRef.current = onUnavailable
+  useEffect(() => {
+    if (!available) onUnavailableRef.current?.()
+  }, [available])
 
   if (!available) return fallback ?? null
   return (

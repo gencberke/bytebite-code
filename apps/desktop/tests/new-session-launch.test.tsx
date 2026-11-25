@@ -138,6 +138,9 @@ test('New session keeps live project and provider actions in the composer withou
       composer.querySelector<HTMLButtonElement>('[data-slot="composer-run-controls"] [aria-label^="Model and options"]')!
     assert.equal(composer.querySelector('[aria-label="Provider"]'), null)
     assert.equal(launch.querySelector('h1')?.textContent, 'What should we work on?')
+    // Without WebGL 2 (as in this DOM) the ocean scene gives way to the glow and the Turn sketch.
+    assert.ok(launch.querySelector('.new-session-glow'), 'the glow stands in for the scene')
+    assert.ok(launch.querySelector('[data-slot="hammerhead-art"]'), 'the Turn sketch comes back')
     assert.match(launch.textContent ?? '', /Welcome back/)
     assert.equal(message.placeholder, 'Describe a task or ask a question')
     assert.equal(window.document.activeElement, message, 'ready launch keeps the input focused')
