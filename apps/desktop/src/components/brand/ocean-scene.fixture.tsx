@@ -57,8 +57,8 @@ export const moving = defineFixture({ render: () => <Frame moving always /> })
 export const movingWithPreferences = defineFixture({ render: () => <Frame moving /> })
 
 /**
- * The quiet zone under the greeting and the composer: centered on them and a little larger than the
- * composer's column. The drawing's place above the greeting stays open for ByteBite.
+ * The quiet zone New session's greeting and composer give the cost measurement in its window:
+ * middle in shares of the canvas, half sizes in CSS pixels.
  */
 const CALM = { x: 0.5, y: 0.64, width: 500, height: 135 }
 
@@ -121,24 +121,23 @@ type BehindProps = {
   moment?: number
 }
 
-/** The scene in place of the glow and dot grid; the greeting and composer stay. */
+/** New session as the app shows it, with the scene's settings chosen here. */
 function BehindNewSession({ moving = false, water, moment = 0 }: BehindProps) {
   const readout = useReadout()
   return (
     <div className="relative flex h-150 w-240 flex-col bg-chat-canvas">
       <NewSessionDemo
         location={gitProject}
-        art={<div className="h-40" />}
-        backdrop={
+        backdrop={(quiet) => (
           <OceanScene
             moving={moving}
             always={moving}
             water={water}
-            calm={CALM}
+            quiet={quiet}
             moment={moment}
             onFrame={readout.onFrame}
           />
-        }
+        )}
       />
       <p ref={readout.ref} data-slot="ocean-readout" hidden />
     </div>

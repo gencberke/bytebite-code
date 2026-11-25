@@ -1,6 +1,6 @@
 // Fixture support: the empty session view wired to local state, so the pickers respond in the
 // gallery. Screens wire it to the engine instead.
-import { useState, type ReactNode } from 'react'
+import { useState, type ReactNode, type RefObject } from 'react'
 import { ComposerDemo } from '@/components/composer/composer-demo'
 import { NewSessionLaunch, newSessionPlaceholder } from './new-session-launch'
 import { instances, projectList } from './new-session-samples'
@@ -14,7 +14,7 @@ export type NewSessionDemoProps = {
   open?: 'project' | 'provider' | 'workspace' | 'base-branch'
   workspace?: WorkspaceChoice
   art?: ReactNode
-  backdrop?: ReactNode
+  backdrop?: (quiet: RefObject<HTMLElement | null>) => ReactNode
 }
 
 export function NewSessionDemo(props: NewSessionDemoProps) {

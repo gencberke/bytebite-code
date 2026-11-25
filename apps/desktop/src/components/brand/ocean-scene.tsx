@@ -1,15 +1,13 @@
 // Design (prototype, GEN-271, GEN-272): the ocean seen from above, drawn in characters behind a
 // surface.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { cn } from '@/lib/class-names'
 import { motionReduced } from '@/lib/motion-preference'
-import { createOceanRenderer, type OceanCalm, type OceanLook, type OceanWater } from './ocean-renderer'
+import { createOceanRenderer, type OceanLook, type OceanRenderer, type OceanWater } from './ocean-renderer'
 import { oceanSprites } from './ocean-sprites'
 import { OCEAN_MOMENTS, placeSwimmers, swimmerBuffer } from './ocean-swimmers'
 
 export { OCEAN_MOMENTS } from './ocean-swimmers'
-
-export type { OceanCalm } from './ocean-renderer'
 
 /** What one drawn frame cost, for the prototype's readout. */
 export type OceanFrame = {
@@ -42,16 +40,24 @@ type OceanSceneProps = {
    */
   always?: boolean
   water?: OceanWaterDensity
-  /** Where to keep quiet, with its half-width and half-height in CSS pixels. */
-  calm?: OceanCalm
+  /**
+   * What the scene keeps quiet around, such as a greeting and its composer: wherever it is laid
+   * out over the canvas and however large it grows.
+   */
+  quiet?: RefObject<HTMLElement | null>
   /** Which of `OCEAN_MOMENTS` to show. Without it, each visit picks one. */
   moment?: number
   onFrame?: (frame: OceanFrame) => void
+  /** Shown instead where WebGL 2 is unavailable or its context cannot be restored. */
+  fallback?: ReactNode
   className?: string
 }
 
 /** The font size of the scene's characters, in CSS pixels: the `ascii-art` hero size. */
 const FONT_SIZE = 6
+
+/** How far past the quiet element the quiet reaches on every side, in CSS pixels. */
+const QUIET_MARGIN = 52
 
 /** A CSS color as red, green and blue from 0 to 1, whatever notation the theme uses. */
 function channels(color: string): [number, number, number] {
@@ -85,7 +91,7 @@ type OceanSettings = {
   framesPerSecond: number
   always: boolean
   water: OceanWaterDensity
-  calm: OceanCalm | undefined
+  quiet: RefObject<HTMLElement | null> | undefined
   /** Seconds of scene time the scene shows when it starts or its moment changes. */
   start: number
 }
@@ -95,15 +101,17 @@ type OceanStage = { update(settings: OceanSettings): void; dispose(): void }
 
 /**
  * Draws the scene on `canvas` and keeps it fitted, inked and moving as `settings` and the page
- * allow. Returns nothing where WebGL 2 is unavailable.
+ * allow. Returns nothing where WebGL 2 is unavailable, and calls `unavailable` if a lost context
+ * cannot be set up again.
  */
 function startOcean(
   canvas: HTMLCanvasElement,
   sprites: HTMLImageElement,
   initial: OceanSettings,
-  listener: () => ((frame: OceanFrame) => void) | undefined
+  listener: () => ((frame: OceanFrame) => void) | undefined,
+  unavailable: () => void
 ): OceanStage | undefined {
-  const renderer = createOceanRenderer(canvas, sprites)
+  let renderer: OceanRenderer | undefined = createOceanRenderer(canvas, sprites)
   if (!renderer) return undefined
 
   let settings = initial
@@ -119,19 +127,33 @@ function startOcean(
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
 
   const draw = () => {
+    if (!renderer) return
     const started = performance.now()
     renderer.draw(time, placeSwimmers(time, aspect, swimmers))
     frames++
     listener()?.({ ...renderer.grid(), scriptMs: performance.now() - started, frames, time })
   }
+  // The quiet zone follows the element over the canvas, in shares of the canvas for its middle and
+  // device pixels for its half sizes.
   const placeCalm = () => {
-    const { calm } = settings
-    renderer.setCalm(calm && { ...calm, width: calm.width * scale, height: calm.height * scale })
+    const element = settings.quiet?.current
+    if (!renderer) return
+    if (!element) return renderer.setCalm(undefined)
+    const box = canvas.getBoundingClientRect()
+    const around = element.getBoundingClientRect()
+    if (box.width < 1 || box.height < 1) return
+    renderer.setCalm({
+      x: (around.left + around.width / 2 - box.left) / box.width,
+      y: (around.top + around.height / 2 - box.top) / box.height,
+      width: (around.width / 2 + QUIET_MARGIN) * scale,
+      height: (around.height / 2 + QUIET_MARGIN) * scale
+    })
   }
   // Sized in whole device pixels, so every character lands on the pixel grid and stays sharp. The
   // exact device box is used where the browser gives one that agrees with the pixel ratio; an
   // emulated ratio, as in a capture, leaves it at the screen's own.
   const fit = (entry?: ResizeObserverEntry) => {
+    if (!renderer) return
     scale = window.devicePixelRatio || 1
     const box = canvas.getBoundingClientRect()
     let width = Math.round(box.width * scale)
@@ -150,6 +172,7 @@ function startOcean(
   }
 
   const shouldMove = () =>
+    renderer !== undefined &&
     settings.moving &&
     !document.hidden &&
     onScreen &&
@@ -180,13 +203,37 @@ function startOcean(
     } else halt()
   }
 
-  const resized = new ResizeObserver(([entry]) => fit(entry))
+  // One observer for the canvas and the quiet element, so a resize that moves both draws once.
+  const resized = new ResizeObserver((entries) => {
+    const own = entries.find((entry) => entry.target === canvas)
+    if (own) return fit(own)
+    placeCalm()
+    draw()
+  })
   try {
     resized.observe(canvas, { box: 'device-pixel-content-box' })
   } catch {
     // WebKit has no device-pixel box; the CSS box rounded to device pixels stands in.
     resized.observe(canvas)
   }
+  let observed = settings.quiet?.current ?? undefined
+  if (observed) resized.observe(observed)
+  // The system may take the GPU context back, as when it runs short of graphics memory; the scene
+  // waits for it and sets itself up again, or gives way to the fallback.
+  const lost = (event: Event) => {
+    event.preventDefault()
+    halt()
+    renderer = undefined
+  }
+  const restored = () => {
+    renderer = createOceanRenderer(canvas, sprites)
+    if (!renderer) return unavailable()
+    renderer.setWater(WATER[settings.water])
+    fit()
+    sync()
+  }
+  canvas.addEventListener('webglcontextlost', lost)
+  canvas.addEventListener('webglcontextrestored', restored)
   // A move to a display of another density changes the pixels but not the CSS box.
   let resolution = window.matchMedia(`(resolution: ${scale}dppx)`)
   const resolutionChanged = () => {
@@ -206,7 +253,7 @@ function startOcean(
   seen?.observe(canvas)
   // The theme changes the colors the scene is inked in; the Motion setting whether it moves.
   const themed = new MutationObserver(() => {
-    renderer.setLook(lookOf(canvas))
+    renderer?.setLook(lookOf(canvas))
     draw()
     sync()
   })
@@ -227,8 +274,14 @@ function startOcean(
     update(next) {
       const previous = settings
       settings = next
-      if (next.water !== previous.water) renderer.setWater(WATER[next.water])
-      if (next.calm !== previous.calm) placeCalm()
+      if (next.water !== previous.water) renderer?.setWater(WATER[next.water])
+      const element = next.quiet?.current ?? undefined
+      if (element !== observed) {
+        if (observed) resized.unobserve(observed)
+        if (element) resized.observe(element)
+        observed = element
+        placeCalm()
+      }
       if (next.start !== previous.start) time = next.start
       // A new rate takes effect from the next frame.
       if (next.framesPerSecond !== previous.framesPerSecond) halt()
@@ -245,7 +298,9 @@ function startOcean(
       window.removeEventListener('focus', sync)
       window.removeEventListener('blur', sync)
       reduced.removeEventListener('change', sync)
-      renderer.dispose()
+      canvas.removeEventListener('webglcontextlost', lost)
+      canvas.removeEventListener('webglcontextrestored', restored)
+      renderer?.dispose()
     }
   }
 }
@@ -255,16 +310,18 @@ function startOcean(
  * takes no pointer. It moves only while it is asked to, motion is not reduced (Settings,
  * Appearance, Motion; System follows the system's setting), the window is visible and focused,
  * and the canvas is on screen; otherwise it rests on its last frame and costs nothing. The scene
- * is set up once for its canvas; a change of props updates it in place.
+ * is set up once for its canvas; a change of props updates it in place. Where WebGL 2 is missing,
+ * or the system takes its context and cannot give it back, `fallback` shows instead.
  */
 export function OceanScene({
   moving = false,
   framesPerSecond = 12,
   always = false,
   water = 'medium',
-  calm,
+  quiet,
   moment,
   onFrame,
+  fallback,
   className
 }: OceanSceneProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -272,28 +329,29 @@ export function OceanScene({
   onFrameRef.current = onFrame
   const [visit] = useState(() => Math.floor(Math.random() * OCEAN_MOMENTS.length))
   const start = OCEAN_MOMENTS[(moment ?? visit) % OCEAN_MOMENTS.length] ?? OCEAN_MOMENTS[0]
-  // The calm zone by value, so a parent that rebuilds the object each render changes nothing.
-  const { x: calmX, y: calmY, width: calmWidth, height: calmHeight } = calm ?? {}
-  const calmZone = useMemo(
-    () =>
-      calmX === undefined || calmY === undefined || calmWidth === undefined || calmHeight === undefined
-        ? undefined
-        : { x: calmX, y: calmY, width: calmWidth, height: calmHeight },
-    [calmX, calmY, calmWidth, calmHeight]
+  // A page without WebGL 2 or resize observation shows the fallback from the start.
+  const [available, setAvailable] = useState(
+    () => typeof WebGL2RenderingContext !== 'undefined' && typeof ResizeObserver !== 'undefined'
   )
-  const settings: OceanSettings = { moving, framesPerSecond, always, water, calm: calmZone, start }
+  const settings: OceanSettings = { moving, framesPerSecond, always, water, quiet, start }
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const stageRef = useRef<OceanStage>(undefined)
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas || typeof ResizeObserver === 'undefined') return
+    if (!canvas) return
     let stopped = false
     const sheet = new Image()
     sheet.onload = () => {
       if (stopped) return
-      stageRef.current = startOcean(canvas, sheet, settingsRef.current, () => onFrameRef.current)
+      const unavailable = () => {
+        stageRef.current?.dispose()
+        stageRef.current = undefined
+        setAvailable(false)
+      }
+      stageRef.current = startOcean(canvas, sheet, settingsRef.current, () => onFrameRef.current, unavailable)
+      if (!stageRef.current) setAvailable(false)
     }
     sheet.src = oceanSprites.sheet
     return () => {
@@ -305,8 +363,9 @@ export function OceanScene({
 
   useEffect(() => {
     stageRef.current?.update(settingsRef.current)
-  }, [moving, framesPerSecond, always, water, calmZone, start])
+  }, [moving, framesPerSecond, always, water, quiet, start])
 
+  if (!available) return fallback ?? null
   return (
     <canvas
       ref={canvasRef}
