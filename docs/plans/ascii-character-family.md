@@ -432,7 +432,10 @@ Still open, each asked where it comes up and not before:
 
 ## Next step
 
-Step 1's look is settled: medium water, the scene in the Turn sketch's place
-(GEN-272). Step 2 (GEN-273) puts the still scene in New session, with its quiet
-zone placed from the real layout. The drawing steps are filed when their turn
-comes.
+Step 1's look is settled (GEN-272). Step 2 is built (GEN-273, D-68): the still
+scene behind New session, its quiet zone measured from the greeting and
+composer, context loss handled and the glow as the fallback. Steps 5, 6 and 8
+are pending fixture sheets for the owner: ByteBite's poses
+(`bytebite-poses.fixture.tsx`), the crew (`crew.fixture.tsx`) and three icon
+compositions (`icon-compositions.fixture.tsx`). Step 3, the measurement of
+movement in the packaged app, comes next.

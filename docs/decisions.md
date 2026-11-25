@@ -13,7 +13,7 @@ The linked entries carry the decision, its status and any later corrections.
 | Engine, shell and storage | [Rust (D-1)](#d-1-the-engine-is-written-in-rust), [desktop shell (D-2)](#d-2-desktop-shell-is-tauri-2-ui-is-react-tailwind-4-and-shadcn), [engine boundary (D-3)](#d-3-the-engine-is-a-ui-independent-core-behind-a-typed-protocol), [SQLite (D-14)](#d-14-sqlite-for-local-durable-storage) |
 | Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-64)](#d-64-a-provider-runtime-outlives-its-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access), [consolidation before M2 (D-62)](#d-62-daily-one-session-work-is-consolidated-before-m2) |
 | Provider setup and work controls | [Claude integration (D-44)](#d-44-claude-code-integration-modes-and-sign-in), [queue (D-51)](#d-51-queued-work-pauses-on-stop-and-recovery), [provider login (D-52)](#d-52-a-provider-login-belongs-to-its-configuration-directory), [versions and updates (D-54)](#d-54-provider-versions-follow-t3-code) |
-| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade), [transparency levels without Liquid Glass (D-66)](#d-66-retire-liquid-glass-and-keep-three-transparency-levels), [Codex icon family (D-67)](#d-67-codexs-icon-family-replaces-lucide) |
+| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade), [transparency levels without Liquid Glass (D-66)](#d-66-retire-liquid-glass-and-keep-three-transparency-levels), [Codex icon family (D-67)](#d-67-codexs-icon-family-replaces-lucide), [ocean scene (D-68)](#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session) |
 | Implementation, checks and evidence | [Real-app-first (D-42)](#d-42-real-application-first-development-and-two-stage-recovery), [completion (D-48)](#d-48-agents-carry-work-to-the-end-the-owner-tries-the-app), [evidence (D-49)](#d-49-evidence-is-three-lines-in-the-issue), [T3 Code default (D-50)](#d-50-t3-code-is-the-default-for-unspecified-behavior), [hardening and mock retirement (D-56)](#d-56-hardening-round-choices-before-the-critique), [standing live runs (D-63)](#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission) |
 
 ## D-1: The engine is written in Rust
@@ -1500,3 +1500,30 @@ Owner, 2026-11-25 (GEN-265), after comparing every icon of the app with Codex's.
 Why: the owner prefers Codex's icons, and one family taken from one place keeps
 the app consistent while tokens, primitives and the system typeface stay as
 they are.
+
+## D-68: The ocean scene replaces the Turn sketch behind New session
+
+Status: accepted
+
+Owner, 2026-11-26, from the look pass's fixtures (GEN-272); amends D-57's New
+session canvas. Plan: [ByteBite's ASCII identity](plans/ascii-character-family.md).
+
+1. **The scene.** New session's background is the ocean seen from above, drawn
+   in characters on one canvas (`components/brand/ocean-scene.tsx`): water
+   light in `--ocean-water` at the `medium` density, and the crew and ByteBite
+   swimming in the monochrome ink. It replaces the glow, the dot grid and the
+   Turn sketch; ByteBite swims where the sketch stood. The canvas is for the
+   scene alone.
+2. **Quiet around the work.** The scene keeps a quiet zone around the greeting
+   and the composer, measured from their layout, so nothing swims under text.
+3. **Still until measured.** The scene is still, one of a few composed moments
+   per visit. Movement waits on the measurement and stop rule in the plan
+   (step 3) and, when on, follows the Motion setting.
+4. **Color.** The water's light is a second identity exception to "color is
+   for state", one token per theme used by the scene alone.
+5. **Fallback.** Where WebGL 2 is missing or its context cannot be restored,
+   the D-57 glow and dot grid show instead.
+
+Why: the owner wanted ByteBite's world behind the empty session rather than a
+picture of it, and a still scene costs one draw per resize or theme change.
+
