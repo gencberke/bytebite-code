@@ -68,7 +68,10 @@ table below when the change grows past that.
   change impact; full suites are not automatic. Avoid source-text assertions and
   tests that mirror implementation; regression tests must fail without the fix.
   Repeat checks only for changed inputs, failures or concrete unresolved risks.
-  `pnpm check --quick` is the everyday check and opens no windows. Native cases
+  `pnpm check --quick` is the everyday check and opens no windows. Agent shells
+  cap every Node process at a 4 GiB heap (`NODE_OPTIONS` in `.claude/settings.json`
+  and `.codex/config.toml`) so a test caught in a loop fails fast; never lift it
+  to make a run pass, and stop instead of rerunning a run that ran out of memory. Native cases
   open windows over the owner's work: run only the cases of the flow you
   changed, a few at most, and say so first; the full native run, a repeated run
   or the full `pnpm check` needs the owner's word or the owner saying they are

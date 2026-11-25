@@ -1,4 +1,7 @@
 {
+  "env": {
+    "NODE_OPTIONS": "--max-old-space-size=4096"
+  },
   "permissions": {
     "allow": [
       "mcp__plugin_design_linear__get_issue",

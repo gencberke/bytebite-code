@@ -2,6 +2,11 @@
 # The `linear` MCP server itself is defined in the user config. These entries
 # let the tracking workflow (docs/workflows/tracking.md) run without a prompt.
 
+# Every Node process an agent starts stops at a 4 GiB heap: a test caught in a
+# render loop fails fast instead of taking the machine's memory (2026-11-25).
+[shell_environment_policy]
+set = { NODE_OPTIONS = "--max-old-space-size=4096" }
+
 [mcp_servers.linear.tools.get_issue]
 approval_mode = "approve"
 
