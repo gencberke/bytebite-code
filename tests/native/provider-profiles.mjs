@@ -36,6 +36,25 @@ export const providerRow = (app, name, status) =>
     `${name} ${status ?? 'profile'} row`
   )
 
+async function finishAccountDialog(app, editor) {
+  await until(async () => {
+    if (!(await editor.isExisting())) return true
+    const close = editor.$('button=Done')
+    if (await close.isExisting()) {
+      await close.click()
+      return false
+    }
+    const later = editor.$('button=Finish later')
+    if (await later.isExisting()) {
+      const cancel = editor.$('button=Cancel sign-in')
+      if (await cancel.isExisting()) await cancel.click()
+      await later.click()
+      return false
+    }
+    return false
+  }, 'account dialog closed')
+}
+
 export async function addProfile(app, { name, home, provider = 'Codex' }) {
   await app.browser.$('button=Add account').click()
   const editor = dialog(app)
@@ -58,9 +77,11 @@ export async function addProfile(app, { name, home, provider = 'Codex' }) {
   assert.ok(changed, `Could not select instance provider ${provider}`)
   assert.equal(await editor.$(selector).getValue(), provider)
   await editor.$('[aria-label="Instance name"]').setValue(name)
+  const advanced = editor.$('summary=Advanced')
+  if (await advanced.isExisting()) await advanced.click()
   await editor.$('[aria-label="Configuration directory"]').setValue(home)
-  await editor.$('button=Save instance').click()
-  await editor.waitForExist({ reverse: true })
+  await editor.$('button[type="submit"]').click()
+  await finishAccountDialog(app, editor)
 }
 
 async function openMenu(browser, selector) {
@@ -112,16 +133,18 @@ export async function providerProfiles(app, capture) {
   await editor.waitForDisplayed()
   await capture('profile-add')
   await editor.$('[aria-label="Instance name"]').setValue('Work')
+  const advanced = editor.$('summary=Advanced')
+  if (await advanced.isExisting()) await advanced.click()
   await editor.$('[aria-label="Configuration directory"]').setValue('relative')
-  await editor.$('button=Save instance').click()
+  await editor.$('button[type="submit"]').click()
   await editor.$('[role="alert"]').waitForDisplayed()
   assert.match(await editor.$('[role="alert"]').getText(), /absolute provider configuration directory/)
   assert.equal(await editor.$('[aria-label="Instance name"]').getValue(), 'Work')
   assert.equal(await editor.$('[aria-label="Configuration directory"]').getValue(), 'relative')
   await capture('profile-save-error')
   await editor.$('[aria-label="Configuration directory"]').setValue(home)
-  await editor.$('button=Save instance').click()
-  await editor.waitForExist({ reverse: true })
+  await editor.$('button[type="submit"]').click()
+  await finishAccountDialog(app, editor)
   const binding = await (await providerRow(app, 'Work', 'ready')).getAttribute('data-provider-instance')
   assert.notEqual(binding, 'default')
   await closeProviders(app)

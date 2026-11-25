@@ -218,21 +218,25 @@ async function settle(browser) {
     const animations = document
       .getAnimations()
       .filter((animation) => animation.effect?.getTiming().iterations !== Infinity)
-    if (document.hidden) {
-      // A covered WebKit window can pause animation frames during a static capture.
-      for (const animation of animations) {
-        try {
-          animation.finish()
-        } catch {
-          /* Detached animation. */
-        }
+    for (const animation of animations) {
+      try {
+        animation.finish()
+      } catch {
+        /* Detached animation. */
       }
-      done()
-    } else {
-      Promise.all(animations.map((animation) => animation.finished.catch(() => {}))).then(() =>
-        requestAnimationFrame(() => requestAnimationFrame(done))
-      )
     }
+    if (document.hidden) {
+      done()
+      return
+    }
+    let finished = false
+    const finish = () => {
+      if (finished) return
+      finished = true
+      done()
+    }
+    setTimeout(finish, 150)
+    requestAnimationFrame(() => requestAnimationFrame(finish))
   })
 }
 

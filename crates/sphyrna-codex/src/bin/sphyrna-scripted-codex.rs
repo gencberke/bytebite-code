@@ -705,9 +705,10 @@ async fn main() {
                         if p["ephemeral"] == false { std::fs::write(dir.join(format!("conversation-{thread}")), workspace.to_string_lossy().as_bytes()).unwrap(); }
                         journal(&dir,"conversation-started",json!({"id":thread,"ephemeral":p["ephemeral"]}));
                         send(json!({"id":id,"result":{"thread":{"id":thread,"sessionId":thread,"cliVersion":"0.167.0","createdAt":0,"updatedAt":0,"cwd":workspace,"ephemeral":p["ephemeral"],"modelProvider":"openai","preview":"","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"modelProvider":"openai","model":p["model"],"cwd":workspace,"approvalPolicy":p["approvalPolicy"],"approvalsReviewer":"user","sandbox":if scenario=="modes-thread-conflict" {json!({"type":"dangerFullAccess"})} else {thread_sandbox.clone()}}})).await;
+                        let namespace_requests = !threads.is_empty();
                         threads.insert(thread.clone(), ScriptedThread {
                             workspace, thread_sandbox, turn: initial_turn.clone(),
-                            namespace_requests: attachments > 1, ..Default::default()
+                            namespace_requests, ..Default::default()
                         });
                         let turn = &initial_turn;
                         if dir.join("idle-output").exists() {
@@ -773,9 +774,10 @@ async fn main() {
                             response["result"]["thread"]["turns"] = json!([{"id":"old","status":"completed","items":[{"id":"old-item","type":"agentMessage","text":"x".repeat(8 * 1024 * 1024)}]}]);
                         }
                         attachments += 1;
+                        let namespace_requests = !threads.is_empty();
                         assert!(threads.insert(thread, ScriptedThread {
                             workspace, thread_sandbox, turn: initial_turn.clone(), resumed: true,
-                            namespace_requests: attachments > 1, ..Default::default()
+                            namespace_requests, ..Default::default()
                         }).is_none(), "resumed an already attached thread");
                         send(response).await;
                     },

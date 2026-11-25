@@ -19,7 +19,8 @@ export async function providerState(app) {
     async () => (await browser.$('[data-slot="provider-setup"]').getText()).includes('Checking Codex'),
     'automatic launch check'
   )
-  assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+  assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), false)
+  assert.equal(await browser.$('button[aria-label="Send"]').isEnabled(), false)
   await settings()
   await state('checking')
   assert.equal(await browser.$('button=Add account').isExisting(), true)
@@ -45,7 +46,8 @@ export async function providerState(app) {
   assert.match(await row().getText(), /scripted handshake failed/)
   await app.appearance('settings-failed-refresh')
   await close()
-  assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+  assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), false)
+  assert.equal(await browser.$('button[aria-label="Send"]').isEnabled(), false)
   assert.equal(await browser.$('textarea[aria-label="Message"]').getValue(), 'Keep this draft through a failed refresh')
   assert.match(await browser.$('[data-slot="provider-setup"]').getText(), /scripted handshake failed/)
   await app.appearance('launch-failed-refresh')
@@ -81,7 +83,8 @@ export async function providerState(app) {
     await app.appearance('settings-narrow')
     await resize(1280, 850)
     await close()
-    assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), true)
+    assert.equal(await browser.$('textarea[aria-label="Message"]').getProperty('readOnly'), false)
+    assert.equal(await browser.$('button[aria-label="Send"]').isEnabled(), false)
     assert.match(await browser.$('[data-slot="provider-setup"]').getText(), /Choose an existing workspace directory/)
   } finally {
     await rename(hidden, folder)
