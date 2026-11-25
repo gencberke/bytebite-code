@@ -5,6 +5,7 @@ use sphyrna_contracts::{
 };
 use sphyrna_provider::protocol::ProviderEvent;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 pub fn root(frame: &Value) -> bool {
     frame.get("parent_tool_use_id").is_some_and(Value::is_null)
@@ -36,13 +37,54 @@ fn counts(value: &Value) -> Option<TokenCounts> {
     counts.is_valid().then_some(counts)
 }
 
-#[derive(Default)]
+/// The context window size Claude reported for each model. Claude names it only in a Turn's
+/// final result, so the sizes outlive the Turn: later Turns show how full the window is from
+/// their first reply instead of only after they end.
+#[derive(Clone, Default)]
+pub struct ContextWindows(Arc<Mutex<HashMap<String, u32>>>);
+
+impl ContextWindows {
+    fn get(&self, model: &str) -> Option<u32> {
+        self.0.lock().unwrap().get(model).copied()
+    }
+
+    fn remember(&self, model: &str, window: u32) {
+        self.0.lock().unwrap().insert(model.into(), window);
+    }
+}
+
+/// The result's `modelUsage` entry for the model that replied. Its key can carry a context
+/// suffix (`claude-opus-5-5[1m]`); a lone entry is the model of a single-model Turn.
+fn reported_window(result: &Value, model: &str) -> Option<u32> {
+    let usage = result["modelUsage"].as_object()?;
+    let entry = usage
+        .get(model)
+        .or_else(|| {
+            usage.iter().find_map(|(key, entry)| {
+                (key.split('[').next() == Some(model)
+                    || entry["canonicalModel"].as_str() == Some(model))
+                .then_some(entry)
+            })
+        })
+        .or_else(|| (usage.len() == 1).then(|| usage.values().next()).flatten())?;
+    count(&entry["contextWindow"]).filter(|limit| *limit > 0)
+}
+
 pub struct Usage {
     context: Option<TurnContextUsage>,
     model: Option<String>,
+    windows: ContextWindows,
 }
 
 impl Usage {
+    pub fn new(windows: ContextWindows) -> Self {
+        Self {
+            context: None,
+            model: None,
+            windows,
+        }
+    }
+
     pub fn assistant(&mut self, message: &Value) -> Option<ProviderEvent> {
         let model = message["model"].as_str()?;
         if model == "<synthetic>" {
@@ -57,7 +99,7 @@ impl Usage {
             .and_then(|(input, output)| input.checked_add(output))
             .map(|used_tokens| TurnContextUsage {
                 used_tokens,
-                max_tokens: None,
+                max_tokens: self.windows.get(model),
             });
         self.model = Some(model.into());
         Some(ProviderEvent::UsageUpdated {
@@ -72,11 +114,14 @@ impl Usage {
     }
 
     pub fn reported_context_window(&self, result: &Value) -> Option<ProviderEvent> {
-        let mut context = self.context?;
         let model = self.model.as_ref()?;
-        context.max_tokens =
-            count(&result["modelUsage"][model]["contextWindow"]).filter(|limit| *limit > 0);
-        context.max_tokens?;
+        let window = reported_window(result, model)?;
+        self.windows.remember(model, window);
+        let mut context = self.context?;
+        if context.max_tokens == Some(window) {
+            return None;
+        }
+        context.max_tokens = Some(window);
         Some(ProviderEvent::UsageUpdated {
             usage: None,
             context: Some(context),
@@ -271,5 +316,38 @@ fn task_status(value: &Value) -> Option<TaskStatus> {
         "in_progress" => Some(TaskStatus::InProgress),
         "completed" => Some(TaskStatus::Completed),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn reply(model: &str) -> Value {
+        json!({"model": model, "usage": {"input_tokens": 100, "output_tokens": 20}})
+    }
+
+    fn context(event: Option<ProviderEvent>) -> Option<TurnContextUsage> {
+        match event? {
+            ProviderEvent::UsageUpdated { context, .. } => context,
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_later_turn_knows_the_window_from_its_first_reply() {
+        let windows = ContextWindows::default();
+        let mut first = Usage::new(windows.clone());
+        let opening = context(first.assistant(&reply("claude-opus-5-5"))).unwrap();
+        assert_eq!(opening.max_tokens, None);
+        let result = json!({"modelUsage": {"claude-opus-5-5[1m]": {"contextWindow": 1_000_000}}});
+        let settled = context(first.reported_context_window(&result)).unwrap();
+        assert_eq!(settled.max_tokens, Some(1_000_000));
+
+        let mut next = Usage::new(windows);
+        let opening = context(next.assistant(&reply("claude-opus-5-5"))).unwrap();
+        assert_eq!(opening.used_tokens, 120);
+        assert_eq!(opening.max_tokens, Some(1_000_000));
     }
 }

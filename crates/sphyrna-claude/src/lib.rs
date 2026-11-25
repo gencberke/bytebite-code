@@ -118,6 +118,7 @@ pub struct ClaudeProvider {
     home: Option<PathBuf>,
     prepared: Arc<Mutex<Option<Result<String, String>>>>,
     mode: Mode,
+    context_windows: turn_progress::ContextWindows,
 }
 impl ClaudeProvider {
     pub fn installed(search: ExecutableSearch) -> Self {
@@ -127,6 +128,7 @@ impl ClaudeProvider {
             home: None,
             prepared: Arc::new(Mutex::new(None)),
             mode: Mode::Manual,
+            context_windows: Default::default(),
         }
     }
     pub fn new(executable: PathBuf) -> Self {
@@ -139,6 +141,7 @@ impl ClaudeProvider {
             home: None,
             prepared: Arc::new(Mutex::new(None)),
             mode: Mode::Manual,
+            context_windows: Default::default(),
         }
     }
     pub fn with_mode(mut self, mode: Mode) -> Self {
@@ -662,6 +665,7 @@ impl Provider for ClaudeProvider {
             prompted: false,
             prompt_guard: None,
             verified_settings: None,
+            context_windows: self.context_windows.clone(),
         }))
     }
 }
@@ -677,6 +681,7 @@ struct AttachedRuntime {
     prompted: bool,
     prompt_guard: Option<sphyrna_provider::execution::PromptGuard>,
     verified_settings: Option<(ModelSelection, Mode)>,
+    context_windows: turn_progress::ContextWindows,
 }
 
 #[async_trait]
@@ -986,6 +991,7 @@ async fn read_turn(
         reference,
         catalog,
         verified_settings,
+        context_windows,
         ..
     } = attached;
     let ClaudeTurn {
@@ -1018,7 +1024,7 @@ async fn read_turn(
     let mut stopping = false;
     let mut deadline = None;
     let mut streams = stream::Streams::default();
-    let mut usage = turn_progress::Usage::default();
+    let mut usage = turn_progress::Usage::new(context_windows.clone());
     let mut tasks = turn_progress::Tasks::default();
     let mut tools: HashMap<String, (String, String, Option<ToolAction>)> = HashMap::new();
     let startup_deadline = Instant::now() + Duration::from_secs(15);
@@ -1365,7 +1371,7 @@ async fn read_turn(
                         submitted.clear();
                         streams = stream::Streams::default();
                         answered = false;
-                        usage = turn_progress::Usage::default();
+                        usage = turn_progress::Usage::new(context_windows.clone());
                         tasks = turn_progress::Tasks::default();
                         tools.clear();
                         permit_user_init = false;
