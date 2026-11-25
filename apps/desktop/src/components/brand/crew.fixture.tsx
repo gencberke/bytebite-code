@@ -1,6 +1,6 @@
 // Design (pending, GEN-271): the crew, each drawn once from its silhouette
 // (scripts/crew-silhouettes.mjs, drawn by scripts/crew-sketches.mjs) from the view that makes it
-// recognizable: seven from above, Lumo and Nori from the side. No faces. The owner judges each at
+// recognizable: seven from above, Lumo from the side. No faces. The owner judges each at
 // the `mark` size without its caption; `hero` shows the fine builds.
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AsciiDrawing } from './ascii-drawing'
@@ -16,8 +16,7 @@ const crewNames: Record<Member, string> = {
   bala: 'Bala, whale shark',
   thres: 'Thres, thresher shark',
   reef: 'Reef, reef shark',
-  lumo: 'Lumo, anglerfish',
-  nori: 'Nori, seahorse'
+  lumo: 'Lumo, anglerfish'
 }
 
 const members = Object.keys(crewNames) as Member[]

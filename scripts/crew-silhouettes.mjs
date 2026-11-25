@@ -396,47 +396,5 @@ function lumo() {
   }
 }
 
-/** Nori, seahorse, from the side: an upright S, a snout and a curled tail. */
-function nori() {
-  const spine = catmullRom(
-    [
-      [0.5, 0.36],
-      [0.47, 0.25],
-      [0.56, 0.1],
-      [0.55, -0.06],
-      [0.46, -0.18]
-    ],
-    8
-  )
-  const curl = []
-  for (let k = 0; k <= 30; k++) {
-    const angle = Math.PI + (k / 30) * 1.7 * Math.PI
-    const radius = 0.09 * (1 - 0.55 * (k / 30))
-    curl.push([0.53 + radius * Math.cos(angle), -0.2 + radius * Math.sin(angle)])
-  }
-  const body = stroke([...spine, ...curl.slice(1)], (t) =>
-    t < 0.45 ? 0.058 - 0.04 * (t / 0.45) ** 2 : 0.02 * (1 - t) + 0.008
-  )
-  const head = ellipse([0.53, 0.38], 0.07, 0.055, 24)
-  const snout = stroke(
-    [
-      [0.58, 0.37],
-      [0.7, 0.34]
-    ],
-    (t) => 0.018 - 0.004 * t
-  )
-  const crown = [
-    [0.5, 0.42],
-    [0.51, 0.47],
-    [0.54, 0.43]
-  ]
-  const dorsal = fin([0.46, 0.12], [0.39, 0.05], [0.47, 0.02], 0.01)
-  return {
-    view: 'side',
-    polygons: [body, head, snout, crown, dorsal],
-    eyes: [{ s: 0.54, n: 0.39, r: 0.016 }]
-  }
-}
-
 /** The crew in build order (the plan's table). */
-export const crew = { manta, tide, kali, puff, bala, thres, reef, lumo, nori }
+export const crew = { manta, tide, kali, puff, bala, thres, reef, lumo }

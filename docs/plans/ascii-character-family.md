@@ -289,7 +289,6 @@ proportions only.
 | Thres, thresher shark | from above, turning | A tail as long as the body | Yes |
 | Reef, reef shark | from above | Pointed snout, small, fin tips denser than the body | Yes |
 | Lumo, anglerfish | from the side | Round body, a lure on a stalk, a wide jaw | No: drawing only |
-| Nori, seahorse | from the side | An S-curve with a curled tail and a snout | No: drawing only |
 
 The order above is the build order. A member is done when the owner recognizes
 it at the `mark` size without its caption. The crew is the cast for Bots, which
@@ -416,6 +415,7 @@ Answered on 2026-11-26, from the look pass's pictures (GEN-272):
 - The Turn sketch leaves New session; the scene, with ByteBite swimming in it,
   takes its place. (An answer to keep the sketch came from a misunderstanding
   and was withdrawn the same day.)
+- Nori, the seahorse, leaves the crew: it does not fit the family.
 
 Still open, each asked where it comes up and not before:
 

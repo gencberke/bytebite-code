@@ -15,7 +15,7 @@ const CELL = { hero: 1 / 90, mark: 1 / 40 }
 const lines = { thres: { line: 'turn', angle: -0.1 } }
 
 /** Members drawn larger at the `mark` size, where their thin parts would otherwise break up. */
-const markScale = { thres: 1.3, nori: 1.7 }
+const markScale = { thres: 1.3 }
 
 function draw(shape, options, cell) {
   const posed = pose(shape, options)
@@ -45,7 +45,7 @@ writeFileSync(
 /**
  * The crew (pending, GEN-271), each from the view that makes it recognizable, in a fine build for
  * \`hero\` and a coarser one for \`mark\`. Build order: Manta, Tide, Kali, Puff, Bala, Thres, Reef,
- * then Lumo and Nori, seen from the side.
+ * then Lumo, seen from the side.
  */
 export const crewSketches = ${JSON.stringify(sketches, null, 2)} as const
 `
