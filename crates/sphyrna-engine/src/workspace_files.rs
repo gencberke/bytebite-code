@@ -101,6 +101,17 @@ impl WorkspaceReads {
         Ok(root)
     }
 
+    /// Drops what a deleted Session's reads remembered, so the map does not
+    /// grow with every Session that ever opened Files.
+    pub(super) fn forget(&self, session: &str) {
+        if let Ok(mut roots) = self.roots.lock() {
+            roots.retain(|(owner, _), _| owner != session);
+        }
+        if let Ok(mut cache) = self.continuations.lock() {
+            cache.retain(|item| item.identity.session != session);
+        }
+    }
+
     fn continuation(
         &self,
         token: &str,
@@ -155,6 +166,14 @@ impl WorkspaceReads {
 }
 
 impl Engine {
+    /// A read that finishes after its Session was deleted leaves nothing behind.
+    #[cfg(unix)]
+    fn fence_deleted(&self, session: &str, current: Option<&Binding>) {
+        if current.is_none() {
+            self.0.workspace_reads.forget(session);
+        }
+    }
+
     fn workspace_read_binding(&self, session: &str) -> Option<Binding> {
         let state = self.0.lock_state().ok()?;
         Some(Binding {
@@ -231,7 +250,9 @@ impl Engine {
                     )
                 })
                 .await;
-            if self.workspace_read_binding(&page.session_id).as_ref() == Some(&binding) {
+            let current = self.workspace_read_binding(&page.session_id);
+            self.fence_deleted(&page.session_id, current.as_ref());
+            if current.as_ref() == Some(&binding) {
                 match result {
                     Ok(Ok((revision, entries, next_cursor, total))) => {
                         page.revision = Some(revision);
@@ -302,7 +323,9 @@ impl Engine {
                     )
                 })
                 .await;
-            if self.workspace_read_binding(&result.session_id).as_ref() == Some(&binding) {
+            let current = self.workspace_read_binding(&result.session_id);
+            self.fence_deleted(&result.session_id, current.as_ref());
+            if current.as_ref() == Some(&binding) {
                 match read {
                     Ok(Ok((revision, size, content))) => {
                         result.revision = Some(revision);
