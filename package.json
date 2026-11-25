@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@12.18.0",
   "scripts": {
-    "test:app": "node --test tests/app/*.test.mjs",
+    "test:app": "node --import ./tests/runaway-guard.mjs --test tests/app/*.test.mjs",
     "native:build": "node scripts/native-build.mjs",
     "native:measure": "node scripts/native-measure.mjs",
     "native:matrix": "node scripts/measure-matrix.mjs",
@@ -18,7 +18,7 @@
     "contracts:check": "node scripts/rust-command.mjs run -p sphyrna-contracts --bin generate-contracts -- --check",
     "lint": "eslint apps/desktop/src scripts tests eslint.config.mjs",
     "check:rust-boundaries": "node scripts/rust-boundaries.mjs",
-    "test:tooling": "node --test tests/tooling/*.test.mjs",
+    "test:tooling": "node --import ./tests/runaway-guard.mjs --test tests/tooling/*.test.mjs",
     "check:ui": "node scripts/ui-system-check.mjs",
     "format:check": "node scripts/format.mjs",
     "format": "node scripts/format.mjs --write",

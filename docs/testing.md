@@ -73,6 +73,17 @@ It runs the UI typecheck as its own step, so a type error is reported without th
 native build, and `pnpm --dir apps/desktop test`, the rendered-component tests
 such as the question card's keyboard handling.
 
+Every Node test command loads `tests/runaway-guard.mjs` (GEN-266). Its watch
+runs on a worker thread, so it still acts while a synchronous loop blocks the
+test: it kills a test process whose resident memory passes 1.5 GB, and a test
+file's process after 180 s, and prints that the code under test has a loop or
+leak. The V8 heap caps alone do not stop this (a runaway reached 2.2 GB of
+resident memory under a 1 GiB heap and outlived its 30 s test timeout).
+`SPHYRNA_TEST_RSS_LIMIT_MB` and `SPHYRNA_TEST_FILE_LIMIT_S` change the limits; 0
+turns one off. Run a single component file with
+`pnpm --dir apps/desktop test:file tests/<name>.test.tsx`, adding
+`--test-name-pattern=<name>` for one test, so the guard is loaded.
+
 App tests drive the real sources and controller. Where a test needs the engine
 to answer in a chosen order, hold a reply or fail, it scripts the connection with
 `tests/app/scripted-engine-connection.ts` (connect, dispatch and history reads)

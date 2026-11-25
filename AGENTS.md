@@ -71,7 +71,12 @@ table below when the change grows past that.
   `pnpm check --quick` is the everyday check and opens no windows. Agent shells
   cap every Node process at a 4 GiB heap (`NODE_OPTIONS` in `.claude/settings.json`
   and `.codex/config.toml`) so a test caught in a loop fails fast; never lift it
-  to make a run pass, and stop instead of rerunning a run that ran out of memory. Native cases
+  to make a run pass, and stop instead of rerunning a run that ran out of memory.
+  Every test command loads `tests/runaway-guard.mjs`, which kills a test process
+  above 1.5 GB resident memory or a test file after 180 s (GEN-266): run one UI
+  test file with `pnpm --dir apps/desktop test:file tests/<name>.test.tsx`, never
+  a hand-built `tsx`/`node --test` line, one test process at a time, and treat a
+  kill as a loop to find by reading the code, not a run to repeat. Native cases
   open windows over the owner's work: run only the cases of the flow you
   changed, a few at most, and say so first; the full native run, a repeated run
   or the full `pnpm check` needs the owner's word or the owner saying they are

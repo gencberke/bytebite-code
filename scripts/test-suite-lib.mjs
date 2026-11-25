@@ -211,7 +211,7 @@ export function buildExecutionPlan(options) {
         evidenceTier: 'logic',
         opensWindow: false,
         command: process.execPath,
-        args: ['--test', ...files],
+        args: ['--import', './tests/runaway-guard.mjs', '--test', ...files],
         cwd: '.',
         description: `${files.length} app logic test file(s)`
       })
@@ -237,6 +237,8 @@ export function buildExecutionPlan(options) {
           '--tsconfig',
           'tsconfig.app.json',
           '--max-old-space-size=1024',
+          '--import',
+          '../../tests/runaway-guard.mjs',
           '--test',
           '--test-timeout=30000',
           '--test-force-exit',
@@ -258,7 +260,7 @@ export function buildExecutionPlan(options) {
         evidenceTier: 'tooling',
         opensWindow: false,
         command: process.execPath,
-        args: ['--test', ...files],
+        args: ['--import', './tests/runaway-guard.mjs', '--test', ...files],
         cwd: '.',
         description: `${files.length} tooling & integrity test file(s)`
       })

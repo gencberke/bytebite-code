@@ -13,8 +13,9 @@
     "build": "tsc -b && vite build",
     "check": "pnpm typecheck && vite build",
     "preview": "vite preview",
-    "test": "tsx --tsconfig tsconfig.app.json --max-old-space-size=1024 --test --test-timeout=30000 --test-force-exit tests/*.test.tsx",
-    "test:ui-patterns": "tsx --tsconfig tsconfig.app.json --max-old-space-size=1024 --test --test-timeout=30000 --test-force-exit tests/ui-patterns.test.tsx",
+    "test": "tsx --tsconfig tsconfig.app.json --max-old-space-size=1024 --import ../../tests/runaway-guard.mjs --test --test-timeout=30000 --test-force-exit tests/*.test.tsx",
+    "test:file": "tsx --tsconfig tsconfig.app.json --max-old-space-size=1024 --import ../../tests/runaway-guard.mjs --test --test-timeout=30000 --test-force-exit",
+    "test:ui-patterns": "tsx --tsconfig tsconfig.app.json --max-old-space-size=1024 --import ../../tests/runaway-guard.mjs --test --test-timeout=30000 --test-force-exit tests/ui-patterns.test.tsx",
     "tauri": "tauri"
   },
   "dependencies": {
