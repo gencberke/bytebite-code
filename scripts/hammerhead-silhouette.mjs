@@ -164,8 +164,8 @@ const centerlines = {
   },
   // Gliding: level, with the slow S of a swimming stroke through the body.
   glide: traced({ bend: (s) => 1.5 * Math.sin(2 * Math.PI * (s - 0.15)) }),
-  // Resting: the body laid out long and still, the tail let down a little.
-  rest: traced({ bend: (s) => (s < 0.45 ? 0.5 : 0) }),
+  // Resting: laid out long and still, a slight bend only in the tail, so the head can lie square.
+  rest: traced({ bend: (s) => (s < 0.35 ? -0.9 : 0) }),
   // Circling: a tight turn that brings the nose round toward the tail.
   circle: traced({ bend: (s) => (s < 0.7 ? 6.6 : 0) }),
   // Diving: the body bends away and the head, further from the reader, grows smaller.

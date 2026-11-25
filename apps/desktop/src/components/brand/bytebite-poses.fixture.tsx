@@ -3,7 +3,6 @@
 // size and its bolder build at the `mark` size. No faces; the mood is the pose and one small mark.
 import type { ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { AsciiDrawing } from './ascii-drawing'
 import { HammerheadArt } from './hammerhead-art'
 import { bytebitePoses } from './hammerhead-sketches'
 
@@ -51,7 +50,7 @@ export const hero = defineFixture({
       </Drawing>
       {poses.map((name) => (
         <Drawing key={name} label={poseNames[name]}>
-          <AsciiDrawing text={bytebitePoses[name].hero} size="hero" />
+          <HammerheadArt pose={name} size="hero" />
         </Drawing>
       ))}
     </Sheet>
@@ -64,7 +63,7 @@ export const mark = defineFixture({
     <Sheet columns={3}>
       {poses.map((name) => (
         <Drawing key={name} label={poseNames[name]}>
-          <AsciiDrawing text={bytebitePoses[name].mark} size="mark" />
+          <HammerheadArt pose={name} size="mark" />
         </Drawing>
       ))}
     </Sheet>

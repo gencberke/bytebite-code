@@ -1,7 +1,7 @@
 // Fixture support (GEN-250): the tabbed side panel assembled from its tabs' composites,
 // with local state so tabs open, switch and close in the gallery.
 import { ArrowRotateCwIcon, ChevronDownUpIcon } from '@/components/ui/icons'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { ChangesPanel } from '@/components/changes-panel/changes-panel'
 import type { ChangesState } from '@/components/changes-panel/changes-view'
 import { FileTree } from '@/components/files-panel/file-tree'
@@ -28,6 +28,8 @@ type PanelTabsDemoProps = {
   current?: string
   changes?: ChangesState
   tree?: FileTreeState
+  /** The Files tab's drawing above an empty workspace's line (pending, GEN-271). */
+  treeEmptyArt?: ReactNode
   /** What every file tab shows. */
   file?: FileViewerView
   openItems?: PanelOpenItemView[]
@@ -39,6 +41,7 @@ export function PanelTabsDemo({
   current: initial = initialTabs[0]?.id ?? 'new',
   changes = { kind: 'ready', files: countedFiles },
   tree = { kind: 'ready', rows: treeRows },
+  treeEmptyArt,
   file = textFile,
   openItems = defaultOpenItems,
   style
@@ -86,7 +89,14 @@ export function PanelTabsDemo({
       {shown.kind === 'changes' ? (
         <ChangesPanel workspace inTab state={changes} onClose={ignore} onRetry={ignore} />
       ) : shown.kind === 'files' ? (
-        <FileTree state={tree} onToggle={ignore} onOpen={ignore} onRetry={ignore} onRetryFolder={ignore} />
+        <FileTree
+          state={tree}
+          onToggle={ignore}
+          onOpen={ignore}
+          onRetry={ignore}
+          onRetryFolder={ignore}
+          emptyArt={treeEmptyArt}
+        />
       ) : shown.kind === 'file' ? (
         <FileViewer
           view={{ ...file, path: shown.path }}

@@ -66,6 +66,8 @@ type UsagePageProps = {
   watchLimits?: () => () => void
   /** The tab shown first. T3 Code opens on Limits. */
   defaultTab?: UsageTab
+  /** A drawing above the line for a period with no history (pending, GEN-271); nothing by default. */
+  emptyArt?: ReactNode
 }
 
 /**
@@ -81,7 +83,8 @@ export function UsagePage({
   onRefreshHistory,
   onRefreshLimits,
   watchLimits,
-  defaultTab = 'limits'
+  defaultTab = 'limits',
+  emptyArt
 }: UsagePageProps) {
   const [tab, setTab] = useState<UsageTab>(defaultTab)
   const now = useMinuteClock()
@@ -129,7 +132,7 @@ export function UsagePage({
           <UsageLimitProviders usage={limitsView} columns />
         </div>
       ) : (
-        <HistoryPanel history={history} metric={tab} onRetry={onRefreshHistory} />
+        <HistoryPanel history={history} metric={tab} onRetry={onRefreshHistory} emptyArt={emptyArt} />
       )}
     </div>
   )
@@ -168,11 +171,13 @@ function Choice<T extends string>({
 function HistoryPanel({
   history,
   metric,
-  onRetry
+  onRetry,
+  emptyArt
 }: {
   history: UsageHistoryPanelView
   metric: UsageMetric
   onRetry: () => void
+  emptyArt?: ReactNode
 }) {
   const view = history.history
   if (!view) {
@@ -203,7 +208,7 @@ function HistoryPanel({
           ))}
         </ul>
       ) : null}
-      <HistorySummary view={view} metric={metric} />
+      <HistorySummary view={view} metric={metric} emptyArt={emptyArt} />
       {view.tokens.total > 0 ? (
         <>
           <Totals view={view} />
@@ -230,7 +235,15 @@ function ReadError({ message, onRetry }: { message: string; onRetry: () => void 
   )
 }
 
-function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: UsageMetric }) {
+function HistorySummary({
+  view,
+  metric,
+  emptyArt
+}: {
+  view: UsageHistoryView
+  metric: UsageMetric
+  emptyArt?: ReactNode
+}) {
   const providers = [...view.providers.entries()].sort(([, a], [, b]) =>
     metric === 'cost' ? b.costUsd - a.costUsd || b.tokens - a.tokens : b.tokens - a.tokens
   )
@@ -262,6 +275,7 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
             ) : null}
           </span>
         </div>
+        {empty ? emptyArt : null}
         {empty ? <p className="text-row text-muted-foreground">{emptyPeriodLabel}</p> : null}
         {providers.map(([index, entry]) => (
           <div key={entry.provider.name} className="flex flex-col gap-1">

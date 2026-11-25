@@ -53,7 +53,8 @@ const poses = {
   // Straight and low, a `z` above.
   rest: {
     line: 'rest',
-    angle: 0,
+    // Undoes the tail's bend, so the head lies square to the frame: the hammer reads as one bar.
+    angle: 0.405,
     marks: ({ head, y1 }) => [
       { text: 'z', at: [head[0], y1], offset: [-1, -2] },
       { text: 'z', at: [head[0], y1], offset: [1, -3] }
