@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CircleAlert, CornerDownRight } from 'lucide-react'
+import { ArrowCurvedRightIcon, ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { Spinner } from '@/components/ui/spinner'
 import { QueuedMessages } from './queued-messages'
 import type { WorkControlView } from './work-control-view'
@@ -18,9 +18,9 @@ export function SteerReceipt({ view }: { view: WorkControlView }) {
         {steer.status === 'submitting' ? (
           <Spinner className="mt-0.5 size-3.5" />
         ) : steer.status === 'applied' ? (
-          <CornerDownRight className="mt-0.5 size-3.5 shrink-0" />
+          <ArrowCurvedRightIcon className="mt-0.5 size-3.5 shrink-0" />
         ) : (
-          <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-chat-warning" />
+          <ExclamationMarkCircleIcon className="mt-0.5 size-3.5 shrink-0 text-chat-warning" />
         )}
         <div className="min-w-0">
           <p className="font-medium">

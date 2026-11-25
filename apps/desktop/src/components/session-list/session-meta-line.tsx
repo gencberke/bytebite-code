@@ -1,4 +1,4 @@
-import { CornerDownRight, GitFork } from 'lucide-react'
+import { ArrowCurvedRightIcon, FolderGit2Icon } from '@/components/ui/icons'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { ProviderMark } from './provider-mark'
@@ -39,14 +39,14 @@ export function SessionMetaLine({ session, childrenExpanded, onToggleChildren }:
             // grows the hit area to the control-xs step; the pill keeps its look.
             className="relative -my-0.5 gap-0.5 px-1 font-normal tabular-nums before:absolute before:inset-x-0 before:top-1/2 before:h-control-xs before:-translate-y-1/2 hover:text-sidebar-foreground aria-expanded:bg-accent aria-expanded:text-sidebar-foreground"
           >
-            <CornerDownRight aria-hidden="true" />
+            <ArrowCurvedRightIcon aria-hidden="true" />
             {childCount}
             <span className="sr-only">{childCount === 1 ? 'child session' : 'child sessions'}</span>
           </Button>
         )}
         {branch?.kind === 'worktree' && (
           <span title={`Worktree ${branch.name}`} className="flex items-center">
-            <GitFork aria-hidden="true" className="size-3.5" />
+            <FolderGit2Icon aria-hidden="true" className="size-3.5" />
             <span className="sr-only">Worktree {branch.name}</span>
           </span>
         )}

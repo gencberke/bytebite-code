@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
-import { SidebarLeftIcon } from '@/components/ui/panel-icons'
+import { SidebarFloatingLeftIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { PanelResizeHandle } from './panel-resize-handle'
 import { WindowControlsInset } from './window-controls-inset'
@@ -194,7 +194,7 @@ function SidebarToggle({ collapsed, onToggle }: { collapsed: boolean; onToggle: 
       onClick={onToggle}
       className="text-sidebar-secondary-foreground"
     >
-      <SidebarLeftIcon />
+      <SidebarFloatingLeftIcon />
     </IconButton>
   )
 }

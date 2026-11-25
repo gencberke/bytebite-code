@@ -1,4 +1,4 @@
-import { Check, CircleAlert, RotateCcw } from 'lucide-react'
+import { ArrowRotateCcwIcon, CheckLgIcon, ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import {
@@ -57,11 +57,11 @@ export function RevertFlow({
             {busy ? (
               <Spinner />
             ) : view.phase === 'success' ? (
-              <Check className="size-4 text-status-success" />
+              <CheckLgIcon className="size-4 text-status-success" />
             ) : view.phase === 'unavailable' ? (
-              <CircleAlert className="size-4 text-status-warning" />
+              <ExclamationMarkCircleIcon className="size-4 text-status-warning" />
             ) : (
-              <RotateCcw className="size-4" />
+              <ArrowRotateCcwIcon className="size-4" />
             )}
             {title}
           </DialogTitle>

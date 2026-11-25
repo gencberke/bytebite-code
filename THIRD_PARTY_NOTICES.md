@@ -274,6 +274,36 @@ SOFTWARE.
 ```
 
 
+## OpenAI Apps SDK UI icons
+
+- Source: https://github.com/openai/apps-sdk-ui, npm package `@openai/apps-sdk-ui` 0.2.2 (`dist/es/components/Icon/svg/`)
+- License: MIT, Copyright 2025 OpenAI
+- Used in:
+  - `apps/desktop/src/components/ui/icons.tsx`: the glyphs of the app's icons, copied from the named icon components. The `Mcp` glyph's fixed dark fill was removed so it takes the text color.
+
+```
+Copyright 2025 OpenAI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+
 ## WebdriverIO and Tauri setup references
 
 - `apps/desktop/src-tauri/` bootstrap/plugin configuration and the native runner setup follow the published [Tauri testing](https://v2.tauri.app/develop/tests/webdriver/) and [WebdriverIO Tauri](https://webdriver.io/docs/desktop-testing/tauri) examples, checked on 2026-11-11. Engine/provider logic and acceptance scenarios are independently written.

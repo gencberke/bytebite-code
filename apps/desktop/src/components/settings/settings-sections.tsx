@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, CircleDashed, RefreshCw } from 'lucide-react'
+import { ArrowRotateCwIcon, CheckCircleIcon, CircleDashedIcon, ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import type { DetailLevel, TimelineDetail } from '@/components/session-timeline/timeline-detail'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Button } from '@/components/ui/button'
@@ -346,9 +346,9 @@ export function NotificationSettings({
 }
 
 const providerStatus = {
-  ready: { icon: CircleCheck, className: 'text-status-success', label: 'Ready' },
-  'signed-out': { icon: CircleAlert, className: 'text-status-warning', label: 'Not signed in' },
-  'not-found': { icon: CircleDashed, className: 'text-muted-foreground', label: 'Not found' }
+  ready: { icon: CheckCircleIcon, className: 'text-status-success', label: 'Ready' },
+  'signed-out': { icon: ExclamationMarkCircleIcon, className: 'text-status-warning', label: 'Not signed in' },
+  'not-found': { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'Not found' }
 } as const
 
 /** P2 and P4: the provider instances ByteBite Code found and whether each can start a session. */
@@ -367,7 +367,7 @@ export function ProviderSettings({
       description="ByteBite Code uses the providers installed and signed in on this computer."
       action={
         <Button variant="ghost" size="sm" onClick={onRefresh} disabled={checking}>
-          {checking ? <Spinner /> : <RefreshCw />}
+          {checking ? <Spinner /> : <ArrowRotateCwIcon />}
           {checking ? 'Checking…' : 'Check again'}
         </Button>
       }

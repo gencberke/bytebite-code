@@ -1142,7 +1142,7 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  [data-compact] & > button > .lucide-chevron-down {
+  [data-compact] & > button > [data-icon='chevron-down-md'] {
     display: none;
   }
 }

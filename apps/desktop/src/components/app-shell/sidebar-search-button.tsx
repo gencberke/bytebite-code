@@ -1,4 +1,4 @@
-import { Search } from 'lucide-react'
+import { SearchIcon } from '@/components/ui/icons'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
 
@@ -16,7 +16,7 @@ export function SidebarSearchButton({ onOpen }: { onOpen?: () => void }) {
         aria-disabled
         className="text-sidebar-secondary-foreground opacity-50 hover:bg-transparent active:scale-100"
       >
-        <Search />
+        <SearchIcon />
       </IconButton>
     )
   return (
@@ -26,7 +26,7 @@ export function SidebarSearchButton({ onOpen }: { onOpen?: () => void }) {
       onClick={onOpen}
       className="text-sidebar-secondary-foreground"
     >
-      <Search />
+      <SearchIcon />
     </IconButton>
   )
 }

@@ -17,7 +17,7 @@
 // 5. Composer: one card holding the draft and every control, instead of a pill with the controls
 //    beneath it.
 // 6. Window bar: with one Session open, its title instead of the tab strip.
-import { ChevronRight, FileDiff, Folder, FolderOpen, Plus, SquarePen } from 'lucide-react'
+import { ChevronRightMdIcon, CompareIcon, ComposeEditSquareIcon, FolderIcon, FolderOpenIcon, PlusIcon } from '@/components/ui/icons'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { ComposerDemo } from '@/components/composer/composer-demo'
 import { contextUsage, runtimeModes, sessionOptions } from '@/components/composer/composer-samples'
@@ -174,7 +174,7 @@ function NowSidebar() {
         label="Projects"
         action={
           <IconButton size="xs" label="Add project">
-            <Plus />
+            <PlusIcon />
           </IconButton>
         }
       >
@@ -235,7 +235,7 @@ function FolderGroup({ project, rows }: { project: ProjectView; rows: Row[] }) {
   const [open, setOpen] = useState(rows.length > 0)
   const [all, setAll] = useState(false)
   const shown = all ? rows : rows.slice(0, FIRST_ROWS)
-  const Icon = open ? FolderOpen : Folder
+  const Icon = open ? FolderOpenIcon : FolderIcon
   return (
     <section aria-label={project.name} className={cn('flex flex-col gap-0.5', open && 'pb-3')}>
       <RowButton
@@ -271,7 +271,7 @@ function ProposalSidebar() {
         label="Projects"
         action={
           <IconButton size="xs" label="Add project">
-            <Plus />
+            <PlusIcon />
           </IconButton>
         }
       >
@@ -333,7 +333,7 @@ function TurnLine({ bar, expanded, onToggle }: { bar: TurnBarView; expanded: boo
             .join(' ')}
         </span>
       ) : null}
-      <ChevronRight
+      <ChevronRightMdIcon
         aria-hidden="true"
         className={cn('size-3.5 shrink-0 transition-transform motion-reduce:transition-none', expanded && 'rotate-90')}
       />
@@ -351,7 +351,7 @@ function TurnChangesLine({ files }: { files: FileChangeView[] }) {
       <DisclosureRow
         expanded={open}
         onToggle={() => setOpen(!open)}
-        icon={<FileDiff aria-hidden="true" className="size-3.5" />}
+        icon={<CompareIcon aria-hidden="true" className="size-3.5" />}
       >
         <span>
           {files.length} {files.length === 1 ? 'file' : 'files'} changed
@@ -464,7 +464,7 @@ function CardComposer({ turn: initialTurn = 'idle' }: { turn?: ComposerTurnState
       />
       <div className="flex min-w-0 items-center gap-1">
         <IconButton size="sm" side="top" label="Attach file" className="text-chat-foreground-faint">
-          <Plus />
+          <PlusIcon />
         </IconButton>
         <div className="composer-track">
           <RuntimeModePicker modes={runtimeModes} modeId={modeId} onModeChange={setModeId} />
@@ -508,7 +508,7 @@ function CardComposer({ turn: initialTurn = 'idle' }: { turn?: ComposerTurnState
 function WindowTitle() {
   return (
     <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2 self-stretch px-2 text-row">
-      <Folder aria-hidden="true" className="size-4 shrink-0 text-sidebar-secondary-foreground" />
+      <FolderIcon aria-hidden="true" className="size-4 shrink-0 text-sidebar-secondary-foreground" />
       <span className="truncate">{currentTitle}</span>
     </div>
   )
@@ -578,7 +578,7 @@ function Screen({ proposal, working = false }: { proposal: boolean; working?: bo
                 <SidebarSearchButton onOpen={noop} />
               </>
             }
-            nav={<SidebarNavButton icon={SquarePen} label="New session" shortcut="new-session" onSelect={noop} />}
+            nav={<SidebarNavButton icon={ComposeEditSquareIcon} label="New session" shortcut="new-session" onSelect={noop} />}
           >
             {proposal ? <ProposalSidebar /> : <NowSidebar />}
           </SidebarContent>

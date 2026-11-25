@@ -1,4 +1,4 @@
-import { Plus, SquarePen } from 'lucide-react'
+import { ComposeEditSquareIcon, PlusIcon } from '@/components/ui/icons'
 import { memo, useEffect, useMemo, useState } from 'react'
 import type { Command, Project, SessionSummary } from '@/generated/contracts'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
@@ -172,7 +172,7 @@ export function SessionSidebar({
       }
       nav={
         <SidebarNavButton
-          icon={SquarePen}
+          icon={ComposeEditSquareIcon}
           label={sidebarLabels.newSession}
           shortcut="new-session"
           current={!selected}
@@ -191,7 +191,7 @@ export function SessionSidebar({
           action={
             onAddProject ? (
               <IconButton size="xs" label={sidebarLabels.addProject} onClick={onAddProject}>
-                <Plus />
+                <PlusIcon />
               </IconButton>
             ) : undefined
           }

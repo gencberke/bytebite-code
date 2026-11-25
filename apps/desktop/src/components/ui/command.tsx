@@ -3,7 +3,7 @@
 import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
 import { cn } from "@/lib/class-names"
-import { SearchIcon } from "lucide-react"
+import { SearchIcon } from './icons'
 
 import {
   Dialog,

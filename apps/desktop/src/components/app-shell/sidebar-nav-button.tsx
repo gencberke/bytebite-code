@@ -1,10 +1,10 @@
-import type { LucideIcon } from 'lucide-react'
+import type { IconComponent } from '@/components/ui/icons'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { RowButton } from '@/components/ui/row-button'
 import type { ShortcutId } from '@/lib/shortcuts'
 
 type SidebarNavButtonProps = {
-  icon: LucideIcon
+  icon: IconComponent
   label: string
   /** The center pane shows this entry, e.g. the empty session view for New session. */
   current?: boolean

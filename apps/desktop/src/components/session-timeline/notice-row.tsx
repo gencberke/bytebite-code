@@ -1,4 +1,4 @@
-import { CircleAlert, TriangleAlert } from 'lucide-react'
+import { ExclamationMarkCircleIcon, WarningIcon } from '@/components/ui/icons'
 import { useState, type ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import { DisclosureRow } from './disclosure-row'
@@ -14,11 +14,11 @@ export function PlainNotice({ icon, children }: { icon?: ReactNode; children: Re
   )
 }
 
-const tone: Record<NoticeTone, { icon: typeof CircleAlert; box: string; iconClass: string; role: 'status' | 'alert' }> = {
+const tone: Record<NoticeTone, { icon: typeof ExclamationMarkCircleIcon; box: string; iconClass: string; role: 'status' | 'alert' }> = {
   // A warning sits in a well; an error keeps an attention edge.
-  warning: { icon: TriangleAlert, box: 'surface-inset', iconClass: 'text-chat-warning', role: 'status' },
+  warning: { icon: WarningIcon, box: 'surface-inset', iconClass: 'text-chat-warning', role: 'status' },
   // ui-check-ignore box: an error is attention, so it keeps its edge
-  error: { icon: CircleAlert, box: 'rounded-lg border border-destructive/30 bg-destructive/5', iconClass: 'text-destructive', role: 'alert' }
+  error: { icon: ExclamationMarkCircleIcon, box: 'rounded-lg border border-destructive/30 bg-destructive/5', iconClass: 'text-destructive', role: 'alert' }
 }
 
 /**

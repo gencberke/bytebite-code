@@ -1,9 +1,9 @@
-import { FolderTree, GitCompareArrows, type LucideIcon } from 'lucide-react'
+import { CompareIcon, FoldersIcon, type IconComponent } from '@/components/ui/icons'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { RowButton } from '@/components/ui/row-button'
 import type { PanelOpenItemView } from './panel-tabs-view'
 
-const icons: Record<PanelOpenItemView['id'], LucideIcon> = { changes: GitCompareArrows, files: FolderTree }
+const icons: Record<PanelOpenItemView['id'], IconComponent> = { changes: CompareIcon, files: FoldersIcon }
 
 /** The Open page offers the available tabs and summarizes what each contains. */
 export function PanelOpenPage({

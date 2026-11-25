@@ -1,4 +1,4 @@
-import { ChevronsDownUp, RefreshCw } from 'lucide-react'
+import { ArrowRotateCwIcon, ChevronDownUpIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
 import { Spinner } from '@/components/ui/spinner'
 
@@ -22,7 +22,7 @@ export function FilesActions({
         onClick={refresh}
         className="text-muted-foreground"
       >
-        {refreshing ? <Spinner /> : <RefreshCw />}
+        {refreshing ? <Spinner /> : <ArrowRotateCwIcon />}
       </IconButton>
       <IconButton
         size="sm"
@@ -31,7 +31,7 @@ export function FilesActions({
         onClick={collapse}
         className="text-muted-foreground"
       >
-        <ChevronsDownUp />
+        <ChevronDownUpIcon />
       </IconButton>
     </>
   )

@@ -1,4 +1,4 @@
-import { Settings } from 'lucide-react'
+import { SettingsIcon } from '@/components/ui/icons'
 import type { ComponentProps, ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
@@ -25,7 +25,7 @@ export function StatusBar({ onOpenSettings, leading, children }: StatusBarProps)
     >
       {onOpenSettings ? (
         <StatusBarIcon label="Settings" hint={<ShortcutHint id="open-settings" />} onClick={onOpenSettings}>
-          <Settings />
+          <SettingsIcon />
         </StatusBarIcon>
       ) : null}
       {leading}

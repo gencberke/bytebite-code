@@ -1,11 +1,11 @@
-import { Circle, CircleCheck, CircleDot, ListChecks } from 'lucide-react'
+import { CheckCircleIcon, EmptyCircleIcon, RecordIcon, TasksIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import type { TaskListView, TaskStatus } from './timeline-view'
 
-const statusIcon: Record<TaskStatus, { icon: typeof Circle; className: string; label: string }> = {
-  pending: { icon: Circle, className: 'text-chat-foreground-faint', label: 'To do' },
-  'in-progress': { icon: CircleDot, className: 'text-agent-working', label: 'In progress' },
-  done: { icon: CircleCheck, className: 'text-status-success', label: 'Done' }
+const statusIcon: Record<TaskStatus, { icon: typeof EmptyCircleIcon; className: string; label: string }> = {
+  pending: { icon: EmptyCircleIcon, className: 'text-chat-foreground-faint', label: 'To do' },
+  'in-progress': { icon: RecordIcon, className: 'text-agent-working', label: 'In progress' },
+  done: { icon: CheckCircleIcon, className: 'text-status-success', label: 'Done' }
 }
 
 export function taskProgress(list: TaskListView) {
@@ -42,7 +42,7 @@ export function TaskList({ list }: { list: TaskListView }) {
   return (
     <section data-slot="task-list" aria-label={progress.label} className="flex flex-col gap-1.5 px-1 text-sm text-chat-foreground">
       <header className="flex items-center gap-2 text-chat-foreground-faint">
-        <ListChecks className="size-4" />
+        <TasksIcon className="size-4" />
         <span className="tabular-nums">{progress.label}</span>
       </header>
       <ul className="flex flex-col gap-1">

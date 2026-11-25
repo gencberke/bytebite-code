@@ -1,4 +1,4 @@
-import { ClipboardList } from 'lucide-react'
+import { NotepadIcon } from '@/components/ui/icons'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { BlockHeader } from './block-header'
@@ -13,7 +13,7 @@ export function PlanCard({ plan, defaultExpanded = false }: { plan: PlanView; de
 
   return (
     <section data-slot="plan-card" aria-label="Plan" className="surface-inset flex flex-col">
-      <BlockHeader icon={<ClipboardList className="size-3.5" />} actions={<CopyButton text={plan.text} label="Copy plan" />}>
+      <BlockHeader icon={<NotepadIcon className="size-3.5" />} actions={<CopyButton text={plan.text} label="Copy plan" />}>
         Plan
       </BlockHeader>
       {/* A folded plan fades out at its foot; the well is translucent, so the text itself fades. */}

@@ -1,4 +1,4 @@
-import { Check, MessageCircleQuestion, Pencil } from 'lucide-react'
+import { CheckLgIcon, PencilIcon, QuestionMarkCircleIcon } from '@/components/ui/icons'
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -119,7 +119,7 @@ export function QuestionCard({
   return (
     <RequestCardFrame
       label="Question from the agent"
-      icon={<MessageCircleQuestion aria-hidden="true" className="size-4" />}
+      icon={<QuestionMarkCircleIcon aria-hidden="true" className="size-4" />}
       title={question.prompt}
       onCancel={onCancel}
       onKeyDown={onKeyDown}
@@ -140,7 +140,7 @@ export function QuestionCard({
                 // A transparent edge grows the hit area to the control-xs step; the chip keeps its look.
                 className="relative px-2 font-normal text-muted-foreground before:absolute before:inset-x-0 before:top-1/2 before:h-control-xs before:-translate-y-1/2 hover:text-foreground"
               >
-                {done && <Check aria-hidden="true" />}
+                {done && <CheckLgIcon aria-hidden="true" />}
                 {item.header ?? `Question ${index + 1}`}
               </Button>
             )
@@ -179,7 +179,7 @@ export function QuestionCard({
                         selected && 'border-transparent bg-primary text-primary-foreground'
                       )}
                     >
-                      {selected ? <Check className="size-3.5" /> : index + 1}
+                      {selected ? <CheckLgIcon className="size-3.5" /> : index + 1}
                     </span>
                     <span className="flex min-w-0 flex-col">
                       <span className="text-sm">{option.label}</span>
@@ -205,7 +205,7 @@ export function QuestionCard({
                   answer.text.trim() && 'border-transparent bg-primary text-primary-foreground group-focus-within/answer:text-primary-foreground'
                 )}
               >
-                <Pencil className="size-3.5" />
+                <PencilIcon className="size-3.5" />
               </span>
               <Input
                 variant="plain"

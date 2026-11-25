@@ -1,4 +1,4 @@
-import { Lock } from 'lucide-react'
+import { LockIcon } from '@/components/ui/icons'
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { IconButton } from '@/components/ui/icon-button'
@@ -91,7 +91,7 @@ export function HarnessUnavailable({ label, reason }: { label: string; reason: s
 export function HarnessLockedNote() {
   return (
     <p className="flex items-center gap-1.5 border-t border-border px-3 py-2 text-xs text-muted-foreground">
-      <Lock className="size-3 shrink-0" />
+      <LockIcon className="size-3 shrink-0" />
       Start a new session to use another harness.
     </p>
   )

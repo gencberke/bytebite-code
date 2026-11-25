@@ -1,4 +1,13 @@
-import { ArrowDown, ArrowUp, Ellipsis, Pencil, Pin, PinOff, Plus, Trash2 } from 'lucide-react'
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  DotsHorizontalIcon,
+  PencilIcon,
+  PinIcon,
+  PlusIcon,
+  TrashIcon,
+  UnpinIcon
+} from '@/components/ui/icons'
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import {
   DropdownMenu,
@@ -127,7 +136,7 @@ export function ProjectGroup({
             onClick={onNewSession}
             className="text-sidebar-secondary-foreground can-hover:opacity-0 can-hover:group-hover/project:opacity-100 can-hover:group-focus-within/project:opacity-100 can-hover:group-has-[[data-state=open]]/project:opacity-100"
           >
-            <Plus />
+            <PlusIcon />
           </IconButton>
         ) : null}
         {actions ? (
@@ -139,29 +148,29 @@ export function ProjectGroup({
                 tooltip="Project actions"
                 className="text-sidebar-secondary-foreground can-hover:opacity-0 can-hover:group-hover/project:opacity-100 can-hover:group-focus-within/project:opacity-100 data-[state=open]:opacity-100"
               >
-                <Ellipsis />
+                <DotsHorizontalIcon />
               </IconButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-52">
               <DropdownMenuItem onSelect={actions.onRename}>
-                <Pencil />
+                <PencilIcon />
                 Rename
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={actions.onPin}>
-                {actions.pinned ? <PinOff /> : <Pin />}
+                {actions.pinned ? <UnpinIcon /> : <PinIcon />}
                 {actions.pinned ? 'Unpin' : 'Pin'}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={actions.onMoveUp}>
-                <ArrowUp />
+                <ArrowUpIcon />
                 Move up
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={actions.onMoveDown}>
-                <ArrowDown />
+                <ArrowDownIcon />
                 Move down
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem variant="destructive" onSelect={actions.onRemove}>
-                <Trash2 />
+                <TrashIcon />
                 Remove…
               </DropdownMenuItem>
             </DropdownMenuContent>

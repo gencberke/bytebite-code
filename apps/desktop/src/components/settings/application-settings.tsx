@@ -1,5 +1,5 @@
 import { FileLinkSettings, type FileLinkTarget } from './file-link-settings'
-import { CircleAlert } from 'lucide-react'
+import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { NativeSelect } from '@/components/ui/native-select'
 import { Spinner } from '@/components/ui/spinner'
@@ -177,7 +177,7 @@ export function SettingsSaveStatus({ view, onRetry }: { view: ApplicationSetting
         </>
       ) : view.status === 'read-error' ? (
         <>
-          <CircleAlert className="size-3.5 shrink-0 text-destructive" />
+          <ExclamationMarkCircleIcon className="size-3.5 shrink-0 text-destructive" />
           <span>{view.error ?? 'Settings could not be read.'}</span>
           <Button variant="outline" size="xs" onClick={onRetry}>
             Retry reading settings
@@ -185,7 +185,7 @@ export function SettingsSaveStatus({ view, onRetry }: { view: ApplicationSetting
         </>
       ) : view.status === 'error' ? (
         <>
-          <CircleAlert className="size-3.5 shrink-0 text-destructive" />
+          <ExclamationMarkCircleIcon className="size-3.5 shrink-0 text-destructive" />
           <span>{view.error ?? 'Settings could not be saved.'} Your last saved settings are still in use.</span>
           <Button variant="outline" size="xs" onClick={onRetry}>
             Retry save

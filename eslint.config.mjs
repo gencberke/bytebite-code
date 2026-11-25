@@ -16,6 +16,22 @@ const restrict = (...patterns) => ({
   ]
 })
 
+// Icons come from components/ui/icons only (docs/design/STYLEGUIDE.md, "Components"; D-67).
+const iconSource = {
+  regex: '^lucide-react$',
+  message: 'Import icons from components/ui/icons, so one family and one set of defaults hold everywhere.'
+}
+// Composites and primitives show data they are given. They never reach the platform, the contracts,
+// the engine connection or the stores; screens hold that wiring.
+const componentBoundaries = [
+  { regex: '^@tauri-apps/', message: 'Components do not call Tauri. Screens and real-source own platform calls.' },
+  { regex: segment('generated'), message: 'Components do not import contracts. Map them to a view type in a screen.' },
+  { regex: segment('app'), message: 'Components do not import stores or controllers. Screens hold the wiring.' },
+  { regex: segment('app-source'), message: 'Components do not import source ports. Screens hold the wiring.' },
+  { regex: segment('real-source'), message: 'Components do not import the real source.' },
+  { regex: segment('screens'), message: 'A lower layer never imports a higher one.' }
+]
+
 // Screens map and compose (docs/design/STYLEGUIDE.md, "Layers"): no copy, state or effects of their own.
 // A screen's strings are selectors, identifiers and codes; visible copy lives in a component's wording module.
 const letter = '/[A-Za-z]/'
@@ -78,20 +94,19 @@ export default tseslint.config(
     rules: { '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }] }
   },
   {
-    // Composites and primitives show data they are given. They never reach the platform, the contracts,
-    // the engine connection or the stores; screens hold that wiring.
+    // One icon family from one place (docs/design/STYLEGUIDE.md, "Components"; D-67).
+    files: [`${src}/**/*.ts`, `${src}/**/*.tsx`],
+    rules: restrict(iconSource)
+  },
+  {
     files: [`${src}/components/**/*.ts`, `${src}/components/**/*.tsx`],
-    rules: restrict(
-      { regex: '^@tauri-apps/', message: 'Components do not call Tauri. Screens and real-source own platform calls.' },
-      {
-        regex: segment('generated'),
-        message: 'Components do not import contracts. Map them to a view type in a screen.'
-      },
-      { regex: segment('app'), message: 'Components do not import stores or controllers. Screens hold the wiring.' },
-      { regex: segment('app-source'), message: 'Components do not import source ports. Screens hold the wiring.' },
-      { regex: segment('real-source'), message: 'Components do not import the real source.' },
-      { regex: segment('screens'), message: 'A lower layer never imports a higher one.' }
-    )
+    rules: restrict(iconSource, ...componentBoundaries)
+  },
+  {
+    // The icon module is the one place that may take an icon from Lucide. A later block replaces the
+    // rule's options, so it keeps the component boundaries without the icon rule.
+    files: [`${src}/components/ui/icons.tsx`],
+    rules: restrict(...componentBoundaries)
   },
   {
     // Stores and controllers produce domain state; screens map it to component view types.

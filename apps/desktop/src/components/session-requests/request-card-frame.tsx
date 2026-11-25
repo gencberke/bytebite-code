@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { XIcon } from '@/components/ui/icons'
 import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
@@ -81,7 +81,7 @@ export function RequestCardFrame({
             disabled={busy}
             className="-mt-0.5 -mr-1.5 text-muted-foreground"
           >
-            <X />
+            <XIcon />
           </IconButton>
         )}
       </header>

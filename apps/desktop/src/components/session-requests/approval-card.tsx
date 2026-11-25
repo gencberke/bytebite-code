@@ -1,4 +1,4 @@
-import { ChevronRight, ShieldQuestion } from 'lucide-react'
+import { ChevronRightMdIcon, ShieldKeyIcon } from '@/components/ui/icons'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { RowButton } from '@/components/ui/row-button'
@@ -32,7 +32,7 @@ export function ApprovalCard({
   return (
     <RequestCardFrame
       label="Approval request"
-      icon={<ShieldQuestion aria-hidden="true" className="size-4" />}
+      icon={<ShieldKeyIcon aria-hidden="true" className="size-4" />}
       title={request.title}
       onCancel={onCancel}
       busy={busy}
@@ -66,7 +66,7 @@ export function ApprovalCard({
               className="-mx-1.5 min-h-control-sm w-auto justify-between px-1.5 hover:text-foreground"
             >
               Details
-              <ChevronRight
+              <ChevronRightMdIcon
                 aria-hidden="true"
                 className={cn(
                   'size-3.5 transition-transform motion-reduce:transition-none',

@@ -1,6 +1,6 @@
 // Fixture support for the pill composer design: the existing access, model and effort
 // pickers wired to local state, so their menus respond in the gallery.
-import { FolderClosed, FolderGit2, GitBranch } from 'lucide-react'
+import { BranchIcon, FolderGit2Icon, FolderIcon } from '@/components/ui/icons'
 import { useState } from 'react'
 import { providers } from '@/components/session-list/session-list-samples'
 import type { ProviderView } from '@/components/session-list/session-list-view'
@@ -82,8 +82,8 @@ export function PillSessionComposer({
       draft={draft}
       leading={
         <>
-          <InfoChip icon={<FolderClosed />} label={project} />
-          <InfoChip icon={worktree ? <FolderGit2 /> : <GitBranch />} label={branch} />
+          <InfoChip icon={<FolderIcon />} label={project} />
+          <InfoChip icon={worktree ? <FolderGit2Icon /> : <BranchIcon />} label={branch} />
         </>
       }
       trailing={<PillRunControls usage={usage} />}

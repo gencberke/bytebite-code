@@ -13,7 +13,7 @@ The linked entries carry the decision, its status and any later corrections.
 | Engine, shell and storage | [Rust (D-1)](#d-1-the-engine-is-written-in-rust), [desktop shell (D-2)](#d-2-desktop-shell-is-tauri-2-ui-is-react-tailwind-4-and-shadcn), [engine boundary (D-3)](#d-3-the-engine-is-a-ui-independent-core-behind-a-typed-protocol), [SQLite (D-14)](#d-14-sqlite-for-local-durable-storage) |
 | Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-64)](#d-64-a-provider-runtime-outlives-its-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access), [consolidation before M2 (D-62)](#d-62-daily-one-session-work-is-consolidated-before-m2) |
 | Provider setup and work controls | [Claude integration (D-44)](#d-44-claude-code-integration-modes-and-sign-in), [queue (D-51)](#d-51-queued-work-pauses-on-stop-and-recovery), [provider login (D-52)](#d-52-a-provider-login-belongs-to-its-configuration-directory), [versions and updates (D-54)](#d-54-provider-versions-follow-t3-code) |
-| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade), [transparency levels without Liquid Glass (D-66)](#d-66-retire-liquid-glass-and-keep-three-transparency-levels) |
+| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade), [transparency levels without Liquid Glass (D-66)](#d-66-retire-liquid-glass-and-keep-three-transparency-levels), [Codex icon family (D-67)](#d-67-codexs-icon-family-replaces-lucide) |
 | Implementation, checks and evidence | [Real-app-first (D-42)](#d-42-real-application-first-development-and-two-stage-recovery), [completion (D-48)](#d-48-agents-carry-work-to-the-end-the-owner-tries-the-app), [evidence (D-49)](#d-49-evidence-is-three-lines-in-the-issue), [T3 Code default (D-50)](#d-50-t3-code-is-the-default-for-unspecified-behavior), [hardening and mock retirement (D-56)](#d-56-hardening-round-choices-before-the-critique), [standing live runs (D-63)](#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission) |
 
 ## D-1: The engine is written in Rust
@@ -1464,3 +1464,39 @@ Why: lightweight, low-GPU daily use outweighs the Liquid Glass visual effect, an
 CSS alpha levels over `NSVisualEffectView` preserve transparency customization at
 zero extra GPU cost.
 
+## D-67: Codex's icon family replaces Lucide
+
+Status: accepted
+
+Owner, 2026-11-25 (GEN-265), after comparing every icon of the app with Codex's.
+
+1. **Source.** The app's icons are the glyphs of Codex's public icon set,
+   `@openai/apps-sdk-ui` 0.2.2 (MIT). The installed Codex app carries every
+   glyph of that set. The glyphs are copied into `components/ui/icons.tsx`, the
+   one place components import icons from; the package itself is not a
+   dependency, because it brings its own component library with it. Codex's
+   icons outside the public set are not used.
+2. **Mapping by role.** Each role keeps one icon across the app, such as New
+   session, a tool line's kind, a session state or a menu action. Two things
+   that shared an icon by accident now differ: forking a session uses `BranchAlt`,
+   and a linked worktree uses Lucide's `FolderGit2` everywhere, in the sidebar
+   row too. Refresh is one icon (`ArrowRotateCw`), and Mark as read and Mark as
+   unread share one envelope. The access modes are Ask `HandRaised`, Edits
+   `EditPencil`, Auto `ShieldCheck` and Full access `ExclamationMarkCircle`, as
+   Codex marks full access. An approval request and a session waiting for
+   approval use `ShieldKey`. Creating a branch and initializing Git use
+   `Branch`. A speedometer marks the resource readout and a funnel the
+   sidebar's view filter. An unavailable attachment keeps its kind's icon,
+   since its dashed edge and title already say it is unavailable.
+3. **Kept from Lucide.** The loading ring inside `Spinner`, line wrap, keep
+   awake and the linked worktree have no counterpart and stay Lucide icons
+   behind the same module.
+4. **Size.** The control and role scale is unchanged. Measured inside the same
+   box, the new glyphs are within a pixel of Lucide's at 16px, except the
+   checkmark and the plain chevrons; `CheckLg` and the `Md` chevrons are used
+   for those. The Stop square inside the round send button takes the arrow's
+   20px box.
+
+Why: the owner prefers Codex's icons, and one family taken from one place keeps
+the app consistent while tokens, primitives and the system typeface stay as
+they are.

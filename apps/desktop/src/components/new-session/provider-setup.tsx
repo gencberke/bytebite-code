@@ -1,4 +1,4 @@
-import { FolderOpen } from 'lucide-react'
+import { FolderOpenIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -38,7 +38,7 @@ export function ProviderSetup({
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="outline" onClick={onBrowse}>
-          <FolderOpen />
+          <FolderOpenIcon />
           Choose folder
         </Button>
         <Button variant="outline" onClick={onRefresh} disabled={view.checking}>

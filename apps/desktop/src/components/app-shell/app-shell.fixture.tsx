@@ -37,7 +37,7 @@ import { showNewPanelTab, showPanelTool } from '@/components/side-panel/side-pan
 import { useSidePanel } from '@/components/side-panel/use-side-panel'
 import { NewSessionDemo } from '@/components/new-session/new-session-demo'
 import { gitProject } from '@/components/new-session/new-session-samples'
-import { SquarePen } from 'lucide-react'
+import { ComposeEditSquareIcon } from '@/components/ui/icons'
 import desktopBackdrop from '@/fixtures/assets/desktop-backdrop.svg'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { useShortcuts } from '@/lib/use-shortcuts'
@@ -129,7 +129,7 @@ function SessionScreen({
             }
             nav={
               <SidebarNavButton
-                icon={SquarePen}
+                icon={ComposeEditSquareIcon}
                 label="New session"
                 shortcut="new-session"
                 current={newSessionOpen}

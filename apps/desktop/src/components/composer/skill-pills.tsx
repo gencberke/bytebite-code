@@ -1,4 +1,4 @@
-import { Package, X } from 'lucide-react'
+import { ToolsSkillsIcon, XIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
 import type { SkillPillView } from './composer-view'
 
@@ -12,7 +12,7 @@ export function SkillPills({ skills, onRemove }: { skills: SkillPillView[]; onRe
           key={skill.id}
           className="flex h-control-xs items-center gap-1 rounded-md bg-accent pr-0.5 pl-1.5 text-xs text-accent-foreground"
         >
-          <Package className="size-3 text-muted-foreground" aria-hidden="true" />
+          <ToolsSkillsIcon className="size-3 text-muted-foreground" aria-hidden="true" />
           {skill.label}
           {onRemove ? (
             <IconButton
@@ -24,7 +24,7 @@ export function SkillPills({ skills, onRemove }: { skills: SkillPillView[]; onRe
               // The mark stays small; a transparent edge grows its hit area to the control-xs step.
               className="relative text-muted-foreground before:absolute before:top-1/2 before:left-1/2 before:size-control-xs before:-translate-1/2 hover:text-foreground"
             >
-              <X className="size-3" />
+              <XIcon className="size-3" />
             </IconButton>
           ) : null}
         </li>

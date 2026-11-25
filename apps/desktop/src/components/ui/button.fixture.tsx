@@ -1,4 +1,4 @@
-import { ArrowUp, Plus, Square } from 'lucide-react'
+import { ArrowUpIcon, PlusIcon, StopIcon } from './icons'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { Button } from './button'
 import { Spinner } from './spinner'
@@ -25,16 +25,16 @@ export const iconButtons = defineFixture({
   render: () => (
     <div className="flex items-center gap-2">
       <Button size="icon-sm" className="rounded-full" aria-label="Send">
-        <ArrowUp />
+        <ArrowUpIcon />
       </Button>
       <Button size="icon-sm" variant="secondary" className="rounded-full" aria-label="Stop">
-        <Square className="size-3.5 fill-current" />
+        <StopIcon className="size-5" />
       </Button>
       <Button size="icon-sm" variant="ghost" aria-label="Attach file">
-        <Plus />
+        <PlusIcon />
       </Button>
       <Button size="icon-xs" variant="ghost" aria-label="Attach file">
-        <Plus />
+        <PlusIcon />
       </Button>
     </div>
   )

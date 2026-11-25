@@ -1,6 +1,6 @@
 // Pending GEN-250 rows (not approved): a created file told apart from an edited one, and
 // reasoning that has no text. Approved `ToolLine` and `ReasoningRow` stay as they are.
-import { Brain, Pencil } from 'lucide-react'
+import { BrainIcon, PencilIcon } from '@/components/ui/icons'
 import type { ReactNode } from 'react'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
@@ -36,7 +36,7 @@ export function FileWriteLine({ write }: { write: FileWriteView }) {
   const failed = write.status === 'failed'
   return (
     <StaticLine
-      icon={<Pencil aria-hidden="true" className={cn('size-3.5', failed && 'text-destructive/70')} />}
+      icon={<PencilIcon aria-hidden="true" className={cn('size-3.5', failed && 'text-destructive/70')} />}
       trailing={
         write.status === 'running' ? (
           <Spinner role="img" aria-hidden={false} aria-label="Running" className="size-3.5" />
@@ -65,7 +65,7 @@ export function FileWriteLine({ write }: { write: FileWriteView }) {
 export function EmptyReasoningLine({ label }: { label: string }) {
   return (
     <div data-slot="reasoning-row">
-      <StaticLine icon={<Brain aria-hidden="true" className="size-3.5" />}>
+      <StaticLine icon={<BrainIcon aria-hidden="true" className="size-3.5" />}>
         <span className="truncate">{label}</span>
       </StaticLine>
     </div>

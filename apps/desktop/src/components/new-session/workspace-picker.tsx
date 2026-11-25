@@ -1,4 +1,4 @@
-import { Check, ChevronDown, FolderGit2, GitBranch, GitBranchPlus } from 'lucide-react'
+import { BranchIcon, CheckLgIcon, ChevronDownMdIcon, FolderGit2Icon } from '@/components/ui/icons'
 import { useState, type KeyboardEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
@@ -30,7 +30,7 @@ type WorkspacePickerProps = {
  */
 export function WorkspacePicker({ git, choice, onChoiceChange, defaultOpen }: WorkspacePickerProps) {
   const worktree = choice.kind === 'worktree' ? git.worktrees.find((candidate) => candidate.id === choice.id) : undefined
-  const Icon = choice.kind === 'new-worktree' ? GitBranchPlus : worktree ? FolderGit2 : GitBranch
+  const Icon = choice.kind === 'new-worktree' ? BranchIcon : worktree ? FolderGit2Icon : BranchIcon
   const stayOpen = defaultOpen ? (event: Event) => event.preventDefault() : undefined
   // The fixture pins the submenu open; Radix would close it when focus enters the parent menu.
   const pinSubmenu = defaultOpen === 'base-branch'
@@ -49,11 +49,11 @@ export function WorkspacePicker({ git, choice, onChoiceChange, defaultOpen }: Wo
           ) : (
             <span className="truncate">{worktree ? worktree.name : git.branch}</span>
           )}
-          <ChevronDown className="text-muted-foreground" />
+          <ChevronDownMdIcon className="text-muted-foreground" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-80" onFocusOutside={stayOpen}>
-        <WorkspaceItem selected={choice.kind === 'checkout'} icon={GitBranch} title="Current checkout" detail={`Work on ${git.branch} in the project folder.`} onSelect={() => onChoiceChange({ kind: 'checkout' })} />
+        <WorkspaceItem selected={choice.kind === 'checkout'} icon={BranchIcon} title="Current checkout" detail={`Work on ${git.branch} in the project folder.`} onSelect={() => onChoiceChange({ kind: 'checkout' })} />
         <DropdownMenuSub open={subOpen} onOpenChange={(open) => setSubOpen(pinSubmenu || open)}>
           <DropdownMenuSubTrigger
             className="relative items-start py-1.5 pl-8 [&>svg:last-child]:mt-0.5"
@@ -63,7 +63,7 @@ export function WorkspacePicker({ git, choice, onChoiceChange, defaultOpen }: Wo
             }}
           >
             <SelectedMark selected={choice.kind === 'new-worktree'} />
-            <GitBranchPlus className="mt-0.5" />
+            <BranchIcon className="mt-0.5" />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span>New worktree</span>
               <span className="text-xs text-muted-foreground">
@@ -90,7 +90,7 @@ export function WorkspacePicker({ git, choice, onChoiceChange, defaultOpen }: Wo
               <WorkspaceItem
                 key={candidate.id}
                 selected={worktree?.id === candidate.id}
-                icon={FolderGit2}
+                icon={FolderGit2Icon}
                 title={candidate.name}
                 detail={candidate.branch}
                 monoDetail
@@ -113,7 +113,7 @@ function WorkspaceItem({
   onSelect
 }: {
   selected: boolean
-  icon: typeof GitBranch
+  icon: typeof BranchIcon
   title: string
   detail: string
   monoDetail?: boolean
@@ -156,10 +156,10 @@ function BaseBranchList({ git, selected, onSelect }: { git: GitCheckoutView; sel
         <CommandEmpty>No branch matches.</CommandEmpty>
         {branches.map((branch) => (
           <CommandItem key={branch} value={branch} onSelect={() => onSelect(branch)}>
-            <GitBranch />
+            <BranchIcon />
             <span className="min-w-0 flex-1 truncate font-mono text-xs">{branch}</span>
             {branch === git.branch ? <span className="text-xs text-muted-foreground">current</span> : null}
-            <Check className={cn('text-current', selected !== branch && 'invisible')} />
+            <CheckLgIcon className={cn('text-current', selected !== branch && 'invisible')} />
           </CommandItem>
         ))}
       </CommandList>

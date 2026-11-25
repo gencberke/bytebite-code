@@ -1,4 +1,4 @@
-import { CircleAlert } from 'lucide-react'
+import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import type { ReactNode } from 'react'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import type { LaunchLocationView } from './new-session-view'
@@ -32,7 +32,7 @@ export function NewSessionLaunch({ location, composer, gitKnown = true, notice }
           {composer}
           {!gitKnown || location.git ? null : (
             <p className="flex items-center gap-1.5 px-4 text-xs text-chat-foreground-faint">
-              <CircleAlert className="size-3.5 shrink-0" />
+              <ExclamationMarkCircleIcon className="size-3.5 shrink-0" />
               This folder is not a Git repository, so turn changes and revert are unavailable.
             </p>
           )}

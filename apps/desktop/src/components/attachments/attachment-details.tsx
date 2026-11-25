@@ -1,4 +1,4 @@
-import { FileText, ImageIcon, CircleAlert } from 'lucide-react'
+import { ExclamationMarkCircleIcon, FileDocumentIcon, ImageSquareIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -31,7 +31,7 @@ export function AttachmentFeedback({
       ) : null}
       {failed.map((item) => (
         <div key={item.id} className="flex items-start gap-2 text-destructive">
-          <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
+          <ExclamationMarkCircleIcon className="mt-0.5 size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 break-words">
             {item.name}: {item.error}
           </span>
@@ -54,7 +54,7 @@ export function SavedAttachments({ items, onInspect }: { items: AttachmentDetail
       aria-label="Sent attachments"
     >
       {items.map((item) => {
-        const Icon = item.kind === 'image' ? ImageIcon : FileText
+        const Icon = item.kind === 'image' ? ImageSquareIcon : FileDocumentIcon
         return (
           // ui-check-ignore raw-button: a two-line attachment card on the user's surface; no control height fits it
           <button
@@ -157,9 +157,9 @@ export function EditorAttemptNotice({ view, onRetry }: { view: EditorAttemptView
       {view.status === 'pending' ? (
         <Spinner className="size-3.5" />
       ) : view.status === 'error' ? (
-        <CircleAlert className="size-3.5 text-destructive" />
+        <ExclamationMarkCircleIcon className="size-3.5 text-destructive" />
       ) : (
-        <FileText className="size-3.5" />
+        <FileDocumentIcon className="size-3.5" />
       )}
       <span className="min-w-0 flex-1 break-words">
         {view.status === 'pending'

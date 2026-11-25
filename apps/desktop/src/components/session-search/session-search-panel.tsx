@@ -1,4 +1,4 @@
-import { MessageSquare, User } from 'lucide-react'
+import { ChatIcon, UserIcon } from '@/components/ui/icons'
 import type { ReactNode } from 'react'
 import { ProjectIcon } from '@/components/session-list/project-icon'
 import { SessionStateIcon } from '@/components/session-list/session-state-icon'
@@ -102,7 +102,7 @@ function SessionResultRow({ session, onOpen }: { session: SessionResultView; onO
 }
 
 function MessageResultRow({ message, onOpen }: { message: MessageResultView; onOpen: SessionSearchPanelProps['onOpen'] }) {
-  const Icon = message.author === 'user' ? User : MessageSquare
+  const Icon = message.author === 'user' ? UserIcon : ChatIcon
   return (
     <CommandItem value={`message:${message.messageId}`} onSelect={() => onOpen(message.sessionId, message.messageId)} className="items-start gap-2 py-2">
       <span className="flex size-5 shrink-0 items-center justify-center">

@@ -1,4 +1,4 @@
-import { ChevronRight, GitBranchPlus, SquareArrowOutUpRight } from 'lucide-react'
+import { BranchIcon, ChevronRightMdIcon, ExternalLinkIcon } from '@/components/ui/icons'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -20,7 +20,7 @@ function FileRow({ file, open, onToggle }: { file: FileChangeView; open: boolean
   return (
     <div className="flex flex-col">
       <RowButton aria-expanded={open} onClick={onToggle} className="h-control-sm px-1.5">
-        <ChevronRight
+        <ChevronRightMdIcon
           aria-hidden="true"
           className={cn('size-3.5 shrink-0 text-chat-foreground-faint transition-transform motion-reduce:transition-none', open && 'rotate-90')}
         />
@@ -62,7 +62,7 @@ export function TurnChangesCard({ files, partial, onOpenDiff }: TurnChangesCardP
         {partial && <span className="text-chat-warning">Partial diff</span>}
         {onOpenDiff && (
           <IconButton size="xs" side="top" label="Open in diff view" onClick={onOpenDiff} className="ml-auto text-chat-foreground-faint">
-            <SquareArrowOutUpRight />
+            <ExternalLinkIcon />
           </IconButton>
         )}
       </header>
@@ -87,7 +87,7 @@ export function TurnChangesUnavailable({ onInitializeGit }: { onInitializeGit?: 
       </span>
       {onInitializeGit && (
         <Button variant="outline" size="xs" onClick={onInitializeGit}>
-          <GitBranchPlus />
+          <BranchIcon />
           Initialize Git
         </Button>
       )}

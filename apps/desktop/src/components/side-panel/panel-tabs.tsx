@@ -1,4 +1,4 @@
-import { Plus, X } from 'lucide-react'
+import { PlusIcon, XIcon } from '@/components/ui/icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { IconButton } from '@/components/ui/icon-button'
@@ -146,12 +146,12 @@ export function PanelTabs({
         </nav>
         {/* After the last tab, and still in reach when the strip scrolls. */}
         <IconButton size="sm" label={newTabTitle} onClick={onNewTab} className="shrink-0 text-muted-foreground">
-          <Plus />
+          <PlusIcon />
         </IconButton>
         <div data-tauri-drag-region className="min-w-2 flex-1 self-stretch" />
         {actions}
         <IconButton size="sm" label="Close side panel" onClick={onClosePanel} className="text-muted-foreground">
-          <X />
+          <XIcon />
         </IconButton>
       </header>
       {children}
@@ -254,7 +254,7 @@ function PanelTab({
             onClick={(event) => onClose(event.detail === 0)}
             className="absolute right-1 can-hover:opacity-0 can-hover:group-hover/tab:opacity-100 can-hover:group-focus-within/tab:opacity-100 can-hover:group-data-[current=true]/tab:opacity-100"
           >
-            <X />
+            <XIcon />
           </IconButton>
         </div>
       </ContextMenuTrigger>

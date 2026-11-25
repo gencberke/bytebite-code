@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { ChevronRight, RotateCcw, Zap } from 'lucide-react'
+import { ArrowRotateCcwIcon, ChevronRightMdIcon, FlashIcon } from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import type { ProviderView } from '@/components/session-list/session-list-view'
 import { Button } from '@/components/ui/button'
@@ -67,7 +67,7 @@ export function EffortPanel({
           >
             <ProviderMark provider={provider} />
             <span className="truncate">{model.label}</span>
-            <ChevronRight />
+            <ChevronRightMdIcon />
           </Button>
         </div>
         {effort && fallback ? (
@@ -78,7 +78,7 @@ export function EffortPanel({
             disabled={effort.valueId === effort.defaultId || effort.disabledReason !== undefined}
             onClick={() => onEffortChange(effort.defaultId)}
           >
-            <RotateCcw />
+            <ArrowRotateCcwIcon />
           </IconButton>
         ) : (
           <span />
@@ -125,7 +125,7 @@ function FastToggle({ fast, onFastChange }: { fast: FastModeView; onFastChange: 
             onClick={() => onFastChange(!fast.enabled)}
             className="text-muted-foreground"
           >
-            <Zap className={cn(fast.enabled && 'fill-current')} />
+            <FlashIcon className={cn(fast.enabled && '[&_path]:fill-current')} />
           </Button>
         </span>
       </TooltipTrigger>

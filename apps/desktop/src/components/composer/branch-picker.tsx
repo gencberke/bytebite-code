@@ -1,4 +1,4 @@
-import { Check, FolderGit2, GitBranch, GitBranchPlus } from 'lucide-react'
+import { BranchIcon, CheckLgIcon, FolderGit2Icon } from '@/components/ui/icons'
 import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Command, CommandInput, CommandItem, CommandList, CommandStatus } from '@/components/ui/command'
@@ -64,7 +64,7 @@ export function BranchPicker({
   pinned
 }: BranchPickerProps) {
   const trigger = useRef<HTMLButtonElement>(null)
-  const Icon = checkout.isWorktree ? FolderGit2 : GitBranch
+  const Icon = checkout.isWorktree ? FolderGit2Icon : BranchIcon
   const disabled = disabledReason !== undefined
   const label = (
     <PopoverTrigger asChild>
@@ -196,23 +196,23 @@ function BranchList({
             disabled={switching || branch.worktree !== undefined}
             onSelect={() => onPick(branch.name, false)}
           >
-            <GitBranch className="text-muted-foreground" />
+            <BranchIcon className="text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate font-mono text-xs">{branch.name}</span>
             {branch.worktree !== undefined ? (
               <span
                 className="flex min-w-0 max-w-28 items-center gap-1 text-xs text-muted-foreground"
                 title={`Checked out in ${branch.worktree}`}
               >
-                <FolderGit2 className="size-3.5" />
+                <FolderGit2Icon className="size-3.5" />
                 <span className="truncate">{branch.worktree}</span>
               </span>
             ) : null}
-            <Check className={cn('text-current', !branch.current && 'invisible')} />
+            <CheckLgIcon className={cn('text-current', !branch.current && 'invisible')} />
           </CommandItem>
         ))}
         {canCreate ? (
           <CommandItem value="create-branch" disabled={switching} onSelect={() => onPick(name, true)}>
-            <GitBranchPlus className="text-muted-foreground" />
+            <BranchIcon className="text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate">
               Create branch <span className="font-mono text-xs">{name}</span>
             </span>

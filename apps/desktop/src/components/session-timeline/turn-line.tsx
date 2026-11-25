@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react'
+import { ChevronRightMdIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
 import { usePresentationTime } from '@/lib/presentation-clock'
@@ -61,7 +61,7 @@ export function TurnLine({ bar, expanded = false, onToggle }: TurnLineProps) {
       className={cn(className, 'w-auto max-w-full self-start hover:text-chat-foreground')}
     >
       <span className="min-w-0 truncate">{text}</span>
-      <ChevronRight
+      <ChevronRightMdIcon
         aria-hidden="true"
         className={cn('size-3.5 shrink-0 transition-transform motion-reduce:transition-none', expanded && 'rotate-90')}
       />

@@ -1,4 +1,4 @@
-import { Cpu } from 'lucide-react'
+import { SpeedometerLatencySpeedIcon } from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RowButton } from '@/components/ui/row-button'
@@ -21,7 +21,7 @@ export function ResourceUsageIndicator({ usage, onOpenSession, defaultOpen }: Re
           label={`Resource usage: CPU ${usage.cpuLabel}, memory ${usage.memoryLabel}`}
           tooltip={`Resources · CPU ${usage.cpuLabel} · ${usage.memoryLabel}`}
         >
-          <Cpu />
+          <SpeedometerLatencySpeedIcon />
         </StatusBarIcon>
       </PopoverTrigger>
       <PopoverContent

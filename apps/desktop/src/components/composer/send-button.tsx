@@ -1,4 +1,4 @@
-import { ArrowUp, CornerDownRight, ListEnd, Square } from 'lucide-react'
+import { ArrowCurvedRightIcon, ArrowUpIcon, FollowupIcon, StopIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -22,9 +22,9 @@ type SendButtonProps = {
 }
 
 const modeLabel = {
-  send: { label: 'Send', icon: ArrowUp },
-  queue: { label: 'Queue', icon: ListEnd },
-  steer: { label: 'Steer', icon: CornerDownRight }
+  send: { label: 'Send', icon: ArrowUpIcon },
+  queue: { label: 'Queue', icon: FollowupIcon },
+  steer: { label: 'Steer', icon: ArrowCurvedRightIcon }
 } as const
 
 /**
@@ -53,7 +53,7 @@ export function SendButton({
         aria-label={stopping ? 'Stopping…' : 'Stop the agent'}
         onClick={onStop}
       >
-        {stopping ? <Spinner /> : <Square className="size-3.5 fill-current" />}
+        {stopping ? <Spinner /> : <StopIcon className="size-5" />}
       </Button>
     )
     if (stopping || !hasDraft || disabledReason !== undefined) return button
@@ -86,7 +86,7 @@ export function SendButton({
       onClick={() => onSend(mode)}
       onMouseDown={(event) => event.preventDefault()}
     >
-      {waiting ? <Spinner /> : alternate ? <Icon className="size-5" /> : <ArrowUp className="size-5" />}
+      {waiting ? <Spinner /> : alternate ? <Icon className="size-5" /> : <ArrowUpIcon className="size-5" />}
     </Button>
   )
 

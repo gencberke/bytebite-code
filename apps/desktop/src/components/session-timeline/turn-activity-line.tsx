@@ -1,4 +1,4 @@
-import { Hourglass } from 'lucide-react'
+import { ClockIcon } from '@/components/ui/icons'
 import { Spinner, WorkingRing } from '@/components/ui/spinner'
 
 /**
@@ -14,7 +14,7 @@ export function TurnActivityLine({ label }: { label: string }) {
     >
       {/* With reduced motion a still hourglass stands in for the spinner. */}
       <Spinner className="size-3.5 motion-reduce:hidden" />
-      <Hourglass aria-hidden="true" className="hidden size-3.5 motion-reduce:block" />
+      <ClockIcon aria-hidden="true" className="hidden size-3.5 motion-reduce:block" />
       <span>{label}</span>
     </div>
   )

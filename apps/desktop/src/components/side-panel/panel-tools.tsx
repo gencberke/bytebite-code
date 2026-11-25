@@ -1,4 +1,4 @@
-import { FolderTree, GitCompareArrows, Globe, X, type LucideIcon } from 'lucide-react'
+import { CompareIcon, FoldersIcon, GlobeIcon, type IconComponent, XIcon } from '@/components/ui/icons'
 import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { IconButton } from '@/components/ui/icon-button'
@@ -6,7 +6,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { RowButton } from '@/components/ui/row-button'
 import type { PanelToolId, PanelToolView } from './side-panel-view'
 
-const icons: Record<PanelToolId, LucideIcon> = { changes: GitCompareArrows, browser: Globe, files: FolderTree }
+const icons: Record<PanelToolId, IconComponent> = { changes: CompareIcon, browser: GlobeIcon, files: FoldersIcon }
 /** T3 Code's launcher keys: one letter opens a tool while the list shows. */
 const keys: Record<PanelToolId, string> = { changes: 'D', browser: 'B', files: 'F' }
 
@@ -52,7 +52,7 @@ export function PanelTools({ tools, onOpen, onClose }: PanelToolsProps) {
         <span className="text-label text-foreground">Side panel</span>
         <div data-tauri-drag-region className="flex-1 self-stretch" />
         <IconButton size="sm" label="Close side panel" onClick={onClose} className="text-muted-foreground">
-          <X />
+          <XIcon />
         </IconButton>
       </header>
       <ul ref={list} aria-label="Side panel tools" onKeyDown={moveFocus} className="flex flex-col gap-1 px-2 pt-1 pb-3">

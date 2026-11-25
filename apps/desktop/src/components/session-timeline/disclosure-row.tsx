@@ -1,4 +1,4 @@
-import { ChevronRight } from 'lucide-react'
+import { ChevronRightMdIcon } from '@/components/ui/icons'
 import { useId, type ReactNode } from 'react'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
@@ -23,7 +23,7 @@ const rowText = 'min-h-control-sm px-1 text-sm text-chat-foreground-faint hover:
 
 function Chevron({ expanded }: { expanded: boolean }) {
   return (
-    <ChevronRight
+    <ChevronRightMdIcon
       aria-hidden="true"
       className={cn(
         'size-3.5 shrink-0 transition motion-reduce:transition-none',

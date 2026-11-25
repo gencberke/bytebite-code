@@ -1,4 +1,4 @@
-import { FilePenLine, Hand, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { EditPencilIcon, ExclamationMarkCircleIcon, HandRaisedIcon, ShieldCheckIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -12,10 +12,10 @@ import { cn } from '@/lib/class-names'
 import type { RuntimeModeView } from './composer-view'
 
 const modeIcon = {
-  ask: Hand,
-  edits: FilePenLine,
-  auto: ShieldCheck,
-  full: ShieldAlert
+  ask: HandRaisedIcon,
+  edits: EditPencilIcon,
+  auto: ShieldCheckIcon,
+  full: ExclamationMarkCircleIcon
 } as const
 
 type RuntimeModePickerProps = {

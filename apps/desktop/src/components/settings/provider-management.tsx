@@ -1,14 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  CircleAlert,
-  CircleArrowUp,
-  CircleCheck,
-  CircleDashed,
-  Ellipsis,
-  Plus,
-  RefreshCw,
-  TriangleAlert
-} from 'lucide-react'
+import { ArrowRotateCwIcon, CheckCircleIcon, CircleDashedIcon, DotsHorizontalIcon, ExclamationMarkCircleIcon, PlusIcon, UpgradeIcon, WarningIcon } from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
@@ -38,15 +29,15 @@ import type {
 import { outdatedUpdateLabel } from '../status-bar/provider-update-wording'
 
 /** Each status as the row names it, after the compact list the owner chose as the M1 reference. */
-const statuses: Record<ProviderEntryView['status'], { icon: typeof CircleCheck; className: string; label: string }> = {
-  unchecked: { icon: CircleDashed, className: 'text-muted-foreground', label: 'Not checked' },
-  checking: { icon: CircleDashed, className: 'text-muted-foreground', label: 'Checking…' },
-  ready: { icon: CircleCheck, className: 'text-status-success', label: 'Ready' },
-  missing: { icon: CircleDashed, className: 'text-muted-foreground', label: 'Not found' },
-  'signed-out': { icon: CircleAlert, className: 'text-status-warning', label: 'Not signed in' },
-  unsupported: { icon: TriangleAlert, className: 'text-status-warning-text', label: 'Unsupported version' },
-  incompatible: { icon: CircleAlert, className: 'text-destructive', label: 'Known broken version' },
-  failed: { icon: CircleAlert, className: 'text-status-warning', label: 'Check failed' }
+const statuses: Record<ProviderEntryView['status'], { icon: typeof CheckCircleIcon; className: string; label: string }> = {
+  unchecked: { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'Not checked' },
+  checking: { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'Checking…' },
+  ready: { icon: CheckCircleIcon, className: 'text-status-success', label: 'Ready' },
+  missing: { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'Not found' },
+  'signed-out': { icon: ExclamationMarkCircleIcon, className: 'text-status-warning', label: 'Not signed in' },
+  unsupported: { icon: WarningIcon, className: 'text-status-warning-text', label: 'Unsupported version' },
+  incompatible: { icon: ExclamationMarkCircleIcon, className: 'text-destructive', label: 'Known broken version' },
+  failed: { icon: ExclamationMarkCircleIcon, className: 'text-status-warning', label: 'Check failed' }
 }
 
 /** An instance's name tells instances of one provider apart; a provider with one instance is named alone. */
@@ -61,7 +52,7 @@ function InstanceMenu({ label, onEdit, onRemove }: { label: string; onEdit?: () 
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <IconButton size="sm" label={`Actions for ${label}`} tooltip="Actions" className="text-muted-foreground">
-          <Ellipsis />
+          <DotsHorizontalIcon />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
@@ -125,12 +116,12 @@ export function ProviderManagement({
               disabled={!checkable.length || checking || updating}
               onClick={() => checkable.forEach((instance) => onCheck(instance.id))}
             >
-              {checking ? <Spinner /> : <RefreshCw />}
+              {checking ? <Spinner /> : <ArrowRotateCwIcon />}
               {checking ? 'Checking…' : 'Check again'}
             </Button>
             {onSave ? (
               <Button variant="outline" size="sm" onClick={() => setEditing('new')}>
-                <Plus />
+                <PlusIcon />
                 {namedProfiles ? 'Add account' : 'Add instance'}
               </Button>
             ) : null}
@@ -551,11 +542,11 @@ function UpdateStatus({ update, provider }: { update: ProviderEntryUpdateView; p
         {update.state === 'updating' ? (
           <Spinner className="size-3.5" />
         ) : update.state === 'failed' ? (
-          <CircleAlert className="size-3.5 text-destructive" />
+          <ExclamationMarkCircleIcon className="size-3.5 text-destructive" />
         ) : update.state === 'outdated' ? (
-          <TriangleAlert className="size-3.5 text-status-warning-text" />
+          <WarningIcon className="size-3.5 text-status-warning-text" />
         ) : (
-          <CircleArrowUp className="size-3.5" />
+          <UpgradeIcon className="size-3.5" />
         )}
         {update.state === 'updating'
           ? `Updating to ${update.latestVersion}`
@@ -629,7 +620,7 @@ function SignInStatus({
   if (!signIn.running)
     return (
       <p role="alert" className="flex items-start gap-1.5 text-xs text-foreground">
-        <CircleAlert className="mt-px size-3.5 shrink-0 text-destructive" />
+        <ExclamationMarkCircleIcon className="mt-px size-3.5 shrink-0 text-destructive" />
         {signIn.error ?? `${provider} sign-in did not finish.`}
       </p>
     )
@@ -712,12 +703,12 @@ export function AccountSignInDialog({
         <div className="flex min-h-control-sm flex-col gap-2 text-row" aria-live="polite">
           {ready ? (
             <p className="flex items-center gap-2 text-foreground">
-              <CircleCheck className="size-4 text-status-success" />
+              <CheckCircleIcon className="size-4 text-status-success" />
               Signed in. The account is ready.
             </p>
           ) : failure ? (
             <p role="alert" className="flex items-start gap-2 text-foreground">
-              <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+              <ExclamationMarkCircleIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
               {failure}
             </p>
           ) : signIn?.running ? (

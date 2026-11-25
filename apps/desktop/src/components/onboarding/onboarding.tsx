@@ -1,4 +1,4 @@
-import { ArrowRight, CircleAlert, CircleCheck, CircleDashed, CircleX, RotateCw } from 'lucide-react'
+import { ArrowRightIcon, ArrowRotateCwIcon, CheckCircleIcon, CircleDashedIcon, ExclamationMarkCircleIcon, XCircleIcon } from '@/components/ui/icons'
 import { useState, type ReactNode } from 'react'
 import { WindowControlsInset } from '@/components/app-shell/window-controls-inset'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
@@ -78,7 +78,7 @@ function WelcomeStep({ onStart }: { onStart: () => void }) {
       <div className="flex flex-col items-center gap-4">
         <Button size="lg" onClick={onStart}>
           Get started
-          <ArrowRight />
+          <ArrowRightIcon />
         </Button>
         <StepDots step="welcome" />
       </div>
@@ -159,7 +159,7 @@ function AgentsStep({
         </ul>
         <div className="flex items-center gap-3 px-4">
           <Button variant="outline" size="sm" onClick={onCheckAgain} disabled={checking}>
-            {checking ? <Spinner /> : <RotateCw />}
+            {checking ? <Spinner /> : <ArrowRotateCwIcon />}
             Check again
           </Button>
           <p className="text-xs text-muted-foreground">
@@ -175,12 +175,12 @@ function AgentsStep({
 
 const agentStatus = {
   checking: { label: 'Checking…', icon: null, className: 'text-muted-foreground' },
-  ready: { label: 'Ready', icon: CircleCheck, className: 'text-status-success' },
-  unsupported: { label: 'Ready', icon: CircleAlert, className: 'text-status-warning' },
-  missing: { label: 'Not installed', icon: CircleDashed, className: 'text-muted-foreground' },
-  'signed-out': { label: 'Not signed in', icon: CircleAlert, className: 'text-status-warning' },
-  incompatible: { label: 'Needs an update', icon: CircleX, className: 'text-destructive' },
-  failed: { label: 'Check failed', icon: CircleX, className: 'text-destructive' }
+  ready: { label: 'Ready', icon: CheckCircleIcon, className: 'text-status-success' },
+  unsupported: { label: 'Ready', icon: ExclamationMarkCircleIcon, className: 'text-status-warning' },
+  missing: { label: 'Not installed', icon: CircleDashedIcon, className: 'text-muted-foreground' },
+  'signed-out': { label: 'Not signed in', icon: ExclamationMarkCircleIcon, className: 'text-status-warning' },
+  incompatible: { label: 'Needs an update', icon: XCircleIcon, className: 'text-destructive' },
+  failed: { label: 'Check failed', icon: XCircleIcon, className: 'text-destructive' }
 } as const
 
 function AgentRow({ agent }: { agent: OnboardingAgentView }) {
@@ -256,7 +256,7 @@ function BasicsStep({
           </Button>
           <Button onClick={onFinish}>
             Start using ByteBite Code
-            <ArrowRight />
+            <ArrowRightIcon />
           </Button>
         </>
       }

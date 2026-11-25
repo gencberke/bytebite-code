@@ -1,4 +1,4 @@
-import { Plus, SquarePen } from 'lucide-react'
+import { ComposeEditSquareIcon, PlusIcon } from '@/components/ui/icons'
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -226,7 +226,7 @@ export function Composer({
               className="size-control-lg rounded-full bg-accent p-0 hover:bg-accent-pressed"
               onClick={onAttach}
             >
-              <Plus className="size-5" />
+              <PlusIcon className="size-5" />
             </IconButton>
           ) : null}
           <textarea
@@ -281,7 +281,7 @@ export function Composer({
               {locationControls}
               {startNewSession ? (
                 <Button variant="ghost" onClick={onStartNewSession}>
-                  <SquarePen />
+                  <ComposeEditSquareIcon />
                   <span>New session</span>
                 </Button>
               ) : null}

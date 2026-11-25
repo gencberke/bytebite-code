@@ -1,27 +1,17 @@
-import {
-  Bell,
-  ChartNoAxesColumn,
-  ChevronRight,
-  MessagesSquare,
-  Palette,
-  Plug,
-  SlidersHorizontal,
-  X,
-  type LucideIcon
-} from 'lucide-react'
+import { BarChartIcon, BellIcon, ChatsIcon, ChevronRightMdIcon, ColorThemeIcon, type IconComponent, PluginIcon, SettingsSliderIcon, XIcon } from '@/components/ui/icons'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
 import type { SettingsPageId } from './settings-view'
 
-export const settingsPages: { id: SettingsPageId; label: string; icon: LucideIcon }[] = [
-  { id: 'general', label: 'General', icon: SlidersHorizontal },
-  { id: 'appearance', label: 'Appearance', icon: Palette },
-  { id: 'session-view', label: 'Session view', icon: MessagesSquare },
-  { id: 'notifications', label: 'Notifications', icon: Bell },
-  { id: 'providers', label: 'Providers', icon: Plug },
-  { id: 'usage', label: 'Usage', icon: ChartNoAxesColumn }
+export const settingsPages: { id: SettingsPageId; label: string; icon: IconComponent }[] = [
+  { id: 'general', label: 'General', icon: SettingsSliderIcon },
+  { id: 'appearance', label: 'Appearance', icon: ColorThemeIcon },
+  { id: 'session-view', label: 'Session view', icon: ChatsIcon },
+  { id: 'notifications', label: 'Notifications', icon: BellIcon },
+  { id: 'providers', label: 'Providers', icon: PluginIcon },
+  { id: 'usage', label: 'Usage', icon: BarChartIcon }
 ]
 
 type SettingsPageProps = {
@@ -75,13 +65,13 @@ export function SettingsPage({
       <header className="flex h-bar shrink-0 items-center">
         <div className="flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 pl-4 text-row">
           <span className="text-sidebar-secondary-foreground">Settings</span>
-          <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-sidebar-secondary-foreground" />
+          <ChevronRightMdIcon aria-hidden="true" className="size-3.5 shrink-0 text-sidebar-secondary-foreground" />
           <h1 ref={heading} tabIndex={focusOnMount ? -1 : undefined} className="font-medium">
             {page?.label}
           </h1>
           <div className="flex-1 self-stretch" />
           <IconButton label="Close settings" onClick={onClose} className="text-sidebar-secondary-foreground">
-            <X />
+            <XIcon />
           </IconButton>
         </div>
       </header>

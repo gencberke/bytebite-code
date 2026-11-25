@@ -1,4 +1,4 @@
-import { Brain } from 'lucide-react'
+import { BrainIcon } from '@/components/ui/icons'
 import { ChatMarkdown } from './chat-markdown'
 import { DisclosureRow } from './disclosure-row'
 import { useFold, useTimelineDetail } from './timeline-detail'
@@ -14,7 +14,7 @@ export function ReasoningRow({ reasoning, defaultExpanded }: { reasoning: Reason
       <DisclosureRow
         expanded={expanded}
         onToggle={() => setExpanded(!expanded)}
-        icon={<Brain aria-hidden="true" className="size-3.5" />}
+        icon={<BrainIcon aria-hidden="true" className="size-3.5" />}
       >
         <span className="truncate">{reasoning.label}</span>
       </DisclosureRow>

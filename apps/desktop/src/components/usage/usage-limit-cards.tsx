@@ -1,4 +1,4 @@
-import { RotateCw } from 'lucide-react'
+import { ArrowRotateCwIcon } from '@/components/ui/icons'
 import { useEffect, useState } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { cn } from '@/lib/class-names'
@@ -69,7 +69,7 @@ function UsageLimitMeter({ meter }: { meter: UsageMeterView }) {
         <span className={cn('shrink-0 text-muted-foreground', critical && 'text-destructive')}>{percent(meter.left)}%</span>
         {meter.resetLabel ? (
           <span className="ml-auto flex shrink-0 items-center gap-1 text-muted-foreground">
-            <RotateCw aria-hidden="true" className="size-3" />
+            <ArrowRotateCwIcon aria-hidden="true" className="size-3" />
             <span className="sr-only">{refillsInLabel}</span>
             {meter.resetLabel}
           </span>

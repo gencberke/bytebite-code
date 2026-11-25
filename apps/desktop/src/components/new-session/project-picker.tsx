@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Folder, FolderOpen, Plus } from 'lucide-react'
+import { CheckLgIcon, ChevronDownMdIcon, FolderIcon, FolderOpenIcon, PlusIcon } from '@/components/ui/icons'
 import { useState } from 'react'
 import { ProjectIcon } from '@/components/session-list/project-icon'
 import type { ProjectView } from '@/components/session-list/session-list-view'
@@ -53,7 +53,7 @@ export function ProjectPicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button variant="outline" size="sm" className="max-w-56" aria-label="Project">
-          <Folder />
+          <FolderIcon />
           <span className="truncate">
             {location.kind === 'project'
               ? location.project.name
@@ -61,7 +61,7 @@ export function ProjectPicker({
                 ? 'Without a project'
                 : location.path || 'Choose a folder'}
           </span>
-          <ChevronDown className="text-muted-foreground" />
+          <ChevronDownMdIcon className="text-muted-foreground" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
@@ -82,7 +82,7 @@ export function ProjectPicker({
                 >
                   <ProjectIcon className="text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate">{project.name}</span>
-                  <Check className={cn('ml-auto text-current', project.id !== selectedId && 'invisible')} />
+                  <CheckLgIcon className={cn('ml-auto text-current', project.id !== selectedId && 'invisible')} />
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -94,7 +94,7 @@ export function ProjectPicker({
                     value={`folder ${path}`}
                     onSelect={() => choose(() => onRecentFolder?.(path))}
                   >
-                    <Folder />
+                    <FolderIcon />
                     <span className="truncate">{path}</span>
                   </CommandItem>
                 ))}
@@ -107,7 +107,7 @@ export function ProjectPicker({
                 onSelect={() => choose(onChooseFolder)}
                 className="items-start py-1.5"
               >
-                <FolderOpen />
+                <FolderOpenIcon />
                 <span className="flex min-w-0 flex-col">
                   <span>{managed ? 'Without a project' : 'Without a project…'}</span>
                   <span className="text-xs text-muted-foreground">
@@ -118,7 +118,7 @@ export function ProjectPicker({
                 </span>
               </CommandItem>
               <CommandItem value="add project" onSelect={() => choose(onAddProject)}>
-                <Plus />
+                <PlusIcon />
                 Add project…
               </CommandItem>
             </CommandGroup>

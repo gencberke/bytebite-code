@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { FileText, ImageIcon } from 'lucide-react'
+import { FileDocumentIcon, ImageSquareIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -39,7 +39,7 @@ export function AttachmentPicker({
         </DialogHeader>
         <div className="surface-inset flex max-h-96 flex-col gap-1 overflow-y-auto p-1" aria-label="Available attachments">
           {choices.map((choice) => {
-            const Icon = choice.kind === 'image' ? ImageIcon : FileText
+            const Icon = choice.kind === 'image' ? ImageSquareIcon : FileDocumentIcon
             return (
               <label
                 key={choice.id}

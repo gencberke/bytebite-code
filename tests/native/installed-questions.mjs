@@ -28,7 +28,8 @@ async function confirmAuthorizedSelection(app, claude) {
     const selected = await until(async () => {
       for (const item of await app.browser.$$('[role="option"]')) {
         const value = (await item.getAttribute('data-value'))?.trim()
-        if (value?.endsWith(` ${requested.model}`) && (await item.$('svg.lucide-check').isDisplayed())) return value
+        if (value?.endsWith(` ${requested.model}`) && (await item.$('svg[data-icon="check-lg"]').isDisplayed()))
+          return value
       }
     }, 'the authorized model is selected in the connected draft')
     app.result.preflight = { ...requested, selected }

@@ -1,4 +1,4 @@
-import { Package, SquareSlash } from 'lucide-react'
+import { CodeSquareSlashIcon, ToolsSkillsIcon } from '@/components/ui/icons'
 import { useEffect, useRef } from 'react'
 import { cn } from '@/lib/class-names'
 import type { SlashItemView, SlashMenuView } from './composer-view'
@@ -83,7 +83,7 @@ function SlashOption({
   onHover: () => void
   onChoose: () => void
 }) {
-  const Icon = item.kind === 'skill' ? Package : SquareSlash
+  const Icon = item.kind === 'skill' ? ToolsSkillsIcon : CodeSquareSlashIcon
   return (
     <div
       id={id}

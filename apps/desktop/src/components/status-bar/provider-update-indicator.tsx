@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
-import { CircleAlert, CircleArrowUp, CircleCheck, TriangleAlert } from 'lucide-react'
+import { CheckCircleIcon, ExclamationMarkCircleIcon, UpgradeIcon, WarningIcon } from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
@@ -142,15 +142,15 @@ function indicatorState(entries: ProviderUpdateEntryView[]) {
 function StateIcon({ state }: { state: ProviderUpdateState }) {
   switch (state) {
     case 'available':
-      return <CircleArrowUp />
+      return <UpgradeIcon />
     case 'updating':
       return <Spinner />
     case 'updated':
-      return <CircleCheck className="text-status-success" />
+      return <CheckCircleIcon className="text-status-success" />
     case 'failed':
-      return <CircleAlert className="text-destructive" />
+      return <ExclamationMarkCircleIcon className="text-destructive" />
     case 'outdated':
-      return <TriangleAlert className="text-status-warning-text" />
+      return <WarningIcon className="text-status-warning-text" />
   }
 }
 
@@ -244,21 +244,21 @@ function EntryStatus({ entry }: { entry: ProviderUpdateEntryView }) {
     case 'updated':
       return (
         <>
-          <CircleCheck className="size-3.5 text-status-success" />
+          <CheckCircleIcon className="size-3.5 text-status-success" />
           Updated to {entry.latestVersion}
         </>
       )
     case 'failed':
       return (
         <>
-          <CircleAlert className="size-3.5 text-destructive" />
+          <ExclamationMarkCircleIcon className="size-3.5 text-destructive" />
           Update to {entry.latestVersion} failed
         </>
       )
     case 'outdated':
       return (
         <>
-          <TriangleAlert className="size-3.5 text-status-warning-text" />
+          <WarningIcon className="size-3.5 text-status-warning-text" />
           {entry.currentVersion ? `Still ${entry.currentVersion}` : 'Version unverified'}
         </>
       )

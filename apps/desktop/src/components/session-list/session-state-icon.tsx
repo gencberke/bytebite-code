@@ -1,4 +1,4 @@
-import { CircleCheck, CircleDashed, CircleX, MessageCircleQuestion, ShieldAlert } from 'lucide-react'
+import { CheckCircleIcon, CircleDashedIcon, QuestionMarkCircleIcon, ShieldKeyIcon, XCircleIcon } from '@/components/ui/icons'
 import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
 import { WorkingRing } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
@@ -13,17 +13,17 @@ function StateGlyph({ state }: { state: Exclude<SessionState, 'idle'> }) {
     case 'background':
       return <BackgroundTaskMark className="text-sidebar-secondary-foreground" />
     case 'needs-approval':
-      return <ShieldAlert className={cn(iconClass, 'text-agent-question')} />
+      return <ShieldKeyIcon className={cn(iconClass, 'text-agent-question')} />
     case 'needs-answer':
-      return <MessageCircleQuestion className={cn(iconClass, 'text-agent-question')} />
+      return <QuestionMarkCircleIcon className={cn(iconClass, 'text-agent-question')} />
     case 'done':
-      return <CircleCheck className={cn(iconClass, 'text-status-success')} />
+      return <CheckCircleIcon className={cn(iconClass, 'text-status-success')} />
     case 'failed':
-      return <CircleX className={cn(iconClass, 'text-destructive')} />
+      return <XCircleIcon className={cn(iconClass, 'text-destructive')} />
     case 'error':
       return <span className="block size-2 rounded-full bg-destructive" />
     case 'delivery-unconfirmed':
-      return <CircleDashed className={cn(iconClass, 'text-status-warning')} />
+      return <CircleDashedIcon className={cn(iconClass, 'text-status-warning')} />
   }
 }
 

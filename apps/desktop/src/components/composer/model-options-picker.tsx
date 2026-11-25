@@ -1,4 +1,4 @@
-import { Check } from 'lucide-react'
+import { CheckLgIcon } from '@/components/ui/icons'
 import { useId, useState } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import type { ProviderView } from '@/components/session-list/session-list-view'
@@ -194,7 +194,7 @@ export function ModelOptionsPicker({
                           <span className="truncate text-xs text-muted-foreground">{candidate.description}</span>
                         ) : null}
                       </span>
-                      <Check className={cn('ml-auto text-current', candidate.id !== modelId && 'invisible')} />
+                      <CheckLgIcon className={cn('ml-auto text-current', candidate.id !== modelId && 'invisible')} />
                     </CommandItem>
                   ))}
                 </CommandGroup>

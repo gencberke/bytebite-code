@@ -1,4 +1,4 @@
-import { ChevronRight, CircleAlert, Ellipsis } from 'lucide-react'
+import { ChevronRightMdIcon, DotsHorizontalIcon, ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import {
   useId,
   useLayoutEffect,
@@ -56,7 +56,7 @@ export function FileTree({
   if (state.kind === 'error') {
     return (
       <TreeMessage>
-        <CircleAlert className="size-4 text-destructive" />
+        <ExclamationMarkCircleIcon className="size-4 text-destructive" />
         <span>{state.message}</span>
         {onRetry && state.retry ? (
           <Button variant="ghost" size="sm" onClick={onRetry}>
@@ -333,9 +333,9 @@ function TreeRow({
         {row.children === 'loading' || action === 'loading' ? (
           <Spinner className="size-3.5" />
         ) : action === 'more' ? (
-          <Ellipsis className="size-3.5" />
+          <DotsHorizontalIcon className="size-3.5" />
         ) : folder ? (
-          <ChevronRight
+          <ChevronRightMdIcon
             className={cn('size-3.5 transition-transform motion-reduce:transition-none', row.expanded && 'rotate-90')}
           />
         ) : null}

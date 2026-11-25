@@ -1,4 +1,4 @@
-import { CircleAlert, Eye, SquareArrowOutUpRight, TextWrap } from 'lucide-react'
+import { ExclamationMarkCircleIcon, ExternalLinkIcon, EyeIcon, TextWrapIcon } from '@/components/ui/icons'
 import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import { FileCodeView } from './file-code-view'
 import { FileMarkdownPreview } from './file-markdown-preview'
@@ -69,7 +69,7 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
             onClick={() => onWrapChange(!view.wrap)}
             className="text-muted-foreground"
           >
-            <TextWrap />
+            <TextWrapIcon />
           </IconButton>
         ) : null}
         {mode && onModeChange ? (
@@ -80,13 +80,13 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
             onClick={() => onModeChange(mode === 'preview' ? 'source' : 'preview')}
             className="text-muted-foreground"
           >
-            <Eye />
+            <EyeIcon />
           </IconButton>
         ) : null}
         <CopyButton text={view.path} label="Copy path" className="text-muted-foreground" />
         {canOpen ? (
           <IconButton size="xs" label={`Open in ${editor}`} onClick={onOpenInEditor} className="text-muted-foreground">
-            <SquareArrowOutUpRight />
+            <ExternalLinkIcon />
           </IconButton>
         ) : null}
       </div>
@@ -168,7 +168,7 @@ export function FileViewer({ view, onWrapChange, onModeChange, onOpenInEditor, o
             <ViewerMessage>{state.message}</ViewerMessage>
           ) : (
             <ViewerMessage>
-              <CircleAlert className="size-4 text-destructive" />
+              <ExclamationMarkCircleIcon className="size-4 text-destructive" />
               <span>{state.message}</span>
               {onRetry ? (
                 <Button variant="ghost" size="sm" onClick={onRetry}>

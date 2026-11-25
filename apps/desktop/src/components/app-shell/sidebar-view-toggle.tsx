@@ -1,4 +1,4 @@
-import { ListFilter } from 'lucide-react'
+import { FilterIcon } from '@/components/ui/icons'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
 
@@ -24,7 +24,7 @@ export function SidebarViewToggle({ view, onViewChange }: SidebarViewToggleProps
         aria-disabled
         className="text-sidebar-secondary-foreground opacity-50 hover:bg-transparent active:scale-100"
       >
-        <ListFilter />
+        <FilterIcon />
       </IconButton>
     )
   return (
@@ -35,7 +35,7 @@ export function SidebarViewToggle({ view, onViewChange }: SidebarViewToggleProps
       onClick={() => onViewChange(activity ? 'projects' : 'activity')}
       className="text-sidebar-secondary-foreground"
     >
-      <ListFilter />
+      <FilterIcon />
     </IconButton>
   )
 }

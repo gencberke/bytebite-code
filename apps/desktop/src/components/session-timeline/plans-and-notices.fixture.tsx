@@ -1,4 +1,4 @@
-import { ArrowRightLeft } from 'lucide-react'
+import { CompareArrowsIcon } from '@/components/ui/icons'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ComposerDemo } from '@/components/composer/composer-demo'
@@ -75,7 +75,7 @@ export const planCard = defineFixture({
 export const notices = defineFixture({
   render: () => (
     <ChatFrame>
-      <PlainNotice icon={<ArrowRightLeft />}>Model changed to Sonnet 5.5 · Medium</PlainNotice>
+      <PlainNotice icon={<CompareArrowsIcon />}>Model changed to Sonnet 5.5 · Medium</PlainNotice>
       <TonedNotice
         notice={providerError}
         actions={

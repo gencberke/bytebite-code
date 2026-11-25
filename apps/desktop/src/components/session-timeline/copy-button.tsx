@@ -1,4 +1,4 @@
-import { Check, Copy } from 'lucide-react'
+import { CheckLgIcon, CopyIcon } from '@/components/ui/icons'
 import { useEffect, useState } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
@@ -43,7 +43,7 @@ export function CopyButton({
       }}
       className={cn('text-chat-foreground-faint hover:text-chat-foreground', className)}
     >
-      {copied ? <Check className="text-status-success" /> : <Copy />}
+      {copied ? <CheckLgIcon className="text-status-success" /> : <CopyIcon />}
     </IconButton>
   )
 }

@@ -1,4 +1,4 @@
-import { ChevronRight, FileText } from 'lucide-react'
+import { ChevronRightMdIcon, FileDocumentIcon } from '@/components/ui/icons'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { FileChangeDiff } from '@/components/session-timeline/file-change-diff'
 import { CopyButton } from '@/components/session-timeline/copy-button'
@@ -59,7 +59,7 @@ export function ChangedFileSection({
           onClick={() => onExpandedChange(!expanded)}
           className="h-control-md flex-1 rounded-none px-3 text-xs"
         >
-          <ChevronRight
+          <ChevronRightMdIcon
             className={cn(
               'size-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none',
               expanded && 'rotate-90'
@@ -84,7 +84,7 @@ export function ChangedFileSection({
             // Shown with the row's hover or focus, so a narrow list keeps its room for names.
             className="mr-1 shrink-0 text-muted-foreground can-hover:opacity-0 can-hover:group-hover/row:opacity-100 can-hover:group-focus-within/row:opacity-100"
           >
-            <FileText />
+            <FileDocumentIcon />
           </IconButton>
         ) : null}
         {file.patch ? <CopyButton text={file.patch} label="Copy diff" className="mr-1 shrink-0" /> : null}

@@ -1,16 +1,15 @@
 import {
-  Archive,
-  Ellipsis,
-  FolderPlus,
-  GitFork,
-  Mail,
-  MailOpen,
-  Pencil,
-  Pin,
-  PinOff,
-  Trash2,
-  type LucideIcon
-} from 'lucide-react'
+  ArchiveIcon,
+  BranchAltIcon,
+  DotsHorizontalIcon,
+  FolderPlusIcon,
+  type IconComponent,
+  MailIcon,
+  PencilIcon,
+  PinIcon,
+  TrashIcon,
+  UnpinIcon
+} from '@/components/ui/icons'
 import type { ReactNode } from 'react'
 import {
   ContextMenu,
@@ -45,25 +44,27 @@ export type SessionMenuActions = {
   onDelete: () => void
 }
 
-type Entry = { label: string; icon: LucideIcon; onSelect: () => void; destructive?: boolean; groupStart?: boolean }
+type Entry = { label: string; icon: IconComponent; onSelect: () => void; destructive?: boolean; groupStart?: boolean }
 
 /** One list for every menu, so the sidebar row's menus and the tab's "···" never drift apart. */
 function entries(view: SessionMenuView, actions: SessionMenuActions): Entry[] {
   return [
-    { label: 'Rename', icon: Pencil, onSelect: actions.onRename },
-    { label: view.pinned ? 'Unpin' : 'Pin', icon: view.pinned ? PinOff : Pin, onSelect: actions.onTogglePin },
+    { label: 'Rename', icon: PencilIcon, onSelect: actions.onRename },
+    { label: view.pinned ? 'Unpin' : 'Pin', icon: view.pinned ? UnpinIcon : PinIcon, onSelect: actions.onTogglePin },
     {
       label: view.unread ? 'Mark as read' : 'Mark as unread',
-      icon: view.unread ? MailOpen : Mail,
+      icon: MailIcon,
       onSelect: actions.onToggleUnread
     },
-    ...(actions.onFork ? [{ label: 'Fork', icon: GitFork, onSelect: actions.onFork }] : []),
+    ...(actions.onFork ? [{ label: 'Fork', icon: BranchAltIcon, onSelect: actions.onFork }] : []),
     ...(actions.onPromote
-      ? [{ label: 'Make this folder a project', icon: FolderPlus, onSelect: actions.onPromote }]
+      ? [{ label: 'Make this folder a project', icon: FolderPlusIcon, onSelect: actions.onPromote }]
       : []),
-    ...(actions.onMove ? [{ label: 'Move to project…', icon: FolderPlus, onSelect: actions.onMove }] : []),
-    ...(actions.onArchive ? [{ label: 'Archive', icon: Archive, onSelect: actions.onArchive, groupStart: true }] : []),
-    { label: 'Delete…', icon: Trash2, onSelect: actions.onDelete, destructive: true }
+    ...(actions.onMove ? [{ label: 'Move to project…', icon: FolderPlusIcon, onSelect: actions.onMove }] : []),
+    ...(actions.onArchive
+      ? [{ label: 'Archive', icon: ArchiveIcon, onSelect: actions.onArchive, groupStart: true }]
+      : []),
+    { label: 'Delete…', icon: TrashIcon, onSelect: actions.onDelete, destructive: true }
   ]
 }
 
@@ -101,7 +102,7 @@ export function SessionMenuButton({
           tooltip="Session actions"
           className="text-sidebar-secondary-foreground"
         >
-          <Ellipsis />
+          <DotsHorizontalIcon />
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-52">

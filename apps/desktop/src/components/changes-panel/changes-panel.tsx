@@ -1,15 +1,4 @@
-import {
-  ChevronDown,
-  ChevronLeft,
-  ChevronsDownUp,
-  ChevronsUpDown,
-  CircleAlert,
-  GitBranchPlus,
-  RotateCcw,
-  RefreshCw,
-  TextWrap,
-  X
-} from 'lucide-react'
+import { ArrowRotateCcwIcon, ArrowRotateCwIcon, BranchIcon, ChevronDownMdIcon, ChevronDownUpIcon, ChevronLeftMdIcon, ChevronUpDownIcon, ExclamationMarkCircleIcon, TextWrapIcon, XIcon } from '@/components/ui/icons'
 import { useState, type ReactNode } from 'react'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { Button } from '@/components/ui/button'
@@ -98,7 +87,7 @@ export function ChangesPanel({
         >
           {onBack ? (
             <PanelIconButton size="sm" label="Side panel tools" onClick={onBack}>
-              <ChevronLeft />
+              <ChevronLeftMdIcon />
             </PanelIconButton>
           ) : null}
           <span className="text-label text-foreground">Changes</span>
@@ -108,7 +97,7 @@ export function ChangesPanel({
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm" className="ml-1 max-w-48">
                   <span className="truncate">{scope.label}</span>
-                  <ChevronDown />
+                  <ChevronDownMdIcon />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-56">
@@ -128,7 +117,7 @@ export function ChangesPanel({
           <div data-tauri-drag-region className="flex-1 self-stretch" />
           {onRefresh ? <ChangesRefreshButton refreshing={refreshing} onRefresh={onRefresh} /> : null}
           <PanelIconButton size="sm" label="Close changes" onClick={onClose}>
-            <X />
+            <XIcon />
           </PanelIconButton>
         </header>
       )}
@@ -151,7 +140,7 @@ export function ChangesPanel({
               size="xs"
               onClick={() => (onInspectRevert ? onInspectRevert(scope.id) : setConfirmingRevert(true))}
             >
-              <RotateCcw />
+              <ArrowRotateCcwIcon />
               Revert…
             </Button>
           ) : null}
@@ -163,14 +152,14 @@ export function ChangesPanel({
                 : setCollapsed(allCollapsed ? [] : files.map(identity))
             }
           >
-            {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
+            {allCollapsed ? <ChevronUpDownIcon /> : <ChevronDownUpIcon />}
           </PanelIconButton>
           <PanelIconButton
             label={wrap ? 'Do not wrap lines' : 'Wrap lines'}
             pressed={wrap}
             onClick={() => setWrap(!wrap)}
           >
-            <TextWrap />
+            <TextWrapIcon />
           </PanelIconButton>
         </div>
       ) : null}
@@ -183,7 +172,7 @@ export function ChangesPanel({
           </PanelMessage>
         ) : state.kind === 'error' || state.kind === 'unavailable' ? (
           <PanelMessage>
-            <CircleAlert className="size-4 text-destructive" />
+            <ExclamationMarkCircleIcon className="size-4 text-destructive" />
             <span>{state.message}</span>
             {onRetry ? (
               <Button variant="ghost" size="sm" onClick={onRetry}>
@@ -203,7 +192,7 @@ export function ChangesPanel({
             )}
             {onInitializeGit ? (
               <Button variant="outline" size="sm" onClick={onInitializeGit}>
-                <GitBranchPlus />
+                <BranchIcon />
                 Initialize Git
               </Button>
             ) : null}
@@ -256,7 +245,7 @@ function PanelMessage({ children }: { children: ReactNode }) {
 export function ChangesRefreshButton({ refreshing, onRefresh }: { refreshing: boolean; onRefresh: () => void }) {
   return (
     <PanelIconButton size="sm" label="Refresh changes" disabled={refreshing} onClick={onRefresh}>
-      {refreshing ? <Spinner /> : <RefreshCw />}
+      {refreshing ? <Spinner /> : <ArrowRotateCwIcon />}
     </PanelIconButton>
   )
 }

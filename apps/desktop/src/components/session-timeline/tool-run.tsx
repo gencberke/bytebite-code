@@ -1,4 +1,4 @@
-import { Pencil, Search, SquareTerminal, Wrench } from 'lucide-react'
+import { PencilIcon, SearchIcon, TerminalIcon, ToolsIcon } from '@/components/ui/icons'
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import { DisclosureRow } from './disclosure-row'
@@ -14,10 +14,10 @@ const callsClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
  */
 function runIcon(kinds: Set<ToolCallKind>) {
   if (kinds.size === 1) return toolKindIcon[[...kinds][0]!]
-  if (kinds.has('edit') || kinds.has('create')) return Pencil
-  if (kinds.has('read') || kinds.has('search') || kinds.has('list')) return Search
-  if ([...kinds].every((kind) => kind === 'command')) return SquareTerminal
-  return Wrench
+  if (kinds.has('edit') || kinds.has('create')) return PencilIcon
+  if (kinds.has('read') || kinds.has('search') || kinds.has('list')) return SearchIcon
+  if ([...kinds].every((kind) => kind === 'command')) return TerminalIcon
+  return ToolsIcon
 }
 
 /** Consecutive tool calls under one header sentence, folded or open as the detail setting says (X20). */

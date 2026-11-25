@@ -1,7 +1,7 @@
 // Design (approved 2026-11-21): the Solid hammerhead icon in each macOS 26 icon appearance, and in a Dock
 // like the owner's (Clear, dark). macOS renders Clear and Tinted itself from the icon's layers;
 // this approximates that so the foreground shape can be judged. Colors are the asset's own.
-import { Activity, FolderClosed, Grid3x3, Sparkles, SquareTerminal, type LucideIcon } from 'lucide-react'
+import { FolderIcon, GridIcon, type IconComponent, PulseIcon, SparklesIcon, TerminalIcon } from '@/components/ui/icons'
 import { useId, type CSSProperties, type ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { hammerheadLayers } from './hammerhead-sketches'
@@ -113,11 +113,11 @@ function HammerheadIcon({ appearance, size }: { appearance: Appearance; size: nu
 }
 
 /** Another app as macOS draws it in Clear dark: a light glyph on dark glass. */
-function ClearApp({ icon: Icon, size }: { icon: LucideIcon; size: number }) {
+function ClearApp({ icon: Icon, size }: { icon: IconComponent; size: number }) {
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
       <div className="absolute flex items-center justify-center" style={{ ...tileBox(size), ...looks.clearDark.tile }}>
-        <Icon strokeWidth={1.6} style={{ width: size * 0.42, height: size * 0.42, color: c(0.9, 0.004, 240) }} />
+        <Icon style={{ width: size * 0.42, height: size * 0.42, color: c(0.9, 0.004, 240) }} />
       </div>
     </div>
   )
@@ -143,7 +143,7 @@ function Wallpaper({ children, className }: { children: ReactNode; className?: s
 }
 
 function Dock({ size }: { size: number }) {
-  const neighbours = [SquareTerminal, Activity, Grid3x3]
+  const neighbours = [TerminalIcon, PulseIcon, GridIcon]
   return (
     <Wallpaper className="flex justify-center rounded-xl px-6 pt-16 pb-3">
       <div
@@ -154,12 +154,12 @@ function Dock({ size }: { size: number }) {
           boxShadow: `inset 0 0 0 1px ${c(1, 0, 0, 0.16)}, inset 0 1px 0 ${c(1, 0, 0, 0.2)}`
         }}
       >
-        <ClearApp icon={Sparkles} size={size} />
+        <ClearApp icon={SparklesIcon} size={size} />
         <HammerheadIcon appearance="clearDark" size={size} />
         {neighbours.map((icon) => (
           <ClearApp key={icon.displayName} icon={icon} size={size} />
         ))}
-        <ClearApp icon={FolderClosed} size={size} />
+        <ClearApp icon={FolderIcon} size={size} />
       </div>
     </Wallpaper>
   )

@@ -1,4 +1,4 @@
-import { CircleStop, Hourglass, CornerDownRight, ListEnd, Pause, Play, Trash2 } from 'lucide-react'
+import { ArrowCurvedRightIcon, ClockIcon, FollowupIcon, PauseSmIcon, PlaySmIcon, StopCircleIcon, TrashIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Spinner } from '@/components/ui/spinner'
@@ -47,7 +47,7 @@ export function QueuedMessages({
     >
       {paused ? (
         <div role="status" className="flex h-control-sm min-w-0 items-center gap-2 pr-1 pl-3">
-          <Pause className="size-3.5 shrink-0 text-chat-foreground-faint" />
+          <PauseSmIcon className="size-3.5 shrink-0 text-chat-foreground-faint" />
           <span className="shrink-0 text-chat-foreground-strong">Queue paused</span>
           <span className="min-w-0 flex-1 truncate text-chat-foreground-faint">
             {paused.resumeDisabled
@@ -55,19 +55,19 @@ export function QueuedMessages({
               : (paused.reason ?? 'Resume queued work when ready.')}
           </span>
           <Button size="xs" variant="ghost" onClick={paused.onResume} disabled={paused.resumeDisabled}>
-            <Play />
+            <PlaySmIcon />
             Resume
           </Button>
         </div>
       ) : held ? (
         <div role="status" className="flex h-control-sm min-w-0 items-center gap-2 pr-1 pl-3">
-          <Hourglass aria-hidden="true" className="size-3.5 shrink-0 text-chat-foreground-faint" />
+          <ClockIcon aria-hidden="true" className="size-3.5 shrink-0 text-chat-foreground-faint" />
           <span className="shrink-0 text-chat-foreground-strong">Waiting for background tasks</span>
           <span className="min-w-0 flex-1 truncate text-chat-foreground-faint">
             {held.reason ?? 'Sends when they end.'}
           </span>
           <Button size="xs" variant="ghost" onClick={held.onStopTasksAndSend} disabled={held.busy}>
-            {held.busy ? <Spinner /> : <CircleStop />}
+            {held.busy ? <Spinner /> : <StopCircleIcon />}
             Stop tasks and send
           </Button>
         </div>
@@ -76,7 +76,7 @@ export function QueuedMessages({
         {messages.map((message) => (
           <li key={message.id} className="flex min-w-0 flex-col">
             <div className="flex h-control-sm min-w-0 items-center gap-2 pr-1 pl-3">
-              <ListEnd className="size-3.5 shrink-0 text-chat-foreground-faint" />
+              <FollowupIcon className="size-3.5 shrink-0 text-chat-foreground-faint" />
               <span className="min-w-0 flex-1 truncate text-chat-foreground-strong">
                 {message.text || (message.attachments?.length ? 'Attachments' : '')}
               </span>
@@ -87,12 +87,12 @@ export function QueuedMessages({
               ) : null}
               {canSteer && message.canSteer !== false && !message.attachments?.length ? (
                 <Button variant="ghost" size="xs" onClick={() => onSteer(message.id)}>
-                  <CornerDownRight />
+                  <ArrowCurvedRightIcon />
                   Steer
                 </Button>
               ) : null}
               <IconButton size="xs" side="top" label="Delete queued message" onClick={() => onDelete(message.id)}>
-                <Trash2 />
+                <TrashIcon />
               </IconButton>
             </div>
             {message.attachments?.length ? (

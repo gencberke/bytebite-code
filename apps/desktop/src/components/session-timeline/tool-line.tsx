@@ -1,4 +1,13 @@
-import { BookOpen, Folder, Globe, Pencil, Plug, Search, SquareTerminal, Wrench } from 'lucide-react'
+import {
+  BookOpenIcon,
+  FolderIcon,
+  GlobeIcon,
+  McpIcon,
+  PencilIcon,
+  SearchIcon,
+  TerminalIcon,
+  ToolsIcon
+} from '@/components/ui/icons'
 import { useContext, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
@@ -12,16 +21,16 @@ import { useFold, useTimelineDetail } from './timeline-detail'
 import type { ReactNode } from 'react'
 import type { ToolCallKind, ToolCallView } from './timeline-view'
 
-export const toolKindIcon: Record<ToolCallKind, typeof Wrench> = {
-  command: SquareTerminal,
-  read: BookOpen,
-  list: Folder,
-  search: Search,
-  edit: Pencil,
-  create: Pencil,
-  web: Globe,
-  mcp: Plug,
-  other: Wrench
+export const toolKindIcon: Record<ToolCallKind, typeof ToolsIcon> = {
+  command: TerminalIcon,
+  read: BookOpenIcon,
+  list: FolderIcon,
+  search: SearchIcon,
+  edit: PencilIcon,
+  create: PencilIcon,
+  web: GlobeIcon,
+  mcp: McpIcon,
+  other: ToolsIcon
 }
 
 function ToolCallResult({ call }: { call: ToolCallView }) {

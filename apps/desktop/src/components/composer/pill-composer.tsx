@@ -1,7 +1,7 @@
 // Design (approved 2026-11-21, not yet adopted): the pill composer, layout B "capsules": a
 // pill-shaped bar with the session's controls in two capsules beneath it. Not wired to the
 // engine; the real composer stays `composer.tsx` until this is adopted.
-import { ArrowUp, Plus, Square } from 'lucide-react'
+import { ArrowUpIcon, PlusIcon, StopIcon } from '@/components/ui/icons'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -52,7 +52,7 @@ export function PillComposer({
               aria-label="Attach file"
               className="size-control-lg rounded-full bg-accent p-0 hover:bg-accent-pressed"
             >
-              <Plus className="size-5" />
+              <PlusIcon className="size-5" />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="top">Attach file</TooltipContent>
@@ -146,7 +146,7 @@ function SendCircle({ turn, hasDraft, onSend }: { turn: ComposerTurnState; hasDr
       onClick={working ? undefined : onSend}
       className="size-control-lg rounded-full p-0"
     >
-      {working ? <Square className="size-3.5 fill-current" /> : <ArrowUp className="size-5" />}
+      {working ? <StopIcon className="size-5" /> : <ArrowUpIcon className="size-5" />}
     </Button>
   )
 }

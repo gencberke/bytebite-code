@@ -1,4 +1,4 @@
-import { ArrowDown } from 'lucide-react'
+import { ArrowDownIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 
 /** A pill that returns the reader to the end of the timeline. */
@@ -12,7 +12,7 @@ export function JumpToLatest({ onJump }: { onJump: () => void }) {
       // ui-check-ignore box: a floating surface keeps its edge over the content scrolling under it
       className="rounded-full border bg-popover text-xs text-popover-foreground shadow-floating hover:bg-secondary has-[>svg]:pr-3"
     >
-      <ArrowDown />
+      <ArrowDownIcon />
       Jump to latest
     </Button>
   )

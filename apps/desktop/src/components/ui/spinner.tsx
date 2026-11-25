@@ -1,4 +1,4 @@
-import { LoaderCircle } from 'lucide-react'
+import { LoaderCircleIcon } from './icons'
 import type { ComponentProps } from 'react'
 import { cn } from '@/lib/class-names'
 
@@ -6,9 +6,9 @@ import { cn } from '@/lib/class-names'
  * The one loading indicator. It takes the text color around it and the icon size of the
  * control it sits in; with reduced motion it stays still instead of spinning.
  */
-function Spinner({ className, ...props }: ComponentProps<typeof LoaderCircle>) {
+function Spinner({ className, ...props }: ComponentProps<typeof LoaderCircleIcon>) {
   return (
-    <LoaderCircle
+    <LoaderCircleIcon
       data-slot="spinner"
       aria-hidden="true"
       // Width and height rather than `size-4`: a button sizes the icons that name no size of their own.

@@ -1,4 +1,4 @@
-import { FileText, ImageIcon, ImageOff, X } from 'lucide-react'
+import { FileDocumentIcon, ImageSquareIcon, XIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
@@ -44,7 +44,7 @@ export function AttachmentChips({ attachments, onRemove, onInspect }: Attachment
               // ui-check-ignore box: a control keeps its edge where it overlaps the thumbnail
               className="absolute -top-2 -right-2 z-10 rounded-full border text-muted-foreground before:absolute before:top-1/2 before:right-0 before:size-control-xs before:-translate-y-1/2 hover:text-foreground"
             >
-              <X className="size-3" />
+              <XIcon className="size-3" />
             </IconButton>
           ) : null}
         </li>
@@ -55,7 +55,7 @@ export function AttachmentChips({ attachments, onRemove, onInspect }: Attachment
 
 function AttachmentChip({ attachment, number }: { attachment: AttachmentView; number: number }) {
   const unavailable = attachment.status === 'unavailable'
-  const Icon = unavailable ? ImageOff : attachment.kind === 'image' ? ImageIcon : FileText
+  const Icon = attachment.kind === 'image' ? ImageSquareIcon : FileDocumentIcon
 
   return (
     <div

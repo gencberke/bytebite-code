@@ -1,4 +1,4 @@
-import { ChevronUp, ListChecks } from 'lucide-react'
+import { ChevronUpMdIcon, TasksIcon } from '@/components/ui/icons'
 import { useState } from 'react'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
@@ -29,7 +29,7 @@ export function DockedTaskList({ list, defaultExpanded = false }: { list: TaskLi
         onClick={() => setExpanded(!expanded)}
         className="h-control-sm rounded-t-lg rounded-b-none px-3"
       >
-        <ListChecks className="size-3.5 shrink-0 text-chat-foreground-faint" />
+        <TasksIcon className="size-3.5 shrink-0 text-chat-foreground-faint" />
         <span className="shrink-0 text-chat-foreground-faint tabular-nums">
           {progress.done} of {progress.total}
         </span>
@@ -38,7 +38,7 @@ export function DockedTaskList({ list, defaultExpanded = false }: { list: TaskLi
         ) : (
           <span className="flex-1" />
         )}
-        <ChevronUp
+        <ChevronUpMdIcon
           className={cn(
             'size-3.5 shrink-0 text-chat-foreground-faint transition-transform motion-reduce:transition-none',
             !expanded && 'rotate-180'

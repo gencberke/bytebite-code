@@ -1,4 +1,4 @@
-import { MessageSquareMore, ShieldQuestion } from 'lucide-react'
+import { ChatTripleDotsIcon, ShieldKeyIcon } from '@/components/ui/icons'
 
 type AwaitingRequestRowProps = {
   kind: 'approval' | 'question'
@@ -7,7 +7,7 @@ type AwaitingRequestRowProps = {
 
 /** The timeline's one-line mark for a pending Request; the card itself sits in the composer's place. */
 export function AwaitingRequestRow({ kind, title }: AwaitingRequestRowProps) {
-  const Icon = kind === 'approval' ? ShieldQuestion : MessageSquareMore
+  const Icon = kind === 'approval' ? ShieldKeyIcon : ChatTripleDotsIcon
   return (
     <div
       data-slot="awaiting-request-row"

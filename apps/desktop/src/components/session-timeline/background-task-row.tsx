@@ -1,4 +1,4 @@
-import { Bot, CircleStop, SquareTerminal, Wrench } from 'lucide-react'
+import { RobotIcon, StopCircleIcon, TerminalIcon, ToolsIcon } from '@/components/ui/icons'
 import type { ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { WorkingRing } from '@/components/ui/spinner'
@@ -14,9 +14,9 @@ import { DisclosureRow } from './disclosure-row'
 import { useFold } from './timeline-detail'
 import { ToolDetailContent } from './tool-line'
 
-const kindIcon = { command: SquareTerminal, agent: Bot, other: Wrench } satisfies Record<
+const kindIcon = { command: TerminalIcon, agent: RobotIcon, other: ToolsIcon } satisfies Record<
   BackgroundTaskView['kind'],
-  typeof Wrench
+  typeof ToolsIcon
 >
 
 /**
@@ -97,7 +97,7 @@ export function BackgroundTaskRow({
             onClick={onStop}
             className="text-chat-foreground-faint can-hover:absolute can-hover:right-6 can-hover:opacity-0 can-hover:group-hover/task:opacity-100 can-hover:group-has-[:focus-visible]/task:opacity-100"
           >
-            <CircleStop />
+            <StopCircleIcon />
           </IconButton>
         ) : null}
       </div>

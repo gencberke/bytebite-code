@@ -1,4 +1,4 @@
-import { ChevronDown, Copy, FileText, Folder, MessageSquare, Pencil, Plus, TextWrap, Trash2 } from 'lucide-react'
+import { ChatIcon, ChevronDownMdIcon, CopyIcon, FileDocumentIcon, FolderIcon, PencilIcon, PlusIcon, TextWrapIcon, TrashIcon } from './icons'
 import { Fragment, type ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { Button } from './button'
@@ -58,14 +58,14 @@ export const controlScale = defineFixture({
           <div className="flex items-center gap-2">
             <Button size={step.button}>Save</Button>
             <Button size={step.button} variant="outline">
-              <Folder />
+              <FolderIcon />
               Open
             </Button>
             <Button size={step.button} variant="ghost">
               Cancel
             </Button>
             <IconButton size={step.icon} label="Add">
-              <Plus />
+              <PlusIcon />
             </IconButton>
           </div>
           <Caption>{step.role}</Caption>
@@ -87,7 +87,7 @@ export const controlStates = defineFixture({
           Details
         </Button>
         <IconButton label="Copy">
-          <Copy />
+          <CopyIcon />
         </IconButton>
       </div>
       <Caption>On</Caption>
@@ -96,18 +96,18 @@ export const controlStates = defineFixture({
           Plan
         </Button>
         <IconButton label="Do not wrap lines" aria-pressed="true">
-          <TextWrap />
+          <TextWrapIcon />
         </IconButton>
       </div>
       <Caption>Open</Caption>
       <div className="flex items-center gap-2">
         <Button variant="outline" size="sm" data-state="open">
           Without a project
-          <ChevronDown />
+          <ChevronDownMdIcon />
         </Button>
         <Button variant="ghost" size="sm" data-state="open">
           Workspace write
-          <ChevronDown />
+          <ChevronDownMdIcon />
         </Button>
       </div>
       <Caption>Disabled</Caption>
@@ -119,7 +119,7 @@ export const controlStates = defineFixture({
           Open folder
         </Button>
         <IconButton label="Copy" disabled>
-          <Copy />
+          <CopyIcon />
         </IconButton>
       </div>
       <Caption>Loading</Caption>
@@ -183,16 +183,16 @@ export const rowsAndSurfaces = defineFixture({
         <div className="surface-floating p-1">
           <p className="menu-label">Session</p>
           <RowButton variant="menu">
-            <Pencil />
+            <PencilIcon />
             Rename
             <Kbd className="ml-auto">F2</Kbd>
           </RowButton>
           <RowButton variant="menu" data-state="open">
-            <Copy />
+            <CopyIcon />
             Copy path
           </RowButton>
           <RowButton variant="menu" data-variant="destructive">
-            <Trash2 />
+            <TrashIcon />
             Delete…
           </RowButton>
         </div>
@@ -200,15 +200,15 @@ export const rowsAndSurfaces = defineFixture({
       <Sample label="surface-card · wash rows">
         <div className="surface-card flex flex-col gap-0.5 p-1.5">
           <RowButton className="h-control-sm px-2 text-row">
-            <FileText className="size-4 text-muted-foreground" />
+            <FileDocumentIcon className="size-4 text-muted-foreground" />
             README.md
           </RowButton>
           <RowButton current className="h-control-sm px-2 text-row">
-            <FileText className="size-4 text-muted-foreground" />
+            <FileDocumentIcon className="size-4 text-muted-foreground" />
             src/sidebar.tsx
           </RowButton>
           <RowButton disabled className="h-control-sm px-2 text-row">
-            <FileText className="size-4 text-muted-foreground" />
+            <FileDocumentIcon className="size-4 text-muted-foreground" />
             binary.bin
           </RowButton>
         </div>
@@ -216,11 +216,11 @@ export const rowsAndSurfaces = defineFixture({
       <Sample label="sidebar-row · on the sidebar">
         <div className="flex flex-col gap-0.5 rounded-lg bg-sidebar p-1.5 text-sidebar-foreground">
           <RowButton variant="sidebar" className="h-control-md px-2 text-row">
-            <MessageSquare className="size-4 text-muted-foreground" />
+            <ChatIcon className="size-4 text-muted-foreground" />
             Engine IPC sketch
           </RowButton>
           <RowButton variant="sidebar" current className="h-control-md px-2 text-row">
-            <MessageSquare className="size-4 text-muted-foreground" />
+            <ChatIcon className="size-4 text-muted-foreground" />
             PTY backpressure test
           </RowButton>
         </div>
@@ -228,7 +228,7 @@ export const rowsAndSurfaces = defineFixture({
       <Sample label="surface-inset · quiet rows">
         <div className="flex flex-col gap-1">
           <RowButton variant="quiet" className="h-control-sm text-row text-muted-foreground hover:text-foreground">
-            <FileText className="size-4" />
+            <FileDocumentIcon className="size-4" />
             Read 2 files
           </RowButton>
           <pre className="surface-inset px-3 py-2 font-mono text-chat-code text-chat-code-foreground">

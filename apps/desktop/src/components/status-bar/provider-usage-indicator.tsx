@@ -1,4 +1,4 @@
-import { ChartNoAxesColumn, RefreshCw } from 'lucide-react'
+import { ArrowRotateCwIcon, BarChartIcon } from '@/components/ui/icons'
 import { useEffect, useReducer, useRef, useState } from 'react'
 import { CRITICAL_LEFT as CRITICAL, percent, UsageLimitProviders } from '@/components/usage/usage-limit-cards'
 import { IconButton } from '@/components/ui/icon-button'
@@ -71,7 +71,7 @@ export function ProviderUsageIndicator({
           }
           className={cn(closest && closest.window.lowest <= CRITICAL && 'text-destructive')}
         >
-          <ChartNoAxesColumn />
+          <BarChartIcon />
         </StatusBarIcon>
       </PopoverTrigger>
       <PopoverContent
@@ -92,7 +92,7 @@ export function ProviderUsageIndicator({
           {usage.updatedLabel ? <span className="text-muted-foreground">{usage.updatedLabel}</span> : null}
           {onRefresh ? (
             <IconButton label="Refresh usage limits" size="xs" onClick={onRefresh} className="ml-auto">
-              <RefreshCw />
+              <ArrowRotateCwIcon />
             </IconButton>
           ) : null}
         </div>

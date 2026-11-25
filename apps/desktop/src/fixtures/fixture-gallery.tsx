@@ -1,4 +1,4 @@
-import { Moon, Sun } from 'lucide-react'
+import { MoonIcon, SunIcon } from '@/components/ui/icons'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -146,7 +146,7 @@ export function FixtureGallery() {
               label={location.theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
               className="text-muted-foreground"
             >
-              {location.theme === 'dark' ? <Sun /> : <Moon />}
+              {location.theme === 'dark' ? <SunIcon /> : <MoonIcon />}
             </IconButton>
           </div>
         </div>

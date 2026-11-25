@@ -1,4 +1,4 @@
-import { CircleStop, Folder, GitBranch, GitCompareArrows, Info } from 'lucide-react'
+import { BranchIcon, CompareIcon, FolderIcon, InfoIcon, StopCircleIcon } from '@/components/ui/icons'
 import { useRef, type ReactNode } from 'react'
 import { ContextRingMark } from '@/components/composer/context-usage-ring'
 import { ProviderMark } from '@/components/session-list/provider-mark'
@@ -56,7 +56,7 @@ export function SessionInspector({
               <span aria-hidden="true">{running}</span>
             </>
           ) : (
-            <Info />
+            <InfoIcon />
           )}
         </IconButton>
       </PopoverTrigger>
@@ -156,7 +156,7 @@ function Workspace({ view }: { view: SessionInspectorView }) {
   const git = workspace.git
   return (
     <Row
-      icon={git === 'none' ? <Folder /> : <GitBranch />}
+      icon={git === 'none' ? <FolderIcon /> : <BranchIcon />}
       trailing={git === 'none' ? <span className="shrink-0 text-xs text-muted-foreground">No Git</span> : null}
     >
       <span title={workspace.path} className="max-w-full shrink-0 truncate">
@@ -175,7 +175,7 @@ function Workspace({ view }: { view: SessionInspectorView }) {
 function Changes({ view, onOpen }: { view: SessionInspectorView; onOpen?: () => void }) {
   if (!('files' in view.changes)) {
     return (
-      <Row icon={<GitCompareArrows />} className="text-muted-foreground">
+      <Row icon={<CompareIcon />} className="text-muted-foreground">
         {view.changes.pending ? 'Reading changes…' : 'Changes unavailable'}
       </Row>
     )
@@ -187,7 +187,7 @@ function Changes({ view, onOpen }: { view: SessionInspectorView; onOpen?: () => 
     ) : null
   if (files === 0) {
     return (
-      <Row icon={<GitCompareArrows />} className="text-muted-foreground">
+      <Row icon={<CompareIcon />} className="text-muted-foreground">
         No changes
       </Row>
     )
@@ -195,7 +195,7 @@ function Changes({ view, onOpen }: { view: SessionInspectorView; onOpen?: () => 
   const body = (
     <>
       <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
-        <GitCompareArrows />
+        <CompareIcon />
       </span>
       <span className="min-w-0 flex-1 truncate tabular-nums">{filesLabel(files)}</span>
       {counts}
@@ -248,7 +248,7 @@ function TaskRow({ task, onShow, onStop }: { task: InspectorTaskView; onShow?: (
           onClick={onStop}
           className="text-muted-foreground can-hover:absolute can-hover:right-2 can-hover:opacity-0 can-hover:group-hover/task:opacity-100 can-hover:group-has-[:focus-visible]/task:opacity-100"
         >
-          <CircleStop />
+          <StopCircleIcon />
         </IconButton>
       ) : null}
     </div>

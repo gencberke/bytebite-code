@@ -1,4 +1,4 @@
-import { Coffee } from 'lucide-react'
+import { CoffeeIcon } from '@/components/ui/icons'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -44,7 +44,7 @@ export function KeepAwakeMenu({ keepAwake, onModeChange, defaultOpen }: KeepAwak
           className={cn(keepAwake.active && 'text-sidebar-foreground')}
         >
           <span className="relative flex">
-            <Coffee />
+            <CoffeeIcon />
             {keepAwake.active ? (
               <span
                 aria-hidden="true"

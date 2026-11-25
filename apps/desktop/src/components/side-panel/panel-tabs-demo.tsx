@@ -1,6 +1,6 @@
 // Fixture support (GEN-250): the tabbed side panel assembled from its tabs' composites,
 // with local state so tabs open, switch and close in the gallery.
-import { ChevronsDownUp, RefreshCw } from 'lucide-react'
+import { ArrowRotateCwIcon, ChevronDownUpIcon } from '@/components/ui/icons'
 import { useState } from 'react'
 import { ChangesPanel } from '@/components/changes-panel/changes-panel'
 import type { ChangesState } from '@/components/changes-panel/changes-view'
@@ -58,7 +58,7 @@ export function PanelTabsDemo({
   }
   const refresh = (label: string) => (
     <IconButton size="sm" label={label} onClick={ignore} className="text-muted-foreground">
-      <RefreshCw />
+      <ArrowRotateCwIcon />
     </IconButton>
   )
   return (
@@ -77,7 +77,7 @@ export function PanelTabsDemo({
           <>
             {refresh('Refresh files')}
             <IconButton size="sm" label="Collapse all folders" onClick={ignore} className="text-muted-foreground">
-              <ChevronsDownUp />
+              <ChevronDownUpIcon />
             </IconButton>
           </>
         ) : null

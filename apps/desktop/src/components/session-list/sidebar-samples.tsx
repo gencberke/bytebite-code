@@ -1,6 +1,6 @@
 // Fixture support: the owner's reference sidebar compositions, built from the session list
 // composites. Ordering logic belongs to the engine and the screen layer.
-import { Plus } from 'lucide-react'
+import { PlusIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
 import { SessionCard } from './session-card'
 import { ProjectGroup, SessionSection } from './session-list-groups'
@@ -30,7 +30,7 @@ export function ProjectViewSample({ withCurrent = true }: { withCurrent?: boolea
         label="Projects"
         action={
           <IconButton size="xs" label="Add project">
-            <Plus />
+            <PlusIcon />
           </IconButton>
         }
       >

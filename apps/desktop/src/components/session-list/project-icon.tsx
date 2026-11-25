@@ -1,4 +1,4 @@
-import { Folder, FolderOpen } from 'lucide-react'
+import { FolderIcon, FolderOpenIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 
 /**
@@ -7,6 +7,6 @@ import { cn } from '@/lib/class-names'
  * the name.
  */
 export function ProjectIcon({ open = false, className }: { open?: boolean; className?: string }) {
-  const Icon = open ? FolderOpen : Folder
+  const Icon = open ? FolderOpenIcon : FolderIcon
   return <Icon data-slot="project-icon" aria-hidden="true" className={cn('size-4 shrink-0', className)} />
 }

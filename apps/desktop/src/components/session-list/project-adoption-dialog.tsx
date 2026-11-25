@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowDown, Check, FolderInput } from 'lucide-react'
+import { ArrowDownIcon, CheckLgIcon, FolderPlusIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -55,7 +55,7 @@ export function ProjectAdoptionDialog({
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <FolderInput className="size-4 shrink-0 text-muted-foreground" />
+            <FolderPlusIcon className="size-4 shrink-0 text-muted-foreground" />
             {moved ? 'Session moved' : 'Move session to a project'}
           </DialogTitle>
           <DialogDescription>
@@ -70,7 +70,7 @@ export function ProjectAdoptionDialog({
             <p className="break-all font-mono">{view.source}</p>
             {preview ? (
               <>
-                <ArrowDown className="size-3.5 text-muted-foreground" />
+                <ArrowDownIcon className="size-3.5 text-muted-foreground" />
                 <p className="break-all font-mono">{preview.destination}</p>
               </>
             ) : null}
@@ -152,7 +152,7 @@ export function ProjectAdoptionDialog({
               ) : null}
               {moved ? (
                 <p role="status" className="flex items-center gap-2 text-xs text-chat-diff-added">
-                  <Check className="size-3.5" />
+                  <CheckLgIcon className="size-3.5" />
                   Files merged. History and conversation retained.
                 </p>
               ) : null}

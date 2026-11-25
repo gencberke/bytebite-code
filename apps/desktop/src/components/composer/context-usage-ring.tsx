@@ -1,4 +1,4 @@
-import { CircleDashed } from 'lucide-react'
+import { CircleDashedIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/class-names'
@@ -34,7 +34,7 @@ export function ContextUsageRing({ usage, showPercentage = false, defaultOpen }:
           )}
         >
           {fraction === undefined ? (
-            <CircleDashed className="size-4" aria-hidden="true" />
+            <CircleDashedIcon className="size-4" aria-hidden="true" />
           ) : (
             <ContextRingMark fraction={fraction} />
           )}

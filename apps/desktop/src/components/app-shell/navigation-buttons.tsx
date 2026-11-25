@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight } from 'lucide-react'
+import { ArrowLeftIcon, ArrowRightIcon } from '@/components/ui/icons'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
 
@@ -23,7 +23,7 @@ export function NavigationButtons({
         onClick={onBack}
         className="text-sidebar-secondary-foreground"
       >
-        <ArrowLeft />
+        <ArrowLeftIcon />
       </IconButton>
       <IconButton
         label="Forward"
@@ -32,7 +32,7 @@ export function NavigationButtons({
         onClick={onForward}
         className="text-sidebar-secondary-foreground"
       >
-        <ArrowRight />
+        <ArrowRightIcon />
       </IconButton>
     </>
   )

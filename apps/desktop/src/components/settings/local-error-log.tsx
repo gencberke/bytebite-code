@@ -1,4 +1,4 @@
-import { CircleAlert, FileText } from 'lucide-react'
+import { ExclamationMarkCircleIcon, FileDocumentIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import {
@@ -29,7 +29,7 @@ export function LocalErrorLog({
         <SettingsRow label="Local error log" description="Inspect application errors stored on this computer.">
           <DialogTrigger asChild>
             <Button variant="outline" size="sm">
-              <FileText />
+              <FileDocumentIcon />
               Open log
             </Button>
           </DialogTrigger>
@@ -60,7 +60,7 @@ export function LocalErrorLog({
           <>
             {view.warning ? (
               <p role="status" className="flex items-start gap-2 text-row text-status-warning-text">
-                <CircleAlert className="size-3.5 shrink-0" />
+                <ExclamationMarkCircleIcon className="size-3.5 shrink-0" />
                 {view.warning}
               </p>
             ) : null}

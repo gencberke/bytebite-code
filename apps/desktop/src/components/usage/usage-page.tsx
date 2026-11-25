@@ -1,4 +1,4 @@
-import { Info, RefreshCw } from 'lucide-react'
+import { ArrowRotateCwIcon, InfoIcon } from '@/components/ui/icons'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Button } from '@/components/ui/button'
@@ -114,12 +114,12 @@ export function UsagePage({
           {showingLimits ? (
             onRefreshLimits ? (
               <IconButton label={refreshLimitsLabel} onClick={onRefreshLimits}>
-                <RefreshCw />
+                <ArrowRotateCwIcon />
               </IconButton>
             ) : null
           ) : (
             <IconButton label={refreshHistoryLabel} onClick={onRefreshHistory} disabled={history.reading}>
-              {history.reading ? <Spinner /> : <RefreshCw />}
+              {history.reading ? <Spinner /> : <ArrowRotateCwIcon />}
             </IconButton>
           )}
         </div>
@@ -256,7 +256,7 @@ function HistorySummary({ view, metric }: { view: UsageHistoryView; metric: Usag
                   side="top"
                   className="text-muted-foreground"
                 >
-                  <Info />
+                  <InfoIcon />
                 </IconButton>
               </>
             ) : null}

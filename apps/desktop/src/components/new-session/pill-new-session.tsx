@@ -2,7 +2,7 @@
 // The launch choices move into the composer's capsules: where on the left (project, workspace),
 // how on the right (access, and the model picker with its harness rail, GEN-192). A greeting
 // sits above, the Turn hammerhead above it, over the glow. Not wired to the engine.
-import { CircleAlert } from 'lucide-react'
+import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { useState, type CSSProperties } from 'react'
 import { hammerheadTurn } from '@/components/brand/hammerhead-sketches'
 import { PillRunControls } from '@/components/composer/pill-composer-demo'
@@ -70,7 +70,7 @@ export function PillNewSession(props: PillNewSessionProps) {
           />
           {location.git ? null : (
             <p className="flex items-center gap-1.5 px-4 text-xs text-chat-foreground-faint">
-              <CircleAlert className="size-3.5 shrink-0" />
+              <ExclamationMarkCircleIcon className="size-3.5 shrink-0" />
               This folder is not a Git repository, so turn changes and revert are unavailable.
             </p>
           )}

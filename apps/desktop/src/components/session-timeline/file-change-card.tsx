@@ -1,4 +1,4 @@
-import { FileMinus2, FilePlus2, Pencil } from 'lucide-react'
+import { FileUploadIcon, PencilIcon, TrashIcon } from '@/components/ui/icons'
 import { useContext, useMemo, useState } from 'react'
 import { ChangeCounts } from './change-counts'
 import { CopyButton } from './copy-button'
@@ -18,7 +18,7 @@ const verb: Record<FileChangeView['change'], string> = {
   renamed: 'Renamed'
 }
 
-const icon = { added: FilePlus2, modified: Pencil, deleted: FileMinus2, renamed: Pencil }
+const icon = { added: FileUploadIcon, modified: PencilIcon, deleted: TrashIcon, renamed: PencilIcon }
 
 function baseName(path: string) {
   return path.split('/').at(-1) ?? path

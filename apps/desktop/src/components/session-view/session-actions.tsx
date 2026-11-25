@@ -1,7 +1,6 @@
 import type { ReactNode, Ref } from 'react'
-import { GitFork } from 'lucide-react'
+import { BranchAltIcon, SidebarFloatingRightIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
-import { SidebarRightIcon } from '@/components/ui/panel-icons'
 
 type SessionActionsProps = {
   inspector?: ReactNode
@@ -28,7 +27,7 @@ export function SessionActions({
     <div data-slot="session-actions" className="flex items-center gap-0.5 text-muted-foreground">
       {onFork ? (
         <IconButton label="Fork session" onClick={onFork}>
-          <GitFork />
+          <BranchAltIcon />
         </IconButton>
       ) : null}
       {inspector}
@@ -39,7 +38,7 @@ export function SessionActions({
           aria-pressed={sidePanelOpen}
           onClick={() => onSidePanelOpenChange(!sidePanelOpen)}
         >
-          <SidebarRightIcon />
+          <SidebarFloatingRightIcon />
         </IconButton>
       ) : null}
     </div>

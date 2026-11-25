@@ -1,4 +1,4 @@
-import { Ellipsis, MessageSquare, Plus, SquarePen, X } from 'lucide-react'
+import { ChatIcon, ComposeEditSquareIcon, DotsHorizontalIcon, PlusIcon, XIcon } from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import type { ProviderView } from '@/components/session-list/session-list-view'
 import {
@@ -58,7 +58,7 @@ export function SessionTabStrip({
     >
       {tabs.map((tab) => {
         const current = tab.id === currentId
-        const Icon = tab.draft ? SquarePen : MessageSquare
+        const Icon = tab.draft ? ComposeEditSquareIcon : ChatIcon
         const actions = tab.draft ? undefined : menu?.(tab.id)
         return (
           <div
@@ -110,7 +110,7 @@ export function SessionTabStrip({
                     tooltip="Session actions"
                     className="absolute right-7 can-hover:opacity-0 can-hover:group-hover/tab:opacity-100 can-hover:group-focus-within/tab:opacity-100 data-[state=open]:opacity-100"
                   >
-                    <Ellipsis />
+                    <DotsHorizontalIcon />
                   </IconButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
@@ -130,14 +130,14 @@ export function SessionTabStrip({
                 onClick={() => onClose(tab.id)}
                 className="absolute right-1 can-hover:opacity-0 can-hover:group-hover/tab:opacity-100 can-hover:group-focus-within/tab:opacity-100 can-hover:group-data-[current=true]/tab:opacity-100 can-hover:group-has-data-[state=open]/tab:opacity-100"
               >
-                <X />
+                <XIcon />
               </IconButton>
             )}
           </div>
         )
       })}
       <IconButton label="New session tab" onClick={onNewTab} className="text-sidebar-secondary-foreground">
-        <Plus />
+        <PlusIcon />
       </IconButton>
       <div data-tauri-drag-region className="min-w-4 flex-1 self-stretch" />
     </nav>
