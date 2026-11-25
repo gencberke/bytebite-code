@@ -315,12 +315,50 @@ const fmt = (value, digits = 1) => (Number.isFinite(value) ? value.toFixed(digit
 const mib = (bytes) => (Number.isFinite(bytes) ? `${(bytes / 1024 / 1024).toFixed(1)} MiB` : '-')
 
 /** Build a readable Markdown comparison report for a completed matrix run. */
+const shortSource = (source) =>
+  `\`${source?.commit?.slice(0, 8) ?? 'unknown'}\` (uncommitted files: ${source?.uncommittedFiles ?? '?'})`
+
+function measuredLines(matrix) {
+  const { builds, mixed, stale } = measuredBuilds(matrix)
+  if (!builds.length) return [`- **Measured build:** unknown (no workload identity recorded)`]
+  if (mixed)
+    return [
+      `- **Measured builds: MIXED.** Cases ran different staged builds; compare within one build only.`,
+      ...builds.map((build) => `  - ${shortSource(build.source)}: ${build.cases.join(', ')}`)
+    ]
+  return [
+    `- **Measured build:** ${shortSource(builds[0].source)}${stale ? ' — NOT the checkout above: restage before reading these as current' : ''}`
+  ]
+}
+
+/**
+ * The builds a matrix measured, from each case's workload record, and whether they disagree with
+ * one another or with the checkout that ran the matrix: a staged build can be older than it.
+ */
+export function measuredBuilds(matrix) {
+  const key = (source) => `${source?.commit ?? 'unknown'}:${source?.uncommittedSha256 ?? ''}`
+  const builds = new Map()
+  for (const c of matrix.cases ?? []) {
+    if (!c.measured?.source) continue
+    const id = key(c.measured.source)
+    if (!builds.has(id)) builds.set(id, { stage: c.measured.stage, source: c.measured.source, cases: [] })
+    builds.get(id).cases.push(c.id)
+  }
+  const list = [...builds.values()]
+  return {
+    builds: list,
+    mixed: list.length > 1,
+    stale: list.some((build) => key(build.source) !== key(matrix.source))
+  }
+}
+
 export function formatMatrixReport(matrix) {
   const lines = [
     `# Performance Matrix Report`,
     '',
     `- **Created:** ${matrix.createdAt}`,
-    `- **Commit:** \`${matrix.source?.commit?.slice(0, 8) ?? 'unknown'}\` (uncommitted files: ${matrix.source?.uncommittedFiles ?? '?'})`,
+    `- **Runner checkout:** ${shortSource(matrix.source)}`,
+    ...measuredLines(matrix),
     `- **Machine:** ${matrix.machine?.model ?? 'unknown'} · macOS ${matrix.machine?.macos ?? '?'} · ${matrix.machine?.cpus ?? '?'} cores`,
     `- **Desktop noise check:** ${matrix.noise?.clean ? 'clean (no screen capture / Computer Use / heavy background apps)' : 'NOISY — see details below'}`
   ]

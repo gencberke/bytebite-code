@@ -109,3 +109,25 @@ test('compareMatrices and formatMatrixReport produce clear deltas and tables', (
   assert.match(md, /`idle-off-full`/)
   assert.match(md, /2\.0% -> 3\.0% \(\+1\.0%\)/)
 })
+
+test('formatMatrixReport names the build each case measured and flags a stale or mixed stage', () => {
+  const checkout = { commit: '22222222bbbb', uncommittedFiles: 0, uncommittedSha256: 'x' }
+  const old = { commit: '11111111aaaa', uncommittedFiles: 3, uncommittedSha256: 'y' }
+  const base = {
+    createdAt: '2026-11-26T01:00:00Z',
+    source: checkout,
+    machine: {},
+    noise: { clean: true, contaminants: [], heavy: [] }
+  }
+  const run = (id, source) => ({ id, workload: 'short-reply', status: 'passed', metrics: {}, measured: { source } })
+
+  const current = formatMatrixReport({ ...base, cases: [run('a', checkout)] })
+  assert.match(current, /Measured build:\*\* `22222222`/)
+  assert.doesNotMatch(current, /NOT the checkout|MIXED/)
+
+  const stale = formatMatrixReport({ ...base, cases: [run('a', old)] })
+  assert.match(stale, /Measured build:\*\* `11111111`.*NOT the checkout above/)
+
+  const mixed = formatMatrixReport({ ...base, cases: [run('a', old), run('b', checkout)] })
+  assert.match(mixed, /MIXED/)
+})

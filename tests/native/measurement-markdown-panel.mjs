@@ -247,12 +247,16 @@ export async function sidePanelMarkdown({ service, binary, root, fixtures, index
           window.dispatchEvent(new Event('focus'))
         })
         await sleep(800)
-        const preservedAcrossFocus = await browser.execute(
-          () =>
+        // The comparison drops the reference at once: held on, it would keep the detached preview
+        // alive through the memory-settle phase and count the benchmark's own retention.
+        const preservedAcrossFocus = await browser.execute(() => {
+          const same =
             window.__mdPreBeforeFocus !== null &&
             document.querySelector('[data-slot="file-viewer"] [data-slot="chat-markdown"] pre') ===
               window.__mdPreBeforeFocus
-        )
+          delete window.__mdPreBeforeFocus
+          return same
+        })
         // Open Changes tab in the strip, wait for real Git changes to load, then return to report.md.
         await browser.$('nav[aria-label="Side panel tabs"] + button').click()
         const chooser = browser.$('[data-slot="panel-open-page"]')

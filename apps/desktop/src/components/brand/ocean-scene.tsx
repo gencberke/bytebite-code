@@ -73,7 +73,7 @@ function channels(color: string): [number, number, number] {
 }
 
 /** The swimmers take the text color; the water's light takes `--ocean-water`, the scene's own. */
-function lookOf(canvas: HTMLCanvasElement): OceanLook {
+export function lookOf(canvas: HTMLCanvasElement): OceanLook {
   const style = getComputedStyle(canvas)
   const ink = channels(style.color)
   const lightInk = 0.2126 * ink[0] + 0.7152 * ink[1] + 0.0722 * ink[2] > 0.5

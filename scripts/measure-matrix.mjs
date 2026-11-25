@@ -179,12 +179,15 @@ for (const entry of options.selected) {
   const runDir = created.length ? join(measureRoot, created.at(-1)) : null
 
   let metrics = {}
+  // The build the workload actually ran, which can be older than this checkout.
+  let measured = null
   let status = child.status === 0 ? 'passed' : 'failed'
   let error = child.status === 0 ? null : `native-measure exited with code ${child.status}`
 
   if (runDir) {
     try {
       const workloadRecord = JSON.parse(await readFile(join(runDir, `${entry.workload}.json`), 'utf8'))
+      measured = workloadRecord.identity ?? null
       const passedRuns = (workloadRecord.runs ?? []).filter((r) => r.status === 'passed')
       if (!passedRuns.length) {
         status = 'failed'
@@ -223,6 +226,7 @@ for (const entry of options.selected) {
     error,
     durationMs,
     measureRunDir: runDir,
+    measured,
     metrics
   })
 

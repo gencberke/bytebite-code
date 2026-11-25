@@ -10,6 +10,7 @@ import { gitProject } from '@/components/new-session/new-session-samples'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { createOceanRenderer } from './ocean-renderer'
 import {
+  lookOf,
   OCEAN_MOMENTS,
   OceanScene,
   type OceanFrame,
@@ -84,6 +85,8 @@ function Cost() {
       const scale = window.devicePixelRatio || 1
       renderer.resize(LARGE.width * scale, LARGE.height * scale, getComputedStyle(canvas).fontFamily, 6 * scale)
       renderer.setWater({ sharpness: 16, glow: 0.5 })
+      // Inked as the visible scenes are: with no look, every character is transparent.
+      renderer.setLook(lookOf(canvas))
       renderer.setCalm({ ...CALM, width: CALM.width * scale, height: CALM.height * scale })
       const { cols, rows, aspect } = renderer.grid()
       const swimmers = swimmerBuffer()
@@ -105,7 +108,7 @@ function Cost() {
   }, [])
   return (
     <div className="flex w-240 flex-col gap-2 bg-chat-canvas p-4">
-      <canvas ref={canvasRef} aria-hidden="true" className="h-150 w-full font-mono" />
+      <canvas ref={canvasRef} aria-hidden="true" className="h-150 w-full font-mono text-chat-foreground-strong" />
       <p data-slot="ocean-cost" className="text-xs text-chat-foreground-faint tabular-nums">
         {result}
       </p>
