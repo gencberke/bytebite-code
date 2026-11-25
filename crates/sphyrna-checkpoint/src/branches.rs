@@ -97,21 +97,28 @@ impl BranchCheckout {
 mod local {
     use super::*;
     #[cfg(unix)]
-    use crate::{CheckpointError, git_read};
+    use crate::{CheckpointError, git_read, repository_identity::TreeGitDirectories};
     #[cfg(unix)]
     use sphyrna_contracts::{BranchEntry, WorkspaceCheckout};
     #[cfg(unix)]
     use std::{
         fs::File,
+        process::{Command, Stdio},
+        sync::{Arc, atomic::AtomicBool},
+        thread,
         time::{Duration, Instant},
     };
 
+    /// Read-only probes may be stopped at this limit; a checkout never is.
     #[cfg(unix)]
     const PROBE_LIMIT: Duration = Duration::from_secs(5);
     #[cfg(unix)]
-    const SWITCH_LIMIT: Duration = Duration::from_secs(10);
-    #[cfg(unix)]
     const OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+    #[cfg(unix)]
+    const ERROR_BYTES: usize = 32 * 1024;
+    #[cfg(unix)]
+    const UNVERIFIED: &str = "This folder's Git metadata does not point back to it, \
+        so its branch cannot be switched here.";
 
     pub(super) fn unavailable(workspace: &Path, reason: &str) -> BranchList {
         BranchList {
@@ -129,10 +136,14 @@ mod local {
         }
     }
 
+    /// A worktree whose administrative directory names it back. Every Git
+    /// command runs at `directory` with these directories pinned, so a `.git`
+    /// file that points elsewhere cannot redirect a read or a checkout.
     #[cfg(unix)]
     pub(super) struct Repository {
         directory: File,
         pub(super) root: PathBuf,
+        git: TreeGitDirectories,
     }
 
     #[cfg(unix)]
@@ -163,19 +174,16 @@ mod local {
         }
     }
 
+    /// A read-only probe, stopped at [`PROBE_LIMIT`] or the output cap.
     #[cfg(unix)]
-    fn run(
-        directory: &File,
-        args: &[&str],
-        limit: Duration,
-    ) -> Result<git_read::ReadOutput, String> {
+    fn probe(command: Command, args: &[&str]) -> Result<git_read::ReadOutput, String> {
         let output = git_read::execute_within(
-            git_read::read_command(directory),
+            command,
             args,
             None,
             OUTPUT_BYTES,
-            Instant::now() + limit,
-            limit,
+            Instant::now() + PROBE_LIMIT,
+            PROBE_LIMIT,
             || Ok(()),
         )
         .map_err(failure)?;
@@ -183,6 +191,52 @@ mod local {
             return Err("Git returned too much output.".into());
         }
         Ok(output)
+    }
+
+    /// Git at the worktree root with its validated directories, never
+    /// rediscovered from the folder's `.git` entry.
+    #[cfg(unix)]
+    fn bound_command(repository: &Repository) -> Command {
+        let mut command = git_read::read_command(&repository.directory);
+        command
+            .env("GIT_DIR", &repository.git.git_path)
+            .env("GIT_COMMON_DIR", &repository.git.common_path)
+            .env("GIT_WORK_TREE", ".");
+        command
+    }
+
+    /// Runs a mutating Git command until it exits. Stopping a checkout while
+    /// it replaces files would leave a partly switched tree and a stale index
+    /// lock, so there is no deadline and output past the caps is discarded,
+    /// not fatal. The caller holds its switch claim for the whole run.
+    #[cfg(unix)]
+    fn run_to_exit(mut command: Command, args: &[&str]) -> Result<git_read::ReadOutput, String> {
+        let mut child = command
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("Could not run Git: {error}"))?;
+        let exceeded = Arc::new(AtomicBool::new(false));
+        let stdout = child.stdout.take().unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let output_limit = exceeded.clone();
+        let error_limit = exceeded.clone();
+        let output = thread::spawn(move || git_read::drain(stdout, OUTPUT_BYTES, output_limit));
+        let errors = thread::spawn(move || git_read::drain(stderr, ERROR_BYTES, error_limit));
+        let status = child
+            .wait()
+            .map_err(|error| format!("Could not wait for Git: {error}"))?;
+        // A reader error only loses Git's words; the exit status is the result.
+        let stdout = output.join().ok().and_then(Result::ok).unwrap_or_default();
+        let stderr = errors.join().ok().and_then(Result::ok).unwrap_or_default();
+        Ok(git_read::ReadOutput {
+            status,
+            stdout,
+            stderr,
+            limited: exceeded.load(std::sync::atomic::Ordering::Acquire),
+        })
     }
 
     /// Opens the saved workspace folder itself, component by component without
@@ -199,7 +253,10 @@ mod local {
     #[cfg(unix)]
     pub(super) fn open(workspace: &Path) -> Result<Repository, String> {
         let directory = open_directory(workspace)?;
-        let output = run(&directory, &["rev-parse", "--show-toplevel"], PROBE_LIMIT)?;
+        let output = probe(
+            git_read::read_command(&directory),
+            &["rev-parse", "--show-toplevel"],
+        )?;
         if !output.status.success() {
             let message = git_message(&output);
             return Err(if message.contains("not a git repository") {
@@ -211,9 +268,20 @@ mod local {
         let root = String::from_utf8(output.stdout)
             .map_err(|_| "Git returned a non-UTF-8 worktree path.".to_string())?;
         let root = PathBuf::from(root.trim_end_matches('\n'));
+        let root = root.canonicalize().unwrap_or(root);
+        // The same check the Files reader makes: a linked worktree's
+        // administrative directory must name this root back. A copied
+        // worktree's `.git` file still names the original's, and Git would
+        // move the original's HEAD and index.
+        let directory = open_directory(&root)?;
+        let git = TreeGitDirectories::open(&root, &directory)
+            .ok()
+            .flatten()
+            .ok_or_else(|| UNVERIFIED.to_string())?;
         Ok(Repository {
             directory,
-            root: root.canonicalize().unwrap_or(root),
+            root,
+            git,
         })
     }
 
@@ -238,15 +306,16 @@ mod local {
     fn read_branches(
         repository: &Repository,
     ) -> Result<(Option<String>, Vec<BranchEntry>), String> {
-        let output = run(
-            &repository.directory,
+        // `lstrip=2` keeps the literal name; `short` would answer
+        // `heads/release` when a tag is also named `release`.
+        let output = probe(
+            bound_command(repository),
             &[
                 "for-each-ref",
                 "--sort=-committerdate",
-                "--format=%(refname:short)%00%(HEAD)%00%(worktreepath)",
+                "--format=%(refname:lstrip=2)%00%(HEAD)%00%(worktreepath)",
                 "refs/heads",
             ],
-            PROBE_LIMIT,
         )?;
         if !output.status.success() {
             return Err(git_message(&output));
@@ -353,21 +422,18 @@ mod local {
 
     #[cfg(unix)]
     fn switch_in(repository: &Repository, name: &str, create: bool) -> Result<(), String> {
-        let directory = &repository.directory;
-        let format = run(
-            directory,
+        let format = probe(
+            bound_command(repository),
             &["check-ref-format", "--branch", name],
-            PROBE_LIMIT,
         )?;
         // `--branch` also expands `@{-1}`; only a literal, valid name is accepted.
         if !format.status.success() || String::from_utf8_lossy(&format.stdout).trim_end() != name {
             return Err(format!("“{name}” is not a valid branch name."));
         }
         let reference = format!("refs/heads/{name}");
-        let exists = run(
-            directory,
+        let exists = probe(
+            bound_command(repository),
             &["show-ref", "--verify", "--quiet", &reference],
-            PROBE_LIMIT,
         )?;
         let exists = match exists.status.code() {
             Some(0) => true,
@@ -385,7 +451,12 @@ mod local {
         } else {
             &["checkout", name, "--"]
         };
-        let output = run(directory, args, SWITCH_LIMIT)?;
+        // The mapping may have changed since the checkout was opened.
+        repository
+            .git
+            .verify(&repository.root, &repository.directory)
+            .map_err(|_| UNVERIFIED.to_string())?;
+        let output = run_to_exit(bound_command(repository), args)?;
         if !output.status.success() {
             return Err(git_message(&output));
         }
