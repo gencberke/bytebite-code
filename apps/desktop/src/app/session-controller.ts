@@ -24,7 +24,6 @@ import { isConfiguring } from '../app-source/work-control-source.ts'
 import type { SessionWorkControl, WorkControlState, WorkOptions } from '../app-source/work-control-source'
 import { ViewStore } from './view-store.ts'
 import type { CommandReceipt } from '../generated/contracts'
-import type { WorkspaceChangesState } from '../app-source/workspace-changes-source'
 import type { EditorTarget } from '../app-source/editor-source'
 import type { AttachmentTarget } from '../app-source/attachment-source'
 
@@ -46,7 +45,6 @@ export type SessionControllerState = {
   actionErrors: Record<string, string>
   conversation?: ConversationState
   workControl?: WorkControlState
-  workspaceChanges?: WorkspaceChangesState
   questionDrafts: Record<string, QuestionDraft>
 }
 
@@ -67,7 +65,7 @@ export type FrameView = {
   sessionIds: string[]
 }
 
-/** The selected Session's live record: what its timeline, docks and side panel read. */
+/** The selected Session's live record: what its timeline and docks read. */
 export type SelectedSessionView = {
   selected?: string
   selectionPending: boolean
@@ -81,7 +79,6 @@ export type SelectedSessionView = {
   conversation?: ConversationState
   /** The selected Session's work control. */
   work?: SessionWorkControl
-  workspaceChanges?: WorkspaceChangesState
   questionDrafts: Record<string, QuestionDraft>
   /** The composer or action error of the target in view, else the app-wide error. */
   error?: string
@@ -173,7 +170,6 @@ export class SessionController {
   private questionDraftSessions = new Map<string, string>()
   private stopConversation?: () => void
   private stopWorkControl?: () => void
-  private stopWorkspaceChanges?: () => void
   private stopProviders?: () => void
   private stopComposer?: () => void
   private timelineRevision = 0
@@ -221,7 +217,6 @@ export class SessionController {
           snapshot,
           ...this.conversationUpdate(snapshot),
           workControl: this.source.workControl?.read(),
-          workspaceChanges: this.source.workspaceChanges?.read(),
           ...(removed ? { draftProjectId: null } : {}),
           ...(snapshot.draft && this.state.workspaceDraft.checked
             ? { workspaceDraft: { value: snapshot.draft.workspace, checked: true } }
@@ -257,9 +252,6 @@ export class SessionController {
       // A global snapshot already adopted its matching work state before this notification.
       if (workControl !== this.state.workControl) this.update({ workControl })
     })
-    this.stopWorkspaceChanges = source.workspaceChanges?.subscribe(() =>
-      this.update({ workspaceChanges: source.workspaceChanges?.read() })
-    )
     // The send block reads providers and the composer's sending state.
     this.stopProviders = source.providers?.subscribe(() => this.publish())
     this.stopComposer = this.composer.subscribe(() => this.publish())
@@ -648,7 +640,6 @@ export class SessionController {
       historyRead: this.state.historyRead,
       conversation,
       work,
-      workspaceChanges: this.state.workspaceChanges,
       questionDrafts: this.state.questionDrafts,
       error: this.composerStatus.error ?? this.actionError,
       block,
@@ -1153,7 +1144,6 @@ export class SessionController {
     this.composer.close()
     this.stopComposer?.()
     this.stopProviders?.()
-    this.stopWorkspaceChanges?.()
     this.stopWorkControl?.()
     this.stopConversation?.()
     this.selectionGeneration++

@@ -72,6 +72,11 @@ test('a mounted workspace image retries once per invalidation while its file is 
     await act(async () => source.invalidateSession('s'))
     assert.ok(container.querySelector('button[aria-label="Open image: Result chart"] img'))
     assert.equal(reads, 3)
+
+    const loadedScope = source.chatImageScope('s')
+    await act(async () => source.invalidateSession('s'))
+    assert.equal(source.chatImageScope('s'), loadedScope)
+    assert.equal(reads, 3)
   } finally {
     await act(async () => root.unmount())
     source.close()

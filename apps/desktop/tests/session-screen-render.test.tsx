@@ -4,16 +4,35 @@ import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import type { SessionController } from '../src/app/session-controller'
-import type { EngineUpdate, SessionSummary } from '../src/generated/contracts'
+import type {
+  EngineUpdate,
+  HistoryItem,
+  HistoryTextValue,
+  ReadWorkspaceFileRequest,
+  SessionSummary,
+  TurnOverview
+} from '../src/generated/contracts'
 
 // The real source over a scripted engine (tests/app); typed here only as far as this test uses it.
 type Harness = {
   ScriptedEngine: new () => {
+    snapshot: { epoch: string; sequence: number }
+    handlers: Map<string, (args: Record<string, unknown>) => unknown>
     addSession(id: string, options?: { turns?: number; summary?: Partial<SessionSummary> }): unknown
+    latestTurn(id: string): TurnOverview | undefined
+    changeTurn(turn: TurnOverview): void
     emit(update: EngineUpdate): void
   }
   openRealController(engine: unknown): Promise<{ controller: SessionController; close(): void }>
   sessionSummary(id: string, patch?: Partial<SessionSummary>): SessionSummary
+  historyItem(
+    sessionId: string,
+    turnId: string,
+    id: string,
+    position: number,
+    patch?: Partial<HistoryItem>
+  ): HistoryItem
+  textValue(id: string, text: string): HistoryTextValue
 }
 const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
 
@@ -40,7 +59,23 @@ type Fiber = {
 const PERFORMED_WORK = 1
 const FUNCTION_TAGS = new Set([0, 11, 14, 15])
 
-test("another Session's title change renders its sidebar row, not the open Session", async () => {
+// React keeps the first DevTools hook it sees. Route each commit to the mounted test.
+let recordCommit: ((root: Fiber) => void) | undefined
+const renderHook = {
+  supportsFiber: true,
+  isDisabled: false,
+  renderers: new Map(),
+  inject: () => 1,
+  checkDCE() {},
+  onScheduleFiberRoot() {},
+  onCommitFiberUnmount() {},
+  onPostCommitFiberRoot() {},
+  onCommitFiberRoot(_id: number, root: { current: Fiber }) {
+    recordCommit?.(root.current)
+  }
+}
+
+async function mountScreen(setup: (engine: InstanceType<Harness['ScriptedEngine']>, harness: Harness) => void) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const window = dom.window
   class ResizeObserverStub {
@@ -63,30 +98,20 @@ test("another Session's title change renders its sidebar row, not the open Sessi
   // already held (subtrees React skips keep their previous fibers, flags included).
   let previous = new Set<Fiber>()
   let renders: string[] = []
-  const hook = {
-    supportsFiber: true,
-    isDisabled: false,
-    renderers: new Map(),
-    inject: () => 1,
-    checkDCE() {},
-    onScheduleFiberRoot() {},
-    onCommitFiberUnmount() {},
-    onPostCommitFiberRoot() {},
-    onCommitFiberRoot(_id: number, root: { current: Fiber }) {
-      const seen = new Set<Fiber>()
-      const stack: Fiber[] = root.current.child ? [root.current.child] : []
-      while (stack.length) {
-        const fiber = stack.pop()!
-        if (fiber.sibling) stack.push(fiber.sibling)
-        if (fiber.child) stack.push(fiber.child)
-        if (!FUNCTION_TAGS.has(fiber.tag)) continue
-        seen.add(fiber)
-        if (previous.has(fiber) || !(fiber.flags & PERFORMED_WORK)) continue
-        const type = fiber.type as { name?: string; displayName?: string; type?: { name?: string } } | undefined
-        renders.push(type?.displayName ?? type?.name ?? type?.type?.name ?? '?')
-      }
-      previous = seen
+  recordCommit = (root) => {
+    const seen = new Set<Fiber>()
+    const stack: Fiber[] = root.child ? [root.child] : []
+    while (stack.length) {
+      const fiber = stack.pop()!
+      if (fiber.sibling) stack.push(fiber.sibling)
+      if (fiber.child) stack.push(fiber.child)
+      if (!FUNCTION_TAGS.has(fiber.tag)) continue
+      seen.add(fiber)
+      if (previous.has(fiber) || !(fiber.flags & PERFORMED_WORK)) continue
+      const type = fiber.type as { name?: string; displayName?: string; type?: { name?: string } } | undefined
+      renders.push(type?.displayName ?? type?.name ?? type?.type?.name ?? '?')
     }
+    previous = seen
   }
   const globals = new Map<string, unknown>([
     ['window', window],
@@ -96,7 +121,11 @@ test("another Session's title change renders its sidebar row, not the open Sessi
     ['Element', window.Element],
     ['Node', window.Node],
     ['KeyboardEvent', window.KeyboardEvent],
+    ['Event', window.Event],
     ['DOMRect', window.DOMRect],
+    ['SVGElement', window.SVGElement],
+    ['CSSStyleSheet', class { replaceSync() {} }],
+    ['IntersectionObserver', ResizeObserverStub],
     ['customElements', window.customElements],
     ['MutationObserver', window.MutationObserver],
     ['getComputedStyle', window.getComputedStyle.bind(window)],
@@ -104,7 +133,7 @@ test("another Session's title change renders its sidebar row, not the open Sessi
     ['cancelAnimationFrame', window.cancelAnimationFrame.bind(window)],
     ['ResizeObserver', ResizeObserverStub],
     ['IS_REACT_ACT_ENVIRONMENT', true],
-    ['__REACT_DEVTOOLS_GLOBAL_HOOK__', hook]
+    ['__REACT_DEVTOOLS_GLOBAL_HOOK__', renderHook]
   ])
   const saved = new Map<string, PropertyDescriptor | undefined>()
   for (const [name, value] of globals) {
@@ -116,25 +145,54 @@ test("another Session's title change renders its sidebar row, not the open Sessi
   const { createRoot } = await import('react-dom/client')
   const { SessionScreen } = await import('../src/screens/session-screen')
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
-
-  const { ScriptedEngine, openRealController, sessionSummary } = (await import(harnessUrl)) as Harness
-  const engine = new ScriptedEngine()
-  engine.addSession('open', { turns: 2, summary: { title: 'Open Session' } })
-  engine.addSession('other', { turns: 1, summary: { title: 'Other Session' } })
-  const app = await openRealController(engine)
+  const harness = (await import(harnessUrl)) as Harness
+  const engine = new harness.ScriptedEngine()
+  setup(engine, harness)
+  const app = await harness.openRealController(engine)
   const container = window.document.getElementById('root')!
   const root = createRoot(container)
   const flush = async () => {
     for (let round = 0; round < 20; round++) await React.act(() => setImmediate())
   }
+  await React.act(async () => {
+    root.render(
+      <TooltipProvider>
+        <SessionScreen controller={app.controller} />
+      </TooltipProvider>
+    )
+  })
+  return {
+    React,
+    window,
+    container,
+    engine,
+    harness,
+    app,
+    flush,
+    renders: () => renders,
+    clearRenders: () => {
+      renders = []
+    },
+    async close() {
+      await React.act(async () => root.unmount())
+      app.close()
+      recordCommit = undefined
+      for (const [name, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+        else Reflect.deleteProperty(globalThis, name)
+      }
+      window.close()
+    }
+  }
+}
+
+test("another Session's title change renders its sidebar row, not the open Session", async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('open', { turns: 2, summary: { title: 'Open Session' } })
+    engine.addSession('other', { turns: 1, summary: { title: 'Other Session' } })
+  })
+  const { React, container, engine, harness, app, flush, renders, clearRenders } = screen
   try {
-    await React.act(async () => {
-      root.render(
-        <TooltipProvider>
-          <SessionScreen controller={app.controller} />
-        </TooltipProvider>
-      )
-    })
     await React.act(async () => {
       await app.controller.select('open')
     })
@@ -144,30 +202,30 @@ test("another Session's title change renders its sidebar row, not the open Sessi
     assert.ok(container.querySelector('textarea[aria-label="Message"]'), 'the composer is mounted')
     assert.match(container.textContent ?? '', /Other Session/)
 
-    renders = []
+    clearRenders()
     await React.act(async () => {
       engine.emit({
         kind: 'sessionChanged',
-        session: sessionSummary('other', { title: 'Renamed elsewhere', unread: true })
+        session: harness.sessionSummary('other', { title: 'Renamed elsewhere', unread: true })
       })
     })
     await flush()
     assert.match(container.textContent ?? '', /Renamed elsewhere/, 'the sidebar shows the new title')
-    assert.ok(renders.includes('SessionRow'), `the sidebar row renders: ${renders.join(', ')}`)
-    const openSession = renders.filter((name) =>
+    assert.ok(renders().includes('SessionRow'), `the sidebar row renders: ${renders().join(', ')}`)
+    const openSession = renders().filter((name) =>
       ['SessionScreen', 'SessionView', 'HistoryTurn', 'HistoryContent', 'WorkControlDock', 'Composer'].includes(name)
     )
     assert.deepEqual(openSession, [], "the open Session's timeline, dock and composer do not render")
 
     // Typing renders the composer, not the timeline or the sidebar.
-    renders = []
+    clearRenders()
     await React.act(async () => {
       app.controller.setDraft('A new message')
     })
     await flush()
     assert.equal(container.querySelector('textarea')?.value, 'A new message')
-    assert.ok(renders.includes('Composer'), 'the composer renders the draft')
-    const others = renders.filter((name) =>
+    assert.ok(renders().includes('Composer'), 'the composer renders the draft')
+    const others = renders().filter((name) =>
       ['SessionScreen', 'SessionView', 'HistoryTurn', 'WorkControlDock', 'SessionRow'].includes(name)
     )
     assert.deepEqual(others, [], 'typing renders neither the timeline, the dock nor the sidebar')
@@ -176,7 +234,7 @@ test("another Session's title change renders its sidebar row, not the open Sessi
     await React.act(async () => {
       engine.emit({
         kind: 'sessionChanged',
-        session: sessionSummary('open', {
+        session: harness.sessionSummary('open', {
           title: 'Open Session',
           continuationUnavailableReason: 'This Session can no longer continue.'
         })
@@ -187,12 +245,140 @@ test("another Session's title change renders its sidebar row, not the open Sessi
     assert.equal(message.readOnly, true, 'the composer is read-only under the block the snapshot introduced')
     assert.equal(message.placeholder, 'This Session can no longer continue.')
   } finally {
-    await React.act(async () => root.unmount())
-    app.close()
-    for (const [name, descriptor] of saved) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
-      else Reflect.deleteProperty(globalThis, name)
-    }
-    window.close()
+    await screen.close()
+  }
+})
+
+test('side panel toggles, workspace change refreshes and focus without failed images do not re-render the open Session', async () => {
+  let changeReads = 0
+  const screen = await mountScreen((engine, { historyItem, textValue }) => {
+    engine.addSession('open', { turns: 1, summary: { title: 'Open Session', workspace: '/work' } })
+    const turn = engine.latestTurn('open')!
+    engine.changeTurn({
+      ...turn,
+      finalAssistantMessage: historyItem('open', turn.id, 'reply', 1, {
+        text: textValue('reply:text', 'See [details](details.md#L1) for notes.')
+      })
+    })
+    engine.handlers.set('read_workspace_changes', ({ sessionId }) => {
+      changeReads++
+      return {
+        epoch: engine.snapshot.epoch,
+        sessionId,
+        workspace: '/work',
+        data: {
+          kind: 'ready',
+          truncated: false,
+          files: [
+            {
+              path: 'details.md',
+              layer: 'unstaged',
+              change: 'modified',
+              availability: 'ready',
+              patch: null,
+              message: null,
+              additions: changeReads,
+              deletions: 0
+            }
+          ]
+        }
+      }
+    })
+    engine.handlers.set('read_workspace_file', ({ request }) => {
+      const { sessionId, path } = request as ReadWorkspaceFileRequest
+      return {
+        sessionId,
+        path,
+        workspaceBinding: 'binding',
+        revision: 'r1',
+        sizeBytes: 12,
+        content: {
+          kind: 'textComplete',
+          text: '# Details\n\nHi',
+          startByte: 0,
+          endByte: 13,
+          startLine: 1,
+          endLine: 3,
+          totalLines: 3,
+          eof: true,
+          clampedLine: null,
+          nextCursor: null
+        }
+      }
+    })
+  })
+  const { React, window, container, app, flush, renders, clearRenders } = screen
+  const timelineComponents = [
+    'OpenSession',
+    'SessionView',
+    'OpenSessionTimeline',
+    'HistoryTurn',
+    'OpenSessionDock',
+    'ComposerPane',
+    'FileLink'
+  ]
+  try {
+    await React.act(async () => {
+      await app.controller.select('open')
+    })
+    await flush()
+    const fileLink = container.querySelector<HTMLButtonElement>('button[title*="details.md"]')
+    assert.ok(fileLink, 'file link renders in the timeline')
+
+    // Opening the side panel mounts SidePanelPane without re-rendering OpenSession or FileLink.
+    clearRenders()
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Show side panel"]')
+    assert.ok(toggle, 'side panel toggle is available')
+    await React.act(async () => {
+      toggle.click()
+    })
+    await flush()
+    assert.ok(renders().includes('SidePanelPane'), 'side panel mounts')
+    assert.deepEqual(
+      renders().filter((name) => timelineComponents.includes(name)),
+      [],
+      'opening the side panel does not re-render OpenSession, the timeline, composer or file links'
+    )
+
+    // Refreshing workspace changes updates SidePanelPane without re-rendering OpenSession.
+    clearRenders()
+    await React.act(async () => {
+      app.controller.source.workspaceChanges?.refresh()
+    })
+    await flush()
+    assert.ok(changeReads >= 2, 'workspace changes refreshed')
+    assert.ok(renders().includes('SidePanelPane'), 'side panel renders updated workspace changes')
+    assert.deepEqual(
+      renders().filter((name) => timelineComponents.includes(name)),
+      [],
+      'refreshing workspace changes does not re-render OpenSession or the timeline'
+    )
+
+    // Window focus with no failed chat images causes neither SessionScreen nor OpenSession to re-render.
+    clearRenders()
+    await React.act(async () => {
+      window.dispatchEvent(new window.Event('focus'))
+    })
+    await flush()
+    assert.deepEqual(
+      renders().filter((name) => ['SessionScreen', ...timelineComponents].includes(name)),
+      [],
+      'focus with no failed images does not re-render SessionScreen or OpenSession'
+    )
+
+    // Clicking the file link still opens the file in the side panel without re-rendering OpenSession.
+    clearRenders()
+    await React.act(async () => {
+      fileLink.click()
+    })
+    await flush()
+    assert.ok(container.querySelector('[data-slot="file-viewer"]'), 'file link opens the file in the side panel')
+    assert.deepEqual(
+      renders().filter((name) => timelineComponents.includes(name)),
+      [],
+      'opening a file tab from a conversation link does not re-render OpenSession or file links'
+    )
+  } finally {
+    await screen.close()
   }
 })

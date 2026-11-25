@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { codeFile, codeTheme } from '../src/components/files-panel/file-code-view'
 import { FileTree } from '../src/components/files-panel/file-tree'
+import { FileMarkdownPreview } from '../src/components/files-panel/file-markdown-preview'
 import { FileViewer } from '../src/components/files-panel/file-viewer'
 import type { DirectoryRead } from '../src/app-source/workspace-files-source'
 import { workspaceFileView } from '../src/screens/file-viewer-mapping'
@@ -303,4 +304,76 @@ test('beyond the scan limit the message offers the editor beside it', () => {
   })
   assert.match(html, /beyond the preview scan limit/)
   assert.match(html, /<button[^>]*>Open in (<!-- -->)?Cursor<\/button>/)
+})
+
+test('FileMarkdownPreview keeps mounted elements across unrelated parent re-renders and updates on text changes', async () => {
+  const { window } = new JSDOM('<!doctype html><div id="root"></div>')
+  const globals = {
+    window,
+    document: window.document,
+    HTMLElement: window.HTMLElement,
+    Element: window.Element,
+    Node: window.Node,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    IS_REACT_ACT_ENVIRONMENT: true
+  }
+  const previous = Object.keys(globals).map(
+    (name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const
+  )
+  for (const [name, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  const container = document.querySelector('#root')!
+  const root = createRoot(container)
+  const markdown = [
+    '# Notes',
+    '',
+    '- [x] Checked task',
+    '',
+    '[docs](guide.md) and ![alt](chart.png)',
+    '',
+    '```ts\nconst x = 1\n```'
+  ].join('\n')
+
+  try {
+    let setTick!: React.Dispatch<React.SetStateAction<number>>
+    let setText!: React.Dispatch<React.SetStateAction<string>>
+    function Host() {
+      const [tick, updateTick] = React.useState(0)
+      const [text, updateText] = React.useState(markdown)
+      setTick = updateTick
+      setText = updateText
+      return (
+        <div data-tick={tick}>
+          <FileMarkdownPreview text={text} />
+        </div>
+      )
+    }
+
+    await React.act(async () => root.render(<Host />))
+    const preBefore = container.querySelector('pre')
+    const codeBefore = container.querySelector('code')
+    const checkboxBefore = container.querySelector('[role="checkbox"]')
+    assert.ok(preBefore && codeBefore && checkboxBefore)
+
+    await React.act(async () => setTick((count) => count + 1))
+    assert.equal(container.querySelector('[data-tick]')?.getAttribute('data-tick'), '1')
+    assert.ok(container.querySelector('pre') === preBefore, 'code block <pre> is preserved across parent re-renders')
+    assert.ok(container.querySelector('code') === codeBefore, '<code> element is preserved across parent re-renders')
+    assert.ok(
+      container.querySelector('[role="checkbox"]') === checkboxBefore,
+      'task checkbox is preserved across parent re-renders'
+    )
+
+    await React.act(async () => setText('# Updated\n\nNew paragraph'))
+    assert.match(container.textContent ?? '', /Updated/)
+    assert.match(container.textContent ?? '', /New paragraph/)
+  } finally {
+    await React.act(async () => root.unmount())
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+    window.close()
+  }
 })

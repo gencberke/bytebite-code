@@ -643,3 +643,148 @@ test('an absolute link that resolves inside the workspace still respects the nor
   assert.equal(panel.activeTabId, 'file:file-31')
   close()
 })
+
+test('invalidateSession keeps chatImageScope stable when no images need retry and bumps it after failure, eviction or unavailability', async () => {
+  let mode = 'image'
+  const large = 'A'.repeat(9 * 1024 * 1024)
+  const { source, close } = harness(dir, async (request) => {
+    if (mode === 'unavailable') return result(request, { kind: 'workspaceUnavailable' })
+    if (mode === 'missing') return result(request, { kind: 'missing' })
+    return result(request, {
+      kind: 'image',
+      mimeType: 'image/png',
+      dataBase64: mode === 'large' ? large : 'YQ==',
+      width: 10,
+      height: 5
+    })
+  })
+  let notifications = 0
+  const unsub = source.subscribe(() => notifications++)
+
+  const initialScope = source.chatImageScope('s')
+  source.invalidateSession('s')
+  assert.equal(source.chatImageScope('s'), initialScope, 'no image scope churn when no images exist')
+  assert.equal(notifications, 0, 'no publish when nothing visible and no images need retry')
+
+  source.loadChatImage('s', 'ok.png')
+  await tick()
+  notifications = 0
+  source.invalidateSession('s')
+  assert.equal(source.chatImageScope('s'), initialScope, 'loaded images keep their scope on invalidation')
+  assert.equal(notifications, 0)
+
+  // Budget eviction schedules a scope bump on the next invalidation, once.
+  mode = 'large'
+  for (const name of ['big-1.png', 'big-2.png', 'big-3.png', 'big-4.png']) source.loadChatImage('s', name)
+  await tick()
+  assert.equal(source.chatImage('s', 'big-1.png'), undefined)
+  notifications = 0
+  source.invalidateSession('s')
+  const afterEviction = source.chatImageScope('s')
+  assert.notEqual(afterEviction, initialScope, 'evicted images trigger one scope bump on invalidation')
+  assert.equal(notifications, 1)
+
+  notifications = 0
+  source.invalidateSession('s')
+  assert.equal(source.chatImageScope('s'), afterEviction, 'a follow-up invalidation does not repeat the bump')
+  assert.equal(notifications, 0)
+
+  // Workspace unavailability clears cached images and bumps the scope on the next invalidation.
+  mode = 'unavailable'
+  source.loadChatImage('s', 'check.png')
+  await tick()
+  notifications = 0
+  source.invalidateSession('s')
+  const afterUnavailable = source.chatImageScope('s')
+  assert.notEqual(afterUnavailable, afterEviction, 'workspaceUnavailable triggers a scope bump on invalidation')
+  assert.equal(notifications, 1)
+
+  // Missing images bump the scope on invalidation until readable.
+  mode = 'missing'
+  source.loadChatImage('s', 'later.png')
+  await tick()
+  source.invalidateSession('s')
+  assert.notEqual(source.chatImageScope('s'), afterUnavailable, 'missing images trigger a scope bump on invalidation')
+
+  unsub()
+  close()
+})
+
+test('cross-session chat image count and budget evictions mark only the evicted owner for retry', async () => {
+  let payload = 'YQ=='
+  const countHarness = harness(dir, async (request) =>
+    result(request, {
+      kind: 'image',
+      mimeType: 'image/png',
+      dataBase64: payload,
+      width: 10,
+      height: 5
+    })
+  )
+  countHarness.source.snapshot({
+    epoch: 'epoch',
+    sessions: [
+      { id: 's', workspace: '/work-a' },
+      { id: 'other', workspace: '/work-b' }
+    ]
+  })
+  const scopeA0 = countHarness.source.chatImageScope('s')
+  const scopeB0 = countHarness.source.chatImageScope('other')
+
+  // Count-limit eviction: fill 64 entries across session s (1) and session other (63), then evict s's oldest.
+  countHarness.source.loadChatImage('s', 'oldest.png')
+  await tick()
+  for (let index = 0; index < 64; index++) {
+    countHarness.source.loadChatImage('other', `img-${index}.png`)
+    await tick()
+  }
+  assert.equal(
+    countHarness.source.chatImage('s', 'oldest.png'),
+    undefined,
+    'count limit evicted oldest image in session s'
+  )
+  countHarness.source.invalidateSession('other')
+  assert.equal(countHarness.source.chatImageScope('other'), scopeB0, 'session other had no evicted image')
+  countHarness.source.invalidateSession('s')
+  assert.notEqual(
+    countHarness.source.chatImageScope('s'),
+    scopeA0,
+    'evicted session s gets a scope bump on invalidation'
+  )
+  countHarness.close()
+
+  // Cross-session budget eviction: session other loads a large image that evicts session s's cached large image.
+  payload = 'A'.repeat(9 * 1024 * 1024)
+  const budgetHarness = harness(dir, async (request) =>
+    result(request, {
+      kind: 'image',
+      mimeType: 'image/png',
+      dataBase64: payload,
+      width: 10,
+      height: 5
+    })
+  )
+  budgetHarness.source.snapshot({
+    epoch: 'epoch',
+    sessions: [
+      { id: 's', workspace: '/work-a' },
+      { id: 'other', workspace: '/work-b' }
+    ]
+  })
+  const budgetScopeA0 = budgetHarness.source.chatImageScope('s')
+  const budgetScopeB0 = budgetHarness.source.chatImageScope('other')
+  budgetHarness.source.loadChatImage('s', 'large-a.png')
+  await tick()
+  budgetHarness.source.loadChatImage('other', 'large-b.png')
+  await tick()
+  assert.equal(budgetHarness.source.chatImage('s', 'large-a.png'), undefined, 'budget limit evicted session s image')
+  budgetHarness.source.invalidateSession('other')
+  assert.equal(budgetHarness.source.chatImageScope('other'), budgetScopeB0, 'non-evicted session other keeps its scope')
+  budgetHarness.source.invalidateSession('s')
+  assert.notEqual(
+    budgetHarness.source.chatImageScope('s'),
+    budgetScopeA0,
+    'budget-evicted session s gets a scope bump on invalidation'
+  )
+  budgetHarness.close()
+})

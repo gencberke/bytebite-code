@@ -1,5 +1,5 @@
 import { ChatImageContext } from '@/components/session-timeline/chat-workspace-image'
-import { OpenFileContext } from '@/components/session-timeline/file-reference'
+import { OpenFileContext, type FileReference } from '@/components/session-timeline/file-reference'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { AppShell } from '@/components/app-shell/app-shell'
@@ -62,18 +62,21 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsPage, setSettingsPage] = useState<SettingsPageId>('general')
   const focusReturn = useRef('button[aria-label="Settings"]')
-  const openSettings = (fromShortcut = false) => {
+  const openSettings = useCallback((fromShortcut = false) => {
     focusReturn.current =
       fromShortcut && document.activeElement?.matches('textarea[aria-label="Message"]')
         ? 'textarea[aria-label="Message"]'
         : 'button[aria-label="Settings"]'
     setSettingsOpen(true)
-  }
-  const openProviderSettings = (returnTo: string) => {
-    setSettingsPage('providers')
-    openSettings()
-    focusReturn.current = returnTo
-  }
+  }, [])
+  const openProviderSettings = useCallback(
+    (returnTo: string) => {
+      setSettingsPage('providers')
+      openSettings()
+      focusReturn.current = returnTo
+    },
+    [openSettings]
+  )
   const closeSettings = () => {
     controller.source.diagnostics?.closeLog()
     setSettingsOpen(false)
@@ -88,7 +91,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
     [settings]
   )
   const fileLinkTarget = useSyncExternalStore(subscribeSettings, () => settings?.read().committed.fileLinkTarget)
-  const fileDestination = !workspaceFiles || fileLinkTarget === 'editor' ? 'editor' : 'side-panel'
+  const fileDestination: 'editor' | 'side-panel' =
+    !workspaceFiles || fileLinkTarget === 'editor' ? 'editor' : 'side-panel'
   const savedSession = frame.selectionPending ? undefined : selected
   const chatImageScope = useSyncExternalStore(workspaceFiles?.subscribe ?? unsubscribe, () =>
     savedSession ? workspaceFiles?.chatImageScope(savedSession) : undefined
@@ -178,38 +182,68 @@ export function SessionScreen({ controller }: { controller: SessionController })
     },
     onDelete: setDeleting
   })
-  const modelLabelFor = modelLabels(providers, setup)
-  const notices = (
-    <>
-      {storageError ? (
-        <StorageErrorNotice
-          error={storageError}
-          path={frame.storage?.path}
-          savingStopped={frame.storage?.fault === 'writeFailed'}
-        />
-      ) : null}
-      {recoveryError ? <RuntimeRecoveryNotice error={recoveryError} /> : null}
-    </>
+  const modelLabelFor = useMemo(() => modelLabels(providers, setup), [providers, setup])
+  const storagePath = frame.storage?.path
+  const savingStopped = frame.storage?.fault === 'writeFailed'
+  const notices = useMemo(
+    () => (
+      <>
+        {storageError ? (
+          <StorageErrorNotice error={storageError} path={storagePath} savingStopped={savingStopped} />
+        ) : null}
+        {recoveryError ? <RuntimeRecoveryNotice error={recoveryError} /> : null}
+      </>
+    ),
+    [storageError, storagePath, savingStopped, recoveryError]
   )
-  const versionWarnings: VersionWarnings = {
-    dismissed: dismissedVersionWarnings,
-    dismiss: (key) => setDismissedVersionWarnings((warnings) => new Set(warnings).add(key)),
-    updateRequests,
-    openProviderSettings
-  }
+  const dismissVersionWarning = useCallback(
+    (key: string) => setDismissedVersionWarnings((warnings) => new Set(warnings).add(key)),
+    []
+  )
+  const versionWarnings = useMemo<VersionWarnings>(
+    () => ({
+      dismissed: dismissedVersionWarnings,
+      dismiss: dismissVersionWarning,
+      updateRequests,
+      openProviderSettings
+    }),
+    [dismissedVersionWarnings, dismissVersionWarning, updateRequests, openProviderSettings]
+  )
   const latestUpdates = providerUpdatesView(providers)
   const retryable = providerUpdates?.entries.some(
     (entry) => (entry.state === 'failed' || entry.state === 'outdated') && !entry.manualCommand
   )
   const native = controller.composer.native
-  const composer = (
-    <ComposerPane
-      controller={controller}
-      providers={providers}
-      setup={setup}
-      storageError={storageError}
-      onInspect={inspection.inspect}
-    />
+  const composer = useMemo(
+    () => (
+      <ComposerPane
+        controller={controller}
+        providers={providers}
+        setup={setup}
+        storageError={storageError}
+        onInspect={inspection.inspect}
+      />
+    ),
+    [controller, providers, setup, storageError, inspection.inspect]
+  )
+  const openInEditor = useCallback(
+    ({ path, line, column }: FileReference) => controller.openEditor({ path, line, column }),
+    [controller]
+  )
+  const hasEditor = !!controller.source.editor
+  const openFile = useMemo(
+    () =>
+      savedSession && (fileDestination === 'side-panel' || hasEditor)
+        ? {
+            destination: fileDestination,
+            open: fileDestination === 'side-panel' ? sidePanel.showFile : openInEditor
+          }
+        : undefined,
+    [savedSession, fileDestination, hasEditor, sidePanel.showFile, openInEditor]
+  )
+  const onOpenChanges = useMemo(
+    () => (workspaceChanges ? () => sidePanel.showTool('changes') : undefined),
+    [workspaceChanges, sidePanel.showTool]
   )
   const workspaceSource = controller.source.workspaces
   const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
@@ -218,19 +252,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
 
   return (
     <TimelineDetailSettings source={controller.source.settings}>
-      <OpenFileContext.Provider
-        value={
-          savedSession && (fileDestination === 'side-panel' || controller.source.editor)
-            ? {
-                destination: fileDestination,
-                open:
-                  fileDestination === 'side-panel'
-                    ? sidePanel.showFile
-                    : ({ path, line, column }) => controller.openEditor({ path, line, column })
-              }
-            : undefined
-        }
-      >
+      <OpenFileContext.Provider value={openFile}>
         <AppShell
           className="h-dvh"
           translucent={appearance ? appearance.translucency !== 'off' : false}
@@ -276,7 +298,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                     modelLabelFor={modelLabelFor}
                     open={inspectorOpen}
                     onOpenChange={(open) => setInspectorSession(open ? selected : undefined)}
-                    onOpenChanges={workspaceChanges ? () => sidePanel.showTool('changes') : undefined}
+                    onOpenChanges={onOpenChanges}
                   />
                 )
               }
@@ -379,7 +401,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                     managed={managed}
                     notices={notices}
                     modelLabelFor={modelLabelFor}
-                    onOpenChanges={workspaceChanges ? () => sidePanel.showTool('changes') : undefined}
+                    onOpenChanges={onOpenChanges}
                     savedMessageAttachments={inspection.savedMessageAttachments}
                     onInspect={inspection.inspect}
                     versionWarnings={versionWarnings}

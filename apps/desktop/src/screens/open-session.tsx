@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type ReactNode } from 'react'
+import { memo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
@@ -12,7 +12,7 @@ import { shownBlock } from './session-composer'
 import { useSessionPaging } from './use-session-paging'
 
 /** The selected Session's timeline and docks; it renders when that Session's live record changes. */
-export function OpenSession({
+export const OpenSession = memo(function OpenSession({
   controller,
   providers,
   setup,
@@ -20,8 +20,8 @@ export function OpenSession({
   managed,
   notices,
   modelLabelFor,
-  savedMessageAttachments,
   onOpenChanges,
+  savedMessageAttachments,
   onInspect,
   versionWarnings,
   composer
@@ -80,4 +80,4 @@ export function OpenSession({
       composer={composer}
     />
   )
-}
+})

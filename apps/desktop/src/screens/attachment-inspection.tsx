@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { attachmentTargetKey } from '@/app-source/attachment-source'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { SessionController } from '@/app/session-controller'
@@ -22,42 +22,45 @@ export function useAttachmentInspection(
   useEffect(() => {
     setNativeInspection(undefined)
   }, [attachmentKey, settingsOpen])
-  const closeNativeInspection = () => setNativeInspection(undefined)
-  const savedMessageAttachments = (message: HistoryItem) =>
-    message.attachments?.length ? (
-      <>
-        <SavedAttachments
-          items={message.attachments.map((item) => durableAttachmentDetail(item, 'message'))}
-          onInspect={(attachmentId) =>
-            setNativeInspection({
-              kind: 'message',
-              sessionId: message.sessionId,
-              itemId: message.id,
-              attachmentId
-            })
-          }
-        />
-        {native &&
-        nativeInspection?.kind === 'message' &&
-        nativeInspection.sessionId === selected &&
-        nativeInspection.itemId === message.id
-          ? message.attachments
-              .filter((item) => item.id === nativeInspection.attachmentId)
-              .map((item) => (
-                <NativeAttachmentPreview
-                  key={item.id}
-                  source={native}
-                  target={nativeInspection}
-                  detail={durableAttachmentDetail(item, 'message')}
-                  onClose={closeNativeInspection}
-                />
-              ))
-          : null}
-      </>
-    ) : (
-      // An element, though empty: UserMessage hides an empty text bubble only when it is given attachments.
-      <></>
-    )
+  const closeNativeInspection = useCallback(() => setNativeInspection(undefined), [])
+  const savedMessageAttachments = useCallback(
+    (message: HistoryItem) =>
+      message.attachments?.length ? (
+        <>
+          <SavedAttachments
+            items={message.attachments.map((item) => durableAttachmentDetail(item, 'message'))}
+            onInspect={(attachmentId) =>
+              setNativeInspection({
+                kind: 'message',
+                sessionId: message.sessionId,
+                itemId: message.id,
+                attachmentId
+              })
+            }
+          />
+          {native &&
+          nativeInspection?.kind === 'message' &&
+          nativeInspection.sessionId === selected &&
+          nativeInspection.itemId === message.id
+            ? message.attachments
+                .filter((item) => item.id === nativeInspection.attachmentId)
+                .map((item) => (
+                  <NativeAttachmentPreview
+                    key={item.id}
+                    source={native}
+                    target={nativeInspection}
+                    detail={durableAttachmentDetail(item, 'message')}
+                    onClose={closeNativeInspection}
+                  />
+                ))
+            : null}
+        </>
+      ) : (
+        // An element, though empty: UserMessage hides an empty text bubble only when it is given attachments.
+        <></>
+      ),
+    [native, nativeInspection, selected, closeNativeInspection]
+  )
   return {
     target: nativeInspection,
     attachmentKey,

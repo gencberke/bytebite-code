@@ -29,10 +29,13 @@ export function SidePanelPane({
   selected: string
   sidePanel: ReturnType<typeof useSidePanel>
 }) {
-  const store = controller.selectedSession
-  const changes = useSyncExternalStore(store.subscribe, () => store.read().workspaceChanges)
-  const current = changes?.sessionId === selected ? changes : undefined
   const workspaceChanges = controller.source.workspaceChanges
+  const subscribeChanges = useCallback(
+    (listener: () => void) => workspaceChanges?.subscribe(listener) ?? unsubscribe(),
+    [workspaceChanges]
+  )
+  const changes = useSyncExternalStore(subscribeChanges, () => workspaceChanges?.read())
+  const current = changes?.sessionId === selected ? changes : undefined
   const source = controller.source.workspaceFiles
   const active = sidePanel.tabs.find((tab) => tab.id === sidePanel.activeTabId)
   useWorkspaceFiles(

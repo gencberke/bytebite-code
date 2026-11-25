@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useCallback, useRef, useState, useSyncExternalStore } from 'react'
 import {
   canOpenFileTab,
   closePanelTab,
@@ -33,38 +33,62 @@ export function useSidePanel(
   const [local, setLocal] = useState(initial)
   const stored = useSyncExternalStore(store?.subscribe ?? unsubscribed, () => (store ? store.read() : local))
   const panel = sidePanelOf(stored, sessionId ?? '')
-  const act = (change: (panels: SidePanels, id: string) => SidePanels) => {
-    if (!sessionId) return
-    const current = store?.read() ?? local
-    const next = change(current, sessionId)
+  const latest = useRef({ sessionId, store, local, onHide })
+  latest.current = { sessionId, store, local, onHide }
+  const act = useCallback((change: (panels: SidePanels, id: string) => SidePanels) => {
+    const { sessionId: id, store: currentStore, local: currentLocal, onHide: hide } = latest.current
+    if (!id) return
+    const current = currentStore?.read() ?? currentLocal
+    const next = change(current, id)
     if (next === current) return
-    if (sidePanelOf(current, sessionId).open && !sidePanelOf(next, sessionId).open) onHide?.()
-    if (store) store.save(next)
-    else setLocal(next)
-  }
-  return {
-    ...panel,
-    fileLimitReached: !!panel.fileLimitReached || (!!sessionId && limitedSession === sessionId),
-    toggle: () => act(toggleSidePanel),
-    close: () => act(closeSidePanel),
-    showNew: () => act(showNewPanelTab),
-    selectTab: (tabId: string) => act((current, id) => selectPanelTab(current, id, tabId)),
-    closeTab: (tabId: string) => {
+    if (sidePanelOf(current, id).open && !sidePanelOf(next, id).open) hide?.()
+    if (currentStore) currentStore.save(next)
+    else {
+      latest.current.local = next
+      setLocal(next)
+    }
+  }, [])
+  const toggle = useCallback(() => act(toggleSidePanel), [act])
+  const close = useCallback(() => act(closeSidePanel), [act])
+  const showNew = useCallback(() => act(showNewPanelTab), [act])
+  const selectTab = useCallback((tabId: string) => act((current, id) => selectPanelTab(current, id, tabId)), [act])
+  const closeTab = useCallback(
+    (tabId: string) => {
       setLimitedSession(undefined)
       act((current, id) => closePanelTab(current, id, tabId))
     },
-    moveTab: (tabId: string, destinationId: string) =>
-      act((current, id) => movePanelTab(current, id, tabId, destinationId)),
-    showTool: (tool: PanelTool) => act((current, id) => showPanelTool(current, id, tool)),
-    toggleTool: (tool: PanelTool) => act((current, id) => togglePanelTool(current, id, tool)),
-    showFile: (target: FileTabTarget) => {
-      const tabs = sidePanelOf(store?.read() ?? local, sessionId ?? '').tabs
+    [act]
+  )
+  const moveTab = useCallback(
+    (tabId: string, destinationId: string) => act((current, id) => movePanelTab(current, id, tabId, destinationId)),
+    [act]
+  )
+  const showTool = useCallback((tool: PanelTool) => act((current, id) => showPanelTool(current, id, tool)), [act])
+  const toggleTool = useCallback((tool: PanelTool) => act((current, id) => togglePanelTool(current, id, tool)), [act])
+  const showFile = useCallback(
+    (target: FileTabTarget) => {
+      const { sessionId: id, store: currentStore, local: currentLocal } = latest.current
+      const tabs = sidePanelOf(currentStore?.read() ?? currentLocal, id ?? '').tabs
       if (!canOpenFileTab(tabs, target.path)) {
-        setLimitedSession(sessionId)
+        setLimitedSession(id)
         return
       }
       setLimitedSession(undefined)
-      act((current, id) => showFileTab(current, id, target))
-    }
+      act((current, currentId) => showFileTab(current, currentId, target))
+    },
+    [act]
+  )
+  return {
+    ...panel,
+    fileLimitReached: !!panel.fileLimitReached || (!!sessionId && limitedSession === sessionId),
+    toggle,
+    close,
+    showNew,
+    selectTab,
+    closeTab,
+    moveTab,
+    showTool,
+    toggleTool,
+    showFile
   }
 }

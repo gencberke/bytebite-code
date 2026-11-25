@@ -36,6 +36,7 @@ type SessionFiles = {
   files: Map<string, Preview>
   images: Map<string, ChatImageRead>
   imageScope: object
+  imageRetryNeeded: boolean
   selected?: string
   scrollTop: number
 }
@@ -140,6 +141,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
       files: new Map(),
       images: new Map(),
       imageScope: {},
+      imageRetryNeeded: false,
       scrollTop: 0
     })
   }
@@ -187,6 +189,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
         ...session,
         images: new Map(),
         imageScope: {},
+        imageRetryNeeded: false,
         folders: new Map(
           [...session.folders].map(([path, folder]) => [path, { ...folder, pending: false, stale: true }])
         ),
@@ -258,11 +261,18 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     if (!session) return
     for (const folder of session.folders.values()) folder.stale = true
     for (const file of session.files.values()) file.stale = true
+    let retryImages = session.imageRetryNeeded
+    session.imageRetryNeeded = false
     for (const [path, read] of session.images) {
-      if (!read.pending && !read.image) session.images.delete(path)
+      if (!read.pending && !read.image) {
+        session.images.delete(path)
+        retryImages = true
+      }
     }
-    session.imageScope = {}
-    this.publish()
+    if (retryImages) {
+      session.imageScope = {}
+      this.publish()
+    }
     if (this.visible?.sessionId === id) this.activate()
   }
   refreshFiles = (id: string) => {
@@ -363,7 +373,11 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     const cached = this.cachedChatImages()
     if (cached.length >= chatImageLimit) {
       const oldest = cached.find(({ read }) => !read.pending)
-      if (!oldest) return
+      if (!oldest) {
+        session.imageRetryNeeded = true
+        return
+      }
+      oldest.session.imageRetryNeeded = true
       oldest.images.delete(oldest.path)
       this.publish()
     }
@@ -379,6 +393,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
         this.check(id, session, result)
         const content = result.content
         if (content.kind === 'workspaceUnavailable') {
+          if (session.images.size) session.imageRetryNeeded = true
           session.images.clear()
         } else if (content.kind === 'image' && chatImageTypes.has(content.mimeType)) {
           read.image = {
@@ -394,10 +409,12 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
         if (this.sessions.get(id) === session) {
           read.pending = false
           let bytes = 0
-          for (const { images, path, read } of this.cachedChatImages().reverse()) {
+          for (const { session: owner, images, path, read } of this.cachedChatImages().reverse()) {
             const size = (read.image?.src.length ?? 0) * 2
-            if (bytes + size > chatImageBudget) images.delete(path)
-            else bytes += size
+            if (bytes + size > chatImageBudget) {
+              owner.imageRetryNeeded = true
+              images.delete(path)
+            } else bytes += size
           }
           this.publish()
         }
@@ -407,7 +424,9 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
 
   private cachedChatImages() {
     return [...this.sessions.values()]
-      .flatMap(({ images }) => [...images].map(([path, read]) => ({ images, path, read })))
+      .flatMap((session) =>
+        [...session.images].map(([path, read]) => ({ session, images: session.images, path, read }))
+      )
       .sort((a, b) => a.read.used - b.read.used)
   }
 
@@ -427,6 +446,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
   }
   private unavailable(session: SessionFiles) {
     session.unavailable = true
+    if (session.images.size) session.imageRetryNeeded = true
     session.images.clear()
     session.folders.clear()
     session.expanded.clear()
