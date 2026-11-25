@@ -13,9 +13,9 @@ type PillComposerProps = {
   draft?: string
   placeholder?: string
   /** The left capsule: where the work happens (project, branch or workspace). */
-  leading?: ReactNode
+  leading: ReactNode
   /** The right capsule: how it runs (access, provider, model and effort, context). */
-  trailing?: ReactNode
+  trailing: ReactNode
   autoFocus?: boolean
 }
 
@@ -44,7 +44,7 @@ export function PillComposer({
 
   return (
     <div data-slot="pill-composer" className="flex flex-col gap-1.5">
-      <div className="z-10 flex items-end gap-2 rounded-composer p-composer-inset surface-glass transition-control focus-field-within">
+      <div className="flex items-end gap-2 rounded-composer p-composer-inset surface-glass transition-control focus-field-within">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -70,12 +70,10 @@ export function PillComposer({
         />
         <SendCircle turn={turn} hasDraft={draft.trim().length > 0} onSend={() => setDraft('')} />
       </div>
-      {leading || trailing ? (
-        <div className="flex items-center justify-between gap-2 px-1.5">
-          <Capsule className="shrink! [&_button]:min-w-0 [&_button]:shrink!">{leading}</Capsule>
-          <Capsule className="shrink-0">{trailing}</Capsule>
-        </div>
-      ) : null}
+      <div className="flex items-center justify-between gap-2 px-1.5">
+        <Capsule className="shrink! [&_button]:min-w-0 [&_button]:shrink!">{leading}</Capsule>
+        <Capsule className="shrink-0">{trailing}</Capsule>
+      </div>
     </div>
   )
 }
