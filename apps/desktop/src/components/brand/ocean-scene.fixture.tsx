@@ -1,7 +1,8 @@
 // Design (prototype, GEN-271, GEN-272): the ocean scene in characters, to judge its look and what
 // it costs. Still and moving on its own, then behind the New session greeting in each water
-// density, with and without the Turn sketch, and its composed moments. Moving states count their
-// frames in `data-frames` for scripts/ocean-scene-cost.mjs; `cost` times a large window's frame.
+// density, and its composed moments; the scene takes the Turn sketch's place (owner, 2026-11-26).
+// Moving states count their frames in `data-frames` for scripts/ocean-scene-cost.mjs; `cost`
+// times a large window's frame.
 import { useEffect, useRef, useState } from 'react'
 import { NewSessionDemo } from '@/components/new-session/new-session-demo'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
@@ -117,19 +118,17 @@ export const cost = defineFixture({ render: () => <Cost /> })
 type BehindProps = {
   moving?: boolean
   water?: OceanWaterDensity
-  /** Keeps the Turn sketch in front of the scene, as today's New session has it. */
-  sketch?: boolean
   moment?: number
 }
 
 /** The scene in place of the glow and dot grid; the greeting and composer stay. */
-function BehindNewSession({ moving = false, water, sketch = false, moment = 0 }: BehindProps) {
+function BehindNewSession({ moving = false, water, moment = 0 }: BehindProps) {
   const readout = useReadout()
   return (
     <div className="relative flex h-150 w-240 flex-col bg-chat-canvas">
       <NewSessionDemo
         location={gitProject}
-        art={sketch ? undefined : <div className="h-40" />}
+        art={<div className="h-40" />}
         backdrop={
           <OceanScene
             moving={moving}
@@ -151,9 +150,6 @@ export const behindNewSession = defineFixture({ render: () => <BehindNewSession 
 export const behindNewSessionSparse = defineFixture({ render: () => <BehindNewSession water="sparse" /> })
 
 export const behindNewSessionDense = defineFixture({ render: () => <BehindNewSession water="dense" /> })
-
-/** Open question 1 of the plan: the Turn sketch stays in front of the scene. */
-export const behindNewSessionWithSketch = defineFixture({ render: () => <BehindNewSession sketch /> })
 
 export const behindNewSessionMoving = defineFixture({ render: () => <BehindNewSession moving /> })
 

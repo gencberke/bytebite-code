@@ -100,8 +100,8 @@ moments and rest rules), `ocean-renderer.ts` (the two passes),
 from `scripts/hammerhead-silhouette.mjs`), and `ocean-scene.fixture.tsx` with
 the states `still`, `moving`, `movingWithPreferences`, `cost`,
 `behindNewSession` (medium water), `behindNewSessionSparse`,
-`behindNewSessionDense`, `behindNewSessionWithSketch`, `behindNewSessionMoving`
-and `moments`. The scene sits in New session's `backdrop`, which otherwise holds
+`behindNewSessionDense`, `behindNewSessionMoving`, `moments` and
+`chooseWater`. The scene sits in New session's `backdrop`, which otherwise holds
 today's glow. The moving states move whatever the Motion setting and focus are,
 so they can be looked at and measured; `movingWithPreferences` rests as the app
 would. `scripts/ocean-scene-cost.mjs` repeats the measurements below.
@@ -148,10 +148,8 @@ The look pass (GEN-272) answered what was weak in the first prototype:
 
 Still open in the look: the crew is three stand-in shapes (manta, turtle, fish),
 not the nine members, and the small ones read as outlined shapes rather than as
-animals; recognizable crew is step 6. The owner keeps the Turn sketch in front
-of the scene (2026-11-26). Today the sketch and the swimming ByteBite overlap
-(`behindNewSessionWithSketch`), so the scene must keep clear of the sketch;
-how is still open.
+animals; recognizable crew is step 6. The scene takes the Turn sketch's place on
+New session (owner, 2026-11-26), so ByteBite swims in it.
 
 ### Measurements
 
@@ -303,8 +301,7 @@ lives in the scene and on a fixture sheet.
 Rules, to be added to the style guide when this is accepted:
 
 - The scene appears behind New session only. Onboarding may take it later.
-- One drawing on a screen, never two. New session's Turn sketch stays in front
-  of the scene (owner, 2026-11-26); no other screen with the scene has one.
+- One drawing on a screen, never two, and none on a screen that has the scene.
 - A drawing goes only where a surface is empty or introducing itself. Never in
   the timeline, a row, a notice, a picker, a dialog or the status bar.
 - Drawings are still. Only the scene may move, under the rules above.
@@ -314,7 +311,7 @@ Rules, to be added to the style guide when this is accepted:
 
 | Surface | Today | Proposed |
 | --- | --- | --- |
-| New session | Glow, dot grid and the Turn sketch | The ocean scene behind the Turn sketch, still first; the glow and the dot grid go |
+| New session | Glow, dot grid and the Turn sketch | The ocean scene, still first; the sketch and the dot grid go |
 | Onboarding welcome | The same Turn, hero | Unchanged for now |
 | Sidebar with no Project | Nothing; the section is empty | Rest, mark, above "No projects yet" and the Add project button |
 | Usage with no history in the period | One line of text | Dive, mark, above the line |
@@ -397,7 +394,7 @@ D-53 and D-57 make the still ASCII hammerhead the mark, put the Turn sketch,
 glow and dot grid on New session, and make the Solid silhouette the icon; D-58
 keeps them. They stand until the scene is adopted. Step 2 records a new
 decision with the look the owner accepts there: it replaces New session's
-glow and dot grid with the scene behind the Turn sketch, allows one canvas for the scene alone, adds
+sketch and dot grid with the scene, allows one canvas for the scene alone, adds
 the water color as an identity exception, and adds ByteBite, the crew and the
 ocean scene to the glossary. Step 3's go or stop extends it with the one
 decorative motion or its refusal, and step 7 with the family's placement rules.
@@ -416,17 +413,16 @@ Answered on 2026-11-26:
 Answered on 2026-11-26, from the look pass's pictures (GEN-272):
 
 - The water behind New session is `medium`.
-- The Turn sketch stays in front of the scene on New session.
+- The Turn sketch leaves New session; the scene, with ByteBite swimming in it,
+  takes its place. (An answer to keep the sketch came from a misunderstanding
+  and was withdrawn the same day.)
 
 Still open, each asked where it comes up and not before:
 
-1. With the sketch in front, how does the scene keep clear of it: does the
-   swimming ByteBite leave the scene (the sketch is ByteBite), or swim elsewhere
-   with the quiet zone grown over the sketch? Before step 2.
-2. Is the first set of drawing surfaces right, or should one be dropped or
+1. Is the first set of drawing surfaces right, or should one be dropped or
    added? Before step 7.
-3. Mood by pose and one mark, with no faces: acceptable? Before step 6.
-4. Icon: explore new compositions, or keep today's and skip step 8?
+2. Mood by pose and one mark, with no faces: acceptable? Before step 6.
+3. Icon: explore new compositions, or keep today's and skip step 8?
 
 ## Implementation review
 
@@ -436,6 +432,7 @@ Still open, each asked where it comes up and not before:
 
 ## Next step
 
-The water (`medium`) and the Turn sketch (kept in front) are settled. Open
-question 1, how the scene keeps clear of the sketch, is answered and drawn on the
-fixture; then step 2 (GEN-273) puts the still scene in New session. The drawing steps are filed when their turn comes.
+Step 1's look is settled: medium water, the scene in the Turn sketch's place
+(GEN-272). Step 2 (GEN-273) puts the still scene in New session, with its quiet
+zone placed from the real layout. The drawing steps are filed when their turn
+comes.
