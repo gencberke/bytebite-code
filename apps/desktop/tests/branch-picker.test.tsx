@@ -76,7 +76,7 @@ const list: BranchListView = {
   ]
 }
 
-async function renderPicker(disabledReason?: string) {
+async function renderPicker(disabledReason?: string, branches: BranchListView = list) {
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { BranchPicker } = await import('../src/components/composer/branch-picker')
@@ -88,7 +88,7 @@ async function renderPicker(disabledReason?: string) {
       <TooltipProvider>
         <BranchPicker
           checkout={{ label: 'main', isWorktree: false, detached: false }}
-          list={open ? list : undefined}
+          list={open ? branches : undefined}
           open={open}
           onOpenChange={setOpen}
           onPick={(branch, create) => {
@@ -169,6 +169,28 @@ test('the branch picker filters, offers to create a new name and picks from the 
       await picker.key('Escape')
       assert.equal(picker.search(), null)
       assert.equal(window.document.activeElement, picker.label, 'Escape returns focus to the label')
+    } finally {
+      await picker.unmount()
+    }
+  })
+})
+
+test('a repository with thousands of branches mounts a page of rows and finds the rest by search', async (t) => {
+  await withDom(t, async (window) => {
+    const many: BranchListView = {
+      status: 'ready',
+      branches: Array.from({ length: 5000 }, (_, index) => ({ name: `topic/${index}`, current: index === 0 }))
+    }
+    const picker = await renderPicker(undefined, many)
+    try {
+      await picker.open()
+      assert.equal(picker.options().length, 100, 'only the first rows are mounted')
+      assert.match(
+        window.document.querySelector('[data-slot="command-status"]')?.textContent ?? '',
+        /4,900 more branches/
+      )
+      await picker.type('topic/4999')
+      assert.deepEqual(picker.optionTexts(), ['topic/4999'], 'the search covers every branch')
     } finally {
       await picker.unmount()
     }

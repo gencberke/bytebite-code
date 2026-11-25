@@ -537,6 +537,14 @@
 }
 
 /*
+ * A waiting request's label pulses once when it arrives, then rests: over the window material a
+ * pulse that lasts the whole wait keeps the compositor drawing the blurred desktop beneath it.
+ */
+:root[data-window-material] [data-slot='awaiting-request-label'] {
+  animation-iteration-count: 1;
+}
+
+/*
  * Color themes (orca-screens.md, answer 18; D-46): Neutral is the default above. Warm and Cool
  * keep Neutral's lightness steps and add one quiet tint, so contrast and hierarchy stay the
  * same and only the temperature changes. A theme is a hue and two chroma amounts per mode:

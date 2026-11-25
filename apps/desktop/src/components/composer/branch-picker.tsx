@@ -146,6 +146,12 @@ export function BranchPicker({
   )
 }
 
+/**
+ * The most rows the list mounts at once. A repository can hold thousands of branches; the search
+ * still covers every one, and the rest are a search away.
+ */
+const SHOWN_BRANCHES = 100
+
 /** The search, the rows and the list's own states. Mounted per opening, so each opening starts unfiltered. */
 function BranchList({
   list,
@@ -164,7 +170,9 @@ function BranchList({
   const name = query.trim()
   const branches = list.status === 'ready' ? list.branches : []
   const needle = name.toLowerCase()
-  const shown = needle ? branches.filter((branch) => branch.name.toLowerCase().includes(needle)) : branches
+  const matching = needle ? branches.filter((branch) => branch.name.toLowerCase().includes(needle)) : branches
+  const shown = matching.length > SHOWN_BRANCHES ? matching.slice(0, SHOWN_BRANCHES) : matching
+  const more = matching.length - shown.length
   const canCreate = list.status === 'ready' && name !== '' && !branches.some((branch) => branch.name === name)
   return (
     <Command shouldFilter={false} loop>
@@ -210,6 +218,11 @@ function BranchList({
             <CheckLgIcon className={cn('text-current', !branch.current && 'invisible')} />
           </CommandItem>
         ))}
+        {more > 0 ? (
+          <CommandStatus className="py-2">
+            {more.toLocaleString()} more {more === 1 ? 'branch' : 'branches'}; search to find them
+          </CommandStatus>
+        ) : null}
         {canCreate ? (
           <CommandItem value="create-branch" disabled={switching} onSelect={() => onPick(name, true)}>
             <BranchIcon className="text-muted-foreground" />
