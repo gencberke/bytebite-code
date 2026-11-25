@@ -28,7 +28,8 @@ stashing, and watching HEAD for changes made outside the app.
   Git failed); the list is then empty.
 - **Branch switch request**: target, `branch`, `create` (make it from HEAD
   first), `confirmed` (the user accepted switching under other working
-  Sessions).
+  Sessions), and for the draft `expectedDraftRevision`, the draft revision the
+  switch was chosen in, carried on the first request and the confirmed one.
 - **Branch switch outcome**: `switched` with the new `WorkspaceCheckout`;
   `needsConfirmation` with the titles of the other Sessions working in that
   folder; `refused` with a message (Git's own message when Git refused).
@@ -44,6 +45,16 @@ stashing, and watching HEAD for changes made outside the app.
 | The workspace folder is missing, or a symlink now stands at its path | `refused` ("Workspace folder is unavailable."); Git never runs through a link. |
 | Branch name starts with `-`, or `git check-ref-format --branch` rejects it | `refused`, nothing runs. |
 | `create` and the name already exists | `refused` ("A branch named … already exists"). |
+| A draft switch whose `expectedDraftRevision` is not the current draft's (the draft moved to another Project or folder while a confirmation was open) | `refused` before any Git runs; the UI dismisses a pending confirmation when the draft's target changes. A Session switch carries no revision. |
+
+After `switched`, the engine updates the draft when its folder lies in the
+switched worktree, whichever target asked, and publishes `checkoutSwitched`
+with every Session in that worktree (matched by worktree root; a linked
+worktree nested inside is another checkout), so their Files and Changes reads
+are refreshed. When the checkout starts, every still-open Turn change window in
+that worktree becomes unavailable with reason `branchSwitch`
+([Turn changes](turn-changes.md)), so a switch is never counted as a Turn's
+edits. A picker that closes drops any list read still in flight.
 | Not `create` and no local branch has the name | `refused` ("No local branch named …"); Git would otherwise detach onto a tag or commit, or track a remote branch. |
 | Branch is checked out in another worktree | Listed with that worktree and not selectable. |
 | Branch is already current | No checkout runs; `switched` with the unchanged checkout. |
