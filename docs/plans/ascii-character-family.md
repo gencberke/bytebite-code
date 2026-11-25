@@ -233,6 +233,30 @@ If the first measurement misses, the levers above are tried in order (rate,
 recent-input rule, swimmers only). If it still misses, the scene stays still.
 The still scene carries no such risk and does not wait for this.
 
+### Step 3: the first measurement in the release build (provisional)
+
+Night of 2026-11-26, Apple M2, release measurement build (`native:build
+--release --stage --measure`), `idle-window` workload: New session at the
+default size, opaque window, 60 seconds open, three runs each, medians. The
+owner was away, so these await the owner's look; nothing was turned on.
+
+| Build | Host CPU | WebContent CPU | Wake-ups (host) | Device GPU | Over the still scene |
+| --- | --- | --- | --- | --- | --- |
+| Still (Motion Reduced) | 1.6 ms/s | 0.1 ms/s | 0/s | 0% | — |
+| Moving, 12 frames a second | 18.5 ms/s | 31.9 ms/s | 13.7/s | 4% | +4.9% of one core |
+| Moving, 8 frames a second | 14.9 ms/s | 23.5 ms/s | 4.3/s | 3% | +3.7% of one core |
+| Moving, 12 a second, drawn from the timer without `requestAnimationFrame` | 20.7 ms/s | 35.1 ms/s | 14.0/s | 6% | no better (+5.4%; compiles ran beside it) |
+
+- The still scene meets its own rule: one draw, then no CPU and no wake-ups.
+- Moving at 12 frames a second sits just inside the 5% budget, without the
+  WebKit GPU process, which the workload does not sample. The first lever, 8
+  frames a second, gives 3.7%. The cost is per frame in WebKit's compositing
+  of a full-window canvas (about 4 ms of CPU a frame across host and
+  WebContent), not in the scene's own drawing (0.66 ms a frame).
+- Typing and Session opening with the scene moving were not measured yet.
+- Recommendation for the owner's go or stop: if movement is wanted, 8 frames a
+  second; otherwise the still scene, which costs nothing.
+
 ### Motion and the reader's settings
 
 - The scene is decoration: hidden from assistive technology, takes no pointer,
