@@ -181,15 +181,17 @@ expand the implementation scope above.
   needed, disabled while the master is off. Provider rows show each instance's
   mark, command, readiness/version or missing/sign-in hint, and Check again.
 - Transparency is one choice for the whole window (D-59, amended by D-66): Off,
-  20%, 40% or 60%, all drawn over the system's sidebar material
+  40%, 60% or 80%, all drawn over the system's sidebar material
   (`NSVisualEffectView`; Liquid Glass was retired for GPU cost). It applies to
   the sidebar, the conversation, the composer (glass over the transcript) and
   Settings together, keeping the conversation panel more opaque than the chrome
-  so text keeps its contrast. Legacy `translucent` and `liquidGlass` values and
-  earlier per-surface switches migrate to the matching level. The window has no native title bar: the traffic lights sit
+  (75%, 60% or 45% opaque, measured over the desktop with the chrome's tint
+  beneath it) so text keeps its contrast. Legacy `translucent` and `liquidGlass`
+  values, the retired 20% `low` level and earlier per-surface switches migrate
+  to the nearest offered level. The window has no native title bar: the traffic lights sit
   on the window bar's line, in the inset the shell reserves, and the bars drag the
   window. Over a busy desktop, secondary text on a translucent surface moves toward
-  the foreground so it keeps 4.5:1. Neutral, Warm, Cool, Midnight, Forest and Graphite
+  the foreground so it keeps its contrast. Neutral, Warm, Cool, Midnight, Forest and Graphite
   are the agreed token themes (D-59), with a Standard/High contrast choice; they
   are not permission to introduce arbitrary palette values: the tinted themes keep
   Neutral's lightness steps and add one tint per mode, Midnight and Forest one

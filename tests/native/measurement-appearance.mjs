@@ -22,7 +22,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 
-const LABELS = { off: 'Off', low: '20%', medium: '40%', high: '60%' }
+const LABELS = { off: 'Off', medium: '40%', high: '60%', max: '80%' }
 const MODES = { light: 'Light', dark: 'Dark' }
 const MOTIONS = { full: 'Full', reduced: 'Reduced', system: 'System' }
 

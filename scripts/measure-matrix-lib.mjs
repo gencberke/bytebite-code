@@ -27,15 +27,6 @@ export const MATRIX_CASES = [
     enabled: true
   },
   {
-    id: 'idle-translucent-20-full',
-    group: 'appearance',
-    tags: ['idle', 'gpu', 'translucency'],
-    workload: 'idle-window',
-    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'low', SPHYRNA_MEASURE_MOTION: 'full' },
-    description: '20% translucent (NSVisualEffectView) window at rest with Full motion',
-    enabled: true
-  },
-  {
     id: 'idle-translucent-40-full',
     group: 'appearance',
     tags: ['idle', 'gpu', 'translucency'],
@@ -51,6 +42,15 @@ export const MATRIX_CASES = [
     workload: 'idle-window',
     env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'high', SPHYRNA_MEASURE_MOTION: 'full' },
     description: '60% translucent (NSVisualEffectView) window at rest with Full motion',
+    enabled: true
+  },
+  {
+    id: 'idle-translucent-80-full',
+    group: 'appearance',
+    tags: ['idle', 'gpu', 'translucency'],
+    workload: 'idle-window',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'max', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: '80% translucent (NSVisualEffectView) window at rest with Full motion',
     enabled: true
   },
   {

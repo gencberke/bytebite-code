@@ -135,14 +135,14 @@ const sizeChoices = (sizes: readonly number[]): ChoiceView<string>[] =>
 const uiSizeChoices = sizeChoices([13, 14, 15, 16])
 const codeSizeChoices = sizeChoices([12, 13, 14])
 
-/** How much of the desktop shows through the blurred window material: off, 20%, 40% or 60% (D-66). */
-export type TranslucencySetting = 'off' | 'low' | 'medium' | 'high'
+/** How much of the desktop shows through the blurred window material: off, 40%, 60% or 80% (D-66). */
+export type TranslucencySetting = 'off' | 'medium' | 'high' | 'max'
 
 const translucencyChoices: ChoiceView<TranslucencySetting>[] = [
   { value: 'off', label: 'Off' },
-  { value: 'low', label: '20%' },
   { value: 'medium', label: '40%' },
-  { value: 'high', label: '60%' }
+  { value: 'high', label: '60%' },
+  { value: 'max', label: '80%' }
 ]
 
 const paletteChoices: ChoiceView<PaletteSetting>[] = [

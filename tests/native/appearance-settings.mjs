@@ -74,10 +74,10 @@ export async function appearanceSettings(app) {
   await saved()
   await until(async () => (await translucency()).root === 'high', '60% transparency applied')
   assert.deepEqual(await translucency(), { root: 'high', shell: true, settings: true })
-  await transparency('20%').click()
+  await transparency('80%').click()
   await saved()
-  await until(async () => (await translucency()).root === 'low', '20% transparency applied')
-  assert.deepEqual(await translucency(), { root: 'low', shell: true, settings: true })
+  await until(async () => (await translucency()).root === 'max', '80% transparency applied')
+  assert.deepEqual(await translucency(), { root: 'max', shell: true, settings: true })
   await chooseMotion('Reduced', 'reduced')
   await transparency('Off').click()
   await saved()
@@ -87,7 +87,7 @@ export async function appearanceSettings(app) {
   assert.equal(
     await backingHistory(),
     translucentHistory + 'true\n',
-    'stepping between 20/40/60% and changing motion keeps the live translucent window backing'
+    'stepping between 40/60/80% and changing motion keeps the live translucent window backing'
   )
   await closeSettings()
 

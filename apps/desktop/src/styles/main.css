@@ -486,29 +486,34 @@
 
 /*
  * How opaque the translucent surfaces stay over the system's sidebar window material (D-66).
- * The three levels name how much of the desktop shows through the chrome: Low 20%, Medium 40%
- * (also the default for translucent fixtures), and High 60%. The conversation stays more opaque
- * than the chrome so reading text keeps its contrast.
+ * The three levels name how much of the desktop shows through the chrome: Medium 40% (also the
+ * default for translucent fixtures), High 60% and Max 80%. The conversation stays more opaque
+ * than the chrome so reading text keeps its contrast: 75%, 60% and 45%.
+ *
+ * The conversation panel sits on the chrome's tint (AppShell and SettingsPage paint the chrome
+ * on their root), so its own layer is thinner than the opacity it should reach. A panel layer at
+ * alpha c over a chrome tint at alpha s lets (1 - c)(1 - s) of the desktop through, so
+ * c = 1 - (1 - conversation) / (1 - s): 37.5%, 33.3% and 31.25%.
  */
 :root,
 :root[data-window-material='medium'] {
   --translucent-sidebar: 60%;
-  --translucent-conversation: 75%;
+  --translucent-conversation: 37.5%;
   --translucent-composer: 66%;
-}
-:root[data-window-material='low'] {
-  --translucent-sidebar: 80%;
-  --translucent-conversation: 88%;
-  --translucent-composer: 84%;
 }
 :root[data-window-material='high'] {
   --translucent-sidebar: 40%;
-  --translucent-conversation: 60%;
+  --translucent-conversation: 33.3%;
   --translucent-composer: 50%;
+}
+:root[data-window-material='max'] {
+  --translucent-sidebar: 20%;
+  --translucent-conversation: 31.25%;
+  --translucent-composer: 40%;
 }
 /*
  * Over the window material a translucent surface reads lighter or darker than its token, so its
- * secondary text moves toward the foreground to keep 4.5:1 over a busy desktop at High.
+ * secondary text moves toward the foreground to hold its contrast over a busy desktop.
  */
 [data-translucent],
 [data-translucent-sidebar] [data-slot='status-bar'] {

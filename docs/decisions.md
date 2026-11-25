@@ -1449,9 +1449,11 @@ ablation measurements on Apple M2 (`artifacts/measure-matrix/2026-11-25T13-07-58
    with its working animations suppressed and with CSS `backdrop-filter` removed,
    while `NSVisualEffectView` (`Effect::Sidebar`) returned to 0–1% GPU at rest,
    9% while streaming, and 13% during active working animations in Full motion.
-2. **Transparency levels: Off, 20%, 40%, 60%.** Settings offers `Off`, `20%`
-   (`low`), `40%` (`medium`) and `60%` (`high`) over the single native sidebar
-   material (`Effect::Sidebar`). Levels change only CSS surface opacity tokens
+2. **Transparency levels: Off, 40%, 60%, 80%.** Settings offers `Off`, `40%`
+   (`medium`), `60%` (`high`) and `80%` (`max`) over the single native sidebar
+   material (`Effect::Sidebar`). Owner, 2026-11-25: the first `20%` (`low`)
+   level showed too little to be useful and was replaced by `80%`; a saved
+   `low` decodes to `medium`. Levels change only CSS surface opacity tokens
    (`--translucent-sidebar`, `--translucent-conversation`, `--translucent-composer`),
    keeping the conversation panel more opaque than the chrome for contrast and
    keeping the native window backing intact when stepping between levels.

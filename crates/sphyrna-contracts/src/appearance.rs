@@ -37,17 +37,17 @@ pub enum Contrast {
 }
 
 /// How much of the desktop shows through the window over the system's sidebar material (D-66):
-/// `Off`, or three transparency levels (`Low` 20%, `Medium` 40%, `High` 60%) for the sidebar,
+/// `Off`, or three transparency levels (`Medium` 40%, `High` 60%, `Max` 80%) for the sidebar,
 /// conversation, composer and Settings together. Liquid Glass was retired for GPU cost; legacy
-/// `translucent` and `liquidGlass` values migrate to `Medium`.
+/// `translucent` and `liquidGlass` values and the retired 20% `low` level migrate to `Medium`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Translucency {
     #[default]
     Off,
-    Low,
     Medium,
     High,
+    Max,
 }
 
 /// Whether the interface animates: as the system says, always, or as little as possible.
@@ -130,9 +130,10 @@ impl AppearancePreferences {
         preferences.translucency = match field("translucency") {
             Some(value) => match serde_json::from_value::<Translucency>(value.clone()) {
                 Ok(translucency) => translucency,
-                // D-59 saved `translucent` or `liquidGlass`; migrate both to `Medium` (40%) over
-                // the system sidebar material (D-66). Any other unknown value keeps the default.
-                Err(_) if matches!(value.as_str(), Some("translucent" | "liquidGlass")) => {
+                // D-59 saved `translucent` or `liquidGlass`, and D-66 first offered a 20% `low`;
+                // all three become `Medium` (40%), the least transparent level now offered.
+                // Any other unknown value keeps the default.
+                Err(_) if matches!(value.as_str(), Some("translucent" | "liquidGlass" | "low")) => {
                     Translucency::Medium
                 }
                 Err(_) => Translucency::Off,
@@ -150,7 +151,6 @@ impl AppearancePreferences {
                         .and_then(|v| v.as_str().map(String::from))
                         .as_deref()
                     {
-                        Some("low") => Translucency::Low,
                         Some("high") => Translucency::High,
                         _ => Translucency::Medium,
                     }
@@ -227,12 +227,13 @@ mod tests {
             read(json!({"translucency": "liquidGlass"})),
             Translucency::Medium
         );
-        assert_eq!(read(json!({"translucency": "low"})), Translucency::Low);
+        assert_eq!(read(json!({"translucency": "low"})), Translucency::Medium);
         assert_eq!(
             read(json!({"translucency": "medium"})),
             Translucency::Medium
         );
         assert_eq!(read(json!({"translucency": "high"})), Translucency::High);
+        assert_eq!(read(json!({"translucency": "max"})), Translucency::Max);
         assert_eq!(
             read(json!({"translucentSidebar": false, "material": "liquidGlass"})),
             Translucency::Off
@@ -243,7 +244,7 @@ mod tests {
         );
         assert_eq!(
             read(json!({"translucentSidebar": true, "transparency": "low"})),
-            Translucency::Low
+            Translucency::Medium
         );
         assert_eq!(
             read(json!({"translucentConversation": true, "material": "liquidGlass"})),

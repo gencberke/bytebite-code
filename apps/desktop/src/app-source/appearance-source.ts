@@ -35,7 +35,7 @@ const choices = {
   mode: ['system', 'light', 'dark'],
   colorTheme: ['neutral', 'warm', 'cool', 'midnight', 'forest', 'graphite'],
   contrast: ['standard', 'high'],
-  translucency: ['off', 'low', 'medium', 'high'],
+  translucency: ['off', 'medium', 'high', 'max'],
   motion: ['system', 'full', 'reduced'],
   font: ['system', 'geist'],
   uiFontSize: uiFontSizes,
@@ -64,8 +64,9 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
     if ((choices[key] as readonly unknown[]).includes(field)) Object.assign(result, { [key]: field })
   }
   if (!choices.translucency.includes(stored.translucency as never)) {
-    // D-59 saved `translucent` or `liquidGlass`; migrate both to `medium` (40%) under D-66.
-    if (stored.translucency === 'translucent' || stored.translucency === 'liquidGlass') {
+    // D-59 saved `translucent` or `liquidGlass`, and D-66 first offered a 20% `low`; all three
+    // become `medium` (40%), the least transparent level now offered.
+    if (['translucent', 'liquidGlass', 'low'].includes(stored.translucency as string)) {
       result.translucency = 'medium'
     } else if (stored.translucency === undefined) {
       // Before D-59 each surface had its own switch and an optional transparency preset.
@@ -73,7 +74,6 @@ export function appearanceFromSetting(value: unknown): AppearancePreferences {
         (key) => stored[key] === true
       )
       if (!on) result.translucency = 'off'
-      else if (stored.transparency === 'low') result.translucency = 'low'
       else if (stored.transparency === 'high') result.translucency = 'high'
       else result.translucency = 'medium'
     }

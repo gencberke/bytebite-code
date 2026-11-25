@@ -668,9 +668,9 @@ export const DOMAINS = [
     ],
     measureCases: [
       'idle-off-full',
-      'idle-translucent-20-full',
       'idle-translucent-40-full',
       'idle-translucent-60-full',
+      'idle-translucent-80-full',
       'idle-translucent-40-nobackdrop',
       'motion-off-full',
       'motion-translucent-full',
