@@ -3,6 +3,7 @@ mod attachment_content;
 mod attachments;
 mod background_task_store;
 mod background_tasks;
+mod branches;
 mod continuation;
 mod default_runtime_mode;
 mod directory_identity;

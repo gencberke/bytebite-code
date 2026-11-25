@@ -1,4 +1,5 @@
 //! Provisional Git snapshot mechanics. This crate is not connected to Turns.
+mod branches;
 mod capture;
 mod checkout;
 mod git_process;
@@ -32,6 +33,7 @@ mod workspace;
 mod workspace_scan;
 #[cfg(unix)]
 pub mod workspace_tree;
+pub use branches::{create_branch, list_local_branches, switch_branch};
 pub use checkout::read_workspace_checkout;
 #[cfg(unix)]
 pub use working_changes::WorkspaceGitMarks;

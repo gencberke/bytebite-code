@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 mod appearance;
+mod branches;
 mod editor;
 mod history;
 mod local_errors;
@@ -16,6 +17,7 @@ mod usage_limits;
 mod workspace_changes;
 mod workspace_files;
 pub use appearance::*;
+pub use branches::*;
 pub use editor::*;
 pub use history::*;
 pub use local_errors::*;
@@ -1547,6 +1549,11 @@ pub fn typescript() -> String {
         WorkspaceChangesData::decl(&config),
         WorkspaceCheckout::decl(&config),
         WorkspaceChangesSnapshot::decl(&config),
+        BranchTarget::decl(&config),
+        BranchEntry::decl(&config),
+        BranchList::decl(&config),
+        SwitchBranchRequest::decl(&config),
+        BranchSwitchOutcome::decl(&config),
         ListWorkspaceDirectoryRequest::decl(&config),
         WorkspaceDirectoryPage::decl(&config),
         WorkspaceDirectoryOutcome::decl(&config),

@@ -1,0 +1,278 @@
+//! Real-Git branch list, switch and create (`docs/specs/branch-switching.md`).
+#![cfg(unix)]
+use sphyrna_checkpoint::{create_branch, list_local_branches, switch_branch};
+use sphyrna_contracts::{BranchEntry, BranchSwitchOutcome, WorkspaceCheckout};
+use std::{fs, path::Path, process::Command};
+use tempfile::TempDir;
+
+struct Repo {
+    dir: TempDir,
+}
+
+impl Repo {
+    fn new() -> Self {
+        let repo = Self {
+            dir: tempfile::tempdir().unwrap(),
+        };
+        repo.git(&["init", "--quiet", "--initial-branch=main"]);
+        repo.write("file.txt", "base\n");
+        repo.commit_at("base", 1_000_000_000);
+        repo
+    }
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+    fn git(&self, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(self.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+    fn write(&self, path: &str, contents: &str) {
+        fs::write(self.path().join(path), contents).unwrap();
+    }
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.path().join(path)).unwrap()
+    }
+    /// Commits everything with a fixed committer date so the list order is deterministic.
+    fn commit_at(&self, message: &str, seconds: u64) {
+        self.git(&["add", "-A"]);
+        let date = format!("{seconds} +0000");
+        let output = Command::new("git")
+            .current_dir(self.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_COMMITTER_DATE", &date)
+            .env("GIT_AUTHOR_DATE", &date)
+            .args([
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qm",
+                message,
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+    }
+    fn head(&self) -> String {
+        self.git(&["symbolic-ref", "--short", "HEAD"])
+            .trim()
+            .to_string()
+    }
+}
+
+fn names(branches: &[BranchEntry]) -> Vec<&str> {
+    branches.iter().map(|entry| entry.name.as_str()).collect()
+}
+
+fn switched(label: &str) -> BranchSwitchOutcome {
+    BranchSwitchOutcome::Switched {
+        checkout: WorkspaceCheckout {
+            label: label.into(),
+            is_worktree: false,
+            detached: false,
+        },
+    }
+}
+
+fn refused_message(outcome: BranchSwitchOutcome) -> String {
+    match outcome {
+        BranchSwitchOutcome::Refused { message } => message,
+        other => panic!("expected refused, got {other:?}"),
+    }
+}
+
+#[test]
+fn lists_current_first_then_most_recently_committed() {
+    let repo = Repo::new();
+    repo.git(&["checkout", "-qb", "older"]);
+    repo.write("file.txt", "older\n");
+    repo.commit_at("older", 1_000_000_100);
+    repo.git(&["checkout", "-qb", "newest"]);
+    repo.write("file.txt", "newest\n");
+    repo.commit_at("newest", 1_000_000_300);
+    repo.git(&["checkout", "-q", "main"]);
+
+    let list = list_local_branches(repo.path());
+    assert_eq!(list.unavailable, None);
+    assert_eq!(list.current.as_deref(), Some("main"));
+    assert_eq!(names(&list.branches), ["main", "newest", "older"]);
+    assert!(list.branches[0].current);
+    assert!(list.branches[1..].iter().all(|entry| !entry.current));
+    assert!(list.branches.iter().all(|entry| entry.worktree.is_none()));
+}
+
+#[test]
+fn marks_a_branch_checked_out_in_another_worktree() {
+    let repo = Repo::new();
+    let linked = tempfile::tempdir().unwrap();
+    let linked_path = linked.path().join("linked");
+    repo.git(&[
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "elsewhere",
+        linked_path.to_str().unwrap(),
+    ]);
+
+    let list = list_local_branches(repo.path());
+    let elsewhere = list
+        .branches
+        .iter()
+        .find(|entry| entry.name == "elsewhere")
+        .unwrap();
+    assert_eq!(
+        elsewhere
+            .worktree
+            .as_deref()
+            .map(|path| Path::new(path).canonicalize().unwrap()),
+        Some(linked_path.canonicalize().unwrap())
+    );
+    assert_eq!(list.branches[0].worktree, None);
+
+    // From the linked worktree, the main checkout's branch is the other worktree.
+    let from_linked = list_local_branches(&linked_path);
+    assert_eq!(from_linked.current.as_deref(), Some("elsewhere"));
+    let main = from_linked
+        .branches
+        .iter()
+        .find(|entry| entry.name == "main")
+        .unwrap();
+    assert!(main.worktree.is_some());
+
+    let message = refused_message(switch_branch(repo.path(), "elsewhere"));
+    assert!(message.contains("elsewhere"), "{message}");
+    assert_eq!(repo.head(), "main");
+}
+
+#[test]
+fn detached_head_lists_branches_without_a_current_one() {
+    let repo = Repo::new();
+    repo.git(&["checkout", "-q", "--detach"]);
+    let list = list_local_branches(repo.path());
+    assert_eq!(list.unavailable, None);
+    assert_eq!(list.current, None);
+    assert_eq!(names(&list.branches), ["main"]);
+    assert!(!list.branches[0].current);
+
+    assert_eq!(switch_branch(repo.path(), "main"), switched("main"));
+    assert_eq!(repo.head(), "main");
+}
+
+#[test]
+fn switches_to_an_existing_branch_and_keeps_an_already_current_one() {
+    let repo = Repo::new();
+    repo.git(&["branch", "feature"]);
+    assert_eq!(switch_branch(repo.path(), "main"), switched("main"));
+    assert_eq!(switch_branch(repo.path(), "feature"), switched("feature"));
+    assert_eq!(repo.head(), "feature");
+    assert_eq!(
+        list_local_branches(repo.path()).current.as_deref(),
+        Some("feature")
+    );
+
+    let message = refused_message(switch_branch(repo.path(), "missing"));
+    assert!(message.contains("missing"), "{message}");
+    assert_eq!(repo.head(), "feature");
+}
+
+#[test]
+fn creates_a_branch_from_head_and_refuses_an_existing_name() {
+    let repo = Repo::new();
+    let base = repo.git(&["rev-parse", "HEAD"]);
+    assert_eq!(
+        create_branch(repo.path(), "feat/new-thing"),
+        switched("feat/new-thing")
+    );
+    assert_eq!(repo.head(), "feat/new-thing");
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), base);
+
+    let message = refused_message(create_branch(repo.path(), "main"));
+    assert_eq!(message, "A branch named “main” already exists.");
+    let message = refused_message(create_branch(repo.path(), "feat/new-thing"));
+    assert!(message.contains("already exists"), "{message}");
+    assert_eq!(repo.head(), "feat/new-thing");
+}
+
+#[test]
+fn refuses_option_like_and_invalid_names_without_running_them() {
+    let repo = Repo::new();
+    for name in ["-x", "--orphan", "-b"] {
+        let message = refused_message(create_branch(repo.path(), name));
+        assert!(message.contains("not a valid branch name"), "{message}");
+        let message = refused_message(switch_branch(repo.path(), name));
+        assert!(message.contains("not a valid branch name"), "{message}");
+    }
+    for name in ["bad..name", "with space", "@{-1}", "ends.lock"] {
+        let message = refused_message(create_branch(repo.path(), name));
+        assert!(
+            message.contains("not a valid branch name"),
+            "{name}: {message}"
+        );
+    }
+    assert_eq!(repo.head(), "main");
+    assert_eq!(names(&list_local_branches(repo.path()).branches), ["main"]);
+}
+
+#[test]
+fn returns_gits_message_when_uncommitted_changes_would_be_overwritten() {
+    let repo = Repo::new();
+    repo.git(&["checkout", "-qb", "other"]);
+    repo.write("file.txt", "other\n");
+    repo.commit_at("other", 1_000_000_100);
+    repo.git(&["checkout", "-q", "main"]);
+    repo.write("file.txt", "my unsaved work\n");
+
+    let message = refused_message(switch_branch(repo.path(), "other"));
+    assert!(message.contains("would be overwritten"), "{message}");
+    assert_eq!(repo.head(), "main");
+    assert_eq!(repo.read("file.txt"), "my unsaved work\n");
+    assert_eq!(repo.git(&["stash", "list"]), "");
+}
+
+#[test]
+fn a_folder_outside_git_is_unavailable() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = list_local_branches(dir.path());
+    assert_eq!(list.unavailable.as_deref(), Some("Not a Git repository."));
+    assert!(list.branches.is_empty());
+    assert_eq!(list.current, None);
+    assert_eq!(
+        refused_message(switch_branch(dir.path(), "main")),
+        "Not a Git repository."
+    );
+
+    let missing = dir.path().join("missing");
+    assert_eq!(
+        list_local_branches(&missing).unavailable.as_deref(),
+        Some("Workspace folder is unavailable.")
+    );
+}

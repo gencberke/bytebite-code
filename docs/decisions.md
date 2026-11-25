@@ -1417,3 +1417,23 @@ or the user stops them individually. If Claude has already begun a continuation
 while another Session is working in the same workspace, the app lets it run
 and shows it as active. The same-day amendment to D-30 extends shared-folder
 concurrency to user-started Turns as well.
+
+## D-65: Switch and create local branches from the composer
+
+Status: accepted
+
+The owner asked on 2026-11-25 ([GEN-263](https://linear.app/gencberke/issue/GEN-263))
+for the branch label under the composer to open a branch list in New session
+and in an open Session, and chose the first slice: switch to a local branch,
+or create a new branch from HEAD and switch to it. This moves part of
+inventory G1 ("branch management") from Later to Keep. The
+[branch switching spec](specs/branch-switching.md) holds the rules; T3 Code is
+the default for the rest (D-50).
+
+1. In New session the switch happens when the first message is sent, not on
+   pick; a refusal keeps the draft unsent.
+2. Other Sessions working in the same folder (D-30) do not block a switch: the
+   app names them and asks first.
+3. The Session's own working Turn does block it.
+4. Remote branches, pull request checkout and worktrees stay later (GEN-74).
+

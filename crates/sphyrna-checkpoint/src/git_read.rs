@@ -113,11 +113,32 @@ pub(crate) fn execute(
 }
 
 pub(crate) fn execute_controlled(
+    command: Command,
+    args: &[&str],
+    input: Option<Vec<u8>>,
+    limit: usize,
+    deadline: Instant,
+    check: impl Fn() -> Result<()>,
+) -> Result<ReadOutput> {
+    execute_within(
+        command,
+        args,
+        input,
+        limit,
+        deadline,
+        Duration::from_secs(5),
+        check,
+    )
+}
+
+/// [`execute_controlled`] with a caller-chosen limit for this one command.
+pub(crate) fn execute_within(
     mut command: Command,
     args: &[&str],
     input: Option<Vec<u8>>,
     limit: usize,
     deadline: Instant,
+    command_limit: Duration,
     check: impl Fn() -> Result<()>,
 ) -> Result<ReadOutput> {
     check()?;
@@ -155,7 +176,7 @@ pub(crate) fn execute_controlled(
         let mut stdin = child.stdin.take().unwrap();
         thread::spawn(move || stdin.write_all(&data))
     });
-    let command_deadline = deadline.min(Instant::now() + Duration::from_secs(5));
+    let command_deadline = deadline.min(Instant::now() + command_limit);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),

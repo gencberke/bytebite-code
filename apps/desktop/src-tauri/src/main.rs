@@ -10,7 +10,8 @@ use sphyrna_contracts::{
     UsageHistory, UsageHistoryQuery,
 };
 use sphyrna_contracts::{
-    ListWorkspaceDirectoryRequest, ReadWorkspaceFileRequest, WorkspaceChangesSnapshot,
+    BranchList, BranchSwitchOutcome, BranchTarget, ListWorkspaceDirectoryRequest,
+    ReadWorkspaceFileRequest, SwitchBranchRequest, WorkspaceChangesSnapshot,
     WorkspaceDirectoryPage, WorkspaceFileRead,
 };
 use sphyrna_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
@@ -147,6 +148,27 @@ async fn read_workspace_changes(
         log.record(LocalError::WorkspaceChanges);
     }
     result
+}
+
+#[tauri::command]
+async fn read_branches(
+    engine: State<'_, Engine>,
+    target: BranchTarget,
+) -> Result<BranchList, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Branch reader failed", move || engine.read_branches(target)).await?
+}
+
+#[tauri::command]
+async fn switch_branch(
+    engine: State<'_, Engine>,
+    request: SwitchBranchRequest,
+) -> Result<BranchSwitchOutcome, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Branch switch failed", move || {
+        engine.switch_branch(request)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -465,6 +487,8 @@ fn main() {
             attachment_commands::read_message_attachment,
             attachment_commands::read_queued_attachment,
             dispatch,
+            read_branches,
+            switch_branch,
             read_workspace_changes,
             read_workspace_directory,
             read_workspace_file,

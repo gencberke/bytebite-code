@@ -359,6 +359,40 @@ export type WorkspaceCheckout = { label: string, isWorktree: boolean, detached: 
 
 export type WorkspaceChangesSnapshot = { epoch: string, sessionId: string, workspace: string, data: WorkspaceChangesData, };
 
+export type BranchTarget = { "kind": "session", sessionId: string, } | { "kind": "draft" };
+
+export type BranchEntry = { name: string, current: boolean, 
+/**
+ * Another linked worktree that has this branch checked out; it cannot be switched to here.
+ */
+worktree: string | null, };
+
+export type BranchList = { workspace: string, 
+/**
+ * The current branch; absent when HEAD is detached or nothing could be read.
+ */
+current: string | null, 
+/**
+ * Current first, then most recently committed.
+ */
+branches: Array<BranchEntry>, 
+/**
+ * Why nothing is listed: no workspace, not a Git repository, or Git failed.
+ */
+unavailable: string | null, };
+
+export type SwitchBranchRequest = { target: BranchTarget, branch: string, 
+/**
+ * Create the branch from HEAD, then switch to it.
+ */
+create: boolean, 
+/**
+ * The user accepted switching while other Sessions in the folder are working.
+ */
+confirmed: boolean, };
+
+export type BranchSwitchOutcome = { "kind": "switched", checkout: WorkspaceCheckout, } | { "kind": "needsConfirmation", workingSessions: Array<string>, } | { "kind": "refused", message: string, };
+
 export type ListWorkspaceDirectoryRequest = { sessionId: string, path: string, cursor: string | null, };
 
 export type WorkspaceDirectoryPage = { sessionId: string, workspaceBinding: string | null, path: string, revision: string | null, entries: Array<WorkspaceDirectoryEntry>, nextCursor: string | null, totalKnown: number | null, outcome: WorkspaceDirectoryOutcome, };

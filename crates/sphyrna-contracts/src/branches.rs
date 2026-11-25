@@ -1,0 +1,65 @@
+//! Local branch list and switch for the composer's branch picker (D-65, `docs/specs/branch-switching.md`).
+
+use super::WorkspaceCheckout;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// Whose workspace a branch read or switch acts on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum BranchTarget {
+    /// An open Session's workspace.
+    #[serde(rename_all = "camelCase")]
+    Session { session_id: String },
+    /// The New session draft's workspace.
+    Draft,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchEntry {
+    pub name: String,
+    pub current: bool,
+    /// Another linked worktree that has this branch checked out; it cannot be switched to here.
+    pub worktree: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchList {
+    pub workspace: String,
+    /// The current branch; absent when HEAD is detached or nothing could be read.
+    pub current: Option<String>,
+    /// Current first, then most recently committed.
+    pub branches: Vec<BranchEntry>,
+    /// Why nothing is listed: no workspace, not a Git repository, or Git failed.
+    pub unavailable: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchBranchRequest {
+    pub target: BranchTarget,
+    pub branch: String,
+    /// Create the branch from HEAD, then switch to it.
+    pub create: bool,
+    /// The user accepted switching while other Sessions in the folder are working.
+    pub confirmed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum BranchSwitchOutcome {
+    Switched {
+        checkout: WorkspaceCheckout,
+    },
+    /// Other Sessions in the same folder are working; repeat with `confirmed` to switch anyway.
+    #[serde(rename_all = "camelCase")]
+    NeedsConfirmation {
+        working_sessions: Vec<String>,
+    },
+    /// Nothing changed; Git's own message when Git refused.
+    Refused {
+        message: String,
+    },
+}
