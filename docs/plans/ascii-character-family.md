@@ -148,10 +148,10 @@ The look pass (GEN-272) answered what was weak in the first prototype:
 
 Still open in the look: the crew is three stand-in shapes (manta, turtle, fish),
 not the nine members, and the small ones read as outlined shapes rather than as
-animals; recognizable crew is step 6. With the Turn sketch kept in front, the
-sketch and ByteBite overlap (`behindNewSessionWithSketch`); the design review
-recommends the scene without it, which is also the plan's own rule (one
-drawing a screen, none on a screen with the scene).
+animals; recognizable crew is step 6. The owner keeps the Turn sketch in front
+of the scene (2026-11-26). Today the sketch and the swimming ByteBite overlap
+(`behindNewSessionWithSketch`), so the scene must keep clear of the sketch;
+how is still open.
 
 ### Measurements
 
@@ -303,7 +303,8 @@ lives in the scene and on a fixture sheet.
 Rules, to be added to the style guide when this is accepted:
 
 - The scene appears behind New session only. Onboarding may take it later.
-- One drawing on a screen, never two, and none on a screen that has the scene.
+- One drawing on a screen, never two. New session's Turn sketch stays in front
+  of the scene (owner, 2026-11-26); no other screen with the scene has one.
 - A drawing goes only where a surface is empty or introducing itself. Never in
   the timeline, a row, a notice, a picker, a dialog or the status bar.
 - Drawings are still. Only the scene may move, under the rules above.
@@ -313,7 +314,7 @@ Rules, to be added to the style guide when this is accepted:
 
 | Surface | Today | Proposed |
 | --- | --- | --- |
-| New session | Glow, dot grid and the Turn sketch | The ocean scene, still first; the sketch and the dot grid go |
+| New session | Glow, dot grid and the Turn sketch | The ocean scene behind the Turn sketch, still first; the glow and the dot grid go |
 | Onboarding welcome | The same Turn, hero | Unchanged for now |
 | Sidebar with no Project | Nothing; the section is empty | Rest, mark, above "No projects yet" and the Add project button |
 | Usage with no history in the period | One line of text | Dive, mark, above the line |
@@ -396,7 +397,7 @@ D-53 and D-57 make the still ASCII hammerhead the mark, put the Turn sketch,
 glow and dot grid on New session, and make the Solid silhouette the icon; D-58
 keeps them. They stand until the scene is adopted. Step 2 records a new
 decision with the look the owner accepts there: it replaces New session's
-sketch and dot grid with the scene, allows one canvas for the scene alone, adds
+glow and dot grid with the scene behind the Turn sketch, allows one canvas for the scene alone, adds
 the water color as an identity exception, and adds ByteBite, the crew and the
 ocean scene to the glossary. Step 3's go or stop extends it with the one
 decorative motion or its refusal, and step 7 with the family's placement rules.
@@ -415,11 +416,13 @@ Answered on 2026-11-26:
 Answered on 2026-11-26, from the look pass's pictures (GEN-272):
 
 - The water behind New session is `medium`.
+- The Turn sketch stays in front of the scene on New session.
 
 Still open, each asked where it comes up and not before:
 
-1. Does the scene replace the Turn sketch on New session, or does the sketch
-   stay in front of it? Step 1 shows both.
+1. With the sketch in front, how does the scene keep clear of it: does the
+   swimming ByteBite leave the scene (the sketch is ByteBite), or swim elsewhere
+   with the quiet zone grown over the sketch? Before step 2.
 2. Is the first set of drawing surfaces right, or should one be dropped or
    added? Before step 7.
 3. Mood by pose and one mark, with no faces: acceptable? Before step 6.
@@ -433,6 +436,6 @@ Still open, each asked where it comes up and not before:
 
 ## Next step
 
-The owner decides from step 1's pictures (GEN-272) whether the scene replaces
-the Turn sketch; the water is settled as `medium`. Then step 2 (GEN-273) puts the still scene
-in New session. The drawing steps are filed when their turn comes.
+The water (`medium`) and the Turn sketch (kept in front) are settled. Open
+question 1, how the scene keeps clear of the sketch, is answered and drawn on the
+fixture; then step 2 (GEN-273) puts the still scene in New session. The drawing steps are filed when their turn comes.
