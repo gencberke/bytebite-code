@@ -173,7 +173,9 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
 
   event(event: EngineEvent) {
     const update = event.update
-    if (update.kind === 'turnChanged' && ['completed', 'failed', 'interrupted'].includes(update.turn.status)) {
+    // The engine names every Session in the switched worktree, by worktree identity.
+    if (update.kind === 'checkoutSwitched') for (const id of update.sessionIds) this.invalidateSession(id)
+    else if (update.kind === 'turnChanged' && ['completed', 'failed', 'interrupted'].includes(update.turn.status)) {
       const origin = this.sessions.get(update.sessionId)
       if (!origin?.workspace || origin.settledTurns.has(update.turn.id)) return
       origin.settledTurns.add(update.turn.id)

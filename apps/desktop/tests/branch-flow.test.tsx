@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { BranchFlow } from '../src/app/branch-flow'
+import type { BranchSource } from '../src/app-source/branch-source'
+import type { BranchList, BranchSwitchOutcome, SwitchBranchRequest } from '../src/generated/contracts'
+
+// The branch picker's flow over a scripted branch source (branch-switching spec): late
+// list reads after the picker closed, and a New session confirmation whose draft moved on.
+
+const list: BranchList = {
+  workspace: '/workspace',
+  current: 'main',
+  branches: [
+    { name: 'main', current: true, worktree: null },
+    { name: 'feature', current: false, worktree: null }
+  ],
+  unavailable: null
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+test('a branch list read that answers after the picker closed is dropped', async () => {
+  const read = deferred<BranchList>()
+  const source: BranchSource = {
+    read: () => read.promise,
+    switch: () => assert.fail('nothing switches')
+  }
+  const flow = new BranchFlow(source, () => {})
+  const target = { kind: 'session', sessionId: 's1' } as const
+  flow.setOpen(target, true)
+  assert.deepEqual(flow.read().list, { status: 'loading' })
+  flow.setOpen(target, false)
+  read.resolve(list)
+  await tick()
+  assert.equal(flow.read().open, undefined)
+  assert.equal(flow.read().list, undefined, 'the late answer is neither shown nor kept')
+  flow.close()
+})
+
+test('a New session confirmation is dismissed when the draft moves to another target', async () => {
+  const requests: SwitchBranchRequest[] = []
+  const outcomes: BranchSwitchOutcome[] = [{ kind: 'needsConfirmation', workingSessions: ['Work in A'] }]
+  const source: BranchSource = {
+    read: async () => list,
+    switch: async (request) => {
+      requests.push(request)
+      return outcomes.shift() ?? assert.fail('no second switch is sent')
+    }
+  }
+  const flow = new BranchFlow(source, () => assert.fail('nothing switched'))
+  await flow.pick({ kind: 'draft' }, 'feature', false)
+  const launching = flow.prepareLaunch('revision-a')
+  await tick()
+  assert.deepEqual(flow.read().confirmation, { branch: 'feature', workingSessions: ['Work in A'] })
+
+  // The draft now targets project B; the warning about A cannot authorize a switch there.
+  flow.draftTargetChanged()
+  assert.equal(flow.read().confirmation, undefined)
+  flow.confirm(true)
+  assert.deepEqual(await launching, { proceed: false })
+  assert.deepEqual(requests, [
+    {
+      target: { kind: 'draft' },
+      branch: 'feature',
+      create: false,
+      confirmed: false,
+      expectedDraftRevision: 'revision-a'
+    }
+  ])
+  flow.close()
+})

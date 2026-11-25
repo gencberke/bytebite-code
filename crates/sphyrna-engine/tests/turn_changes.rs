@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use sphyrna_contracts::{
-    BackgroundTaskKind, Command, EngineUpdate, HistoryWindow, ModelInfo, ProviderAvailability,
-    TurnChanges, TurnChangesKind, TurnChangesUnavailableReason, TurnStatus,
+    BackgroundTaskKind, BranchSwitchOutcome, BranchTarget, Command, EngineUpdate, HistoryWindow,
+    ModelInfo, ProviderAvailability, SwitchBranchRequest, TurnChanges, TurnChangesKind,
+    TurnChangesUnavailableReason, TurnStatus,
 };
 use sphyrna_engine::Engine;
 use sphyrna_provider::{
@@ -694,6 +695,63 @@ async fn a_nested_turn_without_a_known_git_root_overlaps_a_turn_at_the_repositor
     assert_eq!(
         finish(&h.engine, &other, nested_turn).await,
         TurnChanges::Ambiguous
+    );
+    h.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_branch_switch_under_an_open_window_is_not_measured_as_the_turns_edits() {
+    let _exclusive = CHECKPOINT_TESTS.lock().await;
+    let mut h = Harness::new(true);
+    let workspace = h.workspace.clone();
+    let commit = |message: &str| {
+        git_run(
+            &workspace,
+            &[
+                "-c",
+                "user.name=Checkpoint Test",
+                "-c",
+                "user.email=checkpoint@example.invalid",
+                "commit",
+                "-qm",
+                message,
+            ],
+        )
+    };
+    std::fs::write(workspace.join("base.txt"), "base\n").unwrap();
+    git_run(&workspace, &["add", "-A"]);
+    commit("base");
+    git_run(&workspace, &["branch", "-M", "main"]);
+    git_run(&workspace, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(workspace.join("feature.txt"), "feature\n").unwrap();
+    git_run(&workspace, &["add", "-A"]);
+    commit("feature");
+
+    let (idle, started) = h.start("idle").await;
+    assert_eq!(
+        finish(&h.engine, &idle, started).await,
+        measured(0, 0, 0, None, None)
+    );
+    // A Turn that edits nothing works on `feature` while another Session
+    // switches the same checkout back to its ancestor `main`.
+    let (working, started) = h.start("edits nothing").await;
+    let outcome = h.engine.switch_branch(SwitchBranchRequest {
+        target: BranchTarget::Session { session_id: idle },
+        branch: "main".into(),
+        create: false,
+        confirmed: true,
+        expected_draft_revision: None,
+    });
+    assert!(
+        matches!(outcome, Ok(BranchSwitchOutcome::Switched { .. })),
+        "{outcome:?}"
+    );
+    assert!(!workspace.join("feature.txt").exists());
+    assert_eq!(
+        finish(&h.engine, &working, started).await,
+        TurnChanges::Unavailable {
+            reason: TurnChangesUnavailableReason::BranchSwitch,
+        }
     );
     h.engine.shutdown().await;
 }

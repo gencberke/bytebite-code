@@ -693,6 +693,29 @@ impl Engine {
         Self::prune_turn_changes(state);
     }
 
+    /// A branch switch is about to change the checkout of the worktree at `root`. No
+    /// window still open there can isolate its Turn's edits from the switch, whether
+    /// its Turn still works or only its after snapshot is pending.
+    pub(super) fn branch_switch_began(&self, state: &mut State, root: &Path) {
+        let lost = unavailable(Reason::BranchSwitch);
+        let mut pending = Vec::new();
+        for (turn, window) in &mut state.turn_changes.windows {
+            if window.end.is_none()
+                && window.outcome.is_none()
+                && same_workspace(root, Some(root), &window.workspace, window.root.as_deref())
+            {
+                window.invalidate(lost.clone());
+                if window.terminal {
+                    pending.push((window.session.clone(), turn.clone()));
+                }
+            }
+        }
+        for (session, turn) in pending {
+            self.save_turn_changes(state, &session, &turn, lost.clone());
+        }
+        Self::prune_turn_changes(state);
+    }
+
     fn save_turn_changes(
         &self,
         state: &mut State,

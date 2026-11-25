@@ -45,6 +45,8 @@ export class BranchFlow {
   private readonly switched: (target: BranchTarget, checkout: WorkspaceCheckout) => void
   private readGeneration = 0
   private answer?: (accepted: boolean) => void
+  /** The target the pending confirmation asks about (`branchTargetKey`). */
+  private answerTarget?: string
   private closed = false
 
   constructor(source: BranchSource | undefined, switched: (target: BranchTarget, checkout: WorkspaceCheckout) => void) {
@@ -70,14 +72,16 @@ export class BranchFlow {
     for (const listener of this.listeners) listener()
   }
 
-  /** Opening reads the list again; closing forgets it and any refusal. */
+  /** Opening reads the list again; closing forgets it, any refusal and a read still in flight. */
   setOpen = (target: BranchTarget, open: boolean) => {
     const source = this.source
     if (!source || this.closed) return
     const key = branchTargetKey(target)
     if (!open) {
-      if (this.state.open === key && !this.state.switching)
+      if (this.state.open === key && !this.state.switching) {
+        this.readGeneration++
         this.update({ open: undefined, list: undefined, error: undefined })
+      }
       return
     }
     const generation = ++this.readGeneration
@@ -108,7 +112,7 @@ export class BranchFlow {
     this.update({ switching: true, error: undefined })
     let outcome: Awaited<ReturnType<BranchFlow['switchBranch']>>
     try {
-      outcome = await this.switchBranch(target, branch, create)
+      outcome = await this.switchBranch(target, branch, create, null)
     } catch (error) {
       outcome = { kind: 'refused', message: errorText(error) }
     }
@@ -123,12 +127,15 @@ export class BranchFlow {
     } else this.update({ switching: false })
   }
 
-  /** Switches to the pending New session branch, if any, before the first message is sent. */
-  prepareLaunch = async (): Promise<LaunchPreparation> => {
+  /**
+   * Switches to the pending New session branch, if any, before the first message is sent.
+   * `draftRevision` is the draft the message was sent from; the engine refuses another.
+   */
+  prepareLaunch = async (draftRevision: string | null): Promise<LaunchPreparation> => {
     const choice = this.state.draftChoice
     if (!choice || !this.source) return { proceed: true }
     const target: BranchTarget = { kind: 'draft' }
-    const outcome = await this.switchBranch(target, choice.branch, choice.create)
+    const outcome = await this.switchBranch(target, choice.branch, choice.create, draftRevision)
     if (this.closed || !outcome) return { proceed: false }
     if (outcome.kind === 'refused') return { proceed: false, error: outcome.message }
     this.switched(target, outcome.checkout)
@@ -141,10 +148,19 @@ export class BranchFlow {
     if (this.state.draftChoice) this.update({ draftChoice: undefined })
   }
 
+  /**
+   * The New session draft now targets something else: a confirmation asked about the old
+   * target is dismissed unanswered, so its warning can never authorize the new one.
+   */
+  draftTargetChanged = () => {
+    if (this.answerTarget === branchTargetKey({ kind: 'draft' })) this.confirm(false)
+  }
+
   /** The user's answer to switching while other Sessions work in the folder. */
   confirm = (accepted: boolean) => {
     const answer = this.answer
     this.answer = undefined
+    this.answerTarget = undefined
     if (this.state.confirmation) this.update({ confirmation: undefined })
     answer?.(accepted)
   }
@@ -153,18 +169,20 @@ export class BranchFlow {
   private async switchBranch(
     target: BranchTarget,
     branch: string,
-    create: boolean
+    create: boolean,
+    expectedDraftRevision: string | null
   ): Promise<Exclude<BranchSwitchOutcome, { kind: 'needsConfirmation' }> | undefined> {
     const source = this.source!
     let confirmed = false
     for (;;) {
-      const outcome = await source.switch({ target, branch, create, confirmed })
+      const outcome = await source.switch({ target, branch, create, confirmed, expectedDraftRevision })
       if (outcome.kind !== 'needsConfirmation') return outcome
       if (this.closed) return undefined
       this.answer?.(false)
       const accepted = new Promise<boolean>((resolve) => {
         this.answer = resolve
       })
+      this.answerTarget = branchTargetKey(target)
       this.update({
         confirmation: { branch, workingSessions: outcome.workingSessions },
         // The dialog takes focus from the picker.
@@ -178,6 +196,7 @@ export class BranchFlow {
   close() {
     this.answer?.(false)
     this.answer = undefined
+    this.answerTarget = undefined
     this.closed = true
     this.listeners.clear()
   }

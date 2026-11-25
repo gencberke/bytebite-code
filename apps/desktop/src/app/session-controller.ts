@@ -2,7 +2,6 @@ import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
 import { BranchFlow } from './branch-flow.ts'
 import type {
-  BranchTarget,
   Command,
   DraftState,
   Project,
@@ -198,10 +197,10 @@ export class SessionController {
     this.platform = platform
     this.composer = new ComposerFlow(source, this.composerContext)
     this.branches = new BranchFlow(source.branches, (target, checkout) => {
-      // The draft's checkout arrives with its next snapshot.
+      // The draft's checkout arrives with its next snapshot. Files and Changes of every
+      // Session in the switched worktree follow the engine's `checkoutSwitched` event.
       if (target.kind === 'session' && this.currentHistory?.scope.sessionId === target.sessionId)
         this.currentHistory.control.adoptCheckout(checkout)
-      this.checkoutSwitched(target)
     })
     this.connection = source.connect({
       snapshot: (snapshot) => {
@@ -223,6 +222,9 @@ export class SessionController {
           !current.has(this.state.draftProjectId)
         if (removed) this.desiredProjectId = null
         this.knownProjects = current
+        const previousDraft = this.state.snapshot?.draft
+        if (previousDraft && previousDraft.workModeRevision !== snapshot.draft?.workModeRevision)
+          this.branches.draftTargetChanged()
         this.update({
           snapshot,
           ...this.conversationUpdate(snapshot),
@@ -284,23 +286,6 @@ export class SessionController {
     displayed: this.state.timeline?.diagnostics(),
     replacement: this.currentHistory !== this.state.timeline ? this.currentHistory?.diagnostics() : undefined
   })
-  /**
-   * A switch replaced the folder's files: Files, an open file and Changes of every Session in
-   * that folder are read again rather than showing the previous branch.
-   */
-  private checkoutSwitched(target: BranchTarget) {
-    const snapshot = this.state.snapshot
-    const workspace =
-      target.kind === 'session'
-        ? snapshot?.sessions.find((session) => session.id === target.sessionId)?.workspace
-        : snapshot?.draft?.workspace
-    if (!snapshot || !workspace) return
-    const affected = snapshot.sessions.filter((session) => session.workspace === workspace).map(({ id }) => id)
-    for (const id of affected) this.source.workspaceFiles?.invalidateSession(id)
-    const changes = this.source.workspaceChanges
-    const shown = changes?.read().sessionId
-    if (shown && affected.includes(shown)) changes.refresh()
-  }
   setHistoryAnchor = (id?: string, itemId?: string, entryId?: string) => {
     const changed =
       this.historyAnchor !== id || this.historyItemAnchor !== itemId || this.historyEntryAnchor !== entryId
@@ -1126,8 +1111,10 @@ export class SessionController {
     }
   }
   chooseTarget = async (path: string, projectId: string | null) => {
-    if (path !== this.state.workspaceDraft.value || projectId !== this.state.draftProjectId)
+    if (path !== this.state.workspaceDraft.value || projectId !== this.state.draftProjectId) {
       this.branches.clearDraftChoice()
+      this.branches.draftTargetChanged()
+    }
     this.desiredProjectId = projectId
     this.update({ draftProjectId: projectId, workspaceDraft: { value: path, checked: false } })
     await this.configure(null, null, path, projectId)

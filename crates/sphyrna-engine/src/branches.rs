@@ -6,7 +6,8 @@
 use super::{Engine, State, draft};
 use sphyrna_checkpoint::BranchCheckout;
 use sphyrna_contracts::{
-    BranchList, BranchSwitchOutcome, BranchTarget, EntityUpdate, SwitchBranchRequest,
+    BranchList, BranchSwitchOutcome, BranchTarget, EngineUpdate, EntityUpdate, SwitchBranchRequest,
+    WorkspaceCheckout,
 };
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,8 @@ const CHANGED: &str = "The workspace changed while reading branches. Try again."
 const SWITCH_CHANGED: &str =
     "The workspace changed while switching branch. Reopen the picker to see the current branch.";
 const ALREADY_SWITCHING: &str = "Another branch switch is changing this checkout.";
+const DRAFT_CHANGED: &str =
+    "New session changed before the branch switched. Pick the branch again from the current draft.";
 /// Every direct start refuses with this while its workspace's checkout changes.
 pub(super) const SWITCHING: &str =
     "The branch of this checkout is being switched. Send again when it finishes.";
@@ -35,6 +38,17 @@ fn workspace_of(state: &State, target: &BranchTarget) -> Result<String, String> 
             .as_ref()
             .map(|draft| draft.workspace.clone())
             .ok_or_else(|| "New session has no draft".into()),
+    }
+}
+
+/// A draft switch names the draft revision it was chosen in; a Session switch names none.
+fn target_revision_matches(state: &State, target: &BranchTarget, expected: Option<&str>) -> bool {
+    match target {
+        BranchTarget::Session { .. } => expected.is_none(),
+        BranchTarget::Draft => state
+            .draft
+            .as_ref()
+            .is_some_and(|draft| expected == Some(draft.work_mode_revision.as_str())),
     }
 }
 
@@ -151,7 +165,9 @@ impl Engine {
             branch,
             create,
             confirmed,
+            expected_draft_revision,
         } = request;
+        let expected = expected_draft_revision.as_deref();
         let refused = |message: &str| {
             Ok(BranchSwitchOutcome::Refused {
                 message: message.into(),
@@ -160,6 +176,9 @@ impl Engine {
         let (epoch, workspace) = {
             let state = self.0.lock_state()?;
             let workspace = workspace_of(&state, &target)?;
+            if !target_revision_matches(&state, &target, expected) {
+                return refused(DRAFT_CHANGED);
+            }
             if workspace.is_empty() {
                 return refused("There is no workspace folder.");
             }
@@ -167,6 +186,11 @@ impl Engine {
                 return refused(STOP_TO_SWITCH);
             }
             (state.epoch.clone(), workspace)
+        };
+        let unchanged = |state: &State| {
+            state.epoch == epoch
+                && workspace_of(state, &target).as_ref() == Ok(&workspace)
+                && target_revision_matches(state, &target, expected)
         };
         let checkout = match BranchCheckout::open(Path::new(&workspace)) {
             Ok(checkout) => checkout,
@@ -177,9 +201,12 @@ impl Engine {
         self.branch_switch_stage("opened");
         // Claim the checkout: from here no Turn starts under its root, and a
         // Turn started before is seen below.
-        let (mut claim, others) = {
+        let (mut claim, candidates) = {
             let mut state = self.0.lock_state()?;
-            if state.epoch != epoch || workspace_of(&state, &target).as_ref() != Ok(&workspace) {
+            if !target_revision_matches(&state, &target, expected) {
+                return refused(DRAFT_CHANGED);
+            }
+            if !unchanged(&state) {
                 return Err(SWITCH_CHANGED.into());
             }
             if own_turn_active(&state, &target) {
@@ -192,22 +219,16 @@ impl Engine {
             {
                 return refused(ALREADY_SWITCHING);
             }
-            let own = own_session(&target);
-            let others: Vec<_> = state
+            let candidates: Vec<_> = state
                 .sessions
                 .values()
-                .filter(|session| {
-                    !confirmed
-                        && Some(session.summary.id.as_str()) != own
-                        && Path::new(&session.summary.workspace).starts_with(&root)
-                        && session.summary.latest_turn_status.is_active()
-                })
-                .map(|session| {
-                    (
-                        session.summary.last_activity_at_ms,
-                        session.summary.title.clone(),
-                        session.summary.workspace.clone(),
-                    )
+                .filter(|session| Path::new(&session.summary.workspace).starts_with(&root))
+                .map(|session| Candidate {
+                    session_id: session.summary.id.clone(),
+                    working: session.summary.latest_turn_status.is_active(),
+                    activity: session.summary.last_activity_at_ms,
+                    title: session.summary.title.clone(),
+                    folder: session.summary.workspace.clone(),
                 })
                 .collect();
             state.branch_switches.push(root.clone());
@@ -216,18 +237,29 @@ impl Engine {
                     engine: self.clone(),
                     root: Some(root.clone()),
                 },
-                others,
+                candidates,
             )
         };
-        // Other working Sessions in this same worktree, wherever in it their
-        // folder is; a linked worktree nested inside the root is another checkout.
-        let mut working: Vec<_> = others
+        // Sessions in this same worktree, wherever in it their folder is; a linked
+        // worktree nested inside the root is another checkout.
+        let mut folders = std::collections::HashMap::<String, bool>::new();
+        folders.insert(workspace.clone(), true);
+        let mut in_worktree = |folder: &str| {
+            *folders
+                .entry(folder.to_owned())
+                .or_insert_with(|| same_worktree(folder, &root))
+        };
+        let candidates: Vec<_> = candidates
             .into_iter()
-            .filter(|(_, _, folder)| {
-                BranchCheckout::open(Path::new(folder))
-                    .is_ok_and(|other| other.root() == root.as_path())
+            .filter(|candidate| in_worktree(&candidate.folder))
+            .collect();
+        let own = own_session(&target);
+        let mut working: Vec<_> = candidates
+            .iter()
+            .filter(|candidate| {
+                !confirmed && candidate.working && Some(candidate.session_id.as_str()) != own
             })
-            .map(|(activity, title, _)| (activity, title))
+            .map(|candidate| (candidate.activity, candidate.title.clone()))
             .collect();
         if !working.is_empty() {
             working.sort_by(|left, right| right.0.total_cmp(&left.0));
@@ -235,35 +267,98 @@ impl Engine {
                 working_sessions: working.into_iter().map(|(_, title)| title).collect(),
             });
         }
+        {
+            // The switch begins: an after snapshot still open in this worktree
+            // would read the new branch as the Turn's edits.
+            let mut state = self.0.lock_state()?;
+            self.branch_switch_began(&mut state, &root);
+        }
         #[cfg(test)]
         self.branch_switch_stage("claimed");
         let outcome = checkout.switch(&branch, create);
+        // Every draft bound to this worktree shows the new branch, not only one
+        // that asked for the switch.
+        let draft_folder = {
+            let state = self.0.lock_state()?;
+            state.draft.as_ref().map(|draft| draft.workspace.clone())
+        };
+        let draft_checkout = match (&outcome, draft_folder) {
+            (BranchSwitchOutcome::Switched { checkout }, Some(folder))
+                if !folder.is_empty()
+                    && Path::new(&folder).starts_with(&root)
+                    && in_worktree(&folder) =>
+            {
+                let fresh = draft::checkout_for(&folder);
+                let fresh = if folder == workspace {
+                    fresh.or(Some(checkout.clone()))
+                } else {
+                    fresh
+                };
+                Some((folder, fresh))
+            }
+            _ => None,
+        };
         let mut state = self.0.lock_state()?;
         claim.release(&mut state);
-        if state.epoch != epoch || workspace_of(&state, &target).as_ref() != Ok(&workspace) {
+        if matches!(outcome, BranchSwitchOutcome::Switched { .. }) {
+            self.checkout_switched(&mut state, draft_checkout, candidates);
+        }
+        if !unchanged(&state) {
             return Err(SWITCH_CHANGED.into());
         }
-        if let BranchSwitchOutcome::Switched { checkout } = &outcome
-            && matches!(target, BranchTarget::Draft)
+        Ok(outcome)
+    }
+
+    /// Tells every view of the switched worktree: the draft bound to it and the
+    /// Sessions whose files the switch replaced.
+    fn checkout_switched(
+        &self,
+        state: &mut State,
+        draft_checkout: Option<(String, Option<WorkspaceCheckout>)>,
+        candidates: Vec<Candidate>,
+    ) {
+        if let Some((folder, fresh)) = draft_checkout
             && let Some(mut current) = state.draft.clone()
-            && current.checkout.as_ref() != Some(checkout)
+            && current.workspace == folder
+            && current.checkout != fresh
         {
-            current.checkout = draft::checkout_for(&current.workspace).or(Some(checkout.clone()));
+            current.checkout = fresh;
             self.publish(
-                &mut state,
+                state,
                 EntityUpdate::DraftChanged {
                     draft: Some(current),
                 },
             );
         }
-        Ok(outcome)
+        let session_ids: Vec<_> = candidates
+            .into_iter()
+            .map(|candidate| candidate.session_id)
+            .filter(|id| state.sessions.contains_key(id))
+            .collect();
+        if !session_ids.is_empty() {
+            self.publish_projection(state, EngineUpdate::CheckoutSwitched { session_ids });
+        }
     }
+}
+
+/// A Session whose folder lies under a switching worktree's root.
+struct Candidate {
+    session_id: String,
+    working: bool,
+    activity: f64,
+    title: String,
+    folder: String,
+}
+
+/// Whether `folder` is in the worktree at `root` rather than in a linked worktree inside it.
+fn same_worktree(folder: &str, root: &Path) -> bool {
+    BranchCheckout::open(Path::new(folder)).is_ok_and(|other| other.root() == root)
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use super::{STOP_TO_SWITCH, SWITCHING};
+    use super::{DRAFT_CHANGED, STOP_TO_SWITCH, SWITCHING};
     use async_trait::async_trait;
     use sphyrna_contracts::{
         BranchSwitchOutcome, BranchTarget, CommandReceipt, DraftState, EngineUpdate,
@@ -377,6 +472,22 @@ mod tests {
             branch: branch.into(),
             create: false,
             confirmed,
+            expected_draft_revision: None,
+        }
+    }
+
+    fn draft_switch(engine: &Engine, branch: &str, confirmed: bool) -> SwitchBranchRequest {
+        let revision = engine
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .draft
+            .as_ref()
+            .map(|draft| draft.work_mode_revision.clone());
+        SwitchBranchRequest {
+            expected_draft_revision: revision,
+            ..switch(BranchTarget::Draft, branch, confirmed)
         }
     }
 
@@ -698,10 +809,8 @@ mod tests {
 
         let outcome = engine
             .switch_branch(SwitchBranchRequest {
-                target: BranchTarget::Draft,
-                branch: "feat/draft".into(),
                 create: true,
-                confirmed: false,
+                ..draft_switch(&engine, "feat/draft", false)
             })
             .unwrap();
         let BranchSwitchOutcome::Switched { checkout } = outcome else {
@@ -727,5 +836,159 @@ mod tests {
                 .as_deref(),
             Some("feat/draft")
         );
+    }
+
+    fn draft_revision(engine: &Engine) -> String {
+        engine
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .draft
+            .as_ref()
+            .unwrap()
+            .work_mode_revision
+            .clone()
+    }
+
+    #[tokio::test]
+    async fn a_draft_switch_chosen_in_one_project_never_switches_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let [first, second] = ["a", "b"].map(|project| {
+            let parent = dir.path().join(project);
+            std::fs::create_dir(&parent).unwrap();
+            repository(&parent)
+        });
+        let engine = Engine::open(first.clone(), Arc::new(Peer), dir.path().join("store"));
+        draft_at(&engine, &first);
+        let chosen_in_first = draft_switch(&engine, "feature", true);
+        // The user moves New session to the other project before confirming.
+        draft_at(&engine, &second);
+        engine
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .draft
+            .as_mut()
+            .unwrap()
+            .work_mode_revision = "other revision".into();
+
+        assert_eq!(
+            engine.switch_branch(chosen_in_first.clone()),
+            Ok(BranchSwitchOutcome::Refused {
+                message: DRAFT_CHANGED.into()
+            })
+        );
+        assert_eq!(
+            engine.switch_branch(SwitchBranchRequest {
+                confirmed: false,
+                ..chosen_in_first
+            }),
+            Ok(BranchSwitchOutcome::Refused {
+                message: DRAFT_CHANGED.into()
+            })
+        );
+        assert_eq!(head(&second), "main");
+        assert_eq!(head(&first), "main");
+        assert!(engine.0.state.lock().unwrap().branch_switches.is_empty());
+        assert!(matches!(
+            engine.switch_branch(draft_switch(&engine, "feature", true)),
+            Ok(BranchSwitchOutcome::Switched { .. })
+        ));
+        assert_eq!(head(&second), "feature");
+    }
+
+    #[tokio::test]
+    async fn a_session_switch_moves_the_draft_bound_to_the_same_worktree() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = repository(dir.path());
+        let sub = workspace.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let engine = Engine::open(workspace.clone(), Arc::new(Peer), dir.path().join("store"));
+        let session = start(&engine, "start", "finish");
+        wait_status(&engine, &session, false).await;
+        // New session is configured for a folder inside the same worktree.
+        draft_at(&engine, &sub);
+        let revision = draft_revision(&engine);
+        let mut updates = engine.0.updates.subscribe();
+
+        assert!(matches!(
+            engine.switch_branch(switch(
+                BranchTarget::Session {
+                    session_id: session
+                },
+                "feature",
+                false
+            )),
+            Ok(BranchSwitchOutcome::Switched { .. })
+        ));
+        let draft = engine.0.state.lock().unwrap().draft.clone().unwrap();
+        assert_eq!(
+            draft.checkout.as_ref().map(|c| c.label.as_str()),
+            Some("feature")
+        );
+        assert_eq!(
+            draft.work_mode_revision, revision,
+            "the draft target is unchanged"
+        );
+        let published =
+            std::iter::from_fn(|| updates.try_recv().ok()).find_map(|event| match event.update {
+                EngineUpdate::DraftChanged { draft: Some(draft) } => draft.checkout,
+                _ => None,
+            });
+        assert_eq!(published.map(|c| c.label), Some("feature".into()));
+    }
+
+    #[tokio::test]
+    async fn a_switch_names_every_session_in_its_worktree_and_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = repository(dir.path());
+        let sub = workspace.join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let nested = workspace.join("nested");
+        git(
+            &workspace,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "nested",
+                nested.to_str().unwrap(),
+            ],
+        );
+        let engine = Engine::open(workspace.clone(), Arc::new(Peer), dir.path().join("store"));
+        let at_root = start(&engine, "start-root", "finish");
+        draft_at(&engine, &sub);
+        let in_sub = start(&engine, "start-sub", "finish");
+        draft_at(&engine, &nested);
+        let in_nested = start(&engine, "start-nested", "finish");
+        for id in [&at_root, &in_sub, &in_nested] {
+            wait_status(&engine, id, false).await;
+        }
+        let mut updates = engine.0.updates.subscribe();
+
+        assert!(matches!(
+            engine.switch_branch(switch(
+                BranchTarget::Session {
+                    session_id: at_root.clone()
+                },
+                "feature",
+                false
+            )),
+            Ok(BranchSwitchOutcome::Switched { .. })
+        ));
+        let switched =
+            std::iter::from_fn(|| updates.try_recv().ok()).find_map(|event| match event.update {
+                EngineUpdate::CheckoutSwitched { session_ids } => Some(session_ids),
+                _ => None,
+            });
+        let mut switched = switched.expect("the switch names its Sessions");
+        switched.sort();
+        let mut expected = vec![at_root, in_sub];
+        expected.sort();
+        assert_eq!(switched, expected);
+        assert_eq!(head(&nested), "nested");
     }
 }
