@@ -5,7 +5,9 @@ import { cn } from '@/lib/class-names'
 import { motionReduced } from '@/lib/motion-preference'
 import { createOceanRenderer, type OceanCalm, type OceanLook, type OceanWater } from './ocean-renderer'
 import { oceanSprites } from './ocean-sprites'
-import { placeSwimmers, swimmerBuffer } from './ocean-swimmers'
+import { OCEAN_MOMENTS, placeSwimmers, swimmerBuffer } from './ocean-swimmers'
+
+export { OCEAN_MOMENTS } from './ocean-swimmers'
 
 export type { OceanCalm } from './ocean-renderer'
 
@@ -28,14 +30,6 @@ const WATER: Record<OceanWaterDensity, OceanWater> = {
   medium: { sharpness: 16, glow: 0.5 },
   dense: { sharpness: 9, glow: 1 }
 }
-
-/**
- * Composed moments, in seconds of scene time, for a window about as wide as New session's default:
- * ByteBite whole and clear of the quiet zone, heading a different way in each; the manta, the
- * school and the turtle whole in view and nothing within reach of another. A still scene shows
- * one; moving starts from it.
- */
-export const OCEAN_MOMENTS = [1372.5, 1034.5, 1467, 720.5] as const
 
 type OceanSceneProps = {
   /** Whether the scene moves. A still scene is drawn once and again only when it must be. */

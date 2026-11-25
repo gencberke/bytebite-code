@@ -82,6 +82,14 @@ const cast: Member[] = [
   }
 ]
 
+/**
+ * Composed moments, in seconds of scene time, for a window about as wide as New session's default:
+ * ByteBite whole and clear of the quiet zone, heading a different way in each; the manta, the
+ * school and the turtle whole in view and nothing within reach of another. A still scene shows
+ * one; moving starts from it.
+ */
+export const OCEAN_MOMENTS = [1372.5, 1034.5, 1467, 720.5] as const
+
 /** The largest number of swimmers the scene is ever asked to draw. */
 export const SWIMMER_COUNT = cast.length
 /** Floats for each swimmer in the buffer `placeSwimmers` fills, as the renderer reads them. */
