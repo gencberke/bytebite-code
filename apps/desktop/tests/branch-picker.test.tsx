@@ -179,7 +179,11 @@ test('a repository with thousands of branches mounts a page of rows and finds th
   await withDom(t, async (window) => {
     const many: BranchListView = {
       status: 'ready',
-      branches: Array.from({ length: 5000 }, (_, index) => ({ name: `topic/${index}`, current: index === 0 }))
+      // Newest first, and `topic/7` older than the 110 longer names that contain it.
+      branches: [
+        ...Array.from({ length: 4999 }, (_, index) => ({ name: `topic/7${index}`, current: index === 0 })),
+        { name: 'topic/7', current: false }
+      ]
     }
     const picker = await renderPicker(undefined, many)
     try {
@@ -189,8 +193,10 @@ test('a repository with thousands of branches mounts a page of rows and finds th
         window.document.querySelector('[data-slot="command-status"]')?.textContent ?? '',
         /4,900 more branches/
       )
-      await picker.type('topic/4999')
-      assert.deepEqual(picker.optionTexts(), ['topic/4999'], 'the search covers every branch')
+      await picker.type('topic/74998')
+      assert.deepEqual(picker.optionTexts(), ['topic/74998'], 'the search covers every branch')
+      await picker.type('topic/7')
+      assert.equal(picker.optionTexts()[0], 'topic/7', 'an exact name leads, even past the cap')
     } finally {
       await picker.unmount()
     }

@@ -170,7 +170,10 @@ function BranchList({
   const name = query.trim()
   const branches = list.status === 'ready' ? list.branches : []
   const needle = name.toLowerCase()
-  const matching = needle ? branches.filter((branch) => branch.name.toLowerCase().includes(needle)) : branches
+  const found = needle ? branches.filter((branch) => branch.name.toLowerCase().includes(needle)) : branches
+  // The branch named exactly as typed leads, so the cap never hides it behind longer names.
+  const exact = name ? found.findIndex((branch) => branch.name === name) : -1
+  const matching = exact > 0 ? [found[exact]!, ...found.slice(0, exact), ...found.slice(exact + 1)] : found
   const shown = matching.length > SHOWN_BRANCHES ? matching.slice(0, SHOWN_BRANCHES) : matching
   const more = matching.length - shown.length
   const canCreate = list.status === 'ready' && name !== '' && !branches.some((branch) => branch.name === name)
