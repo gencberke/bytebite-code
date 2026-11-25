@@ -50,8 +50,8 @@ type OceanSceneProps = {
   onFrame?: (frame: OceanFrame) => void
   /** Shown instead where WebGL 2 is unavailable or its context cannot be restored. */
   fallback?: ReactNode
-  /** Told once when the scene gives way to `fallback`, so a surface can restore what it replaced. */
-  onUnavailable?: () => void
+  /** Told when `fallback` shows or hides, so a surface can restore what the scene replaced. */
+  onFallbackChange?: (showing: boolean) => void
   className?: string
 }
 
@@ -101,19 +101,31 @@ type OceanSettings = {
 /** The scene's life on one canvas: made once, then told when its settings change. */
 type OceanStage = { update(settings: OceanSettings): void; dispose(): void }
 
+/** What the stage tells its surface: the context is lost for now, back, or gone for good. */
+type OceanState = 'lost' | 'drawn' | 'unavailable'
+
 /**
  * Draws the scene on `canvas` and keeps it fitted, inked and moving as `settings` and the page
- * allow. Returns nothing where WebGL 2 is unavailable, and calls `unavailable` if a lost context
- * cannot be set up again.
+ * allow. Returns nothing where WebGL 2 is unavailable; tells `changed` when a lost context leaves
+ * the canvas blank, when a redraw brings it back, and when it cannot be set up again. Draws only
+ * when something it shows has changed: a still scene draws once.
  */
 function startOcean(
   canvas: HTMLCanvasElement,
   sprites: HTMLImageElement,
   initial: OceanSettings,
   listener: () => ((frame: OceanFrame) => void) | undefined,
-  unavailable: () => void
+  changed: (state: OceanState) => void
 ): OceanStage | undefined {
-  let renderer: OceanRenderer | undefined = createOceanRenderer(canvas, sprites)
+  // A shader that fails to build is unavailable too; the canvas, and its context, go with the scene.
+  const setUp = () => {
+    try {
+      return createOceanRenderer(canvas, sprites)
+    } catch {
+      return undefined
+    }
+  }
+  let renderer: OceanRenderer | undefined = setUp()
   if (!renderer) return undefined
 
   let settings = initial
@@ -126,6 +138,11 @@ function startOcean(
   let timer = 0
   let request = 0
   let onScreen = true
+  let showingLost = false
+  // What the last draw used, so a repeated resize, quiet box or theme mutation draws nothing.
+  let fitted = ''
+  let calmed = ''
+  let inked = ''
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
 
   const draw = () => {
@@ -133,23 +150,42 @@ function startOcean(
     const started = performance.now()
     renderer.draw(time, placeSwimmers(time, aspect, swimmers))
     frames++
+    if (showingLost) {
+      showingLost = false
+      changed('drawn')
+    }
     listener()?.({ ...renderer.grid(), scriptMs: performance.now() - started, frames, time })
   }
   // The quiet zone follows the element over the canvas, in shares of the canvas for its middle and
   // device pixels for its half sizes.
+  // Returns whether the zone moved.
   const placeCalm = () => {
     const element = settings.quiet?.current
-    if (!renderer) return
-    if (!element) return renderer.setCalm(undefined)
+    if (!renderer) return false
     const box = canvas.getBoundingClientRect()
-    const around = element.getBoundingClientRect()
-    if (box.width < 1 || box.height < 1) return
-    renderer.setCalm({
+    const around = element?.getBoundingClientRect()
+    if (box.width < 1 || box.height < 1) return false
+    const calm = around && {
       x: (around.left + around.width / 2 - box.left) / box.width,
       y: (around.top + around.height / 2 - box.top) / box.height,
       width: (around.width / 2 + QUIET_MARGIN) * scale,
       height: (around.height / 2 + QUIET_MARGIN) * scale
-    })
+    }
+    const key = calm ? `${calm.x.toFixed(4)} ${calm.y.toFixed(4)} ${calm.width} ${calm.height}` : 'none'
+    if (key === calmed) return false
+    calmed = key
+    renderer.setCalm(calm)
+    return true
+  }
+  // The colors come from the theme; channels are read again only when the theme's strings change.
+  const ink = () => {
+    if (!renderer) return false
+    const style = getComputedStyle(canvas)
+    const key = `${style.color} ${style.getPropertyValue('--ocean-water')}`
+    if (key === inked) return false
+    inked = key
+    renderer.setLook(lookOf(canvas))
+    return true
   }
   // Sized in whole device pixels, so every character lands on the pixel grid and stays sharp. The
   // exact device box is used where the browser gives one that agrees with the pixel ratio; an
@@ -166,11 +202,18 @@ function startOcean(
       height = exact.blockSize
     }
     if (width < 1 || height < 1) return
-    renderer.resize(width, height, getComputedStyle(canvas).fontFamily, FONT_SIZE * scale)
-    aspect = renderer.grid().aspect
-    placeCalm()
-    renderer.setLook(lookOf(canvas))
-    draw()
+    const font = getComputedStyle(canvas).fontFamily
+    const key = `${width} ${height} ${scale} ${font}`
+    const sizeChanged = key !== fitted
+    if (sizeChanged) {
+      fitted = key
+      renderer.resize(width, height, font, FONT_SIZE * scale)
+      aspect = renderer.grid().aspect
+      calmed = ''
+    }
+    const calmMoved = placeCalm()
+    const recolored = ink()
+    if (sizeChanged || calmMoved || recolored || showingLost || !frames) draw()
   }
 
   const shouldMove = () =>
@@ -209,8 +252,7 @@ function startOcean(
   const resized = new ResizeObserver((entries) => {
     const own = entries.find((entry) => entry.target === canvas)
     if (own) return fit(own)
-    placeCalm()
-    draw()
+    if (placeCalm()) draw()
   })
   try {
     resized.observe(canvas, { box: 'device-pixel-content-box' })
@@ -226,11 +268,16 @@ function startOcean(
     event.preventDefault()
     halt()
     renderer = undefined
+    showingLost = true
+    changed('lost')
   }
   const restored = () => {
-    renderer = createOceanRenderer(canvas, sprites)
-    if (!renderer) return unavailable()
+    renderer = setUp()
+    if (!renderer) return changed('unavailable')
     renderer.setWater(WATER[settings.water])
+    fitted = ''
+    calmed = ''
+    inked = ''
     fit()
     sync()
   }
@@ -255,8 +302,7 @@ function startOcean(
   seen?.observe(canvas)
   // The theme changes the colors the scene is inked in; the Motion setting whether it moves.
   const themed = new MutationObserver(() => {
-    renderer?.setLook(lookOf(canvas))
-    draw()
+    if (ink()) draw()
     sync()
   })
   themed.observe(document.documentElement, {
@@ -269,7 +315,7 @@ function startOcean(
   reduced.addEventListener('change', sync)
 
   renderer.setWater(WATER[settings.water])
-  fit()
+  // The resize observer's first delivery fits and draws the scene.
   sync()
 
   return {
@@ -277,17 +323,21 @@ function startOcean(
       const previous = settings
       settings = next
       if (next.water !== previous.water) renderer?.setWater(WATER[next.water])
+      let redraw = next.water !== previous.water
       const element = next.quiet?.current ?? undefined
       if (element !== observed) {
         if (observed) resized.unobserve(observed)
         if (element) resized.observe(element)
         observed = element
-        placeCalm()
+        redraw = placeCalm() || redraw
       }
-      if (next.start !== previous.start) time = next.start
+      if (next.start !== previous.start) {
+        time = next.start
+        redraw = true
+      }
       // A new rate takes effect from the next frame.
       if (next.framesPerSecond !== previous.framesPerSecond) halt()
-      draw()
+      if (redraw && frames > 0) draw()
       sync()
     },
     dispose() {
@@ -324,7 +374,7 @@ export function OceanScene({
   moment,
   onFrame,
   fallback,
-  onUnavailable,
+  onFallbackChange,
   className
 }: OceanSceneProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -333,8 +383,8 @@ export function OceanScene({
   const [visit] = useState(() => Math.floor(Math.random() * OCEAN_MOMENTS.length))
   const start = OCEAN_MOMENTS[(moment ?? visit) % OCEAN_MOMENTS.length] ?? OCEAN_MOMENTS[0]
   // A page without WebGL 2 or resize observation shows the fallback from the start.
-  const [available, setAvailable] = useState(
-    () => typeof WebGL2RenderingContext !== 'undefined' && typeof ResizeObserver !== 'undefined'
+  const [state, setState] = useState<OceanState>(() =>
+    typeof WebGL2RenderingContext !== 'undefined' && typeof ResizeObserver !== 'undefined' ? 'drawn' : 'unavailable'
   )
   const settings: OceanSettings = { moving, framesPerSecond, always, water, quiet, start }
   const settingsRef = useRef(settings)
@@ -346,15 +396,20 @@ export function OceanScene({
     if (!canvas) return
     let stopped = false
     const sheet = new Image()
-    sheet.onload = () => {
-      if (stopped) return
-      const unavailable = () => {
+    const changed = (next: OceanState) => {
+      if (next === 'unavailable') {
         stageRef.current?.dispose()
         stageRef.current = undefined
-        setAvailable(false)
       }
-      stageRef.current = startOcean(canvas, sheet, settingsRef.current, () => onFrameRef.current, unavailable)
-      if (!stageRef.current) setAvailable(false)
+      setState(next)
+    }
+    sheet.onload = () => {
+      if (stopped) return
+      stageRef.current = startOcean(canvas, sheet, settingsRef.current, () => onFrameRef.current, changed)
+      if (!stageRef.current) setState('unavailable')
+    }
+    sheet.onerror = () => {
+      if (!stopped) setState('unavailable')
     }
     sheet.src = oceanSprites.sheet
     return () => {
@@ -368,19 +423,32 @@ export function OceanScene({
     stageRef.current?.update(settingsRef.current)
   }, [moving, framesPerSecond, always, water, quiet, start])
 
-  const onUnavailableRef = useRef(onUnavailable)
-  onUnavailableRef.current = onUnavailable
+  const onFallbackChangeRef = useRef(onFallbackChange)
+  onFallbackChangeRef.current = onFallbackChange
+  const showingFallback = state !== 'drawn'
   useEffect(() => {
-    if (!available) onUnavailableRef.current?.()
-  }, [available])
+    onFallbackChangeRef.current?.(showingFallback)
+  }, [showingFallback])
 
-  if (!available) return fallback ?? null
-  return (
+  if (state === 'unavailable') return fallback ?? null
+  // While the context is lost the canvas stays, hidden, to hear when it is restored.
+  const canvas = (
     <canvas
       ref={canvasRef}
       data-slot="ocean-scene"
       aria-hidden="true"
-      className={cn('pointer-events-none block size-full font-mono text-chat-foreground-strong', className)}
+      className={cn(
+        'pointer-events-none block size-full font-mono text-chat-foreground-strong',
+        state === 'lost' && 'invisible',
+        className
+      )}
     />
+  )
+  // The canvas keeps its place among its siblings, so React never replaces it.
+  return (
+    <>
+      {state === 'lost' ? <div className="absolute inset-0">{fallback}</div> : null}
+      {canvas}
+    </>
   )
 }

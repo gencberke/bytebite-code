@@ -48,7 +48,7 @@ export function NewSessionLaunch({
           <OceanScene
             quiet={quiet}
             fallback={<div className="new-session-glow size-full" />}
-            onUnavailable={() => setSceneDrawn(false)}
+            onFallbackChange={(showing) => setSceneDrawn(!showing)}
           />
         )}
       </div>
