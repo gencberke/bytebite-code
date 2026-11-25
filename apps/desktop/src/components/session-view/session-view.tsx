@@ -215,8 +215,11 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       automaticTop.current = undefined
       previousTop.current = top
       const distance = maximum - top
-      following.current = distance <= FOLLOW_THRESHOLD
-      setAwayFromEnd(!following.current)
+      // Any upward move of the reader leaves the end at once, so the next layout cannot pull
+      // them back down (GEN-262). Moving down into the near-end zone follows again.
+      following.current = !upward && distance <= FOLLOW_THRESHOLD
+      // The near-end zone stays quiet: Jump to latest appears once the reader is clearly away.
+      setAwayFromEnd(distance > FOLLOW_THRESHOLD)
       if (!following.current) rememberAnchor()
       reportViewport()
       if (upward && top <= EDGE_THRESHOLD && !history?.error) loadOlder()
@@ -277,7 +280,11 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     if (top !== previousTop.current && automaticTop.current !== top && (unchangedGeometry || unprocessedUpward))
       acceptScroll(geometry)
     if (following.current) scrollToEnd(element, geometry)
-    else restoreAnchor()
+    else {
+      restoreAnchor()
+      // Content growing below a reader who left from the near-end zone carries them away from it.
+      setAwayFromEnd(scrollGeometry(element).maximum - element.scrollTop > FOLLOW_THRESHOLD)
+    }
     previousGeometry.current = { height, client }
   }, [acceptScroll, restoreAnchor, scrollToEnd, recordGeometryClamp])
   const layout = useMemo(
@@ -345,6 +352,12 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
             automaticTop.current = undefined
             const element = scroller.current
             if (!element) return
+            // The wheel is the reader's own: turning it up stops following before the scroll it
+            // causes arrives, so no layout in between returns the view to the end.
+            if (event.deltaY < 0 && following.current && element.scrollTop > 0) {
+              following.current = false
+              rememberAnchor()
+            }
             if (event.deltaY < 0 && element.scrollTop <= EDGE_THRESHOLD && !history?.error) loadOlder()
             if (
               event.deltaY > 0 &&

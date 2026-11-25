@@ -116,4 +116,6 @@ export async function chatScroll(app) {
     'Native streamed reply follows the end; reading older content survives settlement; Jump to latest returns to the end; second Turn uses the same Session; reopening after confirmed Stop lands at the end with both Turns folded and the draft intact; real provider file effect and exact start/interrupt counts'
   )
   assert.equal(nearEnd.jumpVisible, false, 'the existing near-end following zone does not show Jump')
+  // GEN-262: a small move up leaves the end at once; the next layout does not pull the reader back.
+  assert.ok(nearEnd.distance >= 30, `a small move up stays where the reader put it (distance ${nearEnd.distance})`)
 }
