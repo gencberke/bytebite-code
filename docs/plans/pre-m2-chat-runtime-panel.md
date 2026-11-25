@@ -230,22 +230,29 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 
 ## Implementation review
 
-- **State:** `no blocking findings` across Phases 1–4 (`d76d8b7..15d3e774`) on
-  assembled `main`. All implementation slices of `GEN-245` are built, reviewed
-  independently (code/security and visual design), and fixed on `main`:
+- **State:** `no blocking findings` across Phases 1–5 (`d76d8b7..ea7b0b0`) on
+  assembled `main`. All implementation slices, overnight visual buffs, real-app
+  native WebKit verification, independent reviews (Opus 5.5 High visual
+  acceptance `VISUALLY ACCEPTED`, Fable 5.2 High clean-code and acceptance
+  review `PASS`), and `GEN-62` release smoke measurements are complete on
+  `main`:
   - History repairs (`46b75be`, `8702b51`) and engine slices 1–7 (`d76d8b7..5461b15`,
     `GEN-248` Done).
-  - Timeline Turn line, canvas tables and live/settled tool wording (`c7ce104`,
-    `1f226b2`, `GEN-249`).
+  - Timeline Turn line, canvas tables, live/settled tool wording, and Codex-calm
+    tool runs with inline chevrons, semantic lead icons, clickable explicit
+    file-path links, inspector section dividers, and roomier Open page tiles
+    (`c7ce104`, `1f226b2`, `3ea8cab1`, `c80e5f91`, `GEN-249`, `GEN-255`).
   - Background tasks UI and Session inspector (`9c546627`, `4bf0c061`, `21233531`,
-    `1f2f7431`, `861bed5e`, `GEN-71`, `GEN-255`).
+    `1f2f7431`, `861bed5e`, `3ea8cab1`, `GEN-71`, `GEN-255`).
   - Per-Turn changed files spec, incremental checkpoint capture (`<500 ms` on a
     1,055-file clone), engine coordination and `TurnChangesLine` (`407ac80d`,
     `d2ae1163`, `a67580d9`, `d9434f0b`, `e44d8058`, `b82377ea`, `GEN-251`).
-  - Tabbed side panel, confined workspace reads, windowed Files tree, monochrome
-    `CodeView` file viewer, conversation file link routing + General `"Open file
-    links in"` setting, and confined reply image previews (`a07ea5d3`, `fb0b2881`,
-    `660a06f5`, `8ba093c7`, `bd2fc02f`, `15d3e774`, `GEN-253`, `GEN-85`).
+  - Tabbed side panel, confined workspace reads, windowed Files tree, syntax-colored
+    `CodeView` file viewer (per owner preference, >= 4.6:1 contrast in light and
+    dark with neutral selected gutter numbers), conversation file link routing +
+    General `"Open file links in"` setting, and confined reply image previews
+    (`a07ea5d3`, `fb0b2881`, `660a06f5`, `8ba093c7`, `bd2fc02f`, `15d3e774`,
+    `3ea8cab1`, `c80e5f91`, `GEN-253`, `GEN-85`).
 - **Reviews completed (2026-11-24 / 2026-11-25):**
   - **Design drawings:** independent review on 2026-11-24; broken and inconsistent
     states fixed in `7c427ac` (`GEN-250` Done).
@@ -270,29 +277,71 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
     light/dark) caught low-contrast grayscaled Pierre tokens (`2.74:1`), blue
     selected gutter numbers, a trailing-newline extra line number, plain-row tree
     listing actions, invisible symlink unavailable markers, and Retry on
-    `folderLimit`; all fixed with registered monochrome tokens (`5.49:1+` comments,
-    `10.82:1+` code), exact line counts, proper listing/error/unavailable rows,
-    hover/focus Changes Open button, inline scan-limit editor button, and new
-    fixture states in `15d3e774`.
+    `folderLimit`; all fixed in `15d3e774`, followed by the owner-requested
+    Codex-calm timeline/inspector/Open-page buff and contrast-tuned syntax colors
+    in `3ea8cab1`.
+  - **Overnight Real-App Visual Acceptance Gate (`3ea8cab1` -> `c80e5f91`):**
+    Claude Opus 5.5 (`high`) inspected the real native macOS WebKit light and
+    dark screenshots across all 8 parity suites (`workspace-files`,
+    `turn-changes`, `background-tasks-ui`, `main`, `workspace-changes`,
+    `editor-links`, `application-settings`, `composer-design`), flagged 2
+    real-WebKit defects (premature `max-w-2/5` live tool-run detail truncation
+    and `line-clamp-3` clipping on approval receipt paths), and after `c80e5f91`
+    and fresh WebKit re-captures (`2026-11-24T23-47-*`) returned
+    **`VISUALLY ACCEPTED`**.
+  - **Overnight Final Clean-Code & Acceptance Criteria Review (`b7f80d08` -> `c80e5f91`):**
+    Claude Fable 5.2 (`high`) audited all `GEN-245` phases against the governing
+    specs and code boundaries, found 0 P0, 1 P1 (deriving tool-row file links
+    from Codex display basenames / subdir-relative targets instead of explicit
+    workspace paths), and P2 focus/republish/IDREF issues; all fixed in
+    `c80e5f91` with explicit `ToolAction.path` across contracts and both
+    adapters, refocus guard in `FileTree`, settled-Turn invalidation dedupe, and
+    `useId()` for space-path folder errors, earning updated verdict **`PASS`**.
+- **Verification observed (2026-11-25, D-48 authorized overnight window):**
+  - `pnpm check --quick` on `ea7b0b0` (0 uncommitted files): **15/15 passed**
+    (`artifacts/check/2026-11-25T00-10-17.917Z`).
+  - Native WebKit acceptance & parity suites: `workspace-files`, `turn-changes`,
+    `background-tasks-ui`, `main`, `workspace-changes`, `editor-links`,
+    `application-settings`, `composer-design`, `first-run`, `codex` (`C1–C6`),
+    `claude` (`CS1–CS10`), `work-modes` (`WM`), `skeleton` (`A2/A5`), `history`
+    (`H1–H5`), `foundation` (`N1–N5, N7`), `paged-history` (`PH1–PH9`),
+    `continuation` (`T1–T8`), `projects` (`PJ2–PJ6, PJManaged`, `PJ1` unverified
+    without manual macOS picker), `providers`, `provider-profiles`,
+    `provider-checks`, `provider-updates` / `provider-update-outdated` all
+    verified passing with 0 failures (`4c45dda0`, `03a8766`, `5451d62`,
+    `b7f80d0`, `0acea2f8`, `ea7b0b0`).
+  - `GEN-62` release smoke measurement on `ea7b0b0` (`n=1` per workload,
+    `artifacts/measure/2026-11-25T00-19-04.353Z`): cold start `history10x`
+    472 ms and `sessions10x` 560 ms (within 1000 ms); send own share 38.0–42.3 ms
+    (within 300 ms); streaming controls 5–6 ms (within 100 ms); engine lock hold
+    p99 0.5–3.3 ms (within 5 ms) and max 1.0–8.3 ms (within 50 ms); host RSS
+    recovery 0.998–0.999 (within 1.1); `stream.small` longest frame 104 ms (1
+    frame over 50 ms, `stream.large` 44 ms within) and WebContent RSS ratio
+    1.254–1.332 (over 1.1, retained JS bytes flat at 10,215).
 - **Remaining before M1 acceptance (`GEN-29`):**
-  - Focused native macOS/WebKit behavior and visual parity checks for `GEN-249`,
-    `GEN-71`, `GEN-255`, `GEN-251`, `GEN-253`, and `GEN-85` (awaiting owner
-    window permission under D-48), plus owner review of the new non-`7c427ac`
-    fixture states (`treeListing`, `fileHighlighted`, `fileBeyondScanLimit`).
-  - Release performance measurement (`GEN-62`, needs owner word).
-  - Installed-provider limits recorded on `GEN-248` and installed VS Code/Cursor
-    positioning noted in `docs/specs/editor-links.md`.
+  - Owner morning review of the `In Review` visible surfaces (`GEN-249`,
+    `GEN-71`, `GEN-255`, `GEN-251`, `GEN-253`, `GEN-85`) in the real app.
+  - Owner decision on the 8 draft open questions in `docs/specs/workspace-files.md`
+    (and whether a recreated workspace folder at the same path should recover on
+    Retry or keep requiring restart).
+  - Optional 5-run `GEN-62` baseline if the owner wants a formal baseline beyond
+    the 1-run smoke numbers, plus manual macOS picker cases (`PJ1`,
+    `attachments-native-pick`), keyboard/pointer focus (`F1–F6`), and installed
+    Codex/Claude CLI checks (`GEN-29`).
 
 ## Phase progress · 2026-11-25
 
-- **Phase 1 complete on `main` (`5461b158`).** `GEN-248` closed Done; `GEN-249`
-  tool run wording complete in code.
-- **Phase 2 complete on `main` (`861bed5e`).** `GEN-71` UI and `GEN-255` Session
-  inspector built, Opus-reviewed and fixed.
-- **Phase 3 complete on `main` (`b82377ea`).** `GEN-251` per-Turn changed files
-  built, optimized to `<500 ms` capture, and hardened off-lock with window pruning.
-- **Phase 4 complete on `main` (`15d3e774`).** `GEN-253` and `GEN-85` Slices 1–4
-  plus reply image previews built, hardened, and Opus-adjusted.
-- **Phase 5 (Verification & Handoff).** Assembled quick check and Linear sync
-  complete; native visual parity windows (D-48), `GEN-62` release measurement,
-  owner visual review, and `GEN-29` M1 acceptance await owner go-ahead.
+- **Phase 1 complete on `main` (`5461b158`, buffed `3ea8cab1`, `c80e5f91`).**
+  `GEN-248` Done; `GEN-249` In Review (Opus visual + Fable code verified).
+- **Phase 2 complete on `main` (`861bed5e`, `3ea8cab1`).** `GEN-71` and
+  `GEN-255` In Review (native `background-tasks-ui` + `CS10` + Opus visual +
+  Fable code verified).
+- **Phase 3 complete on `main` (`b82377ea`, `c80e5f91`).** `GEN-251` In Review
+  (native `turn-changes` + Opus visual + Fable code verified).
+- **Phase 4 complete on `main` (`15d3e774`, `3ea8cab1`, `c80e5f91`).** `GEN-253`
+  and `GEN-85` In Review (native `workspace-files` + `editor-links` + Opus
+  visual + Fable code verified).
+- **Phase 5 (Verification & Handoff) complete on `main` (`ea7b0b0`).** Quick
+  check 15/15, full deterministic native suites verified with 0 failures, Opus
+  5.5 High `VISUALLY ACCEPTED`, Fable 5.2 High `PASS`, and `GEN-62` release
+  smoke measurement recorded. Ready for owner morning review and `GEN-29`.
