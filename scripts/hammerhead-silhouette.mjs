@@ -1,5 +1,6 @@
 // The hammerhead's silhouette from above and the way a silhouette is posed. Shared by the scripts
-// that draw it: hammerhead-sketches.mjs (the Turn sketch and the icon) and ocean-sprites.mjs.
+// that draw it: hammerhead-sketches.mjs (the Turn sketch, ByteBite's poses and the icon) and
+// ocean-sprites.mjs.
 
 // ---------- The silhouette, top-down, in body coordinates ----------
 // s runs along the body from the tail tip (0) to the front of the head (1); n is lateral.
@@ -123,6 +124,35 @@ export function silhouette({ span = 0.19, chordScale = 1, bodyScale = 1, eyeR = 
 }
 
 // ---------- Posing: bend along a centerline, then place in the frame ----------
+// A centerline maps s to a point (x, y) and a heading a; an optional w scales the body across, so
+// a part nearer the reader can be drawn larger than a part further away.
+
+/**
+ * A centerline from how it bends and how its size changes along s: `bend(s)` is the curvature,
+ * `size(s)` the scale across the body (nearer is larger) and `stretch(s)` how much of each step
+ * along the body shows (below 1 where the body points toward or away from the reader).
+ */
+function traced({ bend = () => 0, size = () => 1, stretch = () => 1, from = -0.1, to = 1.1, steps = 600 }) {
+  const ds = (to - from) / steps
+  const table = [{ x: 0, y: 0, a: 0, w: size(from) }]
+  let { x, y, a } = table[0]
+  for (let k = 1; k <= steps; k++) {
+    const s = from + (k - 0.5) * ds
+    a += bend(s) * ds
+    const step = size(s) * stretch(s) * ds
+    x += step * Math.cos(a)
+    y += step * Math.sin(a)
+    table.push({ x, y, a, w: size(from + k * ds) })
+  }
+  return (s) => {
+    const t = Math.min(steps, Math.max(0, (s - from) / ds))
+    const k = Math.min(steps - 1, Math.floor(t))
+    const f = t - k
+    const p = table[k]
+    const q = table[k + 1]
+    return { x: p.x + (q.x - p.x) * f, y: p.y + (q.y - p.y) * f, a: p.a + (q.a - p.a) * f, w: p.w + (q.w - p.w) * f }
+  }
+}
 
 const centerlines = {
   straight: (s) => ({ x: s, y: 0, a: 0 }),
@@ -131,15 +161,34 @@ const centerlines = {
     const k = 1.6
     const t = s - 0.5
     return { x: Math.sin(k * t) / k, y: (1 - Math.cos(k * t)) / k, a: k * t }
-  }
+  },
+  // Gliding: level, with the slow S of a swimming stroke through the body.
+  glide: traced({ bend: (s) => 1.5 * Math.sin(2 * Math.PI * (s - 0.15)) }),
+  // Resting: the body laid out long and still, the tail let down a little.
+  rest: traced({ bend: (s) => (s < 0.45 ? 0.5 : 0) }),
+  // Circling: a tight turn that brings the nose round toward the tail.
+  circle: traced({ bend: (s) => (s < 0.7 ? 6.6 : 0) }),
+  // Diving: the body bends away and the head, further from the reader, grows smaller.
+  dive: traced({
+    bend: (s) => 0.9 * (s - 0.5),
+    size: (s) => 1 - 0.3 * Math.max(0, s),
+    stretch: (s) => 1 - 0.3 * Math.max(0, s)
+  }),
+  // Rising: the head comes up toward the reader, larger and seen more nose-on than the tail.
+  rise: traced({
+    bend: (s) => (s < 0.5 ? 0.9 : 0),
+    size: (s) => 0.5 + 0.7 * Math.max(0, s) ** 2,
+    stretch: () => 0.7
+  })
 }
 
 export function pose(shape, { line = 'straight', angle = 0, scale = 1, at = [0, 0], flip = false }) {
   const center = centerlines[line]
   const place = ([s, n]) => {
     const c = center(s)
-    let x = c.x - n * Math.sin(c.a)
-    let y = c.y + n * Math.cos(c.a)
+    const across = c.w === undefined ? n : n * c.w
+    let x = c.x - across * Math.sin(c.a)
+    let y = c.y + across * Math.cos(c.a)
     if (flip) x = -x
     const ca = Math.cos(angle)
     const sa = Math.sin(angle)
@@ -147,9 +196,12 @@ export function pose(shape, { line = 'straight', angle = 0, scale = 1, at = [0, 
   }
   return {
     polygons: shape.polygons.map((polygon) => polygon.map(place)),
+    ...(shape.holes ? { holes: shape.holes.map((hole) => hole.map(place)) } : {}),
+    ...(shape.dense ? { dense: shape.dense.map((region) => region.map(place)) } : {}),
     eyes: shape.eyes.map((eye) => {
       const [x, y] = place([eye.s, eye.n])
-      return { x, y, r: eye.r * scale }
+      const w = center(eye.s).w ?? 1
+      return { x, y, r: eye.r * scale * w }
     })
   }
 }
