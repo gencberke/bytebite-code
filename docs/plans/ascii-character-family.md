@@ -113,8 +113,8 @@ moves; its cost in Chromium is small.
 The look pass (GEN-272) answered what was weak in the first prototype:
 
 - **Water.** Three densities: `sparse` (the first prototype's thin net),
-  `medium` (the net with a glow beside it, the default) and `dense`. Which one
-  sits behind the composer is the owner's pick from pictures.
+  `medium` (the net with a glow beside it) and `dense`. The owner picked
+  `medium` (2026-11-26); it is the default, and step 2 ships it alone.
 - **Outlines.** Every swimmer has outline strokes, so a far swimmer reads as a
   drawn shape rather than a blob, and a fish is an outlined body several
   characters long.
@@ -412,6 +412,10 @@ Answered on 2026-11-26:
 - The numbers are examined in the app with the implementing session, so the
   order stands: the still scene first, movement after the measurement.
 
+Answered on 2026-11-26, from the look pass's pictures (GEN-272):
+
+- The water behind New session is `medium`.
+
 Still open, each asked where it comes up and not before:
 
 1. Does the scene replace the Turn sketch on New session, or does the sketch
@@ -429,6 +433,6 @@ Still open, each asked where it comes up and not before:
 
 ## Next step
 
-The owner looks at step 1's pictures (GEN-272): the water density, and whether
-the scene replaces the Turn sketch. Then step 2 (GEN-273) puts the still scene
+The owner decides from step 1's pictures (GEN-272) whether the scene replaces
+the Turn sketch; the water is settled as `medium`. Then step 2 (GEN-273) puts the still scene
 in New session. The drawing steps are filed when their turn comes.
