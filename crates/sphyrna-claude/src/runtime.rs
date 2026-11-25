@@ -13,6 +13,7 @@ use tokio::{sync::mpsc, time::timeout};
 use uuid::Uuid;
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
+const IDLE_EXIT_POLL: Duration = Duration::from_secs(2);
 
 pub enum SettingResponse {
     Ready,
@@ -178,8 +179,9 @@ impl Runtime {
     }
 
     pub async fn wait_for_activity(&mut self) -> RuntimeActivity {
-        let poll = Duration::from_millis(200);
-        let mut monitor = tokio::time::interval_at(tokio::time::Instant::now() + poll, poll);
+        let mut monitor =
+            tokio::time::interval_at(tokio::time::Instant::now() + IDLE_EXIT_POLL, IDLE_EXIT_POLL);
+        monitor.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             if let Some((task_id, _, observed_at)) = &self.wake {
                 return RuntimeActivity::Continuation {

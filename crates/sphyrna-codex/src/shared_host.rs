@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
-    time::{Instant, interval},
+    time::{Instant, sleep_until},
 };
 
 const FRAME_COUNT: usize = 2048;
@@ -22,6 +22,8 @@ const MAX_REQUESTS: usize = 128;
 const MAILBOX_BYTES: usize = 32 * 1024 * 1024;
 const RPC_EXPIRY: Duration = Duration::from_secs(30);
 const RELEASE_DEADLINE: Duration = Duration::from_secs(15);
+const ACTIVE_POLL: Duration = Duration::from_millis(200);
+const IDLE_POLL: Duration = Duration::from_secs(2);
 
 type Reply<T> = oneshot::Sender<Result<T, String>>;
 type AttachmentId = RuntimeGeneration;
@@ -333,20 +335,62 @@ struct Router {
     next_rpc: u64,
 }
 
+#[async_trait]
+trait HostRuntime: Send {
+    fn root_exited(&self) -> bool;
+    fn transport_failed(&self) -> bool;
+    async fn read_wire(&mut self) -> Result<(Value, usize), String>;
+    async fn write(&mut self, message: &Value) -> Result<(), String>;
+    async fn failure_detail(&mut self) -> Option<String>;
+    async fn shutdown(&mut self) -> Result<(), String>;
+}
+
+#[async_trait]
+impl HostRuntime for Runtime {
+    fn root_exited(&self) -> bool {
+        Runtime::root_exited(self)
+    }
+
+    fn transport_failed(&self) -> bool {
+        Runtime::transport_failed(self)
+    }
+
+    async fn read_wire(&mut self) -> Result<(Value, usize), String> {
+        Runtime::read_wire(self).await
+    }
+
+    async fn write(&mut self, message: &Value) -> Result<(), String> {
+        Runtime::write(self, message).await
+    }
+
+    async fn failure_detail(&mut self) -> Option<String> {
+        Runtime::failure_detail(self).await
+    }
+
+    async fn shutdown(&mut self) -> Result<(), String> {
+        Runtime::shutdown(self).await
+    }
+}
+
 async fn serve(
-    mut runtime: Runtime,
+    mut runtime: impl HostRuntime,
     mut commands: mpsc::Receiver<Command>,
     mut closing: watch::Receiver<bool>,
     status: watch::Sender<Status>,
 ) {
     let mut router = Router::default();
-    let mut monitor = interval(Duration::from_millis(200));
+    let monitor = sleep_until(Instant::now() + ACTIVE_POLL);
+    tokio::pin!(monitor);
     let result = loop {
+        let desired = Instant::now() + router.poll_interval();
+        if desired < monitor.deadline() {
+            monitor.as_mut().reset(desired);
+        }
         let result = tokio::select! {
             biased;
             _ = async { let _ = closing.wait_for(|closing| *closing).await; } => break Ok(()),
-            _ = monitor.tick() => {
-                if runtime.root_exited() {
+            _ = &mut monitor => {
+                let outcome = if runtime.root_exited() {
                     Err("Codex runtime exited".into())
                 } else if router.can_stop_for_release() {
                     // All remaining routes are already closing. The owned
@@ -355,7 +399,9 @@ async fn serve(
                     break Ok(());
                 } else {
                     router.maintain(&mut runtime).await
-                }
+                };
+                monitor.as_mut().reset(Instant::now() + router.poll_interval());
+                outcome
             }
             command = commands.recv() => match command {
                 Some(command) => router.command(&mut runtime, command).await,
@@ -412,7 +458,11 @@ async fn serve(
 }
 
 impl Router {
-    async fn command(&mut self, runtime: &mut Runtime, command: Command) -> Result<(), String> {
+    async fn command(
+        &mut self,
+        runtime: &mut impl HostRuntime,
+        command: Command,
+    ) -> Result<(), String> {
         match command {
             Command::Register {
                 owner,
@@ -492,7 +542,7 @@ impl Router {
 
     async fn write(
         &mut self,
-        runtime: &mut Runtime,
+        runtime: &mut impl HostRuntime,
         owner: AttachmentId,
         mut message: Value,
         synchronous: bool,
@@ -577,7 +627,7 @@ impl Router {
 
     async fn send_rpc(
         &mut self,
-        runtime: &mut Runtime,
+        runtime: &mut impl HostRuntime,
         owner: AttachmentId,
         message: &mut Value,
         method: ClientMethod,
@@ -608,7 +658,7 @@ impl Router {
 
     async fn route_frame(
         &mut self,
-        runtime: &mut Runtime,
+        runtime: &mut impl HostRuntime,
         mut message: Value,
         bytes: usize,
     ) -> Result<(), String> {
@@ -739,7 +789,7 @@ impl Router {
 
     async fn client_response(
         &mut self,
-        runtime: &mut Runtime,
+        runtime: &mut impl HostRuntime,
         mut message: Value,
         bytes: usize,
         pending: ClientRequest,
@@ -854,7 +904,7 @@ impl Router {
 
     async fn begin_release(
         &mut self,
-        runtime: &mut Runtime,
+        runtime: &mut impl HostRuntime,
         owner: AttachmentId,
     ) -> Result<(), String> {
         let route = self.routes.get_mut(&owner).expect("release owner");
@@ -942,7 +992,7 @@ impl Router {
         }
     }
 
-    async fn maintain(&mut self, runtime: &mut Runtime) -> Result<(), String> {
+    async fn maintain(&mut self, runtime: &mut impl HostRuntime) -> Result<(), String> {
         self.client.retain(|_, pending| {
             // A timed-out attach or start may still create work. Its eventual
             // response is needed for targeted release, even if its waiter left.
@@ -970,6 +1020,22 @@ impl Router {
         Ok(())
     }
 
+    fn is_idle(&self) -> bool {
+        self.client.is_empty()
+            && self.server.is_empty()
+            && self.routes.values().all(|route| {
+                !route.binding && !route.starting && route.turn.is_none() && route.release.is_none()
+            })
+    }
+
+    fn poll_interval(&self) -> Duration {
+        if self.is_idle() {
+            IDLE_POLL
+        } else {
+            ACTIVE_POLL
+        }
+    }
+
     fn can_stop_for_release(&self) -> bool {
         !self.routes.is_empty()
             && self.routes.values().all(|route| {
@@ -985,11 +1051,324 @@ fn request_key(id: &Value) -> Option<String> {
     (id.is_string() || id.as_i64().is_some()).then(|| id.to_string())
 }
 
-async fn decline(runtime: &mut Runtime, id: &Value, method: &str) -> Result<(), String> {
+async fn decline(runtime: &mut impl HostRuntime, id: &Value, method: &str) -> Result<(), String> {
     let response = if method == mcp_approval::METHOD {
         json!({"id":id,"result":{"action":"decline"}})
     } else {
         json!({"id":id,"error":{"code":-32600,"message":"No matching live Codex Turn for this request"}})
     };
     runtime.write(&response).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct FakeRuntime {
+        frames: mpsc::Receiver<Result<(Value, usize), String>>,
+        writes: mpsc::UnboundedSender<Value>,
+        exited: Arc<AtomicBool>,
+        exit_checks: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl HostRuntime for FakeRuntime {
+        fn root_exited(&self) -> bool {
+            self.exit_checks.fetch_add(1, Ordering::Relaxed);
+            self.exited.load(Ordering::Relaxed)
+        }
+
+        fn transport_failed(&self) -> bool {
+            false
+        }
+
+        async fn read_wire(&mut self) -> Result<(Value, usize), String> {
+            self.frames
+                .recv()
+                .await
+                .unwrap_or_else(|| Err("Codex runtime exited".into()))
+        }
+
+        async fn write(&mut self, message: &Value) -> Result<(), String> {
+            let _ = self.writes.send(message.clone());
+            Ok(())
+        }
+
+        async fn failure_detail(&mut self) -> Option<String> {
+            None
+        }
+
+        async fn shutdown(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn idle_route() -> Route {
+        let (frames, _) = mpsc::channel(1);
+        let (failed, _) = watch::channel(None);
+        Route {
+            thread: Some("thread-1".into()),
+            binding: false,
+            starting: false,
+            early_terminals: HashSet::new(),
+            turn: None,
+            frames,
+            failed,
+            space: Arc::new(Semaphore::new(MAILBOX_BYTES)),
+            release: None,
+            terminals_need_cleanup: false,
+            unsubscribing: false,
+        }
+    }
+
+    async fn settle() {
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[test]
+    fn poll_interval_slows_only_when_every_route_and_rpc_is_idle() {
+        let mut router = Router::default();
+        assert_eq!(router.poll_interval(), IDLE_POLL);
+
+        let owner = RuntimeGeneration::next();
+        router.routes.insert(owner, idle_route());
+        assert_eq!(router.poll_interval(), IDLE_POLL);
+
+        router.routes.get_mut(&owner).unwrap().binding = true;
+        assert_eq!(router.poll_interval(), ACTIVE_POLL);
+        router.routes.get_mut(&owner).unwrap().binding = false;
+
+        router.routes.get_mut(&owner).unwrap().starting = true;
+        assert_eq!(router.poll_interval(), ACTIVE_POLL);
+        router.routes.get_mut(&owner).unwrap().starting = false;
+
+        router.routes.get_mut(&owner).unwrap().turn = Some("turn-1".into());
+        assert_eq!(router.poll_interval(), ACTIVE_POLL);
+        router.routes.get_mut(&owner).unwrap().turn = None;
+
+        let (reply, _) = oneshot::channel();
+        router.routes.get_mut(&owner).unwrap().release = Some(Release {
+            reply,
+            deadline: Instant::now() + RELEASE_DEADLINE,
+        });
+        assert_eq!(router.poll_interval(), ACTIVE_POLL);
+        router.routes.get_mut(&owner).unwrap().release = None;
+
+        router.client.insert(
+            "rpc@1".into(),
+            ClientRequest {
+                owner,
+                method: ClientMethod::Other,
+                local_id: "rpc".into(),
+                synchronous: true,
+                turn: None,
+                expires: Instant::now() + RPC_EXPIRY,
+            },
+        );
+        assert_eq!(router.poll_interval(), ACTIVE_POLL);
+        router.client.clear();
+
+        router.server.insert(
+            "\"req\"".into(),
+            ServerRequest {
+                owner,
+                method: "item/commandExecution/requestApproval".into(),
+                submitted: false,
+                turn: None,
+            },
+        );
+        assert_eq!(router.poll_interval(), ACTIVE_POLL);
+        router.server.clear();
+
+        assert_eq!(router.poll_interval(), IDLE_POLL);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn serve_polls_slowly_when_idle_and_speeds_up_immediately_on_activity() {
+        let (_frames_tx, frames_rx) = mpsc::channel(16);
+        let (writes_tx, _writes_rx) = mpsc::unbounded_channel();
+        let exited = Arc::new(AtomicBool::new(false));
+        let exit_checks = Arc::new(AtomicUsize::new(0));
+        let (commands_tx, commands_rx) = mpsc::channel(16);
+        let (_stop_tx, closing_rx) = watch::channel(false);
+        let (status_tx, status_rx) = watch::channel(Status::Running);
+
+        let task = tokio::spawn(serve(
+            FakeRuntime {
+                frames: frames_rx,
+                writes: writes_tx,
+                exited: exited.clone(),
+                exit_checks: exit_checks.clone(),
+            },
+            commands_rx,
+            closing_rx,
+            status_tx,
+        ));
+
+        let owner = RuntimeGeneration::next();
+        let (route_frames_tx, _route_frames_rx) = mpsc::channel(16);
+        let (failed_tx, _failed_rx) = watch::channel(None);
+        let (reply_tx, reply_rx) = oneshot::channel();
+        commands_tx
+            .send(Command::Register {
+                owner,
+                reference: Some("thread-1".into()),
+                frames: route_frames_tx,
+                failed: failed_tx,
+                reply: reply_tx,
+            })
+            .await
+            .unwrap();
+        reply_rx.await.unwrap().unwrap();
+
+        // Advance past the initial startup check so the monitor arms at IDLE_POLL.
+        tokio::time::advance(ACTIVE_POLL).await;
+        settle().await;
+        let idle_start = exit_checks.load(Ordering::Relaxed);
+        assert_eq!(idle_start, 1);
+
+        // Five idle intervals advance by 10 s and run five exit checks, not fifty.
+        for _ in 0..5 {
+            tokio::time::advance(IDLE_POLL).await;
+            settle().await;
+        }
+        let after_idle = exit_checks.load(Ordering::Relaxed);
+        assert_eq!(after_idle - idle_start, 5);
+
+        // Mid-way through an idle sleep, a Release tightens the monitor back to ACTIVE_POLL.
+        tokio::time::advance(Duration::from_millis(100)).await;
+        settle().await;
+        let (release_tx, _release_rx) = oneshot::channel();
+        commands_tx
+            .send(Command::Release {
+                owner,
+                has_tasks: false,
+                reply: release_tx,
+            })
+            .await
+            .unwrap();
+        settle().await;
+        assert_eq!(exit_checks.load(Ordering::Relaxed), after_idle);
+
+        tokio::time::advance(ACTIVE_POLL).await;
+        settle().await;
+        assert_eq!(
+            exit_checks.load(Ordering::Relaxed),
+            after_idle + 1,
+            "activity tightens an in-progress idle sleep to ACTIVE_POLL"
+        );
+
+        // A stalled release still stops once RELEASE_DEADLINE expires.
+        for _ in 0..80 {
+            if matches!(*status_rx.borrow(), Status::Closed { .. }) {
+                break;
+            }
+            tokio::time::advance(ACTIVE_POLL).await;
+            settle().await;
+        }
+        assert!(matches!(
+            *status_rx.borrow(),
+            Status::Closed { lost: false, .. }
+        ));
+        task.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn serve_does_not_starve_monitor_during_busy_streaming() {
+        let (frames_tx, frames_rx) = mpsc::channel(32);
+        let (writes_tx, mut writes_rx) = mpsc::unbounded_channel();
+        let exited = Arc::new(AtomicBool::new(false));
+        let exit_checks = Arc::new(AtomicUsize::new(0));
+        let (commands_tx, commands_rx) = mpsc::channel(16);
+        let (stop_tx, closing_rx) = watch::channel(false);
+        let (status_tx, _status_rx) = watch::channel(Status::Running);
+
+        let task = tokio::spawn(serve(
+            FakeRuntime {
+                frames: frames_rx,
+                writes: writes_tx,
+                exited,
+                exit_checks: exit_checks.clone(),
+            },
+            commands_rx,
+            closing_rx,
+            status_tx,
+        ));
+
+        let owner = RuntimeGeneration::next();
+        let (route_frames_tx, mut route_frames_rx) = mpsc::channel(32);
+        let (failed_tx, _failed_rx) = watch::channel(None);
+        let (reply_tx, reply_rx) = oneshot::channel();
+        commands_tx
+            .send(Command::Register {
+                owner,
+                reference: Some("thread-1".into()),
+                frames: route_frames_tx,
+                failed: failed_tx,
+                reply: reply_tx,
+            })
+            .await
+            .unwrap();
+        reply_rx.await.unwrap().unwrap();
+
+        let (write_tx, write_rx) = oneshot::channel();
+        commands_tx
+            .send(Command::Write {
+                owner,
+                message: json!({
+                    "id": "start-1",
+                    "method": "turn/start",
+                    "params": { "threadId": "thread-1" }
+                }),
+                synchronous: true,
+                permit: None,
+                reply: write_tx,
+            })
+            .await
+            .unwrap();
+        let wire_id = write_rx.await.unwrap().unwrap().unwrap();
+        let _ = writes_rx.recv().await.unwrap();
+        frames_tx
+            .send(Ok((
+                json!({
+                    "id": wire_id,
+                    "result": { "turn": { "id": "turn-1", "status": "inProgress" } }
+                }),
+                64,
+            )))
+            .await
+            .unwrap();
+        let _ = route_frames_rx.recv().await.unwrap();
+
+        tokio::time::advance(ACTIVE_POLL).await;
+        settle().await;
+        let before = exit_checks.load(Ordering::Relaxed);
+
+        // Stream frames every 50 ms (faster than ACTIVE_POLL) for 450 ms; monitor must still tick.
+        for index in 0..9 {
+            tokio::time::advance(Duration::from_millis(50)).await;
+            frames_tx
+                .send(Ok((
+                    json!({
+                        "method": "item/agentMessage/delta",
+                        "params": { "threadId": "thread-1", "delta": format!("chunk-{index}") }
+                    }),
+                    64,
+                )))
+                .await
+                .unwrap();
+            settle().await;
+            let _ = route_frames_rx.try_recv();
+        }
+        assert!(
+            exit_checks.load(Ordering::Relaxed) - before >= 2,
+            "continuous streaming frames must not starve ACTIVE_POLL checks"
+        );
+
+        stop_tx.send_replace(true);
+        task.await.unwrap();
+    }
 }

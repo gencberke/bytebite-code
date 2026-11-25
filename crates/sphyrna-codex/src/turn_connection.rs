@@ -12,7 +12,9 @@ use sphyrna_provider::{
     execution::{AttachmentClose, PromptGuard},
 };
 use std::{collections::VecDeque, time::Duration};
-use tokio::time::{Instant, interval_at, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout};
+
+const IDLE_EXIT_POLL: Duration = Duration::from_secs(2);
 
 enum Transport {
     Dedicated(Box<Runtime>),
@@ -288,8 +290,8 @@ impl TurnConnection {
     }
 
     pub async fn wait_for_exit(&mut self) -> String {
-        let poll = Duration::from_millis(200);
-        let mut monitor = interval_at(Instant::now() + poll, poll);
+        let mut monitor = interval_at(Instant::now() + IDLE_EXIT_POLL, IDLE_EXIT_POLL);
+        monitor.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 biased;

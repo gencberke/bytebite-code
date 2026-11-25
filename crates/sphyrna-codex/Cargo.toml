@@ -24,6 +24,7 @@ libc = "0.2"
 sphyrna-provider-test-support = { path = "../sphyrna-provider-test-support" }
 sphyrna-engine = { path = "../sphyrna-engine", features = ["diagnostics"] }
 tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
 
 rusqlite = { version = "=0.41.1", features = ["bundled"] }
 
