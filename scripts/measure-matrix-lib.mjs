@@ -318,17 +318,39 @@ const mib = (bytes) => (Number.isFinite(bytes) ? `${(bytes / 1024 / 1024).toFixe
 const shortSource = (source) =>
   `\`${source?.commit?.slice(0, 8) ?? 'unknown'}\` (uncommitted files: ${source?.uncommittedFiles ?? '?'})`
 
+const UNSTABLE = ' — its source changed while it was built, so it matches no single commit'
+
 function measuredLines(matrix) {
   const { builds, mixed, stale } = measuredBuilds(matrix)
   if (!builds.length) return [`- **Measured build:** unknown (no workload identity recorded)`]
   if (mixed)
     return [
       `- **Measured builds: MIXED.** Cases ran different staged builds; compare within one build only.`,
-      ...builds.map((build) => `  - ${shortSource(build.source)}: ${build.cases.join(', ')}`)
+      ...builds.map(
+        (build) => `  - ${shortSource(build.source)}${build.unstable ? UNSTABLE : ''}: ${build.cases.join(', ')}`
+      )
     ]
   return [
-    `- **Measured build:** ${shortSource(builds[0].source)}${stale ? ' — NOT the checkout above: restage before reading these as current' : ''}`
+    `- **Measured build:** ${shortSource(builds[0].source)}${stale ? ' — NOT the checkout above: restage before reading these as current' : ''}${builds[0].unstable ? UNSTABLE : ''}`
   ]
+}
+
+/**
+ * The lines that say what a comparison compares: each side's measured builds and its warnings, so
+ * a delta is never read as one commit's effect when it is not.
+ */
+export function comparisonHeader(baseline, candidate) {
+  const side = (label, matrix) => {
+    const { builds, mixed, stale, unstable } = measuredBuilds(matrix)
+    const sources = builds.length ? builds.map((build) => shortSource(build.source)).join(', ') : 'unknown'
+    const warnings = [
+      mixed && 'mixed builds',
+      stale && 'not the checkout that ran it',
+      unstable && 'source changed during the build'
+    ].filter(Boolean)
+    return `${label}: ${sources}${warnings.length ? ` — WARNING: ${warnings.join('; ')}` : ''}`
+  }
+  return [side('Baseline', baseline), side('Candidate', candidate)]
 }
 
 /**
@@ -341,14 +363,18 @@ export function measuredBuilds(matrix) {
   for (const c of matrix.cases ?? []) {
     if (!c.measured?.source) continue
     const id = key(c.measured.source)
-    if (!builds.has(id)) builds.set(id, { stage: c.measured.stage, source: c.measured.source, cases: [] })
-    builds.get(id).cases.push(c.id)
+    if (!builds.has(id))
+      builds.set(id, { stage: c.measured.stage, source: c.measured.source, unstable: false, cases: [] })
+    const build = builds.get(id)
+    build.unstable ||= c.measured.sourceChangedDuringBuild === true
+    build.cases.push(c.id)
   }
   const list = [...builds.values()]
   return {
     builds: list,
     mixed: list.length > 1,
-    stale: list.some((build) => key(build.source) !== key(matrix.source))
+    stale: list.some((build) => key(build.source) !== key(matrix.source)),
+    unstable: list.some((build) => build.unstable)
   }
 }
 

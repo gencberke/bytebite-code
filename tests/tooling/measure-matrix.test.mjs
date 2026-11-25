@@ -4,6 +4,7 @@ import {
   MATRIX_CASES,
   compareMatrices,
   detectDesktopNoise,
+  comparisonHeader,
   formatMatrixReport,
   parseMatrixArguments
 } from '../../scripts/measure-matrix-lib.mjs'
@@ -130,4 +131,17 @@ test('formatMatrixReport names the build each case measured and flags a stale or
 
   const mixed = formatMatrixReport({ ...base, cases: [run('a', old), run('b', checkout)] })
   assert.match(mixed, /MIXED/)
+})
+
+test("a comparison names both sides' measured builds and warns about an unstable one", () => {
+  const source = { commit: '33333333cccc', uncommittedFiles: 0, uncommittedSha256: 'z' }
+  const matrix = (unstable) => ({
+    source,
+    cases: [{ id: 'a', metrics: {}, measured: { source, sourceChangedDuringBuild: unstable } }]
+  })
+  const [baseline, candidate] = comparisonHeader(matrix(false), matrix(true))
+  assert.match(baseline, /^Baseline: `33333333`/)
+  assert.doesNotMatch(baseline, /WARNING/)
+  assert.match(candidate, /WARNING: source changed during the build/)
+  assert.match(formatMatrixReport({ ...matrix(true), machine: {}, noise: { clean: true } }), /matches no single commit/)
 })

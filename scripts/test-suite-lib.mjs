@@ -163,7 +163,8 @@ export function parseSuiteArguments(argv, { domains = DOMAINS, journeys = HOLIST
       if (!found) throw new Error(`Unknown journey '${id}'. Available: ${activeJourneys.map((j) => j.id).join(', ')}`)
       return found
     })
-    if (!flags.has('--native') && !flags.has('--dry-run'))
+    // A layer filter without native leaves the journeys out (buildExecutionPlan), so they need no opt-in.
+    if (layers.includes('native') && !flags.has('--native') && !flags.has('--dry-run'))
       throw new Error(
         'Holistic journeys run in the real desktop window (D-48); pass --native to run or --dry-run to inspect'
       )

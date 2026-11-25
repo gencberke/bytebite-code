@@ -14,6 +14,7 @@ import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { arch, cpus, homedir, loadavg, release, totalmem } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
+  comparisonHeader,
   MATRIX_CASES,
   MATRIX_GROUPS,
   MATRIX_TAGS,
@@ -57,7 +58,9 @@ if (options.compare) {
     console.log('No shared numeric metrics found between the two matrix runs.')
     process.exit(0)
   }
-  console.log(`Comparing ${dirA} -> ${dirB}\n`)
+  console.log(`Comparing ${dirA} -> ${dirB}`)
+  for (const line of comparisonHeader(baseline, candidate)) console.log(line)
+  console.log('')
   for (const row of rows) {
     const sign = row.delta >= 0 ? '+' : ''
     const pct = row.pct === null ? '' : ` (${sign}${row.pct.toFixed(1)}%)`

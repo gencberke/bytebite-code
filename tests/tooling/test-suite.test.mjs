@@ -52,6 +52,16 @@ test('test-suite CLI strictly enforces D-48 window safety and rejects invalid se
     buildExecutionPlan(journeyApp).every((step) => !step.opensWindow),
     'a layer filter without native leaves the journey out'
   )
+  // The same selection run for real needs no --native, since nothing native is planned.
+  const journeyAppRun = parseSuiteArguments([
+    '--domain',
+    'workspace-files',
+    '--journey',
+    'daily-driver',
+    '--layer',
+    'app'
+  ])
+  assert.ok(buildExecutionPlan(journeyAppRun).every((step) => !step.opensWindow))
 
   // Windowed layers cannot sneak in via --layer without explicit opt-in flags.
   assert.throws(() => parseSuiteArguments(['--domain', 'workspace-files', '--layer', 'native']), /pass --native/)

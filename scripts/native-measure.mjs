@@ -177,6 +177,8 @@ for (const id of options.workloads) {
     identity: {
       stage: stage.root,
       source: stage.identity.source,
+      // A build whose source changed while it compiled matches no single commit.
+      sourceChangedDuringBuild: stage.identity.sourceChangedDuringBuild === true,
       profile: stage.identity.profile,
       features: stage.identity.features
     },
