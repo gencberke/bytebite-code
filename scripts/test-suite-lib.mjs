@@ -115,7 +115,8 @@ export function parseSuiteArguments(argv, { domains = DOMAINS, journeys = HOLIST
   } else {
     layers = [
       ...HEADLESS_LAYERS,
-      ...(flags.has('--native') ? ['native'] : []),
+      // A selected journey is native work, planned for inspection by --dry-run even without --native.
+      ...(flags.has('--native') || values['--journey'] ? ['native'] : []),
       ...(flags.has('--measure') ? ['measure'] : [])
     ]
   }
@@ -305,7 +306,8 @@ export function buildExecutionPlan(options) {
     }
   }
 
-  for (const journey of options.selectedJourneys) {
+  // A journey opens windows, so it is a native step and obeys a layer filter like one.
+  for (const journey of wantsLayer('native') ? options.selectedJourneys : []) {
     const buildFlags = [...(options.built ? ['--built'] : []), ...(options.release ? ['--release'] : [])]
     addStep({
       id: `journey:${journey.id}`,
