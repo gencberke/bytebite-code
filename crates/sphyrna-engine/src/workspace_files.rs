@@ -168,8 +168,8 @@ impl WorkspaceReads {
 impl Engine {
     /// A read that finishes after its Session was deleted leaves nothing behind.
     #[cfg(unix)]
-    fn fence_deleted(&self, session: &str, current: Option<&Binding>) {
-        if current.is_none() {
+    fn fence_deleted(&self, session: &str) {
+        if self.workspace_read_binding(session).is_none() {
             self.0.workspace_reads.forget(session);
         }
     }
@@ -184,6 +184,7 @@ impl Engine {
 
     async fn workspace_read<T: Send + 'static>(
         &self,
+        session: String,
         work: impl FnOnce(Engine, Instant) -> T + Send + 'static,
     ) -> Result<T, bool> {
         let stop = tokio::time::Instant::now() + DEADLINE;
@@ -199,7 +200,14 @@ impl Engine {
             stop,
             tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                work(engine, stop.into_std())
+                let read = work(engine.clone(), stop.into_std());
+                // Checked when the worker actually finishes, which can be after the caller
+                // gave up waiting and after the Session was deleted.
+                #[cfg(unix)]
+                engine.fence_deleted(&session);
+                #[cfg(not(unix))]
+                let _ = session;
+                read
             }),
         )
         .await
@@ -240,7 +248,7 @@ impl Engine {
                 path: page.path.clone(),
             };
             let result = self
-                .workspace_read(move |engine, deadline| {
+                .workspace_read(page.session_id.clone(), move |engine, deadline| {
                     directory::read(
                         &engine.0.workspace_reads,
                         &root,
@@ -250,9 +258,7 @@ impl Engine {
                     )
                 })
                 .await;
-            let current = self.workspace_read_binding(&page.session_id);
-            self.fence_deleted(&page.session_id, current.as_ref());
-            if current.as_ref() == Some(&binding) {
+            if self.workspace_read_binding(&page.session_id).as_ref() == Some(&binding) {
                 match result {
                     Ok(Ok((revision, entries, next_cursor, total))) => {
                         page.revision = Some(revision);
@@ -313,7 +319,7 @@ impl Engine {
                 path: result.path.clone(),
             };
             let read = self
-                .workspace_read(move |engine, deadline| {
+                .workspace_read(result.session_id.clone(), move |engine, deadline| {
                     file::read(
                         &engine.0.workspace_reads,
                         &root,
@@ -323,9 +329,7 @@ impl Engine {
                     )
                 })
                 .await;
-            let current = self.workspace_read_binding(&result.session_id);
-            self.fence_deleted(&result.session_id, current.as_ref());
-            if current.as_ref() == Some(&binding) {
+            if self.workspace_read_binding(&result.session_id).as_ref() == Some(&binding) {
                 match read {
                     Ok(Ok((revision, size, content))) => {
                         result.revision = Some(revision);

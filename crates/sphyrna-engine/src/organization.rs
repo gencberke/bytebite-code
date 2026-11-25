@@ -282,8 +282,6 @@ impl Engine {
             );
             return;
         }
-        #[cfg(unix)]
-        self.0.workspace_reads.forget(&session_id);
         changes.push(EntityUpdate::SessionRemoved { session_id });
         receipt.accepted = true;
     }

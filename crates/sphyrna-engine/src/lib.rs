@@ -1510,6 +1510,16 @@ impl Engine {
             }
         };
         if durable || receipt.is_some() {
+            // A deleted Session's read identities go only once its deletion is committed: a
+            // failed commit leaves it live and still bound to the folder it first read.
+            #[cfg(unix)]
+            let removed: Vec<String> = changes
+                .iter()
+                .filter_map(|change| match change {
+                    EntityUpdate::SessionRemoved { session_id } => Some(session_id.clone()),
+                    _ => None,
+                })
+                .collect();
             let result = match state.store.as_ref() {
                 Some(store) => store.commit_with(sequence, changes, receipt, |store, changes| {
                     history_projection::prepare(state, store, changes, &overviews, continued)
@@ -1520,6 +1530,10 @@ impl Engine {
             };
             match result {
                 Ok(events) => {
+                    #[cfg(unix)]
+                    for session_id in &removed {
+                        self.0.workspace_reads.forget(session_id);
+                    }
                     for event in events {
                         if let Err(error) = event.publish(self, state) {
                             self.fail_storage_read(state, &error);
