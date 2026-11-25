@@ -50,6 +50,13 @@ const inactiveBudget = 10 * 1024 * 1024
 const inactiveDirectoryLimit = 20_000
 const ancestors = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
 
+/** Whether one folder is the other or lies inside it, by path segments (`/work` is not in `/workshop`). */
+function foldersOverlap(a: string, b: string) {
+  const inside = (child: string, parent: string) =>
+    child === parent || child.startsWith(parent.endsWith('/') ? parent : `${parent}/`)
+  return inside(a, b) || inside(b, a)
+}
+
 export class RealWorkspaceFiles implements WorkspaceFilesSource {
   private sessions = new Map<string, SessionFiles>()
   private epoch?: string
@@ -179,8 +186,9 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
       const origin = this.sessions.get(update.sessionId)
       if (!origin?.workspace || origin.settledTurns.has(update.turn.id)) return
       origin.settledTurns.add(update.turn.id)
+      // A Turn can write anywhere in its folder, and a Session above or below it shows the same files.
       for (const [id, session] of this.sessions) {
-        if (session.workspace === origin.workspace) this.invalidateSession(id)
+        if (session.workspace && foldersOverlap(session.workspace, origin.workspace)) this.invalidateSession(id)
       }
     }
   }

@@ -344,6 +344,31 @@ test('settlement refreshes a visible file in another Session sharing the workspa
   close()
 })
 
+test('settlement in a subfolder Session refreshes a visible file at the workspace above it', async () => {
+  const requests = []
+  const { source, open, close } = harness(dir, async (request) => {
+    requests.push(request.sessionId)
+    return result(request, piece(String(requests.length)))
+  })
+  source.snapshot({
+    epoch: 'epoch',
+    sessions: [...snapshot().sessions, { id: 'b', workspace: '/work/src' }, { id: 'c', workspace: '/workshop' }]
+  })
+  open({ path: 'file.txt' })
+  await tick()
+  for (const [index, sessionId] of ['c', 'b'].entries()) {
+    source.event({
+      sequence: index + 2,
+      update: { kind: 'turnChanged', sessionId, turn: turnOverview(sessionId, 't', 1, 'completed') }
+    })
+    await tick()
+  }
+  // A folder that only shares a prefix ('/workshop') is another workspace.
+  assert.deepEqual(requests, ['s', 's'])
+  assert.equal(completeText(source, 'file.txt'), '2')
+  close()
+})
+
 test('inactive directory pages share a cache budget while visible pages and tree state survive', async () => {
   const paths = ['first', 'second', 'third']
   const requests = []
