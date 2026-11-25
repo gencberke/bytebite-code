@@ -1,6 +1,7 @@
 // Design (prototype, GEN-271): the ocean seen from above, drawn in characters behind a surface.
 import { useEffect, useRef } from 'react'
 import { cn } from '@/lib/class-names'
+import { motionReduced } from '@/lib/motion-preference'
 import { createOceanRenderer, type OceanLook } from './ocean-renderer'
 import { oceanSprites } from './ocean-sprites'
 import { swimmersAt } from './ocean-swimmers'
@@ -22,8 +23,8 @@ type OceanSceneProps = {
   /** Frames a second while moving. Characters change in steps, so a low rate reads as intended. */
   framesPerSecond?: number
   /**
-   * Moves whatever the reader's motion preference and the window's focus are. Only for looking at
-   * the prototype and measuring it: the app never sets it.
+   * Moves whatever the Motion setting and the window's focus are. Only for looking at the
+   * prototype and measuring it: the app never sets it.
    */
   always?: boolean
   onFrame?: (frame: OceanFrame) => void
@@ -68,9 +69,9 @@ function lookOf(canvas: HTMLCanvasElement): OceanLook {
 
 /**
  * The scene on a canvas that fills its box. It is decoration: assistive technology skips it and it
- * takes no pointer. It moves only while it is asked to, the reader has not asked for reduced
- * motion, the window is visible and focused, and the canvas is on screen; otherwise it rests on
- * its last frame and costs nothing.
+ * takes no pointer. It moves only while it is asked to, motion is not reduced (Settings,
+ * Appearance, Motion; System follows the system's setting), the window is visible and focused,
+ * and the canvas is on screen; otherwise it rests on its last frame and costs nothing.
  */
 export function OceanScene({
   moving = false,
@@ -120,7 +121,7 @@ export function OceanScene({
       }
 
       const shouldMove = () =>
-        moving && !document.hidden && onScreen && (always || (!reduced.matches && document.hasFocus()))
+        moving && !document.hidden && onScreen && (always || (!motionReduced() && document.hasFocus()))
       const halt = () => {
         window.clearTimeout(timer)
         cancelAnimationFrame(request)
@@ -157,12 +158,16 @@ export function OceanScene({
               sync()
             })
       seen?.observe(canvas)
-      // The theme changes the colors the scene is inked in.
+      // The theme changes the colors the scene is inked in; the Motion setting whether it moves.
       const themed = new MutationObserver(() => {
         renderer.setLook(lookOf(canvas))
         draw()
+        sync()
       })
-      themed.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] })
+      themed.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['class', 'data-theme', 'data-palette', 'data-motion', 'style']
+      })
       document.addEventListener('visibilitychange', sync)
       window.addEventListener('focus', sync)
       window.addEventListener('blur', sync)

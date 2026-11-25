@@ -28,10 +28,10 @@ function Frame({ moving, always = false }: { moving: boolean; always?: boolean }
 
 export const still = defineFixture({ render: () => <Frame moving={false} /> })
 
-/** Moves whatever the motion preference and focus are, so it can be looked at and measured. */
+/** Moves whatever the Motion setting and focus are, so it can be looked at and measured. */
 export const moving = defineFixture({ render: () => <Frame moving always /> })
 
-/** As the app would show it: at rest where reduced motion is asked or the window is not focused. */
+/** As the app would show it: at rest where motion is reduced or the window is not focused. */
 export const movingWithPreferences = defineFixture({ render: () => <Frame moving /> })
 
 /** A large window's worth of canvas, in CSS pixels, for the cost measurement. */
