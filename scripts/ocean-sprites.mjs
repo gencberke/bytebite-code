@@ -1,9 +1,11 @@
-// Draws the swimmers of the ocean scene (GEN-271, prototype) as one sheet of small pictures.
+// Draws the swimmers of the ocean scene (GEN-271, GEN-272) as one sheet of small pictures.
 //
 // Each swimmer is a silhouette from above in body coordinates, like the hammerhead: s runs along
-// the body from the tail (0) to the head (1), n is lateral. A picture holds, for each point, how
-// deep in the silhouette it lies (0 outside, 255 at the thickest part), so the scene can shade a
-// swimmer denser toward its middle the way the ASCII hammerhead is shaded.
+// the body from the tail (0) to the head (1), n is lateral. A picture holds, for each point, its
+// signed distance to the outline in red (above the middle inside, below it outside) and the
+// direction out of the body there in green (along s) and blue (along n). The scene shades a
+// swimmer denser toward its middle from the distance, and draws the cells on its outline as
+// strokes that follow the outline's direction.
 //
 // Writes apps/desktop/src/assets/brand/ocean-sprites.png and
 // apps/desktop/src/components/brand/ocean-sprites.ts. Run: node scripts/ocean-sprites.mjs
@@ -17,6 +19,8 @@ const SIZE = 128
 const ORIGIN_S = -0.05
 const ORIGIN_N = -0.55
 const EXTENT = 1.1
+/** How far, in body lengths, the stored distance reaches either side of the outline. */
+const REACH = 0.25
 
 const both = (polygon) => [polygon, mirror(polygon)]
 
@@ -81,7 +85,14 @@ function fish() {
 }
 
 /** The order is the order on the sheet; the generated module names each place. */
-const swimmers = { hammerhead: silhouette(), manta: manta(), turtle: turtle(), fish: fish() }
+// The hammerhead's hammer is wider and deeper than the sketch's build, so it reads as a hammer
+// across the body at the scene's sizes rather than as an arrowhead; the body keeps its width.
+const swimmers = {
+  hammerhead: silhouette({ span: 0.22, chordScale: 1.4, eyeR: 0.014 }),
+  manta: manta(),
+  turtle: turtle(),
+  fish: fish()
+}
 
 function inside(polygon, x, y) {
   let hit = false
@@ -93,8 +104,56 @@ function inside(polygon, x, y) {
   return hit
 }
 
-/** How deep each pixel lies in the shape, from 0 outside to 255 at its thickest part. */
-function depthPicture(shape) {
+const FAR = 1e20
+
+/** Squared distance along one line to the nearest zero of `f`, in place (Felzenszwalb, Huttenlocher). */
+function transformLine(f, length, v, z, out) {
+  let k = 0
+  v[0] = 0
+  z[0] = -FAR
+  z[1] = FAR
+  for (let q = 1; q < length; q++) {
+    let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k])
+    while (s <= z[k]) {
+      k--
+      s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k])
+    }
+    k++
+    v[k] = q
+    z[k] = s
+    z[k + 1] = FAR
+  }
+  k = 0
+  for (let q = 0; q < length; q++) {
+    while (z[k + 1] < q) k++
+    out[q] = (q - v[k]) ** 2 + f[v[k]]
+  }
+}
+
+/** Exact distance, in pixels, from every pixel to the nearest pixel where `mask` equals `target`. */
+function distanceTo(mask, target) {
+  const grid = Float64Array.from(mask, (value) => (value === target ? 0 : FAR))
+  const line = new Float64Array(SIZE)
+  const out = new Float64Array(SIZE)
+  const v = new Int32Array(SIZE)
+  const z = new Float64Array(SIZE + 1)
+  for (let x = 0; x < SIZE; x++) {
+    for (let y = 0; y < SIZE; y++) line[y] = grid[y * SIZE + x]
+    transformLine(line, SIZE, v, z, out)
+    for (let y = 0; y < SIZE; y++) grid[y * SIZE + x] = out[y]
+  }
+  for (let y = 0; y < SIZE; y++) {
+    transformLine(grid.subarray(y * SIZE, (y + 1) * SIZE), SIZE, v, z, out)
+    grid.set(out, y * SIZE)
+  }
+  return grid.map(Math.sqrt)
+}
+
+/**
+ * The shape's signed distance in body lengths (positive inside) and the unit direction out of the
+ * body, along s and along n, for every pixel; and the largest distance inside.
+ */
+function distancePicture(shape) {
   const covered = new Uint8Array(SIZE * SIZE)
   for (let y = 0; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
@@ -104,31 +163,34 @@ function depthPicture(shape) {
       if (!eye && shape.polygons.some((polygon) => inside(polygon, s, n))) covered[y * SIZE + x] = 1
     }
   }
-  // Distance to the nearest pixel outside, in two sweeps: down and right, then up and left.
-  const depth = new Float32Array(SIZE * SIZE)
-  for (let i = 0; i < depth.length; i++) depth[i] = covered[i] ? 1e9 : 0
-  const at = (x, y) => (x < 0 || y < 0 || x >= SIZE || y >= SIZE ? 0 : depth[y * SIZE + x])
-  for (let y = 0; y < SIZE; y++)
-    for (let x = 0; x < SIZE; x++)
-      depth[y * SIZE + x] = Math.min(
-        depth[y * SIZE + x],
-        at(x - 1, y) + 1,
-        at(x, y - 1) + 1,
-        at(x - 1, y - 1) + Math.SQRT2,
-        at(x + 1, y - 1) + Math.SQRT2
-      )
-  for (let y = SIZE - 1; y >= 0; y--)
-    for (let x = SIZE - 1; x >= 0; x--)
-      depth[y * SIZE + x] = Math.min(
-        depth[y * SIZE + x],
-        at(x + 1, y) + 1,
-        at(x, y + 1) + 1,
-        at(x + 1, y + 1) + Math.SQRT2,
-        at(x - 1, y + 1) + Math.SQRT2
-      )
-  const deepest = depth.reduce((most, value) => Math.max(most, value), 0)
-  return Uint8Array.from(depth, (value) => Math.round((255 * value) / deepest))
+  // The outline runs between pixels, half a pixel from the centers on either side.
+  const toOutside = distanceTo(covered, 0)
+  const toInside = distanceTo(covered, 1)
+  const unit = EXTENT / SIZE
+  // Outside, the scene needs the distance and direction only within half a character cell of the
+  // outline, which for the smallest swimmer is well inside REACH; past it they are left out, so
+  // the sheet stays small.
+  const distance = Float64Array.from(covered, (inner, i) =>
+    inner ? (toOutside[i] - 0.5) * unit : -Math.min((toInside[i] - 0.5) * unit, REACH)
+  )
+  const at = (x, y) => distance[Math.min(SIZE - 1, Math.max(0, y)) * SIZE + Math.min(SIZE - 1, Math.max(0, x))]
+  const outS = new Float64Array(SIZE * SIZE)
+  const outN = new Float64Array(SIZE * SIZE)
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      // Distance grows inward, so outward is against its slope.
+      const ds = at(x - 1, y) - at(x + 1, y)
+      const dn = at(x, y - 1) - at(x, y + 1)
+      const length = Math.hypot(ds, dn)
+      if (length === 0 || distance[y * SIZE + x] <= -REACH) continue
+      outS[y * SIZE + x] = ds / length
+      outN[y * SIZE + x] = dn / length
+    }
+  }
+  return { distance, outS, outN, deepest: distance.reduce((most, value) => Math.max(most, value), 0) }
 }
+
+const byte = (unit) => Math.round(127.5 + 127.5 * Math.min(1, Math.max(-1, unit)))
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n
@@ -147,15 +209,22 @@ function chunk(type, body) {
   return out
 }
 
-/** Writes an 8-bit gray PNG. */
-function writeGray(path, width, height, pixels) {
-  const raw = Buffer.alloc((width + 1) * height)
-  for (let y = 0; y < height; y++)
-    Buffer.from(pixels.subarray(y * width, (y + 1) * width)).copy(raw, y * (width + 1) + 1)
+/** Writes an 8-bit RGB PNG from three bytes a pixel. */
+function writeRgb(path, width, height, pixels) {
+  const stride = width * 3
+  // Each row is stored as its difference from the row above (filter 2), which smooth fields
+  // compress to little.
+  const raw = Buffer.alloc((stride + 1) * height)
+  for (let y = 0; y < height; y++) {
+    raw[y * (stride + 1)] = 2
+    for (let x = 0; x < stride; x++)
+      raw[y * (stride + 1) + 1 + x] = (pixels[y * stride + x] - (y ? pixels[(y - 1) * stride + x] : 0)) & 255
+  }
   const header = Buffer.alloc(13)
   header.writeUInt32BE(width, 0)
   header.writeUInt32BE(height, 4)
   header[8] = 8
+  header[9] = 2
   writeFileSync(
     path,
     Buffer.concat([
@@ -168,16 +237,25 @@ function writeGray(path, width, height, pixels) {
 }
 
 const names = Object.keys(swimmers)
-const sheet = new Uint8Array(SIZE * names.length * SIZE)
-names.forEach((name, index) => {
-  const picture = depthPicture(swimmers[name])
-  for (let y = 0; y < SIZE; y++)
-    sheet.set(picture.subarray(y * SIZE, (y + 1) * SIZE), y * SIZE * names.length + index * SIZE)
+const width = SIZE * names.length
+const sheet = new Uint8Array(width * SIZE * 3)
+const deepest = names.map((name, index) => {
+  const picture = distancePicture(swimmers[name])
+  for (let y = 0; y < SIZE; y++) {
+    for (let x = 0; x < SIZE; x++) {
+      const from = y * SIZE + x
+      const to = (y * width + index * SIZE + x) * 3
+      sheet[to] = byte(picture.distance[from] / REACH)
+      sheet[to + 1] = byte(picture.outS[from])
+      sheet[to + 2] = byte(picture.outN[from])
+    }
+  }
+  return Number(picture.deepest.toFixed(4))
 })
 
 const assets = fileURLToPath(new URL('../apps/desktop/src/assets/brand/', import.meta.url))
 mkdirSync(assets, { recursive: true })
-writeGray(`${assets}ocean-sprites.png`, SIZE * names.length, SIZE, sheet)
+writeRgb(`${assets}ocean-sprites.png`, width, SIZE, sheet)
 
 writeFileSync(
   fileURLToPath(new URL('../apps/desktop/src/components/brand/ocean-sprites.ts', import.meta.url)),
@@ -186,8 +264,11 @@ import sheet from '@/assets/brand/ocean-sprites.png'
 
 /**
  * The ocean scene's swimmers on one sheet, each from above with its head to the right. A pixel
- * holds how deep in the silhouette it lies. \`place\` is a swimmer's place on the sheet; a picture
- * covers the body from \`originS\` along it and \`originN\` across it, over \`extent\` body lengths.
+ * holds its signed distance to the outline in red, from \`-reach\` to \`reach\` body lengths and
+ * positive inside, and the direction out of the body in green (along it) and blue (across it).
+ * \`place\` is a swimmer's place on the sheet; a picture covers the body from \`originS\` along it
+ * and \`originN\` across it, over \`extent\` body lengths. \`deepest\` is each picture's largest
+ * distance inside, in body lengths, in sheet order.
  */
 export const oceanSprites = {
   sheet,
@@ -195,8 +276,10 @@ export const oceanSprites = {
   place: { ${names.map((name, index) => `${name}: ${index}`).join(', ')} },
   originS: ${ORIGIN_S},
   originN: ${ORIGIN_N},
-  extent: ${EXTENT}
+  extent: ${EXTENT},
+  reach: ${REACH},
+  deepest: [${deepest.join(', ')}]
 } as const
 `
 )
-console.log(`${names.join(', ')}: ${SIZE * names.length}×${SIZE}`)
+console.log(`${names.join(', ')}: ${width}×${SIZE}, deepest ${deepest.join(', ')}`)

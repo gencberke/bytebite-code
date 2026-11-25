@@ -14,6 +14,7 @@ export type NewSessionDemoProps = {
   open?: 'project' | 'provider' | 'workspace' | 'base-branch'
   workspace?: WorkspaceChoice
   art?: ReactNode
+  backdrop?: ReactNode
 }
 
 export function NewSessionDemo(props: NewSessionDemoProps) {
@@ -24,6 +25,7 @@ export function NewSessionDemo(props: NewSessionDemoProps) {
     <NewSessionLaunch
       location={location}
       art={props.art}
+      backdrop={props.backdrop}
       composer={
         <ComposerDemo
           placeholder={newSessionPlaceholder}

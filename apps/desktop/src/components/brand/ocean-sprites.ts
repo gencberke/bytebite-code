@@ -3,8 +3,11 @@ import sheet from '@/assets/brand/ocean-sprites.png'
 
 /**
  * The ocean scene's swimmers on one sheet, each from above with its head to the right. A pixel
- * holds how deep in the silhouette it lies. `place` is a swimmer's place on the sheet; a picture
- * covers the body from `originS` along it and `originN` across it, over `extent` body lengths.
+ * holds its signed distance to the outline in red, from `-reach` to `reach` body lengths and
+ * positive inside, and the direction out of the body in green (along it) and blue (across it).
+ * `place` is a swimmer's place on the sheet; a picture covers the body from `originS` along it
+ * and `originN` across it, over `extent` body lengths. `deepest` is each picture's largest
+ * distance inside, in body lengths, in sheet order.
  */
 export const oceanSprites = {
   sheet,
@@ -12,5 +15,7 @@ export const oceanSprites = {
   place: { hammerhead: 0, manta: 1, turtle: 2, fish: 3 },
   originS: -0.05,
   originN: -0.55,
-  extent: 1.1
+  extent: 1.1,
+  reach: 0.25,
+  deepest: [0.0887, 0.2814, 0.1834, 0.1074]
 } as const

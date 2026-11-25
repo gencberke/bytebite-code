@@ -168,6 +168,7 @@
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
+  --color-ocean-water: var(--ocean-water);
   --color-scrim: var(--scrim);
   /*
    * Motion (STYLEGUIDE, Motion). Every `transition-*` utility takes the fast step and the
@@ -238,6 +239,8 @@
   /* The ink of the ASCII hammerhead (ascii-art): dark glyphs read stronger on white. */
   --ascii-hero-mix: 10%;
   --ascii-mark-mix: 72%;
+  /* The light on the ocean scene's water (GEN-271): its one color, an identity exception. */
+  --ocean-water: #1a669e;
   /*
    * Chart inks (the Usage page's series and token types): steps of the text color, so a chart
    * stays monochrome in every theme. The first is the text color itself.
@@ -355,6 +358,7 @@
   --chat-content-max-width: 46rem;
   --ascii-hero-mix: 14%;
   --ascii-mark-mix: 78%;
+  --ocean-water: #6bb3e6;
   --inset-mix: 5%;
   /*
    * Raised a clear step above the panel (#1b1b1b) and above an inset well on it (about #262626),

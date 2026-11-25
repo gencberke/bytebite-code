@@ -11,18 +11,29 @@ type NewSessionLaunchProps = {
   notice?: ReactNode
   /** The drawing above the greeting. Defaults to the ASCII hammerhead. */
   art?: ReactNode
+  /** What fills the canvas behind everything. Defaults to the glow and its dot grid. */
+  backdrop?: ReactNode
 }
 
 export const newSessionPlaceholder = 'Describe a task or ask a question'
 
 /** The New session canvas. The composer owns the launch choices in its capsules. */
-export function NewSessionLaunch({ location, composer, gitKnown = true, notice, art }: NewSessionLaunchProps) {
+export function NewSessionLaunch({
+  location,
+  composer,
+  gitKnown = true,
+  notice,
+  art,
+  backdrop
+}: NewSessionLaunchProps) {
   return (
     <div
       data-slot="new-session"
       className="relative isolate flex min-h-0 flex-1 flex-col overflow-y-auto px-3 text-chat-foreground"
     >
-      <div aria-hidden="true" className="new-session-glow pointer-events-none absolute inset-0 -z-10" />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
+        {backdrop ?? <div className="new-session-glow size-full" />}
+      </div>
       <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center gap-8 pt-12 pb-24">
         {art ?? <HammerheadArt size="hero" className="-mb-2 max-w-full self-center overflow-hidden" />}
         <div className="flex flex-col items-center gap-1 text-center">

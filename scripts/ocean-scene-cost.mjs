@@ -1,4 +1,4 @@
-// Measures what the ocean scene (GEN-271, prototype) costs while it is on screen, in headless
+// Measures what the ocean scene (GEN-271, GEN-272, prototype) costs while it is on screen, in headless
 // Chrome: how busy the page's main thread is and how much processor time the page and the GPU
 // process take, for the still scene and the moving one.
 //
@@ -116,10 +116,7 @@ try {
       gpu: processor('GPU')
     }
   }
-  const frames = () =>
-    evaluate(
-      `Number(/frame (\\d+)/.exec(document.querySelector('[data-slot=ocean-readout]')?.textContent ?? '')?.[1] ?? 0)`
-    )
+  const frames = () => evaluate(`Number(document.querySelector('[data-slot=ocean-readout]')?.dataset.frames ?? 0)`)
 
   for (const state of STATES) {
     await page('Page.navigate', {
