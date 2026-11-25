@@ -1,61 +1,89 @@
-// Icon compositions (pending, GEN-271, plan step 8): the bold hammerhead from the icon's own build,
-// posed on ByteBite's centerlines and fitted inside the macOS icon tile, as foreground layers in
-// the same form as today's Solid icon (hammerhead-sketches.mjs). Writes
+// Icon compositions (pending, GEN-271, plan step 8): today's Solid icon pose, the bold hammerhead
+// entering from the right with its head left of center, drawn in characters large enough to read
+// as characters on the tile (owner, 2026-11-26). One grid per density, covering the macOS tile
+// (824 units inside the 1024 canvas), shaded by depth so the body reads as volume. Writes
 // apps/desktop/src/components/brand/icon-compositions.ts. Run: node scripts/icon-compositions.mjs
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { fit } from './ascii-raster.mjs'
+import { inside } from './ascii-raster.mjs'
 import { pose, silhouette } from './hammerhead-silhouette.mjs'
 
-/** The icon canvas and the tile inside it (macOS: an 824 unit square centered in 1024). */
-const S = 1024
+/** The tile in canvas units (world y up; the tile is centered, so the same box either way). */
+const TILE = { x0: 100, y0: 100, size: 824 }
+/** Characters across the tile for each density, and the ramp from faint to dense ink. */
+const DENSITIES = { coarse: 14, medium: 18, fine: 24 }
+const RAMP = '+*#%@'
+
+// The Solid icon's own build and pose (hammerhead-sketches.mjs).
 const bold = silhouette({ span: 0.2, chordScale: 1.45, bodyScale: 1.25, eyeR: 0.02 })
+const probe = pose(bold, { flip: true, scale: 1500, at: [0, 0] })
+const mid = [(probe.eyes[0].x + probe.eyes[1].x) / 2, (probe.eyes[0].y + probe.eyes[1].y) / 2]
+const solid = pose(bold, { flip: true, scale: 1500, at: [400 - mid[0], 512 - mid[1]] })
 
-/**
- * Each composition: the centerline and turn of the pose, and the square it is fitted into, as its
- * middle and its side in canvas units. A side above the tile's 824 lets the body leave the tile.
- */
-const compositions = {
-  // The Turn sketch's arc, whole: the icon and the New session mark become one drawing.
-  turn: { line: 'turn', angle: -0.6, middle: [512, 520], side: 780 },
-  // A tight circle, nose near the tail: a closed badge that holds its shape at 16 px.
-  circle: { line: 'circle', angle: -3.2, middle: [512, 512], side: 640 },
-  // Rising toward the reader: the hammer is a broad T across the tile, the body falls away below.
-  rise: { line: 'rise', angle: 1.25, middle: [512, 470], side: 760 }
-}
+const covered = (x, y) => solid.polygons.some((polygon) => inside(polygon, x, y))
 
-function layers({ line, angle, middle, side }) {
-  const posed = pose(bold, { line, angle })
-  const [x0, y0, x1, y1] = fit(posed, 0)
-  const scale = side / Math.max(x1 - x0, y1 - y0)
-  const cx = (x0 + x1) / 2
-  const cy = (y0 + y1) / 2
-  // Into canvas units, y down.
-  const at = ([x, y]) => [middle[0] + (x - cx) * scale, middle[1] - (y - cy) * scale]
-  const point = ([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`
-  const path = (polygon) => `M${polygon.map((p) => point(at(p))).join('L')}Z`
-  const circle = ({ x, y, r }) => {
-    const points = []
-    for (let k = 0; k < 32; k++)
-      points.push([x + r * Math.cos((2 * Math.PI * k) / 32), y + r * Math.sin((2 * Math.PI * k) / 32)])
-    return path(points)
+function grid(cols) {
+  const cw = TILE.size / cols
+  const ch = cw * 2
+  const rows = Math.floor(TILE.size / ch)
+  // Rows are centered in the tile; the half row left over is split above and below.
+  const top = TILE.y0 + TILE.size - (TILE.size - rows * ch) / 2
+  const sub = [0.2, 0.5, 0.8]
+  const coverage = []
+  for (let r = 0; r < rows; r++) {
+    const row = []
+    for (let c = 0; c < cols; c++) {
+      let hits = 0
+      for (const u of sub) for (const v of sub) if (covered(TILE.x0 + (c + u) * cw, top - (r + v) * ch)) hits++
+      row.push(hits / 9)
+    }
+    coverage.push(row)
   }
-  const paths = posed.polygons.map(path)
-  // The head (polygon 1) carries the eyes as even-odd holes, as in today's icon.
-  return { parts: paths.filter((_, index) => index !== 1), head: paths[1] + posed.eyes.map(circle).join('') }
+  // Depth: distance to the nearest empty cell or the tile's edge, so the body reads as volume
+  // and the parts that run off the tile stay dense.
+  const empty = []
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) if (coverage[r][c] < 0.5) empty.push([c * cw, r * ch])
+  let deepest = 0
+  const depth = coverage.map((row, r) =>
+    row.map((value, c) => {
+      if (value < 0.5) return 0
+      let best = Infinity
+      for (const [x, y] of empty) best = Math.min(best, Math.hypot(x - c * cw, y - r * ch))
+      deepest = Math.max(deepest, best)
+      return best
+    })
+  )
+  const lines = coverage.map((row, r) =>
+    row
+      .map((value, c) => {
+        const x = TILE.x0 + (c + 0.5) * cw
+        const y = top - (r + 0.5) * ch
+        if (
+          solid.eyes.some((eye) => Math.hypot(eye.x - x, (eye.y - y) / 2) < Math.max(eye.r * 1.4, cw * 0.4)) &&
+          value > 0.3
+        )
+          return 'o'
+        if (value < 0.3) return ' '
+        const level = value * (0.3 + 0.7 * (depth[r][c] / deepest) ** 0.5)
+        return RAMP[Math.max(0, Math.min(RAMP.length - 1, Math.round(level * (RAMP.length - 1))))]
+      })
+      .join('')
+  )
+  return { cols, top: TILE.y0 + (TILE.size - rows * ch) / 2, rows: lines }
 }
 
-const drawn = Object.fromEntries(Object.entries(compositions).map(([name, c]) => [name, layers(c)]))
+const drawn = Object.fromEntries(Object.entries(DENSITIES).map(([name, cols]) => [name, grid(cols)]))
 
 writeFileSync(
   fileURLToPath(new URL('../apps/desktop/src/components/brand/icon-compositions.ts', import.meta.url)),
   `// Generated by scripts/icon-compositions.mjs. Do not edit by hand.
 
 /**
- * Icon compositions beside today's Solid icon (pending, GEN-271), each a foreground layer on a
- * ${S} unit, y-down canvas: the parts, and the head with its eyes as even-odd holes.
+ * Today's Solid icon pose drawn in characters (pending, GEN-271), one grid per density: \`cols\`
+ * characters across the 824 unit macOS tile of the 1024 unit canvas, rows of characters twice as
+ * tall as wide starting \`top\` units down, from the top row.
  */
 export const iconCompositions = ${JSON.stringify(drawn, null, 2)} as const
 `
 )
-console.log(Object.keys(drawn).join(', '))
+for (const [name, { rows }] of Object.entries(drawn)) console.log(`\n${name}\n${rows.join('\n')}`)

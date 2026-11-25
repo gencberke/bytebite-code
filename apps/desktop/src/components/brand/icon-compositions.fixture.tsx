@@ -1,16 +1,95 @@
-// Design (pending, GEN-271, plan step 8): icon compositions beside today's Solid icon, from the same
-// bold silhouette posed as ByteBite's Turn, Circle and Rise (scripts/icon-compositions.mjs). The
-// owner keeps today's or picks one; a chosen icon is checked once in the real Dock.
+// Design (pending, GEN-271, plan step 8): the app icon as today's Solid pose drawn in characters
+// (scripts/icon-compositions.mjs), in three densities beside the Solid icon. The owner keeps today's
+// or picks one; a chosen icon has its characters turned into outlines for the icon's layers and is
+// checked once in the real Dock.
+import { useId } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { appearanceNames, IconAppearanceSheet, type IconLayers, LayeredIcon } from '@/fixtures/macos-icon-appearances'
+import {
+  type Appearance,
+  appearanceNames,
+  IconAppearanceSheet,
+  LayeredIcon,
+  looks,
+  tileBox
+} from '@/fixtures/macos-icon-appearances'
 import { hammerheadLayers } from './hammerhead-sketches'
 import { iconCompositions } from './icon-compositions'
 
-const candidates: { name: string; layers: IconLayers }[] = [
-  { name: 'Solid (today)', layers: hammerheadLayers },
-  { name: 'Turn', layers: iconCompositions.turn },
-  { name: 'Circle', layers: iconCompositions.circle },
-  { name: 'Rise', layers: iconCompositions.rise }
+type Density = keyof typeof iconCompositions
+
+/** The tile's width in canvas units, and a mono character's advance for its size. */
+const TILE = 824
+const ADVANCE = 0.6
+
+/** The Solid pose in characters on its tile, painted as `appearance` paints it. */
+function CharacterIcon({ density, appearance, size }: { density: Density; appearance: Appearance; size: number }) {
+  const id = useId()
+  const look = looks[appearance]
+  const { cols, top, rows } = iconCompositions[density]
+  const cell = TILE / cols
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <div className="absolute" style={{ ...tileBox(size), ...look.tile }} />
+      <svg
+        viewBox="0 0 1024 1024"
+        className="absolute inset-0 font-mono"
+        width={size}
+        height={size}
+        role="img"
+        aria-label={`ByteBite Code icon in characters, ${appearanceNames[appearance]}`}
+      >
+        <defs>
+          <clipPath id={`${id}-clip`}>
+            <rect x={100} y={100} width={824} height={824} rx={185} />
+          </clipPath>
+          <linearGradient id={`${id}-fill`} gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="924">
+            <stop offset="0%" stopColor={look.top} />
+            <stop offset="100%" stopColor={look.bottom} />
+          </linearGradient>
+          {look.shadow ? (
+            <filter id={`${id}-shadow`} x="-20%" y="-20%" width="140%" height="140%">
+              <feDropShadow dx="0" dy="10" stdDeviation="10" floodColor={look.shadow} />
+            </filter>
+          ) : null}
+        </defs>
+        <g
+          clipPath={`url(#${id}-clip)`}
+          fill={`url(#${id}-fill)`}
+          filter={look.shadow ? `url(#${id}-shadow)` : undefined}
+          fontSize={cell / ADVANCE}
+          fontWeight={700}
+        >
+          {rows.map((row, index) => (
+            <text
+              key={index}
+              x={100}
+              y={top + (index + 0.78) * cell * 2}
+              textLength={TILE}
+              lengthAdjust="spacingAndGlyphs"
+              xmlSpace="preserve"
+            >
+              {row}
+            </text>
+          ))}
+        </g>
+      </svg>
+    </div>
+  )
+}
+
+const candidates = [
+  {
+    name: 'Solid (today)',
+    icon: (appearance: Appearance, size: number) => (
+      <LayeredIcon layers={hammerheadLayers} appearance={appearance} size={size} />
+    )
+  },
+  ...(['coarse', 'medium', 'fine'] as const).map((density) => ({
+    name: `Characters, ${iconCompositions[density].cols} across`,
+    icon: (appearance: Appearance, size: number) => (
+      <CharacterIcon density={density} appearance={appearance} size={size} />
+    )
+  }))
 ]
 
 const appearances = ['default', 'clearDark', 'tinted'] as const
@@ -23,12 +102,12 @@ export const sideBySide = defineFixture({
         <section key={appearance} className="flex flex-col gap-3">
           <h3 className="text-xs text-chat-foreground-faint">{appearanceNames[appearance]}</h3>
           <div className="grid grid-cols-4 gap-4">
-            {candidates.map(({ name, layers }) => (
+            {candidates.map(({ name, icon }) => (
               <figure key={name} className="flex flex-col items-center gap-2">
                 <div className="flex items-end gap-3">
-                  <LayeredIcon layers={layers} appearance={appearance} size={128} />
-                  <LayeredIcon layers={layers} appearance={appearance} size={64} />
-                  <LayeredIcon layers={layers} appearance={appearance} size={32} />
+                  {icon(appearance, 128)}
+                  {icon(appearance, 64)}
+                  {icon(appearance, 32)}
                 </div>
                 <figcaption className="text-xs text-chat-foreground-faint">{name}</figcaption>
               </figure>
@@ -40,26 +119,10 @@ export const sideBySide = defineFixture({
   )
 })
 
-export const turnInTheDock = defineFixture({
+export const mediumInTheDock = defineFixture({
   render: () => (
     <IconAppearanceSheet
-      icon={(appearance, size) => <LayeredIcon layers={iconCompositions.turn} appearance={appearance} size={size} />}
-    />
-  )
-})
-
-export const circleInTheDock = defineFixture({
-  render: () => (
-    <IconAppearanceSheet
-      icon={(appearance, size) => <LayeredIcon layers={iconCompositions.circle} appearance={appearance} size={size} />}
-    />
-  )
-})
-
-export const riseInTheDock = defineFixture({
-  render: () => (
-    <IconAppearanceSheet
-      icon={(appearance, size) => <LayeredIcon layers={iconCompositions.rise} appearance={appearance} size={size} />}
+      icon={(appearance, size) => <CharacterIcon density="medium" appearance={appearance} size={size} />}
     />
   )
 })
