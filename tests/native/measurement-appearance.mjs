@@ -24,6 +24,7 @@ import { until } from './codex-app.mjs'
 
 const LABELS = { off: 'Off', translucent: 'Translucent', liquidGlass: 'Liquid Glass' }
 const MODES = { light: 'Light', dark: 'Dark' }
+const MOTIONS = { full: 'Full', reduced: 'Reduced', system: 'System' }
 
 /**
  * Diagnostic page states for `SPHYRNA_MEASURE_PAGE` (GEN-228), applied after the
@@ -72,6 +73,9 @@ function requested() {
   const mode = process.env.SPHYRNA_MEASURE_MODE
   if (mode !== undefined && !Object.hasOwn(MODES, mode))
     throw new Error(`SPHYRNA_MEASURE_MODE must be light or dark, not '${mode}'`)
+  const motion = process.env.SPHYRNA_MEASURE_MOTION
+  if (motion !== undefined && !Object.hasOwn(MOTIONS, motion))
+    throw new Error(`SPHYRNA_MEASURE_MOTION must be full, reduced or system, not '${motion}'`)
   const page = process.env.SPHYRNA_MEASURE_PAGE
   if (page !== undefined && !Object.hasOwn(PAGE_PROBES, page))
     throw new Error(`SPHYRNA_MEASURE_PAGE must be one of ${Object.keys(PAGE_PROBES).join(', ')}, not '${page}'`)
@@ -81,6 +85,7 @@ function requested() {
   return {
     translucency: translucency ?? null,
     mode: mode ?? null,
+    motion: motion ?? null,
     windowSize: size ?? null,
     backdrop: process.env.SPHYRNA_MEASURE_BACKDROP ?? null,
     windowMaterial: process.env.SPHYRNA_MEASURE_WINDOW_MATERIAL ?? null,
@@ -109,6 +114,7 @@ async function windowOpaque(app) {
 async function observed(app) {
   const page = await app.browser.execute(() => ({
     root: document.documentElement.dataset.windowMaterial ?? 'off',
+    motion: document.documentElement.dataset.motion ?? null,
     dark: document.documentElement.classList.contains('dark'),
     translucentSidebar: document.querySelector('[data-slot="app-shell"]')?.hasAttribute('data-translucent-sidebar'),
     composerGlass: document.querySelector('[data-slot="app-shell"]')?.hasAttribute('data-composer-glass'),
@@ -195,11 +201,12 @@ export async function applyMeasuredAppearance(app) {
       `${group} ${label} saved`
     )
   }
-  if (wanted.translucency || wanted.mode) {
+  if (wanted.translucency || wanted.mode || wanted.motion) {
     await browser.$('button[aria-label="Settings"]').click()
     await browser.$('[data-slot="settings-page"]').waitForDisplayed()
     await browser.$('aside[aria-label="Settings pages"]').$('button=Appearance').click()
     if (wanted.mode) await choose('Theme', MODES[wanted.mode])
+    if (wanted.motion) await choose('Motion', MOTIONS[wanted.motion])
     if (wanted.translucency) await choose('Transparency', LABELS[wanted.translucency])
     await browser.$('button[aria-label="Close settings"]').click()
     await browser.$('button[aria-label="Close settings"]').waitForExist({ reverse: true })
@@ -247,6 +254,13 @@ export async function applyMeasuredAppearance(app) {
   if (wanted.translucency) {
     assert.equal(seen.root, wanted.translucency, 'the page root shows the requested transparency')
     assert.equal(seen.translucentSidebar, wanted.translucency !== 'off', 'the shell follows the transparency')
+  }
+  if (wanted.motion) {
+    assert.equal(
+      seen.motion,
+      wanted.motion === 'system' ? null : wanted.motion,
+      'the page root shows the requested motion setting'
+    )
   }
   if (wanted.mode) assert.equal(seen.dark, wanted.mode === 'dark', 'the page root shows the requested mode')
   if (wanted.backdrop === 'none') assert.equal(seen.backdropFilters, 0, 'no element keeps a backdrop-filter')

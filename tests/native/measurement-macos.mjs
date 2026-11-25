@@ -12,6 +12,8 @@ export async function macCounters(workspace) {
     'clang',
     '-fobjc-arc',
     '-framework',
+    'CoreGraphics',
+    '-framework',
     'Foundation',
     '-framework',
     'IOKit',

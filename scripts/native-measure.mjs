@@ -144,6 +144,7 @@ const record = {
     [
       'SPHYRNA_MEASURE_TRANSLUCENCY',
       'SPHYRNA_MEASURE_MODE',
+      'SPHYRNA_MEASURE_MOTION',
       'SPHYRNA_MEASURE_BACKDROP',
       'SPHYRNA_MEASURE_WINDOW_MATERIAL',
       'SPHYRNA_MEASURE_WINDOW_SHADOW',
@@ -152,7 +153,9 @@ const record = {
       'SPHYRNA_MEASURE_PAGE',
       'SPHYRNA_MEASURE_FRAMES',
       'SPHYRNA_MEASURE_WINDOW_SIZE',
-      'SPHYRNA_MEASURE_REPLY'
+      'SPHYRNA_MEASURE_REPLY',
+      'SPHYRNA_MEASURE_IDLE_SECONDS',
+      'SPHYRNA_MEASURE_BRACKET_SECONDS'
     ]
       .filter((name) => process.env[name] !== undefined)
       .map((name) => [name, process.env[name]])

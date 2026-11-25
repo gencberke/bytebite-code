@@ -7,6 +7,7 @@
 import { controls } from './measurement-controls.mjs'
 import { idleWindow } from './measurement-idle-window.mjs'
 import { largeDiff } from './measurement-diff.mjs'
+import { sidePanelMarkdown } from './measurement-markdown-panel.mjs'
 import { memory } from './measurement-memory.mjs'
 import { navigation } from './measurement-navigation.mjs'
 import { shortReply } from './measurement-short-reply.mjs'
@@ -105,6 +106,13 @@ export const WORKLOADS = {
     measures: 'Open, scroll and close the 10,003-row Work diff three times, then observe WebContent RSS for 10 seconds',
     stores: [],
     parts: [/^diff\.(coldOpenToShownMs|reopenToShownMs|longestScrollFrameMs)$/]
+  },
+  'side-panel-markdown': {
+    run: sidePanelMarkdown,
+    measures:
+      'Idle attached Codex runtime + large Markdown file open, Preview toggle (+4 s tail), scroll, focus/Changes tab churn, and close memory settle',
+    stores: [],
+    parts: [/^markdown\.\w+\.durationMs$/]
   }
 }
 

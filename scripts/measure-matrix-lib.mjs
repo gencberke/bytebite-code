@@ -1,0 +1,365 @@
+/**
+ * Declarative performance & ablation matrix definitions and helpers.
+ *
+ * HOW TO MAINTAIN THIS REGISTRY WHEN FEATURES CHANGE:
+ * - Adding a feature or ablation: append one entry to `MATRIX_CASES` below with a
+ *   unique `id`, logical `group`, `tags`, `workload` (must exist in
+ *   `tests/native/measurement-workloads.mjs`), and `env` overrides.
+ * - Retiring a feature: remove its entry (or temporarily set `enabled: false` with a
+ *   reason comment) so `pnpm native:matrix --group ...` stays truthful.
+ * - Adding a new workload: create `tests/native/measurement-<feature>.mjs`, register
+ *   it in `tests/native/measurement-workloads.mjs`, then reference it here.
+ */
+
+/**
+ * Permanent, dynamic performance case registry.
+ * Each case maps directly onto `scripts/native-measure.mjs` + `SPHYRNA_MEASURE_*`.
+ */
+export const MATRIX_CASES = [
+  // ── Appearance & Window Material Ablations ────────────────────────────────
+  {
+    id: 'idle-off-full',
+    group: 'appearance',
+    tags: ['idle', 'gpu', 'baseline'],
+    workload: 'idle-window',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'off', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: 'Opaque baseline window at rest with default Full motion',
+    enabled: true
+  },
+  {
+    id: 'idle-translucent-full',
+    group: 'appearance',
+    tags: ['idle', 'gpu', 'translucency'],
+    workload: 'idle-window',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'translucent', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: 'Translucent (NSVisualEffectView) window at rest with Full motion',
+    enabled: true
+  },
+  {
+    id: 'idle-glass-full',
+    group: 'appearance',
+    tags: ['idle', 'gpu', 'glass'],
+    workload: 'idle-window',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'liquidGlass', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: 'Liquid Glass (NSGlassEffectView) window at rest with Full motion',
+    enabled: true
+  },
+  {
+    id: 'idle-glass-reduced',
+    group: 'appearance',
+    tags: ['idle', 'gpu', 'glass', 'motion'],
+    workload: 'idle-window',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'liquidGlass', SPHYRNA_MEASURE_MOTION: 'reduced' },
+    description: 'Liquid Glass window at rest with Reduced motion (isolates animation cost)',
+    enabled: true
+  },
+  {
+    id: 'idle-glass-nobackdrop',
+    group: 'appearance',
+    tags: ['idle', 'gpu', 'glass', 'ablation'],
+    workload: 'idle-window',
+    env: {
+      SPHYRNA_MEASURE_TRANSLUCENCY: 'liquidGlass',
+      SPHYRNA_MEASURE_MOTION: 'full',
+      SPHYRNA_MEASURE_BACKDROP: 'none'
+    },
+    description: 'Liquid Glass with Full motion and CSS backdrop-filter stripped (isolates composer blur)',
+    enabled: true
+  },
+
+  // ── Side Panel, Markdown Preview & Idle Runtime Journey ───────────────────
+  {
+    id: 'markdown-panel-off',
+    group: 'markdown',
+    tags: ['markdown', 'memory', 'idle-runtime', 'side-panel'],
+    workload: 'side-panel-markdown',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'off', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: 'Attached idle Codex runtime + large Markdown source/preview/scroll/focus/close in Off mode',
+    enabled: true
+  },
+  {
+    id: 'markdown-panel-glass',
+    group: 'markdown',
+    tags: ['markdown', 'memory', 'glass', 'side-panel'],
+    workload: 'side-panel-markdown',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'liquidGlass', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: 'Attached idle Codex runtime + large Markdown source/preview/scroll/focus/close in Liquid Glass',
+    enabled: true
+  },
+
+  // ── Core App Health (Streaming, Navigation, Memory) ───────────────────────
+  {
+    id: 'short-reply-off',
+    group: 'core',
+    tags: ['streaming', 'cpu', 'baseline'],
+    workload: 'short-reply',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'off', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: 'Short streamed reply CPU, RSS and frame cadence in Off mode',
+    enabled: true
+  },
+  {
+    id: 'short-reply-glass',
+    group: 'core',
+    tags: ['streaming', 'cpu', 'glass'],
+    workload: 'short-reply',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'liquidGlass', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: 'Short streamed reply CPU, RSS and frame cadence in Liquid Glass',
+    enabled: true
+  },
+  {
+    id: 'memory-large-output',
+    group: 'core',
+    tags: ['memory', 'timeline'],
+    workload: 'memory',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'off', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: '5 MiB command output open/close 5x and 60 s memory return',
+    enabled: true
+  }
+]
+
+export const MATRIX_GROUPS = [...new Set(MATRIX_CASES.map((entry) => entry.group))]
+export const MATRIX_TAGS = [...new Set(MATRIX_CASES.flatMap((entry) => entry.tags))]
+
+export const MATRIX_USAGE = [
+  'Usage: pnpm native:matrix [--group <all|appearance|markdown|core>] [--tag <tag>] [--case <id1,id2>]',
+  '                          [--runs <1-10>] [--idle-seconds <n>] [--bracket-seconds <n>] [--build]',
+  '       pnpm native:matrix --list',
+  '       pnpm native:matrix --dry-run [selection options]',
+  '       pnpm native:matrix --compare <runDirA> <runDirB>'
+].join('\n')
+
+const SWITCHES = new Set(['--list', '--dry-run', '--build'])
+const VALUE_OPTIONS = new Set(['--group', '--tag', '--case', '--runs', '--idle-seconds', '--bracket-seconds'])
+
+/**
+ * Strictly validate CLI arguments before touching any build or opening any window.
+ * Unknown flags, merged shell words, duplicate options, or empty selections throw.
+ */
+export function parseMatrixArguments(argv, cases = MATRIX_CASES) {
+  const activeCases = cases.filter((entry) => entry.enabled !== false)
+  const flags = new Set()
+  const values = {}
+  let compare = null
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg === '--compare') {
+      if (compare) throw new Error('--compare was given more than once')
+      const a = argv[i + 1]
+      const b = argv[i + 2]
+      if (!a || a.startsWith('-') || !b || b.startsWith('-'))
+        throw new Error('--compare needs two run directories: --compare <runDirA> <runDirB>')
+      compare = [a, b]
+      i += 2
+      continue
+    }
+    if (SWITCHES.has(arg)) {
+      flags.add(arg)
+      continue
+    }
+    if (VALUE_OPTIONS.has(arg)) {
+      const value = argv[i + 1]
+      if (value === undefined || value === '' || value.startsWith('-'))
+        throw new Error(`${arg} needs a value${value === undefined ? '' : `, not '${value}'`}`)
+      if (arg in values) throw new Error(`${arg} was given more than once`)
+      values[arg] = value
+      i += 1
+      continue
+    }
+    throw new Error(`Unknown argument '${arg}'`)
+  }
+
+  if (compare && (flags.size > 0 || Object.keys(values).length > 0))
+    throw new Error('--compare cannot be combined with execution or selection flags')
+  if (flags.has('--list') && (flags.has('--build') || Object.keys(values).length > 0))
+    throw new Error('--list takes no other options')
+
+  const runsRaw = values['--runs'] ?? '1'
+  const runs = Number(runsRaw)
+  if (!/^\d+$/.test(runsRaw) || runs < 1 || runs > 10)
+    throw new Error(`--runs needs a whole number from 1 to 10, not '${runsRaw}'`)
+
+  const parseSeconds = (flag) => {
+    if (!(flag in values)) return undefined
+    const raw = values[flag]
+    const n = Number(raw)
+    if (!/^\d+$/.test(raw) || n < 2 || n > 600)
+      throw new Error(`${flag} needs a whole number of seconds from 2 to 600, not '${raw}'`)
+    return n
+  }
+  const idleSeconds = parseSeconds('--idle-seconds')
+  const bracketSeconds = parseSeconds('--bracket-seconds')
+
+  const groups = [...new Set(activeCases.map((entry) => entry.group))]
+  const tags = [...new Set(activeCases.flatMap((entry) => entry.tags))]
+  const byId = new Map(activeCases.map((entry) => [entry.id, entry]))
+
+  let selected = activeCases
+  if (values['--case']) {
+    const requestedIds = values['--case']
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (!requestedIds.length) throw new Error('--case needs at least one case id')
+    selected = requestedIds.map((id) => {
+      const found = byId.get(id)
+      if (!found) throw new Error(`Unknown case '${id}'. Available: ${activeCases.map((c) => c.id).join(', ')}`)
+      return found
+    })
+  } else {
+    if (values['--group'] && values['--group'] !== 'all') {
+      if (!groups.includes(values['--group']))
+        throw new Error(`Unknown group '${values['--group']}'. Available: all, ${groups.join(', ')}`)
+      selected = selected.filter((entry) => entry.group === values['--group'])
+    }
+    if (values['--tag']) {
+      if (!tags.includes(values['--tag']))
+        throw new Error(`Unknown tag '${values['--tag']}'. Available: ${tags.join(', ')}`)
+      selected = selected.filter((entry) => entry.tags.includes(values['--tag']))
+    }
+  }
+
+  if (!selected.length) throw new Error('Selection matched zero enabled cases')
+
+  return {
+    list: flags.has('--list'),
+    dryRun: flags.has('--dry-run'),
+    build: flags.has('--build'),
+    compare,
+    runs,
+    idleSeconds,
+    bracketSeconds,
+    selected
+  }
+}
+
+/**
+ * Inspect a `ps -axo pid,pcpu,comm` table for known GPU/CPU measurement contaminants
+ * (screen capture, Computer Use, or heavy unrelated processes).
+ */
+export function detectDesktopNoise(psOutput, { cpuThreshold = 25 } = {}) {
+  const contaminants = []
+  const heavy = []
+  for (const line of psOutput.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    const match = /^(\d+)\s+([\d.]+)\s+(.+)$/.exec(trimmed)
+    if (!match) continue
+    const pid = Number(match[1])
+    const cpu = Number(match[2])
+    const command = match[3]
+    const base = command.split('/').at(-1) ?? command
+    if (/^(replayd|screencapture|SkyComputerUseService)$/i.test(base)) {
+      contaminants.push({ pid, cpu, name: base })
+    } else if (cpu >= cpuThreshold && !/^(WindowServer|kernel_task|sphyrna-desktop|ByteBite Code)$/i.test(base)) {
+      heavy.push({ pid, cpu, name: base })
+    }
+  }
+  return {
+    clean: contaminants.length === 0 && heavy.length === 0,
+    contaminants,
+    heavy: heavy.sort((a, b) => b.cpu - a.cpu).slice(0, 5)
+  }
+}
+
+const fmt = (value, digits = 1) => (Number.isFinite(value) ? value.toFixed(digits) : '-')
+const mib = (bytes) => (Number.isFinite(bytes) ? `${(bytes / 1024 / 1024).toFixed(1)} MiB` : '-')
+
+/** Build a readable Markdown comparison report for a completed matrix run. */
+export function formatMatrixReport(matrix) {
+  const lines = [
+    `# Performance Matrix Report`,
+    '',
+    `- **Created:** ${matrix.createdAt}`,
+    `- **Commit:** \`${matrix.source?.commit?.slice(0, 8) ?? 'unknown'}\` (uncommitted files: ${matrix.source?.uncommittedFiles ?? '?'})`,
+    `- **Machine:** ${matrix.machine?.model ?? 'unknown'} · macOS ${matrix.machine?.macos ?? '?'} · ${matrix.machine?.cpus ?? '?'} cores`,
+    `- **Desktop noise check:** ${matrix.noise?.clean ? 'clean (no screen capture / Computer Use / heavy background apps)' : 'NOISY — see details below'}`
+  ]
+  if (matrix.noise && !matrix.noise.clean) {
+    if (matrix.noise.contaminants.length)
+      lines.push(
+        `  - Contaminants: ${matrix.noise.contaminants.map((c) => `${c.name} (pid ${c.pid}, ${c.cpu}% CPU)`).join(', ')}`
+      )
+    if (matrix.noise.heavy.length)
+      lines.push(
+        `  - Heavy background processes: ${matrix.noise.heavy.map((h) => `${h.name} (${h.cpu}% CPU)`).join(', ')}`
+      )
+  }
+
+  const idleCases = matrix.cases.filter((c) => c.workload === 'idle-window')
+  if (idleCases.length) {
+    lines.push(
+      '',
+      '## Appearance & Idle Window Ablation',
+      '',
+      '| Case | Status | GPU closed -> open (delta) | Host CPU (ms/s) | Host wakes/s | WebContent (ms/s / footprint) | WebKit.GPU (ms/s / footprint) | HID resets |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- |'
+    )
+    for (const c of idleCases) {
+      const m = c.metrics ?? {}
+      const closed =
+        Number.isFinite(m['idle.closedBefore.deviceGpuPercent']) &&
+        Number.isFinite(m['idle.closedAfter.deviceGpuPercent'])
+          ? (m['idle.closedBefore.deviceGpuPercent'] + m['idle.closedAfter.deviceGpuPercent']) / 2
+          : m['idle.closedBefore.deviceGpuPercent']
+      const gpuCell = `${fmt(closed, 1)}% -> ${fmt(m['idle.open.deviceGpuPercent'], 1)}% (${m['idle.delta.deviceGpuPercent'] >= 0 ? '+' : ''}${fmt(m['idle.delta.deviceGpuPercent'], 1)}%)`
+      const webCell = `${fmt(m['idle.open.webContentCpuMsPerSec'], 2)} / ${mib(m['idle.open.webContentFootprintBytes'])}`
+      const wkGpuCell = `${fmt(m['idle.open.webkitGpuCpuMsPerSec'], 2)} / ${mib(m['idle.open.webkitGpuFootprintBytes'])}`
+      lines.push(
+        `| \`${c.id}\` | ${c.status} | ${gpuCell} | ${fmt(m['idle.open.hostCpuMsPerSec'], 2)} | ${fmt(m['idle.open.hostIdleWakeupsPerSec'], 2)} | ${webCell} | ${wkGpuCell} | ${fmt(m['idle.open.hidResets'], 0)} |`
+      )
+    }
+  }
+
+  const mdCases = matrix.cases.filter((c) => c.workload === 'side-panel-markdown')
+  if (mdCases.length) {
+    lines.push(
+      '',
+      '## Side Panel Markdown & Idle Runtime Journey',
+      '',
+      '| Case | Status | Idle host wakes/s | Source WC peak | Preview WC peak | Preview +4s GPU peak | Scroll WC peak | Focus+Tab WC peak | Settle WC ratio | Preview toggle |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'
+    )
+    for (const c of mdCases) {
+      const m = c.metrics ?? {}
+      const toggleMs = m['markdown.togglePreview.renderMs'] ?? m['markdown.togglePreview.durationMs']
+      lines.push(
+        `| \`${c.id}\` | ${c.status} | ${fmt(m['markdown.idleWithRuntime.hostIdleWakeupsPerSec'], 2)} | ${mib(m['markdown.openSource.webContentPeakFootprintBytes'])} | ${mib(m['markdown.togglePreview.webContentPeakFootprintBytes'])} | ${mib(m['markdown.togglePreview.webkitGpuPeakFootprintBytes'])} | ${mib(m['markdown.scrollPreview.webContentPeakFootprintBytes'])} | ${mib(m['markdown.focusAndTabChurn.webContentPeakFootprintBytes'])} | ${fmt(m['markdown.settle.webContentLastRatio'], 3)} | ${fmt(toggleMs, 0)} ms |`
+      )
+    }
+  }
+
+  const otherCases = matrix.cases.filter((c) => !['idle-window', 'side-panel-markdown'].includes(c.workload))
+  if (otherCases.length) {
+    lines.push('', '## Other Workloads', '', '| Case | Workload | Status | Key Metrics |', '| --- | --- | --- | --- |')
+    for (const c of otherCases) {
+      const entries = Object.entries(c.metrics ?? {})
+        .slice(0, 6)
+        .map(([k, v]) => `${k}=${Number.isFinite(v) ? fmt(v, 2) : v}`)
+        .join(', ')
+      lines.push(`| \`${c.id}\` | \`${c.workload}\` | ${c.status} | ${entries || '-'} |`)
+    }
+  }
+
+  return `${lines.join('\n')}\n`
+}
+
+/** Compare matching case metrics between two completed `matrix.json` records. */
+export function compareMatrices(baseline, candidate) {
+  const baseById = new Map((baseline.cases ?? []).map((c) => [c.id, c]))
+  const rows = []
+  for (const next of candidate.cases ?? []) {
+    const prev = baseById.get(next.id)
+    if (!prev) continue
+    const keys = [...new Set([...Object.keys(prev.metrics ?? {}), ...Object.keys(next.metrics ?? {})])].sort()
+    for (const key of keys) {
+      const a = prev.metrics?.[key]
+      const b = next.metrics?.[key]
+      if (!Number.isFinite(a) || !Number.isFinite(b)) continue
+      const delta = b - a
+      const pct = a !== 0 ? (delta / Math.abs(a)) * 100 : null
+      rows.push({ caseId: next.id, metric: key, before: a, after: b, delta, pct })
+    }
+  }
+  return rows
+}
