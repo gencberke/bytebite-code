@@ -47,6 +47,8 @@ export class BranchFlow {
   private answer?: (accepted: boolean) => void
   /** The target the pending confirmation asks about (`branchTargetKey`). */
   private answerTarget?: string
+  /** Advances whenever the New session draft targets something else. */
+  private draftGeneration = 0
   private closed = false
 
   constructor(source: BranchSource | undefined, switched: (target: BranchTarget, checkout: WorkspaceCheckout) => void) {
@@ -153,6 +155,7 @@ export class BranchFlow {
    * target is dismissed unanswered, so its warning can never authorize the new one.
    */
   draftTargetChanged = () => {
+    this.draftGeneration++
     if (this.answerTarget === branchTargetKey({ kind: 'draft' })) this.confirm(false)
   }
 
@@ -173,11 +176,15 @@ export class BranchFlow {
     expectedDraftRevision: string | null
   ): Promise<Exclude<BranchSwitchOutcome, { kind: 'needsConfirmation' }> | undefined> {
     const source = this.source!
+    // A draft request belongs to the draft generation it was sent from.
+    const generation = this.draftGeneration
     let confirmed = false
     for (;;) {
       const outcome = await source.switch({ target, branch, create, confirmed, expectedDraftRevision })
       if (outcome.kind !== 'needsConfirmation') return outcome
       if (this.closed) return undefined
+      // A late question about a draft that has moved on would ask over the new target.
+      if (target.kind === 'draft' && generation !== this.draftGeneration) return undefined
       this.answer?.(false)
       const accepted = new Promise<boolean>((resolve) => {
         this.answer = resolve

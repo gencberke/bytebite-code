@@ -77,3 +77,22 @@ test('a New session confirmation is dismissed when the draft moves to another ta
   ])
   flow.close()
 })
+
+test('a confirmation question that arrives after the draft moved on never opens', async () => {
+  const reply = deferred<BranchSwitchOutcome>()
+  const source: BranchSource = {
+    read: async () => list,
+    switch: () => reply.promise
+  }
+  const flow = new BranchFlow(source, () => assert.fail('nothing switched'))
+  await flow.pick({ kind: 'draft' }, 'feature', false)
+  const launching = flow.prepareLaunch('revision-a')
+  await tick()
+
+  // The draft moves to project B while A's switch is still being answered.
+  flow.draftTargetChanged()
+  reply.resolve({ kind: 'needsConfirmation', workingSessions: ['Work in A'] })
+  assert.deepEqual(await launching, { proceed: false })
+  assert.equal(flow.read().confirmation, undefined, "A's question is not asked over B")
+  flow.close()
+})
