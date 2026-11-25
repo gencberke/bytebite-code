@@ -9,12 +9,14 @@ type NewSessionLaunchProps = {
   /** Whether Git status is known. Defaults to the fixture behavior. */
   gitKnown?: boolean
   notice?: ReactNode
+  /** The drawing above the greeting. Defaults to the ASCII hammerhead. */
+  art?: ReactNode
 }
 
 export const newSessionPlaceholder = 'Describe a task or ask a question'
 
 /** The New session canvas. The composer owns the launch choices in its capsules. */
-export function NewSessionLaunch({ location, composer, gitKnown = true, notice }: NewSessionLaunchProps) {
+export function NewSessionLaunch({ location, composer, gitKnown = true, notice, art }: NewSessionLaunchProps) {
   return (
     <div
       data-slot="new-session"
@@ -22,7 +24,7 @@ export function NewSessionLaunch({ location, composer, gitKnown = true, notice }
     >
       <div aria-hidden="true" className="new-session-glow pointer-events-none absolute inset-0 -z-10" />
       <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center gap-8 pt-12 pb-24">
-        <HammerheadArt size="hero" className="-mb-2 max-w-full self-center overflow-hidden" />
+        {art ?? <HammerheadArt size="hero" className="-mb-2 max-w-full self-center overflow-hidden" />}
         <div className="flex flex-col items-center gap-1 text-center">
           <p className="text-sm text-chat-foreground-faint">Welcome back</p>
           <h1 className="text-title font-medium text-chat-foreground-strong">What should we work on?</h1>

@@ -1210,6 +1210,24 @@
   }
 }
 
+/*
+ * A ByteBite drawing (ByteBiteArt). The file holds only how dark each point of the drawing is;
+ * the text color paints it, so one drawing is dark ink in a light theme and light ink in a dark
+ * one, and its gray fills are steps of that color.
+ */
+@utility bytebite-art {
+  background-color: currentColor;
+  mask: var(--bytebite-art) center / contain no-repeat;
+  user-select: none;
+  pointer-events: none;
+  /* On a short window the launch controls need the height; the drawing gives way. */
+  &[data-size='hero'] {
+    @media (max-height: 40rem) {
+      display: none;
+    }
+  }
+}
+
 /* A wash of light and a dot grid behind the New session greeting. */
 @utility new-session-glow {
   background-image:
