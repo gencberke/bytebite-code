@@ -14,6 +14,7 @@ test('documented native invocations are accepted', () => {
   parseNativeArguments(['--history', '--live', '--case', 'H6'])
   parseNativeArguments(['--built', '--release', '--ui-parity', '--case', 'chat-scroll'])
   parseNativeArguments(['--built', '--installed-questions', '--live', '--case', 'codex'])
+  parseNativeArguments(['--built', '--holistic', '--case', 'daily-driver'])
   // The runner's own child process.
   parseNativeArguments(['--runner', '/private/tmp/run', '--binary', '/private/tmp/bin/sphyrna-desktop', '--codex'])
 })

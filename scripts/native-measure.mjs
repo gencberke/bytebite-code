@@ -155,7 +155,8 @@ const record = {
       'SPHYRNA_MEASURE_WINDOW_SIZE',
       'SPHYRNA_MEASURE_REPLY',
       'SPHYRNA_MEASURE_IDLE_SECONDS',
-      'SPHYRNA_MEASURE_BRACKET_SECONDS'
+      'SPHYRNA_MEASURE_BRACKET_SECONDS',
+      'SPHYRNA_MEASURE_WORKING_SECONDS'
     ]
       .filter((name) => process.env[name] !== undefined)
       .map((name) => [name, process.env[name]])

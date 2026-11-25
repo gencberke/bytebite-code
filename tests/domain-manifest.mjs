@@ -1,0 +1,762 @@
+/**
+ * Declarative domain and holistic-journey test manifest for Sphyrna.
+ *
+ * WHY THIS FILE EXISTS
+ * Every product domain in Sphyrna spans multiple verification layers (pure app
+ * state, React components, Rust engine/adapters, real Tauri WebKit acceptance,
+ * and release-build performance matrices). This manifest maps every domain and
+ * every holistic end-to-end user journey in ONE maintainable place so:
+ *   - Any single domain can be verified on its own:
+ *       pnpm test:suite --domain workspace-files
+ *       pnpm test:suite --domain workspace-files --native
+ *   - Multiple domains or tags can be verified together:
+ *       pnpm test:suite --tag daily-driver
+ *       pnpm test:suite --all
+ *   - Real holistic multi-domain user flows run inside the real desktop app:
+ *       pnpm test:suite --journey daily-driver --native
+ *
+ * ANTI-MANIPULATION & TRUTHFUL EVIDENCE RULES
+ * 1. Every entry declares an explicit `evidenceTier` (or inherits its layer's
+ *    tier). Unit tests, fake adapters (`native-test-adapter`), scripted protocol
+ *    peers (`native-scripted-provider`), and live installed CLIs
+ *    (`native-live-provider`) are NEVER conflated in reports.
+ * 2. Window-opening suites (`native`, `measure`) NEVER run silently: they
+ *    require explicit `--native` / `--measure` opt-in (D-48).
+ * 3. `tests/tooling/test-suite.test.mjs` and `pnpm test:suite --audit` enforce
+ *    zero drift: every listed file must exist on disk, every tracked test file
+ *    under `tests/app/`, `apps/desktop/tests/`, and `tests/tooling/` must be
+ *    registered in a domain, and holistic step modules are checked against
+ *    forbidden test-manipulation shortcuts (e.g. mutating internal stores or
+ *    swallowing runtime errors).
+ *
+ * HOW TO MAINTAIN WHEN FEATURES ARE ADDED, CHANGED, OR REMOVED
+ * - Adding a feature inside an existing domain:
+ *     Add its new test file(s) to that domain's `appTests`, `componentTests`,
+ *     `engineSuites`, `nativeCases`, or `measureCases`.
+ * - Adding a brand-new domain:
+ *     Append a new object to `DOMAINS` below with a unique kebab-case `id`,
+ *     `title`, `spec`, `tags`, and its test entries.
+ * - Retiring a feature or domain:
+ *     Remove its entries (or set `enabled: false` with a clear `disabledReason`
+ *     comment during transition). Run `pnpm test:suite --audit` to verify no
+ *     broken references or orphan tests remain.
+ * - Adding a holistic user journey:
+ *     Compose realistic user-action steps from `tests/native/steps/*.mjs` in a
+ *     new `tests/native/holistic-<name>.mjs` file and register it in
+ *     `HOLISTIC_JOURNEYS` below.
+ */
+
+export const EVIDENCE_TIERS = {
+  logic: {
+    label: 'App logic (Node, scripted engine connection)',
+    opensWindow: false,
+    realApp: false,
+    realProvider: false
+  },
+  component: {
+    label: 'UI component (JSDOM + React)',
+    opensWindow: false,
+    realApp: false,
+    realProvider: false
+  },
+  tooling: {
+    label: 'Tooling & architecture boundary check',
+    opensWindow: false,
+    realApp: false,
+    realProvider: false
+  },
+  engine: {
+    label: 'Real Rust engine, SQLite & adapter integration',
+    opensWindow: false,
+    realApp: false,
+    realProvider: false
+  },
+  'native-fixture-ui': {
+    label: 'Real Tauri WebKit window over deterministic UI fixtures',
+    opensWindow: true,
+    realApp: true,
+    realProvider: false
+  },
+  'native-test-adapter': {
+    label: 'Real Tauri WebKit + engine with test-support fake provider (NOT product-adapter evidence)',
+    opensWindow: true,
+    realApp: true,
+    realProvider: false
+  },
+  'native-scripted-provider': {
+    label: 'Real Tauri WebKit + Rust engine + SQLite + real provider protocol over scripted peer',
+    opensWindow: true,
+    realApp: true,
+    realProvider: false
+  },
+  'native-live-provider': {
+    label: 'Real Tauri WebKit + Rust engine + SQLite + live installed provider CLI',
+    opensWindow: true,
+    realApp: true,
+    realProvider: true
+  },
+  'native-measure': {
+    label: 'Staged release measurement build telemetry (performance, not behavior acceptance)',
+    opensWindow: true,
+    realApp: true,
+    realProvider: false
+  }
+}
+
+/**
+ * Complete registry of product domains.
+ * Order follows the user's mental model: core sessions -> chat & composer ->
+ * providers -> approvals & background work -> workspace panels -> settings & usage -> tooling.
+ */
+export const DOMAINS = [
+  {
+    id: 'session-lifecycle',
+    title: 'Session Lifecycle, Continuation & Projects',
+    spec: 'docs/specs/session-lifecycle.md',
+    description:
+      'Multi-session orchestration, sidebar navigation, tabs, managed project workspaces, and restart/continuation recovery.',
+    tags: ['core', 'daily-driver', 'sessions'],
+    appTests: [
+      'tests/app/session-control-state.test.mjs',
+      'tests/app/session-list-publication.test.mjs',
+      'tests/app/navigation-history.test.mjs',
+      'tests/app/real-work-control-source.test.mjs'
+    ],
+    componentTests: [
+      'apps/desktop/tests/session-row-state.test.tsx',
+      'apps/desktop/tests/session-screen-render.test.tsx',
+      'apps/desktop/tests/session-sidebar.test.tsx',
+      'apps/desktop/tests/session-tabs.test.tsx',
+      'apps/desktop/tests/session-working-after-write-failure.test.tsx',
+      'apps/desktop/tests/new-session-launch.test.tsx',
+      'apps/desktop/tests/restart-countdown.test.tsx'
+    ],
+    toolingTests: [],
+    engineSuites: [
+      'sphyrna-engine::sphyrna_engine',
+      'sphyrna-engine::admission_races',
+      'sphyrna-engine::process_lifecycle',
+      'sphyrna-engine::restart_continuation',
+      'sphyrna-engine::runtime_shutdown',
+      'sphyrna-engine::stop_answer_permits',
+      'sphyrna-engine::managed_workspaces',
+      'sphyrna-engine::default_runtime_mode',
+      'sphyrna-engine::followup_preflight'
+    ],
+    nativeCases: [
+      {
+        id: 'foundation',
+        args: ['--foundation'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Multi-session isolation, switching, and host-loss recovery (N1-N5, N7)'
+      },
+      {
+        id: 'continuation',
+        args: ['--continuation'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Fresh-runtime resume and ownership recovery across restarts (T1-T8)'
+      },
+      {
+        id: 'projects',
+        args: ['--projects'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Project organization, managed worktrees, and store migrations (PJ1-PJ6)'
+      },
+      {
+        id: 'restart-continuation',
+        args: ['--ui-parity', '--case', 'restart-continuation'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Restart recovery offer banner and follow-up flow'
+      },
+      {
+        id: 'titles',
+        args: ['--ui-parity', '--case', 'titles'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Automatic session title generation'
+      },
+      {
+        id: 'continuation-live',
+        args: ['--continuation', '--live'],
+        evidenceTier: 'native-live-provider',
+        live: true,
+        description: 'Live installed provider continuation across restarts (LT1-LT2)'
+      }
+    ],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
+    id: 'streaming-and-history',
+    title: 'Streaming Replies, Paged History & Durability',
+    spec: 'docs/specs/durable-history.md',
+    description:
+      'Incremental Markdown streaming, paced reveal, bounded paged history reads, scroll anchoring, and SQLite durability.',
+    tags: ['core', 'daily-driver', 'history', 'performance'],
+    appTests: [
+      'tests/app/history-diff-parser.test.mjs',
+      'tests/app/history-page-state.test.mjs',
+      'tests/app/history-text-residency.test.mjs',
+      'tests/app/history-text-state.test.mjs',
+      'tests/app/history-window.test.mjs',
+      'tests/app/paged-history-recovery.test.mjs',
+      'tests/app/paged-session-selection.test.mjs',
+      'tests/app/session-history-recovery.test.mjs',
+      'tests/app/session-history-state.test.mjs',
+      'tests/app/renderer-batch.test.mjs'
+    ],
+    componentTests: [
+      'apps/desktop/tests/chat-markdown-blocks.test.tsx',
+      'apps/desktop/tests/chat-markdown-stream-cost.test.tsx',
+      'apps/desktop/tests/chat-workspace-image.test.tsx',
+      'apps/desktop/tests/command-output.test.tsx',
+      'apps/desktop/tests/history-latest-viewport.test.tsx',
+      'apps/desktop/tests/history-steer-message.test.tsx',
+      'apps/desktop/tests/history-stream-render.test.tsx',
+      'apps/desktop/tests/history-text-remount.test.tsx',
+      'apps/desktop/tests/history-tool-run.test.tsx',
+      'apps/desktop/tests/history-top-edge.test.tsx',
+      'apps/desktop/tests/history-turn-settlement.test.tsx',
+      'apps/desktop/tests/paced-text.test.tsx',
+      'apps/desktop/tests/reply-paragraph-layout.test.tsx',
+      'apps/desktop/tests/session-send-returns-latest.test.tsx',
+      'apps/desktop/tests/tool-run-summary.test.tsx'
+    ],
+    toolingTests: [],
+    engineSuites: ['sphyrna-engine::measurement_store', 'sphyrna-engine::measurement'],
+    nativeCases: [
+      {
+        id: 'history',
+        args: ['--history'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Durable SQLite history, crash recovery, and transactions (H1-H5)'
+      },
+      {
+        id: 'paged-history',
+        args: ['--paged-history'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Bounded paged history reads, retry, and scroll residency (PH1-PH9)'
+      },
+      {
+        id: 'history-live',
+        args: ['--history', '--live'],
+        evidenceTier: 'native-live-provider',
+        live: true,
+        description: 'Live provider durable history verification (H6)'
+      }
+    ],
+    measureCases: ['short-reply-off', 'short-reply-glass', 'memory-large-output'],
+    enabled: true
+  },
+
+  {
+    id: 'composer-and-queue',
+    title: 'Composer, Queued Messages & Work Modes',
+    spec: 'docs/specs/queued-messages-draft.md',
+    description:
+      'Prompt composer, harness/model pickers, FIFO queued follow-ups, automatic hold/resume, steering, and work modes.',
+    tags: ['core', 'daily-driver', 'composer'],
+    appTests: [
+      'tests/app/composer-flow.test.mjs',
+      'tests/app/composer-retry.test.mjs',
+      'tests/app/composer-targets.test.mjs',
+      'tests/app/composer-waits.test.mjs',
+      'tests/app/provider-composer-blocks.test.mjs',
+      'tests/app/real-queue-connection.test.mjs',
+      'tests/app/real-queue-controller.test.mjs'
+    ],
+    componentTests: [
+      'apps/desktop/tests/composer-pending-send.test.tsx',
+      'apps/desktop/tests/composer-receipts.test.tsx',
+      'apps/desktop/tests/composer-working.test.tsx',
+      'apps/desktop/tests/harness-rail.test.tsx',
+      'apps/desktop/tests/activity-clock-cadence.test.tsx'
+    ],
+    toolingTests: [],
+    engineSuites: [
+      'sphyrna-queue::sphyrna_queue',
+      'sphyrna-engine::queue_questions',
+      'sphyrna-engine::queue_start_admission',
+      'sphyrna-engine::model_memory'
+    ],
+    nativeCases: [
+      {
+        id: 'work-modes',
+        args: ['--work-modes'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Work modes across Codex and Claude (WM-Codex, WM-Claude)'
+      },
+      {
+        id: 'composer-design',
+        args: ['--ui-parity', '--case', 'composer-design'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Composer controls, layout, and send interactions'
+      },
+      {
+        id: 'queue',
+        args: ['--ui-parity', '--case', 'queue'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'FIFO queued messages and Codex default steering'
+      },
+      {
+        id: 'queue-recovery',
+        args: ['--ui-parity', '--case', 'queue-recovery'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Automatic hold and Resume recovery across restart'
+      },
+      {
+        id: 'work-modes-live',
+        args: ['--work-modes', '--live'],
+        evidenceTier: 'native-live-provider',
+        live: true,
+        description: 'Live provider work modes (WML-Codex, WML-Claude)'
+      },
+      {
+        id: 'skeleton-a2',
+        args: ['--case', 'A2'],
+        evidenceTier: 'native-test-adapter',
+        description: 'Delayed-interrupt walking skeleton on test-support fake provider'
+      }
+    ],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
+    id: 'attachments',
+    title: 'Message Attachments',
+    spec: 'docs/specs/message-attachments.md',
+    description: 'Picking, dropping, pasting, preparing, previewing, and persisting image/file message attachments.',
+    tags: ['composer', 'attachments'],
+    appTests: ['tests/app/attachment-send-fences.test.mjs', 'tests/app/real-attachment-source.test.mjs'],
+    componentTests: ['apps/desktop/tests/composer-drop-owner.test.tsx'],
+    toolingTests: [],
+    engineSuites: ['sphyrna-engine::message_attachments'],
+    nativeCases: [
+      {
+        id: 'attachments',
+        args: ['--ui-parity', '--case', 'attachments'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Attachment preparation, previews, and durable history ownership'
+      }
+    ],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
+    id: 'providers-codex',
+    title: 'Codex Provider Adapter & Registry',
+    spec: 'docs/specs/codex.md',
+    description:
+      'Codex binary discovery, passive readiness checks, shared runtime host lifetime (D-64), updates, and protocol handling.',
+    tags: ['providers', 'codex', 'daily-driver'],
+    appTests: ['tests/app/real-provider-source.test.mjs', 'tests/app/provider-update-requests.test.mjs'],
+    componentTests: [
+      'apps/desktop/tests/provider-account-sign-in.test.tsx',
+      'apps/desktop/tests/provider-update-notices.test.tsx'
+    ],
+    toolingTests: [],
+    engineSuites: [
+      'sphyrna-codex::sphyrna_codex',
+      'sphyrna-codex::admission_checks',
+      'sphyrna-codex::approval_lifecycle',
+      'sphyrna-codex::automatic_checks',
+      'sphyrna-codex::capabilities',
+      'sphyrna-codex::crash_diagnostics',
+      'sphyrna-codex::discovery_lifecycle',
+      'sphyrna-codex::finder_path',
+      'sphyrna-codex::measurement',
+      'sphyrna-codex::question_lifecycle',
+      'sphyrna-codex::runtime_ownership',
+      'sphyrna-codex::sign_in',
+      'sphyrna-codex::work_modes',
+      'sphyrna-engine::provider_checks',
+      'sphyrna-engine::provider_registry',
+      'sphyrna-engine::provider_sign_in',
+      'sphyrna-engine::provider_updates',
+      'sphyrna-engine::update_gate'
+    ],
+    nativeCases: [
+      {
+        id: 'codex-deterministic',
+        args: ['--codex'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Deterministic Codex setup, streaming, approvals, teardown, and failure cases (C1-C6)'
+      },
+      {
+        id: 'provider-checks',
+        args: ['--ui-parity', '--case', 'provider-checks'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Passive startup/workspace provider readiness checks'
+      },
+      {
+        id: 'provider-profiles',
+        args: ['--ui-parity', '--case', 'provider-profiles'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Built-in and named provider instance profiles'
+      },
+      {
+        id: 'provider-updates',
+        args: ['--ui-parity', '--case', 'provider-updates'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Provider update detection and status indicator'
+      },
+      {
+        id: 'codex-live',
+        args: ['--live'],
+        evidenceTier: 'native-live-provider',
+        live: true,
+        description: 'Live installed Codex CLI acceptance suite (L1-L4)'
+      }
+    ],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
+    id: 'providers-claude',
+    title: 'Claude Code Provider Adapter',
+    spec: 'docs/specs/claude-code.md',
+    description:
+      'Claude Code stream-JSON protocol, stdio approvals, mode restrictions, background continuation, and sign-in.',
+    tags: ['providers', 'claude'],
+    appTests: ['tests/app/claude-proxy.test.mjs'],
+    componentTests: [],
+    toolingTests: [],
+    engineSuites: [
+      'sphyrna-claude::sphyrna_claude',
+      'sphyrna-claude::engine_sessions',
+      'sphyrna-claude::process',
+      'sphyrna-claude::sign_in',
+      'sphyrna-provider-test-support::claude_peer'
+    ],
+    nativeCases: [
+      {
+        id: 'claude-scripted',
+        args: ['--claude'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Deterministic Claude Code stream-JSON suite (CS1-CS10)'
+      },
+      {
+        id: 'claude-live',
+        args: ['--claude', '--live'],
+        evidenceTier: 'native-live-provider',
+        live: true,
+        description: 'Live installed Claude Code CLI acceptance suite (CL1-CL7)'
+      }
+    ],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
+    id: 'approvals-and-questions',
+    title: 'Approvals & Blocking Question Requests',
+    spec: 'docs/specs/question-requests-draft.md',
+    description:
+      'Interactive command/file/MCP approval cards and blocking provider question cards with keyboard navigation.',
+    tags: ['core', 'requests', 'accessibility'],
+    appTests: ['tests/app/real-question-connection.test.mjs', 'tests/app/real-question-source.test.mjs'],
+    componentTests: ['apps/desktop/tests/question-card-keyboard.test.tsx'],
+    toolingTests: [],
+    engineSuites: [
+      'sphyrna-codex::approval_lifecycle',
+      'sphyrna-codex::question_lifecycle',
+      'sphyrna-engine::queue_questions'
+    ],
+    nativeCases: [
+      {
+        id: 'question-lifecycle',
+        args: ['--ui-parity', '--case', 'question-lifecycle'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Open question lifecycle, answer delivery, and receipt'
+      },
+      {
+        id: 'mcp-approval',
+        args: ['--ui-parity', '--case', 'mcp-approval'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'MCP tool approval flow'
+      },
+      {
+        id: 'mcp-decline',
+        args: ['--ui-parity', '--case', 'mcp-decline'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'MCP tool decline flow'
+      },
+      {
+        id: 'installed-questions-codex',
+        args: ['--installed-questions', '--live', '--case', 'codex'],
+        evidenceTier: 'native-live-provider',
+        live: true,
+        description: 'Live installed Codex blocking question verification'
+      }
+    ],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
+    id: 'background-tasks-and-progress',
+    title: 'Background Tasks & Turn Progress',
+    spec: 'docs/specs/provider-runtime-lifetime.md',
+    description: 'Long-lived runtime background tasks, live output, Stop controls, and model task-list progress.',
+    tags: ['runtime', 'tasks'],
+    appTests: ['tests/app/conversation-progress.test.mjs', 'tests/app/real-background-tasks-source.test.mjs'],
+    componentTests: ['apps/desktop/tests/background-task-surfaces.test.tsx'],
+    toolingTests: [],
+    engineSuites: ['sphyrna-runtime::sphyrna_runtime', 'sphyrna-provider::sphyrna_provider'],
+    nativeCases: [
+      {
+        id: 'C4-background-tasks',
+        args: ['--codex', '--case', 'C4-background-tasks'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Multiplexed background task execution and Stop teardown'
+      },
+      {
+        id: 'background-tasks-ui',
+        args: ['--ui-parity', '--case', 'background-tasks-ui'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Background tasks UI drawer and output rendering'
+      },
+      {
+        id: 'codex-progress',
+        args: ['--ui-parity', '--case', 'codex-progress'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Codex proposed plan and task progress dock'
+      },
+      {
+        id: 'claude-progress',
+        args: ['--ui-parity', '--case', 'claude-progress'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Claude task progress dock'
+      }
+    ],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
+    id: 'workspace-files',
+    title: 'Workspace Files, Markdown Preview & Editor Links',
+    spec: 'docs/specs/workspace-files.md',
+    description:
+      'Side-panel file tree, bounded read-only file/Markdown previews, focus preservation, conversation file links, and external editor links.',
+    tags: ['side-panel', 'daily-driver', 'markdown', 'performance'],
+    appTests: [
+      'tests/app/workspace-files.test.mjs',
+      'tests/app/file-reference.test.mjs',
+      'tests/app/editor-attempts.test.mjs',
+      'tests/app/real-side-panel-source.test.mjs',
+      'tests/app/side-panels.test.mjs'
+    ],
+    componentTests: [
+      'apps/desktop/tests/files-panel.test.tsx',
+      'apps/desktop/tests/file-reference.test.tsx',
+      'apps/desktop/tests/tabbed-side-panel.test.tsx'
+    ],
+    toolingTests: [],
+    engineSuites: ['sphyrna-engine::workspace_files'],
+    nativeCases: [
+      {
+        id: 'workspace-files',
+        args: ['--ui-parity', '--case', 'workspace-files'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Side-panel tree, Markdown/code/image previews, and conversation link routing'
+      },
+      {
+        id: 'editor-links',
+        args: ['--ui-parity', '--case', 'editor-links'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Opening session files in external editor with retry feedback'
+      }
+    ],
+    measureCases: ['markdown-panel-off', 'markdown-panel-glass'],
+    enabled: true
+  },
+
+  {
+    id: 'workspace-changes-and-git',
+    title: 'Workspace Changes, Checkpoints & Branch Switching',
+    spec: 'docs/specs/workspace-changes.md',
+    description:
+      'Current workspace staged/unstaged/untracked Git Changes panel, per-turn changed files, and local Git branch switching.',
+    tags: ['side-panel', 'git', 'daily-driver'],
+    appTests: ['tests/app/workspace-changes-source.test.mjs', 'tests/app/branch-switching.test.mjs'],
+    componentTests: [
+      'apps/desktop/tests/changed-file-counts.test.tsx',
+      'apps/desktop/tests/changed-file-diff.test.tsx',
+      'apps/desktop/tests/turn-changes-line.test.tsx',
+      'apps/desktop/tests/branch-picker.test.tsx'
+    ],
+    toolingTests: [],
+    engineSuites: [
+      'sphyrna-checkpoint::sphyrna_checkpoint',
+      'sphyrna-checkpoint::branches',
+      'sphyrna-checkpoint::real_git',
+      'sphyrna-checkpoint::turn_checkpoints',
+      'sphyrna-checkpoint::working_changes',
+      'sphyrna-engine::turn_changes'
+    ],
+    nativeCases: [
+      {
+        id: 'workspace-changes',
+        args: ['--ui-parity', '--case', 'workspace-changes'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Current workspace Git Changes panel, refresh, and diff copy'
+      },
+      {
+        id: 'turn-changes',
+        args: ['--ui-parity', '--case', 'turn-changes'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Per-turn durable file change totals and diff navigation'
+      }
+    ],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
+    id: 'settings-and-appearance',
+    title: 'Settings, Appearance, Motion & Accessibility',
+    spec: 'docs/specs/settings-storage.md',
+    description:
+      'Saved desktop preferences, Theme/Contrast/Typography/Transparency/Motion, live Settings preview, onboarding, and focus accessibility.',
+    tags: ['settings', 'appearance', 'daily-driver', 'accessibility', 'performance'],
+    appTests: [
+      'tests/app/appearance-root.test.mjs',
+      'tests/app/real-appearance-source.test.mjs',
+      'tests/app/real-settings-connection.test.mjs',
+      'tests/app/real-settings-source.test.mjs',
+      'tests/app/settings-store.test.mjs',
+      'tests/app/real-diagnostics-source.test.mjs'
+    ],
+    componentTests: ['apps/desktop/tests/settings-action-error.test.tsx', 'apps/desktop/tests/ui-patterns.test.tsx'],
+    toolingTests: [],
+    engineSuites: ['sphyrna-engine::settings_storage', 'sphyrna-engine::local_errors'],
+    nativeCases: [
+      {
+        id: 'appearance',
+        args: ['--ui-parity', '--case', 'appearance'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Theme, Transparency, and Motion live application and restart persistence'
+      },
+      {
+        id: 'application-settings',
+        args: ['--ui-parity', '--case', 'application-settings'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'General application settings persistence'
+      },
+      {
+        id: 'first-run',
+        args: ['--ui-parity', '--case', 'first-run'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'First-run onboarding experience'
+      },
+      {
+        id: 'local-error-log',
+        args: ['--ui-parity', '--case', 'local-error-log'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Local error log viewer, retry, and focus restoration'
+      },
+      {
+        id: 'ui-focus',
+        args: ['--ui-focus'],
+        evidenceTier: 'native-fixture-ui',
+        description: 'Keyboard focus and hover accessibility across UI fixtures (F1-F6)'
+      }
+    ],
+    measureCases: [
+      'idle-off-full',
+      'idle-translucent-full',
+      'idle-glass-full',
+      'idle-glass-reduced',
+      'idle-glass-nobackdrop',
+      'motion-off-full',
+      'motion-translucent-full',
+      'motion-translucent-reduced',
+      'motion-glass-full'
+    ],
+    enabled: true
+  },
+
+  {
+    id: 'usage-and-diagnostics',
+    title: 'Provider Usage Limits & History',
+    spec: 'docs/specs/usage-limits.md',
+    description: 'Plan usage windows, reset timers, and token/cost history aggregation across providers.',
+    tags: ['usage', 'providers'],
+    appTests: ['tests/app/usage-mapping.test.mjs', 'tests/app/usage-history-mapping.test.mjs'],
+    componentTests: ['apps/desktop/tests/provider-usage-clock.test.tsx'],
+    toolingTests: [],
+    engineSuites: ['sphyrna-codex::usage_limits', 'sphyrna-codex::usage_history', 'sphyrna-engine::usage_limits_watch'],
+    nativeCases: [
+      {
+        id: 'usage-limits',
+        args: ['--ui-parity', '--case', 'usage-limits'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Provider usage limits popover and live updates'
+      },
+      {
+        id: 'usage-page',
+        args: ['--ui-parity', '--case', 'usage-page'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Usage history dashboard and period breakdown'
+      }
+    ],
+    measureCases: [],
+    enabled: true
+  },
+
+  {
+    id: 'tooling-and-boundaries',
+    title: 'Architecture Boundaries, Contracts & Test Tooling',
+    spec: 'docs/architecture.md',
+    description:
+      'Rust crate dependency boundaries, generated TypeScript wire contracts, runner CLI validation, and manifest integrity.',
+    tags: ['tooling', 'boundaries'],
+    appTests: [],
+    componentTests: [],
+    toolingTests: [
+      'tests/tooling/check-outcome.test.mjs',
+      'tests/tooling/engine-test-selection.test.mjs',
+      'tests/tooling/measure-matrix.test.mjs',
+      'tests/tooling/native-arguments.test.mjs',
+      'tests/tooling/native-fixture-pair.test.mjs',
+      'tests/tooling/native-measure.test.mjs',
+      'tests/tooling/rust-boundaries.test.mjs',
+      'tests/tooling/test-suite.test.mjs'
+    ],
+    engineSuites: ['sphyrna-contracts::sphyrna_contracts', 'sphyrna-contracts::wire_representation'],
+    nativeCases: [],
+    measureCases: [],
+    enabled: true
+  }
+]
+
+/**
+ * Holistic multi-domain user journeys executed in the real Tauri desktop app
+ * (`pnpm test:suite --journey <id> --native` or `pnpm test:native --holistic --case <id>`).
+ *
+ * Each journey chains reusable user-level steps from `tests/native/steps/*.mjs`
+ * without mocking IPC, skipping restarts, or mutating internal React/engine state.
+ */
+export const HOLISTIC_JOURNEYS = [
+  {
+    id: 'daily-driver',
+    title: 'Daily-Driver End-to-End Desktop Journey',
+    entry: 'tests/native/holistic-daily-driver.mjs',
+    evidenceTier: 'native-scripted-provider',
+    domainsCovered: [
+      'settings-and-appearance',
+      'session-lifecycle',
+      'streaming-and-history',
+      'workspace-files',
+      'workspace-changes-and-git',
+      'providers-codex'
+    ],
+    description:
+      'One continuous real-app session: Settings (Translucent + Full motion) -> real Turn send & streamed reply -> Files panel Markdown Source/Preview & focus/tab DOM preservation -> real Git edit & Changes diff -> full app restart & SQLite persistence check.',
+    enabled: true
+  }
+]

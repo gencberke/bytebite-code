@@ -87,6 +87,68 @@ export const MATRIX_CASES = [
     enabled: true
   },
 
+  // ── Active Motion, Working Animations & Streaming Ablations ───────────────
+  // Measures real Spinner + text-breathe continuous working animations (8 s)
+  // followed by a 10 s paced streaming reply with SPHYRRNA_MEASURE_FRAMES=none
+  // so no artificial rAF recorder distorts GPU/CPU on translucent surfaces.
+  {
+    id: 'motion-off-full',
+    group: 'motion',
+    tags: ['motion', 'streaming', 'gpu', 'baseline'],
+    workload: 'short-reply',
+    env: {
+      SPHYRNA_MEASURE_TRANSLUCENCY: 'off',
+      SPHYRNA_MEASURE_MOTION: 'full',
+      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
+      SPHYRNA_MEASURE_FRAMES: 'none'
+    },
+    description: 'Opaque window during active working animations (8 s) and 10 s streaming with Full motion',
+    enabled: true
+  },
+  {
+    id: 'motion-translucent-full',
+    group: 'motion',
+    tags: ['motion', 'streaming', 'gpu', 'translucency'],
+    workload: 'short-reply',
+    env: {
+      SPHYRNA_MEASURE_TRANSLUCENCY: 'translucent',
+      SPHYRNA_MEASURE_MOTION: 'full',
+      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
+      SPHYRNA_MEASURE_FRAMES: 'none'
+    },
+    description:
+      'Translucent (NSVisualEffectView) window during working animations (8 s) and streaming with Full motion',
+    enabled: true
+  },
+  {
+    id: 'motion-translucent-reduced',
+    group: 'motion',
+    tags: ['motion', 'streaming', 'gpu', 'translucency'],
+    workload: 'short-reply',
+    env: {
+      SPHYRNA_MEASURE_TRANSLUCENCY: 'translucent',
+      SPHYRNA_MEASURE_MOTION: 'reduced',
+      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
+      SPHYRNA_MEASURE_FRAMES: 'none'
+    },
+    description: 'Translucent window during working (8 s) and streaming with Reduced motion (isolates animation cost)',
+    enabled: true
+  },
+  {
+    id: 'motion-glass-full',
+    group: 'motion',
+    tags: ['motion', 'streaming', 'gpu', 'glass'],
+    workload: 'short-reply',
+    env: {
+      SPHYRNA_MEASURE_TRANSLUCENCY: 'liquidGlass',
+      SPHYRNA_MEASURE_MOTION: 'full',
+      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
+      SPHYRNA_MEASURE_FRAMES: 'none'
+    },
+    description: 'Liquid Glass window during working (8 s) and streaming with Full motion',
+    enabled: true
+  },
+
   // ── Core App Health (Streaming, Navigation, Memory) ───────────────────────
   {
     id: 'short-reply-off',
@@ -121,7 +183,7 @@ export const MATRIX_GROUPS = [...new Set(MATRIX_CASES.map((entry) => entry.group
 export const MATRIX_TAGS = [...new Set(MATRIX_CASES.flatMap((entry) => entry.tags))]
 
 export const MATRIX_USAGE = [
-  'Usage: pnpm native:matrix [--group <all|appearance|markdown|core>] [--tag <tag>] [--case <id1,id2>]',
+  'Usage: pnpm native:matrix [--group <all|appearance|markdown|motion|core>] [--tag <tag>] [--case <id1,id2>]',
   '                          [--runs <1-10>] [--idle-seconds <n>] [--bracket-seconds <n>] [--build]',
   '       pnpm native:matrix --list',
   '       pnpm native:matrix --dry-run [selection options]',
@@ -329,7 +391,33 @@ export function formatMatrixReport(matrix) {
     }
   }
 
-  const otherCases = matrix.cases.filter((c) => !['idle-window', 'side-panel-markdown'].includes(c.workload))
+  const replyCases = matrix.cases.filter((c) => c.workload === 'short-reply')
+  if (replyCases.length) {
+    lines.push(
+      '',
+      '## Active Motion & Streaming Ablation',
+      '',
+      '| Case | Status | Idle GPU% | Working GPU% (anims) | Stream GPU% | Working WC CPU (ms/s) | Stream WC CPU (ms/s) | Stream Energy (H+WC J) | Stream WC Peak |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- |'
+    )
+    for (const c of replyCases) {
+      const m = c.metrics ?? {}
+      const totalEnergy =
+        Number.isFinite(m['reply.stream.hostEnergyJ']) && Number.isFinite(m['reply.stream.webContentEnergyJ'])
+          ? m['reply.stream.hostEnergyJ'] + m['reply.stream.webContentEnergyJ']
+          : null
+      const workAnims = Number.isFinite(m['reply.working.runningAnimations'])
+        ? ` (${m['reply.working.runningAnimations']})`
+        : ''
+      lines.push(
+        `| \`${c.id}\` | ${c.status} | ${fmt(m['reply.idle.deviceGpuMedianPercent'], 1)}% | ${fmt(m['reply.working.deviceGpuMedianPercent'], 1)}%${workAnims} | ${fmt(m['reply.stream.deviceGpuMedianPercent'], 1)}% | ${fmt(m['reply.working.webContentCpuMsPerSec'], 1)} | ${fmt(m['reply.stream.webContentCpuMsPerSec'], 1)} | ${fmt(totalEnergy, 2)} J | ${mib(m['reply.stream.webContentPeakFootprintBytes'])} |`
+      )
+    }
+  }
+
+  const otherCases = matrix.cases.filter(
+    (c) => !['idle-window', 'side-panel-markdown', 'short-reply'].includes(c.workload)
+  )
   if (otherCases.length) {
     lines.push('', '## Other Workloads', '', '| Case | Workload | Status | Key Metrics |', '| --- | --- | --- | --- |')
     for (const c of otherCases) {

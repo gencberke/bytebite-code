@@ -15,6 +15,7 @@ export const NATIVE_SWITCHES = [
   '--ui-parity',
   '--paged-history',
   '--work-modes',
+  '--holistic',
   '--installed-titles',
   '--installed-questions'
 ]

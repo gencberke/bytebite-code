@@ -80,31 +80,33 @@ if (!process.argv.includes('--runner')) {
         status: 'running',
         suite: installedQuestions
           ? 'installed-questions'
-          : installedTitles || process.argv.includes('--work-modes')
-            ? installedTitles
-              ? 'installed-titles'
-              : 'work-modes'
-            : process.argv.includes('--claude')
-              ? process.argv.includes('--live')
-                ? 'live-claude'
-                : 'claude'
-              : process.argv.includes('--paged-history')
-                ? 'paged-history'
-                : process.argv.includes('--ui-parity')
-                  ? 'ui-parity'
-                  : process.argv.includes('--ui-focus')
-                    ? 'ui-focus'
-                    : process.argv.includes('--projects')
-                      ? 'projects'
-                      : process.argv.includes('--continuation')
-                        ? 'continuation'
-                        : process.argv.includes('--foundation')
-                          ? 'foundation'
-                          : process.argv.includes('--live')
-                            ? 'live-codex'
-                            : process.argv.includes('--codex')
-                              ? 'codex'
-                              : 'deterministic'
+          : process.argv.includes('--holistic')
+            ? 'holistic'
+            : installedTitles || process.argv.includes('--work-modes')
+              ? installedTitles
+                ? 'installed-titles'
+                : 'work-modes'
+              : process.argv.includes('--claude')
+                ? process.argv.includes('--live')
+                  ? 'live-claude'
+                  : 'claude'
+                : process.argv.includes('--paged-history')
+                  ? 'paged-history'
+                  : process.argv.includes('--ui-parity')
+                    ? 'ui-parity'
+                    : process.argv.includes('--ui-focus')
+                      ? 'ui-focus'
+                      : process.argv.includes('--projects')
+                        ? 'projects'
+                        : process.argv.includes('--continuation')
+                          ? 'continuation'
+                          : process.argv.includes('--foundation')
+                            ? 'foundation'
+                            : process.argv.includes('--live')
+                              ? 'live-codex'
+                              : process.argv.includes('--codex')
+                                ? 'codex'
+                                : 'deterministic'
       },
       null,
       2
@@ -191,7 +193,7 @@ if (!process.argv.includes('--runner')) {
     }
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL7' : 'CS1–CS10') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5 and N7' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'C1–C6, H1–H5, N1–N5, N7, PH1–PH9, T1–T8, PJ1–PJ6, controls, M1 closeout, CS1–CS10, WM and test-adapter A2/A5'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--holistic') ? 'holistic journeys' : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL7' : 'CS1–CS10') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5 and N7' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C6' : 'C1–C6, H1–H5, N1–N5, N7, PH1–PH9, T1–T8, PJ1–PJ6, controls, M1 closeout, CS1–CS10, WM and test-adapter A2/A5'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,
@@ -205,6 +207,7 @@ if (!process.argv.includes('--runner')) {
         ...(installedTitles ? ['--installed-titles'] : []),
         ...(installedQuestions ? ['--installed-questions'] : []),
         ...(process.argv.includes('--work-modes') ? ['--work-modes'] : []),
+        ...(process.argv.includes('--holistic') ? ['--holistic'] : []),
         ...(process.argv.includes('--claude') ? ['--claude'] : []),
         ...(process.argv.includes('--history') ? ['--history'] : []),
         ...(process.argv.includes('--foundation') ? ['--foundation'] : []),
@@ -304,6 +307,12 @@ try {
     await mkdir(directory, { recursive: true })
     await runInstalledTitles({ service, binary, run: directory, only: selectedCase })
     results.push({ suite: 'installed-titles', status: 'passed', results: 'installed-titles/results.json' })
+  } else if (process.argv.includes('--holistic')) {
+    const { runHolisticAcceptance } = await import('../tests/native/holistic-daily-driver.mjs')
+    const directory = join(run, 'holistic')
+    await mkdir(directory, { recursive: true })
+    await runHolisticAcceptance({ service, binary, run: directory, only: selectedCase })
+    results.push({ suite: 'holistic', status: 'passed', results: 'holistic/results.json' })
   } else if (process.argv.includes('--work-modes')) {
     const { runWorkModesAcceptance } = await import('../tests/native/work-modes.mjs')
     const directory = join(run, 'work-modes')

@@ -8,6 +8,7 @@
     "native:build": "node scripts/native-build.mjs",
     "native:measure": "node scripts/native-measure.mjs",
     "native:matrix": "node scripts/measure-matrix.mjs",
+    "test:suite": "node scripts/test-suite.mjs",
     "test:native": "node scripts/native-acceptance.mjs",
     "dev": "node scripts/development.mjs",
     "package": "node scripts/package.mjs",
