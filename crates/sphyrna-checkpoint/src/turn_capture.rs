@@ -325,7 +325,14 @@ impl Entries<'_> {
         let destination = self.staging.join(self.visited.to_string());
         self.visited += 1;
         let mut bytes = Vec::new();
-        workspace::read_entry(self.repository, Path::new(&relative), |reader| {
+        // Only a tracked path can name a file that a directory has replaced.
+        // Its untracked contents are listed and read as their own paths.
+        let directory = if tracked.is_some() {
+            workspace::DirectoryEntry::Absent
+        } else {
+            workspace::DirectoryEntry::Unsupported
+        };
+        workspace::read_entry(self.repository, Path::new(&relative), directory, |reader| {
             if let (Some(tracked), Some(blob)) = (tracked, blob) {
                 // At most one extra byte distinguishes a matching prefix from
                 // an exact match. The prefix is charged once to the read budget.

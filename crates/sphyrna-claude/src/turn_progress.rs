@@ -37,9 +37,10 @@ fn counts(value: &Value) -> Option<TokenCounts> {
     counts.is_valid().then_some(counts)
 }
 
-/// The context window size Claude reported for each model. Claude names it only in a Turn's
-/// final result, so the sizes outlive the Turn: later Turns show how full the window is from
-/// their first reply instead of only after they end.
+/// The context window size Claude reported for each requested model. Claude names it only in
+/// a Turn's final result, so the sizes outlive the Turn: later Turns show how full the window is
+/// from their first reply instead of only after they end. Keys are the requested selection, not
+/// the reply's model name, because context variants (`[1m]`) reply under the same name.
 #[derive(Clone, Default)]
 pub struct ContextWindows(Arc<Mutex<HashMap<String, u32>>>);
 
@@ -73,14 +74,17 @@ fn reported_window(result: &Value, model: &str) -> Option<u32> {
 pub struct Usage {
     context: Option<TurnContextUsage>,
     model: Option<String>,
+    requested: String,
     windows: ContextWindows,
 }
 
 impl Usage {
-    pub fn new(windows: ContextWindows) -> Self {
+    /// `requested` is the Turn's selected model, including any context variant.
+    pub fn new(windows: ContextWindows, requested: &str) -> Self {
         Self {
             context: None,
             model: None,
+            requested: requested.into(),
             windows,
         }
     }
@@ -99,7 +103,7 @@ impl Usage {
             .and_then(|(input, output)| input.checked_add(output))
             .map(|used_tokens| TurnContextUsage {
                 used_tokens,
-                max_tokens: self.windows.get(model),
+                max_tokens: self.windows.get(&self.requested),
             });
         self.model = Some(model.into());
         Some(ProviderEvent::UsageUpdated {
@@ -116,7 +120,7 @@ impl Usage {
     pub fn reported_context_window(&self, result: &Value) -> Option<ProviderEvent> {
         let model = self.model.as_ref()?;
         let window = reported_window(result, model)?;
-        self.windows.remember(model, window);
+        self.windows.remember(&self.requested, window);
         let mut context = self.context?;
         if context.max_tokens == Some(window) {
             return None;
@@ -335,19 +339,45 @@ mod tests {
         }
     }
 
+    fn settle(usage: &Usage, key: &str, window: u32) -> Option<u32> {
+        let result = json!({"modelUsage": {key: {"contextWindow": window}}});
+        context(usage.reported_context_window(&result))?.max_tokens
+    }
+
     #[test]
     fn a_later_turn_knows_the_window_from_its_first_reply() {
         let windows = ContextWindows::default();
-        let mut first = Usage::new(windows.clone());
+        let mut first = Usage::new(windows.clone(), "opus[1m]");
         let opening = context(first.assistant(&reply("claude-opus-5-5"))).unwrap();
         assert_eq!(opening.max_tokens, None);
-        let result = json!({"modelUsage": {"claude-opus-5-5[1m]": {"contextWindow": 1_000_000}}});
-        let settled = context(first.reported_context_window(&result)).unwrap();
-        assert_eq!(settled.max_tokens, Some(1_000_000));
+        assert_eq!(
+            settle(&first, "claude-opus-5-5[1m]", 1_000_000),
+            Some(1_000_000)
+        );
 
-        let mut next = Usage::new(windows);
+        let mut next = Usage::new(windows, "opus[1m]");
         let opening = context(next.assistant(&reply("claude-opus-5-5"))).unwrap();
         assert_eq!(opening.used_tokens, 120);
         assert_eq!(opening.max_tokens, Some(1_000_000));
+    }
+
+    #[test]
+    fn alternating_context_variants_keep_their_own_window() {
+        let windows = ContextWindows::default();
+        let mut extended = Usage::new(windows.clone(), "opus[1m]");
+        extended.assistant(&reply("claude-opus-5-5"));
+        settle(&extended, "claude-opus-5-5[1m]", 1_000_000);
+
+        // The standard variant replies under the same model name.
+        let mut standard = Usage::new(windows.clone(), "opus");
+        let opening = context(standard.assistant(&reply("claude-opus-5-5"))).unwrap();
+        assert_eq!(opening.max_tokens, None);
+        assert_eq!(settle(&standard, "claude-opus-5-5", 200_000), Some(200_000));
+
+        for (requested, window) in [("opus[1m]", 1_000_000), ("opus", 200_000)] {
+            let mut usage = Usage::new(windows.clone(), requested);
+            let opening = context(usage.assistant(&reply("claude-opus-5-5"))).unwrap();
+            assert_eq!(opening.max_tokens, Some(window), "{requested}");
+        }
     }
 }

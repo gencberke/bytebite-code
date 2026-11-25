@@ -192,7 +192,22 @@ fn advance_horizon(horizons: &mut HashMap<PathBuf, Instant>, key: &Path, since: 
 }
 
 fn same_workspace(a: &Path, a_root: Option<&Path>, b: &Path, b_root: Option<&Path>) -> bool {
-    a == b || a_root.is_some_and(|root| root == b || Some(root) == b_root) || b_root == Some(a)
+    if a == b || a_root.is_some_and(|root| root == b || Some(root) == b_root) || b_root == Some(a) {
+        return true;
+    }
+    // Without a Git root (discovery pending, failed or non-Git) the shared tree
+    // is unknown. Workspaces are canonical, so a folder containing or contained
+    // by the other side's workspace or root can write into it.
+    if a_root.is_some() && b_root.is_some() {
+        return false;
+    }
+    let nested = |x: &Path, y: &Path| x.starts_with(y) || y.starts_with(x);
+    [Some(a), a_root].into_iter().flatten().any(|x| {
+        [Some(b), b_root]
+            .into_iter()
+            .flatten()
+            .any(|y| nested(x, y))
+    })
 }
 
 fn has_background_writer(state: &State, workspace: &Path, root: Option<&Path>) -> bool {

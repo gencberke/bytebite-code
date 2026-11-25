@@ -1024,7 +1024,7 @@ async fn read_turn(
     let mut stopping = false;
     let mut deadline = None;
     let mut streams = stream::Streams::default();
-    let mut usage = turn_progress::Usage::new(context_windows.clone());
+    let mut usage = turn_progress::Usage::new(context_windows.clone(), &selection.model);
     let mut tasks = turn_progress::Tasks::default();
     let mut tools: HashMap<String, (String, String, Option<ToolAction>)> = HashMap::new();
     let startup_deadline = Instant::now() + Duration::from_secs(15);
@@ -1371,7 +1371,8 @@ async fn read_turn(
                         submitted.clear();
                         streams = stream::Streams::default();
                         answered = false;
-                        usage = turn_progress::Usage::new(context_windows.clone());
+                        usage =
+                            turn_progress::Usage::new(context_windows.clone(), &selection.model);
                         tasks = turn_progress::Tasks::default();
                         tools.clear();
                         permit_user_init = false;

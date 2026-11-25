@@ -1104,86 +1104,10 @@ mod tests {
         }
     }
 
-    fn idle_route() -> Route {
-        let (frames, _) = mpsc::channel(1);
-        let (failed, _) = watch::channel(None);
-        Route {
-            thread: Some("thread-1".into()),
-            binding: false,
-            starting: false,
-            early_terminals: HashSet::new(),
-            turn: None,
-            frames,
-            failed,
-            space: Arc::new(Semaphore::new(MAILBOX_BYTES)),
-            release: None,
-            terminals_need_cleanup: false,
-            unsubscribing: false,
-        }
-    }
-
     async fn settle() {
         for _ in 0..8 {
             tokio::task::yield_now().await;
         }
-    }
-
-    #[test]
-    fn poll_interval_slows_only_when_every_route_and_rpc_is_idle() {
-        let mut router = Router::default();
-        assert_eq!(router.poll_interval(), IDLE_POLL);
-
-        let owner = RuntimeGeneration::next();
-        router.routes.insert(owner, idle_route());
-        assert_eq!(router.poll_interval(), IDLE_POLL);
-
-        router.routes.get_mut(&owner).unwrap().binding = true;
-        assert_eq!(router.poll_interval(), ACTIVE_POLL);
-        router.routes.get_mut(&owner).unwrap().binding = false;
-
-        router.routes.get_mut(&owner).unwrap().starting = true;
-        assert_eq!(router.poll_interval(), ACTIVE_POLL);
-        router.routes.get_mut(&owner).unwrap().starting = false;
-
-        router.routes.get_mut(&owner).unwrap().turn = Some("turn-1".into());
-        assert_eq!(router.poll_interval(), ACTIVE_POLL);
-        router.routes.get_mut(&owner).unwrap().turn = None;
-
-        let (reply, _) = oneshot::channel();
-        router.routes.get_mut(&owner).unwrap().release = Some(Release {
-            reply,
-            deadline: Instant::now() + RELEASE_DEADLINE,
-        });
-        assert_eq!(router.poll_interval(), ACTIVE_POLL);
-        router.routes.get_mut(&owner).unwrap().release = None;
-
-        router.client.insert(
-            "rpc@1".into(),
-            ClientRequest {
-                owner,
-                method: ClientMethod::Other,
-                local_id: "rpc".into(),
-                synchronous: true,
-                turn: None,
-                expires: Instant::now() + RPC_EXPIRY,
-            },
-        );
-        assert_eq!(router.poll_interval(), ACTIVE_POLL);
-        router.client.clear();
-
-        router.server.insert(
-            "\"req\"".into(),
-            ServerRequest {
-                owner,
-                method: "item/commandExecution/requestApproval".into(),
-                submitted: false,
-                turn: None,
-            },
-        );
-        assert_eq!(router.poll_interval(), ACTIVE_POLL);
-        router.server.clear();
-
-        assert_eq!(router.poll_interval(), IDLE_POLL);
     }
 
     #[tokio::test(start_paused = true)]

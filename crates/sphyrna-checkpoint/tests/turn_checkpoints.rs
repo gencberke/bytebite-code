@@ -387,6 +387,48 @@ fn head_movement_suppresses_imports_and_keeps_local_dropped_and_dirty_paths() {
 }
 
 #[test]
+fn a_commit_in_the_same_second_as_the_baseline_keeps_its_paths() {
+    let f = Fixture::new();
+    f.put("tracked", "initial\n");
+    f.commit("initial", OLD);
+    // Git records whole seconds. Use a baseline taken part way into a second
+    // so a commit stamped with that same second precedes it by milliseconds.
+    let before = loop {
+        let before = f.snapshot();
+        if !before.captured_at_ms().is_multiple_of(1000) {
+            break before;
+        }
+    };
+    let second = before.captured_at_ms() / 1000;
+    f.put("local", "committed during the Turn\n");
+    f.commit("local", &format!("{second} +0000"));
+    let after = f.snapshot();
+    assert_ne!(before.head_oid(), after.head_oid());
+    assert_eq!(
+        f.compare(&before, &after),
+        summary(1, 1, 0, TurnChangesKind::Added, Some("local"))
+    );
+}
+
+#[test]
+fn replacing_a_tracked_file_with_a_directory_removes_the_file_and_adds_its_children() {
+    let f = Fixture::new();
+    f.put("config", "one\ntwo\n");
+    f.commit("initial", OLD);
+    let before = f.snapshot();
+
+    fs::remove_file(f.root.join("config")).unwrap();
+    fs::create_dir(f.root.join("config")).unwrap();
+    f.put("config/settings.toml", "key = 1\n");
+    let state = f.user_state(&["config/settings.toml"]);
+    assert_eq!(
+        f.summary(&before),
+        summary(2, 1, 2, TurnChangesKind::Edited, None)
+    );
+    assert_eq!(f.user_state(&["config/settings.toml"]), state);
+}
+
+#[test]
 fn recent_remerge_keeps_resolution_paths_and_ignores_clean_imports() {
     let f = Fixture::new();
     f.put("conflict", "base\n");

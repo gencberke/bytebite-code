@@ -453,7 +453,9 @@ impl Comparison {
                 .next()
                 .and_then(|field| field.parse().ok())
                 .ok_or_else(|| invalid("Invalid Git commit timestamp"))?;
-            if since_ms.is_some_and(|since| timestamp.saturating_mul(1000) < since) {
+            // Git commit times have whole-second resolution. Compare against
+            // the baseline's second so a commit later in that second is kept.
+            if since_ms.is_some_and(|since| timestamp < since / 1000) {
                 continue;
             }
             let oid = |field: &str| git_process::object_id(field.as_bytes());

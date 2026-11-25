@@ -648,3 +648,52 @@ async fn confirmed_roots_match_nested_aliases_for_overlap_and_background_writes(
         h.engine.shutdown().await;
     }
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_nested_turn_without_a_known_git_root_overlaps_a_turn_at_the_repository_root() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let _exclusive = CHECKPOINT_TESTS.lock().await;
+    let mut h = Harness::new(true);
+    let nested = h.workspace.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    // Keep the root capture readable while the nested folder is locked.
+    std::fs::write(h.workspace.join(".git/info/exclude"), "nested/\n").unwrap();
+    let (owner, root_turn) = h.start("repository root").await;
+
+    assert!(
+        h.engine
+            .dispatch(Command::SelectProvider {
+                command_id: "select default".into(),
+                provider_instance: "default".into(),
+            })
+            .accepted
+    );
+    assert!(
+        h.engine
+            .dispatch(Command::Configure {
+                command_id: "configure nested".into(),
+                workspace: nested.to_string_lossy().into_owned(),
+                project_id: None,
+                model: None,
+                effort: None,
+            })
+            .accepted
+    );
+    // Git-root discovery for the nested Turn fails, so its window has no root.
+    std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let (other, nested_turn) = h.start("nested workspace").await;
+    std::fs::set_permissions(&nested, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    std::fs::write(h.workspace.join("written by nested turn.txt"), "line\n").unwrap();
+    assert_eq!(
+        finish(&h.engine, &owner, root_turn).await,
+        TurnChanges::Ambiguous
+    );
+    assert_eq!(
+        finish(&h.engine, &other, nested_turn).await,
+        TurnChanges::Ambiguous
+    );
+    h.engine.shutdown().await;
+}

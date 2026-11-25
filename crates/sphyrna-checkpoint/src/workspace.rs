@@ -1,13 +1,23 @@
 use crate::{CheckpointError, GitRepository, Result, git_process};
 use std::{io, path::Path, process::Stdio};
 
+/// How a reader treats a directory found where it expected a file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DirectoryEntry {
+    /// The entry cannot be captured.
+    Unsupported,
+    /// A tracked file was replaced by a directory: the file is absent and
+    /// the directory's own files are captured as separate paths.
+    Absent,
+}
+
 #[cfg(unix)]
 pub(crate) fn hash_entry(
     repository: &GitRepository,
     objects: &Path,
     path: &Path,
 ) -> Result<Option<(u32, String)>> {
-    read_entry(repository, path, |reader| {
+    read_entry(repository, path, DirectoryEntry::Unsupported, |reader| {
         hash_stream(repository, objects, reader)
     })
 }
@@ -16,6 +26,7 @@ pub(crate) fn hash_entry(
 pub(crate) fn read_entry<T>(
     repository: &GitRepository,
     path: &Path,
+    directory_entry: DirectoryEntry,
     read: impl FnOnce(&mut dyn io::Read) -> Result<T>,
 ) -> Result<Option<(u32, T)>> {
     use std::{
@@ -216,6 +227,7 @@ pub(crate) fn read_entry<T>(
             }
             Ok(Some((0o120000, read(&mut &target[..])?)))
         }
+        libc::S_IFDIR if directory_entry == DirectoryEntry::Absent => Ok(None),
         _ => Err(CheckpointError::Unsupported(format!(
             "Cannot capture non-file workspace entry {}",
             path.display()

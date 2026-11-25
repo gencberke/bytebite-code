@@ -85,14 +85,18 @@ completion. Discard late, duplicate or superseded work.
   the capture library's no-rename comparison, so a rename is one deletion
   and one addition. Binary files and mode-only changes count as changed
   paths and contribute zero text lines. Git renders symlink target text as
-  link content. Preserve literal path spelling. If a single path cannot be
+  link content. A tracked file replaced by a directory is that file's
+  deletion plus additions for the directory's files. Preserve literal path
+  spelling. If a single path cannot be
   represented faithfully or complete statistics cannot be read, omit the
   measurement.
 - When both endpoints have different valid HEAD commits, follow the
   reference's path-level import filter. Keep changed paths that differ
   between either endpoint tree and its HEAD, occur in commits dropped from
   the starting HEAD, or occur in commits newly reachable from the ending
-  HEAD whose commit time is at or after the before capture. For merges use
+  HEAD whose commit time is at or after the before capture. Git records
+  whole seconds, so compare at that resolution: a commit in the same second
+  as the before capture is kept. For merges use
   the remerge diff for that commit-path evidence. This keeps locally edited
   or committed paths while suppressing clean imports. Use full tree
   statistics for retained paths. With an unchanged or unborn HEAD use the
@@ -115,6 +119,9 @@ admission and terminal observations. Key by canonical Git worktree root
 (or canonical workspace directory when no Git worktree is available), across
 Sessions, providers and runtime processes. Folder aliases use the same key.
 Distinct linked worktrees use distinct keys, even with a common Git directory.
+While a window's Git root is unknown (discovery pending or failed, or no Git),
+it intersects any window whose workspace or root contains or lies within its
+workspace.
 Keep the window registered from admission through confirmed cessation and,
 if requested, until the after snapshot seals or is abandoned. Failure or
 ineligibility of the before capture does not unregister an active Turn. A
