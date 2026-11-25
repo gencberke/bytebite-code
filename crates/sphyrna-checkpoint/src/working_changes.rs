@@ -323,8 +323,19 @@ mod current {
             "--",
             scope,
         ];
-        let deleted = git
-            .run(&args, None, META, deadline)
+        // Git follows a symlinked index, which could name another repository's
+        // files. Deleted rows come only from a regular index file in the Git
+        // directory itself, the same one before and after the query.
+        let index = || {
+            std::fs::symlink_metadata(dirs.git_path.join("index"))
+                .ok()
+                .filter(|index| index.file_type().is_file())
+                .map(|index| (index.dev(), index.ino()))
+        };
+        let index_before = index();
+        let deleted = index_before
+            .ok_or_else(|| invalid("Git index is not a regular file"))
+            .and_then(|_| git.run(&args, None, META, deadline))
             .and_then(git_read::checked)
             .and_then(|bytes| status_entries(&bytes, Path::new("")))
             .map(|(entries, _)| {
@@ -337,6 +348,8 @@ mod current {
                     .map(|entry| entry.file.path)
                     .collect()
             })
+            .ok()
+            .filter(|_| index() == index_before)
             .unwrap_or_default();
         dirs.verify(workspace, root)?;
         Ok(WorkspaceGitMarks { ignored, deleted })

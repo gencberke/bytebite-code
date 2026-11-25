@@ -78,6 +78,10 @@ impl Engine {
             receipt.error = Some(Obstacle::ProviderUpdating(message).refusal());
             return None;
         }
+        if let Err(message) = state.admit_during_branch_switch(&session.summary.workspace) {
+            receipt.error = Some(message);
+            return None;
+        }
         if !session.summary.queue.entries.is_empty() {
             receipt.error =
                 Some("Resume or remove queued messages before sending another message".into());

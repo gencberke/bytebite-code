@@ -16,7 +16,7 @@ pub(super) fn read(
     cursor: Option<&str>,
     deadline: Instant,
 ) -> Result<Page, Outcome> {
-    let workspace = reads.open(root).map_err(outcome)?;
+    let workspace = reads.open(&identity.session, root).map_err(outcome)?;
     let path = Path::new(&identity.path);
     let directory = workspace.entry(path, true).map_err(|error| {
         if cursor.is_some() {

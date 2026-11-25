@@ -193,6 +193,8 @@ struct State {
     shared_runtimes: HashMap<String, shared_runtime::SharedRuntime>,
     finishing_runtimes: Vec<JoinHandle<()>>,
     deleting_sessions: HashSet<String>,
+    /// Worktree roots whose checkout a branch switch is changing now.
+    branch_switches: Vec<PathBuf>,
     finishing_title_jobs: Vec<JoinHandle<()>>,
     admissions: HashMap<String, Admission>,
     queue_kicks: Vec<watch::Receiver<bool>>,
@@ -440,6 +442,10 @@ struct Inner {
     state: measurement::EngineLock<State>,
     #[cfg(test)]
     queue_start_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Runs at a branch switch's stages: "opened" before it claims the
+    /// checkout, "claimed" before Git switches.
+    #[cfg(test)]
+    branch_switch_hook: Mutex<Option<branches::StageHook>>,
     #[cfg(test)]
     panic_under_lock: std::sync::atomic::AtomicBool,
     updates: broadcast::Sender<EngineEvent>,
@@ -862,6 +868,7 @@ impl Engine {
             shared_runtimes: HashMap::new(),
             finishing_runtimes: vec![],
             deleting_sessions: HashSet::new(),
+            branch_switches: Vec::new(),
             closing: false,
             draft_generation: 0,
             runtime_recovery_error: None,
@@ -929,6 +936,8 @@ impl Engine {
             state: measurement::EngineLock::new(state),
             #[cfg(test)]
             queue_start_hook: Mutex::new(None),
+            #[cfg(test)]
+            branch_switch_hook: Mutex::new(None),
             #[cfg(test)]
             panic_under_lock: std::sync::atomic::AtomicBool::new(false),
             updates,
@@ -2370,11 +2379,12 @@ impl Engine {
                     } else if text.trim().is_empty() && prepared_attachments.is_none() {
                         receipt.error = Some("Enter a message".into());
                     } else {
-                        let workspace = match self.first_session_workspace(
-                            &state,
-                            &text,
-                            &mut managed_workspace,
-                        ) {
+                        let workspace = match self
+                            .first_session_workspace(&state, &text, &mut managed_workspace)
+                            .and_then(|workspace| {
+                                state.admit_during_branch_switch(&workspace)?;
+                                Ok(workspace)
+                            }) {
                             Ok(workspace) => Some(workspace),
                             Err(error) => {
                                 receipt.error = Some(error);

@@ -365,6 +365,44 @@ async fn directory_pages_reject_changed_replaced_and_cross_session_workspaces() 
 }
 
 #[tokio::test]
+async fn a_new_session_reads_a_rebuilt_folder_while_the_old_session_refuses_it() {
+    let (_temp, root, control) = sandbox();
+    let first = Session::new(&root, &control, false);
+    fs::write(root.join("before"), "").unwrap();
+    assert_eq!(first.list("", None).await.outcome, Outcome::Ready);
+
+    fs::rename(&root, root.with_file_name("removed")).unwrap();
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("after"), "after\n").unwrap();
+    let rebuilt = Session {
+        engine: first.engine.clone(),
+        id: first
+            .engine
+            .dispatch(Command::StartSession {
+                command_id: "rebuilt".into(),
+                text: "Rebuilt folder".into(),
+                expected_draft_revision: None,
+            })
+            .session_id
+            .unwrap(),
+        root: root.clone(),
+    };
+    let page = rebuilt.list("", None).await;
+    assert_eq!(page.outcome, Outcome::Ready);
+    assert_eq!(page.entries[0].name, "after");
+    assert!(matches!(
+        rebuilt.content("after").await,
+        Content::TextComplete { .. }
+    ));
+    assert_eq!(
+        first.list("", None).await.outcome,
+        Outcome::WorkspaceUnavailable
+    );
+    assert_eq!(first.content("after").await, Content::WorkspaceUnavailable);
+    first.engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn complete_text_preserves_utf8_line_boundaries_and_revision() {
     let (_temp, root, control) = sandbox();
     let session = Session::new(&root, &control, false);
@@ -708,4 +746,34 @@ async fn git_listing_rejects_foreign_and_redirected_linked_worktree_markers() {
     assert_eq!(page.entries[0].name, "local-only");
     assert_eq!(page.entries[0].ignored, Ignore::Unknown);
     redirected.engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn git_listing_does_not_read_a_symlinked_index() {
+    let (_temp, root, control) = sandbox();
+    git(&root, &["init", "-q"]);
+    fs::write(root.join("kept"), "kept").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-qm", "workspace baseline"]);
+    let foreign = control.join("foreign");
+    fs::create_dir(&foreign).unwrap();
+    git(&foreign, &["init", "-q"]);
+    fs::write(foreign.join("foreign-name"), "tracked").unwrap();
+    git(&foreign, &["add", "."]);
+    git(&foreign, &["commit", "-qm", "foreign baseline"]);
+    let session = Session::new(&root, &control, false);
+    let index = root.join(".git/index");
+    fs::remove_file(&index).unwrap();
+    symlink(foreign.join(".git/index"), &index).unwrap();
+
+    let page = session.list("", None).await;
+    assert_eq!(page.outcome, Outcome::Ready);
+    let names: Vec<_> = page
+        .entries
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    assert_eq!(names, ["kept"]);
+    assert!(page.entries.iter().all(|entry| entry.kind != Kind::Deleted));
+    session.engine.shutdown().await;
 }

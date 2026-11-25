@@ -795,3 +795,43 @@ fn included_or_per_worktree_filters_and_unknown_formats_are_unavailable() {
     );
     assert!(!unavailable(ignored.path()));
 }
+
+/// A `.git` marker copied from another repository's linked worktree must be
+/// refused by its backlink before anything in the foreign common directory is
+/// read: a malformed foreign `commondir` stays unread, so the marks quietly
+/// fall back instead of failing on it.
+#[cfg(unix)]
+#[test]
+fn a_copied_worktree_marker_is_refused_before_its_common_directory_is_read() {
+    let foreign_dir = repo();
+    let foreign = foreign_dir.path().canonicalize().unwrap();
+    fs::write(foreign.join("foreign-file"), "tracked").unwrap();
+    git(&foreign, &["add", "."]);
+    git(&foreign, &["commit", "-qm", "foreign baseline"]);
+    let linked_dir = tempfile::tempdir().unwrap();
+    let linked = linked_dir.path().canonicalize().unwrap().join("linked");
+    git(
+        &foreign,
+        &["worktree", "add", "--detach", linked.to_str().unwrap()],
+    );
+    let workspace_dir = tempfile::tempdir().unwrap();
+    let workspace = workspace_dir.path().canonicalize().unwrap();
+    fs::write(
+        workspace.join(".git"),
+        fs::read(linked.join(".git")).unwrap(),
+    )
+    .unwrap();
+    fs::write(workspace.join("local-only"), "").unwrap();
+    fs::write(foreign.join(".git/worktrees/linked/commondir"), b"\0\n").unwrap();
+
+    let marks = sphyrna_checkpoint::workspace_tree::OpenWorkspace::open(&workspace)
+        .unwrap()
+        .git_marks(
+            "",
+            [("local-only".to_string(), false)].into_iter(),
+            std::time::Instant::now() + std::time::Duration::from_secs(5),
+        );
+    let marks = marks.unwrap_or_else(|error| panic!("the foreign commondir was read: {error}"));
+    assert_eq!(marks.ignored, None);
+    assert!(marks.deleted.is_empty());
+}

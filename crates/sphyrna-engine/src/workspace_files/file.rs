@@ -23,7 +23,7 @@ pub(super) fn read(
     request: &ReadWorkspaceFileRequest,
     deadline: Instant,
 ) -> Result<(String, u64, Content), Content> {
-    let workspace = reads.open(root).map_err(error_content)?;
+    let workspace = reads.open(&identity.session, root).map_err(error_content)?;
     let path = Path::new(&identity.path);
     let mut entry = workspace.entry(path, false).map_err(|error| {
         if request.cursor.is_some() {

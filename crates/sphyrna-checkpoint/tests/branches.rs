@@ -2,25 +2,32 @@
 #![cfg(unix)]
 use sphyrna_checkpoint::{create_branch, list_local_branches, switch_branch};
 use sphyrna_contracts::{BranchEntry, BranchSwitchOutcome, WorkspaceCheckout};
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 use tempfile::TempDir;
 
 struct Repo {
-    dir: TempDir,
+    _dir: TempDir,
+    /// Saved workspaces are canonical paths; the temporary folder may sit
+    /// behind a symlink (`/var` on macOS).
+    path: PathBuf,
 }
 
 impl Repo {
     fn new() -> Self {
-        let repo = Self {
-            dir: tempfile::tempdir().unwrap(),
-        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        let repo = Self { _dir: dir, path };
         repo.git(&["init", "--quiet", "--initial-branch=main"]);
         repo.write("file.txt", "base\n");
         repo.commit_at("base", 1_000_000_000);
         repo
     }
     fn path(&self) -> &Path {
-        self.dir.path()
+        &self.path
     }
     fn git(&self, args: &[&str]) -> String {
         let output = Command::new("git")
@@ -133,7 +140,7 @@ fn lists_current_first_then_most_recently_committed() {
 fn marks_a_branch_checked_out_in_another_worktree() {
     let repo = Repo::new();
     let linked = tempfile::tempdir().unwrap();
-    let linked_path = linked.path().join("linked");
+    let linked_path = linked.path().canonicalize().unwrap().join("linked");
     repo.git(&[
         "worktree",
         "add",
@@ -261,18 +268,48 @@ fn returns_gits_message_when_uncommitted_changes_would_be_overwritten() {
 #[test]
 fn a_folder_outside_git_is_unavailable() {
     let dir = tempfile::tempdir().unwrap();
-    let list = list_local_branches(dir.path());
+    let dir = dir.path().canonicalize().unwrap();
+    let list = list_local_branches(&dir);
     assert_eq!(list.unavailable.as_deref(), Some("Not a Git repository."));
     assert!(list.branches.is_empty());
     assert_eq!(list.current, None);
     assert_eq!(
-        refused_message(switch_branch(dir.path(), "main")),
+        refused_message(switch_branch(&dir, "main")),
         "Not a Git repository."
     );
 
-    let missing = dir.path().join("missing");
+    let missing = dir.join("missing");
     assert_eq!(
         list_local_branches(&missing).unavailable.as_deref(),
         Some("Workspace folder is unavailable.")
+    );
+}
+
+#[test]
+fn a_workspace_replaced_by_a_symlink_is_not_followed() {
+    let saved = Repo::new();
+    saved.git(&["branch", "feature"]);
+    let other = Repo::new();
+    other.git(&["branch", "feature"]);
+    let workspace = saved.path().to_path_buf();
+    fs::rename(&workspace, workspace.with_extension("moved")).unwrap();
+    std::os::unix::fs::symlink(other.path(), &workspace).unwrap();
+
+    assert_eq!(
+        refused_message(switch_branch(&workspace, "feature")),
+        "Workspace folder is unavailable."
+    );
+    assert_eq!(
+        refused_message(create_branch(&workspace, "feat/elsewhere")),
+        "Workspace folder is unavailable."
+    );
+    assert_eq!(
+        list_local_branches(&workspace).unavailable.as_deref(),
+        Some("Workspace folder is unavailable.")
+    );
+    assert_eq!(other.head(), "main");
+    assert_eq!(
+        names(&list_local_branches(other.path()).branches),
+        ["main", "feature"]
     );
 }

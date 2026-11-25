@@ -237,7 +237,11 @@ depend on neither providers' adapters, Tauri nor UI types. See
   authorities, NULs and escapes. Containment uses path components and opened
   handles, including the final component. Never list, stat for preview or
   read a target outside the authorized workspace. Detect redirection or a
-  swap during traversal or reading and fail closed. Avoid opening special
+  swap during traversal or reading and fail closed. Each Session keeps the
+  folder it first read: a folder swapped at the same path fails closed for
+  that Session, while a new Session started in a rebuilt folder reads it. Git
+  marks come only from the workspace's own Git metadata; a symlinked index
+  yields no deleted rows. Avoid opening special
   files such as devices, sockets or FIFOs. A link for the external editor is
   a separate, explicitly activated launcher operation.
 - A response is usable only for the same Session, workspace binding and view

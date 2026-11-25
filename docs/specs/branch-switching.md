@@ -38,12 +38,15 @@ stashing, and watching HEAD for changes made outside the app.
 | Situation | Result |
 | --- | --- |
 | The target Session's own Turn is working or stopping | Picker disabled ("Stop the agent to switch branch"); the engine refuses as well. |
-| Another Session with the same workspace is working or stopping, `confirmed` false | `needsConfirmation`; the UI asks, and on Switch repeats with `confirmed` true. |
+| Another Session whose folder lies in the same Git worktree (its root or any folder inside it; a linked worktree nested inside is another checkout) is working or stopping, `confirmed` false | `needsConfirmation`; the UI asks, and on Switch repeats with `confirmed` true. |
+| A Turn would start in that worktree while the switch runs (a send, a first message, a queue head) | A send or first message is refused ("The branch of this checkout is being switched. Send again when it finishes."); a queue head waits and starts when the switch ends. |
+| Another switch is already changing that checkout | `refused` ("Another branch switch is changing this checkout."). |
+| The workspace folder is missing, or a symlink now stands at its path | `refused` ("Workspace folder is unavailable."); Git never runs through a link. |
 | Branch name starts with `-`, or `git check-ref-format --branch` rejects it | `refused`, nothing runs. |
 | `create` and the name already exists | `refused` ("A branch named … already exists"). |
 | Not `create` and no local branch has the name | `refused` ("No local branch named …"); Git would otherwise detach onto a tag or commit, or track a remote branch. |
 | Branch is checked out in another worktree | Listed with that worktree and not selectable. |
-| Branch is already current | No Git call; `switched` with the unchanged checkout. |
+| Branch is already current | No checkout runs; `switched` with the unchanged checkout. |
 | Git refuses (uncommitted changes would be overwritten, locks, …) | `refused` with Git's message; nothing is stashed or forced. |
 | Success | `switched`; the composer label, the Session inspector and New session show the new branch. |
 
@@ -54,7 +57,11 @@ off): list `git for-each-ref --sort=-committerdate
 `git checkout <name> --`; create `git checkout -b <name>`. Probes time out after
 5 seconds, the switch after 10. All Git I/O runs outside the engine state lock;
 the engine resolves the target's workspace first and checks that it has not
-changed before it reports.
+changed before it reports. It opens the workspace folder once, without
+following links, asks Git for its worktree root, and claims that root under
+the lock (rechecking that the target's own Turn is idle) before Git switches;
+Git runs in the folder opened then. The claim is released when the switch
+reports, fails or panics.
 
 ## New session
 
@@ -81,9 +88,13 @@ to the label.
 - Real-Git disposable repositories (as `crates/sphyrna-checkpoint/tests/real_git.rs`):
   list order and current, a branch in a linked worktree, detached HEAD,
   switch, create, a name starting with `-`, an existing name on create, a dirty
-  tree Git refuses (its message returned, files untouched), not a repository.
-- Engine: refusal while the own Turn works; `needsConfirmation` while another
-  Session in the folder works and `switched` once confirmed; the draft's
+  tree Git refuses (its message returned, files untouched), not a repository, a
+  workspace replaced by a symlink to another repository (refused, untouched).
+- Engine: refusal while the own Turn works, also when it starts while the
+  switch opens the checkout; `needsConfirmation` while another Session in the
+  same worktree works (at its root or in a subfolder, not in a nested linked
+  worktree) and `switched` once confirmed; no send, first message or queue head
+  starts while the switch runs, and the queue head starts after it; the draft's
   checkout follows a switch.
 - App: the picker's states and keyboard path in a component test; the New
   session first-message order (switch, then StartSession; nothing sent on

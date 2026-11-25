@@ -216,6 +216,10 @@ impl Engine {
                     .is_some_and(|turn| turn.status.is_active())
                 || state.runtime_blocks(&session_id)
                 || state.deleting_sessions.contains(&session_id)
+                // The head waits for a branch switch; its end kicks the queue.
+                || state
+                    .admit_during_branch_switch(&session.detail.workspace)
+                    .is_err()
             {
                 return;
             }
@@ -382,6 +386,9 @@ impl Engine {
             || state.runtime_blocks(&session_id)
             || state.deleting_sessions.contains(&session_id)
             || session.detail.provider_instance != *provider_instance
+            || state
+                .admit_during_branch_switch(&session.detail.workspace)
+                .is_err()
             || session
                 .detail
                 .turns

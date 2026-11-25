@@ -2,7 +2,7 @@
 //! (D-65, `docs/specs/branch-switching.md`). This is the only place the app
 //! changes a branch; it never stashes, forces or touches remotes.
 use sphyrna_contracts::{BranchList, BranchSwitchOutcome};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Local branches of the workspace's repository, the current one first, then
 /// most recently committed. Problems are reported in `unavailable`.
@@ -43,6 +43,57 @@ pub fn create_branch(workspace: &Path, name: &str) -> BranchSwitchOutcome {
     }
 }
 
+/// A workspace's Git worktree, opened once. Its root names the checkout a
+/// switch changes, and the switch runs Git in the folder opened here, so a
+/// folder replaced after opening cannot redirect it.
+pub struct BranchCheckout {
+    workspace: PathBuf,
+    #[cfg(unix)]
+    repository: local::Repository,
+}
+
+impl BranchCheckout {
+    pub fn open(workspace: &Path) -> Result<Self, String> {
+        #[cfg(unix)]
+        {
+            Ok(Self {
+                workspace: workspace.to_owned(),
+                repository: local::open(workspace)?,
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = workspace;
+            Err("Branch switching requires Unix file APIs.".into())
+        }
+    }
+
+    /// The canonical root of the worktree, as Git reports it.
+    pub fn root(&self) -> &Path {
+        #[cfg(unix)]
+        {
+            &self.repository.root
+        }
+        #[cfg(not(unix))]
+        {
+            &self.workspace
+        }
+    }
+
+    /// Switch to an existing local branch, or create it from HEAD first.
+    pub fn switch(&self, name: &str, create: bool) -> BranchSwitchOutcome {
+        #[cfg(unix)]
+        {
+            local::switch_opened(&self.workspace, &self.repository, name, create)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (name, create);
+            local::unsupported()
+        }
+    }
+}
+
 mod local {
     use super::*;
     #[cfg(unix)]
@@ -52,7 +103,6 @@ mod local {
     #[cfg(unix)]
     use std::{
         fs::File,
-        path::PathBuf,
         time::{Duration, Instant},
     };
 
@@ -80,9 +130,9 @@ mod local {
     }
 
     #[cfg(unix)]
-    struct Repository {
+    pub(super) struct Repository {
         directory: File,
-        root: PathBuf,
+        pub(super) root: PathBuf,
     }
 
     #[cfg(unix)]
@@ -135,15 +185,20 @@ mod local {
         Ok(output)
     }
 
+    /// Opens the saved workspace folder itself, component by component without
+    /// following links, so Git never runs where a replacing symlink points.
+    #[cfg(unix)]
+    fn open_directory(workspace: &Path) -> Result<File, String> {
+        crate::workspace_tree::OpenWorkspace::open(workspace)
+            .and_then(|root| root.entry(Path::new(""), true))
+            .map(|entry| entry.file)
+            .map_err(|_| "Workspace folder is unavailable.".to_string())
+    }
+
     /// Opens the workspace and finds its Git worktree, or says why not.
     #[cfg(unix)]
-    fn open(workspace: &Path) -> Result<Repository, String> {
-        let unavailable = || "Workspace folder is unavailable.".to_string();
-        let workspace = workspace.canonicalize().map_err(|_| unavailable())?;
-        if !workspace.is_dir() {
-            return Err(unavailable());
-        }
-        let directory = File::open(&workspace).map_err(|_| unavailable())?;
+    pub(super) fn open(workspace: &Path) -> Result<Repository, String> {
+        let directory = open_directory(workspace)?;
         let output = run(&directory, &["rev-parse", "--show-toplevel"], PROBE_LIMIT)?;
         if !output.status.success() {
             let message = git_message(&output);
@@ -237,29 +292,58 @@ mod local {
     }
 
     #[cfg(unix)]
-    pub(super) fn switch(workspace: &Path, name: &str, create: bool) -> BranchSwitchOutcome {
+    fn checked_name(name: &str) -> Result<(), String> {
         if name.is_empty() {
-            return refused("Enter a branch name.");
+            return Err("Enter a branch name.".into());
         }
         // A leading dash would reach Git as an option.
         if name.starts_with('-') {
-            return refused(format!("“{name}” is not a valid branch name."));
+            return Err(format!("“{name}” is not a valid branch name."));
         }
-        let current = crate::read_workspace_checkout(workspace);
-        if !create
-            && let Some(checkout) = current
-                .as_ref()
-                .filter(|checkout| !checkout.detached && checkout.label == name)
-        {
-            return BranchSwitchOutcome::Switched {
-                checkout: checkout.clone(),
-            };
+        Ok(())
+    }
+
+    /// The unchanged checkout when switching to the branch already checked out.
+    #[cfg(unix)]
+    fn already_current(workspace: &Path, name: &str, create: bool) -> Option<WorkspaceCheckout> {
+        (!create)
+            .then(|| crate::read_workspace_checkout(workspace))
+            .flatten()
+            .filter(|checkout| !checkout.detached && checkout.label == name)
+    }
+
+    #[cfg(unix)]
+    pub(super) fn switch(workspace: &Path, name: &str, create: bool) -> BranchSwitchOutcome {
+        if let Err(message) = checked_name(name) {
+            return refused(message);
         }
-        let repository = match open(workspace) {
-            Ok(repository) => repository,
-            Err(message) => return refused(message),
-        };
-        match switch_in(&repository, name, create) {
+        // The folder is checked before the no-Git shortcut below reads its HEAD.
+        if let Err(message) = open_directory(workspace) {
+            return refused(message);
+        }
+        if let Some(checkout) = already_current(workspace, name, create) {
+            return BranchSwitchOutcome::Switched { checkout };
+        }
+        match open(workspace) {
+            Ok(repository) => switch_opened(workspace, &repository, name, create),
+            Err(message) => refused(message),
+        }
+    }
+
+    #[cfg(unix)]
+    pub(super) fn switch_opened(
+        workspace: &Path,
+        repository: &Repository,
+        name: &str,
+        create: bool,
+    ) -> BranchSwitchOutcome {
+        if let Err(message) = checked_name(name) {
+            return refused(message);
+        }
+        if let Some(checkout) = already_current(workspace, name, create) {
+            return BranchSwitchOutcome::Switched { checkout };
+        }
+        match switch_in(repository, name, create) {
             Ok(()) => BranchSwitchOutcome::Switched {
                 checkout: checkout_after(workspace, name),
             },

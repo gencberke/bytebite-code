@@ -9,14 +9,38 @@ use std::{
 
 const MAX_META_BYTES: u64 = 4096;
 
+/// Reads a small regular metadata file. Opening never waits (a FIFO with no
+/// writer would otherwise block the caller, which may hold the engine lock),
+/// and anything but a regular file is refused before it is read.
 fn read_bounded(path: &Path) -> Option<String> {
-    let file = File::open(path).ok()?;
+    let file = open_without_waiting(path)?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
     let mut bytes = Vec::new();
     file.take(MAX_META_BYTES + 1).read_to_end(&mut bytes).ok()?;
     if bytes.len() as u64 > MAX_META_BYTES {
         return None;
     }
     String::from_utf8(bytes).ok()
+}
+
+#[cfg(unix)]
+fn open_without_waiting(path: &Path) -> Option<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+        .ok()
+}
+
+#[cfg(not(unix))]
+fn open_without_waiting(path: &Path) -> Option<File> {
+    fs::metadata(path)
+        .ok()?
+        .is_file()
+        .then(|| File::open(path).ok())?
 }
 
 fn locate_git_dir(workspace: &Path) -> Option<(PathBuf, bool)> {
@@ -157,5 +181,31 @@ mod tests {
                 detached: false,
             })
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_head_that_is_not_a_regular_file_is_refused_without_waiting() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = TempDir::new().unwrap();
+        let git_dir = dir.path().join(".git");
+        fs::create_dir(&git_dir).unwrap();
+        let head = std::ffi::CString::new(git_dir.join("HEAD").as_os_str().as_bytes()).unwrap();
+        // SAFETY: the path is a live, NUL-terminated C string.
+        assert_eq!(unsafe { libc::mkfifo(head.as_ptr(), 0o600) }, 0);
+        let workspace = dir.path().to_path_buf();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(read_workspace_checkout(&workspace));
+        });
+        assert_eq!(
+            receiver.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(None),
+            "reading a FIFO HEAD with no writer must not block"
+        );
+
+        fs::remove_file(git_dir.join("HEAD")).unwrap();
+        fs::create_dir(git_dir.join("HEAD")).unwrap();
+        assert_eq!(read_workspace_checkout(dir.path()), None);
     }
 }

@@ -19,8 +19,11 @@ const DEADLINE: Duration = Duration::from_secs(5);
 
 pub(super) struct WorkspaceReads {
     permits: Arc<tokio::sync::Semaphore>,
+    /// The folder identity each Session first read its workspace with, so a
+    /// folder swapped under that Session is refused while a new Session at a
+    /// rebuilt folder of the same path starts with the folder it finds.
     #[cfg(unix)]
-    roots: Mutex<HashMap<String, (u64, u64)>>,
+    roots: Mutex<HashMap<(String, String), (u64, u64)>>,
     #[cfg(unix)]
     continuations: Mutex<VecDeque<Continuation>>,
 }
@@ -85,12 +88,12 @@ enum Next {
 
 #[cfg(unix)]
 impl WorkspaceReads {
-    fn open(&self, path: &Path) -> Result<OpenWorkspace, WorkspaceEntryError> {
+    fn open(&self, session: &str, path: &Path) -> Result<OpenWorkspace, WorkspaceEntryError> {
         let root = OpenWorkspace::open(path)?;
         let identity = root.identity()?;
         let mut roots = self.roots.lock().map_err(|_| WorkspaceEntryError::Io)?;
         let original = roots
-            .entry(path.to_string_lossy().into_owned())
+            .entry((session.to_owned(), path.to_string_lossy().into_owned()))
             .or_insert(identity);
         if *original != identity {
             return Err(WorkspaceEntryError::Unavailable);
