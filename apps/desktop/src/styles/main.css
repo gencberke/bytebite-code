@@ -1203,6 +1203,10 @@
     &[data-slot='hammerhead-art'] {
       --ascii-ink: 30%;
     }
+    /* A line drawing is a few characters, not a filled shape: it needs more ink to read. */
+    &[data-slot='ascii-drawing'] {
+      --ascii-ink: 46%;
+    }
     /* On a short window the launch controls need the height; the hammerhead gives way. */
     @media (max-height: 40rem) {
       display: none;

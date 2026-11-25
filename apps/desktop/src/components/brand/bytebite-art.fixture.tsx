@@ -1,6 +1,7 @@
 // Design (pending, GEN-270): the ByteBite drawings in three places, for the owner to judge before
 // anything is adopted. New session takes the drawing where the ASCII hammerhead is today; the
-// sidebar gets an empty Projects state; the app icon shows two candidates beside today's icon.
+// sidebar gets an empty Projects state; the app icon shows two candidates beside today's icon,
+// and the character candidate in each macOS icon appearance.
 import type { CSSProperties, ReactNode } from 'react'
 import { PlusIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
@@ -9,8 +10,16 @@ import { gitProject } from '@/components/new-session/new-session-samples'
 import { ProjectsEmpty } from '@/components/session-list/projects-empty'
 import { SessionSection } from '@/components/session-list/session-list-groups'
 import appIconCharacter from '@/fixtures/assets/app-icon-character.jpg'
+import appIconCharacterForeground from '@/fixtures/assets/app-icon-character-foreground.png'
 import appIconMark from '@/fixtures/assets/app-icon-mark.jpg'
 import { defineFixture } from '@/fixtures/define-fixture'
+import {
+  type Appearance,
+  appearanceNames,
+  IconAppearanceSheet,
+  looks,
+  tileBox
+} from '@/fixtures/macos-icon-appearances'
 import { SidebarFrame } from '@/fixtures/sidebar-frame'
 import appIconToday from '../../../src-tauri/icons/icon.png'
 import { ByteBiteArt } from './bytebite-art'
@@ -88,5 +97,44 @@ export const appIconCandidates = defineFixture({
         {(size) => <Candidate key={size} src={appIconMark} size={size} label="Icon with the mark" />}
       </IconRow>
     </div>
+  )
+})
+
+/**
+ * The character candidate as a layered icon would be drawn: its foreground painted by the
+ * appearance, with the tile showing through the eyes and the mouth. The mouth is the picture's
+ * arc turned over, so ByteBite smiles.
+ */
+function CharacterIcon({ appearance, size }: { appearance: Appearance; size: number }) {
+  const look = looks[appearance]
+  return (
+    <div
+      role="img"
+      aria-label={`Icon with the character, ${appearanceNames[appearance]}`}
+      className="relative shrink-0"
+      style={{ width: size, height: size }}
+    >
+      <div className="absolute overflow-hidden" style={{ ...tileBox(size), ...look.tile }}>
+        {/* The shadow falls from the masked shape, so it sits on the layer around the mask. */}
+        <div
+          className="size-full"
+          style={{ filter: look.shadow ? `drop-shadow(0 ${size / 64}px ${size / 48}px ${look.shadow})` : undefined }}
+        >
+          <div
+            className="size-full"
+            style={{
+              background: `linear-gradient(${look.top}, ${look.bottom})`,
+              mask: `url(${appIconCharacterForeground}) center / cover no-repeat`
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export const appIconInEachAppearance = defineFixture({
+  render: () => (
+    <IconAppearanceSheet icon={(appearance, size) => <CharacterIcon appearance={appearance} size={size} />} />
   )
 })

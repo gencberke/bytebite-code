@@ -10,11 +10,12 @@
 // The raw pictures are not in Git: by default they are read from the art pack under artifacts/.
 // macOS only, like build-app-icon.mjs: `sips` does the resampling.
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { deflateSync, inflateSync } from 'node:zlib'
+import { deflateSync } from 'node:zlib'
+import { flipBox, readLuminance } from './png-luminance.mjs'
 
 const repo = fileURLToPath(new URL('../', import.meta.url))
 const source = process.argv[2] ?? join(repo, 'artifacts/identity/2026-11-25-art-pack/outputs')
@@ -34,67 +35,28 @@ const iconPreviews = [
   { file: '090-app-icon-mark.png', out: 'app-icon-mark.jpg' }
 ]
 
+/**
+ * The character icon as a foreground layer, for the fixture that shows it in each macOS icon
+ * appearance. The picture is a light shark on a dark tile: the layer keeps how light each point
+ * is, so the tile shows through the background, the eyes and the mouth. `smile` is the box of the
+ * mouth, in the raw picture's pixels, to turn over.
+ */
+const iconForeground = {
+  file: '100-app-icon-character.png',
+  out: 'app-icon-character-foreground.png',
+  size: 512,
+  smile: { x: 718, y: 458, width: 168, height: 50 }
+}
+// On the icon the tile is darker than DARK and the shark's white outline lighter than LIGHT.
+const DARK = 40
+const LIGHT = 245
+
 // Anything lighter than WHITE is background, anything darker than BLACK is full ink.
 const WHITE = 238
 const BLACK = 26
 const MARGIN = 4
 
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
-const CHANNELS = { 0: 1, 2: 3, 4: 2, 6: 4 }
-
-/** Reads an 8-bit, non-interlaced PNG into one luminance byte per pixel. */
-function readLuminance(path) {
-  const file = readFileSync(path)
-  if (!file.subarray(0, 8).equals(PNG_SIGNATURE)) throw new Error(`${path} is not a PNG`)
-  let header
-  const data = []
-  for (let at = 8; at < file.length;) {
-    const length = file.readUInt32BE(at)
-    const type = file.toString('latin1', at + 4, at + 8)
-    const body = file.subarray(at + 8, at + 8 + length)
-    if (type === 'IHDR') header = body
-    if (type === 'IDAT') data.push(body)
-    at += 12 + length
-  }
-  const width = header.readUInt32BE(0)
-  const height = header.readUInt32BE(4)
-  const channels = CHANNELS[header[9]]
-  if (header[8] !== 8 || !channels || header[12] !== 0)
-    throw new Error(`${path}: only 8-bit, non-interlaced PNGs are read`)
-
-  const raw = inflateSync(Buffer.concat(data))
-  const stride = width * channels
-  const pixels = Buffer.alloc(stride * height)
-  for (let y = 0; y < height; y++) {
-    const filter = raw[y * (stride + 1)]
-    const row = y * (stride + 1) + 1
-    for (let x = 0; x < stride; x++) {
-      const left = x >= channels ? pixels[y * stride + x - channels] : 0
-      const up = y > 0 ? pixels[(y - 1) * stride + x] : 0
-      const upLeft = y > 0 && x >= channels ? pixels[(y - 1) * stride + x - channels] : 0
-      let predicted = 0
-      if (filter === 1) predicted = left
-      else if (filter === 2) predicted = up
-      else if (filter === 3) predicted = (left + up) >> 1
-      else if (filter === 4) {
-        const estimate = left + up - upLeft
-        const toLeft = Math.abs(estimate - left)
-        const toUp = Math.abs(estimate - up)
-        const toUpLeft = Math.abs(estimate - upLeft)
-        predicted = toLeft <= toUp && toLeft <= toUpLeft ? left : toUp <= toUpLeft ? up : upLeft
-      }
-      pixels[y * stride + x] = (raw[row + x] + predicted) & 255
-    }
-  }
-
-  const luminance = Buffer.alloc(width * height)
-  for (let i = 0; i < width * height; i++) {
-    const at = i * channels
-    luminance[i] =
-      channels < 3 ? pixels[at] : Math.round(0.2126 * pixels[at] + 0.7152 * pixels[at + 1] + 0.0722 * pixels[at + 2])
-  }
-  return { width, height, luminance }
-}
 
 function chunk(type, body) {
   const out = Buffer.alloc(12 + body.length)
@@ -232,6 +194,24 @@ try {
     )
     console.log(`${preview.out}  512×512 (fixture only)`)
   }
+
+  const raw = readLuminance(join(source, iconForeground.file))
+  const scale = iconForeground.size / raw.width
+  const resized = join(work, iconForeground.out)
+  resample(join(source, iconForeground.file), resized, iconForeground.size)
+  const icon = readLuminance(resized)
+  const { x, y, width, height } = iconForeground.smile
+  flipBox(icon, {
+    x: Math.round(x * scale),
+    y: Math.round(y * scale),
+    width: Math.round(width * scale),
+    height: Math.round(height * scale)
+  })
+  const light = Buffer.alloc(icon.width * icon.height)
+  for (let i = 0; i < light.length; i++)
+    light[i] = Math.round((255 * Math.min(Math.max(icon.luminance[i] - DARK, 0), LIGHT - DARK)) / (LIGHT - DARK))
+  writeInk(join(previews, iconForeground.out), icon.width, icon.height, light)
+  console.log(`${iconForeground.out}  ${icon.width}×${icon.height} (fixture only)`)
 } finally {
   rmSync(work, { recursive: true, force: true })
 }
