@@ -32,8 +32,6 @@ type FileTreeProps = {
   initialScrollTop?: number
   onScrollTop?: (top: number) => void
   onRetryFolder?: (row: FileTreeRowView) => void
-  /** A drawing above the empty workspace's line (pending, GEN-271); nothing by default. */
-  emptyArt?: ReactNode
 }
 
 /** Files use the Changes list row shape with a roving keyboard focus and bounded DOM. */
@@ -44,8 +42,7 @@ export function FileTree({
   onRetry,
   onRetryFolder,
   initialScrollTop,
-  onScrollTop,
-  emptyArt
+  onScrollTop
 }: FileTreeProps) {
   if (state.kind === 'loading') {
     return (
@@ -55,17 +52,7 @@ export function FileTree({
       </TreeMessage>
     )
   }
-  if (state.kind === 'empty') {
-    if (!emptyArt) return <TreeMessage>This workspace has no files yet.</TreeMessage>
-    return (
-      <TreeMessage>
-        <div className="flex flex-col items-center gap-3">
-          {emptyArt}
-          <span>This workspace has no files yet.</span>
-        </div>
-      </TreeMessage>
-    )
-  }
+  if (state.kind === 'empty') return <TreeMessage>This workspace has no files yet.</TreeMessage>
   if (state.kind === 'error') {
     return (
       <TreeMessage>

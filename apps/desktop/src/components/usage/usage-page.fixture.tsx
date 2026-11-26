@@ -1,6 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { SettingsPage } from '@/components/settings/settings-page'
 import { UsagePage } from './usage-page'
 import type { UsageHistoryPanelView, UsageHistoryView, UsageTab } from './usage-page-view'
@@ -14,7 +13,7 @@ import {
 } from './usage-samples'
 
 // Pending design (GEN-210): the Settings Usage page in the Settings window at its largest size.
-function Frame({ history, tab, emptyArt }: { history: UsageHistoryPanelView; tab: UsageTab; emptyArt?: ReactNode }) {
+function Frame({ history, tab }: { history: UsageHistoryPanelView; tab: UsageTab }) {
   const [period, setPeriod] = useState(history.period)
   return (
     <div className="h-168 overflow-hidden rounded-xl border">
@@ -26,7 +25,6 @@ function Frame({ history, tab, emptyArt }: { history: UsageHistoryPanelView; tab
           onRefreshHistory={() => undefined}
           onRefreshLimits={() => undefined}
           defaultTab={tab}
-          emptyArt={emptyArt}
         />
       </SettingsPage>
     </div>
@@ -56,18 +54,6 @@ export const unpricedModel = defineFixture({
 export const emptyPeriod = defineFixture({
   width: 960,
   render: () => <Frame history={{ ...ready(emptyHistory), period: 'past7Days' }} tab="cost" />
-})
-
-// Design (pending, GEN-271): the same empty period with ByteBite's Dive above the line.
-export const emptyPeriodWithDrawing = defineFixture({
-  width: 960,
-  render: () => (
-    <Frame
-      history={{ ...ready(emptyHistory), period: 'past7Days' }}
-      tab="cost"
-      emptyArt={<HammerheadArt pose="dive" size="mark" className="self-start" />}
-    />
-  )
 })
 
 export const loading = defineFixture({ width: 960, render: () => <Frame history={loadingPanel} tab="cost" /> })

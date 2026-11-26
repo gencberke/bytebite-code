@@ -2,7 +2,6 @@
 // opened in its own tab. A file opens from the tree, a file link in the conversation or Changes;
 // the tree keeps its tab. `treeListing*`, `fileHighlighted*` and `fileBeyondScanLimit` were added
 // later (GEN-253, GEN-85) and await the owner's review.
-import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { PanelFrame } from '@/fixtures/panel-frame'
 import { PanelTabsDemo } from '@/components/side-panel/panel-tabs-demo'
@@ -28,20 +27,11 @@ import {
   wrappedFile
 } from './files-samples'
 import type { FileTreeState, FileViewerView } from './files-view'
-import type { ReactNode } from 'react'
 
-function Tree({
-  tree = { kind: 'ready', rows: treeRows },
-  width = 480,
-  emptyArt
-}: {
-  tree?: FileTreeState
-  width?: 320 | 480
-  emptyArt?: ReactNode
-}) {
+function Tree({ tree = { kind: 'ready', rows: treeRows }, width = 480 }: { tree?: FileTreeState; width?: 320 | 480 }) {
   return (
     <PanelFrame width={width}>
-      <PanelTabsDemo tabs={[changesTab, filesTab]} current="files" tree={tree} treeEmptyArt={emptyArt} />
+      <PanelTabsDemo tabs={[changesTab, filesTab]} current="files" tree={tree} />
     </PanelFrame>
   )
 }
@@ -63,10 +53,6 @@ export const treeDeep = defineFixture({ render: () => <Tree tree={{ kind: 'ready
 export const treeNarrowest = defineFixture({ render: () => <Tree width={320} /> })
 export const treeLoading = defineFixture({ render: () => <Tree tree={{ kind: 'loading' }} /> })
 export const treeEmpty = defineFixture({ render: () => <Tree tree={{ kind: 'empty' }} /> })
-// Design (pending, GEN-271): the same empty workspace with ByteBite's Rest above the line.
-export const treeEmptyWithDrawing = defineFixture({
-  render: () => <Tree tree={{ kind: 'empty' }} emptyArt={<HammerheadArt pose="rest" size="mark" />} />
-})
 export const treeFailed = defineFixture({
   render: () => <Tree tree={{ kind: 'error', message: 'Could not read the workspace folder.', retry: true }} />
 })

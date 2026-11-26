@@ -379,9 +379,12 @@ packaged build, which needs the owner's word.
    regenerated Turn sketch is identical, character for character.
 6. **ByteBite's poses and the crew**, each silhouette once, used by the scene's
    sprite sheet and the drawings. Pending fixture sheets in light and dark.
-7. **The first drawing surfaces**, as pending fixture states, then the parity
-   workflow and a design review before the real app changes.
-8. **The icon compositions.**
+7. ~~**The first drawing surfaces**~~: dropped by the owner on 2026-11-26
+   after seeing the pending states (Projects, Usage and Files with a drawing);
+   the app keeps its plain empty states.
+8. **The icon compositions.** The first round (today's pose in characters at
+   14, 18 and 24 across) did not convince; the second round draws the
+   hammerhead in characters in today's pose and four of ByteBite's poses.
 9. **Retire the picture route**: the raster drawings and their script, the
    converter and its generated drawings, and their fixtures.
 
@@ -393,7 +396,8 @@ Step 9 waits until no session is editing the converter.
 ## Scope and exclusions
 
 In: the scene on New session, its measurement and setting, the drawings, their
-fixtures, the first drawing surfaces, icon compositions. Out: the scene behind
+fixtures, icon compositions. Out: drawings on the app's other surfaces (owner,
+2026-11-26), the scene behind
 a Session or any working surface, swimmers bound to live session state, sound,
 pointer interaction with the scene, any Bot surface, a new About page, changing
 today's icon without the owner's pick.
@@ -423,7 +427,7 @@ decision with the look the owner accepts there: it replaces New session's
 sketch and dot grid with the scene, allows one canvas for the scene alone, adds
 the water color as an identity exception, and adds ByteBite, the crew and the
 ocean scene to the glossary. Step 3's go or stop extends it with the one
-decorative motion or its refusal, and step 7 with the family's placement rules.
+decorative motion or its refusal.
 The style guide's identity and Motion sections change with each.
 
 ## Owner's answers and what stays open
@@ -444,17 +448,21 @@ Answered on 2026-11-26, from the look pass's pictures (GEN-272):
   and was withdrawn the same day.)
 - Nori, the seahorse, leaves the crew: it does not fit the family.
 
+Answered on 2026-11-26, from the pending fixtures:
+
+- No drawings on the app's other surfaces: step 7 is dropped.
+- The icon in characters needs another round, in other poses.
+
 Still open, each asked where it comes up and not before:
 
-1. Is the first set of drawing surfaces right, or should one be dropped or
-   added? Before step 7.
-2. Mood by pose and one mark, with no faces: acceptable? Before step 6.
-3. Icon: explore new compositions, or keep today's and skip step 8?
+1. Mood by pose and one mark, with no faces: acceptable? Before step 6.
+2. Icon: which pose in characters, if any, replaces today's Solid icon?
 
 ## Implementation review
 
 - **State:** steps 2 to 5 are built (the scene moves at 8 frames a second
-  since the owner's go); steps 6 to 8 are pending fixtures.
+  since the owner's go); steps 6 and 8 are pending fixtures; step 7 is
+  dropped.
 - **Last review:** three independent Codex passes (GPT-6.2 Sol, max effort) on
   the night of 2026-11-26, over every commit since 2026-11-25 13:34; reports in
   `artifacts/review/codex-2026-11-26/`. Pass 3's findings on the scene (it woke
@@ -470,11 +478,11 @@ Still open, each asked where it comes up and not before:
 Step 1's look is settled (GEN-272). Step 2 is built (GEN-273, D-68): the still
 scene behind New session, its quiet zone measured from the greeting and
 composer, context loss handled and the glow with the Turn sketch as the
-fallback. Steps 5 to 8 wait for the owner as pending fixtures: ByteBite's poses
-(`bytebite-poses.fixture.tsx`), the crew without Nori (`crew.fixture.tsx`), the
-first drawing surfaces (the `emptyWithDrawing`, `emptyPeriodWithDrawing` and
-`treeEmptyWithDrawing` states) and the icon drawn in characters at three
-densities (`icon-compositions.fixture.tsx`). Steps 3 and 4 are done: the owner
+fallback. Steps 6 and 8 wait for the owner as pending fixtures: ByteBite's
+poses (`bytebite-poses.fixture.tsx`), the crew without Nori
+(`crew.fixture.tsx`) and the icon's second round, the hammerhead in characters
+in five poses with Rise in the Dock (`icon-compositions.fixture.tsx`). Step 7
+is dropped. Steps 3 and 4 are done: the owner
 said go, and New session's scene moves at 8 frames a second under the Motion
 setting. Its cost while typing and while a Session opens is measured next,
 when the owner allows a native run.
