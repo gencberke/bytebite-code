@@ -55,6 +55,7 @@ function item(position: number): HistoryItem {
 type Script = {
   /** Items in the Turn when the work view opens. */
   total: number
+  newerGate?: Promise<void>
   /** Windows already resident before the view mounts, as engine requests. */
   resident?: HistoryWindow[]
   /** Reads inside this unread range of positions return nothing. */
@@ -147,6 +148,7 @@ async function openTurn(script: Script) {
   const reader = {
     async items(_session: string, _turn: string, _collection: string, request: HistoryWindow) {
       if (mounted) reads.push(request)
+      if (request.kind === 'after' && script.newerGate) await script.newerGate
       await setImmediate()
       const boundary = 'cursor' in request ? Number(request.cursor.split(':')[1]) : -1
       if (mounted && script.empty && boundary > script.empty[0] && boundary < script.empty[1])
@@ -185,7 +187,7 @@ async function openTurn(script: Script) {
   const laidOut = () =>
     [
       ...container.querySelectorAll<HTMLElement>(
-        '.contents[data-history-entry] > *, [data-item-id][data-history-entry], div.h-px[aria-hidden]'
+        '.contents[data-history-entry] > *, [data-item-id][data-history-entry], div.h-px[aria-hidden], [data-slot="history-content"]'
       )
     ].filter((element) => !element.parentElement?.closest('[data-item-id][data-history-entry]'))
   const rect = (top: number, height: number) => window.DOMRect.fromRect({ x: 0, y: top, width: 600, height })
@@ -422,6 +424,40 @@ async function grownRun(calls = 350) {
   return turn
 }
 
+test('a new command in a folded live run keeps the transcript still while its history read is pending', async () => {
+  let release!: () => void
+  const newerGate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const workItems = Array.from({ length: 15 }, (_, index): HistoryItem => ({
+    ...item(index + 1),
+    kind: 'reasoning',
+    work: null,
+    text: text(`thought-${index}`, 'Inspect the result.')
+  }))
+  const turn = await openTurn({ total: workItems.length + 2, workItems, newerGate })
+  try {
+    const scroller = turn.container.querySelector<HTMLElement>('[data-slot="history-scroll"]')!
+    const before = scroller.scrollTop
+    assert.ok(before > 0 && turn.atEnd(), 'the reader is following a conversation that overflows')
+    turn.grow(1)
+    await turn.settle(4)
+    assert.equal(turn.readsOf('after').length, 1)
+    const pending = scroller.scrollTop
+    release()
+    await turn.settle(4)
+    assert.match(turn.headers().at(-1)!.textContent, /Ran 2 commands/i)
+    assert.deepEqual(
+      [pending, scroller.scrollTop],
+      [before, before],
+      'the folded group grew without an intermediate scroll'
+    )
+  } finally {
+    release()
+    await turn.close()
+  }
+})
+
 test('a folded run that keeps growing retains its first and latest calls instead of rereading them', async () => {
   const turn = await grownRun()
   try {
@@ -461,6 +497,37 @@ test('opening a long folded run makes every call reachable while the reading pos
     const opened = turn.reads.slice(grown).map((read) => JSON.stringify(read))
     assert.equal(new Set(opened).size, opened.length, `each released page is read once on the way up: ${opened}`)
   } finally {
+    await turn.close()
+  }
+})
+
+test('scrolling to an intermediate live page edge keeps the visible call when newer work arrives', async () => {
+  let release!: () => void
+  const newerGate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const turn = await openTurn({ total: PAGE + 20, resident: [{ kind: 'first' }], newerGate })
+  try {
+    await turn.expand()
+    assert.ok(turn.atEnd(), 'starts at the end of the loaded page')
+    assert.deepEqual(turn.readsOf('after'), [`after:${PAGE}`], 'the next history request is held')
+    await turn.scrollBy(-VIEW / 2)
+    await turn.scrollBy(VIEW / 2 - 20)
+    const anchor = turn.inView()[0]
+    assert.ok(anchor?.part, 'a specific call is at the reading position near the page edge')
+
+    release()
+    await turn.settle(8)
+    assert.ok(turn.resident().includes(PAGE + 19), 'the next page still installs')
+    assert.deepEqual(turn.inView()[0], anchor, 'arrival preserves the reading position at the intermediate edge')
+    assert.ok(!turn.atEnd(), 'the remaining calls are left below the reader')
+
+    const scroller = turn.container.querySelector<HTMLElement>('[data-slot="history-scroll"]')!
+    await turn.scrollBy(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop - 20)
+    await turn.settle(8)
+    assert.ok(turn.atEnd(), 'the reader can still resume following at the true latest call')
+  } finally {
+    release()
     await turn.close()
   }
 })

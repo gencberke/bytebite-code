@@ -313,7 +313,7 @@ export type ContentField = "text" | "output";
 
 export type HistoryWindow = { "kind": "first" } | { "kind": "latest" } | { "kind": "before", cursor: string, } | { "kind": "after", cursor: string, } | { "kind": "around", anchorId: string, };
 
-export type HistoryTextWindow = { "kind": "head" } | { "kind": "tail" } | { "kind": "before", cursor: string, } | { "kind": "after", cursor: string, } | { "kind": "around", byteOffset: string, };
+export type HistoryTextWindow = { "kind": "head" } | { "kind": "tail" } | { "kind": "before", cursor: string, } | { "kind": "after", cursor: string, } | { "kind": "around", byteOffset: string, } | { "kind": "livePrefix", byteOffset: string, };
 
 export type HistoryItemCollection = "all" | "notices" | "plans";
 

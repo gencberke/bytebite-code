@@ -407,7 +407,7 @@ export class ScriptedHistoryReader implements HistoryReader {
     }
     let start = 0
     let end = data.length
-    if (window.kind === 'around') start = offset(window.byteOffset)
+    if (window.kind === 'around' || window.kind === 'livePrefix') start = offset(window.byteOffset)
     else if (window.kind === 'after') start = offset(window.cursor)
     else if (window.kind === 'before') end = offset(window.cursor)
     if (window.kind === 'tail' || window.kind === 'before') start = Math.max(0, end - TEXT_CHUNK_BYTES)

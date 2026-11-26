@@ -3,7 +3,15 @@ import { test } from 'node:test'
 import { ComposerFlow } from '../../apps/desktop/src/app/composer-flow.ts'
 /** @import { AttachmentTarget } from '../../apps/desktop/src/app-source/attachment-source.ts' */
 
-const ready = (extra = {}) => ({ commandId: 'saved', accepted: true, sessionId: null, ...extra })
+const ready = (extra = {}) => ({
+  commandId: 'saved',
+  accepted: true,
+  sessionId: null,
+  projectId: null,
+  turnId: null,
+  error: null,
+  ...extra
+})
 
 test('a pending send keeps drafts and receipts with its Session and leaves other Sessions free to send', async () => {
   /** @type {AttachmentTarget} */
@@ -93,4 +101,60 @@ test('a first-message receipt cannot clear identical text in a different launch 
   assert.equal(flow.readDraft({ kind: 'draft', id: 'project:old' }), '')
   assert.equal(flow.readDraft(), 'same text')
   flow.close()
+})
+
+test('editing an old draft preserves the others across restart and subsequent edits only write that target', async (t) => {
+  const oldKey = 'sphyrna.composerDrafts.v1'
+  const first = JSON.stringify(['session', 'one'])
+  const other = JSON.stringify(['session', 'two'])
+  const large = 'saved text '.repeat(10000)
+  const values = new Map([[oldKey, JSON.stringify({ [first]: 'draft', [other]: large })]])
+  const writes = []
+  let splitFits = false
+  const localStorage = {
+    get length() {
+      return values.size
+    },
+    key: (index) => [...values.keys()][index] ?? null,
+    getItem: (key) => values.get(key) ?? null,
+    setItem(key, value) {
+      if (!splitFits && key !== oldKey) throw new Error('quota exceeded')
+      values.set(key, value)
+      writes.push(value)
+    },
+    removeItem: (key) => values.delete(key)
+  }
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage } })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous)
+    else delete globalThis.window
+  })
+  /** @type {AttachmentTarget} */
+  const target = { kind: 'session', id: 'one' }
+  const context = () => ({
+    target,
+    beforeSend() {},
+    firstMessageAccepted() {}
+  })
+  const flow = () => new ComposerFlow({ commandId: () => 'send', submit: async () => ready() }, context)
+  let composer = flow()
+  assert.equal(composer.readDraft(), 'draft')
+  composer.setDraft('edited next to the quota')
+  composer.close()
+  composer = flow()
+  assert.equal(composer.readDraft(), 'edited next to the quota')
+  splitFits = true
+  composer.setDraft('new draft')
+  writes.length = 0
+  composer.setDraft('new draft!')
+  assert.deepEqual(writes, ['new draft!'])
+  composer.close()
+  composer = flow()
+  assert.equal(composer.readDraft(), 'new draft!')
+  assert.equal(composer.readDraft({ kind: 'session', id: 'two' }), large)
+  await composer.send()
+  composer.removeSession('two')
+  composer.close()
+  assert.deepEqual(flow().read().drafts, {})
 })

@@ -4,19 +4,62 @@ import { basename, join, relative, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 
 // The host and the external processes it starts, as the native builder leaves them.
+const NATIVE_EXECUTABLE_NAMES = [
+  'sphyrna-desktop',
+  'sphyrna-fake-provider',
+  'bytebite-code-launcher',
+  'sphyrna-scripted-codex',
+  'sphyrna-scripted-claude'
+]
 export const nativeExecutables = (profile, targetDirectory = 'target') =>
-  [
-    'sphyrna-desktop',
-    'sphyrna-fake-provider',
-    'bytebite-code-launcher',
-    'sphyrna-scripted-codex',
-    'sphyrna-scripted-claude'
-  ].map((name) => resolve(targetDirectory, profile, name))
+  NATIVE_EXECUTABLE_NAMES.map((name) => resolve(targetDirectory, profile, name))
+
+/** Validate a retained release build before copying any executable into the run's own stage. */
+export async function stageAcceptanceRelease(directory) {
+  const root = resolve(directory)
+  const identityPath = join(root, 'identity.json')
+  let identity
+  try {
+    identity = JSON.parse(await readFile(identityPath, 'utf8'))
+  } catch (error) {
+    throw new Error(`The stage ${root} has no readable identity.json (${error.message})`, { cause: error })
+  }
+  if (identity?.profile !== 'release') throw new Error(`The stage ${root} must have the release profile`)
+  const host = identity.features?.['sphyrna-desktop']
+  if (
+    identity.targetDirectory !== 'target' ||
+    !Array.isArray(host) ||
+    host.length !== 1 ||
+    host[0] !== 'acceptance' ||
+    identity.frontend?.VITE_SPHYRNA_ACCEPTANCE !== '1' ||
+    identity.frontend?.tauriConfig !== 'apps/desktop/src-tauri/tauri.acceptance.conf.json'
+  )
+    throw new Error(`The stage ${root} must be a normal acceptance build; use pnpm native:build --release --stage`)
+
+  const records = identity.stage?.binaries
+  if (!Array.isArray(records) || records.length !== NATIVE_EXECUTABLE_NAMES.length)
+    throw new Error(`The identity record of ${root} must list the five acceptance executables`)
+  const hashes = new Map()
+  for (const record of records) {
+    const name = typeof record?.staged === 'string' ? basename(record.staged) : ''
+    if (!NATIVE_EXECUTABLE_NAMES.includes(name) || hashes.has(name))
+      throw new Error(`Unexpected or duplicate executable '${name}' in the identity record of ${root}`)
+    if (typeof record.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(record.sha256))
+      throw new Error(`Invalid SHA-256 for ${name} in the identity record of ${root}`)
+    hashes.set(name, record.sha256)
+  }
+  // Read from the requested root so a relocated stage cannot silently reuse the builder's paths.
+  const stage = await stageProcesses(
+    NATIVE_EXECUTABLE_NAMES.map((name) => join(root, 'bin', name)),
+    hashes
+  )
+  return { ...stage, selectedBuild: { identityPath, identity } }
+}
 
 // launchd does not inherit the calling app's Documents-folder permission.
 // Keep generated executables and disposable test data in a short private path;
 // short paths also keep the runtime's Unix socket names within macOS limits.
-export async function stageProcesses(paths) {
+export async function stageProcesses(paths, expectedHashes) {
   const root = await mkdtemp(join(process.platform === 'darwin' ? '/private/tmp' : tmpdir(), 'sphyrna-'))
   try {
     const bin = join(root, 'bin')
@@ -25,14 +68,17 @@ export async function stageProcesses(paths) {
     await mkdir(temporary)
     const binaries = []
     for (const source of paths) {
-      const staged = join(bin, basename(source))
+      const name = basename(source)
+      const staged = join(bin, name)
       await copyFile(source, staged)
       const hash = async (path) =>
         createHash('sha256')
           .update(await readFile(path))
           .digest('hex')
-      const sha256 = await hash(source)
-      if (sha256 !== (await hash(staged))) throw new Error(`Staged executable differs: ${source}`)
+      const sha256 = await hash(staged)
+      if (sha256 !== (await hash(source))) throw new Error(`Staged executable differs: ${source}`)
+      if (expectedHashes && sha256 !== expectedHashes.get(name))
+        throw new Error(`Staged executable ${source} differs from its identity record`)
       binaries.push({ source, staged, sha256 })
     }
     return { root, bin, temporary, binaries }

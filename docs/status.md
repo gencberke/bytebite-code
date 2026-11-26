@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-11-24. A short starting point. Tasks, their state and what waits
+Updated: 2026-11-26. A short starting point. Tasks, their state and what waits
 for the owner are in Linear ([tracking](workflows/tracking.md)); do not repeat
 issue states here.
 
@@ -110,3 +110,5 @@ Evidence up to 2026-11-20 is in the [journey record](journeys.md); later evidenc
 is in each issue's result. The last long-form
 handoff before this page was shortened is
 [archived](archive/status-2026-11-15.md).
+
+On 2026-11-26 Linear rejected a new issue for the 0.1.10 hardening round because the workspace reached its issue limit. The [hardening plan](plans/structure-revision.md#release-0110) records its scope. The release worktree is `../sphyrna-release-before-m2`.

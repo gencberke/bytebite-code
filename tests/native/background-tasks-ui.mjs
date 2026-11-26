@@ -121,3 +121,58 @@ export async function backgroundTasksUi(app, capture) {
     'Turn Stop preserved both commands. Session details shows the workspace, Git changes, model, context and both tasks; selecting a task focuses its conversation row. Stopping that task from the row keeps its sibling running and exposes the bounded final output.'
   )
 }
+
+/** Real paging through SQLite and WebKit while the originating runtime still owns both tasks. */
+export async function pagedBackgroundTask(app, capture) {
+  const { browser } = app
+  await app.setup()
+  await app.send('Leave two commands running')
+  await runningCount(browser, 2).waitForDisplayed()
+  await browser.$('button[aria-label="Stop the agent"]').click()
+  await app.terminal('interrupted', { expand: false })
+  const { turn, session } = await app.identity()
+  const latest = () =>
+    browser.execute(() => {
+      const row = [...document.querySelectorAll('[data-turn-id]')].at(-1)
+      return { id: row?.dataset.turnId, status: row?.dataset.turnStatus }
+    })
+  for (let index = 0; index < 8; index++) {
+    const previous = await latest()
+    // The multiplexed peer completes these follow-ups immediately without ending its terminals.
+    await app.send(`A background task history fixture, entry ${index + 1}\n${'A line in the later turn.\n'.repeat(8)}`)
+    await until(async () => {
+      const row = await latest()
+      return row.id && row.id !== previous.id && row.status === 'completed'
+    }, 'the scripted follow-up has settled')
+  }
+  await app.newSession()
+  await app.selectSession(session, { expand: false })
+  const origin = browser.$(`[data-turn-id=${JSON.stringify(turn)}]`)
+  await origin.waitForExist({ reverse: true })
+  await runningCount(browser, 2).click()
+  const popup = browser.$(inspector)
+  await waitForPopoverControl(browser, popup)
+  const action = popup.$(
+    `button[aria-label^="${taskLabel('job-1')}, running "][aria-label$="Show in the conversation"]`
+  )
+  await action.waitForDisplayed()
+  await capture('task-before-history-jump', { keepFocus: true })
+  await action.click()
+  await until(
+    () =>
+      browser.execute((turnId) => {
+        const button = document.activeElement
+        const row = button?.closest('[data-background-task-id]')
+        return (
+          button?.matches('button[aria-expanded]') &&
+          row?.textContent.includes('fixture background command job-1') &&
+          row.closest('[data-turn-id]')?.dataset.turnId === turnId
+        )
+      }, turn),
+    'an off-window task loads and receives keyboard focus'
+  )
+  await capture('task-after-history-jump', { keepFocus: true })
+  app.result.assertions.push(
+    'After eight later Turns, a task whose originating Turn was absent from the DOM loads from saved history and receives keyboard focus.'
+  )
+}

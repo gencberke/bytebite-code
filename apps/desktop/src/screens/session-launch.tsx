@@ -19,6 +19,7 @@ export function LaunchPane({
   setup,
   workspace,
   workspaceChecked,
+  covered,
   draftProjectId,
   notices,
   versionWarnings,
@@ -29,6 +30,7 @@ export function LaunchPane({
   setup: DraftState
   workspace: string
   workspaceChecked: boolean
+  covered: boolean
   draftProjectId: string | null
   notices: ReactNode
   versionWarnings: VersionWarnings
@@ -40,7 +42,6 @@ export function LaunchPane({
   const target = providerTarget(controller, providers, view.selected, view.control?.summary, setup)
   const versionNotice = versionNoticeOf(controller, target, versionWarnings)
   const error = view.error
-  const allSessions = orderedSessions(sessions)
   const { allProjects, views } = useMemo(() => {
     const allProjects = orderedProjects(projects)
     return { allProjects, views: projectViews(allProjects) }
@@ -48,6 +49,7 @@ export function LaunchPane({
   const currentProject = views.find((project) => project.id === draftProjectId)
   const workspaceSource = controller.source.workspaces
   const managed = workspaceSource !== undefined && !workspaceSource.fixtureFolder
+  const folders = useMemo(() => (managed ? undefined : recentFolders(orderedSessions(sessions))), [managed, sessions])
   const managedDraft = managed && !currentProject && workspace === workspaceSource.managedWorkspace
   const location = currentProject
     ? { kind: 'project' as const, project: currentProject }
@@ -60,6 +62,7 @@ export function LaunchPane({
     <NewSessionLaunch
       location={location}
       gitKnown={false}
+      covered={covered}
       composer={
         <ComposerPane
           controller={controller}
@@ -78,7 +81,7 @@ export function LaunchPane({
                   const project = allProjects.find((candidate) => candidate.id === id)
                   if (project) void chooseTarget(project.root, id)
                 }}
-                recentFolders={!managed ? recentFolders(allSessions) : undefined}
+                recentFolders={folders}
                 onRecentFolder={(path) => {
                   void chooseTarget(path, null)
                 }}

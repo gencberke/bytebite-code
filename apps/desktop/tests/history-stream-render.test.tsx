@@ -328,6 +328,81 @@ test('streaming into one message renders that message and nothing around it', as
   }
 })
 
+test('a mounted reply keeps streaming when its body outgrows the inline preview during pending reads', async () => {
+  const reply = item(ROWS - 1)
+  const id = reply.text.textRef.id
+  let body = reply.text.preview
+  const reads: Array<() => void> = []
+  const view = await openHistory([item(0), reply], async (_sessionId, textRef) => {
+    const current = body
+    const end = String(current.length)
+    await new Promise<void>((resolve) => reads.push(resolve))
+    return {
+      epoch: 'epoch',
+      sequence: Number(textRef.revision) + 9,
+      sessionId: 'session',
+      textRef,
+      startByte: '0',
+      endByte: end,
+      totalBytes: end,
+      text: current,
+      beforeCursor: null,
+      afterCursor: null,
+      hasEarlier: false,
+      hasLater: false
+    }
+  })
+  const { React, act, history, runFrame, HistoryWork } = view
+  const turn = {
+    id: 'turn',
+    sessionId: 'session',
+    position: 0,
+    status: 'working',
+    finalAssistantMessage: null
+  } as unknown as TurnOverview
+  try {
+    await view.render(
+      <div data-turn-id="turn">
+        <HistoryWork history={history} turn={turn} active />
+      </div>
+    )
+    const shown = () =>
+      view.container.querySelector(`[data-item-id="${target}"] [data-slot="chat-markdown"]`)?.textContent
+    assert.equal(shown(), body)
+    let revision = 0
+    for (let frame = 0; frame < 4; frame++) {
+      await act(async () => {
+        for (let index = 0; index < 10; index++) {
+          const fragment = (' ' + String(revision).padStart(2, '0')).repeat(21) + '.'
+          body += fragment
+          history.event(10 + revision, {
+            kind: 'contentAppended',
+            sessionId: 'session',
+            itemId: target,
+            field: 'text',
+            previousRevision: String(revision),
+            value: {
+              preview: body.slice(0, 512),
+              complete: body.length <= 512,
+              byteLength: String(body.length),
+              textRef: { id, revision: String(++revision) }
+            },
+            fragment,
+            trimStartBytes: 0,
+            outputDroppedBytes: null
+          })
+        }
+        runFrame()
+      })
+    }
+    assert.equal(shown(), body, 'the working reply shows every fragment while text transport is still blocked')
+    assert.equal(reads.length, 0, 'the exact mounted prefix and its appends need no text read')
+  } finally {
+    await view.close()
+    reads.splice(0).forEach((resolve) => resolve())
+  }
+})
+
 test('covered streaming crosses inline preview into leased text and shows the complete reply immediately on return', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const window = dom.window

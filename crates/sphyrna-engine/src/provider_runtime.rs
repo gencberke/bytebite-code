@@ -10,8 +10,8 @@ use sphyrna_provider::{
     Provider, ProviderControl, RuntimeGeneration, RuntimeLaunch, TurnRequest,
     background_task::BackgroundChannel,
     execution::{
-        AttachmentClose, FollowupSettings, RuntimeActivity, RuntimeReuseKey, RuntimeTurnInput,
-        drive_runtime_turn,
+        AttachmentClose, FollowupSettings, PromptReadiness, RuntimeActivity, RuntimeReuseKey,
+        RuntimeTurnInput, drive_runtime_turn,
     },
     protocol::{Outcome, ProviderEvent},
 };
@@ -373,13 +373,15 @@ impl Engine {
             let prompt_session = session_id.clone();
             let prompt_turn = turn_id.clone();
             runtime.set_prompt_guard(Arc::new(move || {
-                prompt_engine.upgrade().is_some_and(|inner| {
-                    Self(inner).attachment_ready_to_prompt(
-                        &prompt_session,
-                        generation,
-                        &prompt_turn,
-                    )
-                })
+                prompt_engine
+                    .upgrade()
+                    .map_or(PromptReadiness::ProviderChanged, |inner| {
+                        Self(inner).attachment_prompt_readiness(
+                            &prompt_session,
+                            generation,
+                            &prompt_turn,
+                        )
+                    })
             }));
             #[cfg(feature = "measure")]
             let observer = first_observer.take().unwrap_or_else(|| {
@@ -503,11 +505,12 @@ impl Engine {
                             let engine = Self(inner);
                             match settings {
                                 Ok(FollowupSettings::Ready) => {
-                                    if engine.attachment_ready_to_prompt(&session_id, generation, &next.id) {
-                                        break 'idle_result (next.id, RuntimeTurnInput::Prompt(next.request), next.controls);
+                                    match engine.attachment_prompt_readiness(&session_id, generation, &next.id) {
+                                        PromptReadiness::Ready => break 'idle_result (next.id, RuntimeTurnInput::Prompt(next.request), next.controls),
+                                        PromptReadiness::Stopped => engine.ingest_for_runtime(&session_id, &next.id, Some(generation), ProviderEvent::Terminal { outcome: Outcome::Interrupted }),
+                                        PromptReadiness::ProviderChanged => engine.fail_runtime_turn(&session_id, &next.id, generation,
+                                            "The provider changed before this Turn could start. Send the message again.".into()),
                                     }
-                                    engine.fail_runtime_turn(&session_id, &next.id, generation,
-                                        "The provider changed before this Turn could start. Send the message again.".into());
                                 }
                                 Ok(FollowupSettings::Interrupted) => {
                                     engine.ingest_for_runtime(&session_id, &next.id, Some(generation), ProviderEvent::Terminal { outcome: Outcome::Interrupted });
@@ -568,25 +571,35 @@ impl Engine {
         result
     }
 
-    fn attachment_ready_to_prompt(
+    fn attachment_prompt_readiness(
         &self,
         session: &str,
         generation: RuntimeGeneration,
         id: &str,
-    ) -> bool {
-        self.0.lock_state().is_ok_and(|state| {
-            !state.closing
-                && !Self::storage_failed(&state)
-                && state.runtime(session).is_some_and(|runtime| {
-                    runtime.generation == generation
-                        && runtime.shutdown.is_some()
-                        && runtime.turn.as_ref().is_some_and(|turn| turn.id == id)
-                        && runtime
-                            .attachment
-                            .as_ref()
-                            .is_some_and(|attachment| !attachment.stale)
-                })
-        })
+    ) -> PromptReadiness {
+        let Ok(state) = self.0.lock_state() else {
+            return PromptReadiness::ProviderChanged;
+        };
+        if state.closing
+            || Self::storage_failed(&state)
+            || !state.runtime(session).is_some_and(|runtime| {
+                runtime.generation == generation
+                    && runtime.shutdown.is_some()
+                    && runtime.turn.as_ref().is_some_and(|turn| turn.id == id)
+                    && runtime
+                        .attachment
+                        .as_ref()
+                        .is_some_and(|attachment| !attachment.stale)
+            })
+        {
+            return PromptReadiness::ProviderChanged;
+        }
+        if state.sessions.get(session).is_some_and(|session| {
+            session.summary.latest_turn_status == sphyrna_contracts::TurnStatus::Stopping
+        }) {
+            return PromptReadiness::Stopped;
+        }
+        PromptReadiness::Ready
     }
 
     /// A rejected pre-prompt change can retry the same accepted Turn after

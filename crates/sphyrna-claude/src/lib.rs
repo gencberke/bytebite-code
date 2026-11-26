@@ -24,7 +24,7 @@ use sphyrna_contracts::{
 use sphyrna_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
     ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
-    execution::{FollowupSettings, RuntimeActivity},
+    execution::{FollowupSettings, PromptReadiness, RuntimeActivity},
     protocol::{Outcome, ProviderEvent},
 };
 use sphyrna_runtime::{Job, ProbeFailure, ProviderExecutable, with_cleanup_error};
@@ -942,16 +942,18 @@ async fn run_turn(
     }
     // A fresh prompt uuid per Turn lets Claude Code echo it on its frames.
     let prompt = prompt_result::Prompt::new();
-    if !attached.runtime.write_guarded(
+    match attached.runtime.write_guarded(
         &json!({"type":"user","uuid":prompt.uuid(),"message":{"role":"user","content":attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null}),
         attached.prompt_guard.as_ref(),
     ).await? {
+        PromptReadiness::Ready => {}
+        PromptReadiness::Stopped => return Ok(Some(Outcome::Interrupted.into())),
         // A stale attachment can still own pinned work. The engine closes it
         // when quiet and excludes it from admission for future prompts.
-        return Ok(Some(Outcome::Failed {
+        PromptReadiness::ProviderChanged => return Ok(Some(Outcome::Failed {
             message: "The provider changed before this Turn could start. Send the message again.".into(),
             detail: None,
-        }.into()));
+        }.into())),
     }
     attached.runtime.task_origin_active = true;
     read_turn(

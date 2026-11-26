@@ -26,6 +26,7 @@ type Body = {
   value: HistoryTextValue
   sequence: number
   lifetime: number
+  prefixLifetime?: number
   appendFrom?: string
   chunks: HistoryTextChunk[]
   chunksDiscarded?: boolean
@@ -140,7 +141,7 @@ export class HistoryTextState {
     this.charge = charge
     this.changed(id)
   }
-  descriptor(value: HistoryTextValue, sequence: number) {
+  descriptor(value: HistoryTextValue, sequence: number, livePrefix = false) {
     if (this.suspended) return false
     const previous = this.bodies.get(value.textRef.id)
     if (previous && previous.sequence > sequence) return false
@@ -154,10 +155,12 @@ export class HistoryTextState {
         }
       }
     }
+    const lifetime = same ? previous.lifetime : ++this.lifetime
     this.replaceBody(value.textRef.id, {
       value,
       sequence,
-      lifetime: same ? previous.lifetime : ++this.lifetime,
+      lifetime,
+      prefixLifetime: (same ? previous.prefixLifetime : undefined) ?? (livePrefix ? lifetime : undefined),
       appendFrom: same ? previous.appendFrom : undefined,
       chunks: same ? previous.chunks : [],
       chunksDiscarded: same ? previous.chunksDiscarded : undefined
@@ -170,6 +173,9 @@ export class HistoryTextState {
   }
   current(id: string): HistoryTextValue | undefined {
     return this.bodies.get(id)?.value
+  }
+  livePrefixPending(id: string) {
+    return this.bodies.get(id)?.prefixLifetime !== undefined
   }
   /** Only a validated append carries this predecessor; replacement has none. */
   appendFrom(id: string) {
@@ -193,8 +199,15 @@ export class HistoryTextState {
   /** Retire ranges duplicated by a full owner, fencing pending reads. */
   discardChunks(textRef: HistoryTextRef) {
     const body = this.bodies.get(textRef.id)
-    if (!body || !sameRef(body.value.textRef, textRef) || !body.chunks.length) return
-    this.replaceBody(textRef.id, { ...body, lifetime: ++this.lifetime, chunks: [], chunksDiscarded: true })
+    if (!body || !sameRef(body.value.textRef, textRef) || (!body.chunks.length && body.prefixLifetime === undefined))
+      return
+    this.replaceBody(textRef.id, {
+      ...body,
+      lifetime: ++this.lifetime,
+      prefixLifetime: undefined,
+      chunks: [],
+      chunksDiscarded: true
+    })
   }
   /** Release only this revision; other mounted text bodies stay resident. */
   release(textRef: HistoryTextRef) {
@@ -266,12 +279,17 @@ export class HistoryTextState {
         )
       }
     }
+    const prefixLifetime =
+      trim === 0n && fragment.byteLength > 0 && update.value.preview.startsWith(previous.value.preview)
+        ? previous.prefixLifetime
+        : undefined
     const tailKnown =
       previous.value.complete ||
       previous.chunks.some((chunk) => offset(chunk.endByte) === oldLength) ||
       trim >= oldLength
-    // The materialized lease applies appends itself after it retires the chunks.
-    if (fragment.length && !previous.chunksDiscarded && tailKnown) {
+    // During a bounded live-prefix read, keep the appended tail so the read can reach it.
+    // A materialized lease applies appends itself after it retires the chunks.
+    if (fragment.length && !previous.chunksDiscarded && (tailKnown || prefixLifetime !== undefined)) {
       const start = oldLength > trim ? oldLength - trim : 0n
       const kept = trim > oldLength ? fragment.subarray(Number(trim - oldLength)) : fragment
       const text = decoder.decode(kept)
@@ -296,6 +314,7 @@ export class HistoryTextState {
         value: update.value,
         sequence,
         lifetime: ++this.lifetime,
+        prefixLifetime,
         appendFrom: previous.value.textRef.revision,
         chunks,
         chunksDiscarded: previous.chunksDiscarded
@@ -333,8 +352,13 @@ export class HistoryTextState {
     if (this.suspended) return Promise.reject(new Error('History text requires resynchronization'))
     const body = this.bodies.get(textRef.id)
     if (!body || !sameRef(body.value.textRef, textRef)) return Promise.resolve(false)
-    // A pending read keeps only the fence, so an evicted body's ranges can be reclaimed.
-    const { lifetime } = body
+    // Keep just the fences and size so a retired body's ranges can be reclaimed.
+    const {
+      lifetime,
+      prefixLifetime,
+      value: { byteLength }
+    } = body
+    const livePrefix = window.kind === 'livePrefix' && prefixLifetime !== undefined
     const generation = this.generation
     const key = JSON.stringify([generation, lifetime, textRef, window])
     const existing = this.pending.get(key)
@@ -344,38 +368,33 @@ export class HistoryTextState {
     let release: (() => void) | undefined
     const epoch = this.epoch
     const sessionId = this.sessionId
+    const valid = () => {
+      const current = this.bodies.get(textRef.id)
+      if (!current || this.suspended || generation !== this.generation) return undefined
+      if (livePrefix) return current.prefixLifetime === prefixLifetime ? current : undefined
+      return current.lifetime === lifetime && sameRef(current.value.textRef, textRef) ? current : undefined
+    }
     const promise = this.reads
       .wait(controller.signal)
       .then((acquired) => {
         this.waiting.delete(controller)
         release = acquired
-        const current = this.bodies.get(textRef.id)
-        if (
-          !release ||
-          this.suspended ||
-          generation !== this.generation ||
-          !current ||
-          current.lifetime !== lifetime ||
-          !sameRef(current.value.textRef, textRef)
-        )
-          return undefined
+        if (!release || !valid()) return undefined
         return this.readText(sessionId, textRef, window)
       })
-      .then((chunk) => {
-        const current = this.bodies.get(textRef.id)
-        if (
-          !chunk ||
-          generation !== this.generation ||
-          !current ||
-          current.lifetime !== lifetime ||
-          !sameRef(current.value.textRef, textRef)
-        )
-          return false
-        const bytes = this.validateChunk(chunk, current, textRef, epoch, sessionId)
+      .then((response) => {
+        const current = valid()
+        if (!response || !current) return false
+        const bytes = this.validateChunk(response, byteLength, textRef, epoch, sessionId)
+        const chunk = livePrefix ? this.rebasePrefixChunk(response, current) : response
+        if (!chunk) return true // A known range already starts at this offset.
         const chunks = current.chunks.filter(
           (entry) => entry.startByte !== chunk.startByte || entry.endByte !== chunk.endByte
         )
-        const textBytes = historyEncodedTextBytes(chunk.text, bytes)
+        const textBytes = historyEncodedTextBytes(
+          chunk.text,
+          chunk === response ? bytes : Number(offset(chunk.endByte) - offset(chunk.startByte))
+        )
         this.accountChunk(chunk, textBytes)
         // A malformed wire string is normalized by the existing UTF-8 slice path on append.
         if (/[\uD800-\uDFFF]/u.test(chunk.text)) this.chunkTextSizes.delete(chunk)
@@ -391,7 +410,38 @@ export class HistoryTextState {
     this.pending.set(key, promise)
     return promise
   }
-  private validateChunk(chunk: HistoryTextChunk, body: Body, ref: HistoryTextRef, epoch: string, sessionId: string) {
+  /** Rebase an authenticated old prefix, keeping the separately charged live tail disjoint. */
+  private rebasePrefixChunk(chunk: HistoryTextChunk, current: Body): HistoryTextChunk | undefined {
+    const start = offset(chunk.startByte)
+    const originalEnd = offset(chunk.endByte)
+    let end = originalEnd
+    for (const known of current.chunks) {
+      const boundary = offset(known.startByte)
+      if (boundary >= start && boundary < end) end = boundary
+    }
+    if (end === start) return undefined
+    const { textRef, byteLength } = current.value
+    if (end === originalEnd && sameRef(chunk.textRef, textRef)) return chunk
+    return {
+      ...chunk,
+      textRef,
+      sequence: current.sequence,
+      endByte: String(end),
+      totalBytes: byteLength,
+      // read's UTF-8 validation filled this buffer synchronously.
+      text: end === originalEnd ? chunk.text : decoder.decode(validationBytes.subarray(0, Number(end - start))),
+      beforeCursor: null,
+      afterCursor: null,
+      hasLater: end < offset(byteLength)
+    }
+  }
+  private validateChunk(
+    chunk: HistoryTextChunk,
+    byteLength: string,
+    ref: HistoryTextRef,
+    epoch: string,
+    sessionId: string
+  ) {
     if (chunk.epoch !== epoch || chunk.sessionId !== sessionId || !sameRef(chunk.textRef, ref))
       throw new Error('History text response has a different identity')
     const { read, written: bytes } = encoder.encodeInto(chunk.text, validationBytes)
@@ -401,7 +451,7 @@ export class HistoryTextState {
       end < start ||
       end - start !== BigInt(bytes) ||
       read !== chunk.text.length ||
-      offset(chunk.totalBytes) !== offset(body.value.byteLength) ||
+      offset(chunk.totalBytes) !== offset(byteLength) ||
       end > offset(chunk.totalBytes)
     )
       throw new Error('Invalid history text chunk')
@@ -440,7 +490,7 @@ export class HistoryTextState {
       const chunk = await this.readText(sessionId, textRef, window)
       const current = valid()
       if (!current) return undefined
-      this.validateChunk(chunk, current, textRef, epoch, sessionId)
+      this.validateChunk(chunk, current.value.byteLength, textRef, epoch, sessionId)
       return chunk
     } finally {
       this.waiting.delete(controller)

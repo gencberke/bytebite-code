@@ -455,6 +455,7 @@ export class CodexApp {
   }
   async close() {
     if (!this.browser) return
+    await this.beforeWindowClose?.()
     const pid = await hostPid(this.control)
     await requestTeardown(this.browser).catch((error) => {
       this.result.quitResponse = String(error)

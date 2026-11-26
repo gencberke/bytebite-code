@@ -65,7 +65,14 @@ pub trait SharedProviderRuntime: Send + Sync {
     async fn close(&self) -> Result<(), String>;
 }
 
-pub type PromptGuard = Arc<dyn Fn() -> bool + Send + Sync>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PromptReadiness {
+    Ready,
+    Stopped,
+    ProviderChanged,
+}
+
+pub type PromptGuard = Arc<dyn Fn() -> PromptReadiness + Send + Sync>;
 
 /// Adapter-defined launch settings that must match to reuse a runtime.
 #[derive(Clone, Debug, Default, PartialEq)]

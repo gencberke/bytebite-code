@@ -45,6 +45,12 @@ owner approved the design on 2026-11-21
 
 ## Conversation and Requests
 
+Selecting a background task in Session details loads its Turn when it is outside
+the current history window. The conversation holds that position and focuses
+the task disclosure. If the Turn is missing, the inspector reports it and
+preserves the current reading position.
+
+
 For supported Codex and Claude Code MCP approvals the shared card displays
 the app or connector name and the provider's message. An automatic decline
 appears in the conversation with its reason. The connector states await

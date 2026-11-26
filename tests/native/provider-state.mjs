@@ -108,7 +108,11 @@ export async function providerState(app) {
   await app.chooseProject('fixture-project')
   await app.setup()
   assert.equal(await browser.$('[data-slot="provider-version-notice"]').isExisting(), false)
-  assert.match(await browser.$('button[aria-label="Model and options, Codex"]').getText(), /Scripted Codex model/)
+  await until(
+    async () =>
+      (await browser.$('button[aria-label="Model and options, Codex"]').getText()).includes('Scripted Codex model'),
+    'the refreshed catalog selects its default model'
+  )
   await app.send('Use the automatically checked default provider')
   await app.partial()
   await app.gate('continue')

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { RealUsageHistory } from '../../apps/desktop/src/real-source/usage-history-source.ts'
 import { usageHistoryPanelView, usageHistoryView } from '../../apps/desktop/src/screens/usage-history-mapping.ts'
 
 const tokens = (input, cacheRead, cacheWrite, output) => ({
@@ -121,4 +122,67 @@ test('the panel shows nothing invented before the first read and keeps the last 
   const failed = usageHistoryPanelView({ period: 'past7Days', history, reading: false, error: 'engine stopped' })
   assert.equal(failed.error, 'engine stopped')
   assert.equal(failed.history.costUsd, 3)
+})
+
+test('switching Usage periods during a scan reads only the last choice and keeps results with their period', async () => {
+  const requests = []
+  const source = new RealUsageHistory(
+    ({ period }) => new Promise((resolve, reject) => requests.push({ period, resolve, reject }))
+  )
+  const panel = () => usageHistoryPanelView(source.read())
+  const tick = () => new Promise((resolve) => setImmediate(resolve))
+  source.open()
+  source.choosePeriod('past24Hours')
+  source.choosePeriod('past7Days')
+  source.choosePeriod('past90Days')
+  source.refresh()
+  assert.deepEqual(
+    requests.map(({ period }) => period),
+    ['past30Days']
+  )
+  assert.equal(panel().period, 'past90Days')
+  assert.equal(panel().reading, true)
+  requests[0].resolve({ ...history, period: 'past30Days' })
+  await tick()
+  assert.deepEqual(
+    requests.map(({ period }) => period),
+    ['past30Days', 'past90Days']
+  )
+  assert.equal(panel().history, undefined, 'the 30-day result is not shown for 90 days')
+  requests[1].reject(new Error('Could not read history'))
+  await tick()
+  assert.equal(panel().reading, false)
+  assert.equal(panel().error, 'Could not read history')
+  source.choosePeriod('past30Days')
+  assert.equal(panel().history.sessions, 4, 'the earlier period is available during its refresh')
+  assert.equal(panel().error, undefined)
+  source.choosePeriod('past7Days')
+  source.close()
+  requests[2].resolve({ ...history, period: 'past30Days' })
+  await tick()
+  assert.equal(requests.length, 3, 'closing discards the queued period')
+})
+
+test('leaving Usage drops a waiting scan and reopening reads the selected period', async () => {
+  const requests = []
+  const source = new RealUsageHistory(({ period }) => new Promise((resolve) => requests.push({ period, resolve })))
+  const leave = source.subscribe(() => {})
+  source.open()
+  source.choosePeriod('past90Days')
+  leave()
+  requests[0].resolve(history)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(
+    requests.map((request) => request.period),
+    ['past30Days']
+  )
+  source.subscribe(() => {})
+  source.open()
+  assert.deepEqual(
+    requests.map((request) => request.period),
+    ['past30Days', 'past90Days']
+  )
+  requests[1].resolve({ ...history, period: 'past90Days' })
+  await new Promise((resolve) => setImmediate(resolve))
+  source.close()
 })

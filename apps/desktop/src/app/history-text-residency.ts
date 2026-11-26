@@ -86,6 +86,7 @@ type Entry = {
   users: number
   generation: number
   completed: boolean
+  livePrefix: boolean
   snapshot: OrdinaryTextSnapshot
   materialized?: MaterializedText
   construction?: AbortController
@@ -148,7 +149,7 @@ export class HistoryTextResidency {
     this.releaseMaterialized(entry)
     this.notify(entry, loading)
   }
-  acquire(value: HistoryTextValue, sequence: number, completed = false): OrdinaryTextLease {
+  acquire(value: HistoryTextValue, sequence: number, completed = false, livePrefix = false): OrdinaryTextLease {
     if (this.closed) throw new Error('History view is closed')
     const id = value.textRef.id
     let entry = this.entries.get(id)
@@ -162,7 +163,7 @@ export class HistoryTextResidency {
       entry = undefined
     }
     if (!entry) {
-      entry = this.create(value, sequence, completed)
+      entry = this.create(value, sequence, completed, livePrefix)
       this.start(entry)
     } else {
       if (sequence > entry.sequence) entry.sequence = sequence
@@ -170,7 +171,7 @@ export class HistoryTextResidency {
     }
     return this.lease(entry)
   }
-  private create(value: HistoryTextValue, sequence: number, completed: boolean) {
+  private create(value: HistoryTextValue, sequence: number, completed: boolean, livePrefix = false) {
     const id = value.textRef.id
     const entry: Entry = {
       value,
@@ -178,6 +179,7 @@ export class HistoryTextResidency {
       users: 0,
       generation: 0,
       completed,
+      livePrefix,
       snapshot: loading,
       lineage: ++this.nextLineage,
       listeners: new Set(),
@@ -227,7 +229,7 @@ export class HistoryTextResidency {
             lineage: current.lineage
           })
         }
-      } else {
+      } else if (!matching || !current.snapshot.pending || !this.text.livePrefixPending(id)) {
         current.lineage = ++this.nextLineage
         this.start(current)
       }
@@ -428,11 +430,13 @@ export class HistoryTextResidency {
     })
   }
   private async load(entry: Entry, generation: number, construction?: AbortController) {
-    const value = entry.value,
-      ref = value.textRef
+    let value = entry.value
+    const ref = value.textRef
+    const livePrefix = !construction && entry.livePrefix && !entry.completed && !value.complete
     if (!/^(0|[1-9]\d*)$/.test(value.byteLength) || BigInt(value.byteLength) > BigInt(HISTORY_CACHE_BYTES))
       throw new Error('This message exceeds the available history memory.')
-    if (!this.text.descriptor(value, entry.sequence)) throw new Error('This message changed. Reload it to continue.')
+    if (!this.text.descriptor(value, entry.sequence, livePrefix))
+      throw new Error('This message changed. Reload it to continue.')
     if (construction && !value.complete) {
       const { signal } = construction
       const release = await this.budget.construction.wait(signal)
@@ -475,9 +479,10 @@ export class HistoryTextResidency {
       return
     }
     if (!value.complete) {
-      let covered = 0n
+      let covered = livePrefix ? BigInt(encoder.encode(value.preview).byteLength) : 0n
       while (covered < BigInt(value.byteLength)) {
         if (generation !== entry.generation || this.closed) return
+        const ref = value.textRef
         // Matching appends already move retained chunks to the new revision. Read
         // only a missing range; a token must not reread the complete live body.
         const resident = this.text
@@ -490,12 +495,17 @@ export class HistoryTextResidency {
         if (
           !(await this.text.request(
             ref,
-            covered === 0n ? { kind: 'head' } : { kind: 'around', byteOffset: String(covered) }
+            livePrefix
+              ? { kind: 'livePrefix', byteOffset: String(covered) }
+              : covered === 0n
+                ? { kind: 'head' }
+                : { kind: 'around', byteOffset: String(covered) }
           ))
         )
           return
         if (generation !== entry.generation || this.closed) return
-        const chunks = this.text.chunks(ref)
+        if (livePrefix) value = entry.value
+        const chunks = this.text.chunks(value.textRef)
         const chunk = chunks.find((part) => BigInt(part.startByte) <= covered && BigInt(part.endByte) > covered)
         if (!chunk) throw new Error('The message could not be read completely.')
         covered = BigInt(chunk.endByte)

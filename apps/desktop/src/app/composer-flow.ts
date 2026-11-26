@@ -1,3 +1,4 @@
+import { ComposerDraftStorage } from './composer-draft-storage.ts'
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import type {
   AttachmentDragEvent,
@@ -22,51 +23,7 @@ export type ComposerFlowState = {
   attachments?: AttachmentState
 }
 const idle: ComposerTargetStatus = Object.freeze({})
-const DRAFT_STORAGE_KEY = 'sphyrna.composerDrafts.v1'
 const PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES = 100 * 1024
-
-function browserStorage(): Storage | undefined {
-  try {
-    return typeof window !== 'undefined' ? window.localStorage : undefined
-  } catch {
-    return undefined
-  }
-}
-
-function readPersistedDrafts(): Record<string, { text: string }> {
-  try {
-    const raw = browserStorage()?.getItem(DRAFT_STORAGE_KEY)
-    if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
-    const drafts: Record<string, { text: string }> = {}
-    for (const [key, value] of Object.entries(parsed)) {
-      if (typeof value === 'string' && value.length > 0) drafts[key] = { text: value }
-    }
-    return drafts
-  } catch {
-    return {}
-  }
-}
-
-function persistDrafts(drafts: Record<string, { text: string }>) {
-  try {
-    const storage = browserStorage()
-    if (!storage) return
-    const nonEmpty: Record<string, string> = {}
-    let count = 0
-    for (const [key, entry] of Object.entries(drafts)) {
-      if (entry.text.length > 0) {
-        nonEmpty[key] = entry.text
-        count++
-      }
-    }
-    if (count === 0) storage.removeItem(DRAFT_STORAGE_KEY)
-    else storage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(nonEmpty))
-  } catch {
-    // Storage quota or restricted environments never break in-memory drafting.
-  }
-}
 
 type ComposerContext = {
   target: AttachmentTarget
@@ -104,6 +61,7 @@ type ComposerSource = Pick<
 /** Owns the renderer's transient message drafts, attachment projection, and send lifecycle. */
 export class ComposerFlow {
   private state: ComposerFlowState
+  private readonly storage = new ComposerDraftStorage()
   private closed = false
   private readonly listeners = new Set<() => void>()
   private readonly stopAttachments?: () => void
@@ -115,7 +73,7 @@ export class ComposerFlow {
   constructor(source: ComposerSource, context: () => ComposerContext) {
     this.source = source
     this.context = context
-    this.state = { drafts: readPersistedDrafts(), targets: {}, attachments: source.attachments?.read() }
+    this.state = { drafts: this.storage.read(), targets: {}, attachments: source.attachments?.read() }
     this.stopAttachments = source.attachments?.subscribe(() => {
       this.update({ attachments: source.attachments?.read() })
     })
@@ -130,7 +88,6 @@ export class ComposerFlow {
   private update(patch: Partial<ComposerFlowState>) {
     if (this.closed) return
     this.state = { ...this.state, ...patch }
-    if (patch.drafts) persistDrafts(this.state.drafts)
     for (const listener of this.listeners) listener()
   }
 
@@ -170,12 +127,14 @@ export class ComposerFlow {
 
   setDraft = (value: string) => {
     const key = attachmentTargetKey(this.target)
-    if ((this.state.drafts[key]?.text ?? '') === value) return
+    if (this.closed || (this.state.drafts[key]?.text ?? '') === value) return
     this.unconfirmed.delete(key)
+    this.storage.write(key, value)
     this.update({ drafts: { ...this.state.drafts, [key]: { text: value } } })
   }
 
   removeSession(sessionId: string) {
+    if (this.closed) return
     this.native?.removeSession(sessionId)
     const key = attachmentTargetKey({ kind: 'session', id: sessionId })
     this.unconfirmed.delete(key)
@@ -184,6 +143,7 @@ export class ComposerFlow {
     const targets = { ...this.state.targets }
     delete drafts[key]
     delete targets[key]
+    this.storage.write(key, '')
     this.update({ drafts, targets })
   }
 
@@ -473,7 +433,7 @@ export class ComposerFlow {
     consumeIds: string[] | undefined
   ) {
     const key = attachmentTargetKey(target)
-    if (!(key in this.state.targets)) return
+    if (this.closed || !(key in this.state.targets)) return
     if (!receipt.accepted) {
       this.patch(key, { error: receipt.error ?? 'Message was rejected' })
       return
@@ -482,7 +442,10 @@ export class ComposerFlow {
     const current = this.state.drafts
     if (current[key] === capturedText) {
       this.unconfirmed.delete(key)
-      if (capturedText) this.update({ drafts: { ...current, [key]: { text: '' } } })
+      if (capturedText) {
+        this.storage.write(key, '')
+        this.update({ drafts: { ...current, [key]: { text: '' } } })
+      }
     }
     if (!this.closed && target.kind !== 'session' && receipt.sessionId) firstMessageAccepted(receipt.sessionId)
   }

@@ -37,12 +37,14 @@ import { editorLinks } from './editor-links.mjs'
 import { localErrorLog } from './local-error-log.mjs'
 import { restartContinuation } from './restart-continuation.mjs'
 import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
+import { applyMeasuredAppearance } from './measurement-appearance.mjs'
+import { macCounters } from './measurement-macos.mjs'
 import { chatScroll } from './chat-scroll.mjs'
 import { pagingSmoke } from './paging-smoke.mjs'
 import { workspaceChanges } from './workspace-changes.mjs'
 import { workspaceFiles } from './workspace-files.mjs'
 import { turnChanges } from './turn-changes.mjs'
-import { backgroundTasksUi } from './background-tasks-ui.mjs'
+import { backgroundTasksUi, pagedBackgroundTask } from './background-tasks-ui.mjs'
 import { largeContent, retainedLargeOutput } from './large-content.mjs'
 import { historyReadRetry } from './history-read-retry.mjs'
 import {
@@ -74,6 +76,7 @@ import { readFixturePair, renderFixturePair } from './fixture-pair.mjs'
 import { composerDesign } from './composer-design.mjs'
 import { usageLimits } from './usage-limits.mjs'
 import { seedUsageHome, usagePage } from './usage-page.mjs'
+import { draftCoveredMotion } from './draft-covered-motion.mjs'
 import { firstRun } from './first-run.mjs'
 
 const VIEWPORT = { width: 1280, height: 850 }
@@ -402,7 +405,13 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await app.run(async () => {
         await viewport(app.browser, VIEWPORT.width, VIEWPORT.height)
         app.result.viewport = await app.browser.execute(() => ({ width: innerWidth, height: innerHeight }))
-        await body(app)
+        if (process.env.SPHYRNA_MEASURE_TRANSLUCENCY)
+          app.result.appearanceCondition = await applyMeasuredAppearance(app)
+        if (process.env.SPHYRNA_MEASURE_SURFACE_RESOURCES === '1') {
+          await withHistoryResources(app, body, await macCounters(app.control), { firstWindow: true })
+        } else {
+          await body(app)
+        }
       })
     } catch (error) {
       // A state that cannot be reached is evidence too; the remaining scenarios still run.
@@ -1227,6 +1236,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     })
   }
   if (only === 'usage-limits') await scenario('usage-limits', 'ordinary', (app) => usageLimits(app, { shot }))
+  if (only === 'draft-covered-motion') await scenario('draft-covered-motion', 'ordinary', draftCoveredMotion)
   if (only === 'usage-page') await scenario('usage-page', 'ordinary', (app) => usagePage(app, { shot }), seedUsageHome)
   if (only === 'first-run') await scenario('first-run', 'ordinary', firstRun)
   if (only === 'local-error-log') {
@@ -1244,6 +1254,11 @@ export async function runUiParityCapture({ service, binary, run, only }) {
   }
   if (only === 'turn-changes') {
     await scenario('turn-changes', 'approval-file', (app) => turnChanges(app, (name) => shot(app, name)))
+  }
+  if (only === 'paged-background-task') {
+    await scenario('paged-background-task', 'multiplexed-background', (app) =>
+      pagedBackgroundTask(app, (name, options) => shot(app, name, options))
+    )
   }
   if (only === 'background-tasks-ui') {
     await scenario('background-tasks-ui', 'multiplexed-background', (app) =>

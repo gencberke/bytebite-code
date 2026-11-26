@@ -370,6 +370,14 @@ export async function queuedRecovery(app) {
   await app.appearance('queue-restarted-paused')
   await app.browser.$('button=Resume').click()
   await lastTurn(app, 2, 'working')
+  // This peer opens an approval on resume. Its initial focus belongs to the card.
+  await until(
+    () =>
+      app.browser.execute(() =>
+        document.activeElement?.matches('[data-slot="request-card"][aria-label="Approval request"]')
+      ),
+    'the resumed approval takes focus before typing a follow-up'
+  )
   await enqueue(app, 'Survive provider failure', 1)
   const afterFailure = stored(app, id).queue.entries[0]
   await app.gate('continue')

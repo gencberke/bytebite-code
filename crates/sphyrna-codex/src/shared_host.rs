@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use sphyrna_provider::{
     ProviderRuntime, ResponsePermit, RuntimeGeneration, RuntimeLaunch, SteerPermit,
-    execution::{AttachmentClose, PromptGuard, SharedProviderRuntime},
+    execution::{AttachmentClose, PromptGuard, PromptReadiness, SharedProviderRuntime},
     protocol::ProviderEvent,
 };
 use std::{
@@ -46,15 +46,24 @@ enum Status {
 pub(crate) enum WritePermit {
     Answer(ResponsePermit),
     Steer(SteerPermit),
+    Prepare(PromptGuard),
     Prompt(PromptGuard),
 }
 
 impl WritePermit {
-    pub fn claim(self) -> bool {
+    pub fn claim(self) -> Result<bool, String> {
         match self {
-            Self::Answer(permit) => permit.try_submit(),
-            Self::Steer(permit) => permit.try_submit(),
-            Self::Prompt(guard) => guard(),
+            Self::Answer(permit) => Ok(permit.try_submit()),
+            Self::Steer(permit) => Ok(permit.try_submit()),
+            Self::Prepare(guard) => Ok(guard() != PromptReadiness::ProviderChanged),
+            Self::Prompt(guard) => match guard() {
+                PromptReadiness::Ready => Ok(true),
+                PromptReadiness::Stopped => Ok(false),
+                PromptReadiness::ProviderChanged => Err(
+                    "The provider changed before this Turn could start. Send the message again."
+                        .into(),
+                ),
+            },
         }
     }
 }
@@ -565,7 +574,9 @@ impl Router {
             }) else {
                 return Ok(None);
             };
-            if permit.is_some_and(|permit| !permit.claim()) {
+            if let Some(permit) = permit
+                && !permit.claim()?
+            {
                 return Ok(None);
             }
             request.submitted = true;
@@ -597,7 +608,9 @@ impl Router {
         if method == "turn/start" && (route.starting || route.turn.is_some()) {
             return Err("Codex already has a live Turn on this attachment".into());
         }
-        if permit.is_some_and(|permit| !permit.claim()) {
+        if let Some(permit) = permit
+            && !permit.claim()?
+        {
             return Ok(None);
         }
         let method = if attaching {

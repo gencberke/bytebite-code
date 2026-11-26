@@ -181,6 +181,9 @@ Debug-build timings are not performance evidence.
 
 ## Command routes
 
+The Node suites run one test file at a time, including through the domain runner.
+This keeps per-file RSS ceilings from adding up across several concurrent workers.
+
 Run from the repository root. `pnpm docs:check` plus whitespace checks covers
 ordinary documentation changes; changed checker tooling needs its focused checks.
 `pnpm check:ui` checks class names against the [style guide](design/STYLEGUIDE.md#verifying-ui-work)

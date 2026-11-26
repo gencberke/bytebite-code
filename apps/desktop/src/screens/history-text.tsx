@@ -12,6 +12,8 @@ export function HistoryText({
   sequence,
   completed = false,
   rowPaced = false,
+  live = false,
+  livePrefix = false,
   children
 }: {
   history: SessionHistoryState
@@ -19,10 +21,12 @@ export function HistoryText({
   sequence: number
   completed?: boolean
   rowPaced?: boolean
+  live?: boolean
+  livePrefix?: boolean
   children(text: string): ReactNode
 }) {
   const covered = useContext(ReplyCoveredContext)
-  const content = useHistoryText(history, value, sequence, true, completed, covered || rowPaced)
+  const content = useHistoryText(history, value, sequence, true, completed, covered || rowPaced, live, livePrefix)
   // Keep a covered reply mounted while its inline preview hands off to a paged lease.
   const displayed = content.text ?? (covered && content.pending ? value.preview : undefined)
   return (

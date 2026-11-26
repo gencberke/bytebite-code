@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import type { TaskNavigation } from '@/components/session-view/session-view'
 import type { SessionController } from '@/app/session-controller'
 import { SessionInspector } from '@/components/session-inspector/session-inspector'
 import type { ModelLabel } from './model-labels'
@@ -12,6 +13,7 @@ export function SessionInspectorPane({
   modelLabelFor,
   open,
   onOpenChange,
+  onShowTask,
   onOpenChanges
 }: {
   controller: SessionController
@@ -19,6 +21,7 @@ export function SessionInspectorPane({
   modelLabelFor: (instance?: string) => ModelLabel
   open: boolean
   onOpenChange: (open: boolean) => void
+  onShowTask: (request: TaskNavigation) => void
   onOpenChanges?: () => void
 }) {
   const store = controller.selectedSession
@@ -50,13 +53,10 @@ export function SessionInspectorPane({
           onOpenChanges()
         })
       }
-      onShowTask={(id) => {
-        const row = document.querySelector<HTMLElement>(`[data-background-task-id="${CSS.escape(id)}"]`)
-        row?.scrollIntoView({
-          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-          block: 'center'
-        })
-        return row?.querySelector<HTMLButtonElement>('button[aria-expanded]') ?? undefined
+      onShowTask={(id, finish) => {
+        const task = tasks?.find((candidate) => candidate.id === id)
+        if (!task?.turnId || !task.itemId || !store.read().timeline) return finish()
+        onShowTask({ id, turnId: task.turnId, itemId: task.itemId, finish })
       }}
       onStopTask={
         backgroundTasks &&

@@ -21,10 +21,15 @@ export function useHistoryText(
   sequence: number,
   enabled = true,
   completed = false,
-  deferAppend = false
+  deferAppend = false,
+  live = false,
+  livePrefix = false
 ) {
   const key = value.textRef.id
   const inline = enabled && value.complete
+  // A live inline body already has every byte. Keep that prefix across the first
+  // paged revision, where further appends could invalidate an initial text read.
+  const retained = enabled && (live || !value.complete)
   type MountedLease = { view: SessionHistoryState; key: string; lease: OrdinaryTextLease }
   const [current, setCurrent] = useState<OrdinaryTextObservation | MountedLease>()
   const [attempt, setAttempt] = useState(0)
@@ -46,13 +51,11 @@ export function useHistoryText(
   useEffect(() => {
     const ready = handoff.current
     handoff.current = undefined
-    // Complete previews already belong to the bounded descriptor page. Keeping
-    // another descriptor/lease for every short path/label duplicates residency.
-    if (!enabled || value.complete) return
+    if (!retained) return
     let lease: OrdinaryTextLease
     try {
       if (ready) view.ordinaryText.adoptReady(value, sequence, ready)
-      lease = view.ordinaryText.acquire(value, sequence, completed)
+      lease = view.ordinaryText.acquire(value, sequence, completed, livePrefix)
     } catch (error) {
       setCurrent({
         view,
@@ -90,7 +93,7 @@ export function useHistoryText(
       lease.close()
       setCurrent(undefined)
     }
-  }, [view, key, enabled, value.complete, attempt])
+  }, [view, key, retained, attempt])
   const matching = current?.view === view && current.key === key
   const seeded = enabled && !inline && !matching ? view.ordinaryText.readReady(value) : undefined
   const observation = seeded
@@ -101,8 +104,7 @@ export function useHistoryText(
   const observed = observation?.view === view && observation.key === key ? observation.snapshot : undefined
   useLayoutEffect(() => {
     if (
-      enabled &&
-      !inline &&
+      retained &&
       observed?.text !== undefined &&
       observed.revision === value.textRef.revision &&
       observed.lineage !== undefined
@@ -116,8 +118,7 @@ export function useHistoryText(
       }
   }, [
     view,
-    enabled,
-    inline,
+    retained,
     key,
     observed?.lineage,
     observed?.revision,
@@ -127,9 +128,9 @@ export function useHistoryText(
     sequence
   ])
   useLayoutEffect(() => {
-    if (enabled && !inline && leaseRef.current?.view === view && leaseRef.current.key === key)
+    if (retained && leaseRef.current?.view === view && leaseRef.current.key === key)
       leaseRef.current.lease.reconcile(value, sequence)
-  }, [view, key, enabled, inline, value.textRef.revision, sequence, observed?.revision])
+  }, [view, key, retained, value.textRef.revision, sequence, observed?.revision])
   useLayoutEffect(() => {
     if (completed && !inline && leaseRef.current?.view === view && leaseRef.current.key === key)
       leaseRef.current.lease.markCompleted()

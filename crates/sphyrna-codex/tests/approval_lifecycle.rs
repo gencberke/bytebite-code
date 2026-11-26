@@ -143,6 +143,31 @@ fn journal(dir: &std::path::Path, stage: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_before_codex_confirms_settings_writes_no_provider_prompt() {
+    let h = Harness::new("ordinary");
+    h.gate("hold-before-settings-ack");
+    h.gate("interrupt-terminal");
+    h.start().await;
+    timeout(Duration::from_secs(5), async {
+        while !journal(h.dir.path(), "received")
+            .iter()
+            .any(|event| event["value"]["method"] == "thread/settings/update")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    h.stop();
+    std::fs::remove_file(h.dir.path().join("hold-before-settings-ack")).unwrap();
+    let settled = h.wait(|s| !s.sessions[0].turns[0].status.is_active()).await;
+    let prompts = journal(h.dir.path(), "turn-started").len();
+    h.engine.shutdown().await;
+    assert_eq!(prompts, 0, "provider prompts written after Stop");
+    assert_eq!(settled.sessions[0].turns[0].status, TurnStatus::Interrupted);
+}
+
 #[tokio::test]
 async fn mcp_connector_approval_reaches_codex_and_the_turn_finishes() {
     for (label, response) in [

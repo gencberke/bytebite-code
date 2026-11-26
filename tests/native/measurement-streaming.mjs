@@ -8,6 +8,9 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { until } from './codex-app.mjs'
 import { MeasuredApp, lockMetrics, slowestLockSites } from './measurement-app.mjs'
+import { applyMeasuredAppearance } from './measurement-appearance.mjs'
+import { measureRendererPhase } from './measurement-renderer-phase.mjs'
+import { macCounters } from './measurement-macos.mjs'
 import { armWatch, composerReady, startFrames, stopFrames, watched } from './measurement-page.mjs'
 
 /** Equal total text; the scripted peer cuts it into these fragments. */
@@ -71,7 +74,11 @@ export async function streamShape({ service, binary, root, fixtures, index }) {
   for (const [shape, spec] of Object.entries(STREAM_SHAPES)) {
     const app = await streamingApp({ service, binary, root, fixtures, id: `stream-${shape}-${index}`, spec, store })
     let frames
+    let phase
+    let appearance
+    const sampler = process.env.SPHYRNA_MEASURE_TRANSLUCENCY ? await macCounters(await fixtures.workspace()) : undefined
     await app.measure(async () => {
+      if (sampler) appearance = await applyMeasuredAppearance(app)
       await app.browser.$('[data-session-row-id] [role="button"]').click()
       await until(async () => (await app.browser.$$('[data-turn-status]')).length > 0, 'the 2,000-item Session shows')
       await sendAndShow(app, `Measured ${shape} fragments`)
@@ -80,17 +87,21 @@ export async function streamShape({ service, binary, root, fixtures, index }) {
         'the scripted reply source is ready'
       )
       const lastParagraph = source.trimEnd().split('\n\n').at(-1).trim()
-      await startFrames(app.browser)
-      await rm(join(app.control, 'measure-hold'))
-      await app.waitForPeer('measure-stream-emitted')
-      await app.gate('continue')
-      await until(
-        () => app.browser.execute(finalReplyShown, lastParagraph),
-        'the completed Turn shows its final paragraph and Copy',
-        60000
-      )
-      await app.browser.executeAsync((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
-      frames = await stopFrames(app.browser)
+      const stream = async () => {
+        await startFrames(app.browser, { sampleLiveReply: true })
+        await rm(join(app.control, 'measure-hold'))
+        await app.waitForPeer('measure-stream-emitted')
+        await app.gate('continue')
+        await until(
+          () => app.browser.execute(finalReplyShown, lastParagraph),
+          'the completed Turn shows its final paragraph and Copy',
+          60000
+        )
+        await app.browser.executeAsync((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))
+        frames = await stopFrames(app.browser)
+      }
+      if (sampler) phase = await measureRendererPhase(app, sampler, stream)
+      else await stream()
     })
     const key = (name) => `stream.${shape}.${name}`
     const set = (name, value) => {
@@ -104,10 +115,16 @@ export async function streamShape({ service, binary, root, fixtures, index }) {
     set('historyItems', store.summary.items)
     set('maxDrawnRows', frames.maxDrawnRows)
     set('lastDrawnRows', frames.last?.drawnRows)
+    set('maxLiveReplyChars', Math.max(0, ...frames.counts.map((sample) => sample.liveReplyChars)))
     set('maxResidentEntries', frames.maxResidentEntries)
     set('maxResidentBytes', frames.maxResidentBytes)
     for (const [name, value] of Object.entries(lockMetrics(app.aggregates))) metrics[key(name)] = value
+    if (phase) {
+      for (const [name, value] of Object.entries(phase)) set(name === 'durationMs' ? 'resourceDurationMs' : name, value)
+    }
     raw[shape] = {
+      appearance,
+      resourceSamples: phase?.samples,
       spec,
       frames,
       frameEnd: 'final paragraph and Copy, plus two animation frames',

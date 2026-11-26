@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { parseNativeArguments } from '../../scripts/native-arguments.mjs'
+import { cleanupStage, stageAcceptanceRelease } from '../../scripts/process-staging.mjs'
 
 test('documented native invocations are accepted', () => {
   const parsed = parseNativeArguments(['--built', '--projects', '--case', 'PJMigration-success'])
@@ -40,6 +42,26 @@ test('--case needs a value of its own', () => {
   assert.throws(() => parseNativeArguments(['--case', 'PJ1', '--case', 'PJ2']), /--case was given more than once/)
 })
 
+test('--stage selects an explicit release build only for the launching runner', () => {
+  assert.deepEqual(parseNativeArguments(['--built', '--stage', 'kept build', '--release']).options, {
+    '--stage': 'kept build'
+  })
+  assert.throws(() => parseNativeArguments(['--built', '--stage', 'kept build']), /--stage needs --built and --release/)
+  assert.throws(
+    () => parseNativeArguments(['--release', '--stage', 'kept build']),
+    /--stage needs --built and --release/
+  )
+  assert.throws(() => parseNativeArguments(['--built', '--release', '--stage']), /--stage needs a value/)
+  assert.throws(
+    () => parseNativeArguments(['--built', '--release', '--stage', '/kept', '--stage', '/another']),
+    /--stage was given more than once/
+  )
+  assert.throws(
+    () => parseNativeArguments(['--built', '--release', '--stage', '/kept', '--runner', '/run']),
+    /--stage is only for the launching runner/
+  )
+})
+
 test('the runner refuses a merged argument before it starts any work', () => {
   // Outside a repository, with git pointed nowhere: if the refusal were missing,
   // the runner would stop at identifying the source tree, never at a build.
@@ -61,4 +83,82 @@ test('the runner refuses a merged argument before it starts any work', () => {
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+const expectedExecutables = [
+  'sphyrna-desktop',
+  'sphyrna-fake-provider',
+  'bytebite-code-launcher',
+  'sphyrna-scripted-codex',
+  'sphyrna-scripted-claude'
+]
+const sha256 = (value) => createHash('sha256').update(value).digest('hex')
+
+function retainedStage(t) {
+  const root = mkdtempSync(join(tmpdir(), 'sphyrna-retained-arguments-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const bin = join(root, 'bin')
+  mkdirSync(bin)
+  const binaries = expectedExecutables.map((name) => {
+    const payload = `fixture for ${name}\n`
+    writeFileSync(join(bin, name), payload, { mode: 0o755 })
+    return { staged: `/original/build/bin/${name}`, sha256: sha256(payload) }
+  })
+  const identityPath = join(root, 'identity.json')
+  const identity = {
+    profile: 'release',
+    targetDirectory: 'target',
+    features: { 'sphyrna-desktop': ['acceptance'] },
+    frontend: { VITE_SPHYRNA_ACCEPTANCE: '1', tauriConfig: 'apps/desktop/src-tauri/tauri.acceptance.conf.json' },
+    stage: { binaries }
+  }
+  const record = () => writeFileSync(identityPath, JSON.stringify(identity))
+  record()
+  const stage = async () => {
+    const staged = await stageAcceptanceRelease(root)
+    t.after(() => cleanupStage(staged))
+    return staged
+  }
+  return { root, bin, identityPath, identity, record, stage }
+}
+
+test('acceptance copies all five recorded executables out of the explicitly selected stage', async (t) => {
+  const fixture = retainedStage(t)
+  const stage = await fixture.stage()
+  assert.notEqual(stage.root, fixture.root)
+  assert.deepEqual(stage.selectedBuild, { identityPath: fixture.identityPath, identity: fixture.identity })
+  assert.deepEqual(
+    stage.binaries.map(({ staged }) => basename(staged)),
+    expectedExecutables
+  )
+  for (const [index, binary] of stage.binaries.entries()) {
+    assert.equal(binary.source, join(fixture.bin, expectedExecutables[index]))
+    assert.equal(binary.sha256, fixture.identity.stage.binaries[index].sha256)
+    assert.equal(sha256(readFileSync(binary.staged)), binary.sha256)
+  }
+})
+
+test('acceptance refuses debug and measurement stage identities', async (t) => {
+  const fixture = retainedStage(t)
+  fixture.identity.profile = 'debug'
+  fixture.record()
+  await assert.rejects(fixture.stage(), /must have the release profile/)
+  fixture.identity.profile = 'release'
+  fixture.identity.features['sphyrna-desktop'].push('measure')
+  fixture.identity.targetDirectory = 'target/measure'
+  fixture.record()
+  await assert.rejects(fixture.stage(), /must be a normal acceptance build/)
+})
+
+test('acceptance refuses a changed executable or an incomplete name set', async (t) => {
+  const fixture = retainedStage(t)
+  writeFileSync(join(fixture.bin, 'sphyrna-scripted-claude'), 'changed after the build')
+  await assert.rejects(fixture.stage(), /sphyrna-scripted-claude differs from its identity record/)
+  const records = fixture.identity.stage.binaries
+  const claude = records.pop()
+  fixture.record()
+  await assert.rejects(fixture.stage(), /must list the five acceptance executables/)
+  records.push({ ...claude, staged: records[0].staged })
+  fixture.record()
+  await assert.rejects(fixture.stage(), /duplicate executable 'sphyrna-desktop'/)
 })

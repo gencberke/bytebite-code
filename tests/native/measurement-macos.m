@@ -5,6 +5,7 @@
 #import <IOKit/IOKitLib.h>
 #import <libproc.h>
 #import <mach/mach_time.h>
+#import <math.h>
 #import <string.h>
 #import <sys/resource.h>
 
@@ -21,6 +22,58 @@ static NSDictionary *properties(const char *serviceName) {
     IORegistryEntryCreateCFProperties(service, &values, kCFAllocatorDefault, 0);
     IOObjectRelease(service);
     return CFBridgingRelease(values);
+}
+
+// Read-only AppleSMC key request layout. PSTR reports whole-system power in
+// watts, including unrelated activity, and is available while on AC power.
+typedef struct {
+    uint32_t key;
+    uint8_t versionAndLimits[24];
+    uint32_t valueSize;
+    uint32_t valueType;
+    uint8_t attributes;
+    uint8_t padding[3];
+    uint8_t result;
+    uint8_t status;
+    uint8_t command;
+    uint8_t reserved[5];
+    uint8_t value[32];
+} SmcRequest;
+
+_Static_assert(sizeof(SmcRequest) == 80, "AppleSMC request layout");
+
+static BOOL readSmcKey(io_connect_t connection, SmcRequest request, SmcRequest *response) {
+    const uint32_t keyMethod = 2;
+    size_t size = sizeof(*response);
+    kern_return_t status = IOConnectCallStructMethod(
+        connection, keyMethod, &request, sizeof(request), response, &size);
+    return status == KERN_SUCCESS && size == sizeof(*response) && response->result == 0;
+}
+
+static NSNumber *systemPowerWatts(void) {
+    io_service_t service = IOServiceGetMatchingService(
+        kIOMainPortDefault, IOServiceMatching("AppleSMCKeysEndpoint"));
+    if (!service) return nil;
+    io_connect_t connection = IO_OBJECT_NULL;
+    kern_return_t status = IOServiceOpen(service, mach_task_self(), 0, &connection);
+    IOObjectRelease(service);
+    if (status != KERN_SUCCESS) return nil;
+
+    const uint8_t readKeyInfo = 9, readKeyValue = 5;
+    SmcRequest request = { .key = 'PSTR', .command = readKeyInfo };
+    SmcRequest response = {0};
+    float watts = 0;
+    if (readSmcKey(connection, request, &response) &&
+        response.valueType == 'flt ' && response.valueSize == sizeof(watts)) {
+        request.valueSize = response.valueSize;
+        request.valueType = response.valueType;
+        request.attributes = response.attributes;
+        request.command = readKeyValue;
+        if (readSmcKey(connection, request, &response))
+            memcpy(&watts, response.value, sizeof(watts));
+    }
+    IOServiceClose(connection);
+    return isfinite(watts) && watts > 0 ? @(watts) : nil;
 }
 
 static NSDictionary *samplePid(pid_t pid) {
@@ -100,6 +153,8 @@ int main(int argc, const char **argv) {
 
         NSNumber *gpu = properties("IOAccelerator")[@"PerformanceStatistics"][@"Device Utilization %"];
         if (gpu) result[@"deviceGpuPercent"] = gpu;
+        NSNumber *systemWatts = systemPowerWatts();
+        if (systemWatts) result[@"deviceSystemWatts"] = systemWatts;
         NSDictionary *battery = properties("AppleSmartBattery");
         NSNumber *voltage = battery[@"Voltage"], *current = battery[@"InstantAmperage"];
         if (voltage && current && [battery[@"ExternalConnected"] isEqual:@NO])

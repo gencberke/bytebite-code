@@ -400,7 +400,17 @@ impl Engine {
                         .ok_or_else(|| HistoryStore::storage_error(session_id, Some(&item_id)))?;
                     let (value, revision) = match (field.as_str(), file) {
                         ("text", None) => {
-                            (LiveText::Str(item.text.as_str()), versions.text.clone())
+                            // A live-prefix read may see newer appends while queued. Its
+                            // authenticated old length describes an exact immutable slice.
+                            if matches!(window, HistoryTextWindow::LivePrefix { .. })
+                                && let Some((epoch, requested)) = text_ref.revision.split_once(':')
+                                && epoch == state.epoch
+                                && let Some(prefix) = versions.text_prefix(requested, &item.text)
+                            {
+                                (LiveText::Str(prefix), requested.to_owned())
+                            } else {
+                                (LiveText::Str(item.text.as_str()), versions.text.clone())
+                            }
                         }
                         ("output", None) => {
                             let work = item.work.as_ref().ok_or_else(|| {

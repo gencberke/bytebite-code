@@ -16,6 +16,7 @@ import type {
   WorkspaceDirectoryPage
 } from '../generated/contracts'
 import { canOpenFileTab, closePanelTab } from '../components/side-panel/side-panels.ts'
+import { foldersOverlap } from './workspace-folders.ts'
 import { readFile, type FileQuery } from './workspace-file-read.ts'
 
 type Folder = DirectoryRead & { stale?: boolean; pages: number; used: number }
@@ -29,7 +30,8 @@ type Preview = FileRead & {
 type ChatImageRead = { pending: boolean; used: number; image?: WorkspaceChatImage; invalidated?: boolean }
 type SessionFiles = {
   workspace: string
-  settledTurns: Set<string>
+  // Turns settle in position order, and their later change measurements can arrive in any order.
+  settledPosition: number
   binding?: string
   unavailable?: boolean
   folders: Map<string, Folder>
@@ -49,13 +51,6 @@ const chatImageTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/w
 const inactiveBudget = 10 * 1024 * 1024
 const inactiveDirectoryLimit = 20_000
 const ancestors = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '')
-
-/** Whether one folder is the other or lies inside it, by path segments (`/work` is not in `/workshop`). */
-function foldersOverlap(a: string, b: string) {
-  const inside = (child: string, parent: string) =>
-    child === parent || child.startsWith(parent.endsWith('/') ? parent : `${parent}/`)
-  return inside(a, b) || inside(b, a)
-}
 
 export class RealWorkspaceFiles implements WorkspaceFilesSource {
   private sessions = new Map<string, SessionFiles>()
@@ -143,7 +138,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     this.sessions.set(id, {
       workspace,
       binding,
-      settledTurns: new Set(),
+      settledPosition: -1,
       folders: new Map(),
       expanded: new Set(),
       files: new Map(),
@@ -184,8 +179,8 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
     if (update.kind === 'checkoutSwitched') for (const id of update.sessionIds) this.invalidateSession(id)
     else if (update.kind === 'turnChanged' && ['completed', 'failed', 'interrupted'].includes(update.turn.status)) {
       const origin = this.sessions.get(update.sessionId)
-      if (!origin?.workspace || origin.settledTurns.has(update.turn.id)) return
-      origin.settledTurns.add(update.turn.id)
+      if (!origin?.workspace || update.turn.position <= origin.settledPosition) return
+      origin.settledPosition = update.turn.position
       // A Turn can write anywhere in its folder, and a Session above or below it shows the same files.
       for (const [id, session] of this.sessions) {
         if (session.workspace && foldersOverlap(session.workspace, origin.workspace)) this.invalidateSession(id)
@@ -405,8 +400,7 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
         this.check(id, session, result)
         const content = result.content
         if (content.kind === 'workspaceUnavailable') {
-          if (session.images.size) session.imageRetryNeeded = true
-          session.images.clear()
+          this.unavailable(session)
         } else if (content.kind === 'image' && chatImageTypes.has(content.mimeType)) {
           read.image = {
             src: `data:${content.mimeType};base64,${content.dataBase64}`,
@@ -500,6 +494,12 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
         let pages = append ? folder.pages : 0
         let restarted = false
         while (remaining-- > 0) {
+          // Keep the requested page depth for reopening, but leave the read slots to the visible tab.
+          if (this.visible?.kind !== 'files' || this.visible.sessionId !== id || !this.expandedPath(session, path)) {
+            if (append) folder.pages++
+            folder.stale = true
+            return
+          }
           const next = await this.directory({ sessionId: id, path, cursor: page?.nextCursor ?? null })
           if (!current()) return
           this.check(id, session, next)

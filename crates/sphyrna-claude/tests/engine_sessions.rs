@@ -544,6 +544,39 @@ async fn profile_edit_after_claude_settings_ack_blocks_the_followup_prompt() {
     profile_edit_before_prompt(true).await;
 }
 
+#[tokio::test]
+async fn stopping_a_followup_before_claude_wakes_writes_no_second_prompt() {
+    let fixture = Fixture::new();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+
+    // On this current-thread runtime both commands commit before the
+    // attachment can wake and write the follow-up to Claude.
+    follow(&engine, &session, "follow-before-stop");
+    let turn = engine.detail(&session).unwrap().session.turns[1].id.clone();
+    let receipt = engine.dispatch(Command::Interrupt {
+        command_id: "stop-before-write".into(),
+        session_id: session.clone(),
+        turn_id: turn,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    wait_turn(&engine, &session, 2).await;
+    let status = engine.detail(&session).unwrap().session.turns[1].status;
+    let sent = prompts(&fixture.control).len();
+    follow(&engine, &session, "next-intentional-send");
+    wait_turn(&engine, &session, 3).await;
+    engine.shutdown().await;
+    assert_eq!(sent, 1, "the stopped follow-up reached Claude");
+    assert_eq!(status, TurnStatus::Interrupted);
+    assert_eq!(prompts(&fixture.control).len(), 2);
+    assert_eq!(
+        engine.detail(&session).unwrap().session.turns[2].status,
+        TurnStatus::Completed
+    );
+}
+
 async fn profile_edit_before_prompt(warm: bool) {
     let fixture = Fixture::new();
     let (engine, profile, mut config) = select_named_profile(&fixture).await;

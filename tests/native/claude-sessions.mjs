@@ -67,12 +67,15 @@ async function waitForFollowUp(app, count) {
     const session = inspect(app).history.sessions[0]
     return session.turns.length === count ? session.turns.at(-1) : undefined
   }, `Claude Turn ${count} saved`)
-  const latest = app.browser.$('button=Jump to latest')
-  if (await latest.isDisplayed()) await latest.click()
-  await until(async () => {
-    const shown = await app.browser.$$('[data-turn-id]')
-    return shown.length > 0 && (await shown.at(-1).getAttribute('data-turn-id')) === turn.id
-  }, `Claude Turn ${count} is the last one shown`)
+  // A send already takes the reader to the latest Turn.
+  await until(
+    () =>
+      app.browser.execute((id) => {
+        const turns = document.querySelectorAll('[data-slot="history-scroll"] [data-turn-id]')
+        return turns[turns.length - 1]?.getAttribute('data-turn-id') === id
+      }, turn.id),
+    `Claude Turn ${count} is the last one shown`
+  )
 }
 
 async function captureFixtures(app, fixtures) {

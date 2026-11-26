@@ -12,6 +12,12 @@ results here are not fresh acceptance evidence. Pointers below to the journey
 record describe runs up to 2026-11-20; later results are in each issue's result
 (D-49).
 
+The focused `--ui-parity --case draft-covered-motion` case counts WebGL draws
+on the real New session canvas before, during and after Settings. It needs
+a visible, focused window and WebGL 2. The `paged-background-task` UI-parity
+case keeps a task alive across eight later Turns, then opens it from the inspector
+with its original Turn outside the current history window.
+
 ## Actual-app boundary
 
 Real-mode acceptance uses the actual Tauri binary and its webview. It enters text, clicks controls and reads visible outcomes through the ordinary screen/controller path. It must not stub `invoke`, swap the engine for a JavaScript store, inject prebuilt domain events into the screen, or use direct backend calls in place of the UI action being tested.
@@ -350,7 +356,7 @@ Run from the repository root:
 | `pnpm docs:check` | Local doc navigation and lifecycle; no application acceptance. |
 | `pnpm test:app` | Controller, history and source checks on the real source for ordering, background consistency, reset and cancellation. |
 | `pnpm check` | Sixteen steps: documentation structure, Rust boundaries, tooling tests, `cargo fmt --check`, Prettier format, clippy, normal host compile without acceptance, UI typecheck, lint, `check:ui`, generated-type freshness, app tests, rendered-component tests, engine and checkpoint integration and wire serialization, the detail-stream cost check, then the default `pnpm test:native` run (it builds the native app first). Every step runs even after a failure. `--quick` omits only that last step and opens no windows; the full command opens test windows and needs the owner's word ([testing](testing.md#command-routes)). The native build runs the UI typecheck and Vite production build, including the fixture gallery. |
-| `pnpm test:native` arguments | Every argument must be a suite flag, `--built`, `--release` or `--case <id>`; anything else, such as a misspelt flag or several flags passed as one shell word, exits 2 naming it before anything is built or opened. |
+| `pnpm test:native` arguments | Every argument must be a suite flag, `--built`, `--release`, `--case <id>` or `--stage <root>` (requires `--built --release`); anything else, such as a misspelt flag or several flags passed as one shell word, exits 2 naming it before anything is built or opened. |
 | `pnpm test:native` | Builds the external peers and the real Tauri binary, then drives the test-adapter skeleton cases A2 and A5 (reported separately as test-adapter evidence), the C, deterministic H, N, PH, T and PJ suites, the controls and [M1 closeout cases](#m1-closeout), scripted Claude `CS1`–`CS9` and the scripted work modes through the bundled frontend with embedded WebDriver. Every suite runs all of its cases even after a failure. Exit 0 passed, 1 failed, 3 when nothing failed but physical input was not exercised; `results.json` starts as `running` and a run that ends without an outcome is recorded as failed. No Vite server, browser-mode IPC substitute, backend state injection or invoke mock. |
 | `pnpm test:engine` | Real-process lifecycle/approval/discovery/ownership regressions, real SQLite rollback/restart invariants and contract wire serialization. |
 | `pnpm test:codex:native` | Build and run only C1, C1-stream, C1-titled-work, C1-send-retry, C2-command, C2-file, C2-permission, C3, C4, C4-background-tasks, C5-exit, C5-capability, C5-reported, C5-silent-exit, C6 and C6-menu with the production Codex adapter and external native-protocol peer. `--codex --case <id>` runs one; C6-menu drives the native application menu and needs Accessibility permission. |
@@ -591,6 +597,14 @@ To drive cases with release executables, add `--release` to a runner command:
 `"profile": "release"` and `staging.json` the hashes of the release executables
 run. Compare those hashes with the identity record to tie a measurement to its build.
 
+To run acceptance against a specific retained release build, use
+`pnpm test:native --built --release --stage <root> …`, where `<root>` contains
+`identity.json` and `bin/` from `pnpm native:build --release --stage`. The runner
+checks all five executable names and hashes, verifies its private run copies,
+and records the selected build identity in `staging.json`. Measurement stages
+and files that differ from their recorded hashes are refused. Without `--stage`,
+`--built --release` continues to use `target/release`.
+
 ### Measurement build
 
 `pnpm native:build --release --stage --measure` adds the host's `measure`
@@ -631,15 +645,15 @@ peer are the only data. Each workload opens its own windows, one at a time:
 | `idle-window` | Samples the device every two seconds with the test window closed for 16 seconds, open on the untouched composer for 40 seconds after settling, then closed for 16 seconds. No renderer polling during the phases. GPU and battery include other apps. The open samples also contain host and WebContent counters. |
 | `short-reply` | Replays a tool-free UTF-8 Markdown answer at a fixed cadence. Records CPU time of the exact host and WebContent processes, renderer RSS, idle and settled samples, frame times and the input digest. Verifies the final Copy value and stored answer byte for byte. Set `SPHYRNA_MEASURE_REPLY` to the same local UTF-8 fixture (up to 64 KiB) for a paired comparison. The separate macOS sampler reads physical footprint, process energy where available, system thermal state and device-wide GPU utilization and battery discharge. |
 | `covered-reply` | The short reply replayed under Settings. Settlement waits through four dismissal frames so the return gap can be measured separately. The first uncovered frame must already contain the settled reply’s rendered text. Reports click-to-first-frame and the longest interval across dismissal alongside whole-stream timing. |
-| `stream-shape` | 256 KiB streamed into a 2,000-item Session as 4,096 small or 16 large fragments of the same text (scripted `measure-stream`). The longest frame comes from requestAnimationFrame deltas through the completed reply's final paragraph, its Copy control, and two subsequent frames. Items in history, resident entries and drawn rows are counted apart. |
+| `stream-shape` | 256 KiB streamed into a 2,000-item Session as 4,096 small or 16 large fragments of the same text (scripted `measure-stream`). The longest frame comes from requestAnimationFrame deltas through the completed reply's final paragraph, its Copy control, and two subsequent frames. The working reply’s rendered character count is sampled every 250 ms so a stream that only appears at completion is visible in the record. Items in history, resident entries and drawn rows are counted apart. |
 | `controls` | Three Sessions stream in three Projects. Two answers and a Stop are each timed from the click to durable acceptance and to acceptance on screen, with the provider's confirmation apart. |
 | `reconnect` | The host receiver pauses until the engine broadcast overflows, then resumes: time to reconnect and to the exact content, resync count, and an exact final text. |
 | `memory` | A 5 MiB output opened and closed five times: host and WebContent RSS before (after a 5 s settle), then sampled for 60 s after the last close. It records when each process returns within 10% of before; a missing return time means not within 60 s, and the last value over before is judged against the budget. Retained history bytes and DOM nodes are also kept. |
 | `numbered-output` | Opens a 5 MiB command log of unique numbered lines five times. Compares cold and reopen timings, scroll range and selectable tail. Measures RSS and physical footprint at baseline and after 60 seconds. After sampling, compares scroll geometry with natural layout at several widths and font sizes, tests native selection across block boundaries and checks the full Copy value. |
 | `large-diff` | The 10,003-row Work diff opens, scrolls and closes three times. It records cold open, slower reopen, longest scroll frame, peak mounted rows and WebContent RSS before, during and ten seconds after the last close. |
 
-`idle-window` and `short-reply` measure with transparency Off unless
-`SPHYRNA_MEASURE_TRANSLUCENCY` is `off`, `low`, `medium` or `high`. Then the
+`idle-window`, `short-reply`, `stream-shape`, `navigation`, `side-panel-markdown`, `large-diff`, `memory` and selected UI parity scenarios use the fresh store’s transparency unless
+`SPHYRNA_MEASURE_TRANSLUCENCY` is `off`, `medium` (40%), `high` (60%) or `max` (80%). Then the
 window chooses it in the real Settings page before sampling. The run asserts the
 page root, the shell and the native window opacity and records the result as
 `raw.appearance`; `run.json` lists the variables under `conditions`. Four
@@ -656,6 +670,21 @@ which reproduces the resting redraw cost that fill removes (GEN-228).
 it keeps its material, which separates the window's opacity flag from what it
 draws; the run expects an opaque window marker. The four host switches exist only
 in the `measure` feature. None of these switches is a product state.
+
+The 5 MiB output workload also samples each fully open disclosure before closing it, so short open intervals appear in its memory measurements.
+
+For a single UI parity case, add
+`SPHYRNA_MEASURE_SURFACE_RESOURCES=1` to sample CPU, physical memory, device
+GPU and energy during the interaction. The case's `results.json` contains the
+timestamped counters. The interval includes UI captures and fixture visits in the first window. A deliberate restart ends that sample before the host quits. The case then continues verifying the restored window.
+
+On supported Apple Silicon hardware the test sampler reads the SMC `PSTR` system
+power sensor on battery or AC. It integrates consecutive watt samples over their
+actual intervals and reports joules and mean watts. Both include other activity on
+the Mac. Intervals shorter than the sensor update period (about one second on the
+M2 test machine) have limited resolution. GPU utilization also covers the device.
+Host and WebContent CPU, physical memory and available process energy counters are measured by their exact process IDs.
+An unavailable reading is omitted. [SMC key reference](https://asahilinux.org/docs/hw/soc/smc/)
 
 `SPHYRNA_MEASURE_MODE` is `light` or `dark`: the window chooses that Theme in
 the same Settings page, and the run asserts the page root's dark class, so a

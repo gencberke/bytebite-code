@@ -7,6 +7,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type ComponentProps,
   type ReactElement,
   type ReactNode
@@ -40,8 +41,12 @@ import {
 // ui-check-ignore font-weight: an author's Markdown emphasis
 const heading = 'mt-4 mb-2 font-semibold text-chat-foreground-strong first:mt-0'
 
+function MarkdownParagraph({ node: _node, ...props }: ComponentProps<'p'> & { node?: unknown }) {
+  return <p className="my-4 first:mt-0 last:mb-0" {...props} />
+}
+
 export const markdownDocumentComponents: Components = {
-  p: ({ node: _node, ...props }) => <p className="my-4 first:mt-0 last:mb-0" {...props} />,
+  p: MarkdownParagraph,
   ul: ({ node: _node, ...props }) => <ul className="my-2 ml-6 list-disc space-y-1 [li_&]:my-1" {...props} />,
   ol: ({ node: _node, ...props }) => <ol className="my-2 ml-6 list-decimal space-y-1 [li_&]:my-1" {...props} />,
   h1: ({ node: _node, ...props }) => <h3 className={heading} {...props} />,
@@ -158,6 +163,16 @@ const MarkdownSource = memo(function MarkdownSource({
   text: string
   prepared?: PreparedMarkdownBlock
 }) {
+  const node = prepared?.node
+  const child = node?.type === 'paragraph' && node.children?.length === 1 ? node.children[0] : undefined
+  const line =
+    child?.type === 'text' && typeof child.value === 'string' && !/[\r\n]/.test(child.value) ? child.value : undefined
+  // Keep the renderer selected when the block mounts. An open paragraph may
+  // later gain inline Markdown, and switching renderers would replace its DOM.
+  const [completeOnMount] = useState(() => line !== undefined && /\r?\n[ \t]*\r?\n$/.test(text))
+  if (completeOnMount && line !== undefined) {
+    return <MarkdownParagraph>{line}</MarkdownParagraph>
+  }
   return (
     <Markdown
       remarkPlugins={prepared ? [[restoreParsedMarkdownBlock, prepared]] : remarkPlugins}

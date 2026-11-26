@@ -1,3 +1,4 @@
+import { foldersOverlap } from './workspace-folders.ts'
 import type { EngineEvent, Snapshot, WorkspaceChangesSnapshot } from '../generated/contracts'
 import type { WorkspaceChangesSource, WorkspaceChangesState } from '../app-source/workspace-changes-source'
 
@@ -6,6 +7,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
   private state: WorkspaceChangesState = { pending: false }
   private listeners = new Set<() => void>()
   private context?: Pick<Snapshot, 'epoch' | 'sessions'>
+  private settledPositions = new Map<string, number>()
   private generation = 0
   private running = false
   private queued = false
@@ -34,6 +36,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
     const before = this.context?.sessions.find((session) => session.id === id)?.workspace
     const epoch = this.context?.epoch
     this.context = value
+    if (epoch !== value.epoch) this.settledPositions.clear()
     if (!id) return
     const current = value.sessions.find((session) => session.id === id)
     if (!current) this.open()
@@ -45,15 +48,22 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
   }
   event(value: EngineEvent) {
     const update = value.update
+    if (update.kind === 'sessionRemoved') this.settledPositions.delete(update.sessionId)
     const id = this.state.sessionId
+    if (!id) return
     if (update.kind === 'checkoutSwitched') {
-      if (id && update.sessionIds.includes(id)) this.refresh()
-    } else if (
-      update.kind === 'turnChanged' &&
-      update.turn.sessionId === this.state.sessionId &&
-      ['completed', 'failed', 'interrupted'].includes(update.turn.status)
-    )
-      this.refresh()
+      if (update.sessionIds.includes(id)) this.refresh()
+    } else if (update.kind === 'turnChanged' && ['completed', 'failed', 'interrupted'].includes(update.turn.status)) {
+      const { sessionId, position } = update.turn
+      if (position <= (this.settledPositions.get(sessionId) ?? -1)) return
+      const sessions = this.context?.sessions
+      const origin = sessions?.find((session) => session.id === sessionId)?.workspace
+      const selected = sessions?.find((session) => session.id === id)?.workspace
+      if (origin && selected && foldersOverlap(origin, selected)) {
+        this.settledPositions.set(sessionId, position)
+        this.refresh()
+      }
+    }
   }
   resync() {
     this.generation++
@@ -72,6 +82,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
       return
     }
     this.generation++
+    this.settledPositions.clear()
     this.queued = !!sessionId
     this.publish({ sessionId, pending: !!sessionId })
     this.pump()
@@ -131,6 +142,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
     this.queued = false
     this.context = undefined
     this.state = { pending: false }
+    this.settledPositions.clear()
     this.listeners.clear()
   }
 }

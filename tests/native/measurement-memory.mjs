@@ -13,6 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { until } from './codex-app.mjs'
 import { withHistoryResources } from './history-resource-sampling.mjs'
 import { MeasuredApp, lockMetrics, rssReturn, rssReturnMetrics, slowestLockSites } from './measurement-app.mjs'
+import { applyMeasuredAppearance } from './measurement-appearance.mjs'
 import { macCounters } from './measurement-macos.mjs'
 import { composerReady } from './measurement-page.mjs'
 
@@ -57,10 +58,12 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
     assert.ok(webContent?.footprintBytes > 0, 'WebContent physical footprint available')
     return webContent.footprintBytes
   }
+  let appearance
   const phases = {}
   const openings = []
   await app.measure(async () => {
     const browser = app.browser
+    if (process.env.SPHYRNA_MEASURE_TRANSLUCENCY) appearance = await applyMeasuredAppearance(app)
     await composerReady(browser)
     await browser.$('textarea[aria-label="Message"]').setValue('Measured 5 MiB output')
     await browser.$('button[aria-label="Send"]').click()
@@ -72,64 +75,74 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
     }, 'the command row')
     const disclosure = row.$(':scope > button[aria-expanded]')
     if ((await disclosure.getAttribute('aria-expanded')) === 'true') await disclosure.click()
-    await withHistoryResources(app, () => sleep(SETTLE_BEFORE_MS))
+    await withHistoryResources(app, () => sleep(SETTLE_BEFORE_MS), sampleCounters)
     phases.before = { resources: app.result.resources, page: await page(browser), footprintBytes: await footprint() }
-    await withHistoryResources(app, async () => {
-      for (let opening = 0; opening < OPENINGS; opening++) {
-        const started = Date.now()
-        await disclosure.click()
-        await until(
-          () =>
-            browser.execute(
-              (expectedLength, expectedTail) => {
-                const pre = document.querySelector('[data-slot="tool-line"] pre.max-h-64')
-                if (!pre) return false
-                // Reading the PRE's textContent would join all segments into a second full body.
-                const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT)
-                const tailStart = expectedLength - expectedTail.length
-                let length = 0
-                let tail = ''
-                for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-                  const end = length + node.length
-                  if (end > expectedLength) return false
-                  if (end > tailStart)
-                    tail += node.substringData(Math.max(0, tailStart - length), end - Math.max(length, tailStart))
-                  length = end
-                }
-                return length === expectedLength && tail === expectedTail
-              },
-              source.length,
-              expectedTail
-            ),
-          'the whole output shows',
-          60000
-        )
-        const shown = Date.now()
-        let geometry
-        if (numbered) {
-          geometry = await browser.execute(() => {
-            const pre = document.querySelector('pre.max-h-64')
-            const measure = () => ({ height: pre.scrollHeight, width: pre.scrollWidth })
-            const visible = measure()
-            const tail = pre.lastElementChild
-            pre.scrollTop = pre.scrollHeight
-            const atEnd = Math.abs(pre.scrollHeight - pre.clientHeight - pre.scrollTop) <= 1
-            const range = document.createRange()
-            range.selectNodeContents(tail)
-            const selectedTail = range.toString().slice(-80)
-            return { ...visible, atEnd, selectedTail }
-          })
-          assert.ok(geometry.atEnd && geometry.selectedTail === source.slice(-80), 'End and the exact selectable tail')
-          if (opening) assert.deepEqual(geometry, openings[0].geometry, 'same scroll range and content after reopening')
+    await withHistoryResources(
+      app,
+      async (_app, sampleOpenState) => {
+        for (let opening = 0; opening < OPENINGS; opening++) {
+          const started = Date.now()
+          await disclosure.click()
+          await until(
+            () =>
+              browser.execute(
+                (expectedLength, expectedTail) => {
+                  const pre = document.querySelector('[data-slot="tool-line"] pre.max-h-64')
+                  if (!pre) return false
+                  // Reading the PRE's textContent would join all segments into a second full body.
+                  const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT)
+                  const tailStart = expectedLength - expectedTail.length
+                  let length = 0
+                  let tail = ''
+                  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                    const end = length + node.length
+                    if (end > expectedLength) return false
+                    if (end > tailStart)
+                      tail += node.substringData(Math.max(0, tailStart - length), end - Math.max(length, tailStart))
+                    length = end
+                  }
+                  return length === expectedLength && tail === expectedTail
+                },
+                source.length,
+                expectedTail
+              ),
+            'the whole output shows',
+            60000
+          )
+          const shown = Date.now()
+          await sampleOpenState(`output-open-${opening + 1}`)
+          let geometry
+          if (numbered) {
+            geometry = await browser.execute(() => {
+              const pre = document.querySelector('pre.max-h-64')
+              const measure = () => ({ height: pre.scrollHeight, width: pre.scrollWidth })
+              const visible = measure()
+              const tail = pre.lastElementChild
+              pre.scrollTop = pre.scrollHeight
+              const atEnd = Math.abs(pre.scrollHeight - pre.clientHeight - pre.scrollTop) <= 1
+              const range = document.createRange()
+              range.selectNodeContents(tail)
+              const selectedTail = range.toString().slice(-80)
+              return { ...visible, atEnd, selectedTail }
+            })
+            assert.ok(
+              geometry.atEnd && geometry.selectedTail === source.slice(-80),
+              'End and the exact selectable tail'
+            )
+            if (opening)
+              assert.deepEqual(geometry, openings[0].geometry, 'same scroll range and content after reopening')
+          }
+          const closing = Date.now()
+          await disclosure.click()
+          await until(
+            () => browser.execute(() => !document.querySelector('[data-slot="tool-line"] pre.max-h-64')),
+            'the output closes'
+          )
+          openings.push({ openToShownMs: shown - started, closeMs: Date.now() - closing, geometry })
         }
-        await disclosure.click()
-        await until(
-          () => browser.execute(() => !document.querySelector('[data-slot="tool-line"] pre.max-h-64')),
-          'the output closes'
-        )
-        openings.push({ openToShownMs: shown - started, closeMs: Date.now() - shown, geometry })
-      }
-    })
+      },
+      sampleCounters
+    )
     phases.cycles = { resources: app.result.resources }
     const before = Object.fromEntries(['host', 'webContent'].map((role) => [role, rss(phases.before, role)]))
     phases.return = await rssReturn(app, before, { windowMs: RETURN_WINDOW_MS })
@@ -216,6 +229,7 @@ export async function memory({ service, binary, root, fixtures, index }, numbere
   return {
     metrics,
     raw: {
+      appearance,
       outputBytes: OUTPUT_BYTES,
       readiness: 'text-node length and bounded tail',
       openings,

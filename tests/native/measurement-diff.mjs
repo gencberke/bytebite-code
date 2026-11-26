@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { until } from './codex-app.mjs'
+import { applyMeasuredAppearance } from './measurement-appearance.mjs'
+import { macCounters } from './measurement-macos.mjs'
 import { prepareLargeDiff } from './file-diff.mjs'
 import { withHistoryResources } from './history-resource-sampling.mjs'
 import { MeasuredApp, lockMetrics, rssReturn, slowestLockSites } from './measurement-app.mjs'
@@ -47,10 +49,13 @@ export async function largeDiff({ service, binary, root, fixtures, index }) {
   const workspace = await fixtures.workspace()
   const app = new MeasuredApp({ service, binary, root, id: `large-diff-${index}`, scenario: 'diff-large', workspace })
   const openings = []
+  let appearance
+  const counters = process.env.SPHYRNA_MEASURE_TRANSLUCENCY ? await macCounters(workspace) : undefined
   let before
   let resources
   let after
   await app.measure(async () => {
+    if (counters) appearance = await applyMeasuredAppearance(app)
     const card = await prepareLargeDiff(app)
     const diff = card.$('[data-slot="diff-lines"]')
     const toggle = card.$('button[aria-expanded]')
@@ -59,20 +64,24 @@ export async function largeDiff({ service, binary, root, fixtures, index }) {
     const first = app.result.resources.samples.at(-1)
     before = Object.fromEntries(['host', 'webContent'].map((role) => [role, rss(first, role)]))
 
-    await withHistoryResources(app, async () => {
-      for (let index = 0; index < OPENINGS; index++) {
-        const started = Date.now()
-        await toggle.click()
-        await until(() => app.browser.execute(diffShows, 'old 1'), 'first diff row')
-        const shown = Date.now()
-        const scroll = await scrollDiff(app.browser)
-        assert.ok(scroll && scroll.maxMounted < 500, 'diff scroll reached bounded mounted rows')
-        await until(() => app.browser.execute(diffShows, 'new 10000'), 'last diff row')
-        await toggle.click()
-        await until(async () => !(await diff.isExisting()), 'the diff closes')
-        openings.push({ openToShownMs: shown - started, ...scroll })
-      }
-    })
+    await withHistoryResources(
+      app,
+      async () => {
+        for (let index = 0; index < OPENINGS; index++) {
+          const started = Date.now()
+          await toggle.click()
+          await until(() => app.browser.execute(diffShows, 'old 1'), 'first diff row')
+          const shown = Date.now()
+          const scroll = await scrollDiff(app.browser)
+          assert.ok(scroll && scroll.maxMounted < 500, 'diff scroll reached bounded mounted rows')
+          await until(() => app.browser.execute(diffShows, 'new 10000'), 'last diff row')
+          await toggle.click()
+          await until(async () => !(await diff.isExisting()), 'the diff closes')
+          openings.push({ openToShownMs: shown - started, ...scroll })
+        }
+      },
+      counters
+    )
     resources = app.result.resources
     after = await rssReturn(app, before, { windowMs: SETTLE_AFTER_MS })
   })
@@ -87,6 +96,13 @@ export async function largeDiff({ service, binary, root, fixtures, index }) {
       'diff.webContentAfterBytes': after.webContent.last,
       ...lockMetrics(app.aggregates)
     },
-    raw: { rows: ROWS, openings, resources, rssAfterClose: after, slowestLockSites: slowestLockSites(app.aggregates) }
+    raw: {
+      appearance,
+      rows: ROWS,
+      openings,
+      resources,
+      rssAfterClose: after,
+      slowestLockSites: slowestLockSites(app.aggregates)
+    }
   }
 }

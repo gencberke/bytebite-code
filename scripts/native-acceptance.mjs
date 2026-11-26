@@ -4,13 +4,20 @@ import { mkdir, mkdtemp, readFile, writeFile, copyFile, cp, link, rm } from 'nod
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { stageProcesses, cleanupStage, preserveFixtures, nativeExecutables } from './process-staging.mjs'
+import {
+  stageProcesses,
+  stageAcceptanceRelease,
+  cleanupStage,
+  preserveFixtures,
+  nativeExecutables
+} from './process-staging.mjs'
 import { sourceChanged, sourceIdentity } from './source-identity.mjs'
 import { NATIVE_USAGE, parseNativeArguments } from './native-arguments.mjs'
 import { busyWebdriverPorts, describeBusyPorts } from '../tests/native/webdriver-ports.mjs'
 
+let nativeArguments
 try {
-  parseNativeArguments(process.argv.slice(2))
+  nativeArguments = parseNativeArguments(process.argv.slice(2))
 } catch (error) {
   console.error(`${error.message}\n${NATIVE_USAGE}`)
   process.exit(2)
@@ -154,7 +161,15 @@ if (!process.argv.includes('--runner')) {
       process.exit(build.status ?? 1)
     }
   }
-  const stage = await stageProcesses(nativeExecutables(profile))
+  const selectedStage = nativeArguments.options['--stage']
+  const stage = selectedStage
+    ? await stageAcceptanceRelease(selectedStage).catch(async (reason) => {
+        const error = reason.message
+        await writeFile(join(run, 'results.json'), JSON.stringify({ status: 'failed', error }, null, 2))
+        console.error(`Native acceptance FAILED: ${error}`)
+        process.exit(1)
+      })
+    : await stageProcesses(nativeExecutables(profile))
   const stagedRun = join(stage.root, 'run')
   let result
   let failure

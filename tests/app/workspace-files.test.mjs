@@ -215,6 +215,43 @@ test('directory reads cap concurrency and coalesce overlapping refreshes per fol
   close()
 })
 
+test('queued folder reads yield to the opened file and resume when the tree is visible again', async () => {
+  const paths = Array.from({ length: 8 }, (_, i) => `dir-${i}`)
+  const pending = []
+  const { source, open, close } = harness(
+    (request) =>
+      request.path
+        ? new Promise((resolve) => pending.push({ path: request.path, finish: () => resolve(dir(request)) }))
+        : Promise.resolve(dir(request, { entries: paths.map((path) => entry(path, 'directory')) })),
+    async (request) => result(request, piece('opened'))
+  )
+  source.setVisible({ kind: 'files', sessionId: 's' })
+  await tick()
+  for (const path of paths) source.toggleFolder('s', path)
+  assert.equal(pending.length, 4)
+  open({ path: 'note.txt' })
+  pending.shift().finish()
+  await tick()
+  assert.equal(
+    source.file('s', 'note.txt').result?.content.kind,
+    'textComplete',
+    'the first free read slot serves the file'
+  )
+  assert.equal(pending.length, 3, 'hidden folders do not start native reads')
+  for (const read of pending.splice(0)) read.finish()
+  await tick()
+  source.setVisible({ kind: 'files', sessionId: 's' })
+  await tick()
+  assert.deepEqual(
+    pending.map(({ path }) => path),
+    paths.slice(4)
+  )
+  for (const read of pending) read.finish()
+  await tick()
+  for (const path of paths) assert.ok(source.tree('s').folders.get(path).page)
+  close()
+})
+
 test('settlement refreshes the visible file and a workspace change removes file tabs and fences late reads', async () => {
   const requests = []
   const { source, open, settings, close } = harness(
@@ -563,6 +600,40 @@ test('an unavailable workspace discards every cached body and Retry revalidates 
   await tick()
   assert.equal(source.tree('s').unavailable, false)
   assert.equal(completeText(source, 'b.txt'), 'available')
+  close()
+})
+
+test('an unavailable workspace reported by a thumbnail discards the tree and fences a pending preview', async () => {
+  let pending
+  const { source, open, close } = harness(
+    async (request) => dir(request, { entries: [entry('a.txt')] }),
+    (request) => {
+      if (request.path === 'chart.png') return Promise.resolve(result(request, { kind: 'workspaceUnavailable' }))
+      if (request.path === 'pending.txt')
+        return new Promise((resolve) => {
+          pending = () => resolve(result(request, piece('old')))
+        })
+      return Promise.resolve(result(request, piece('current')))
+    }
+  )
+  source.setVisible({ kind: 'files', sessionId: 's' })
+  await tick()
+  open({ path: 'a.txt' })
+  await tick()
+  assert.equal(completeText(source, 'a.txt'), 'current')
+  open({ path: 'pending.txt' })
+  source.loadChatImage('s', 'chart.png')
+  await tick()
+  pending()
+  await tick()
+  assert.equal(source.tree('s').unavailable, true)
+  assert.equal(source.tree('s').folders.size, 0)
+  assert.equal(source.file('s', 'a.txt').result, undefined)
+  assert.equal(source.file('s', 'pending.txt').result, undefined)
+  open({ path: 'a.txt' })
+  await tick()
+  assert.equal(source.tree('s').unavailable, false)
+  assert.equal(completeText(source, 'a.txt'), 'current')
   close()
 })
 

@@ -675,33 +675,50 @@ export async function historyNestedResync(app) {
     await position(app, 0)
     await until(() => shows('0000'), 'the open run read back to its first call', 45000)
     await ready(app)
-    // A gap whose upper edge has passed above the view fills above it, keeping the rows in
-    // view in place, so the walk turns back when it has passed call 180.
-    for (let step = 0; step < 60 && !(await shows('0180')); step++) {
-      await app.browser.executeAsync((done) => {
-        const el = document.querySelector('[data-slot="history-scroll"]')
-        const box = el.getBoundingClientRect()
-        const parts = [...el.querySelectorAll('[data-slot="tool-line"]')]
-          .filter((row) => {
+    const itemReadCount = () =>
+      app.browser.execute(
+        () => window.__pagedAcceptance.reads.filter(({ command }) => command === 'read_turn_items').length
+      )
+    const readsBefore = await itemReadCount()
+    const startedAt = performance.now()
+    // Near the loaded end the live view can follow while another page lands. Read the
+    // settled viewport before choosing a direction, and give an upward wheel intent
+    // before moving so layout restores a reading anchor instead of following the end.
+    const id = await until(
+      async () => {
+        await settledScroll(app)
+        return app.browser.execute(() => {
+          const el = document.querySelector('[data-slot="history-scroll"]')
+          const box = el.getBoundingClientRect()
+          const rows = [...el.querySelectorAll('[data-slot="tool-line"]')].flatMap((row) => {
+            const match = /history-part-(\d{4})\.sh/.exec(row.textContent)
+            return match ? [{ row, part: Number(match[1]) }] : []
+          })
+          if (!rows.length) return null
+          const visible = rows.filter(({ row }) => {
             const rect = row.getBoundingClientRect()
             return rect.bottom > box.top && rect.top < box.bottom
           })
-          .map((row) => Number(/history-part-(\d{4})\.sh/.exec(row.textContent)?.[1]))
-          .filter((part) => Number.isFinite(part))
-        const past = parts.length > 0 && Math.min(...parts) > 180
-        el.scrollTop += (past ? -1 : 1) * (el.clientHeight / 2)
-        el.dispatchEvent(new Event('scroll'))
-        requestAnimationFrame(() => requestAnimationFrame(done))
-      })
-      await ready(app)
-    }
-    const id = await app.browser.execute(
-      () =>
-        [...document.querySelectorAll('[data-slot="tool-line"]')]
-          .find((r) => r.textContent.includes('history-part-0180.sh'))
-          ?.closest('[data-item-id]')?.dataset.itemId
-    )
-    assert.ok(id, 'older call 180 is reachable outside the latest 100')
+          const target = visible.find(({ part }) => part === 180)
+          if (target) return target.row.closest('[data-item-id]')?.dataset.itemId
+          const direction = (visible[0] ?? rows[0]).part > 180 ? -1 : 1
+          const deltaY = direction * (el.clientHeight / 2)
+          const wheel = () => el.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true }))
+          if (direction < 0) wheel()
+          el.scrollTop += deltaY
+          el.dispatchEvent(new Event('scroll'))
+          if (direction > 0) wheel()
+          return null
+        })
+      },
+      'older call 180 is reachable outside the latest 100',
+      45000
+    ).finally(async () => {
+      app.result.nestedCallNavigation = {
+        elapsedMs: Math.round(performance.now() - startedAt),
+        itemReads: (await itemReadCount()) - readsBefore
+      }
+    })
     const line = app.browser.$(`[data-item-id="${id}"] [data-slot="tool-line"]`)
     await line.$('button[aria-expanded="false"]').click()
     await ready(app)
