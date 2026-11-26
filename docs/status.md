@@ -75,7 +75,7 @@ Two things shape every remaining feature:
   ([D-58](decisions.md#d-58-the-app-ships-as-bytebite-code-first-release-010)).
   The [release plan](plans/release-0.1.0.md) says what the package contains
   and the order to it ([GEN-28](https://linear.app/gencberke/issue/GEN-28)).
-  The package version is now 0.1.10 (2026-11-26).
+  The package version is now 0.1.11 (2026-11-26).
 
 ## Before you work
 
@@ -111,4 +111,4 @@ is in each issue's result. The last long-form
 handoff before this page was shortened is
 [archived](archive/status-2026-11-15.md).
 
-On 2026-11-26 Linear rejected a new issue for the 0.1.10 hardening round because the workspace reached its issue limit. The [hardening plan](plans/structure-revision.md#release-0110) records its scope. The release worktree is `../sphyrna-release-before-m2`.
+On 2026-11-26 Linear rejected a new issue for the 0.1.10 hardening round because the workspace reached its issue limit. The [hardening plan](plans/structure-revision.md#release-0110) records its scope. Its branch was merged into `main` and ships in 0.1.11, together with the theme-colored ocean scene.

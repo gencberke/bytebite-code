@@ -3668,7 +3668,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-checkpoint"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "libc",
  "rustix",
@@ -3679,7 +3679,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-claude"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3696,7 +3696,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-codex"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3716,7 +3716,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-contracts"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "serde",
  "serde_json",
@@ -3725,7 +3725,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-desktop"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "libc",
  "objc2-app-kit",
@@ -3746,7 +3746,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-engine"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3772,7 +3772,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-provider"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "async-trait",
  "serde",
@@ -3783,7 +3783,7 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-provider-test-support"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "async-trait",
  "serde",
@@ -3795,14 +3795,14 @@ dependencies = [
 
 [[package]]
 name = "sphyrna-queue"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "sphyrna-contracts",
 ]
 
 [[package]]
 name = "sphyrna-runtime"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "async-trait",
  "libc",
