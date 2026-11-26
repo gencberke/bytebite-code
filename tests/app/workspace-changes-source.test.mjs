@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { RealWorkspaceChanges } from '../../apps/desktop/src/real-source/workspace-changes-source.ts'
+import { turnOverview } from './scripted-engine-connection.ts'
 import { partialWire } from './wire-fixture.ts'
 /** @import { WirePart } from './wire-fixture.ts' */
 /** @import { SessionSummary, WorkspaceChangesData, WorkspaceChangesSnapshot } from '../../apps/desktop/src/generated/contracts.ts' */
@@ -68,6 +69,71 @@ test('settlement and repeated refresh during a read coalesce without publishing 
   source.event(partialWire({ update: { kind: 'turnChanged', turn: { sessionId: 'a', status: 'working' } } }))
   await tick()
   assert.equal(requests.length, 2)
+})
+
+test('settled work in an overlapping workspace refreshes the selected Changes, including its counts', async () => {
+  const { source, requests, snapshot } = fixture()
+  snapshot('e1', [
+    { id: 'a', workspace: '/work' },
+    { id: 'shared', workspace: '/work' },
+    { id: 'nested', workspace: '/work/src' },
+    { id: 'separate', workspace: '/workshop' }
+  ])
+  source.open('a')
+  await tick()
+  requests[0].resolve(reply('a', 'initial', 'e1', '/work'))
+  await tick()
+
+  const settle = (id) =>
+    source.event(
+      partialWire({
+        update: { kind: 'turnChanged', sessionId: id, turn: { sessionId: id, status: 'completed' } }
+      })
+    )
+  settle('separate')
+  await tick()
+  assert.equal(requests.length, 1)
+  settle('shared')
+  await tick()
+  assert.equal(requests.length, 2)
+  assert.deepEqual([requests[1].id, requests[1].countsOnly], ['a', true])
+  requests[1].resolve(reply('a', 'shared-change', 'e1', '/work'))
+  await tick()
+  source.open('a', true)
+  await tick()
+  settle('nested')
+  requests[2].resolve(reply('a', 'out-of-date', 'e1', '/work'))
+  await tick()
+  assert.equal(requests.length, 4)
+  assert.deepEqual([requests[3].id, requests[3].countsOnly], ['a', false])
+  const latest = reply('a', 'nested-change', 'e1', '/work')
+  requests[3].resolve(latest)
+  await tick()
+  assert.equal(source.read().snapshot, latest)
+})
+
+test('a republished change measurement does not rescan Git for a Turn already settled', async () => {
+  const { source, requests } = fixture()
+  const publish = (position, measured = false) => {
+    const turn = turnOverview('a', `turn-${position}`, position, 'completed')
+    if (measured) turn.changes = { status: 'measured', fileCount: 1, additions: 1, deletions: 0 }
+    source.event({ sequence: 1, update: { kind: 'turnChanged', sessionId: 'a', turn } })
+  }
+  source.open('a', true)
+  await tick()
+  requests[0].resolve(reply('a'))
+  await tick()
+  for (const position of [0, 1]) {
+    publish(position)
+    await tick()
+    requests.at(-1).resolve(reply('a'))
+    await tick()
+  }
+  publish(0, true)
+  publish(1, true)
+  await tick()
+  assert.equal(requests.length, 3, 'one initial read and one per settled Turn')
+  assert.equal(source.read().pending, false)
 })
 
 test('returning to Changes from the tools list refreshes the same workspace once', async () => {

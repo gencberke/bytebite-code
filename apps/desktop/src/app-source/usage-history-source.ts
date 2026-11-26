@@ -5,7 +5,7 @@ export type UsageHistoryState = {
   period: UsagePeriod
   /** The latest read of the chosen period in this application run, kept while a newer read runs. */
   history?: UsageHistory
-  /** A read of the chosen period is in flight. */
+  /** The chosen period is being read or is waiting for the current scan to finish. */
   reading: boolean
   /** The latest read of the chosen period failed. */
   error?: string
