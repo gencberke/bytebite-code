@@ -21,7 +21,10 @@ const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', i
 type CallArgs = { sessionId?: string; taskId?: string; countsOnly?: boolean }
 type Engine = {
   snapshot: Snapshot
-  addSession(id: string, options: { summary: Partial<SessionSummary>; status?: TurnOverview['status'] }): SessionSummary
+  addSession(
+    id: string,
+    options: { summary: Partial<SessionSummary>; turns?: number; status?: TurnOverview['status'] }
+  ): SessionSummary
   latestTurn(id: string): TurnOverview | null
   changeTurn(turn: TurnOverview): void
   emit(update: EngineUpdate): void
@@ -372,7 +375,7 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   })
   await click(button('Session details, 2 background tasks'))
   await click(inspector().querySelector<HTMLButtonElement>('button[aria-label^="off-window task"]')!)
-  assert.ok(inspector(), 'a task whose Turn is not loaded keeps the inspector open')
+  assert.match(inspector().textContent!, /This task could not be found in the conversation/)
   assert.equal(ui.scrolled.length, 1)
   await ui.act(async () => {
     engine.changeTurn({
@@ -411,6 +414,8 @@ test('the selected Session shows, opens, stops and follows background tasks thro
     )
     await settle()
   })
+  // Inspecting the older task released live following. Return to the new provider Turn explicitly.
+  await click(button('Jump to latest'))
   assert.ok(
     !owningTurnElement.querySelector('[data-slot="background-task-end-line"]'),
     'the owning Turn omits the duplicate'
@@ -426,6 +431,127 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   await click(button('Session details'))
   assert.match(inspector().textContent!, /folderNo Git/)
   assert.equal(inspector().querySelector('[aria-label^="Open Changes"]'), null)
+})
+
+test('the inspector focuses a paged-out task and keeps the reading position when a task is missing', async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, turnOverview } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({ backgroundTaskSessions: ['long'] })
+  engine.addSession('long', { turns: 9, summary: {} })
+  const task: BackgroundTask = {
+    id: 'old-job',
+    turnId: 'long-t3',
+    itemId: 'old-command',
+    label: 'Old command',
+    kind: 'command',
+    startedAtMs: Date.now(),
+    state: { kind: 'running' },
+    outputRevision: '1',
+    outputWhileRunning: false
+  }
+  engine.handlers.set('read_background_tasks', () => ({
+    epoch: engine.snapshot.epoch,
+    sequence: engine.snapshot.sequence,
+    sessionId: 'long',
+    tasks: [task, { ...task, id: 'missing', turnId: 'missing-turn', label: 'Missing command' }]
+  }))
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  // jsdom has no layout. Give every Turn one viewport and implement the two native scroll operations.
+  const proto = ui.document.defaultView!.HTMLElement.prototype
+  const actualBounds = proto.getBoundingClientRect
+  const actualScrollIntoView = proto.scrollIntoView
+  const scroller = () => ui.container.querySelector<HTMLElement>('[data-slot="history-scroll"]')!
+  const turns = () => [...ui.container.querySelectorAll<HTMLElement>('[data-turn-id]')]
+  const viewport = 400
+  Object.defineProperties(proto, {
+    scrollHeight: {
+      configurable: true,
+      get() {
+        return this === scroller() ? turns().length * viewport : 0
+      }
+    },
+    clientHeight: {
+      configurable: true,
+      get() {
+        return this === scroller() ? viewport : 0
+      }
+    }
+  })
+  proto.scrollTo = function (options: ScrollToOptions | number = {}) {
+    if (this === scroller() && typeof options !== 'number')
+      this.scrollTop = Math.min(options.top ?? 0, Math.max(0, this.scrollHeight - viewport))
+  }
+  proto.getBoundingClientRect = function () {
+    if (this === scroller()) return DOMRect.fromRect({ height: viewport, width: 800 })
+    const index = turns().indexOf(this)
+    return index < 0
+      ? actualBounds.call(this)
+      : DOMRect.fromRect({ y: index * viewport - scroller().scrollTop, height: viewport, width: 800 })
+  }
+  proto.scrollIntoView = function (options?: ScrollIntoViewOptions) {
+    actualScrollIntoView.call(this, options)
+    const row = this.closest<HTMLElement>('[data-turn-id]')
+    if (row) scroller().scrollTop = turns().indexOf(row) * viewport
+  }
+  await ui.act(async () => {
+    await app.controller.select('long')
+    await settle()
+  })
+  assert.equal(turns().at(-1)?.dataset.turnId, 'long-t9')
+  assert.equal(scroller().scrollTop, 2 * viewport)
+  assert.equal(ui.container.querySelector('[data-background-task-id="old-job"]'), null)
+  const click = async (selector: string) =>
+    ui.act(async () => {
+      const button = ui.document.querySelector<HTMLButtonElement>(selector)
+      assert.ok(button, selector)
+      button.click()
+      await settle()
+    })
+  await click('button[aria-label^="Session details,"]')
+  await click('button[aria-label^="Missing command,"]')
+  assert.match(
+    ui.document.querySelector('[role="dialog"]')?.textContent ?? '',
+    /could not be found in the conversation/
+  )
+  assert.equal(scroller().scrollTop, 2 * viewport)
+  assert.equal(turns().length, 3)
+  const held = engine.hold('read_session_history')
+  t.after(() => held.release())
+  await click('button[aria-label^="Old command,"]')
+  assert.match(ui.document.querySelector('[role="dialog"]')?.textContent ?? '', /Finding the task/)
+  await click('button[aria-label^="Session details,"]')
+  await ui.act(async () => {
+    held.release()
+    await settle()
+  })
+  assert.deepEqual(
+    turns().map((turn) => turn.dataset.turnId),
+    ['long-t7', 'long-t8', 'long-t9']
+  )
+  assert.equal(scroller().scrollTop, 2 * viewport, 'dismissing the inspector cancels the jump')
+  await click('button[aria-label^="Session details,"]')
+  await click('button[aria-label^="Old command,"]')
+  await ui.act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  const row = ui.container.querySelector('[data-background-task-id="old-job"]')!
+  assert.ok(row && ui.document.activeElement === row.querySelector('button[aria-expanded]'))
+  assert.equal(ui.document.querySelector('[role="dialog"]'), null)
+  assert.deepEqual(
+    turns().map((turn) => turn.dataset.turnId),
+    ['long-t2', 'long-t3', 'long-t4']
+  )
+  assert.equal(scroller().scrollTop, viewport)
+  assert.match(ui.container.textContent!, /Jump to latest/)
+  await ui.act(async () => {
+    engine.changeTurn(turnOverview('long', 'next', 10, 'working', {}))
+    await settle()
+  })
+  assert.equal(scroller().scrollTop, viewport, 'later work does not reclaim the reading position')
+  assert.equal(ui.document.activeElement, row.querySelector('button[aria-expanded]'))
 })
 
 test('the held queue preserves attachment inspection, captions, settings and delete', async (t) => {

@@ -31,7 +31,7 @@ One identity exception to "color is for state":
 The hammerhead has two monochrome forms. Both come from the silhouette in
 `scripts/hammerhead-sketches.mjs`, as selected in [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon).
 
-- New session shows the ocean scene (D-68): the water's light and the swimmers in characters on one canvas, quiet around the greeting and composer, moving at 8 frames a second under the Motion setting. Where WebGL 2 is missing, the text-colored glow and dot grid stand in. The Turn sketch stays the mark for First run.
+- New session shows the ocean scene (D-68): the water's light and the swimmers in characters on one canvas, quiet around the greeting and composer, moving at 8 frames a second under the Motion setting and resting while a dialog covers the draft. Where WebGL 2 is missing, the text-colored glow and dot grid stand in. The Turn sketch stays the mark for First run.
 - The app icon uses the bolder Solid silhouette entering from the right. The eyes are cutouts in the foreground layer above a dark tile. On macOS, `node scripts/build-app-icon.mjs` uses Xcode to regenerate the tracked asset catalog, ICNS and PNG from the approved SVG layers. The bundle names the layered AppIcon catalog and the development host uses the static fallback.
 - A Project is marked by a monochrome folder in a secondary text step, open while its group shows its Sessions (after Codex, owner 2026-11-23); Projects carry no color or initials.
 

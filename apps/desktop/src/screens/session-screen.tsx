@@ -9,6 +9,7 @@ import { useShortcuts } from '@/lib/use-shortcuts'
 import { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
 import { DeleteSessionDialog } from '@/components/session-list/delete-session-dialog'
 import { RuntimeRecoveryNotice, StorageErrorNotice } from '@/components/session-timeline/state-notices'
+import type { TaskNavigation } from '@/components/session-view/session-view'
 import { SessionInspectorPane } from './session-inspector-pane'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { ProviderUpdateIndicator } from '@/components/status-bar/provider-update-indicator'
@@ -129,6 +130,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
     return panelStore.subscribe(panelStore.prune)
   }, [frame.connected, frame.sessionIds, panelStore])
   const [inspectorSession, setInspectorSession] = useState<string>()
+  const [taskRequest, setTaskRequest] = useState<TaskNavigation>()
   const inspectorOpen = !!selected && inspectorSession === selected
   const backgroundTasks = controller.source.backgroundTasks
   useEffect(() => {
@@ -297,7 +299,19 @@ export function SessionScreen({ controller }: { controller: SessionController })
                     selected={selected}
                     modelLabelFor={modelLabelFor}
                     open={inspectorOpen}
-                    onOpenChange={(open) => setInspectorSession(open ? selected : undefined)}
+                    onOpenChange={(open) => {
+                      setTaskRequest(undefined)
+                      setInspectorSession(open ? selected : undefined)
+                    }}
+                    onShowTask={(task) =>
+                      setTaskRequest({
+                        ...task,
+                        finish(disclosure) {
+                          setTaskRequest(undefined)
+                          task.finish(disclosure)
+                        }
+                      })
+                    }
                     onOpenChanges={onOpenChanges}
                   />
                 )
@@ -380,6 +394,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
             />
             {!selected && setup && !storageError ? (
               <LaunchPane
+                covered={modalCovered}
                 controller={controller}
                 providers={providers}
                 setup={setup}
@@ -394,6 +409,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
               <ChatImageContext.Provider value={chatImages}>
                 <ReplyCoveredContext.Provider value={settingsCovered}>
                   <OpenSession
+                    taskRequest={inspectorOpen ? taskRequest : undefined}
                     controller={controller}
                     providers={providers}
                     setup={setup}

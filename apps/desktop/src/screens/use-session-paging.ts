@@ -3,16 +3,18 @@ import type { SessionController } from '@/app/session-controller'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import { historyEdges, historyWindowIds } from '@/app/history-window'
 import type { HistoryWindow } from '@/generated/contracts'
-import type { HistoryViewport } from '@/components/session-view/session-view'
+import type { HistoryViewport, TaskNavigation } from '@/components/session-view/session-view'
 
 const noSubscribe = () => () => {}
 const zero = () => 0
 
 export function useSessionPaging(
   history: SessionHistoryState | undefined,
-  controller: Pick<SessionController, 'setHistoryAnchor'>
+  controller: Pick<SessionController, 'setHistoryAnchor'>,
+  task?: TaskNavigation
 ) {
   const revision = useSyncExternalStore(history?.turns.subscribe ?? noSubscribe, history?.turns.version ?? zero)
+  const [ready, setReady] = useState<TaskNavigation>()
   const current = useRef(history)
   current.current = history
   const running = useRef<{ view: SessionHistoryState; window: HistoryWindow; settled: Promise<void> } | undefined>(
@@ -31,7 +33,7 @@ export function useSessionPaging(
   const [failure, setFailure] = useState<{ kind: 'before' | 'after' | 'latest'; message: string }>()
   const load = useCallback(
     async (window: HistoryWindow, replace = false) => {
-      if (!history || history.refreshing() || running.current?.view === history) return
+      if (task || !history || history.refreshing() || running.current?.view === history) return
       if (latestIntent.current?.view === history && !replace) return
       const kind = window.kind === 'before' ? 'before' : window.kind === 'after' ? 'after' : 'latest'
       let finish!: () => void
@@ -70,7 +72,7 @@ export function useSessionPaging(
         finish()
       }
     },
-    [history]
+    [history, task]
   )
   useEffect(() => {
     running.current = undefined
@@ -103,6 +105,31 @@ export function useSessionPaging(
       })
     return intent.done
   }, [history, load])
+  useEffect(() => {
+    if (!task || !history) return
+    const navigation = new AbortController()
+    const locate = async () => {
+      // A latest read may replace resident pages. Let it finish before fetching this window.
+      await (latestIntent.current?.done ?? running.current?.settled)
+      if (navigation.signal.aborted) return
+      if (!history.turns.entry(task.turnId)) {
+        const installed = await history.turns.replaceAround(task.turnId, navigation.signal)
+        if (installed) history.retainTurns(history.turns.entries().map((turn) => turn.id))
+      }
+      if (navigation.signal.aborted) return
+      const turn = history.turns.entry(task.turnId)
+      if (!turn) return task.finish()
+      if (turn.status === 'working' || turn.status === 'stopping') {
+        const items = history.items(turn.id, 'all')
+        if (!items.entry(task.itemId)) await items.replaceAround(task.itemId, navigation.signal)
+      }
+      if (!navigation.signal.aborted) setReady(task)
+    }
+    void locate().catch(() => {
+      if (!navigation.signal.aborted) task.finish()
+    })
+    return () => navigation.abort()
+  }, [task, history])
   const loadOlder = useCallback(() => {
     if (first?.hasOlder && first.beforeCursor) void load({ kind: 'before', cursor: first.beforeCursor })
   }, [first?.hasOlder, first?.beforeCursor, load])
@@ -141,10 +168,12 @@ export function useSessionPaging(
   )
   applyViewport.current = onViewport
   useEffect(() => {
-    if (following.current && hasNewer && !pending && !failure) loadNewer()
-  }, [revision, hasNewer, pending, failure, loadNewer])
+    if (!task && following.current && hasNewer && !pending && !failure) loadNewer()
+  }, [task, revision, hasNewer, pending, failure, loadNewer])
   return history
     ? {
+        task,
+        taskReady: !!task && ready === task,
         firstVisiblePosition: history.turns.entries()[0]?.position ?? 0,
         hasOlder: !!first?.hasOlder,
         hasNewer: !!hasNewer,

@@ -29,6 +29,10 @@ export const HistoryLayout = createContext<
       automatic(top: number): boolean
       /** Whether the conversation follows its end; any upward move of the reader releases it. */
       following(): boolean
+      /** A visible continuation in open live work prevents the loaded end from reclaiming the reader. */
+      observeNewerEdge(inView: (viewport: DOMRect) => boolean): () => void
+      /** A specific task is being located before its viewport can be measured. */
+      navigating?(): boolean
       /** Calls `listener` whenever the conversation's layout settles, such as after a run opens. */
       observe(listener: () => void): () => void
     }

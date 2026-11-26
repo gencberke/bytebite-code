@@ -1,5 +1,5 @@
 import { BranchIcon, CompareIcon, FolderIcon, InfoIcon, StopCircleIcon } from '@/components/ui/icons'
-import { useRef, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { ContextRingMark } from '@/components/composer/context-usage-ring'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
@@ -17,8 +17,8 @@ type SessionInspectorProps = {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   onOpenChanges?: () => void
-  /** Scrolls to the task and returns its disclosure for focus after closing; undefined keeps it open. */
-  onShowTask?: (id: string) => HTMLButtonElement | undefined
+  /** Supplies the disclosure after its Turn has loaded, or reports an unavailable row. */
+  onShowTask?: (id: string, finish: (disclosure?: HTMLButtonElement) => void) => void
   onStopTask?: (id: string) => void
   /** Fixtures only: render open and stay open when focus moves. */
   defaultOpen?: boolean
@@ -41,9 +41,17 @@ export function SessionInspector({
   defaultOpen
 }: SessionInspectorProps) {
   const taskDisclosure = useRef<HTMLButtonElement | undefined>(undefined)
+  const [taskMessage, setTaskMessage] = useState<string>()
   const running = view.tasks.live.length
   return (
-    <Popover open={open} onOpenChange={onOpenChange} defaultOpen={defaultOpen}>
+    <Popover
+      open={open}
+      onOpenChange={(value) => {
+        setTaskMessage(undefined)
+        onOpenChange?.(value)
+      }}
+      defaultOpen={defaultOpen}
+    >
       <PopoverTrigger asChild>
         <IconButton
           label={running ? `Session details, ${tasksLabel(running)}` : 'Session details'}
@@ -88,17 +96,26 @@ export function SessionInspector({
                 onShow={
                   onShowTask &&
                   (() => {
-                    // A task whose Turn is not loaded in the conversation has no row to show yet;
-                    // the Inspector stays open rather than closing onto nothing.
-                    const disclosure = onShowTask(task.id)
-                    if (!disclosure) return
-                    taskDisclosure.current = disclosure
-                    onOpenChange?.(false)
+                    setTaskMessage('Finding the task in the conversation…')
+                    onShowTask(task.id, (disclosure) => {
+                      if (!disclosure) {
+                        setTaskMessage('This task could not be found in the conversation.')
+                        return
+                      }
+                      setTaskMessage(undefined)
+                      taskDisclosure.current = disclosure
+                      onOpenChange?.(false)
+                    })
                   })
                 }
                 onStop={onStopTask ? () => onStopTask(task.id) : undefined}
               />
             ))}
+            {taskMessage ? (
+              <p role="status" className="px-2 py-1 text-xs text-muted-foreground">
+                {taskMessage}
+              </p>
+            ) : null}
             {view.tasks.ended ? (
               <Row icon={null} className="text-muted-foreground">
                 {view.tasks.ended} ended

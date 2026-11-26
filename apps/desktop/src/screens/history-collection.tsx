@@ -30,6 +30,7 @@ const FRAGMENT_WAIT_MS = 100
 /** Match covered Markdown's checkpoint stride while silencing per-fragment wakeups behind modals. */
 const COVERED_ROW_CHECKPOINT_BYTES = 384
 const COVERED_ROW_CHECKPOINT_LIMIT = 64 * 1024
+const HISTORY_EDGE_REACH = 120
 
 type CoveredTextState = { byteLength: number; complete: boolean }
 type CoveredRowSnapshot = { text?: CoveredTextState; output?: CoveredTextState }
@@ -162,7 +163,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
   const shape = page.shape()
   const rows = page.entries()
   // A gap is read where no loading row can stand; its rows simply appear in place.
-  const [pending, setPending] = useState<'before' | 'after' | 'initial' | 'gap'>()
+  const [pending, setPending] = useState<'before' | 'after' | 'initial' | 'gap' | 'live'>()
   const [failed, setFailure] = useState<{ window: HistoryWindow; message: string }>()
   // A refresh that replaced the revision expires a failed edge's cursor: its error and
   // Retry go, and the current edges are read as they come into view (GEN-97).
@@ -181,11 +182,11 @@ export function HistoryCollection<T extends { id: string; position: number }>({
     // until the reader scrolls (the GEN-159 edge rule, applied to nested edges and gaps).
     readInView = useRef(new Set<string>())
   const load = useCallback(
-    async (window: HistoryWindow, gap = false) => {
+    async (window: HistoryWindow, silent?: 'gap' | 'live') => {
       if (running.current) return
       running.current = true
       const current = generation.current
-      setPending(gap ? 'gap' : window.kind === 'before' ? 'before' : window.kind === 'after' ? 'after' : 'initial')
+      setPending(silent ?? (window.kind === 'before' ? 'before' : window.kind === 'after' ? 'after' : 'initial'))
       setFailure(undefined)
       try {
         await page.request(window)
@@ -222,17 +223,29 @@ export function HistoryCollection<T extends { id: string; position: number }>({
   }, [page, first, load])
   const edges = historyEdges(page)
   const hasNewer = edges.last?.hasNewer ?? page.hasNewerThanEmpty()
+  useLayoutEffect(() => {
+    if (first !== 'latest' || !hasNewer) return
+    return layout?.observeNewerEdge((viewport) => {
+      // The continuation may still be hidden just after a reader releases following.
+      const edge =
+        end.current?.getBoundingClientRect().top ?? content.current?.parentElement?.getBoundingClientRect().bottom
+      return (
+        edge !== undefined && edge >= viewport.top - HISTORY_EDGE_REACH && edge <= viewport.bottom + HISTORY_EDGE_REACH
+      )
+    })
+  }, [first, hasNewer, layout])
   useEffect(() => {
     const root = content.current?.closest<HTMLElement>('[data-slot="history-scroll"]')
     if (!root) return
     let previousTop = root.scrollTop
     const inspect = (direction: number, passive = false) => {
+      if (layout?.navigating?.()) return
       const viewport = root.getBoundingClientRect()
       if (direction < 0) following.current = false
       const near = (element: HTMLElement | null) =>
         !!element &&
-        element.getBoundingClientRect().top >= viewport.top - 120 &&
-        element.getBoundingClientRect().top <= viewport.bottom + 120
+        element.getBoundingClientRect().top >= viewport.top - HISTORY_EDGE_REACH &&
+        element.getBoundingClientRect().top <= viewport.bottom + HISTORY_EDGE_REACH
       const resident = content.current?.querySelectorAll<HTMLElement>('[data-history-entry]') ?? []
       const visible: string[] = []
       // Rows within the read distance: a page read because it came within reach stays while it does.
@@ -245,7 +258,8 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         markers.set(id, marker)
         const box = historyEntryBounds(marker)
         if (box.bottom > viewport.top && box.top < viewport.bottom) visible.push(id)
-        if (box.bottom >= viewport.top - 120 && box.top <= viewport.bottom + 120) reach.push(id)
+        if (box.bottom >= viewport.top - HISTORY_EDGE_REACH && box.top <= viewport.bottom + HISTORY_EDGE_REACH)
+          reach.push(id)
       }
       const marked = new Set(markers.keys())
       const previousAnchor = page.visibleAnchorId()
@@ -270,7 +284,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
       // Resume live following only after the reader reaches the known latest edge.
       if (direction > 0 && first === 'latest' && page.loaded() && !hasNewer && content.current) {
         const bottom = historyEntryBounds(content.current).bottom
-        following.current = bottom >= viewport.top && bottom <= viewport.bottom + 120
+        following.current = bottom >= viewport.top && bottom <= viewport.bottom + HISTORY_EDGE_REACH
       }
       if (direction < 0 && older?.hasOlder && older.beforeCursor && near(beginning.current))
         void load({ kind: 'before', cursor: older.beforeCursor })
@@ -283,7 +297,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
       const readOnce = (window: HistoryWindow & { cursor: string }, gap = false) => {
         if (running.current || readInView.current.has(window.cursor)) return
         readInView.current.add(window.cursor)
-        void load(window, gap)
+        void load(window, gap ? 'gap' : undefined)
       }
       if (
         older?.hasOlder &&
@@ -298,7 +312,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         if (!above || !below) continue
         const top = historyEntryBounds(above).bottom,
           bottom = historyEntryBounds(below).top
-        if (bottom < viewport.top - 120 || top > viewport.bottom + 120) continue
+        if (bottom < viewport.top - HISTORY_EDGE_REACH || top > viewport.bottom + HISTORY_EDGE_REACH) continue
         // Read from the side the reader sees, so the rows already in view keep their place.
         if (top < viewport.top) readOnce({ kind: 'before', cursor: later.beforeCursor! }, true)
         else readOnce({ kind: 'after', cursor: earlier.afterCursor! }, true)
@@ -336,8 +350,12 @@ export function HistoryCollection<T extends { id: string; position: number }>({
     // zone, is not followed here and no newer page loads on their behalf.
     if (layout) following.current = layout.following()
     if (!following.current || pending || failure || !hasNewer) return
-    void load(edges.last?.afterCursor ? { kind: 'after', cursor: edges.last.afterCursor } : { kind: first })
+    void load(edges.last?.afterCursor ? { kind: 'after', cursor: edges.last.afterCursor } : { kind: first }, 'live')
   }, [version, pending, failure, hasNewer, edges.last?.afterCursor, load, first, layout])
+  // The working line already describes live activity. A temporary loading row or edge marker
+  // here would move a pinned viewport twice even when the new tool stays in its folded group.
+  const liveEnd = first === 'latest' && (layout?.following() ?? following.current)
+  const showPending = pending === 'initial' || pending === 'after'
   const retry = () => {
     if (failure) void load(failure.window)
   }
@@ -348,10 +366,10 @@ export function HistoryCollection<T extends { id: string; position: number }>({
         <HistoryContent view={{ pending: pending === 'before', error: failure?.message }} onRetry={retry} />
       ) : null}
       {children(rows)}
-      {(pending && pending !== 'before' && pending !== 'gap') || (failure && failure.window.kind !== 'before') ? (
+      {showPending || (failure && failure.window.kind !== 'before') ? (
         <HistoryContent view={{ pending: !!pending, error: failure?.message }} onRetry={retry} />
       ) : null}
-      {hasNewer ? <HistoryContinuation ref={end} /> : null}
+      {hasNewer && !liveEnd ? <HistoryContinuation ref={end} /> : null}
     </HistoryRange>
   )
 }

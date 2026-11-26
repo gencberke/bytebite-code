@@ -1,6 +1,6 @@
 import { ChevronRightMdIcon, FileDocumentIcon } from '@/components/ui/icons'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
-import { FileChangeDiff } from '@/components/session-timeline/file-change-diff'
+import { DeferredFileChangeDiff } from '@/components/session-timeline/deferred-file-change-diff'
 import { CopyButton } from '@/components/session-timeline/copy-button'
 import { DiffLines } from '@/components/session-timeline/diff-lines'
 import { Button } from '@/components/ui/button'
@@ -114,7 +114,7 @@ export function ChangedFileSection({
             ) : null}
           </div>
         ) : file.patch ? (
-          <FileChangeDiff patch={file.patch} wrap={wrap} surface="editor" />
+          <DeferredFileChangeDiff patch={file.patch} wrap={wrap} surface="editor" />
         ) : file.hunks.length > 0 ? (
           <DiffLines hunks={file.hunks} wrap={wrap} className="rounded-none border-0 bg-editor-surface" />
         ) : (

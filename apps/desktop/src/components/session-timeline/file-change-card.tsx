@@ -3,7 +3,7 @@ import { useContext, useMemo, useState } from 'react'
 import { ChangeCounts } from './change-counts'
 import { CopyButton } from './copy-button'
 import { diffText } from './diff-lines'
-import { FileChangeDiff } from './file-change-diff'
+import { DeferredFileChangeDiff } from './deferred-file-change-diff'
 import { DisclosureRow } from './disclosure-row'
 import { OpenFileContext } from './file-reference'
 import { FileTargetLink } from './file-target-link'
@@ -31,7 +31,7 @@ function readHunks(file: CardFile) {
 /** The row cache belongs to the open body and goes away with it. */
 function OpenDiff({ file }: { file: CardFile }) {
   const hunks = useMemo(() => readHunks(file), [file])
-  return <FileChangeDiff hunks={hunks} />
+  return <DeferredFileChangeDiff hunks={hunks} />
 }
 
 /** A file change Item: verb, file name and counts; opens to its patch. */

@@ -17,7 +17,16 @@ export type HistoryViewport = {
   anchorEntryId?: string
   following: boolean
 }
+/** One explicit navigation from the open inspector. Completing it closes or updates that inspector. */
+export type TaskNavigation = {
+  id: string
+  turnId: string
+  itemId: string
+  finish(disclosure?: HTMLButtonElement): void
+}
 type HistoryNavigation = HistoryEdgeView & {
+  task?: TaskNavigation
+  taskReady?: boolean
   hasNewer?: boolean
   newerLoading?: boolean
   newerError?: string
@@ -67,6 +76,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   const [dockClearsFade, setDockClearsFade] = useState(false)
   // Nested collections look at their own edges again whenever the layout settles.
   const layoutListeners = useRef(new Set<() => void>())
+  const newerEdges = useRef(new Set<(viewport: DOMRect) => boolean>())
 
   const rememberAnchor = useCallback(() => {
     const element = scroller.current
@@ -133,7 +143,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   const reportViewport = useCallback(() => {
     const onViewport = latestHistory.current?.onViewport
     const element = scroller.current
-    if (!element || !onViewport) return
+    if (!element || !onViewport || latestHistory.current?.task) return
     const viewport = element.getBoundingClientRect()
     const turns = element.querySelectorAll<HTMLElement>('[data-turn-id]')
     const visibleIds: string[] = []
@@ -181,7 +191,8 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   const loadOlderInView = useCallback(() => {
     const element = scroller.current,
       history = latestHistory.current
-    if (!element || !history?.onLoadInView || !history.hasOlder || history.loading || history.error) return
+    if (!element || history?.task || !history?.onLoadInView || !history.hasOlder || history.loading || history.error)
+      return
     if (element.scrollTop > EDGE_THRESHOLD) return
     if (!following.current) rememberAnchor()
     history.onLoadInView()
@@ -215,9 +226,14 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       automaticTop.current = undefined
       previousTop.current = top
       const distance = maximum - top
-      // Any upward move of the reader leaves the end at once, so the next layout cannot pull
-      // them back down (GEN-262). Moving down into the near-end zone follows again.
-      following.current = !upward && distance <= FOLLOW_THRESHOLD
+      // Moving up releases following immediately. Moving down can resume it only at the
+      // conversation end; an in-view continuation still has pages for the reader to browse.
+      const atEnd = !upward && distance <= FOLLOW_THRESHOLD
+      if (!atEnd) following.current = false
+      else if (!following.current && !history?.hasNewer) {
+        const viewport = scroller.current!.getBoundingClientRect()
+        following.current = ![...newerEdges.current].some((inView) => inView(viewport))
+      }
       // The near-end zone stays quiet: Jump to latest appears once the reader is clearly away.
       setAwayFromEnd(distance > FOLLOW_THRESHOLD)
       if (!following.current) rememberAnchor()
@@ -269,7 +285,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   }, [latestRequest, awayFromEnd, jumpToLatest])
   const settleLayout = useCallback(() => {
     const element = scroller.current
-    if (!element) return
+    if (!element || latestHistory.current?.task) return
     const geometry = scrollGeometry(element)
     const { top, height, client, maximum } = geometry
     recordGeometryClamp(geometry)
@@ -294,7 +310,14 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       settle: settleLayout,
       automatic: (top: number) => automaticTop.current === top,
       // Read when used, so nested collections never act on a follow state the reader has left.
-      following: () => following.current,
+      following: () => following.current && !latestHistory.current?.task,
+      observeNewerEdge(inView: (viewport: DOMRect) => boolean) {
+        newerEdges.current.add(inView)
+        return () => {
+          newerEdges.current.delete(inView)
+        }
+      },
+      navigating: () => !!latestHistory.current?.task,
       observe(listener: () => void) {
         layoutListeners.current.add(listener)
         return () => {
@@ -304,6 +327,22 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
     }),
     [settleLayout, awayFromEnd]
   )
+  useLayoutEffect(() => {
+    const element = scroller.current
+    const task = history?.task
+    if (!element || !task || !history.taskReady) return
+    const row = element.querySelector<HTMLElement>(`[data-background-task-id="${CSS.escape(task.id)}"]`)
+    const disclosure = row?.querySelector<HTMLButtonElement>('button[aria-expanded]')
+    if (row && disclosure) {
+      // One instant move gives the target ownership of the viewport before another streamed row arrives.
+      following.current = false
+      row.scrollIntoView({ block: 'center', behavior: 'instant' })
+      previousTop.current = automaticTop.current = element.scrollTop
+      rememberAnchor()
+      setAwayFromEnd(scrollGeometry(element).maximum - element.scrollTop > FOLLOW_THRESHOLD)
+    }
+    task.finish(disclosure ?? undefined)
+  }, [history?.task, history?.taskReady, rememberAnchor])
   useLayoutEffect(() => {
     settleLayout()
     reportViewport()

@@ -2,7 +2,7 @@ import { memo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
-import { SessionView } from '@/components/session-view/session-view'
+import { SessionView, type TaskNavigation } from '@/components/session-view/session-view'
 import type { DraftState, HistoryItem } from '@/generated/contracts'
 import type { ModelLabel } from './model-labels'
 import { OpenSessionDock } from './open-session-dock'
@@ -17,6 +17,7 @@ export const OpenSession = memo(function OpenSession({
   providers,
   setup,
   storageError,
+  taskRequest,
   managed,
   notices,
   modelLabelFor,
@@ -30,6 +31,7 @@ export const OpenSession = memo(function OpenSession({
   providers: ProviderState | undefined
   setup: DraftState | null | undefined
   storageError: string | null | undefined
+  taskRequest?: TaskNavigation
   managed: boolean
   notices: ReactNode
   modelLabelFor: (defaultInstance?: string) => ModelLabel
@@ -45,7 +47,7 @@ export const OpenSession = memo(function OpenSession({
   const target = providerTarget(controller, providers, selected, session, setup)
   const versionNotice = versionNoticeOf(controller, target, versionWarnings)
   const modelLabel = modelLabelFor(target.instanceId)
-  const paging = useSessionPaging(view.timeline, controller)
+  const paging = useSessionPaging(view.timeline, controller, taskRequest)
   const questions = conversation?.questions.filter((request) => request.sessionId === selected) ?? []
   const block = shownBlock(view.block, !!control)
   return (

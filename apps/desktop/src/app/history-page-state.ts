@@ -180,7 +180,7 @@ export class HistoryPageState<T extends Row> {
   private edges = new Map<string, Edge>()
   // An empty read can be ready and later signal new rows without owning a cursor edge.
   private emptyRead: 'current' | 'newer' | null = null
-  private pending = new Map<string, Promise<boolean>>()
+  private pending = new Map<string | symbol, Promise<boolean>>()
   private waiting = new Set<AbortController>()
   private lifetime = 0
   private refreshGeneration = 0
@@ -415,6 +415,10 @@ export class HistoryPageState<T extends Row> {
   request(window: HistoryWindow): Promise<boolean> {
     return this.read(window, this.refreshGeneration)
   }
+  /** Navigate to a different window. A cancelled or missing destination leaves the current rows intact. */
+  replaceAround(anchorId: string, signal: AbortSignal): Promise<boolean> {
+    return this.read({ kind: 'around', anchorId }, this.refreshGeneration, undefined, signal)
+  }
   /** Refresh a resident window without releasing its validated rows. */
   refresh(window: HistoryWindow, minimumSequence: number): Promise<boolean> {
     if (this.closed) return Promise.resolve(false)
@@ -477,18 +481,27 @@ export class HistoryPageState<T extends Row> {
       ? this.refresh(this.lastRefresh.window, this.lastRefresh.minimumSequence)
       : Promise.resolve(false)
   }
-  private read(window: HistoryWindow, refreshGeneration: number, minimumSequence?: number): Promise<boolean> {
-    if (this.closed) return Promise.resolve(false)
+  private read(
+    window: HistoryWindow,
+    refreshGeneration: number,
+    minimumSequence?: number,
+    navigation?: AbortSignal
+  ): Promise<boolean> {
+    if (this.closed || navigation?.aborted) return Promise.resolve(false)
     const lifetime = this.lifetime
-    const key = JSON.stringify([lifetime, refreshGeneration, window])
+    // Navigation has its own cancellation and replaces the window; ordinary reads merge and coalesce.
+    const key = navigation ? Symbol() : JSON.stringify([lifetime, refreshGeneration, window])
     const existing = this.pending.get(key)
     if (existing) return existing
     const controller = new AbortController()
     this.waiting.add(controller)
+    const cancel = () => controller.abort()
+    navigation?.addEventListener('abort', cancel, { once: true })
     let ticket: Ticket | undefined
     // A refresh, eviction or reset since the read began supersedes it, whatever it returns.
     const superseded = () =>
       !ticket ||
+      controller.signal.aborted ||
       this.closed ||
       lifetime !== this.lifetime ||
       refreshGeneration !== this.refreshGeneration ||
@@ -523,7 +536,8 @@ export class HistoryPageState<T extends Row> {
           throw new Error('This content is not up to date. Retry to refresh it.')
         const replaced = this.collectionRevision !== undefined && this.collectionRevision !== page.collectionRevision
         if (replaced && page.sequence < this.revisionSequence) return false
-        const rows = replaced ? new Map<string, Resident<T>>() : new Map(this.rows)
+        const replaceWindow = replaced || !!navigation
+        const rows = replaceWindow ? new Map<string, Resident<T>>() : new Map(this.rows)
         const ids = new Set<string>()
         let position = -1
         for (const value of page.entries) {
@@ -536,10 +550,13 @@ export class HistoryPageState<T extends Row> {
             throw new Error('Invalid history page order')
           position = value.position
           ids.add(value.id)
-          const previous = rows.get(value.id)
+          const previous = replaced ? undefined : this.rows.get(value.id)
           if (previous && previous.value.position !== value.position)
             throw new Error('History entity changed its position')
-          if (!previous || previous.sequence <= page.sequence) rows.set(value.id, { value, sequence: page.sequence })
+          rows.set(
+            value.id,
+            previous && previous.sequence > page.sequence ? previous : { value, sequence: page.sequence }
+          )
         }
         for (const event of this.scope.later(ticket, page.sequence)) {
           const value = this.project(event.update, (id) => rows.get(id)?.value)
@@ -548,7 +565,8 @@ export class HistoryPageState<T extends Row> {
           if (previous.value.position !== value.position) throw new Error('History entity changed its position')
           if (previous.sequence < event.sequence) rows.set(value.id, { value, sequence: event.sequence })
         }
-        const edges = replaced ? new Map<string, Edge>() : new Map(this.edges)
+        if (navigation && window.kind === 'around' && !ids.has(window.anchorId)) return false
+        const edges = replaceWindow ? new Map<string, Edge>() : new Map(this.edges)
         const windowKey = JSON.stringify(window)
         if (ids.size) {
           const { entries: _entries, ...edge } = page
@@ -560,7 +578,7 @@ export class HistoryPageState<T extends Row> {
           const referenced = new Set([...edges.values()].flatMap((entry) => entry.ids))
           for (const id of rows.keys()) if (!referenced.has(id)) rows.delete(id)
         }
-        if (replaced) this.lifetime++
+        if (replaceWindow) this.lifetime++
         this.install(rows, edges, edges.size ? null : 'current')
         this.collectionRevision = page.collectionRevision
         this.revisionSequence = Math.max(this.revisionSequence, page.sequence)
@@ -570,6 +588,7 @@ export class HistoryPageState<T extends Row> {
       .finally(() => {
         this.waiting.delete(controller)
         this.pending.delete(key)
+        navigation?.removeEventListener('abort', cancel)
         ticket?.release()
       })
     this.pending.set(key, promise)

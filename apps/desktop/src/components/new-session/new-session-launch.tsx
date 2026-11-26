@@ -9,6 +9,7 @@ type NewSessionLaunchProps = {
   composer: ReactNode
   /** Whether Git status is known. Defaults to the fixture behavior. */
   gitKnown?: boolean
+  covered?: boolean
   notice?: ReactNode
   /**
    * What stands above the greeting. Defaults to open water, where ByteBite swims in the scene, or
@@ -29,6 +30,7 @@ export function NewSessionLaunch({
   location,
   composer,
   gitKnown = true,
+  covered = false,
   notice,
   art,
   backdrop
@@ -46,7 +48,7 @@ export function NewSessionLaunch({
           backdrop(quiet)
         ) : (
           <OceanScene
-            moving
+            moving={!covered}
             quiet={quiet}
             fallback={<div className="new-session-glow size-full" />}
             onFallbackChange={(showing) => setSceneDrawn(!showing)}
