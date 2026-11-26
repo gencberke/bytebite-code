@@ -450,16 +450,25 @@ Still open, each asked where it comes up and not before:
 
 ## Implementation review
 
-- **State:** not applicable; a fixture prototype only, not adopted.
-- **Last review:** none.
-- **Open findings:** not assessed.
+- **State:** steps 2 and 5 are built; steps 6 to 8 are pending fixtures; step
+  3 is measured provisionally.
+- **Last review:** three independent Codex passes (GPT-6.2 Sol, max effort) on
+  the night of 2026-11-26, over every commit since 2026-11-25 13:34; reports in
+  `artifacts/review/codex-2026-11-26/`. Pass 3's findings on the scene (it woke
+  for unrelated root changes, a failed first draw left a blank canvas, a failed
+  setup kept its GL objects, the art slot changed height across the fallback)
+  are fixed.
+- **Open findings:** none known on the scene. Native WebGL 2 on the oldest
+  supported macOS and the scene's cost while typing are unverified.
 
 ## Next step
 
 Step 1's look is settled (GEN-272). Step 2 is built (GEN-273, D-68): the still
 scene behind New session, its quiet zone measured from the greeting and
-composer, context loss handled and the glow as the fallback. Steps 5, 6 and 8
-are pending fixture sheets for the owner: ByteBite's poses
-(`bytebite-poses.fixture.tsx`), the crew (`crew.fixture.tsx`) and three icon
-compositions (`icon-compositions.fixture.tsx`). Step 3, the measurement of
-movement in the packaged app, comes next.
+composer, context loss handled and the glow with the Turn sketch as the
+fallback. Steps 5 to 8 wait for the owner as pending fixtures: ByteBite's poses
+(`bytebite-poses.fixture.tsx`), the crew without Nori (`crew.fixture.tsx`), the
+first drawing surfaces (the `emptyWithDrawing`, `emptyPeriodWithDrawing` and
+`treeEmptyWithDrawing` states) and the icon drawn in characters at three
+densities (`icon-compositions.fixture.tsx`). Step 3's first numbers are above;
+the owner's go or stop on movement comes next, then step 4.
