@@ -53,12 +53,13 @@ export function NewSessionLaunch({
         )}
       </div>
       <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center gap-8 pt-12 pb-24">
-        {art ??
-          (sceneDrawn || backdrop ? (
-            <div className="h-40 shrink-0" />
-          ) : (
-            <HammerheadArt size="hero" className="-mb-2 max-w-full self-center overflow-hidden" />
-          ))}
+        {art ?? (
+          // The same footprint with or without the sketch, so the greeting and composer never move
+          // when the scene gives way or comes back, and the scene's quiet zone stays where they are.
+          <div className="flex h-40 shrink-0 items-end justify-center">
+            {sceneDrawn || backdrop ? null : <HammerheadArt size="hero" className="-mb-2 max-w-full overflow-hidden" />}
+          </div>
+        )}
         <div ref={quiet} className="flex flex-col gap-8">
           <div className="flex flex-col items-center gap-1 text-center">
             <p className="text-sm text-chat-foreground-faint">Welcome back</p>

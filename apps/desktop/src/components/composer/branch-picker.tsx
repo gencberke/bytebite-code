@@ -1,5 +1,5 @@
 import { BranchIcon, CheckLgIcon, FolderGit2Icon } from '@/components/ui/icons'
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Command, CommandInput, CommandItem, CommandList, CommandStatus } from '@/components/ui/command'
 import {
@@ -13,7 +13,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
-import type { BranchConfirmationView, BranchListView } from './branch-picker-view'
+import type { BranchConfirmationView, BranchListView, BranchRowView } from './branch-picker-view'
 import type { ComposerCheckoutView } from './composer-view'
 
 type BranchPickerProps = {
@@ -152,6 +152,24 @@ export function BranchPicker({
  */
 const SHOWN_BRANCHES = 100
 
+/**
+ * The rows a search shows: the branch named exactly as typed first, so the cap never hides it
+ * behind longer names, then the other matches in the list's order, at most `SHOWN_BRANCHES` of
+ * them, and how many more match. Only the shown rows are kept.
+ */
+function visibleBranches(branches: readonly BranchRowView[], name: string) {
+  const needle = name.toLowerCase()
+  const exact = name ? branches.find((branch) => branch.name === name) : undefined
+  const shown: BranchRowView[] = exact ? [exact] : []
+  let matched = shown.length
+  for (const branch of branches) {
+    if (branch === exact || (needle && !branch.name.toLowerCase().includes(needle))) continue
+    matched++
+    if (shown.length < SHOWN_BRANCHES) shown.push(branch)
+  }
+  return { shown, more: matched - shown.length, exact }
+}
+
 /** The search, the rows and the list's own states. Mounted per opening, so each opening starts unfiltered. */
 function BranchList({
   list,
@@ -169,14 +187,8 @@ function BranchList({
   const [query, setQuery] = useState(defaultQuery ?? '')
   const name = query.trim()
   const branches = list.status === 'ready' ? list.branches : []
-  const needle = name.toLowerCase()
-  const found = needle ? branches.filter((branch) => branch.name.toLowerCase().includes(needle)) : branches
-  // The branch named exactly as typed leads, so the cap never hides it behind longer names.
-  const exact = name ? found.findIndex((branch) => branch.name === name) : -1
-  const matching = exact > 0 ? [found[exact]!, ...found.slice(0, exact), ...found.slice(exact + 1)] : found
-  const shown = matching.length > SHOWN_BRANCHES ? matching.slice(0, SHOWN_BRANCHES) : matching
-  const more = matching.length - shown.length
-  const canCreate = list.status === 'ready' && name !== '' && !branches.some((branch) => branch.name === name)
+  const { shown, more, exact } = useMemo(() => visibleBranches(branches, name), [branches, name])
+  const canCreate = list.status === 'ready' && name !== '' && !exact
   return (
     <Command shouldFilter={false} loop>
       <CommandInput

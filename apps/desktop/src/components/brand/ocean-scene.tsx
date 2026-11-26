@@ -127,6 +127,18 @@ function startOcean(
   }
   let renderer: OceanRenderer | undefined = setUp()
   if (!renderer) return undefined
+  // A draw that fails, as when no 2D context is left for the glyph sheet, gives way to the
+  // fallback rather than leaving a blank canvas; the surface then disposes the stage.
+  const safely = (work: () => void) => {
+    try {
+      work()
+    } catch {
+      halt()
+      renderer?.dispose()
+      renderer = undefined
+      changed('unavailable')
+    }
+  }
 
   let settings = initial
   const swimmers = swimmerBuffer()
@@ -215,6 +227,35 @@ function startOcean(
     const recolored = ink()
     if (sizeChanged || calmMoved || recolored || showingLost || !frames) draw()
   }
+  // Movement is the only thing the window's focus and visibility, the canvas being on screen and
+  // the reduced-motion setting decide, so a still scene listens to none of them.
+  let seen: IntersectionObserver | undefined
+  let listening = false
+  const listen = (on: boolean) => {
+    if (on === listening) return
+    listening = on
+    if (on) {
+      document.addEventListener('visibilitychange', sync)
+      window.addEventListener('focus', sync)
+      window.addEventListener('blur', sync)
+      reduced.addEventListener('change', sync)
+      if (typeof IntersectionObserver !== 'undefined') {
+        seen = new IntersectionObserver(([entry]) => {
+          onScreen = entry?.isIntersecting ?? true
+          sync()
+        })
+        seen.observe(canvas)
+      }
+    } else {
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener('focus', sync)
+      window.removeEventListener('blur', sync)
+      reduced.removeEventListener('change', sync)
+      seen?.disconnect()
+      seen = undefined
+      onScreen = true
+    }
+  }
 
   const shouldMove = () =>
     renderer !== undefined &&
@@ -236,13 +277,14 @@ function startOcean(
         // Scene time advances only while the scene moves, and never jumps after a pause.
         if (last) time += Math.min((now - last) / 1000, 0.25)
         last = now
-        draw()
+        safely(draw)
         if (shouldMove()) next()
         else halt()
       })
     }, 1000 / settings.framesPerSecond)
   }
   const sync = () => {
+    listen(renderer !== undefined && settings.moving)
     if (shouldMove()) {
       if (!timer && !request) next()
     } else halt()
@@ -251,8 +293,10 @@ function startOcean(
   // One observer for the canvas and the quiet element, so a resize that moves both draws once.
   const resized = new ResizeObserver((entries) => {
     const own = entries.find((entry) => entry.target === canvas)
-    if (own) return fit(own)
-    if (placeCalm()) draw()
+    safely(() => {
+      if (own) fit(own)
+      else if (placeCalm()) draw()
+    })
   })
   try {
     resized.observe(canvas, { box: 'device-pixel-content-box' })
@@ -278,7 +322,7 @@ function startOcean(
     fitted = ''
     calmed = ''
     inked = ''
-    fit()
+    safely(fit)
     sync()
   }
   canvas.addEventListener('webglcontextlost', lost)
@@ -287,32 +331,22 @@ function startOcean(
   let resolution = window.matchMedia(`(resolution: ${scale}dppx)`)
   const resolutionChanged = () => {
     resolution.removeEventListener('change', resolutionChanged)
-    fit()
+    safely(fit)
     resolution = window.matchMedia(`(resolution: ${scale}dppx)`)
     resolution.addEventListener('change', resolutionChanged)
   }
   resolution.addEventListener('change', resolutionChanged)
-  const seen =
-    typeof IntersectionObserver === 'undefined'
-      ? undefined
-      : new IntersectionObserver(([entry]) => {
-          onScreen = entry?.isIntersecting ?? true
-          sync()
-        })
-  seen?.observe(canvas)
-  // The theme changes the colors the scene is inked in; the Motion setting whether it moves.
-  const themed = new MutationObserver(() => {
-    if (ink()) draw()
+  // The appearance changes the colors the scene is inked in and the font its characters take; the
+  // Motion setting whether it moves. Nothing else on the root, such as an inline style a resize
+  // handle sets while it is held, reaches the scene.
+  const themed = new MutationObserver((records) => {
+    if (records.some((record) => record.attributeName !== 'data-motion')) safely(fit)
     sync()
   })
   themed.observe(document.documentElement, {
     attributes: true,
-    attributeFilter: ['class', 'data-theme', 'data-palette', 'data-motion', 'style']
+    attributeFilter: ['class', 'data-theme', 'data-palette', 'data-contrast', 'data-font', 'data-motion']
   })
-  document.addEventListener('visibilitychange', sync)
-  window.addEventListener('focus', sync)
-  window.addEventListener('blur', sync)
-  reduced.addEventListener('change', sync)
 
   renderer.setWater(WATER[settings.water])
   // The resize observer's first delivery fits and draws the scene.
@@ -337,19 +371,15 @@ function startOcean(
       }
       // A new rate takes effect from the next frame.
       if (next.framesPerSecond !== previous.framesPerSecond) halt()
-      if (redraw && frames > 0) draw()
+      if (redraw && frames > 0) safely(draw)
       sync()
     },
     dispose() {
       halt()
       resized.disconnect()
       resolution.removeEventListener('change', resolutionChanged)
-      seen?.disconnect()
+      listen(false)
       themed.disconnect()
-      document.removeEventListener('visibilitychange', sync)
-      window.removeEventListener('focus', sync)
-      window.removeEventListener('blur', sync)
-      reduced.removeEventListener('change', sync)
       canvas.removeEventListener('webglcontextlost', lost)
       canvas.removeEventListener('webglcontextrestored', restored)
       renderer?.dispose()

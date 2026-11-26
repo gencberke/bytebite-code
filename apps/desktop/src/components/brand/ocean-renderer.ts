@@ -160,22 +160,36 @@ void main() {
   color = vec4(mix(uWater, uInk, scene.b) * alpha, alpha);
 }`
 
+/** A linked program; its shaders are released once linked, and everything is released on failure. */
 function compile(gl: WebGL2RenderingContext, fragment: string): WebGLProgram {
   const program = gl.createProgram()
-  for (const [type, source] of [
-    [gl.VERTEX_SHADER, VERTEX],
-    [gl.FRAGMENT_SHADER, fragment]
-  ] as const) {
-    const shader = gl.createShader(type)
-    if (!shader) throw new Error('no shader')
-    gl.shaderSource(shader, source)
-    gl.compileShader(shader)
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? 'shader')
-    gl.attachShader(program, shader)
+  const shaders: WebGLShader[] = []
+  try {
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, VERTEX],
+      [gl.FRAGMENT_SHADER, fragment]
+    ] as const) {
+      const shader = gl.createShader(type)
+      if (!shader) throw new Error('no shader')
+      shaders.push(shader)
+      gl.shaderSource(shader, source)
+      gl.compileShader(shader)
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? 'shader')
+      gl.attachShader(program, shader)
+    }
+    gl.linkProgram(program)
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? 'program')
+    return program
+  } catch (error) {
+    gl.deleteProgram(program)
+    throw error
+  } finally {
+    const attached = gl.getAttachedShaders(program) ?? []
+    for (const shader of shaders) {
+      if (attached.includes(shader)) gl.detachShader(program, shader)
+      gl.deleteShader(shader)
+    }
   }
-  gl.linkProgram(program)
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? 'program')
-  return program
 }
 
 /** The program's uniform locations by name, looked up once. */
@@ -261,7 +275,16 @@ export function createOceanRenderer(canvas: HTMLCanvasElement, sprites: TexImage
     premultipliedAlpha: true
   })
   if (!gl) return undefined
+  try {
+    return setUpOcean(canvas, gl, sprites)
+  } catch (error) {
+    // Whatever was made before the failure goes with the context, which the scene gives up.
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
+    throw error
+  }
+}
 
+function setUpOcean(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sprites: TexImageSource): OceanRenderer {
   const scene = compile(gl, SCENE)
   const characters = compile(gl, CHARACTERS)
   const sceneAt = uniforms(gl, scene, ['uGrid', 'uCellAspect', 'uTime', 'uWater', 'uCalm', 'uSprites', 'uSwimmers'])
@@ -307,9 +330,10 @@ export function createOceanRenderer(canvas: HTMLCanvasElement, sprites: TexImage
 
   return {
     resize(width, height, font, fontPixels) {
+      // The sheet first: if it cannot be drawn, the canvas keeps its size and nothing has changed.
+      const made = glyphSheet(font, fontPixels)
       canvas.width = width
       canvas.height = height
-      const made = glyphSheet(font, fontPixels)
       cell = { width: made.width, height: made.height }
       cols = Math.ceil(width / cell.width)
       rows = Math.ceil(height / cell.height)
