@@ -396,7 +396,7 @@ confirmed: boolean,
  */
 expectedDraftRevision: string | null, };
 
-export type BranchSwitchOutcome = { "kind": "switched", checkout: WorkspaceCheckout, } | { "kind": "needsConfirmation", workingSessions: Array<string>, } | { "kind": "refused", message: string, };
+export type BranchSwitchOutcome = { "kind": "switched", checkout: WorkspaceCheckout, } | { "kind": "needsConfirmation", workingSessions: Array<string>, } | { "kind": "refused", message: string, } | { "kind": "interrupted", message: string, };
 
 export type ListWorkspaceDirectoryRequest = { sessionId: string, path: string, cursor: string | null, };
 

@@ -443,9 +443,13 @@ struct Inner {
     #[cfg(test)]
     queue_start_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// Runs at a branch switch's stages: "opened" before it claims the
-    /// checkout, "claimed" before Git switches.
+    /// checkout, "claimed" once it holds it, "rechecked" after its last Git
+    /// probe and before its final serialized step.
     #[cfg(test)]
     branch_switch_hook: Mutex<Option<branches::StageHook>>,
+    /// A branch checkout's run limit and stop grace in place of the real ones.
+    #[cfg(test)]
+    branch_checkout_limits: Mutex<Option<(std::time::Duration, std::time::Duration)>>,
     #[cfg(test)]
     panic_under_lock: std::sync::atomic::AtomicBool,
     updates: broadcast::Sender<EngineEvent>,
@@ -938,6 +942,8 @@ impl Engine {
             queue_start_hook: Mutex::new(None),
             #[cfg(test)]
             branch_switch_hook: Mutex::new(None),
+            #[cfg(test)]
+            branch_checkout_limits: Mutex::new(None),
             #[cfg(test)]
             panic_under_lock: std::sync::atomic::AtomicBool::new(false),
             updates,

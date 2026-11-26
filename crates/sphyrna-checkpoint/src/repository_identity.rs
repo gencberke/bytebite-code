@@ -235,10 +235,12 @@ fn marker(directory: &File, name: &std::ffi::CStr) -> Result<Marker> {
 }
 
 /// Administrative directories for the workspace tree, resolved before Git can
-/// read any configuration. An external Git directory must name this tree
-/// back: a linked worktree with a matching backlink and common directory, or
-/// a submodule's directory under `modules/` whose configured worktree (or,
-/// without one, the modules layout) is this tree.
+/// read any configuration. An external Git directory is classified by what it
+/// holds, never by the names of the folders it lies in: with a `commondir`
+/// file it is a linked worktree, whose `gitdir` backlink must name this
+/// tree's `.git` and whose common directory must hold it under `worktrees/`;
+/// without one it is its own repository (a submodule's), whose configured
+/// worktree (or, without one, the `.git/modules/` layout) must be this tree.
 pub(crate) struct TreeGitDirectories {
     pub git_path: PathBuf,
     pub common_path: PathBuf,
@@ -263,42 +265,15 @@ impl TreeGitDirectories {
             }
             _ => return Ok(None),
         };
-        let linked = git_path
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|name| name == "worktrees");
-        let submodule = !linked
-            && git_path != local
-            && git_path
-                .components()
-                .any(|part| part.as_os_str() == "modules");
-        if git_path != local && !linked && !submodule {
-            return Ok(None);
-        }
         let git = open_tree_directory(&git_path)?;
         let git_id = node(&git)?;
-        let (common_path, common_marker, backlink) = if git_path == local {
-            let common_marker = marker(&git, c"commondir")?;
+        let common_marker = marker(&git, c"commondir")?;
+        let (common_path, backlink) = if git_path == local {
             if git_marker != Marker::Directory(git_id.clone()) || common_marker != Marker::Missing {
                 return Ok(None);
             }
-            (git_path.clone(), common_marker, Marker::Missing)
-        } else if submodule {
-            // A submodule's Git directory is its own common directory. A copied
-            // submodule folder still points here, but its worktree names the
-            // original folder.
-            let common_marker = marker(&git, c"commondir")?;
-            let config = marker(&git, c"config")?;
-            let Marker::File(_, contents) = &config else {
-                return Ok(None);
-            };
-            if common_marker != Marker::Missing
-                || submodule_worktree(&git_path, contents).as_deref() != Some(workspace)
-            {
-                return Ok(None);
-            }
-            (git_path.clone(), common_marker, config)
-        } else {
+            (git_path.clone(), Marker::Missing)
+        } else if let Marker::File(_, common) = &common_marker {
             // A linked worktree must name this exact marker before we read
             // any common-directory metadata.
             let backlink = marker(&git, c"gitdir")?;
@@ -308,15 +283,25 @@ impl TreeGitDirectories {
             if metadata_path(&git_path, link)? != local {
                 return Ok(None);
             }
-            let common_marker = marker(&git, c"commondir")?;
-            let Marker::File(_, common) = &common_marker else {
-                return Ok(None);
-            };
             let common = metadata_path(&git_path, common)?;
             if git_path.parent() != Some(common.join("worktrees").as_path()) {
                 return Ok(None);
             }
-            (common, common_marker, backlink)
+            (common, backlink)
+        } else if common_marker == Marker::Missing {
+            // A submodule's Git directory is its own common directory. A copied
+            // submodule folder still points here, but its worktree names the
+            // original folder.
+            let config = marker(&git, c"config")?;
+            let Marker::File(_, contents) = &config else {
+                return Ok(None);
+            };
+            if submodule_worktree(&git_path, contents).as_deref() != Some(workspace) {
+                return Ok(None);
+            }
+            (git_path.clone(), config)
+        } else {
+            return Ok(None);
         };
         let common = open_tree_directory(&common_path)?;
         let common_id = node(&common)?;
@@ -327,6 +312,11 @@ impl TreeGitDirectories {
             identity: (git_id, common_id),
             markers: (git_marker, common_marker, backlink),
         }))
+    }
+
+    /// An ordinary repository: its `.git` directory sits in the tree itself.
+    pub(crate) fn embedded(&self) -> bool {
+        matches!(self.markers.0, Marker::Directory(_)) && self.git_path == self.common_path
     }
 
     pub(crate) fn verify(&self, workspace: &Path, root: &File) -> Result<()> {
@@ -404,32 +394,111 @@ fn submodule_worktree(git_path: &Path, config: &[u8]) -> Option<PathBuf> {
     Some(worktree)
 }
 
-/// The last `worktree` value of the `[core]` section, as Git's own config
-/// file spells it. Includes are not followed.
+/// The last `worktree` value of the `[core]` section, read with Git's own
+/// config syntax: a key may follow its section header on the same line,
+/// values may be quoted, escaped or continued, and `#` or `;` outside quotes
+/// starts a comment. Includes are not followed. A file Git would reject
+/// names no worktree.
 fn configured_worktree(config: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(config).ok()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut chars = text.chars().peekable();
     let mut core = false;
     let mut worktree = None;
-    for line in text.lines() {
-        let line = line.trim();
-        if let Some(section) = line.strip_prefix('[') {
-            let name = section.split(']').next().unwrap_or_default().trim();
-            core = name.eq_ignore_ascii_case("core");
-            continue;
-        }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        if core && key.trim().eq_ignore_ascii_case("worktree") {
-            let value = value.trim();
-            let value = value
-                .strip_prefix('"')
-                .and_then(|value| value.strip_suffix('"'))
-                .unwrap_or(value);
-            worktree = Some(value.to_owned());
+    while let Some(&next) = chars.peek() {
+        match next {
+            c if c.is_whitespace() => {
+                chars.next();
+            }
+            '#' | ';' => {
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        break;
+                    }
+                }
+            }
+            '[' => {
+                chars.next();
+                let mut header = String::new();
+                loop {
+                    match chars.next()? {
+                        ']' => break,
+                        '\n' => return None,
+                        c => header.push(c),
+                    }
+                }
+                // `[core "x"]` and `[core.x]` are other sections.
+                core = header.trim().eq_ignore_ascii_case("core");
+            }
+            c if c.is_ascii_alphabetic() => {
+                let mut key = String::new();
+                while let Some(&c) = chars.peek() {
+                    if !(c.is_ascii_alphanumeric() || c == '-') {
+                        break;
+                    }
+                    key.push(c);
+                    chars.next();
+                }
+                while chars.next_if(|c| *c == ' ' || *c == '\t').is_some() {}
+                let value = match chars.peek() {
+                    Some('=') => {
+                        chars.next();
+                        Some(config_value(&mut chars)?)
+                    }
+                    // A key with no value is boolean true.
+                    None | Some('\n' | '\r') => None,
+                    Some(_) => return None,
+                };
+                if core && key.eq_ignore_ascii_case("worktree") {
+                    worktree = value;
+                }
+            }
+            _ => return None,
         }
     }
-    worktree
+    worktree.filter(|value| !value.is_empty())
+}
+
+/// One config value up to its unquoted end of line, as Git's `parse_value`
+/// reads it: unquoted whitespace is trimmed at either end and kept as single
+/// spaces within, quotes group, and `\` escapes or continues the line.
+fn config_value(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<String> {
+    let (mut value, mut quoted, mut comment, mut spaces) = (String::new(), false, false, 0);
+    loop {
+        let Some(c) = chars.next() else {
+            return (!quoted).then_some(value);
+        };
+        if c == '\n' {
+            return (!quoted).then_some(value);
+        }
+        if comment {
+            continue;
+        }
+        if c.is_whitespace() && !quoted {
+            if !value.is_empty() {
+                spaces += 1;
+            }
+            continue;
+        }
+        if !quoted && (c == '#' || c == ';') {
+            comment = true;
+            continue;
+        }
+        value.extend(std::iter::repeat_n(' ', spaces));
+        spaces = 0;
+        match c {
+            '\\' => match chars.next()? {
+                '\n' => {}
+                't' => value.push('\t'),
+                'b' => value.push('\u{8}'),
+                'n' => value.push('\n'),
+                c @ ('\\' | '"') => value.push(c),
+                _ => return None,
+            },
+            '"' => quoted = !quoted,
+            c => value.push(c),
+        }
+    }
 }
 
 fn verify_directory(path: &Path, expected: &Node) -> Result<()> {
@@ -628,5 +697,43 @@ impl RepositoryIdentity {
         crate::turn_budget::copy(&mut source, &mut target, "copy Git index")?;
         self.verify()?;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::configured_worktree;
+
+    #[test]
+    fn core_worktree_is_read_as_git_reads_it() {
+        let read = |text: &str| configured_worktree(text.as_bytes());
+        assert_eq!(
+            read("[core]\n\tworktree = ../../lib\n").as_deref(),
+            Some("../../lib")
+        );
+        assert_eq!(
+            read("[core]\n\tworktree = ../../lib # a comment\n").as_deref(),
+            Some("../../lib")
+        );
+        assert_eq!(
+            read("[CORE]\nWorkTree=\"../a b\" ; quoted\n").as_deref(),
+            Some("../a b")
+        );
+        assert_eq!(
+            read("[core] worktree = ../with\\\"quote\n").as_deref(),
+            Some("../with\"quote")
+        );
+        assert_eq!(
+            read("[core]\n\tworktree = ../first\n[core]\n\tworktree = ../last\n").as_deref(),
+            Some("../last")
+        );
+        assert_eq!(
+            read("[core]\n\tworktree = ../con\\\ntinued\n").as_deref(),
+            Some("../continued")
+        );
+        assert_eq!(read("[core \"sub\"]\n\tworktree = ../other\n"), None);
+        assert_eq!(read("[remote]\n\tworktree = ../other\n"), None);
+        assert_eq!(read("[core]\n\tworktree = \"unterminated\n"), None);
+        assert_eq!(read("[core]\n\tworktree = bad\\q\n"), None);
     }
 }

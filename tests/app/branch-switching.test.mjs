@@ -116,6 +116,36 @@ test('New session asks before switching under working Sessions, then switches an
   }
 })
 
+test('a New session reconfigured while its branch switches sends nothing to the new setup', async () => {
+  const { engine, f } = await openDraft([])
+  /** @type {(outcome: BranchSwitchOutcome) => void} */
+  let answer = () => {}
+  engine.handlers.set(
+    'switch_branch',
+    () =>
+      new Promise((resolve) => {
+        answer = resolve
+      })
+  )
+  try {
+    await f.controller.branches.pick({ kind: 'draft' }, 'feature', false)
+    f.controller.setDraft('Start here')
+    const sending = f.controller.send('send')
+    await settle()
+    assert.deepEqual(launchOrder(engine), ['switch'])
+    // The user changes the draft's setup while the switch is still answering.
+    void f.controller.configure('other-model')
+    answer({ kind: 'switched', checkout: { ...main, label: 'feature' } })
+    await sending
+    await settle()
+    assert.deepEqual(launchOrder(engine), ['switch'], 'no first message reaches the new setup')
+    assert.equal(f.controller.composer.readDraft(), 'Start here')
+    assert.match(f.controller.composer.status().error ?? '', /draft changed/)
+  } finally {
+    f.close()
+  }
+})
+
 test('cancelling the confirmation keeps the New session draft unsent', async () => {
   const { engine, f } = await openDraft([{ kind: 'needsConfirmation', workingSessions: ['Other work'] }])
   try {

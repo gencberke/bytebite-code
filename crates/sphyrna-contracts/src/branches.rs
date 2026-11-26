@@ -65,4 +65,10 @@ pub enum BranchSwitchOutcome {
     Refused {
         message: String,
     },
+    /// The checkout began but did not finish: Git was stopped at the time limit
+    /// or is still running. The working tree may be partly switched, so queued
+    /// work in it is paused until the user resumes it.
+    Interrupted {
+        message: String,
+    },
 }
