@@ -145,3 +145,32 @@ test("a comparison names both sides' measured builds and warns about an unstable
   assert.match(candidate, /WARNING: source changed during the build/)
   assert.match(formatMatrixReport({ ...matrix(true), machine: {}, noise: { clean: true } }), /matches no single commit/)
 })
+
+test('a comparison tells apart same-commit builds, names mixed builds by case and flags unknown stability', () => {
+  const edit = (digest) => ({ commit: '44444444dddd', uncommittedFiles: 2, uncommittedSha256: digest })
+  const run = (id, source, flag) => ({ id, metrics: {}, measured: { source, sourceChangedDuringBuild: flag } })
+  const [baseline] = comparisonHeader(
+    { source: edit('aaaa1111'), cases: [run('a', edit('aaaa1111'), false)] },
+    { source: edit('bbbb2222'), cases: [] }
+  )
+  const [candidateLine] = comparisonHeader(
+    { source: edit('bbbb2222'), cases: [run('a', edit('bbbb2222'), false)] },
+    { source: edit('bbbb2222'), cases: [] }
+  )
+  assert.notEqual(baseline.replace('Baseline', ''), candidateLine.replace('Baseline', ''))
+  assert.match(baseline, /digest aaaa1111/)
+
+  const mixed = comparisonHeader(
+    { source: edit('aaaa1111'), cases: [run('idle', edit('aaaa1111'), false), run('typing', edit('bbbb2222'), false)] },
+    { source: edit('aaaa1111'), cases: [] }
+  )
+  assert.match(mixed[0], /WARNING: mixed builds/)
+  assert.ok(mixed.some((line) => /digest aaaa1111\): idle$/.test(line)))
+  assert.ok(mixed.some((line) => /digest bbbb2222\): typing$/.test(line)))
+
+  const old = comparisonHeader(
+    { source: edit('aaaa1111'), cases: [run('a', edit('aaaa1111'), undefined)] },
+    { source: edit('aaaa1111'), cases: [] }
+  )
+  assert.match(old[0], /WARNING: build stability unknown/)
+})
