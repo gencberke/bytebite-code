@@ -124,6 +124,7 @@ export const DOMAINS = [
     ],
     componentTests: [
       'apps/desktop/tests/session-row-state.test.tsx',
+      'apps/desktop/tests/model-labels.test.ts',
       'apps/desktop/tests/session-screen-render.test.tsx',
       'apps/desktop/tests/session-sidebar.test.tsx',
       'apps/desktop/tests/session-tabs.test.tsx',
