@@ -1,0 +1,76 @@
+type Drafts = Record<string, { text: string }>
+const legacyKey = 'sphyrna.composerDrafts.v1'
+const prefix = 'sphyrna.composerDraft.v2:'
+
+/** Each edit persists just its target. Existing drafts move out of the old shared value on first edit. */
+export class ComposerDraftStorage {
+  private storage?: Storage
+  private legacy: Record<string, string> = {}
+
+  read(): Drafts {
+    const drafts: Drafts = {}
+    try {
+      this.storage = typeof window === 'undefined' ? undefined : window.localStorage
+      const storage = this.storage
+      if (!storage) return drafts
+      const raw = storage.getItem(legacyKey)
+      if (raw) {
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(raw)
+        } catch {
+          // An unreadable older value must not hide separately saved drafts.
+        }
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [key, text] of Object.entries(parsed)) {
+            if (typeof text === 'string' && text.length) {
+              this.legacy[key] = text
+              drafts[key] = { text }
+            }
+          }
+        }
+      }
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index)
+        if (!key?.startsWith(prefix)) continue
+        const text = storage.getItem(key)
+        if (text) drafts[key.slice(prefix.length)] = { text }
+      }
+    } catch {
+      // Drafting still works when the webview restricts storage.
+    }
+    return drafts
+  }
+
+  write(key: string, text: string) {
+    const storage = this.storage
+    if (!storage) return
+    const item = prefix + key
+    try {
+      if (text) {
+        try {
+          storage.setItem(item, text)
+        } catch (error) {
+          if (!Object.hasOwn(this.legacy, key)) throw error
+          // Near quota, the store may fit the edit in place but not both copies.
+          this.saveLegacy(key, text)
+          storage.removeItem(item)
+          return
+        }
+      }
+      if (Object.hasOwn(this.legacy, key)) this.saveLegacy(key, '')
+      if (!text) storage.removeItem(item)
+    } catch {
+      // A quota failure must leave the in-memory draft usable.
+    }
+  }
+
+  private saveLegacy(key: string, text: string) {
+    const remaining = { ...this.legacy }
+    if (text) remaining[key] = text
+    else delete remaining[key]
+    if (Object.keys(remaining).length) this.storage!.setItem(legacyKey, JSON.stringify(remaining))
+    else this.storage!.removeItem(legacyKey)
+    this.legacy = remaining
+  }
+}
