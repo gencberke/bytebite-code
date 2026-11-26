@@ -30,8 +30,9 @@ nothing.
   while building.
 - **Two style guide rules may give way** (owner, 2026-11-26): the hammerhead is
   "still characters" drawn as text, and "nothing moves for decoration". Both
-  yield to the scene if it looks good and its cost is proven small. Until then
-  they stand.
+  yield to the scene if it looks good and its cost is proven small. "Nothing
+  moves for decoration" gave way to the scene with the go on movement
+  (2026-11-26, D-68).
 - **Movement follows the app's own Motion setting** (owner, 2026-11-26):
   Settings, Appearance, Motion, with System, Full and Reduced. No new setting.
 
@@ -256,6 +257,8 @@ owner was away, so these await the owner's look; nothing was turned on.
 - Typing and Session opening with the scene moving were not measured yet.
 - Recommendation for the owner's go or stop: if movement is wanted, 8 frames a
   second; otherwise the still scene, which costs nothing.
+- **The owner's go (2026-11-26): move at 8 frames a second** (D-68). Step 4
+  turned it on in New session the same day.
 
 ### Motion and the reader's settings
 
@@ -450,8 +453,8 @@ Still open, each asked where it comes up and not before:
 
 ## Implementation review
 
-- **State:** steps 2 and 5 are built; steps 6 to 8 are pending fixtures; step
-  3 is measured provisionally.
+- **State:** steps 2 to 5 are built (the scene moves at 8 frames a second
+  since the owner's go); steps 6 to 8 are pending fixtures.
 - **Last review:** three independent Codex passes (GPT-6.2 Sol, max effort) on
   the night of 2026-11-26, over every commit since 2026-11-25 13:34; reports in
   `artifacts/review/codex-2026-11-26/`. Pass 3's findings on the scene (it woke
@@ -459,7 +462,8 @@ Still open, each asked where it comes up and not before:
   setup kept its GL objects, the art slot changed height across the fallback)
   are fixed.
 - **Open findings:** none known on the scene. Native WebGL 2 on the oldest
-  supported macOS and the scene's cost while typing are unverified.
+  supported macOS and the moving scene's cost while typing and while a Session
+  opens are unverified.
 
 ## Next step
 
@@ -470,5 +474,7 @@ fallback. Steps 5 to 8 wait for the owner as pending fixtures: ByteBite's poses
 (`bytebite-poses.fixture.tsx`), the crew without Nori (`crew.fixture.tsx`), the
 first drawing surfaces (the `emptyWithDrawing`, `emptyPeriodWithDrawing` and
 `treeEmptyWithDrawing` states) and the icon drawn in characters at three
-densities (`icon-compositions.fixture.tsx`). Step 3's first numbers are above;
-the owner's go or stop on movement comes next, then step 4.
+densities (`icon-compositions.fixture.tsx`). Steps 3 and 4 are done: the owner
+said go, and New session's scene moves at 8 frames a second under the Motion
+setting. Its cost while typing and while a Session opens is measured next,
+when the owner allows a native run.

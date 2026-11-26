@@ -17,7 +17,7 @@ type NewSessionLaunchProps = {
   art?: ReactNode
   /**
    * What fills the canvas behind everything, given the greeting and composer to keep clear of.
-   * Defaults to the still ocean scene, or the glow and its dot grid where it cannot be drawn.
+   * Defaults to the ocean scene, moving under the Motion setting, or the glow and its dot grid where it cannot be drawn.
    */
   backdrop?: (quiet: RefObject<HTMLElement | null>) => ReactNode
 }
@@ -46,6 +46,7 @@ export function NewSessionLaunch({
           backdrop(quiet)
         ) : (
           <OceanScene
+            moving
             quiet={quiet}
             fallback={<div className="new-session-glow size-full" />}
             onFallbackChange={(showing) => setSceneDrawn(!showing)}

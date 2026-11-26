@@ -12,7 +12,7 @@ The system exists so that the next screen already looks like the rest without an
 2. **Tone before line.** Layers separate by a step of tone (chrome, panel, raised, inset), so the eye reads depth without counting boxes. A line appears only where tone cannot do the job ([Surfaces](#surfaces)).
 3. **Few values, used everywhere.** Four type sizes and two weights; three radii (plus `full` for pills and `xs` for small marks); spacing on the 4px grid; five control heights, with the palette's search field the one exception. Hierarchy comes from the text color steps and position, not from new sizes. A value the system lacks becomes a token, never a one-off.
 4. **The role decides the value.** A control's height, a surface's radius and a row's padding follow from what it is (a toolbar control, a surface, a list row), so neighbours line up on their own.
-5. **Truthful and calm.** Feedback matches real state and real duration; motion is short, has a purpose and honors reduced motion; nothing moves for decoration.
+5. **Truthful and calm.** Feedback matches real state and real duration; motion is short, has a purpose and honors reduced motion; nothing moves for decoration except the ocean scene (D-68).
 6. **Checked, not remembered.** `pnpm check:ui` enforces the mechanical part, a fixture shows each state in light and dark, and the [parity workflow](../workflows/ui-parity.md) compares the real app with it.
 
 ## Identity
@@ -31,7 +31,7 @@ One identity exception to "color is for state":
 The hammerhead has two monochrome forms. Both come from the silhouette in
 `scripts/hammerhead-sketches.mjs`, as selected in [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon).
 
-- New session shows the ocean scene (D-68): the water's light and the swimmers in characters on one canvas, quiet around the greeting and composer, still. Where WebGL 2 is missing, the text-colored glow and dot grid stand in. The Turn sketch stays the mark for First run.
+- New session shows the ocean scene (D-68): the water's light and the swimmers in characters on one canvas, quiet around the greeting and composer, moving at 8 frames a second under the Motion setting. Where WebGL 2 is missing, the text-colored glow and dot grid stand in. The Turn sketch stays the mark for First run.
 - The app icon uses the bolder Solid silhouette entering from the right. The eyes are cutouts in the foreground layer above a dark tile. On macOS, `node scripts/build-app-icon.mjs` uses Xcode to regenerate the tracked asset catalog, ICNS and PNG from the approved SVG layers. The bundle names the layered AppIcon catalog and the development host uses the static fallback.
 - A Project is marked by a monochrome folder in a secondary text step, open while its group shows its Sessions (after Codex, owner 2026-11-23); Projects carry no color or initials.
 

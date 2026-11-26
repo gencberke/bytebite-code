@@ -32,7 +32,10 @@ const WATER: Record<OceanWaterDensity, OceanWater> = {
 type OceanSceneProps = {
   /** Whether the scene moves. A still scene is drawn once and again only when it must be. */
   moving?: boolean
-  /** Frames a second while moving. Characters change in steps, so a low rate reads as intended. */
+  /**
+   * Frames a second while moving. Characters change in steps, so a low rate reads as intended; 8
+   * is the owner's choice from the release measurement (GEN-271, step 3).
+   */
   framesPerSecond?: number
   /**
    * Moves whatever the Motion setting and the window's focus are. Only for looking at the
@@ -397,7 +400,7 @@ function startOcean(
  */
 export function OceanScene({
   moving = false,
-  framesPerSecond = 12,
+  framesPerSecond = 8,
   always = false,
   water = 'medium',
   quiet,

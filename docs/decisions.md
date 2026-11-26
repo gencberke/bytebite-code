@@ -1516,14 +1516,19 @@ session canvas. Plan: [ByteBite's ASCII identity](plans/ascii-character-family.m
    scene alone.
 2. **Quiet around the work.** The scene keeps a quiet zone around the greeting
    and the composer, measured from their layout, so nothing swims under text.
-3. **Still until measured.** The scene is still, one of a few composed moments
-   per visit. Movement waits on the measurement and stop rule in the plan
-   (step 3) and, when on, follows the Motion setting.
+3. **Moving at 8 frames a second.** The scene starts from one of a few
+   composed moments per visit and moves at 8 frames a second, the owner's go
+   on 2026-11-26 after the release measurement (plan, step 3: +3.7% of one
+   core over the still scene, idle). It follows the Motion setting and rests
+   on its last frame while motion is reduced, the window is hidden or
+   unfocused, or the canvas is off screen. It is the one decorative motion
+   the style guide allows.
 4. **Color.** The water's light is a second identity exception to "color is
    for state", one token per theme used by the scene alone.
 5. **Fallback.** Where WebGL 2 is missing or its context cannot be restored,
    the D-57 glow and dot grid show instead.
 
 Why: the owner wanted ByteBite's world behind the empty session rather than a
-picture of it, and a still scene costs one draw per resize or theme change.
+picture of it. A still scene costs one draw per resize or theme change;
+moving at 8 frames a second was measured small enough to keep.
 

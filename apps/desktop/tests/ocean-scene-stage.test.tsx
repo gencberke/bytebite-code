@@ -197,3 +197,37 @@ test('a first draw that cannot make its glyph sheet shows the fallback', async (
     await scene.unmount()
   })
 })
+
+test('New session moves its scene at 8 frames a second, and holds it still under reduced motion', async (t) => {
+  await withStage(t, async (stage) => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { NewSessionLaunch } = await import('../src/components/new-session/new-session-launch')
+    document.hasFocus = () => true
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    const show = async () => {
+      await React.act(async () =>
+        root.render(<NewSessionLaunch location={{ kind: 'folder', path: '/tmp/x' }} composer={<textarea />} />)
+      )
+      await React.act(() => setImmediate())
+    }
+    const wait = (ms: number) => React.act(() => new Promise((resolve) => setTimeout(resolve, ms)))
+    await show()
+    await stage.resize()
+    assert.equal(stage.draws(), 2, 'the first frame')
+    await wait(1000)
+    const frames = (stage.draws() - 2) / 2
+    // A frame is a 125 ms timer and then the next display refresh: 12 a second would give 10 or more.
+    assert.ok(frames >= 5 && frames <= 8, `about 8 frames a second, saw ${frames}`)
+
+    // Reduced motion (Settings, Appearance, Motion) rests the scene on its last frame.
+    await React.act(async () => document.documentElement.setAttribute('data-motion', 'reduced'))
+    await wait(10)
+    const rested = stage.draws()
+    await wait(300)
+    assert.equal(stage.draws(), rested, 'a reduced-motion scene draws nothing more')
+    await React.act(async () => root.unmount())
+  })
+})
