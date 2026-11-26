@@ -239,8 +239,11 @@
   /* The ink of the ASCII hammerhead (ascii-art): dark glyphs read stronger on white. */
   --ascii-hero-mix: 10%;
   --ascii-mark-mix: 72%;
-  /* The light on the ocean scene's water (GEN-271): its one color, an identity exception. */
-  --ocean-water: #1a669e;
+  /*
+   * The light on the ocean scene's water (GEN-271): the text color in the neutral themes; the
+   * themes with a hue give it theirs below, an identity exception.
+   */
+  --ocean-water: var(--foreground);
   /*
    * Chart inks (the Usage page's series and token types): steps of the text color, so a chart
    * stays monochrome in every theme. The first is the text color itself.
@@ -358,7 +361,6 @@
   --chat-content-max-width: 46rem;
   --ascii-hero-mix: 14%;
   --ascii-mark-mix: 78%;
-  --ocean-water: #6bb3e6;
   --inset-mix: 5%;
   /*
    * Raised a clear step above the panel (#1b1b1b) and above an inset well on it (about #262626),
@@ -600,6 +602,15 @@
   --tint-surface: 0.01;
   --tint-text: 0.01;
 }
+:root[data-palette='cool'],
+:root[data-palette='midnight'] {
+  /* Cool and Midnight keep the scene's first blue. */
+  --ocean-water: #1a669e;
+}
+:root.dark[data-palette='cool'],
+:root.dark[data-palette='midnight'] {
+  --ocean-water: #6bb3e6;
+}
 :root[data-palette='cool'] {
   --tint-hue: 250;
   --tint-surface: 0.008;
@@ -631,6 +642,7 @@
   --text-link: oklch(76% 0.11 258);
 }
 :root[data-palette='forest'] {
+  --ocean-water: oklch(48% 0.11 155);
   --tint-hue: 152;
   --tint-surface: 0.01;
   --tint-text: 0.016;
@@ -638,6 +650,7 @@
   --text-link: oklch(46% 0.1 155);
 }
 :root.dark[data-palette='forest'] {
+  --ocean-water: oklch(74% 0.1 155);
   --tint-hue: 158;
   --tint-surface: 0.02;
   --tint-text: 0.012;

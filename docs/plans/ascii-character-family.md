@@ -134,11 +134,12 @@ The look pass (GEN-272) answered what was weak in the first prototype:
   the turtle whole in view and nothing within reach of another
   (`OCEAN_MOMENTS`). A visit picks one; moving starts from it. They were chosen
   for a window about New session's default size; other sizes are unchecked.
-- **Color.** The water's light is the `--ocean-water` token, one value for light
-  and one for dark, exposed as `--color-ocean-water`; it holds in Midnight and
-  Forest. On white the water steps back further than on black, so the animals
-  stay the subject. Graphite, meant as pure black and white, still gets the
-  blue: the owner's call.
+- **Color.** The water's light is the `--ocean-water` token, exposed as
+  `--color-ocean-water`, and follows the color theme (owner, 2026-11-26,
+  replacing the one blue for every theme): the text color in Neutral, Warm and
+  Graphite, the first blue in Cool and Midnight, green in Forest, each with a
+  light and a dark value. On white the water steps back further than on black,
+  so the animals stay the subject.
 - **Lifetime.** The scene is set up once for its canvas and a change of its
   props updates it in place; before, a change of props after the first draw left
   the canvas blank. It is sized in whole device pixels and refits when the

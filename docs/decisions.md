@@ -1523,8 +1523,10 @@ session canvas. Plan: [ByteBite's ASCII identity](plans/ascii-character-family.m
    on its last frame while motion is reduced, the window is hidden or
    unfocused, or the canvas is off screen. It is the one decorative motion
    the style guide allows.
-4. **Color.** The water's light is a second identity exception to "color is
-   for state", one token per theme used by the scene alone.
+4. **Color.** The water's light, `--ocean-water`, is used by the scene alone
+   and follows the color theme (owner, 2026-11-26): the text color in Neutral,
+   Warm and Graphite; blue in Cool and Midnight; green in Forest. The hued
+   themes are a second identity exception to "color is for state".
 5. **Fallback.** Where WebGL 2 is missing or its context cannot be restored,
    the D-57 glow and dot grid show instead.
 
