@@ -1,8 +1,9 @@
 use crate::background_task::TaskFrames;
 use serde_json::{Value, json};
 use sphyrna_provider::{
-    ProviderControl, RuntimeRegistry, background_task::BackgroundChannel,
-    execution::RuntimeActivity,
+    ProviderControl, RuntimeRegistry,
+    background_task::BackgroundChannel,
+    execution::{PromptReadiness, RuntimeActivity},
 };
 use sphyrna_runtime::{
     Input, Job, JsonlReadFailure, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
@@ -63,18 +64,20 @@ impl Runtime {
         &mut self,
         value: &Value,
         guard: Option<&sphyrna_provider::execution::PromptGuard>,
-    ) -> Result<bool, String> {
+    ) -> Result<PromptReadiness, String> {
         let line = encode_jsonl_line(value).map_err(|failure| match failure {
             JsonlWriteFailure::Encode(error) => error,
             _ => "Claude request exceeds 8 MiB".into(),
         })?;
         let input = self.input.as_mut().ok_or("Claude stdin closed")?;
-        if guard.is_some_and(|guard| !guard()) {
-            return Ok(false);
+        if let Some(readiness) = guard.map(|guard| guard())
+            && readiness != PromptReadiness::Ready
+        {
+            return Ok(readiness);
         }
         write_jsonl_line(input, &line)
             .await
-            .map(|()| true)
+            .map(|()| PromptReadiness::Ready)
             .map_err(|failure| match failure {
                 JsonlWriteFailure::Io(e) => {
                     self.transport_failed = true;

@@ -793,6 +793,9 @@ async fn main() {
                         let thread = p["threadId"].as_str().unwrap();
                         let thread_state = threads.get_mut(thread).expect("known thread");
                         thread_state.effective_settings = p.clone();
+                        while dir.join("hold-before-settings-ack").exists() {
+                            tokio::time::sleep(Duration::from_millis(10)).await;
+                        }
                         send(json!({"id":id,"result":{}})).await;
                         notify("thread/settings/updated",json!({"threadId":thread,"threadSettings":thread_state.effective_settings})).await;
                     },

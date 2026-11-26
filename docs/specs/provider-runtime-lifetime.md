@@ -252,6 +252,11 @@ changes them ([Session continuation](session-continuation.md),
    Codex.
 7. **One Codex runtime per provider instance.**
 
+When Stop wins before a provider takes the prompt for writing, the accepted
+message stays in history and the Turn settles as interrupted without sending
+a model prompt. Once the provider has taken the prompt, Stop uses its native
+interruption path.
+
 ### Slice 5 engine and host
 
 The engine and host expose task headers through `read_background_tasks` and

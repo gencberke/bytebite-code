@@ -74,7 +74,9 @@ impl TurnConnection {
     ) -> Result<bool, String> {
         match &mut self.transport {
             Transport::Dedicated(runtime) => {
-                if permit.is_some_and(|permit| !permit.claim()) {
+                if let Some(permit) = permit
+                    && !permit.claim()?
+                {
                     return Ok(false);
                 }
                 runtime.write(message).await.map(|_| true)
@@ -191,13 +193,39 @@ impl TurnConnection {
         params: Value,
         response_timeout: Duration,
     ) -> Result<Value, String> {
-        let guarded = matches!(
-            method,
-            "thread/start" | "thread/settings/update" | "turn/start"
-        ) || (method == "thread/resume" && params.get("cwd").is_some());
+        self.rpc_if_permitted(id, method, params, response_timeout)
+            .await?
+            .ok_or_else(|| {
+                "The provider changed before this Turn could start. Send the message again.".into()
+            })
+    }
+
+    /// A Stop that wins at the writer withholds the prompt even when settings
+    /// or the shared connection took time after the user pressed Stop.
+    pub async fn start_prompt(&mut self, params: Value) -> Result<Option<Value>, String> {
+        self.rpc_if_permitted(
+            "sphyrna:turn",
+            "turn/start",
+            params,
+            Duration::from_secs(15),
+        )
+        .await
+    }
+
+    async fn rpc_if_permitted(
+        &mut self,
+        id: &str,
+        method: &str,
+        params: Value,
+        response_timeout: Duration,
+    ) -> Result<Option<Value>, String> {
+        let preparing = matches!(method, "thread/start" | "thread/settings/update")
+            || (method == "thread/resume" && params.get("cwd").is_some());
         let request = json!({"id": id, "method": method, "params": params});
-        let permit = if guarded {
+        let permit = if method == "turn/start" {
             self.prompt_guard.clone().map(WritePermit::Prompt)
+        } else if preparing {
+            self.prompt_guard.clone().map(WritePermit::Prepare)
         } else {
             None
         };
@@ -207,8 +235,10 @@ impl TurnConnection {
                 .write_guarded(&request, permit)
                 .await?
                 .then(|| id.into()),
-        }
-        .ok_or("The provider changed before this Turn could start. Send the message again.")?;
+        };
+        let Some(wire_id) = wire_id else {
+            return Ok(None);
+        };
         timeout(response_timeout, async {
             loop {
                 let (mut message, bytes) = self.read_frame(method == "turn/start").await?;
@@ -219,7 +249,7 @@ impl TurnConnection {
                         }
                         return message
                             .get_mut("result")
-                            .map(Value::take)
+                            .map(|result| Some(result.take()))
                             .ok_or_else(|| format!("Codex {method}: response has no result"));
                     }
                     if synchronous_reply(&message) {

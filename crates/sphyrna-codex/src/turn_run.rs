@@ -79,7 +79,8 @@ pub(crate) async fn drive(
     let policy = ModePolicy::for_id(&modes.runtime_mode)?;
     let prepare = start_turn(runtime, thread, request, &modes, policy);
     let startup = match startup_control.wait(prepare, controls, events).await {
-        Ok(Some(startup)) => startup,
+        Ok(Some(Some(startup))) => startup,
+        Ok(Some(None)) => return Ok(Some(Outcome::Interrupted.into())),
         Ok(None) => return Ok(None),
         Err(message)
             if startup_control.stop_deadline.is_some()
@@ -249,7 +250,7 @@ async fn start_turn(
     request: &TurnRequest,
     modes: &WorkModes,
     policy: ModePolicy,
-) -> Result<Startup, String> {
+) -> Result<Option<Startup>, String> {
     let thread_id = &thread.id;
     // A matching resume response proves the mode already effective on this
     // exact thread; stale pre-turn notifications do not acknowledge this Turn.
@@ -347,18 +348,20 @@ async fn start_turn(
         &request.text,
         &request.attachments,
     ));
-    let turn = runtime.rpc("sphyrna:turn", "turn/start", params).await?;
+    let Some(turn) = runtime.start_prompt(params).await? else {
+        return Ok(None);
+    };
     if runtime.shared() && turn["turn"]["status"] != "inProgress" {
         return Err("Codex did not confirm a live Turn".into());
     }
-    Ok(Startup {
+    Ok(Some(Startup {
         thread_id: thread_id.clone(),
         turn_id: str_field(&turn["turn"], "id")?.to_string(),
         turn_live: turn["turn"]["status"] == "inProgress",
         confirmed_sandbox,
         requested_settings,
         predecessor,
-    })
+    }))
 }
 
 pub(crate) fn confirms_settings(
