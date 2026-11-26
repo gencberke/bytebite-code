@@ -875,3 +875,36 @@ and release performance still need their own evidence.
   Still over budget, as before: the streaming settle frame (317–318 ms
   median, GEN-179) and WebContent memory after a 5 MiB output at 2.4 times
   its start (GEN-35).
+
+## Release 0.1.10
+
+Compare the last committed 0.1.9 app with the local candidate on the same Mac.
+Exercise startup, idle, navigation, workspace previews, Usage, conversation history
+and provider controls. Use scripted providers for call counts. Preserve the existing
+layout. Fix reproducible failures and compare the same input on both revisions.
+The combined quick check, affected native flows and the signed package complete
+the technical gate. Physical interaction and owner acceptance remain separate.
+
+The provider writer now rechecks a pending Stop before sending conversation input.
+The regressions count requests received by each scripted peer. The timeline keeps
+a folded tool group in place, loads the bounded window around an inspector task,
+and carries the visible live reply across the inline preview limit as fragments
+arrive. Compare the working reply's rendered text before settlement as well as its
+longest frame. Draft edits persist per target. The workspace and Usage sources
+give visible reads priority and release stale results. The draft canvas stops
+drawing under Settings, and source and diff rendering load on first use.
+
+In the native release build, opening Settings over a draft submitted 32 WebGL
+draw calls in two seconds on 0.1.9 and zero after the fix. For 256 KiB arriving
+in 4,096 fragments, two of three instrumented 0.1.9 runs still showed just the
+first 22 characters before settlement. All 5 final candidate runs showed at
+least 245,838 live characters. The median longest frame over five runs was
+142 ms on 0.1.9 and 35 ms on the candidate.
+
+Leaving and reselecting the same working Session exposed a second case. Before
+the bounded live-prefix read, all 13 samples in each of two runs were blank for
+more than three seconds. After the fix the first sample already showed at least
+52,622 characters at 131–165 ms in three runs and continued growing before
+settlement. The 5 MiB output check returned the DOM and charged history bytes
+to their starting counts. After 60 seconds its WebContent RSS was 1.32 times its
+start against a 1.10 target (GEN-35).

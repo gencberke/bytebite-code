@@ -214,7 +214,7 @@ export function buildExecutionPlan(options) {
         evidenceTier: 'logic',
         opensWindow: false,
         command: process.execPath,
-        args: ['--import', './tests/runaway-guard.mjs', '--test', ...files],
+        args: ['--import', './tests/runaway-guard.mjs', '--test', '--test-concurrency=1', ...files],
         cwd: '.',
         description: `${files.length} app logic test file(s)`
       })
@@ -243,6 +243,7 @@ export function buildExecutionPlan(options) {
           '--import',
           '../../tests/runaway-guard.mjs',
           '--test',
+          '--test-concurrency=1',
           '--test-timeout=30000',
           '--test-force-exit',
           ...desktopRelative
@@ -263,7 +264,7 @@ export function buildExecutionPlan(options) {
         evidenceTier: 'tooling',
         opensWindow: false,
         command: process.execPath,
-        args: ['--import', './tests/runaway-guard.mjs', '--test', ...files],
+        args: ['--import', './tests/runaway-guard.mjs', '--test', '--test-concurrency=1', ...files],
         cwd: '.',
         description: `${files.length} tooling & integrity test file(s)`
       })
