@@ -92,6 +92,23 @@ const samples: Record<string, string> = {
     '',
     '[^1]: A footnote with `code`.'
   ].join('\n'),
+  plainParagraphs: [
+    '\uFEFFEscaped \\*stars\\* and \\<script>, &amp; &quot; &#60;, emoji 🙂 and an interior \uFEFF.',
+    '',
+    'Plain text before an autolink: https://example.com or www.example.org, and someone@example.com.',
+    '',
+    'First line',
+    'then a soft line break.',
+    '',
+    'An explicit break.  ',
+    'The next line.',
+    '',
+    '> Quoted plain text.',
+    '',
+    '- Plain list item.',
+    '',
+    'Last plain paragraph.'
+  ].join('\r\n'),
   lateDefinition: ['Before [x].', '', 'More text.', '', '> quoted [x]', '', '[x]: https://example.com/x'].join('\n')
 }
 
@@ -154,6 +171,15 @@ test('streamed Markdown renders the same DOM as the whole document, while stream
         })
       }
     }
+    const root = createRoot(blocksContainer)
+    const reply = (text: string) => <ChatMarkdown text={text} streaming />
+    await React.act(async () => root.render(reply('Visit')))
+    const paragraph = blocksContainer.querySelector('p')
+    assert.ok(paragraph)
+    await React.act(async () => root.render(reply('Visit https://example.com')))
+    assert.equal(blocksContainer.querySelector('p'), paragraph, 'an appended autolink preserves the current paragraph')
+    assert.equal(paragraph.querySelector('a')?.getAttribute('href'), 'https://example.com')
+    await React.act(async () => root.unmount())
   } finally {
     for (const [name, descriptor] of saved) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor)
