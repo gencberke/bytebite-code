@@ -185,6 +185,12 @@ An inline preview is already the prefix range of that same revision; a head
 chunk replaces/merges overlapping bytes and is never concatenated after the
 preview as duplicate text.
 
+An unfinished assistant message can opt into `livePrefix {byteOffset}`. The
+engine authenticates the requested byte length against the live message's append
+lineage and reads that exact revision's bounded prefix even if newer fragments
+have arrived. A replacement, trim or retired live body invalidates the old
+revision. Other text reads retain exact revision and cursor matching.
+
 Initial engineering budgets, enforced by the engine and verified by encoding
 tests (not user settings):
 
@@ -219,7 +225,16 @@ requires updated contract tests/evidence, not a new user-facing setting.
 The history foundation's ordinary-content path hands complete messages and command output from
 read chunks to one materialized lease owner, including while work is active.
 Redundant chunks retire without removing the descriptor/revision fence; complete
-previews already charged to a descriptor page do not allocate another lease.
+previews already charged to a descriptor page skip the lease for settled content
+and metadata. A mounted live message keeps a charged lease for its complete
+inline body so it can cross the preview boundary by applying validated appends
+without waiting for a paged read.
+When a message is first opened after it has outgrown its preview, construction
+reads share the usual read pool and budget. A matching append keeps those reads
+valid and retains its new tail in disjoint charged ranges. The mounted display
+publishes only after the preview and ranges cover an exact revision, then applies
+subsequent appends to the complete body. Replacement, sequence gaps and closing
+the view retire unfinished construction.
 Chunk validation reuses a bounded UTF-8 buffer. Cache admission uses validated byte
 lengths and exact JSON escape charges without allocating a second serialized body.
 Single-body changes charge the difference for that body before publishing it.
@@ -277,6 +292,10 @@ new terminal suffix in the same pass while existing blocks keep their positions.
 Cross-block references still use a whole-document parse (GEN-179).
 Each layout settle uses the same scroll geometry to classify movement and
 follow the end. Following a viewport already at the end needs no scroll call.
+After a reader scrolls up, moving down to the edge of an intermediate page keeps
+the same reading anchor while more Turns or nearby calls in expanded live Work
+load. Reaching the latest loaded history with no visible continuation resumes
+following. Jump to latest and sending a message return to the live end directly.
 Measured offscreen paragraph heights are cleared when the reply width or text
 typography changes.
 Turn duration ticks update the bar that displays elapsed time. A recorded

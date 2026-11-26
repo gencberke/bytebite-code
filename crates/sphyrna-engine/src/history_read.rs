@@ -1365,7 +1365,8 @@ impl HistoryStore {
                 let start = self.boundary(session, &collection, &cursor)?;
                 (start, total.min(start.saturating_add(CHUNK_BYTES as u64)))
             }
-            HistoryTextWindow::Around { byte_offset } => {
+            HistoryTextWindow::Around { byte_offset }
+            | HistoryTextWindow::LivePrefix { byte_offset } => {
                 if byte_offset.is_empty()
                     || byte_offset.len() > 20
                     || !byte_offset.bytes().all(|byte| byte.is_ascii_digit())
@@ -1521,7 +1522,8 @@ impl HistoryStore {
                 let start = self.boundary(session, &collection, &cursor)?;
                 (start, total.min(start.saturating_add(CHUNK_BYTES as u64)))
             }
-            HistoryTextWindow::Around { byte_offset } => {
+            HistoryTextWindow::Around { byte_offset }
+            | HistoryTextWindow::LivePrefix { byte_offset } => {
                 if byte_offset.is_empty()
                     || byte_offset.len() > 20
                     || !byte_offset.bytes().all(|byte| byte.is_ascii_digit())

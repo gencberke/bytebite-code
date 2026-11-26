@@ -4,7 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import { SessionHistoryState } from '../../apps/desktop/src/app/session-history-state.ts'
 import { selectOrdinaryText } from '../../apps/desktop/src/app/history-text-residency.ts'
 import { partialWire } from './wire-fixture.ts'
-import { historyItem } from './scripted-engine-connection.ts'
+import { gate, historyItem } from './scripted-engine-connection.ts'
 import { ScriptedHistoryReader } from './scripted-history-reader.ts'
 /** @import { AcceptedTextLineage } from '../../apps/desktop/src/app/history-text-residency.ts' */
 /** @import { HistoryTextRef } from '../../apps/desktop/src/generated/contracts.ts' */
@@ -77,6 +77,114 @@ test('shared leases reconstruct multichunk UTF-8 text and release the shared bud
   assert.equal(b.read().text, undefined)
   assert.deepEqual(f.budget.usage(), before)
   f.view.close()
+})
+
+test('a late-mounted assistant reply fills its live body while every read overlaps an append', async () => {
+  const f = await fixture('α😀Z'.repeat(23000))
+  let value = await f.descriptor()
+  let sequence = 1
+  let reads = 0
+  const append = (fragment) => {
+    const previousRevision = value.textRef.revision
+    f.item.text += fragment
+    value = f.reader.value(value.textRef.id)
+    f.view.event(++sequence, {
+      kind: 'contentAppended',
+      sessionId: f.item.sessionId,
+      itemId: f.item.id,
+      field: 'text',
+      previousRevision,
+      value,
+      fragment,
+      trimStartBytes: 0,
+      outputDroppedBytes: null
+    })
+  }
+  f.reader.text = async (sessionId, textRef, window) => {
+    const body = Buffer.from(f.item.text)
+    assert.deepEqual(textRef, value.textRef, 'each request starts at a known revision')
+    if (++reads > 4) throw new Error('The live body kept restarting from the head')
+    await setImmediate()
+    append(` after read ${reads} 😀`)
+    if (window.kind !== 'livePrefix') throw new Error('History text has changed')
+    const start = Number(window.byteOffset)
+    let end = Math.min(start + 64 * 1024, body.length)
+    while (end < body.length && (body[end] & 0xc0) === 0x80) end--
+    return {
+      epoch: f.reader.epoch,
+      sequence,
+      sessionId,
+      textRef,
+      startByte: String(start),
+      endByte: String(end),
+      totalBytes: String(body.length),
+      text: body.subarray(start, end).toString(),
+      beforeCursor: null,
+      afterCursor: null,
+      hasEarlier: start > 0,
+      hasLater: end < body.length
+    }
+  }
+  const ranges = []
+  const unsubscribe = f.view.subscribeText(value.textRef.id, () => {
+    ranges.push(f.view.text.chunks(value.textRef).map(({ startByte, endByte }) => [Number(startByte), Number(endByte)]))
+  })
+  const lease = f.view.ordinaryText.acquire(value, sequence, false, true)
+  try {
+    const shown = await settled(lease)
+    assert.equal(shown.error, undefined)
+    assert.ok(shown.text === f.item.text, 'the entire active body includes all appends during construction')
+    assert.equal(shown.revision, value.textRef.revision)
+    assert.equal(reads, 3)
+    for (const snapshot of ranges) {
+      snapshot.sort((a, b) => a[0] - b[0])
+      assert.ok(
+        snapshot.every(([start, end], index) => end - start <= 64 * 1024 && (!index || start >= snapshot[index - 1][1]))
+      )
+    }
+    assert.deepEqual(f.view.text.chunks(value.textRef), [], 'ready text retires the construction ranges')
+    append(' remains live')
+    assert.ok(lease.read().text === f.item.text, 'the next append advances the verified ready body')
+    assert.equal(reads, 3)
+  } finally {
+    unsubscribe()
+    lease.close()
+    f.view.close()
+  }
+  assert.deepEqual(f.budget.usage(), { bytes: 0, entries: 0 })
+})
+
+test('a replacement hides a previously requested live prefix even if its exact read returns', async () => {
+  const f = await fixture('old α😀'.repeat(400))
+  const value = await f.descriptor()
+  const actualRead = f.reader.text.bind(f.reader)
+  const delayedResponse = await actualRead(f.item.sessionId, value.textRef, { kind: 'around', byteOffset: '0' })
+  const delayed = gate()
+  const started = gate()
+  f.reader.text = (sessionId, ref, window) => {
+    if (ref.revision !== value.textRef.revision) return actualRead(sessionId, ref, window)
+    started.release()
+    return delayed.promise.then(() => delayedResponse)
+  }
+  const lease = f.view.ordinaryText.acquire(value, 1, false, true)
+  try {
+    await started.promise
+    f.item.text = 'new Z😀'.repeat(400)
+    const replacement = await f.descriptor()
+    f.view.text.refresh(replacement, 2)
+    const shown = await settled(lease)
+    assert.equal(shown.text, f.item.text)
+    delayed.release()
+    await setImmediate()
+    assert.equal(lease.read().text, f.item.text)
+    assert.equal(lease.read().revision, replacement.textRef.revision)
+    assert.equal(f.view.text.usage().pending, 0)
+    assert.deepEqual(f.view.text.chunks(replacement.textRef), [])
+  } finally {
+    lease.close()
+    f.view.close()
+  }
+  assert.deepEqual(f.budget.usage(), { bytes: 0, entries: 0 })
 })
 
 test('settled reconstruction and live trim preserve literal byte-order marks', async () => {

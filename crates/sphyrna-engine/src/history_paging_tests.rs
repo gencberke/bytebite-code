@@ -5435,6 +5435,112 @@ fn b2_assistant_text_fragments_are_bounded_and_complete_with_new_revision() {
     );
 }
 
+#[test]
+fn live_assistant_prefix_reads_remain_exact_until_replacement() {
+    let (_dir, engine, session, turn_id) = live_engine_fixture();
+    let reference = "live-reply";
+    let text = "α😀Z".repeat(23_000);
+    let update = |text: String, completed| ProviderEvent::ItemUpdated {
+        completed,
+        reference: reference.into(),
+        item_kind: ItemKind::AssistantMessage,
+        text,
+        work: None,
+    };
+    let value = || {
+        engine
+            .read_turn_items(
+                &session,
+                &turn_id,
+                HistoryItemCollection::All,
+                HistoryWindow::Latest,
+            )
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|item| item.kind == ItemKind::AssistantMessage)
+            .unwrap()
+            .text
+    };
+    engine.ingest(&session, &turn_id, update(text.clone(), false));
+    let old = value().text_ref;
+    let window = |offset: usize| HistoryTextWindow::LivePrefix {
+        byte_offset: offset.to_string(),
+    };
+    let mut reconstructed = String::new();
+    let mut reads = 0;
+    while reconstructed.len() < text.len() {
+        engine.ingest(
+            &session,
+            &turn_id,
+            ProviderEvent::ItemDelta {
+                reference: reference.into(),
+                item_kind: ItemKind::AssistantMessage,
+                text: " additional 😀".into(),
+            },
+        );
+        let chunk = engine
+            .read_history_text(&session, old.clone(), window(reconstructed.len()))
+            .unwrap();
+        assert_eq!(chunk.text_ref, old);
+        assert_eq!(chunk.total_bytes, text.len().to_string());
+        assert_eq!(chunk.start_byte, reconstructed.len().to_string());
+        assert!(!chunk.text.is_empty() && chunk.text.len() <= 64 * 1024);
+        reconstructed.push_str(&chunk.text);
+        assert_eq!(chunk.end_byte, reconstructed.len().to_string());
+        reads += 1;
+    }
+    assert_eq!(reads, 3);
+    assert_eq!(reconstructed, text);
+    assert_eq!(
+        engine
+            .read_history_text(&session, old.clone(), HistoryTextWindow::Head)
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent
+    );
+
+    let current = value();
+    let (epoch, token) = old.revision.split_once(':').unwrap();
+    let (_, check) = token.split_once(':').unwrap();
+    let mut altered = old.clone();
+    altered.revision = format!("{epoch}:0:{check}");
+    assert_eq!(
+        engine
+            .read_history_text(&session, altered, window(0))
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent
+    );
+
+    let replacement = "r".repeat(current.byte_length.parse().unwrap());
+    engine.ingest(&session, &turn_id, update(replacement, false));
+    assert_eq!(
+        engine
+            .read_history_text(&session, old, window(0))
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent
+    );
+    assert_eq!(
+        engine
+            .read_history_text(&session, current.text_ref, window(0))
+            .unwrap_err()
+            .code,
+        HistoryReadErrorCode::StaleContent
+    );
+
+    engine.ingest(&session, &turn_id, update("saved α😀".into(), true));
+    let saved = value().text_ref;
+    assert_eq!(
+        engine
+            .read_history_text(&session, saved, window(0))
+            .unwrap()
+            .text,
+        "saved α😀"
+    );
+}
+
 /// Completing with exactly the streamed text links the completed revision to the live one, so
 /// a client holding the live body keeps it (GEN-178); different text stays a replacement.
 #[test]

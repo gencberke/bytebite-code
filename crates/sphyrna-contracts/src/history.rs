@@ -31,6 +31,7 @@ pub enum HistoryTextWindow {
     Before { cursor: String },
     After { cursor: String },
     Around { byte_offset: String },
+    LivePrefix { byte_offset: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

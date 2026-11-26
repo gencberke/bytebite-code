@@ -401,7 +401,10 @@ impl State {
                 match field {
                     ContentField::Text => {
                         item.text.push_str(fragment);
-                        revisions.text = id();
+                        revisions.append_text(
+                            item.text.len(),
+                            !fragment.is_empty() && *trim_start_bytes == 0,
+                        );
                     }
                     ContentField::Output => {
                         if let Some(work) = &mut item.work {

@@ -173,7 +173,10 @@ fn append_piece(
     match field {
         ContentField::Text => {
             live.item.text.push_str(&fragment);
-            live.revisions.text = id();
+            live.revisions.append_text(
+                live.item.text.len(),
+                !fragment.is_empty() && trim_start_bytes == 0,
+            );
         }
         ContentField::Output => {
             let work = live.item.work.as_mut().ok_or("Live work is missing")?;
@@ -386,7 +389,7 @@ pub(super) fn prepare(
                     .map_err(|error| error.message)?;
                 let key = (session_id.clone(), item.id.clone());
                 if !item.completed {
-                    let mut revisions = LiveRevisions::new();
+                    let mut revisions = LiveRevisions::new(item);
                     // The live file revision also fences the file list, so it
                     // changes only with the changes themselves.
                     if let Some(session) = state.sessions.get(session_id)

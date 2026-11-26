@@ -2,7 +2,8 @@ use super::{live_output::LiveOutputTail, session_preview};
 use sphyrna_contracts::{
     ApprovalRequest, HistoryItem, Item, ItemKind, Session, SessionSummary, Turn,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::RandomState};
+use std::hash::BuildHasher;
 
 /// Live indexing is local to a Session. Provider references are scoped by Turn.
 pub(super) struct SessionState {
@@ -23,16 +24,46 @@ pub(super) struct SessionState {
 #[derive(Clone)]
 pub(super) struct LiveRevisions {
     pub text: String,
+    text_prefix_key: Option<RandomState>,
     pub output: String,
     pub files: String,
 }
 impl LiveRevisions {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(item: &Item) -> Self {
+        let text_prefix_key = (item.kind == ItemKind::AssistantMessage).then(RandomState::new);
+        let text = Self::text_revision(text_prefix_key.as_ref(), item.text.len());
         Self {
-            text: uuid::Uuid::new_v4().to_string(),
+            text,
+            text_prefix_key,
             output: uuid::Uuid::new_v4().to_string(),
             files: uuid::Uuid::new_v4().to_string(),
         }
+    }
+
+    fn text_revision(key: Option<&RandomState>, byte_length: usize) -> String {
+        match key {
+            Some(key) => format!("{byte_length}:{:016x}", key.hash_one(byte_length)),
+            None => uuid::Uuid::new_v4().to_string(),
+        }
+    }
+
+    pub(super) fn append_text(&mut self, byte_length: usize, append_only: bool) {
+        if !append_only && self.text_prefix_key.is_some() {
+            self.text_prefix_key = Some(RandomState::new());
+        }
+        self.text = Self::text_revision(self.text_prefix_key.as_ref(), byte_length);
+    }
+
+    /// Authenticate the old byte length within this Item's uninterrupted append lineage.
+    /// A replacement retires the key. No older body or revision needs to be retained.
+    pub(super) fn text_prefix<'a>(&self, revision: &str, text: &'a str) -> Option<&'a str> {
+        let key = self.text_prefix_key.as_ref()?;
+        let (length, _) = revision.split_once(':')?;
+        let byte_length = length.parse().ok()?;
+        if Self::text_revision(Some(key), byte_length) != revision {
+            return None;
+        }
+        text.get(..byte_length)
     }
 }
 impl SessionState {
@@ -112,7 +143,7 @@ impl SessionState {
             self.live_outputs.remove(&item.id);
         } else {
             self.live_revisions
-                .insert(item.id.clone(), LiveRevisions::new());
+                .insert(item.id.clone(), LiveRevisions::new(item));
             if let Some(work) = &item.work {
                 self.live_outputs.insert(
                     item.id.clone(),
