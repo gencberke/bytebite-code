@@ -1,6 +1,6 @@
 # Branch switching
 
-Status: implemented (D-65, [GEN-263](https://linear.app/gencberke/issue/GEN-263)); reviewed twice on 2026-11-26 (Codex passes 1 and 2), findings fixed
+Status: implemented (D-65, [GEN-263](https://linear.app/gencberke/issue/GEN-263)); reviewed three times on 2026-11-26 (Codex passes 1 to 3), findings fixed
 Upstream reference (read-only): T3 Code, `apps/web/src/components/BranchToolbarBranchSelector.tsx`,
 `BranchPicker.tsx`, `apps/server/src/vcs/GitVcsDriverCore.ts` (`switchRef`)
 
@@ -32,7 +32,8 @@ stashing, and watching HEAD for changes made outside the app.
   switch was chosen in, carried on the first request and the confirmed one.
 - **Branch switch outcome**: `switched` with the new `WorkspaceCheckout`;
   `needsConfirmation` with the titles of the other Sessions working in that
-  folder; `refused` with a message (Git's own message when Git refused).
+  folder; `refused` with a message (Git's own message when Git refused);
+  `interrupted` with a message when the checkout began but did not finish.
 
 ## Rules
 
@@ -45,13 +46,15 @@ stashing, and watching HEAD for changes made outside the app.
 | The workspace folder is missing, or a symlink now stands at its path | `refused` ("Workspace folder is unavailable."); Git never runs through a link. |
 | Branch name starts with `-`, or `git check-ref-format --branch` rejects it | `refused`, nothing runs. |
 | `create` and the name already exists | `refused` ("A branch named … already exists"). |
-| A draft switch whose `expectedDraftRevision` is not the current draft's (the draft moved to another Project or folder while a confirmation was open, or while the switch was being prepared) | `refused` before any checkout runs: the engine checks the revision when it claims the checkout and again immediately before Git switches. The UI dismisses a pending confirmation when the draft's target changes and ignores a `needsConfirmation` that arrives for a draft target it has since left. A Session switch carries no revision. |
+| A draft switch whose `expectedDraftRevision` is not the current draft's (the draft moved to another Project or folder while a confirmation was open, or while the switch was being prepared) | `refused` before any checkout runs: the engine checks the revision when it claims the checkout and again in its final serialized step, after its last Git probe, with nothing blocking between that step and Git starting. The UI dismisses a pending confirmation when the draft's target changes and ignores any reply (`switched`, `refused`, `interrupted` or `needsConfirmation`) that arrives for a draft target it has since left; after the switch it checks again that the draft is the one the message was sent from before it sends. A Session switch carries no revision. |
 | Not `create` and no local branch has the name | `refused` ("No local branch named …"); Git would otherwise detach onto a tag or commit, or track a remote branch. |
 | Branch is checked out in another worktree | Listed with that worktree and not selectable. |
 | Branch is already current | No checkout runs; `switched` with the unchanged checkout. |
 | Git refuses (uncommitted changes would be overwritten, locks, …) | `refused` with Git's message; nothing is stashed or forced. |
-| The checkout is still running after 2 minutes (a hung filter, say) | Git's process group gets SIGTERM, so Git removes its own lock files; it is never killed outright. When Git has exited: `refused` ("Git did not finish switching branch in 2 minutes and was stopped. The working tree may be partly switched; check `git status`."). |
-| The workspace is a submodule (its `.git` file points under the superproject's `.git/modules/`) | Listed and switched like any worktree when the module's `core.worktree` (or, without one, the modules layout) names this folder; a copy of the folder whose module serves the original is refused. |
+| The checkout is still running after 2 minutes (a hung filter, say) | Git's process group gets SIGTERM, so Git removes its own lock files; it is never killed outright. When Git exits within 10 seconds: `interrupted` ("Git did not finish switching branch in 2 minutes and was stopped. The working tree may be partly switched; check `git status`."). |
+| Git is still running 10 seconds after SIGTERM | `interrupted` ("… did not stop when asked. The checkout's state is unknown; no new work starts in it until Git exits."). The switch reports at once; the checkout stays claimed until Git exits, so sends and first messages there are refused and queue heads wait meanwhile. |
+| After `interrupted` | Files and Changes of every Session in the worktree are refreshed (`checkoutSwitched`), and again once a still-running Git exits. Waiting queue heads in the worktree are paused ("A branch switch was interrupted, so this checkout may be partly switched. Check its files, then resume the queue.") and start only when the user resumes them. The picker or composer shows the message. |
+| The workspace's `.git` file points at an external Git directory | Classified by what that directory holds, never by the names of the folders it lies in: with a `commondir` file it is a linked worktree, whose `gitdir` backlink must name this folder's `.git`; without one it is its own repository (a submodule's), whose `core.worktree` (read with Git's config syntax: quotes, escapes, inline `#`/`;` comments, whitespace), or without one the `.git/modules/` layout, must name this folder. Such a folder is listed and switched like any worktree; a copy whose metadata serves the original is refused. |
 | Success | `switched`; the composer label, the Session inspector and New session show the new branch. |
 
 After `switched`, the engine updates the draft when its folder lies in the
@@ -73,13 +76,25 @@ off): list `git for-each-ref --sort=-committerdate
 that shares a tag's name keeps its literal name; switch
 `git checkout <name> --`; create `git checkout -b <name>`. Probes time out after
 5 seconds. The checkout runs in its own process group and is only ever asked
-to stop (SIGTERM, after 2 minutes), never killed while it rewrites files; its
-output is read only while Git runs, so a filter's descendant that keeps a pipe
-open after Git exits holds nothing. Every command, the checkout included, pins
-`GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` to directories validated as
-pointing back to the workspace's worktree; a copied linked worktree or
-submodule whose metadata points elsewhere is refused. The composer's checkout
-label and the Files reader apply the same rule, so such a copy shows no label.
+to stop (SIGTERM, after 2 minutes), never killed while it rewrites files. The
+switch only ever waits for Git's exit, each wait bounded: up to the limit,
+then up to 10 seconds after SIGTERM, after which a Git still alive is left to
+a background waiter that holds the claim. Its stdout and stderr are drained on
+reader threads that keep at most their caps and discard the rest, so Git never
+blocks on a full pipe; once Git exits they are given one second, and a reader
+whose pipe a filter's descendant still holds is left behind. Every command,
+the checkout included, starts in the worktree root's opened descriptor and
+pins `GIT_DIR`, `GIT_COMMON_DIR` and `GIT_WORK_TREE` to directories validated
+as pointing back to the workspace's worktree; a copied linked worktree or
+submodule whose metadata points elsewhere is refused. An ordinary
+repository's are named relative to that descriptor (`.git` and `.`), so a
+root replaced after it was opened lends Git none of its metadata. A linked
+worktree's or submodule's administrative directory lies elsewhere and is
+named by its absolute path; its identity is checked again just before Git
+starts, which leaves a window of one process spawn in which a replaced
+administrative directory could still be used. The composer's checkout label,
+the branch list and the Files reader apply the same rule, so such a copy shows
+no label.
 
 All Git I/O runs outside the engine state lock; the engine resolves the
 target's workspace first and checks that it has not changed before it reports.
@@ -87,12 +102,15 @@ It opens the workspace folder once, without following links, and asks Git for
 its worktree root. The root is reached from that opened folder's descriptor
 (walking `..`) and accepted only when the root's path still names that same
 directory, so a folder replaced in between binds nothing; the same identity is
-checked again just before Git switches. Before claiming, the engine runs the
+checked again just before Git starts. Before claiming, the engine runs the
 checks that change nothing and works out which saved Session folders lie in
 the worktree, without running Git per Session. It then claims the root under
 the lock (rechecking that the target's own Turn is idle); Git runs in the
-folder opened then. The claim is held until Git has exited and released when
-the switch reports, fails or panics.
+folder opened then. Every blocking probe, the last check that the branch
+still exists included, runs before the final serialized step, which rechecks
+the draft revision, makes open change windows unavailable and admits the
+checkout. The claim is held until Git has exited and released when the switch
+reports, fails or panics, or, for a Git still running, when it exits.
 
 ## New session
 
@@ -123,17 +141,24 @@ to the label.
   workspace replaced by a symlink to another repository (refused, untouched),
   a folder replaced after Git named its root (refused, neither switched), a
   filter child that outlives Git (the switch returns at once), a hung filter
-  (stopped at the limit, reported, no lock left), a submodule (switches) and a
-  copy of it (refused, no label).
+  (stopped at the limit, `interrupted`, no lock left), a root replaced just
+  before Git starts (the replacement keeps its branch), a submodule (switches),
+  a submodule under a folder named `worktrees` with a quoted, commented
+  `core.worktree` (label, list and switch), and a copy of a submodule (refused,
+  no label). Supervisor: a Git double that ignores SIGTERM is handed back
+  running within the limits and its waiter returns only once it exits; busy
+  pipes held by descendants never hold the supervisor.
 - Engine: refusal while the own Turn works, also when it starts while the
   switch opens the checkout; `needsConfirmation` while another Session in the
   same worktree works (at its root or in a subfolder, not in a nested linked
   worktree) and `switched` once confirmed; no send, first message or queue head
-  starts while the switch runs, and the queue head starts after it; the draft's
-  checkout follows a switch; a draft that moves on after the claim switches
-  nothing; idle Sessions in the worktree start no Git process; picking the
+  starts while the switch runs, and the queue head starts after it; an
+  interrupted checkout refreshes the worktree's Sessions and pauses a queue
+  head that waited; the draft's checkout follows a switch; a draft that moves
+  on after the claim or during the last probe switches nothing; idle Sessions in the worktree start no Git process; picking the
   current branch or a refused name keeps a working Turn's change window.
 - App: the picker's states and keyboard path in a component test; the New
   session first-message order (switch, then StartSession; nothing sent on
   refusal); a late `needsConfirmation` for a draft that moved on opens no
-  dialog.
+  dialog, and a late `switched`, `refused` or `interrupted` neither sends nor
+  reports; a draft reconfigured while its branch switches sends nothing.

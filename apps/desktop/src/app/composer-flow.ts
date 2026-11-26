@@ -348,6 +348,11 @@ export class ComposerFlow {
           if (prepared.error !== undefined) fail(prepared.error)
           return
         }
+        // Preparing the branch waited on the engine; the draft may target something else now.
+        if (canSubmitDraft && !canSubmitDraft()) {
+          fail('The draft changed before its branch was ready. Send again from the intended draft.')
+          return
+        }
       }
       let receipt: CommandReceipt
       const commandId = this.source.commandId()

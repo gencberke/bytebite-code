@@ -463,7 +463,9 @@ fn a_hung_checkout_is_stopped_with_sigterm_and_reported() {
         .with_checkout_limit(Duration::from_secs(1));
 
     let started = Instant::now();
-    let message = refused_message(checkout.switch("feature", false));
+    let BranchSwitchOutcome::Interrupted { message } = checkout.switch("feature", false) else {
+        panic!("a stopped checkout must report that it was interrupted");
+    };
     let elapsed = started.elapsed();
     assert_eq!(
         message,
@@ -522,6 +524,61 @@ fn a_submodule_switches_and_a_copy_of_it_is_refused() {
     assert!(list_local_branches(&copy).unavailable.is_some());
     // The label agrees: the copy shows none.
     assert_eq!(read_workspace_checkout(&copy), None);
+    assert_eq!(
+        git_at(&sub, &["symbolic-ref", "--short", "HEAD"]).trim(),
+        "feature"
+    );
+}
+
+#[test]
+fn a_submodule_under_a_folder_named_worktrees_keeps_its_label_and_picker() {
+    let source = Repo::new();
+    let superproject = Repo::new();
+    superproject.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        source.path().to_str().unwrap(),
+        "vendor/worktrees/lib",
+    ]);
+    let sub = superproject.path().join("vendor/worktrees/lib");
+    git_at(&sub, &["branch", "feature"]);
+    // The module's metadata sits in `.git/modules/vendor/worktrees/lib`, so its
+    // parent folder is named `worktrees`; it is still a submodule, not a linked worktree.
+    let module = superproject
+        .path()
+        .join(".git/modules/vendor/worktrees/lib");
+    assert!(module.join("config").is_file());
+    assert!(!module.join("commondir").exists());
+    // Git's config syntax allows quoting and an inline comment after the value.
+    let config = fs::read_to_string(module.join("config")).unwrap();
+    let line = config
+        .lines()
+        .find(|line| line.trim_start().starts_with("worktree"))
+        .unwrap()
+        .to_owned();
+    let value = line.split_once('=').unwrap().1.trim().to_owned();
+    fs::write(
+        module.join("config"),
+        config.replace(&line, &format!("\tworktree = \"{value}\" # kept by Git")),
+    )
+    .unwrap();
+    assert_eq!(
+        git_at(&sub, &["rev-parse", "--show-toplevel"]).trim(),
+        sub.to_str().unwrap(),
+        "Git accepts the rewritten config"
+    );
+
+    assert_eq!(
+        read_workspace_checkout(&sub).map(|checkout| checkout.label),
+        Some("main".into())
+    );
+    let list = list_local_branches(&sub);
+    assert_eq!(list.unavailable, None);
+    assert_eq!(names(&list.branches), ["main", "feature"]);
+    assert_eq!(switch_branch(&sub, "feature"), switched("feature"));
     assert_eq!(
         git_at(&sub, &["symbolic-ref", "--short", "HEAD"]).trim(),
         "feature"

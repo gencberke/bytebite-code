@@ -9,7 +9,10 @@ use sphyrna_contracts::{
     BranchList, BranchSwitchOutcome, BranchTarget, EngineUpdate, EntityUpdate, SwitchBranchRequest,
     WorkspaceCheckout,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 const STOP_TO_SWITCH: &str = "Stop the agent to switch branch.";
 const CHANGED: &str = "The workspace changed while reading branches. Try again.";
@@ -18,6 +21,9 @@ const SWITCH_CHANGED: &str =
 const ALREADY_SWITCHING: &str = "Another branch switch is changing this checkout.";
 const DRAFT_CHANGED: &str =
     "New session changed before the branch switched. Pick the branch again from the current draft.";
+/// Why queued work in a checkout waits after its switch was interrupted.
+pub(super) const INTERRUPTED: &str = "A branch switch was interrupted, so this checkout may be \
+    partly switched. Check its files, then resume the queue.";
 /// Every direct start refuses with this while its workspace's checkout changes.
 pub(super) const SWITCHING: &str =
     "The branch of this checkout is being switched. Send again when it finishes.";
@@ -87,6 +93,9 @@ impl State {
 struct SwitchClaim {
     engine: Engine,
     root: Option<PathBuf>,
+    /// The checkout was interrupted: these Sessions' waiting queues are held
+    /// rather than started when the claim is released.
+    interrupted: Option<Vec<String>>,
 }
 
 impl SwitchClaim {
@@ -95,6 +104,10 @@ impl SwitchClaim {
             return;
         };
         state.branch_switches.retain(|claimed| *claimed != root);
+        if let Some(sessions) = &self.interrupted {
+            self.engine.hold_interrupted_queues(state, sessions);
+            return;
+        }
         // A queue head that waited for the switch starts now.
         if tokio::runtime::Handle::try_current().is_err() {
             return;
@@ -196,6 +209,11 @@ impl Engine {
             Ok(checkout) => checkout,
             Err(message) => return refused(&message),
         };
+        #[cfg(test)]
+        let checkout = match *self.0.branch_checkout_limits.lock().unwrap() {
+            Some((run, grace)) => checkout.with_checkout_limit(run).with_stop_grace(grace),
+            None => checkout,
+        };
         let root = checkout.root().to_path_buf();
         // Everything that changes nothing comes first: the branch already
         // current, an invalid name or a missing branch settle here, before
@@ -260,6 +278,7 @@ impl Engine {
                 SwitchClaim {
                     engine: self.clone(),
                     root: Some(root.clone()),
+                    interrupted: None,
                 },
                 candidates,
             )
@@ -292,9 +311,22 @@ impl Engine {
         }
         #[cfg(test)]
         self.branch_switch_stage("claimed");
+        // The last Git probe, outside the lock: the branch may have gone
+        // since it was prepared. A refusal here has invalidated nothing.
+        if let Some(refused) = checkout.recheck(&prepared) {
+            let mut state = self.0.lock_state()?;
+            claim.release(&mut state);
+            if !unchanged(&state) {
+                return Err(SWITCH_CHANGED.into());
+            }
+            return Ok(refused);
+        }
+        #[cfg(test)]
+        self.branch_switch_stage("rechecked");
         {
-            // The mutation boundary: the draft may have moved on while the
-            // claim was taken. Otherwise the checkout begins, and an after
+            // The final serialized step, with nothing blocking after it
+            // before Git starts: the draft may have moved on while the
+            // probes ran. Otherwise the checkout begins, and an after
             // snapshot still open in this worktree would read the new branch
             // as the Turn's edits.
             let mut state = self.0.lock_state()?;
@@ -308,34 +340,80 @@ impl Engine {
             }
             self.branch_switch_began(&mut state, &root);
         }
-        // Returns only once Git has exited; the claim is held until then.
-        let outcome = checkout.run(prepared);
-        // Every draft bound to this worktree shows the new branch, not only one
-        // that asked for the switch.
+        // Returns once Git has exited, or once it outlived its stop request.
+        let run = checkout.run(prepared);
+        let outcome = run.outcome;
+        let sessions: Vec<_> = candidates
+            .into_iter()
+            .map(|candidate| candidate.session_id)
+            .collect();
+        // Every draft bound to this worktree shows its checkout now, not only
+        // one that asked for the switch; after an interrupted checkout, as
+        // far as it got.
         let draft_folder = {
             let state = self.0.lock_state()?;
             state.draft.as_ref().map(|draft| draft.workspace.clone())
         };
-        let draft_checkout = match (&outcome, draft_folder) {
-            (BranchSwitchOutcome::Switched { checkout }, Some(folder))
+        let switched = match &outcome {
+            BranchSwitchOutcome::Switched { checkout } => Some(Some(checkout)),
+            BranchSwitchOutcome::Interrupted { .. } => Some(None),
+            _ => None,
+        };
+        let draft_checkout = match (switched, draft_folder) {
+            (Some(reported), Some(folder))
                 if !folder.is_empty()
                     && Path::new(&folder).starts_with(&root)
                     && in_worktree(&folder) =>
             {
                 let fresh = draft::checkout_for(&folder);
-                let fresh = if folder == workspace {
-                    fresh.or(Some(checkout.clone()))
-                } else {
-                    fresh
+                let fresh = match reported {
+                    Some(checkout) if folder == workspace => fresh.or(Some(checkout.clone())),
+                    _ => fresh,
                 };
                 Some((folder, fresh))
             }
             _ => None,
         };
         let mut state = self.0.lock_state()?;
-        claim.release(&mut state);
-        if matches!(outcome, BranchSwitchOutcome::Switched { .. }) {
-            self.checkout_switched(&mut state, draft_checkout, candidates);
+        match &outcome {
+            BranchSwitchOutcome::Switched { .. } => {
+                claim.release(&mut state);
+                self.checkout_switched(&mut state, draft_checkout, &sessions);
+            }
+            BranchSwitchOutcome::Interrupted { .. } => {
+                // Files and Changes show what Git left; nothing queued starts
+                // on a tree that may be partly switched.
+                self.hold_interrupted_queues(&mut state, &sessions);
+                self.checkout_switched(&mut state, draft_checkout, &sessions);
+                claim.interrupted = Some(sessions.clone());
+                match run.still_running {
+                    None => claim.release(&mut state),
+                    // Git may still write the tree: the claim stays until it
+                    // exits, and then releases, holds and refreshes again.
+                    Some(running) => {
+                        let root = claim.root.take();
+                        let engine = Arc::downgrade(&self.0);
+                        std::thread::spawn(move || {
+                            running.wait();
+                            let Some(inner) = engine.upgrade() else {
+                                return;
+                            };
+                            let engine = Engine(inner);
+                            let Ok(mut state) = engine.0.lock_state() else {
+                                return;
+                            };
+                            SwitchClaim {
+                                engine: engine.clone(),
+                                root,
+                                interrupted: Some(sessions.clone()),
+                            }
+                            .release(&mut state);
+                            engine.checkout_switched(&mut state, None, &sessions);
+                        });
+                    }
+                }
+            }
+            _ => claim.release(&mut state),
         }
         if !unchanged(&state) {
             return Err(SWITCH_CHANGED.into());
@@ -349,7 +427,7 @@ impl Engine {
         &self,
         state: &mut State,
         draft_checkout: Option<(String, Option<WorkspaceCheckout>)>,
-        candidates: Vec<Candidate>,
+        sessions: &[String],
     ) {
         if let Some((folder, fresh)) = draft_checkout
             && let Some(mut current) = state.draft.clone()
@@ -364,13 +442,35 @@ impl Engine {
                 },
             );
         }
-        let session_ids: Vec<_> = candidates
-            .into_iter()
-            .map(|candidate| candidate.session_id)
-            .filter(|id| state.sessions.contains_key(id))
+        let session_ids: Vec<_> = sessions
+            .iter()
+            .filter(|id| state.sessions.contains_key(*id))
+            .cloned()
             .collect();
         if !session_ids.is_empty() {
             self.publish_projection(state, EngineUpdate::CheckoutSwitched { session_ids });
+        }
+    }
+
+    /// An interrupted checkout may have left these Sessions' tree partly
+    /// switched: their waiting queues hold until the user resumes them.
+    fn hold_interrupted_queues(&self, state: &mut State, sessions: &[String]) {
+        for session_id in sessions {
+            let Some(session) = state.sessions.get(session_id) else {
+                continue;
+            };
+            let queue = sphyrna_queue::hold_waiting(&session.summary.queue, INTERRUPTED);
+            if queue == session.summary.queue {
+                continue;
+            }
+            let mut summary = session.summary.clone();
+            summary.queue = queue;
+            self.transition(
+                state,
+                vec![EntityUpdate::SessionChanged { session: summary }],
+                None,
+                true,
+            );
         }
     }
 }
@@ -417,7 +517,7 @@ fn same_worktree(folder: &Path, root: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use super::{DRAFT_CHANGED, STOP_TO_SWITCH, SWITCHING};
+    use super::{DRAFT_CHANGED, INTERRUPTED, STOP_TO_SWITCH, SWITCHING};
     use async_trait::async_trait;
     use sphyrna_contracts::{
         BranchSwitchOutcome, BranchTarget, CommandReceipt, DraftState, EngineUpdate,
@@ -1084,5 +1184,125 @@ mod tests {
         expected.sort();
         assert_eq!(switched, expected);
         assert_eq!(head(&nested), "nested");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_draft_that_moves_on_during_the_last_probe_switches_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = repository(dir.path());
+        let engine = Engine::open(workspace.clone(), Arc::new(Peer), dir.path().join("store"));
+        draft_at(&engine, &workspace);
+        let request = draft_switch(&engine, "feature", true);
+        {
+            let engine_in_hook = engine.clone();
+            on_stage(&engine, move |stage| {
+                if stage == "rechecked" {
+                    // The user moves New session on while the branch probe runs.
+                    engine_in_hook
+                        .0
+                        .state
+                        .lock()
+                        .unwrap()
+                        .draft
+                        .as_mut()
+                        .unwrap()
+                        .work_mode_revision = "moved on".into();
+                }
+            });
+        }
+
+        assert_eq!(
+            engine.switch_branch(request),
+            Ok(BranchSwitchOutcome::Refused {
+                message: DRAFT_CHANGED.into()
+            })
+        );
+        assert_eq!(head(&workspace), "main");
+        assert!(engine.0.state.lock().unwrap().branch_switches.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_interrupted_checkout_refreshes_its_views_and_holds_queued_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = repository(dir.path());
+        // `feature` adds a file whose smudge filter hangs past the limit.
+        git(
+            &workspace,
+            &["config", "filter.slow.smudge", "sleep 30; cat"],
+        );
+        git(&workspace, &["config", "filter.slow.clean", "cat"]);
+        git(&workspace, &["checkout", "-q", "feature"]);
+        std::fs::write(workspace.join(".gitattributes"), "big.txt filter=slow\n").unwrap();
+        std::fs::write(workspace.join("big.txt"), "feature\n").unwrap();
+        git(&workspace, &["add", "-A"]);
+        git(&workspace, &["commit", "-qm", "feature"]);
+        git(&workspace, &["checkout", "-q", "main"]);
+        let engine = Engine::open(workspace.clone(), Arc::new(Peer), dir.path().join("store"));
+        *engine.0.branch_checkout_limits.lock().unwrap() =
+            Some((Duration::from_secs(1), Duration::from_secs(5)));
+        let own = start(&engine, "start-own", "finish");
+        let queued = start(&engine, "start-queued", "finish");
+        wait_status(&engine, &own, false).await;
+        wait_status(&engine, &queued, false).await;
+        {
+            let (engine_in_hook, queued) = (engine.clone(), queued.clone());
+            on_stage(&engine, move |stage| {
+                if stage != "rechecked" {
+                    return;
+                }
+                let engine = &engine_in_hook;
+                let selection = engine.0.state.lock().unwrap().sessions[&queued]
+                    .summary
+                    .latest_model_selection
+                    .clone();
+                let receipt = engine.dispatch(Command::QueueMessage {
+                    command_id: "queue-during-switch".into(),
+                    session_id: queued.clone(),
+                    text: "finish".into(),
+                    model_selection: selection,
+                });
+                assert!(receipt.accepted, "{receipt:?}");
+            });
+        }
+        let mut updates = engine.0.updates.subscribe();
+
+        let started = std::time::Instant::now();
+        let outcome = engine.switch_branch(switch(
+            BranchTarget::Session {
+                session_id: own.clone(),
+            },
+            "feature",
+            false,
+        ));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(
+            matches!(outcome, Ok(BranchSwitchOutcome::Interrupted { .. })),
+            "{outcome:?}"
+        );
+        let mut refreshed =
+            std::iter::from_fn(|| updates.try_recv().ok()).find_map(|event| match event.update {
+                EngineUpdate::CheckoutSwitched { session_ids } => Some(session_ids),
+                _ => None,
+            });
+        if let Some(ids) = refreshed.as_mut() {
+            ids.sort();
+        }
+        let mut both = vec![own.clone(), queued.clone()];
+        both.sort();
+        assert_eq!(refreshed, Some(both), "Files and Changes are refreshed");
+
+        // The queued message waits for the user, also once every kick has run.
+        settle_queue_kicks(&engine);
+        sleep(Duration::from_millis(200)).await;
+        let state = engine.0.state.lock().unwrap();
+        assert!(state.branch_switches.is_empty());
+        let session = &state.sessions[&queued];
+        assert!(!session.summary.latest_turn_status.is_active());
+        assert_eq!(session.summary.queue.entries.len(), 1);
+        assert!(session.summary.queue.paused);
+        assert_eq!(
+            session.summary.queue.pause_reason.as_deref(),
+            Some(INTERRUPTED)
+        );
     }
 }

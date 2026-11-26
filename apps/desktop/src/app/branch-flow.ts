@@ -12,7 +12,7 @@ export type BranchFlowState = {
   list?: BranchListState
   /** A switch from the open picker is in flight. */
   switching: boolean
-  /** Why the last switch from the open picker was refused. */
+  /** Why the last switch from the open picker was refused or did not finish. */
   error?: string
   /** Other Sessions work in the folder; the user decides whether to switch under them. */
   confirmation?: { branch: string; workingSessions: string[] }
@@ -123,7 +123,7 @@ export class BranchFlow {
       this.readGeneration++
       this.switched(target, outcome.checkout)
       this.update({ switching: false, open: undefined, list: undefined })
-    } else if (outcome?.kind === 'refused') {
+    } else if (outcome?.kind === 'refused' || outcome?.kind === 'interrupted') {
       // A confirmation closed the picker; the refusal reopens it to say why.
       this.update({ switching: false, open: key, error: outcome.message })
     } else this.update({ switching: false })
@@ -139,7 +139,7 @@ export class BranchFlow {
     const target: BranchTarget = { kind: 'draft' }
     const outcome = await this.switchBranch(target, choice.branch, choice.create, draftRevision)
     if (this.closed || !outcome) return { proceed: false }
-    if (outcome.kind === 'refused') return { proceed: false, error: outcome.message }
+    if (outcome.kind !== 'switched') return { proceed: false, error: outcome.message }
     this.switched(target, outcome.checkout)
     if (this.state.draftChoice === choice) this.update({ draftChoice: undefined })
     return { proceed: true }
@@ -168,7 +168,11 @@ export class BranchFlow {
     answer?.(accepted)
   }
 
-  /** Switches, asking first when other Sessions work there. Undefined: the user cancelled. */
+  /**
+   * Switches, asking first when other Sessions work there. Undefined: the user cancelled, or a
+   * draft reply arrived after the draft moved on; such a reply, whatever it says, never advances
+   * the old send.
+   */
   private async switchBranch(
     target: BranchTarget,
     branch: string,
@@ -181,10 +185,10 @@ export class BranchFlow {
     let confirmed = false
     for (;;) {
       const outcome = await source.switch({ target, branch, create, confirmed, expectedDraftRevision })
-      if (outcome.kind !== 'needsConfirmation') return outcome
       if (this.closed) return undefined
-      // A late question about a draft that has moved on would ask over the new target.
+      // A late answer about a draft that has moved on would send, refuse or ask over the new target.
       if (target.kind === 'draft' && generation !== this.draftGeneration) return undefined
+      if (outcome.kind !== 'needsConfirmation') return outcome
       this.answer?.(false)
       const accepted = new Promise<boolean>((resolve) => {
         this.answer = resolve

@@ -48,6 +48,8 @@ pub fn create_branch(workspace: &Path, name: &str) -> BranchSwitchOutcome {
 
 /// How long a checkout may run before Git is asked to stop.
 pub const CHECKOUT_LIMIT: Duration = Duration::from_secs(120);
+/// How long Git has to exit once it was asked to stop.
+pub const STOP_GRACE: Duration = Duration::from_secs(10);
 
 /// A workspace's Git worktree, opened once. Its root names the checkout a
 /// switch changes, and the switch runs Git in the folder opened here, so a
@@ -57,6 +59,7 @@ pub struct BranchCheckout {
     #[cfg(unix)]
     repository: local::Repository,
     checkout_limit: Duration,
+    stop_grace: Duration,
 }
 
 /// What [`BranchCheckout::prepare`] found before anything changes.
@@ -75,6 +78,25 @@ pub struct PreparedSwitch {
     create: bool,
 }
 
+/// What a checkout run reported, and the Git it left running, if any.
+pub struct CheckoutRun {
+    pub outcome: BranchSwitchOutcome,
+    /// Git did not exit after it was asked to stop (`outcome` is
+    /// `interrupted`). It may still write the working tree, index and refs;
+    /// whoever fences the checkout keeps the fence until this returns.
+    pub still_running: Option<RunningCheckout>,
+}
+
+/// A checkout's Git that outlived its stop request.
+pub struct RunningCheckout(std::sync::mpsc::Receiver<()>);
+
+impl RunningCheckout {
+    /// Blocks until Git has exited and been reaped.
+    pub fn wait(self) {
+        let _ = self.0.recv();
+    }
+}
+
 impl BranchCheckout {
     pub fn open(workspace: &Path) -> Result<Self, String> {
         #[cfg(unix)]
@@ -83,6 +105,7 @@ impl BranchCheckout {
                 workspace: workspace.to_owned(),
                 repository: local::open(workspace)?,
                 checkout_limit: CHECKOUT_LIMIT,
+                stop_grace: STOP_GRACE,
             })
         }
         #[cfg(not(unix))]
@@ -92,9 +115,15 @@ impl BranchCheckout {
         }
     }
 
-    /// Another limit than [`CHECKOUT_LIMIT`], so a test of a hung checkout runs in seconds.
+    /// Other limits than [`CHECKOUT_LIMIT`] and [`STOP_GRACE`], so a test of
+    /// a hung checkout runs in seconds.
     pub fn with_checkout_limit(mut self, limit: Duration) -> Self {
         self.checkout_limit = limit;
+        self
+    }
+
+    pub fn with_stop_grace(mut self, grace: Duration) -> Self {
+        self.stop_grace = grace;
         self
     }
 
@@ -124,31 +153,61 @@ impl BranchCheckout {
         }
     }
 
+    /// The last Git probe before a checkout, run once its switch is claimed:
+    /// the branch may have gone since [`prepare`](Self::prepare), and Git
+    /// would then detach onto a tag or commit of that name. `Some` refuses.
+    /// [`run`](Self::run) runs no Git probe of its own, so a caller can
+    /// make its last serialized decision between the two.
+    pub fn recheck(&self, prepared: &PreparedSwitch) -> Option<BranchSwitchOutcome> {
+        #[cfg(unix)]
+        {
+            local::recheck(&self.repository, prepared)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = prepared;
+            Some(local::unsupported())
+        }
+    }
+
     /// Runs the checkout that [`prepare`](Self::prepare) admitted. Returns
-    /// only once Git has exited.
-    pub fn run(&self, prepared: PreparedSwitch) -> BranchSwitchOutcome {
+    /// once Git has exited, or once Git outlived its stop request; it never
+    /// waits longer than the checkout limit and the stop grace together
+    /// (and a second to collect output).
+    pub fn run(&self, prepared: PreparedSwitch) -> CheckoutRun {
         #[cfg(unix)]
         {
             local::run(
                 &self.workspace,
                 &self.repository,
                 &prepared,
-                self.checkout_limit,
+                local::Limits {
+                    run: self.checkout_limit,
+                    grace: self.stop_grace,
+                },
             )
         }
         #[cfg(not(unix))]
         {
             let _ = prepared;
-            local::unsupported()
+            CheckoutRun {
+                outcome: local::unsupported(),
+                still_running: None,
+            }
         }
     }
 
-    /// Switch to an existing local branch, or create it from HEAD first.
+    /// Switch to an existing local branch, or create it from HEAD first. A
+    /// Git that outlives its stop request is left to exit on its own.
     pub fn switch(&self, name: &str, create: bool) -> BranchSwitchOutcome {
-        match self.prepare(name, create) {
-            SwitchPreparation::Settled(outcome) => outcome,
-            SwitchPreparation::Ready(prepared) => self.run(prepared),
+        let prepared = match self.prepare(name, create) {
+            SwitchPreparation::Settled(outcome) => return outcome,
+            SwitchPreparation::Ready(prepared) => prepared,
+        };
+        if let Some(refused) = self.recheck(&prepared) {
+            return refused;
         }
+        self.run(prepared).outcome
     }
 }
 
@@ -161,12 +220,14 @@ mod local {
     #[cfg(unix)]
     use std::{
         fs::File,
-        io::{ErrorKind, Read},
+        io::Read,
         os::{
-            fd::{AsRawFd, FromRawFd, OwnedFd},
+            fd::{AsRawFd, FromRawFd},
             unix::{fs::MetadataExt, process::CommandExt},
         },
-        process::{Command, Stdio},
+        process::{Command, ExitStatus, Stdio},
+        sync::{Arc, Mutex, mpsc},
+        thread,
         time::Instant,
     };
 
@@ -177,9 +238,11 @@ mod local {
     const OUTPUT_BYTES: usize = 4 * 1024 * 1024;
     #[cfg(unix)]
     const ERROR_BYTES: usize = 32 * 1024;
-    /// How often a running checkout's pipes and exit are looked at.
+    /// How long the output of an exited checkout is waited for. A filter's
+    /// descendant may hold a pipe open far longer; its reader is then left
+    /// behind, still draining, so the descendant never blocks on a full pipe.
     #[cfg(unix)]
-    const POLL_INTERVAL: Duration = Duration::from_millis(20);
+    const READER_JOIN: Duration = Duration::from_secs(1);
     #[cfg(unix)]
     const UNAVAILABLE: &str = "Workspace folder is unavailable.";
     #[cfg(unix)]
@@ -263,110 +326,109 @@ mod local {
     }
 
     /// Git at the worktree root with its validated directories, never
-    /// rediscovered from the folder's `.git` entry.
+    /// rediscovered from the folder's `.git` entry. Git starts in the root's
+    /// opened descriptor; an ordinary repository's `.git` is named relative
+    /// to it, so a root replaced after it was opened cannot lend Git its
+    /// index and refs. A linked worktree's or submodule's administrative
+    /// directory lies elsewhere and is named by its validated path.
     #[cfg(unix)]
     fn bound_command(repository: &Repository) -> Command {
         let mut command = git_read::read_command(&repository.directory);
-        command
-            .env("GIT_DIR", &repository.git.git_path)
-            .env("GIT_COMMON_DIR", &repository.git.common_path)
-            .env("GIT_WORK_TREE", ".");
-        command
-    }
-
-    /// One of a running checkout's output pipes, read without ever waiting.
-    #[cfg(unix)]
-    struct Pipe {
-        file: Option<File>,
-        bytes: Vec<u8>,
-        limit: usize,
-        limited: bool,
-    }
-
-    #[cfg(unix)]
-    impl Pipe {
-        fn new(fd: OwnedFd, limit: usize) -> Self {
-            // SAFETY: fcntl only changes the status flags of this live descriptor.
-            unsafe {
-                let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
-                libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
-            }
-            Self {
-                file: Some(File::from(fd)),
-                bytes: Vec::new(),
-                limit,
-                limited: false,
-            }
+        if repository.git.embedded() {
+            command.env("GIT_DIR", ".git").env("GIT_COMMON_DIR", ".git");
+        } else {
+            command
+                .env("GIT_DIR", &repository.git.git_path)
+                .env("GIT_COMMON_DIR", &repository.git.common_path);
         }
+        command.env("GIT_WORK_TREE", ".");
+        command
+    }
 
-        /// Takes what the pipe holds now; closes it at its end.
-        fn read_available(&mut self) {
-            let Some(file) = &mut self.file else {
-                return;
-            };
-            let mut chunk = [0; 8192];
-            loop {
-                match file.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(count) => {
-                        let keep = count.min(self.limit.saturating_sub(self.bytes.len()));
-                        self.bytes.extend_from_slice(&chunk[..keep]);
-                        self.limited |= keep < count;
+    /// One of a running checkout's output pipes, drained to its end on a
+    /// thread of its own. It keeps at most its cap and discards the rest, but
+    /// never stops reading, so Git never blocks writing to it.
+    #[cfg(unix)]
+    struct Capture {
+        kept: Arc<Mutex<(Vec<u8>, bool)>>,
+        ended: mpsc::Receiver<()>,
+    }
+
+    #[cfg(unix)]
+    impl Capture {
+        fn start(mut pipe: impl Read + Send + 'static, limit: usize) -> Self {
+            let kept = Arc::new(Mutex::new((Vec::new(), false)));
+            let (end, ended) = mpsc::channel();
+            let shared = kept.clone();
+            thread::spawn(move || {
+                let mut chunk = [0; 8192];
+                loop {
+                    match pipe.read(&mut chunk) {
+                        Ok(0) => break,
+                        Ok(count) => {
+                            let mut kept =
+                                shared.lock().unwrap_or_else(|poison| poison.into_inner());
+                            let keep = count.min(limit.saturating_sub(kept.0.len()));
+                            kept.0.extend_from_slice(&chunk[..keep]);
+                            kept.1 |= keep < count;
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                        // Losing Git's words is not fatal; its exit status is the result.
+                        Err(_) => break,
                     }
-                    Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                    Err(error) if error.kind() == ErrorKind::WouldBlock => return,
-                    // Losing Git's words is not fatal; its exit status is the result.
-                    Err(_) => break,
                 }
-            }
-            self.file = None;
+                let _ = end.send(());
+            });
+            Self { kept, ended }
+        }
+
+        /// What was read by `until`; a reader still busy then is left behind.
+        fn collect(self, until: Instant) -> (Vec<u8>, bool) {
+            let _ = self
+                .ended
+                .recv_timeout(until.saturating_duration_since(Instant::now()));
+            let mut kept = self
+                .kept
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            (std::mem::take(&mut kept.0), kept.1)
         }
     }
 
-    /// Sleeps until a pipe has something to read or `timeout` passes.
+    /// How long a checkout may run, and how long it has to exit once asked to stop.
     #[cfg(unix)]
-    fn wait_readable(pipes: &[Pipe], timeout: Duration) {
-        let mut fds: Vec<_> = pipes
-            .iter()
-            .filter_map(|pipe| pipe.file.as_ref())
-            .map(|file| libc::pollfd {
-                fd: file.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            })
-            .collect();
-        // SAFETY: `fds` holds `fds.len()` initialized entries for live descriptors.
-        unsafe {
-            libc::poll(
-                fds.as_mut_ptr(),
-                fds.len() as libc::nfds_t,
-                timeout.as_millis() as libc::c_int,
-            )
-        };
+    #[derive(Clone, Copy)]
+    pub(super) struct Limits {
+        pub(super) run: Duration,
+        pub(super) grace: Duration,
     }
 
     /// How a checkout ended.
     #[cfg(unix)]
-    struct Finished {
-        output: git_read::ReadOutput,
-        /// Git was asked to stop at the checkout limit.
-        stopped: bool,
+    pub(super) enum Exit {
+        Exited {
+            output: git_read::ReadOutput,
+            /// Git was asked to stop at the checkout limit.
+            stopped: bool,
+        },
+        /// Git outlived its stop request; this waits for it.
+        StillRunning(RunningCheckout),
     }
 
-    /// Runs a mutating Git command until Git itself exits. Killing a checkout
-    /// while it replaces files would leave a stale index lock, so past `limit`
-    /// Git's process group only gets SIGTERM, on which Git removes its own lock
-    /// files; there is no SIGKILL, and this keeps waiting for Git to exit.
-    /// Output is collected only while Git runs: a filter's descendant that
-    /// still holds a pipe after Git exited is never waited for. Output past
-    /// the caps is discarded, not fatal. The caller holds its switch claim
-    /// for the whole run.
+    /// Runs a mutating Git command and only ever waits for Git's exit, never
+    /// for its pipes. Killing a checkout while it replaces files would leave
+    /// a stale index lock, so past `limits.run` Git's process group only gets
+    /// SIGTERM, on which Git removes its own lock files; there is no SIGKILL.
+    /// A Git still alive `limits.grace` later is handed back as running.
+    /// Output is drained on reader threads and collected for at most
+    /// [`READER_JOIN`] after Git exits; past the caps it is discarded, not
+    /// fatal. Every wait here is bounded.
     #[cfg(unix)]
-    fn run_to_exit(
+    pub(super) fn run_to_exit(
         mut command: Command,
         args: &[&str],
-        limit: Duration,
-    ) -> Result<Finished, String> {
+        limits: Limits,
+    ) -> Result<Exit, String> {
         let mut child = command
             .process_group(0)
             .args(args)
@@ -376,44 +438,47 @@ mod local {
             .spawn()
             .map_err(|error| format!("Could not run Git: {error}"))?;
         let group = child.id() as libc::pid_t;
-        let mut pipes = [
-            Pipe::new(child.stdout.take().unwrap().into(), OUTPUT_BYTES),
-            Pipe::new(child.stderr.take().unwrap().into(), ERROR_BYTES),
-        ];
-        let deadline = Instant::now() + limit;
+        let stdout = Capture::start(child.stdout.take().unwrap(), OUTPUT_BYTES);
+        let stderr = Capture::start(child.stderr.take().unwrap(), ERROR_BYTES);
+        let (exit, exited) = mpsc::channel::<std::io::Result<ExitStatus>>();
+        thread::spawn(move || {
+            let _ = exit.send(child.wait());
+        });
+        let lost = || "Could not wait for Git.".to_string();
         let mut stopped = false;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {}
-                Err(_) => {
-                    break child
-                        .wait()
-                        .map_err(|error| format!("Could not wait for Git: {error}"))?;
-                }
-            }
-            if !stopped && Instant::now() >= deadline {
+        let status = match exited.recv_timeout(limits.run) {
+            Ok(status) => status,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(lost()),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
                 // SAFETY: spawn made Git the leader of this fresh process group,
                 // which holds only Git and its filters, never the caller's group.
+                // Git is not reaped before it exits, so the group still exists.
                 unsafe { libc::kill(-group, libc::SIGTERM) };
                 stopped = true;
+                match exited.recv_timeout(limits.grace) {
+                    Ok(status) => status,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return Err(lost()),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        let (done, waited) = mpsc::channel();
+                        thread::spawn(move || {
+                            let _ = exited.recv();
+                            let _ = done.send(());
+                        });
+                        return Ok(Exit::StillRunning(RunningCheckout(waited)));
+                    }
+                }
             }
-            wait_readable(&pipes, POLL_INTERVAL);
-            for pipe in &mut pipes {
-                pipe.read_available();
-            }
-        };
-        // What Git wrote before it exited is already in the pipes.
-        for pipe in &mut pipes {
-            pipe.read_available();
         }
-        let [stdout, stderr] = pipes;
-        Ok(Finished {
+        .map_err(|error| format!("Could not wait for Git: {error}"))?;
+        let until = Instant::now() + READER_JOIN;
+        let (stdout, out_limited) = stdout.collect(until);
+        let (stderr, err_limited) = stderr.collect(until);
+        Ok(Exit::Exited {
             output: git_read::ReadOutput {
                 status,
-                limited: stdout.limited || stderr.limited,
-                stdout: stdout.bytes,
-                stderr: stderr.bytes,
+                limited: out_limited || err_limited,
+                stdout,
+                stderr,
             },
             stopped,
         })
@@ -707,57 +772,101 @@ mod local {
     }
 
     #[cfg(unix)]
-    pub(super) fn run(
-        workspace: &Path,
+    pub(super) fn recheck(
         repository: &Repository,
         prepared: &PreparedSwitch,
-        limit: Duration,
-    ) -> BranchSwitchOutcome {
-        match checkout(repository, &prepared.name, prepared.create, limit) {
-            Ok(()) => BranchSwitchOutcome::Switched {
-                checkout: checkout_after(workspace, &prepared.name),
-            },
-            Err(message) => refused(message),
+    ) -> Option<BranchSwitchOutcome> {
+        if prepared.create {
+            // `checkout -b` itself refuses a name that has appeared since.
+            return None;
+        }
+        match branch_exists(repository, &prepared.name) {
+            Ok(true) => None,
+            Ok(false) => Some(refused(format!(
+                "No local branch named “{}”.",
+                prepared.name
+            ))),
+            Err(message) => Some(refused(message)),
         }
     }
 
     #[cfg(unix)]
-    fn checkout(
+    pub(super) fn run(
+        workspace: &Path,
         repository: &Repository,
-        name: &str,
-        create: bool,
-        limit: Duration,
-    ) -> Result<(), String> {
-        // The branch may have gone since it was prepared; Git would then
-        // detach onto a tag or commit of that name, or track a remote branch.
-        if !create && !branch_exists(repository, name)? {
-            return Err(format!("No local branch named “{name}”."));
-        }
-        let args: &[&str] = if create {
-            &["checkout", "-b", name]
-        } else {
-            &["checkout", name, "--"]
+        prepared: &PreparedSwitch,
+        limits: Limits,
+    ) -> CheckoutRun {
+        let settled = |outcome| CheckoutRun {
+            outcome,
+            still_running: None,
         };
-        // The root and its metadata may have been replaced since they were opened.
+        let args: &[&str] = if prepared.create {
+            &["checkout", "-b", &prepared.name]
+        } else {
+            &["checkout", &prepared.name, "--"]
+        };
+        // The root and its metadata may have been replaced since they were
+        // opened; this is the last look before Git starts, and no Git runs
+        // in between.
         if !names(&repository.root, &repository.directory) {
-            return Err(REPLACED.into());
+            return settled(refused(REPLACED));
         }
-        repository
+        if repository
             .git
             .verify(&repository.root, &repository.directory)
-            .map_err(|_| UNVERIFIED.to_string())?;
-        let finished = run_to_exit(bound_command(repository), args, limit)?;
-        if finished.output.status.success() {
-            return Ok(());
+            .is_err()
+        {
+            return settled(refused(UNVERIFIED));
         }
-        if finished.stopped {
-            return Err(format!(
-                "Git did not finish switching branch in {} and was stopped. \
-                 The working tree may be partly switched; check `git status`.",
-                spoken(limit)
-            ));
+        #[cfg(test)]
+        before_spawn::run();
+        let (output, stopped) = match run_to_exit(bound_command(repository), args, limits) {
+            Err(message) => return settled(refused(message)),
+            Ok(Exit::StillRunning(running)) => {
+                return CheckoutRun {
+                    outcome: BranchSwitchOutcome::Interrupted {
+                        message: format!(
+                            "Git did not finish switching branch in {} and did not stop \
+                             when asked. The checkout's state is unknown; no new work \
+                             starts in it until Git exits.",
+                            spoken(limits.run)
+                        ),
+                    },
+                    still_running: Some(running),
+                };
+            }
+            Ok(Exit::Exited { output, stopped }) => (output, stopped),
+        };
+        settled(if output.status.success() {
+            BranchSwitchOutcome::Switched {
+                checkout: checkout_after(workspace, &prepared.name),
+            }
+        } else if stopped {
+            BranchSwitchOutcome::Interrupted {
+                message: format!(
+                    "Git did not finish switching branch in {} and was stopped. \
+                     The working tree may be partly switched; check `git status`.",
+                    spoken(limits.run)
+                ),
+            }
+        } else {
+            refused(git_message(&output))
+        })
+    }
+
+    /// A test's hook after the last identity check, just before Git starts.
+    #[cfg(test)]
+    pub(super) mod before_spawn {
+        use std::cell::RefCell;
+        thread_local! {
+            pub static HOOK: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
         }
-        Err(git_message(&finished.output))
+        pub fn run() {
+            if let Some(hook) = HOOK.with(|hook| hook.borrow_mut().take()) {
+                hook();
+            }
+        }
     }
 
     /// A test's hook between Git naming the root and the root being bound.
@@ -848,5 +957,135 @@ mod tests {
         // The replacement now at the saved path and the original both keep their branch.
         assert_eq!(head(&saved), "main");
         assert_eq!(head(&moved), "main");
+    }
+
+    #[test]
+    fn a_root_replaced_just_before_git_starts_lends_git_none_of_its_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let saved = base.join("saved");
+        let other = base.join("other");
+        repository(&saved);
+        repository(&other);
+        let moved = base.join("saved.moved");
+        let checkout = BranchCheckout::open(&saved).unwrap();
+        let SwitchPreparation::Ready(prepared) = checkout.prepare("feature", false) else {
+            panic!("feature is not ready to switch");
+        };
+        assert!(checkout.recheck(&prepared).is_none());
+        {
+            let (saved, other, moved) = (saved.clone(), other.clone(), moved.clone());
+            local::before_spawn::HOOK.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move || {
+                    fs::rename(&saved, &moved).unwrap();
+                    fs::rename(&other, &saved).unwrap();
+                }));
+            });
+        }
+
+        let outcome = checkout.run(prepared).outcome;
+        // Git ran in the folder that was opened, with that folder's own `.git`:
+        // the replacement now at the saved path keeps its branch, index and files.
+        assert_eq!(head(&saved), "main", "{outcome:?}");
+        assert_eq!(git(&saved, &["status", "--porcelain"]), "");
+        assert!(
+            matches!(outcome, BranchSwitchOutcome::Switched { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(head(&moved), "feature");
+    }
+
+    /// The process group of a test double that wrote its pid to `file`.
+    fn group_in(file: &Path) -> libc::pid_t {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Ok(pid) = fs::read_to_string(file)
+                && let Ok(pid) = pid.trim().parse()
+            {
+                return pid;
+            }
+            assert!(std::time::Instant::now() < deadline, "no pid written");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Runs `script` as the checkout's Git under `limits`, on a thread, and
+    /// fails instead of hanging when the supervisor does not return in time.
+    fn supervise(script: &str, limits: local::Limits, within: Duration) -> local::Exit {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(local::run_to_exit(command, &[], limits));
+        });
+        match receiver.recv_timeout(within) {
+            Ok(exit) => exit.unwrap(),
+            Err(_) => panic!("the checkout supervisor did not return within {within:?}"),
+        }
+    }
+
+    #[test]
+    fn a_git_that_survives_sigterm_is_handed_back_still_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = dir.path().join("git.pid");
+        let started = std::time::Instant::now();
+        let exit = supervise(
+            &format!("trap '' TERM; echo $$ > '{}'; sleep 30", pid.display()),
+            local::Limits {
+                run: Duration::from_millis(300),
+                grace: Duration::from_millis(300),
+            },
+            Duration::from_secs(5),
+        );
+        assert!(started.elapsed() < Duration::from_secs(3));
+        let local::Exit::StillRunning(running) = exit else {
+            panic!("a Git that ignores SIGTERM was reported as exited");
+        };
+        let group = group_in(&pid);
+        // SAFETY: signal 0 only tests the group this test's double leads.
+        assert_eq!(unsafe { libc::kill(-group, 0) }, 0, "Git is still running");
+        let (sender, waited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            running.wait();
+            let _ = sender.send(());
+        });
+        assert!(
+            waited.recv_timeout(Duration::from_millis(300)).is_err(),
+            "the wait returned while Git still ran"
+        );
+        // SAFETY: as above; this ends the double so the wait can return.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+        waited
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the wait returns once Git exits");
+    }
+
+    #[test]
+    fn busy_pipes_held_by_descendants_never_hold_the_supervisor() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid = dir.path().join("git.pid");
+        // Git exits at once; its descendants keep both pipes busy forever.
+        let started = std::time::Instant::now();
+        let exit = supervise(
+            &format!(
+                "echo $$ > '{}'; yes & yes & yes >&2 & yes >&2 & exit 3",
+                pid.display()
+            ),
+            local::Limits {
+                run: Duration::from_secs(30),
+                grace: Duration::from_secs(1),
+            },
+            Duration::from_secs(10),
+        );
+        let elapsed = started.elapsed();
+        // SAFETY: ends the double's descendants, which share its group.
+        unsafe { libc::kill(-group_in(&pid), libc::SIGKILL) };
+        let local::Exit::Exited { output, stopped } = exit else {
+            panic!("an exited Git was reported as running");
+        };
+        assert_eq!(output.status.code(), Some(3));
+        assert!(!stopped);
+        assert!(output.limited, "output past the caps is discarded");
+        assert!(elapsed < Duration::from_secs(5), "waited {elapsed:?}");
     }
 }
