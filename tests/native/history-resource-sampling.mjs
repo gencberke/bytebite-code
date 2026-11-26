@@ -10,12 +10,12 @@ const cpuMilliseconds = (time) => time.split(':').reduce((total, value) => total
 const processIdentities = new WeakMap()
 
 /** Attribute only the exact host and WKWebView WebContent getter PID. */
-export async function withHistoryResources(app, body, sampleCounters) {
+export async function withHistoryResources(app, body, sampleCounters, { firstWindow = false } = {}) {
   const browser = app.browser
   const samples = []
   let sampling
   let sampleError
-  const sample = async () => {
+  const sample = async (checkpoint) => {
     const identity = JSON.parse(await readFile(join(app.control, 'renderer-process.json'), 'utf8'))
     assert.ok(
       identity.valid && identity.webContent > 0 && identity.host !== identity.webContent,
@@ -56,7 +56,13 @@ export async function withHistoryResources(app, body, sampleCounters) {
     else processIdentities.set(browser, observed)
     const cache = await browser.execute(() => window.__SPHYRNA_HISTORY_METRICS__?.())
     const counters = sampleCounters ? await sampleCounters(identity) : undefined
-    samples.push({ elapsedMs: performance.now() - start, processes, cache, counters })
+    samples.push({
+      elapsedMs: performance.now() - start,
+      processes,
+      cache,
+      counters,
+      ...(checkpoint ? { checkpoint } : {})
+    })
   }
   await until(async () => {
     try {
@@ -77,15 +83,22 @@ export async function withHistoryResources(app, body, sampleCounters) {
         sampling = undefined
       })
   }, 500)
-  try {
-    return await body(app)
-  } finally {
+  // A fast disclosure can open and close between periodic samples.
+  const sampleOpenState = async (checkpoint) => {
+    await sampling
+    sampling = sample(checkpoint).finally(() => {
+      sampling = undefined
+    })
+    await sampling
+  }
+  const finish = async () => {
     clearInterval(timer)
     await sampling
     if (sampleError) throw sampleError
     await sample()
     app.result.resources = {
       intervalMs: 500,
+      ...(firstWindow ? { through: 'first window before restart or scenario completion' } : {}),
       attribution: 'acceptance-only exact WKWebView getter; guarded int signature; host + WebContent only',
       limits:
         'RSS is resident memory, not heap or physical footprint; ps CPU is sampled. Networking/GPU and other browser processes excluded. Allocator release need not return RSS immediately.',
@@ -99,5 +112,16 @@ export async function withHistoryResources(app, body, sampleCounters) {
       peakRetainedBytes: Math.max(...samples.map((s) => s.cache?.bytes ?? 0)),
       peakRetainedEntries: Math.max(...samples.map((s) => s.cache?.entries ?? 0))
     }
+  }
+  // A deliberate restart ends this pair of process identities. Finish the sample
+  // before teardown while allowing the case to verify the restored window.
+  let finished
+  const finishOnce = () => (finished ??= finish())
+  if (firstWindow) app.beforeWindowClose = finishOnce
+  try {
+    return await body(app, sampleOpenState)
+  } finally {
+    if (firstWindow) delete app.beforeWindowClose
+    await finishOnce()
   }
 }

@@ -118,6 +118,22 @@ export async function workspaceFiles(app, capture) {
   assert.match(await ignored.getProperty('textContent'), /, ignored/)
   await capture('workspace-files-tree')
 
+  // Measure in WebKit from the actual activation to the first frame with the complete file.
+  // WebDriver's wait for the tab title can return a polling interval after that frame.
+  await browser.execute(() => {
+    const measure = (event) => {
+      if (!event.target.closest?.('[role="treeitem"][title="hello.ts"]')) return
+      document.removeEventListener('click', measure, true)
+      const start = performance.now()
+      const observe = () => {
+        const root = document.querySelector('[data-slot="file-viewer"] diffs-container')?.shadowRoot
+        if (root?.querySelector('[data-line="30"]')) window.__firstCodePreviewMs = performance.now() - start
+        else if (performance.now() - start < 15000) requestAnimationFrame(observe)
+      }
+      requestAnimationFrame(observe)
+    }
+    document.addEventListener('click', measure, true)
+  })
   await openTreePath(browser, 'hello.ts')
   const code = await displayedFile(browser, codePath)
   const renderedLines = await until(
@@ -129,6 +145,11 @@ export async function workspaceFiles(app, capture) {
       }),
     'Pierre renders the entire 30-line TypeScript file'
   )
+  const firstCodePreviewMs = await until(
+    () => browser.execute(() => window.__firstCodePreviewMs),
+    'the first animation frame with the complete file'
+  )
+  app.result.firstCodePreviewMs = Math.round(firstCodePreviewMs)
   assert.deepEqual(
     renderedLines,
     codeLines.map((_, i) => i + 1)

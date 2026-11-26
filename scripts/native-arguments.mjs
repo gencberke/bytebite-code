@@ -20,9 +20,9 @@ export const NATIVE_SWITCHES = [
   '--installed-questions'
 ]
 // `--runner` and `--binary` are passed only by the runner to its own child process.
-export const NATIVE_OPTIONS = ['--case', '--runner', '--binary']
+export const NATIVE_OPTIONS = ['--case', '--stage', '--runner', '--binary']
 
-export const NATIVE_USAGE = `Usage: pnpm test:native [${NATIVE_SWITCHES.join('] [')}] [--case <id>]`
+export const NATIVE_USAGE = `Usage: pnpm test:native [${NATIVE_SWITCHES.join('] [')}] [--case <id>] [--stage <root>]`
 
 /** Returns the switches and option values, or throws naming the first argument it refuses. */
 export function parseNativeArguments(argumentsList) {
@@ -42,6 +42,10 @@ export function parseNativeArguments(argumentsList) {
     } else {
       throw new Error(`Unknown argument '${argument}'`)
     }
+  }
+  if ('--stage' in options) {
+    if (!switches.has('--built') || !switches.has('--release')) throw new Error('--stage needs --built and --release')
+    if ('--runner' in options || '--binary' in options) throw new Error('--stage is only for the launching runner')
   }
   return { switches, options }
 }

@@ -6,7 +6,9 @@
  * and RSS is then watched for up to a minute for its return within 10% of the start.
  */
 import { until } from './codex-app.mjs'
-import { withHistoryResources } from './history-resource-sampling.mjs'
+import { applyMeasuredAppearance } from './measurement-appearance.mjs'
+import { macCounters } from './measurement-macos.mjs'
+import { measureRendererPhase } from './measurement-renderer-phase.mjs'
 import { MeasuredApp, lockMetrics, rssReturn, rssReturnMetrics, slowestLockSites } from './measurement-app.mjs'
 import { armWatch, watched } from './measurement-page.mjs'
 
@@ -23,18 +25,23 @@ const selected = (id) =>
 
 export async function navigation({ service, binary, root, fixtures, index }) {
   const store = await fixtures.store('base')
+  const workspace = await fixtures.workspace()
   const app = new MeasuredApp({
     service,
     binary,
     root,
     id: `navigation-${index}`,
-    workspace: await fixtures.workspace()
+    workspace
   })
   await app.useStore(store.directory)
   const selections = []
+  const sampler = process.env.SPHYRNA_MEASURE_TRANSLUCENCY ? await macCounters(workspace) : undefined
+  let measured
+  let appearance
   let navigationResources
   let back
   await app.measure(async () => {
+    if (sampler) appearance = await applyMeasuredAppearance(app)
     const ids = await until(async () => {
       const rows = await app.browser.$$('[data-session-row-id]').map((row) => row.getAttribute('data-session-row-id'))
       return rows.length >= store.summary.sessions ? rows : false
@@ -49,7 +56,7 @@ export async function navigation({ service, binary, root, fixtures, index }) {
       const click = await app.browser.execute(() => window.__measure.clicks.at(-1))
       selections.push({ id, phase, clickAt: click.at, shownAt: watch.shownAt, ms: watch.shownAt - click.at, reads })
     }
-    await withHistoryResources(app, async () => {
+    measured = await measureRendererPhase(app, sampler, async () => {
       for (let turn = 0; turn < ALTERNATIONS; turn++) {
         await select(ids[0], 'alternate')
         await select(ids[1], 'alternate')
@@ -81,8 +88,10 @@ export async function navigation({ service, binary, root, fixtures, index }) {
     ...rssReturnMetrics('navigation', back),
     ...lockMetrics(app.aggregates)
   }
+  for (const [name, value] of Object.entries(measured))
+    if (Number.isFinite(value)) metrics[`navigation.${name}`] = value
   return {
     metrics,
-    raw: { selections, resources, rssReturn: back, slowestLockSites: slowestLockSites(app.aggregates) }
+    raw: { appearance, selections, resources, rssReturn: back, slowestLockSites: slowestLockSites(app.aggregates) }
   }
 }

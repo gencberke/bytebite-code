@@ -5,6 +5,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { deviceEnergy } from '../native/measurement-macos.mjs'
 import { parseMeasureArguments, readMeasureStage } from '../../scripts/measurement-arguments.mjs'
 import { formatSummary, stats, summarize } from '../../scripts/measurement-summary.mjs'
 
@@ -115,4 +116,16 @@ test('the runner refuses a merged argument before it reads any stage', () => {
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+test('system energy weights irregular power samples by their duration and rejects interrupted readings', () => {
+  const readings = [
+    { elapsedMs: 0, deviceSystemWatts: 2 },
+    { elapsedMs: 500, counters: { deviceSystemWatts: 6 } },
+    { elapsedMs: 2000, deviceSystemWatts: 10 }
+  ]
+  assert.deepEqual(deviceEnergy(readings), { deviceEnergyJ: 14, deviceMeanWatts: 7 })
+  assert.deepEqual(deviceEnergy([readings[0]]), {})
+  assert.deepEqual(deviceEnergy([readings[0], { elapsedMs: 500 }, readings[2]]), {})
+  assert.deepEqual(deviceEnergy([readings[1], readings[0]]), {})
 })

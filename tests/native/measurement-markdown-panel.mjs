@@ -26,7 +26,7 @@ import { stats } from '../../scripts/measurement-summary.mjs'
 import { until } from './codex-app.mjs'
 import { MeasuredApp, lockMetrics, slowestLockSites } from './measurement-app.mjs'
 import { appearanceEnvironment, applyMeasuredAppearance } from './measurement-appearance.mjs'
-import { macCounters } from './measurement-macos.mjs'
+import { deviceEnergy, macCounters } from './measurement-macos.mjs'
 import { composerReady } from './measurement-page.mjs'
 import { commitWorkspaceBaseline } from './workspace-changes.mjs'
 
@@ -112,6 +112,7 @@ async function measurePhase(counters, ids, name, body) {
   const seconds = durationMs / 1000
   metrics[`markdown.${name}.durationMs`] = durationMs
 
+  for (const [field, value] of Object.entries(deviceEnergy(samples))) metrics[`markdown.${name}.${field}`] = value
   const gpuMed = stats(samples.map((s) => s.deviceGpuPercent)).median
   if (gpuMed !== null) metrics[`markdown.${name}.deviceGpuPercent`] = gpuMed
 
@@ -124,6 +125,8 @@ async function measurePhase(counters, ids, name, body) {
     if (valid.length >= 2 && seconds > 0) {
       const a = valid[0][role]
       const b = valid.at(-1)[role]
+      if (a.energyNj > 0 && b.energyNj >= a.energyNj)
+        metrics[`markdown.${name}.${role}EnergyJ`] = (b.energyNj - a.energyNj) / 1e9
       if (Number.isFinite(a.cpuMs) && Number.isFinite(b.cpuMs))
         metrics[`markdown.${name}.${role}CpuMsPerSec`] = Math.max(0, b.cpuMs - a.cpuMs) / seconds
       if (Number.isFinite(a.idleWakeups) && Number.isFinite(b.idleWakeups))

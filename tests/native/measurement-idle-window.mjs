@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { stats } from '../../scripts/measurement-summary.mjs'
 import { MeasuredApp } from './measurement-app.mjs'
 import { appearanceEnvironment, applyMeasuredAppearance } from './measurement-appearance.mjs'
-import { macCounters } from './measurement-macos.mjs'
+import { deviceEnergy, macCounters } from './measurement-macos.mjs'
 import { composerReady } from './measurement-page.mjs'
 
 function positiveInt(name, fallback) {
@@ -23,6 +23,7 @@ function positiveInt(name, fallback) {
  * comparisons stay fair across different sample lengths.
  */
 function summarizeProcessPhase(samples, prefix, metrics) {
+  for (const [field, value] of Object.entries(deviceEnergy(samples))) metrics[`idle.${prefix}.${field}`] = value
   for (const field of ['deviceGpuPercent', 'deviceBatteryWatts']) {
     const { median } = stats(samples.map((sample) => sample[field]))
     if (median !== null) metrics[`idle.${prefix}.${field}`] = median
@@ -45,6 +46,8 @@ function summarizeProcessPhase(samples, prefix, metrics) {
       const last = valid.at(-1)
       const seconds = (last.elapsedMs - first.elapsedMs) / 1000
       if (seconds > 0) {
+        if (first[role].energyNj > 0 && last[role].energyNj >= first[role].energyNj)
+          metrics[`idle.${prefix}.${role}EnergyJ`] = (last[role].energyNj - first[role].energyNj) / 1e9
         if (Number.isFinite(first[role].cpuMs) && Number.isFinite(last[role].cpuMs))
           metrics[`idle.${prefix}.${role}CpuMsPerSec`] = Math.max(0, last[role].cpuMs - first[role].cpuMs) / seconds
         if (Number.isFinite(first[role].idleWakeups) && Number.isFinite(last[role].idleWakeups))

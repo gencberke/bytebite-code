@@ -135,8 +135,8 @@ export async function watched(browser, name, timeout = 30000) {
  * the history resident in memory. WebKit has no Long Tasks API (checked at run
  * time and reported); a covered or hidden window delivers no frames.
  */
-export async function startFrames(browser) {
-  await browser.execute(() => {
+export async function startFrames(browser, { sampleLiveReply = false } = {}) {
+  await browser.execute((sampleLiveReply) => {
     const record = {
       deltas: [],
       counts: [],
@@ -155,7 +155,20 @@ export async function startFrames(browser) {
     requestAnimationFrame(frame)
     const count = () => {
       const metrics = window.__SPHYRNA_HISTORY_METRICS__?.()
+      let liveReplyChars
+      if (sampleLiveReply) {
+        const reply = document.querySelector(
+          '[data-turn-status="working"] [data-slot="assistant-message"] [data-slot="chat-markdown"]'
+        )
+        liveReplyChars = 0
+        if (reply) {
+          // Count text already in the working Turn without building another copy of the answer.
+          const walker = document.createTreeWalker(reply, NodeFilter.SHOW_TEXT)
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) liveReplyChars += node.length
+        }
+      }
       record.counts.push({
+        liveReplyChars,
         at: Date.now(),
         drawnRows: document.querySelectorAll('[data-slot="history-scroll"] [data-item-id]').length,
         residentEntries: metrics?.entries,
@@ -172,7 +185,7 @@ export async function startFrames(browser) {
       })
       record.observer.observe({ type: 'longtask' })
     }
-  })
+  }, sampleLiveReply)
 }
 
 export async function stopFrames(browser) {

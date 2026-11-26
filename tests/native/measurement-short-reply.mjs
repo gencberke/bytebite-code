@@ -5,7 +5,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { until } from './codex-app.mjs'
-import { withHistoryResources } from './history-resource-sampling.mjs'
+import { measureRendererPhase } from './measurement-renderer-phase.mjs'
 import { macCounters } from './measurement-macos.mjs'
 import { MeasuredApp } from './measurement-app.mjs'
 import { appearanceEnvironment, applyMeasuredAppearance } from './measurement-appearance.mjs'
@@ -18,13 +18,6 @@ const stock = Array.from(
   (_, i) => `### Check ${i + 1}\n\n- Keep the **answer** ✓, its timing and the current scroll position.\n`
 ).join('\n')
 
-const median = (values) => {
-  if (!values.length) return null
-  const sorted = [...values].sort((a, b) => a - b)
-  const mid = Math.floor(sorted.length / 2)
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
-}
-
 async function observeAnimations(browser) {
   return browser.execute(() =>
     document
@@ -35,61 +28,6 @@ async function observeAnimations(browser) {
         target: animation.effect?.target?.getAttribute?.('data-slot') ?? animation.effect?.target?.tagName ?? null
       }))
   )
-}
-
-async function phase(app, sampleCounters, body) {
-  await withHistoryResources(app, body, sampleCounters)
-  const { samples, peakRssBytes } = app.result.resources
-  const cpu = (sample, role) => sample.processes.find((process) => process.role === role).cpuMilliseconds
-  const first = samples[0]
-  const last = samples.at(-1)
-  const durationMs = last.elapsedMs - first.elapsedMs
-  const durationSec = Math.max(0.001, durationMs / 1000)
-  const gpuValues = samples.map((sample) => sample.counters?.deviceGpuPercent).filter((value) => Number.isFinite(value))
-  const wattValues = samples
-    .map((sample) => sample.counters?.deviceBatteryWatts)
-    .filter((value) => Number.isFinite(value))
-  const roleStats = (role) => {
-    const start = first.counters?.[role]
-    const end = last.counters?.[role]
-    const psCpuMs = Math.max(0, cpu(last, role) - cpu(first, role))
-    const machCpuMs =
-      Number.isFinite(start?.cpuMs) && Number.isFinite(end?.cpuMs) ? Math.max(0, end.cpuMs - start.cpuMs) : null
-    const idleWakeupsPerSec =
-      Number.isFinite(start?.idleWakeups) && Number.isFinite(end?.idleWakeups)
-        ? Math.max(0, end.idleWakeups - start.idleWakeups) / durationSec
-        : null
-    const energyJ =
-      start?.energyNj > 0 && end?.energyNj >= start.energyNj ? (end.energyNj - start.energyNj) / 1e9 : null
-    const footprints = samples
-      .map((sample) => sample.counters?.[role]?.footprintBytes)
-      .filter((value) => Number.isFinite(value))
-    return {
-      cpuMsPerSec: (machCpuMs ?? psCpuMs) / durationSec,
-      idleWakeupsPerSec,
-      energyJ,
-      peakFootprintBytes: footprints.length ? Math.max(...footprints) : null
-    }
-  }
-  const host = roleStats('host')
-  const webContent = roleStats('webContent')
-  return {
-    durationMs,
-    hostCpuMs: cpu(last, 'host') - cpu(first, 'host'),
-    webContentCpuMs: cpu(last, 'webContent') - cpu(first, 'webContent'),
-    webContentPeakRssBytes: peakRssBytes.webContent,
-    deviceGpuMedianPercent: median(gpuValues),
-    deviceGpuPeakPercent: gpuValues.length ? Math.max(...gpuValues) : null,
-    deviceBatteryMedianWatts: median(wattValues),
-    hostCpuMsPerSec: host.cpuMsPerSec,
-    webContentCpuMsPerSec: webContent.cpuMsPerSec,
-    hostIdleWakeupsPerSec: host.idleWakeupsPerSec,
-    webContentIdleWakeupsPerSec: webContent.idleWakeupsPerSec,
-    hostEnergyJ: host.energyJ,
-    webContentEnergyJ: webContent.energyJ,
-    webContentPeakFootprintBytes: webContent.peakFootprintBytes,
-    samples
-  }
 }
 
 // Keep settlement gated until we have sampled dismissal and the following frames.
@@ -171,7 +109,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
     if (raw.appearance.requested.translucency || raw.appearance.requested.motion || raw.appearance.requested.mode)
       await sleep(3000)
     let idleAnimations = []
-    raw.idle = await phase(app, sampleCounters, async () => {
+    raw.idle = await measureRendererPhase(app, sampleCounters, async () => {
       await sleep(1000)
       idleAnimations = await observeAnimations(browser)
       await sleep(1500)
@@ -187,7 +125,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
     }
     if (workingSeconds > 0) {
       let workingAnimations = []
-      raw.working = await phase(app, sampleCounters, async () => {
+      raw.working = await measureRendererPhase(app, sampleCounters, async () => {
         await sleep(Math.min(1500, workingSeconds * 1000))
         workingAnimations = await observeAnimations(browser)
         const remaining = workingSeconds * 1000 - 1500
@@ -199,7 +137,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
     const streamStartedAt = Date.now()
     if (recordFrames) await startFrames(browser)
     let streamAnimations = []
-    raw.stream = await phase(app, sampleCounters, async () => {
+    raw.stream = await measureRendererPhase(app, sampleCounters, async () => {
       await rm(join(app.control, 'measure-hold'))
       await sleep(2000)
       streamAnimations = await observeAnimations(browser)
@@ -235,7 +173,7 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
       raw.frames = { recorded: false, startedAt: streamStartedAt, stoppedAt: Date.now(), longestFrameMs: null }
     }
     raw.motion = await browser.execute(() => document.documentElement.dataset.motion ?? null)
-    raw.settled = await phase(app, sampleCounters, () => sleep(2500))
+    raw.settled = await measureRendererPhase(app, sampleCounters, () => sleep(2500))
     // Exercise the actual Copy handler without modifying the user's system clipboard.
     const copied = await browser.executeAsync((done) => {
       const clipboard = navigator.clipboard
@@ -273,6 +211,9 @@ export async function shortReply({ service, binary, root, fixtures, index }, cov
       'deviceGpuMedianPercent',
       'deviceGpuPeakPercent',
       'deviceBatteryMedianWatts',
+      'deviceEnergyJ',
+      'deviceMeanWatts',
+      'hostPeakFootprintBytes',
       'hostCpuMsPerSec',
       'webContentCpuMsPerSec',
       'hostIdleWakeupsPerSec',
