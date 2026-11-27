@@ -1488,6 +1488,47 @@ async fn an_idle_codex_attachment_continues_a_completed_task_without_a_new_user_
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_task_that_ends_inside_its_own_turn_starts_no_continuation() {
+    use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState};
+
+    let h = Harness::new("background-continuation");
+    h.start().await;
+    let session = h.engine.snapshot().sessions[0].id.clone();
+    let tasks = || h.engine.read_background_tasks(&session).unwrap().tasks;
+    h.wait(|_| tasks().len() == 1).await;
+    // The model polls its command and sees it exit before the Turn ends.
+    h.gate("finish-background");
+    h.wait(|_| {
+        tasks().iter().all(|task| {
+            matches!(
+                task.state,
+                BackgroundTaskState::Ended {
+                    reason: BackgroundTaskEnd::Exited,
+                    ..
+                }
+            )
+        })
+    })
+    .await;
+    let queue = || {
+        h.engine
+            .read_session_control(&session)
+            .unwrap()
+            .summary
+            .queue
+    };
+    assert!(queue().entries.is_empty(), "{:?}", queue());
+    h.gate("complete-user-turn");
+    h.wait(|s| s.sessions[0].turns[0].status == TurnStatus::Completed)
+        .await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(queue().entries.is_empty());
+    assert_eq!(h.engine.detail(&session).unwrap().session.turns.len(), 1);
+    assert_eq!(background_prompts(h.dir.path()).len(), 1);
+    h.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scoped_grant_waits_for_unload_then_shared_process_loss_leaves_another_instance_live() {
     let h = Harness::with_instances("multiplexed-approval", true);
     h.start().await;

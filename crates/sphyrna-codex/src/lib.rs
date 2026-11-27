@@ -1341,11 +1341,14 @@ impl RunState {
                 RetainedItem::from_update(kind, &text, work.as_ref()),
             );
             let _ = events.send(ProviderEvent::ItemUpdated {
-                // A notice records observed unsupported activity, not its work outcome.
+                // A notice records observed unsupported activity, not its work outcome,
+                // and an image view has no duration: both are complete when they appear.
                 completed: if matches!(kind, ItemKind::McpToolCall | ItemKind::WebSearch) {
                     activity_completed(work.as_ref())
                 } else {
-                    kind == ItemKind::Notice || method == "item/completed"
+                    kind == ItemKind::Notice
+                        || method == "item/completed"
+                        || native["type"] == "imageView"
                 },
                 reference,
                 item_kind: kind,
@@ -1563,6 +1566,27 @@ fn file_change(native: &Value, status: WorkStatus, workspace: &Path) -> Result<W
     })
 }
 
+fn image_view(native: &Value, workspace: &Path) -> WorkItem {
+    let path = native["path"].as_str().unwrap_or("").trim();
+    let target = Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(path);
+    let mut action = ToolAction::new(ToolActionKind::Read, target, None);
+    if !path.is_empty() {
+        action.path = Some(command_action::relative(path, Some(workspace)));
+    }
+    WorkItem {
+        title: target.to_owned(),
+        // Codex reports the view without a status; it has happened once the item exists.
+        status: WorkStatus::Succeeded,
+        output: String::new(),
+        output_dropped_bytes: 0,
+        action: Some(action),
+        changes: vec![],
+    }
+}
+
 fn normalize_item(
     native: &Value,
     prior: Option<&RetainedItem>,
@@ -1643,6 +1667,19 @@ fn normalize_item(
                 changes: vec![],
             }),
         )),
+        // The model looked at an image file. It reads like any other file read.
+        "imageView" => Some((
+            ItemKind::Tool,
+            String::new(),
+            Some(image_view(native, workspace)),
+        )),
+        // Codex shortened the conversation it sends to the model, as T3 Code shows. A notice
+        // is complete when it appears, so it is written once the compaction has finished.
+        "contextCompaction" => {
+            completion_event.then(|| (ItemKind::Notice, "Context compacted".into(), None))
+        }
+        // A pause the model chose; T3 Code shows nothing for it either.
+        "sleep" => None,
         _ => Some((ItemKind::Notice, format!("Codex activity: {kind}"), None)),
     })
 }
@@ -1678,5 +1715,46 @@ mod file_change_tests {
             assert_eq!(action.target, "package.json");
             assert_eq!(action.path.as_deref(), expected);
         }
+    }
+
+    #[test]
+    fn an_image_view_reads_as_a_finished_file_read_not_a_notice() {
+        let workspace = Path::new("/work/app");
+        let item = json!({"type":"imageView","id":"view-1","path":"/work/app/artifacts/shot.png"});
+        let (kind, text, work) = normalize_item(&item, None, false, workspace)
+            .unwrap()
+            .unwrap();
+        assert_eq!(kind, ItemKind::Tool);
+        assert!(text.is_empty());
+        let work = work.unwrap();
+        assert_eq!(work.status, WorkStatus::Succeeded);
+        let action = work.action.unwrap();
+        assert_eq!(action.kind, ToolActionKind::Read);
+        assert_eq!(action.target, "shot.png");
+        assert_eq!(action.path.as_deref(), Some("artifacts/shot.png"));
+    }
+
+    #[test]
+    fn compaction_reads_in_words_and_a_sleep_adds_no_row() {
+        let workspace = Path::new("/work/app");
+        let compaction = json!({"type":"contextCompaction","id":"compact-1"});
+        assert!(
+            normalize_item(&compaction, None, false, workspace)
+                .unwrap()
+                .is_none()
+        );
+        let (kind, text, work) = normalize_item(&compaction, None, true, workspace)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (kind, text.as_str(), work.is_none()),
+            (ItemKind::Notice, "Context compacted", true)
+        );
+        let sleep = json!({"type":"sleep","id":"sleep-1","durationMs":5000});
+        assert!(
+            normalize_item(&sleep, None, true, workspace)
+                .unwrap()
+                .is_none()
+        );
     }
 }

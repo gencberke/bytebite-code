@@ -120,8 +120,9 @@ after a read error.
 | --- | --- | --- |
 | No Turn active, a task ended | Claude begins work by itself | Before any of that work is shown or any Request is made actionable, a provider-origin Turn is created. Its first Item names the ended task. Updates, Requests, Stop, usage and settlement then follow the rules of any Turn. |
 | No Turn active, a task ended | Codex, which does not begin by itself | The engine starts a provider-origin Turn by sending the task's label, exit code and output tail as the prompt, once per task. A task the user stopped starts none. |
+| The task's own Turn is still active, a Codex task ended | — | No continuation. The model awaited it in that Turn: it polls the process or stopped it itself. As in T3 Code, only a task that outlives its Turn asks Codex to continue. |
 | A Turn is active, a task ended | Claude folds the end into the running Turn | No second Turn. Frames the provider attributes to the running prompt belong to it; a result that belongs to the task's notification does not settle the user's Turn. |
-| A Turn is active or the queue is not empty, a Codex task ended | — | The continuation waits behind the active Turn and the queue as an entry the engine created. It is held and released by the same rules as any queued entry, including the hold after Stop. |
+| A Turn is active or the queue is not empty, a Codex task from an earlier Turn ended | — | The continuation waits behind the active Turn and the queue as an entry the engine created. It is held and released by the same rules as any queued entry, including the hold after Stop. The composer's queue does not list it unless the queue is paused, when Resume or Delete is the user's choice. |
 | Provider-origin Turn active | The user sends a message | As for any active Turn: queued, or steered where the provider can steer. |
 | Claude has already begun a continuation in a workspace where another Session has an active Turn | Its first frame arrives | Let Claude continue. Record its Turn, show the Session as working, and preserve each Session’s independent queue, Stop and Requests. User-started Turns in separate Sessions may also share the folder under D-30. |
 

@@ -24,6 +24,9 @@ pub(crate) struct TaskFrames {
     pending: HashMap<String, PendingCommand>,
     in_turn: bool,
     pub active_turn: Option<String>,
+    // The last Turn whose terminal frame arrived. It can precede the end of
+    // `in_turn`, and a command ending after it ended after its Turn.
+    completed_turn: Option<String>,
     stops: HashMap<String, (String, Instant)>,
     roster: Option<Roster>,
     poll_at: Option<Instant>,
@@ -238,9 +241,12 @@ impl TaskFrames {
                     self.confirm_commands(turn);
                 }
             }
-            Some("turn/completed") if params["turn"]["status"] == "completed" => {
+            Some("turn/completed") => {
                 if let Some(turn) = params["turn"]["id"].as_str() {
-                    self.confirm_commands(turn);
+                    self.completed_turn = Some(turn.into());
+                    if params["turn"]["status"] == "completed" {
+                        self.confirm_commands(turn);
+                    }
                 }
             }
             Some("item/commandExecution/outputDelta") => {
@@ -274,6 +280,7 @@ impl TaskFrames {
                     && let Some(id) = item["id"].as_str()
                     && self.owns_item(id, params["turnId"].as_str())
                 {
+                    let awaited = self.ends_in_own_turn(id);
                     self.commands.remove(id);
                     self.membership_revision += 1;
                     if let Some(text) = item["aggregatedOutput"].as_str() {
@@ -285,7 +292,11 @@ impl TaskFrames {
                             .as_i64()
                             .and_then(|code| i32::try_from(code).ok()),
                         stopped: status == "declined",
-                        request_continuation: status != "declined",
+                        // Only a command that outlived its Turn asks Codex to
+                        // continue (T3 Code does the same). One that ends while
+                        // its Turn still runs is the model's to read: it polls
+                        // the process or already stopped it.
+                        request_continuation: status != "declined" && !awaited,
                     });
                     channel.emit(BackgroundEvent::FinalOutputSettled { id: id.into() });
                 }
@@ -293,6 +304,19 @@ impl TaskFrames {
             _ => {}
         }
         false
+    }
+
+    fn ends_in_own_turn(&self, id: &str) -> bool {
+        let Some(owner) = self
+            .commands
+            .get(id)
+            .and_then(|command| command.turn.as_deref())
+        else {
+            return false;
+        };
+        self.in_turn
+            && self.active_turn.as_deref() == Some(owner)
+            && self.completed_turn.as_deref() != Some(owner)
     }
 
     fn owns_item(&self, id: &str, turn: Option<&str>) -> bool {
