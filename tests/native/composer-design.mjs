@@ -25,10 +25,10 @@ export async function composerDesign(app, { shot, viewport }) {
   assert.equal(await composer.$('button[aria-label="Provider"]').isExisting(), false)
   const model = composer.$('button[aria-label="Model and options, Codex"]')
   await model.click()
-  await browser.$('input[placeholder="Search models"]').waitForDisplayed()
+  await browser.$('[role="slider"][aria-label="Effort"]').waitForDisplayed()
   await browser.$('[role="group"][aria-label="Harness"] button[aria-pressed="true"]').waitForDisplayed()
   await composer.$('textarea').click()
-  await browser.$('input[placeholder="Search models"]').waitForExist({ reverse: true })
+  await browser.$('[role="slider"][aria-label="Effort"]').waitForExist({ reverse: true })
   assert.match(await composer.$('button[aria-label="Project"]').getText(), /ledger-api/)
   await shot(app, 'design-launch', { keepFocus: true })
   // The approved launch preview fixes its canvas at 960 × 640. Resize the native

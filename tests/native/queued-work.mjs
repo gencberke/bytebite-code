@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { until } from './codex-app.mjs'
+import { showModelList, until } from './codex-app.mjs'
 import { inspect, passiveStartup } from './durable-history.mjs'
 import { seedPlan } from './work-modes.mjs'
 
@@ -46,7 +46,7 @@ async function resize(app, width, height) {
 
 async function chooseModel(app, label) {
   await app.browser.$('button[aria-label="Model and options, Codex"]').click()
-  await app.browser.$('input[placeholder="Search models"]').waitForDisplayed()
+  await showModelList(app.browser)
   await app.browser.$(`[role="option"]*=${label}`).click()
 }
 
@@ -77,7 +77,7 @@ export async function nextModel(app) {
 
   await app.send('Direct follow-up with Alternate high')
   await lastTurn(app, 2, 'working')
-  await chooseModel(app, 'Alternate')
+  await trigger.click()
   await slider().waitForDisplayed()
   await slider().click()
   await app.browser.keys('Home')

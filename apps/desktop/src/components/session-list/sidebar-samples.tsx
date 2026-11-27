@@ -15,7 +15,6 @@ const scratchNotes: Omit<SessionRowView, 'project'> = {
   state: 'idle',
   timeLabel: '1d',
   childCount: 0,
-  model: 'GPT-6.1',
   provider: providers.codex
 }
 

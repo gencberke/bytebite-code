@@ -285,7 +285,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 void addProject()
               }}
               sessionActions={sessionActions}
-              modelLabel={modelLabelFor()}
             />
           }
           tabs={<TabsPane controller={controller} tabs={tabs} sessionActions={sessionActions} />}

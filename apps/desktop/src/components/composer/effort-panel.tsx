@@ -24,7 +24,7 @@ type EffortPanelProps = {
   onShowModels: () => void
 }
 
-/** The second step of the model picker: how hard the chosen model works, and its other options. */
+/** How hard the chosen model works, and its other options. */
 export function EffortPanel({
   autoFocus = false,
   provider,
@@ -62,6 +62,7 @@ export function EffortPanel({
           <Button
             variant="ghost"
             size="2xs"
+            aria-label={`Change model, ${model.label}`}
             onClick={onShowModels}
             className="max-w-full px-1 font-normal text-muted-foreground hover:text-foreground"
           >

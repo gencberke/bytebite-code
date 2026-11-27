@@ -36,6 +36,14 @@ export async function waitForPopoverControl(browser, control) {
 /** The composer's model picker trigger; its label names the harness, e.g. "Model and options, Claude". */
 export const modelPickerSelector = '[data-slot="composer"] button[aria-label^="Model and options"]'
 
+/** Open model search from either the current model's options or a catalog with no settings. */
+export async function showModelList(browser) {
+  const search = browser.$('input[placeholder="Search models"]')
+  if (!(await search.isExisting())) await browser.$('button[aria-label^="Change model, "]').click()
+  await search.waitForDisplayed()
+  return search
+}
+
 /**
  * Picks a harness on New session from the strip in the model picker (GEN-192), waiting until it
  * is offered and available, then closes the picker.
@@ -276,7 +284,8 @@ export class CodexApp {
       assert.ok(model, `Required live model ${wanted.model} is unavailable; no substitution`)
       assert.ok(model.supportedReasoningEfforts.some((entry) => entry.reasoningEffort === wanted.effort))
       await picker.click()
-      await this.browser.$('input[placeholder="Search models"]').setValue(wanted.model)
+      const search = await showModelList(this.browser)
+      await search.setValue(wanted.model)
       const option = await until(async () => {
         for (const item of await this.browser.$$('[role="option"]'))
           if ((await item.getText()).includes(model.displayName)) return item

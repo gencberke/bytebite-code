@@ -94,6 +94,7 @@ test('New session keeps live project and provider actions in the composer withou
   const engine = new ScriptedEngine()
   const project = { id: 'terminal', name: 'Terminal', root: '/workspace/terminal', pinned: false, position: 0 }
   const claude = providerCheck('claude', 'Claude')
+  claude.availability!.models[0]!.efforts = ['low', 'high']
   engine.snapshot.projects = [project]
   engine.snapshot.providerChecks.push(claude)
   engine.snapshot.draft = { ...engine.snapshot.draft!, workspace: '' }
@@ -135,7 +136,9 @@ test('New session keeps live project and provider actions in the composer withou
     )!
     // The harness is picked in the model picker's rail, not a chip of its own (GEN-192).
     const modelPicker = () =>
-      composer.querySelector<HTMLButtonElement>('[data-slot="composer-run-controls"] [aria-label^="Model and options"]')!
+      composer.querySelector<HTMLButtonElement>(
+        '[data-slot="composer-run-controls"] [aria-label^="Model and options"]'
+      )!
     assert.equal(composer.querySelector('[aria-label="Provider"]'), null)
     assert.equal(launch.querySelector('h1')?.textContent, 'What should we work on?')
     // Without WebGL 2 (as in this DOM) the ocean scene gives way to the glow and the Turn sketch.
@@ -182,6 +185,7 @@ test('New session keeps live project and provider actions in the composer withou
 
     await React.act(async () => modelPicker().click())
     await flush()
+    assert.ok(window.document.querySelector('[placeholder="Search models"]'), 'a fixed-effort model opens the list')
     const claudeOption = window.document.querySelector<HTMLElement>(
       '[role="group"][aria-label="Harness"] button[aria-label="Claude"]'
     )
@@ -193,6 +197,19 @@ test('New session keeps live project and provider actions in the composer withou
     )
     assert.equal(modelPicker().getAttribute('aria-label'), 'Model and options, Claude')
     assert.ok(composer.querySelector('[data-slot="composer-run-controls"] [aria-label="Model and options, Claude"]'))
+
+    // Choosing another harness opens its catalog. Reopening the chip goes straight to its effort.
+    assert.ok(window.document.querySelector('[placeholder="Search models"]'))
+    await React.act(async () => modelPicker().click())
+    await React.act(async () => modelPicker().click())
+    await flush()
+    assert.equal(
+      window.document.querySelector('[role="slider"][aria-label="Effort"]')?.getAttribute('aria-valuetext'),
+      'High'
+    )
+    const changeModel = window.document.querySelector<HTMLButtonElement>('button[aria-label^="Change model, "]')!
+    await React.act(async () => changeModel.click())
+    assert.ok(window.document.querySelector('[placeholder="Search models"]'))
 
     await React.act(async () => {
       engine.snapshot.draft = { ...engine.snapshot.draft!, error: 'Please sign in to Claude.' }

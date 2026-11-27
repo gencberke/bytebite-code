@@ -27,14 +27,11 @@ type Props = {
   onAddProject?: () => void
   sessionActions: (session: SessionSummary) => SessionMenuActions
   onCommand: (command: Command) => Promise<boolean>
-  /** The provider catalog's display name for a model id, when the catalog knows it. */
-  modelLabel: (model: string, providerInstance?: string) => string
 }
 
 type SidebarSessionItemProps = {
   session: SessionSummary
   hasBackgroundTasks?: boolean
-  model: string
   current: boolean
   underProject: boolean
   renaming: boolean
@@ -50,7 +47,6 @@ const SidebarSessionItem = memo(
   function SidebarSessionItem({
     session,
     hasBackgroundTasks,
-    model,
     current,
     underProject,
     renaming,
@@ -60,7 +56,7 @@ const SidebarSessionItem = memo(
     commandId,
     sessionActions
   }: SidebarSessionItemProps) {
-    const row = sessionRow(session, () => model, hasBackgroundTasks)
+    const row = sessionRow(session, hasBackgroundTasks)
     const view = { pinned: session.pinned, unread: session.unread }
     const actions = sessionActions(session)
     return (
@@ -93,7 +89,6 @@ const SidebarSessionItem = memo(
   (previous, next) =>
     previous.session === next.session &&
     previous.hasBackgroundTasks === next.hasBackgroundTasks &&
-    previous.model === next.model &&
     previous.current === next.current &&
     previous.underProject === next.underProject &&
     previous.renaming === next.renaming
@@ -112,7 +107,6 @@ export function SessionSidebar({
   onAddProject,
   sessionActions,
   onCommand,
-  modelLabel,
   commandId
 }: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
@@ -151,7 +145,6 @@ export function SessionSidebar({
       key={session.id}
       session={session}
       hasBackgroundTasks={backgroundTaskSessions?.has(session.id)}
-      model={modelLabel(session.latestModelSelection.model, session.providerInstance)}
       current={selected === session.id}
       underProject={underProject}
       renaming={renaming === session.id}

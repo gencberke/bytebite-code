@@ -22,9 +22,9 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 
 | Need | Shape the UI expects | Notes |
 | --- | --- | --- |
-| Session list | Per session: id, title, project, worktree name (a plain branch is not shown in rows), model, provider instance, last activity time, unread, child count, state, the latest turn's text. | Real sidebar summary/selection is wired; Project membership, pins and unread are wired by Group 2; the latest Turn line is wired from the Session summary; worktree/child management and activity cards remain later. |
+| Session list | Per session: id, title, project, worktree name (a plain branch is not shown in rows), provider instance, last activity time, unread, child count, state, the latest turn's text. | Real sidebar summary/selection is wired; Project membership, pins and unread are wired by Group 2; the latest Turn line is wired from the Session summary; worktree/child management and activity cards remain later. |
 | Session state | One of working, needs approval, needs answer, done, failed, error, delivery unconfirmed, idle. | Working, needs approval, needs answer, done, failed and idle are wired from the agreed lifecycle. Error and delivery-unconfirmed states and activity sorting remain later. |
-| Latest turn line | One line on a row and an Activity card: the latest turn, or why the Session needs the user. The UI shortens it from the right by the child count, worktree mark, model and mark. | The Session summary carries a bounded preview, and the row truncates it to the available width. |
+| Latest turn line | One line on a row and an Activity card: the latest turn, or why the Session needs the user. The UI shortens it from the right by the child count, worktree mark and harness mark. | The Session summary carries a bounded preview, and the row truncates it to the available width. |
 | Pinning, unread, rename, archive, delete | Rename/pin/read/delete commands are wired. Archive and optional worktree removal remain later. | Group 2 deletes Sphyrna history only, preserving workspace files and provider history. Generated titles remain X13. |
 | Projects | Id, name, color from the fixed project palette, initials. | Color and initials can be UI-derived if the engine has no field for them. |
 | Fork | A command from a session, optionally from a point in it. | Orchestration, "Fork". |

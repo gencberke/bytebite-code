@@ -36,7 +36,7 @@ const session = (id: string, projectId: string | null, createdAtMs: number, pinn
   continuationUnavailableReason: null,
   latestTurnStatus: 'completed',
   latestTurnPreview: null,
-  latestModelSelection: { provider: 'Codex', model: id, effort: null },
+  latestModelSelection: { provider: 'Codex', model: 'example-model', effort: null },
   pendingRequests: 0,
   pendingQuestions: 0
 })
@@ -86,7 +86,6 @@ test('the clock updates only visible age labels and a selected Session opens its
     ]
     const container = window.document.getElementById('root')!
     const root = createRoot(container)
-    const mapped: string[] = []
     const menus: string[] = []
     const noOp = () => {}
     const show = (selected?: string) =>
@@ -98,10 +97,6 @@ test('the clock updates only visible age labels and a selected Session opens its
                 projects={projects}
                 sessions={sessions}
                 selected={selected}
-                modelLabel={(model) => {
-                  mapped.push(model)
-                  return model
-                }}
                 onRenameDone={noOp}
                 onNew={noOp}
                 onSelect={noOp}
@@ -127,13 +122,14 @@ test('the clock updates only visible age labels and a selected Session opens its
     try {
       await show()
       assert.deepEqual(rowIds(), ['top', 'a', 'b', 'open', 'folder'])
-      mapped.length = 0
+      menus.length = 0
       await React.act(async () => folded().querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
       assert.deepEqual(rowIds(), ['top', 'open', 'folder'])
-      assert.ok(!mapped.includes('a') && !mapped.includes('b'), 'folding does not prepare the hidden Sessions')
-      mapped.length = 0
+      assert.ok(!menus.includes('a') && !menus.includes('b'), 'folding does not prepare the hidden Sessions')
       menus.length = 0
       const openRow = container.querySelector('[data-session-row-id="open"]')!
+      assert.ok(openRow.querySelector('[data-slot="provider-mark"][title="Codex"]'))
+      assert.doesNotMatch(openRow.textContent!, /example-model/)
       const tick = (time: number) =>
         React.act(async () => {
           now = time
@@ -143,7 +139,6 @@ test('the clock updates only visible age labels and a selected Session opens its
       assert.match(openRow.textContent!, /now/)
       await tick(60_000)
       assert.match(openRow.textContent!, /1m/)
-      assert.deepEqual(mapped, [], 'clock ticks do not map models for open or folded Sessions')
       assert.deepEqual(menus, [], 'clock ticks do not prepare Session menus')
       await show('b')
       assert.deepEqual(rowIds(folded()), ['a', 'b'])

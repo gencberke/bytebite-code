@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { until } from './codex-app.mjs'
+import { showModelList, until } from './codex-app.mjs'
 import { inspect, passiveStartup } from './durable-history.mjs'
 import { closeProviders, openProviders } from './provider-profiles.mjs'
 
@@ -119,8 +119,7 @@ export async function providerState(app) {
   await app.terminal('completed')
   const modelPicker = browser.$('button[aria-label="Model and options, Codex"]')
   await modelPicker.click()
-  const search = browser.$('input[placeholder="Search models"]')
-  await search.waitForDisplayed()
+  const search = await showModelList(browser)
   await search.setValue('Alternate')
   await browser.$('[role="option"]*=Alternate').click()
   await browser.$('[role="slider"][aria-label="Effort"]').waitForDisplayed()

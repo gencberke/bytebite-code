@@ -97,7 +97,7 @@ Sidebar text has three steps:
 | Step      | Token                               | Use for                                                                                                       |
 | --------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Primary   | `text-sidebar-foreground`           | Session titles and project names, at one size and weight. Unread titles are `font-medium`, not brighter.      |
-| Secondary | `text-sidebar-secondary-foreground` | Section labels (as category labels), counts, times, state labels, the model, the project on an Activity card. |
+| Secondary | `text-sidebar-secondary-foreground` | Section labels (as category labels), counts, times, state labels, the harness mark, the project on an Activity card. |
 | Faint     | `text-muted-foreground`             | The latest-turn preview only.                                                                                 |
 
 ## Chat surface

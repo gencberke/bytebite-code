@@ -64,7 +64,7 @@ function useShownState(session: SessionRowProps['session']): SessionState {
 
 /**
  * Two-line session row of the project view: title, state and time; then the latest turn with
- * child sessions, a worktree, the model and its provider's mark at its end.
+ * child sessions, a worktree, the provider's mark at its end.
  */
 export function SessionRow({
   session,

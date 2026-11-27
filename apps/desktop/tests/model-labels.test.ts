@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { ProviderInstance, ProviderState } from '../src/app-source/provider-source'
 import { modelLabels } from '../src/screens/model-labels'
 
-// The sidebar, Session header and inspector name a Session's model from the provider catalog.
+// The Session header and inspector name a Session's model from the provider catalog.
 // A Session started on the built-in Claude account kept showing "opus" once that account was
 // signed out, though the owner's other Claude account lists "opus" as "Opus 5.5".
 

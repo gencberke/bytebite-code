@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ClaudeApp } from './claude-app.mjs'
-import { CodexApp, until, waitForHistoryContent } from './codex-app.mjs'
+import { showModelList, CodexApp, until, waitForHistoryContent } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
 import { chooseMode } from './work-modes.mjs'
 
@@ -22,7 +22,7 @@ async function confirmAuthorizedSelection(app, claude) {
   const picker = app.browser.$(`button[aria-label="Model and options, ${provider}"]`)
   assert.match(await picker.getText(), /·\s*Medium(?:\s|$)/i, 'the draft still selects medium effort')
   await picker.click()
-  const search = app.browser.$('input[placeholder="Search models"]')
+  const search = await showModelList(app.browser)
   try {
     await search.setValue(requested.model)
     const selected = await until(async () => {

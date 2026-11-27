@@ -63,7 +63,6 @@ test('idle sidebar activity timestamps subscribe at minute cadence instead of wa
                 state: 'idle',
                 lastActivityAtMs: 100_000,
                 childCount: 0,
-                model: 'Codex',
                 provider: { name: 'Codex', mark: 'codex' }
               }}
             />

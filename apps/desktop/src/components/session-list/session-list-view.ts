@@ -52,7 +52,6 @@ export type SessionRowView = {
   project: ProjectView
   branch?: BranchView
   childCount: number
-  model: string
   provider: ProviderView
   /**
    * Why the session needs the user, or its latest reply: the start of the last line of a row or

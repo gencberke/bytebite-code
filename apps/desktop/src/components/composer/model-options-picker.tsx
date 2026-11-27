@@ -39,8 +39,7 @@ type ModelOptionsPickerProps = {
 }
 
 /**
- * Model and options inside a Session (D-6), in two steps: pick a model, then set how it works
- * (effort, fast mode, other options). The model name in the second step leads back to the list.
+ * Open on the current model’s settings when available. Its name opens the model list.
  */
 export function ModelOptionsPicker({
   provider,
@@ -109,7 +108,10 @@ export function ModelOptionsPicker({
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
-        if (next) setStep('models')
+        if (next) {
+          setRequestedModel(undefined)
+          setStep(model && hasSettings(model) ? 'effort' : 'models')
+        }
         setUnavailableId(undefined)
       }}
     >
@@ -145,6 +147,7 @@ export function ModelOptionsPicker({
               harness.onChange &&
               ((id) => {
                 setUnavailableId(undefined)
+                setRequestedModel(undefined)
                 setStep('models')
                 harness.onChange?.(id)
               })

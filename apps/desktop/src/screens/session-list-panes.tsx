@@ -4,7 +4,6 @@ import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
 import type { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
 import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
-import type { ModelLabel } from './model-labels'
 import { SessionSidebar } from './session-sidebar'
 import { subscribeToNothing } from './session-background-tasks'
 import { sessionTabs } from './session-list-mapping'
@@ -22,7 +21,6 @@ export function SidebarPane({
   onNew: (project?: Parameters<SessionController['openDraft']>[0]) => void
   onAddProject: () => void
   sessionActions: (row: SessionSummary) => SessionMenuActions
-  modelLabel: ModelLabel
 }) {
   const { sessions, projects } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
   const source = controller.source.backgroundTasks
@@ -42,7 +40,6 @@ export function SidebarPane({
       onAddProject={props.onAddProject}
       sessionActions={props.sessionActions}
       onCommand={controller.action}
-      modelLabel={props.modelLabel}
       commandId={controller.commandId}
     />
   )

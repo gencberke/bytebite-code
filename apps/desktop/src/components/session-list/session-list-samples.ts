@@ -26,7 +26,6 @@ export const sessions = {
     state: 'done',
     timeLabel: 'now',
     project: projects.sphyrna,
-    model: 'Opus 5.5',
     provider: providers.claude,
     preview:
       'The pill is gone: the card is now quiet rows with project and state, title, the latest status and the meta line.'
@@ -37,7 +36,6 @@ export const sessions = {
     state: 'needs-approval',
     timeLabel: '2m',
     project: projects.sphyrna,
-    model: 'GPT-6.1',
     provider: providers.codex,
     preview: 'Wants to run cargo test -p engine protocol::'
   },
@@ -49,7 +47,6 @@ export const sessions = {
     timeLabel: '9m',
     project: projects.sphyrna,
     branch: { kind: 'worktree', name: 'engine-spike' },
-    model: 'GPT-6.1',
     provider: providers.codex,
     preview: 'The reader now pauses when the buffer passes 64 KiB and resumes below 16 KiB.'
   },
@@ -61,7 +58,6 @@ export const sessions = {
     project: projects.ledger,
     branch: { kind: 'branch', name: 'feat/idempotency' },
     childCount: 1,
-    model: 'GPT-6.1',
     provider: providers.codex,
     preview: 'Subtask wants to run cargo sqlx migrate info --source migrations'
   },
@@ -72,7 +68,6 @@ export const sessions = {
     timeLabel: 'now',
     project: projects.ledger,
     branch: { kind: 'branch', name: 'feat/idempotency' },
-    model: 'Sonnet 5.5',
     provider: providers.claude,
     preview: 'Wants to run cargo sqlx migrate info --source migrations'
   },
@@ -83,7 +78,6 @@ export const sessions = {
     timeLabel: '2h',
     project: projects.ledger,
     branch: { kind: 'branch', name: 'feat/idempotency' },
-    model: 'Opus 5.5',
     provider: providers.claude,
     preview: 'The test depends on wall-clock time; I replaced it with an injected clock.'
   },
@@ -94,7 +88,6 @@ export const sessions = {
     timeLabel: '5h',
     project: projects.ledger,
     branch: { kind: 'branch', name: 'feat/idempotency' },
-    model: 'Sonnet 5.5',
     provider: providers.claude,
     preview: 'The turn stopped: the provider process exited with code 1.'
   },
@@ -104,7 +97,6 @@ export const sessions = {
     state: 'error',
     timeLabel: '35m',
     project: projects.thesis,
-    model: 'Opus 5.5',
     provider: providers.claude,
     preview:
       "Claude Code couldn't start. Claude Code isn't signed in on this Mac. Run claude in a terminal to sign in, then retry."
@@ -115,7 +107,6 @@ export const sessions = {
     state: 'delivery-unconfirmed',
     timeLabel: '50m',
     project: projects.thesis,
-    model: 'GPT-6.1',
     provider: providers.codex,
     preview: 'Subtask result saved; Codex may not have received it. Deliver it again from the chat.'
   },
@@ -125,7 +116,6 @@ export const sessions = {
     state: 'working',
     timeLabel: 'now',
     project: projects.thesis,
-    model: 'GPT-6.1',
     provider: providers.codex,
     preview: 'Reading notes/related-work.md'
   },
@@ -135,7 +125,6 @@ export const sessions = {
     state: 'needs-answer',
     timeLabel: '4m',
     project: projects.sphyrna,
-    model: 'Opus 5.5',
     provider: providers.claude,
     preview: 'Which library should the usage page use: a small SVG one or a canvas one?'
   }

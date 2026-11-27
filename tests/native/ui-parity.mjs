@@ -7,7 +7,7 @@ import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promi
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { CodexApp, jsonLines, until, waitForHistoryContent } from './codex-app.mjs'
+import { showModelList, CodexApp, jsonLines, until, waitForHistoryContent } from './codex-app.mjs'
 import { ClaudeApp } from './claude-app.mjs'
 import { claudeAttachments, codexAttachments } from './attachments.mjs'
 import { nativeAttachmentInput } from './attachment-input.mjs'
@@ -499,7 +499,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     assert.equal(await app.browser.$('button=Connection details').isExisting(), false)
     await shot(app, 'launch-project')
     await app.browser.$('button[aria-label="Model and options, Codex"]').click()
-    await app.browser.$('input[placeholder="Search models"]').waitForDisplayed()
+    await showModelList(app.browser)
     await shot(app, 'launch-model-open')
     await app.browser.keys('Escape')
 

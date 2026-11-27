@@ -5,18 +5,18 @@ import { ProviderMark } from './provider-mark'
 import type { SessionRowView } from './session-list-view'
 
 type SessionMetaLineProps = {
-  session: Pick<SessionRowView, 'branch' | 'childCount' | 'model' | 'preview' | 'provider'>
+  session: Pick<SessionRowView, 'branch' | 'childCount' | 'preview' | 'provider'>
   childrenExpanded?: boolean
   onToggleChildren?: () => void
 }
 
 /**
  * The last line of a session row or card: the latest turn, shortened from the right by what runs
- * it (child sessions, a worktree, the model and its provider's mark). A plain branch is not shown;
+ * it (child sessions, a worktree, the provider's mark). A plain branch is not shown;
  * a worktree is, as its mark, because the Session then works in its own checkout.
  */
 export function SessionMetaLine({ session, childrenExpanded, onToggleChildren }: SessionMetaLineProps) {
-  const { branch, childCount, model, preview, provider } = session
+  const { branch, childCount, preview, provider } = session
 
   const toggle = (event: MouseEvent | KeyboardEvent) => {
     // The row itself is selectable; toggling children must not also select it.
@@ -27,7 +27,7 @@ export function SessionMetaLine({ session, childrenExpanded, onToggleChildren }:
   return (
     <div className="flex min-w-0 items-center gap-2 text-xs">
       {preview ? <p className="min-w-0 flex-1 text-fade text-muted-foreground">{preview}</p> : null}
-      <span className="flex shrink-0 items-center gap-1.5 text-sidebar-secondary-foreground">
+      <span className="ml-auto flex shrink-0 items-center gap-1.5 text-sidebar-secondary-foreground">
         {childCount > 0 && (
           <Button
             variant="ghost"
@@ -50,7 +50,6 @@ export function SessionMetaLine({ session, childrenExpanded, onToggleChildren }:
             <span className="sr-only">Worktree {branch.name}</span>
           </span>
         )}
-        <span className="whitespace-nowrap">{model}</span>
         <ProviderMark provider={provider} />
       </span>
     </div>

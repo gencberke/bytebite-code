@@ -22,7 +22,7 @@ type SessionCardProps = {
 
 /**
  * Session card of the activity view, three lines: project, state and time; the title; the latest
- * turn with the model and its provider's mark at its end.
+ * turn with the provider's mark at its end.
  */
 export function SessionCard({
   session,

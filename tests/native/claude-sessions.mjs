@@ -3,7 +3,7 @@ import { readFile, writeFile, access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { installedClaudeBackgroundContinuation } from './background-tasks.mjs'
 import { ClaudeApp } from './claude-app.mjs'
-import { until, alive, showChanges, modelPickerSelector } from './codex-app.mjs'
+import { showModelList, until, alive, showChanges, modelPickerSelector } from './codex-app.mjs'
 import { inspect, captureStore } from './durable-history.mjs'
 
 const exists = (path) =>
@@ -172,18 +172,18 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.equal(inspect(app).history.sessions[0].provider, 'Claude')
           const row = app.browser.$(`[data-session-row-id="${inspect(app).history.sessions[0].id}"]`)
           // Back on Claude, the draft restores the model last used with it in setup (GEN-190).
-          assert.match(await row.getText(), /Haiku 5\.5/)
-          assert.doesNotMatch(await row.getText(), /Scripted Codex model/)
+          assert.ok(await row.$('[data-slot="provider-mark"][title="Claude"]').isDisplayed())
+          assert.doesNotMatch(await row.getText(), /Haiku 5\.5|Scripted Codex model/)
           app.result.assertions.push(
             'Provider picker switches actual engine drafts; first Session is stored against Claude'
           )
           const first = inspect(app).history.sessions[0]
           const model = app.browser.$('button[aria-label="Model and options, Claude"]')
+          assert.match(await model.getText(), /Haiku 5\.5/)
           await model.click()
-          await app.browser.$('input[placeholder="Search models"]').waitForDisplayed()
-          await app.browser.$('[role="option"]*=Haiku').click()
           const effort = app.browser.$('[role="slider"][aria-label="Effort"]')
           await effort.waitForDisplayed()
+          await app.appearance('session-effort-and-sidebar')
           await effort.click()
           const current = () => inspect(app).history.sessions[0]
           for (const [key, name] of [
@@ -231,12 +231,15 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await app.newSession()
           await app.browser.$(modelPickerSelector).click()
           await app.browser.$('[role="group"][aria-label="Harness"]').waitForDisplayed()
+          await showModelList(app.browser)
           await app.appearance('provider-picker')
           await app.browser.keys('Escape')
           await app.browser.setWindowSize(760, 850)
           await app.appearance('claude-draft-narrow')
           await app.browser.setWindowSize(1280, 850)
           await captureFixtures(app, [
+            ['composer/composer', 'effortPanelOpen', 'fixture-session-effort'],
+            ['session-list/session-row', 'readUnreadAndStates', 'fixture-sidebar-rows'],
             ['new-session/new-session', 'providerPickerOpen', 'fixture-provider-picker'],
             ['new-session/new-session', 'gitProjectReady', 'fixture-claude-draft']
           ])

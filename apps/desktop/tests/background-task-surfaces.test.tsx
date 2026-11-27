@@ -137,7 +137,7 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   })
   engine.addSession('folder', { summary: { workspace: '/projects/folder' } })
   const stateFor = (patch: Partial<typeof server>, hasBackgroundTasks = true) =>
-    sessionRow({ ...server, ...patch }, (id) => id, hasBackgroundTasks).state
+    sessionRow({ ...server, ...patch }, hasBackgroundTasks).state
   assert.equal(stateFor({ latestTurnStatus: 'working' }), 'working')
   assert.equal(stateFor({ latestTurnStatus: 'stopping' }), 'working')
   assert.equal(stateFor({ latestTurnStatus: 'failed' }), 'failed')

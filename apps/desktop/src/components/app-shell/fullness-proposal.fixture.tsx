@@ -125,7 +125,6 @@ const idle = (title: string, timeLabel: string, preview: string): Row => ({
   timeLabel,
   childCount: 0,
   branch: { kind: 'branch', name: 'main' },
-  model: 'Opus 5.5',
   provider: providers.claude,
   preview
 })

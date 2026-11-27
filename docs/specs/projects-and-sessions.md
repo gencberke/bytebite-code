@@ -35,8 +35,8 @@ attachment name. A failed Turn shows its reason. A pending Request takes
 precedence and shows the command, approval title or first question. When both
 approval and input are pending, approval leads, as in T3 Code's sidebar.
 
-The summary carries one bounded line and the row truncates it beside the model
-and provider mark. A reply updates the line while it streams. After relaunch
+The summary carries one bounded line and the row truncates it beside the
+provider mark. A reply updates the line while it streams. After relaunch
 the line comes from saved content, with indexed previews for earlier Sessions.
 
 ## Session titles

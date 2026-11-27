@@ -2,7 +2,16 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { CodexApp, until, jsonLines, alive, exists, chooseHarness, waitForPopoverControl } from './codex-app.mjs'
+import {
+  showModelList,
+  CodexApp,
+  until,
+  jsonLines,
+  alive,
+  exists,
+  chooseHarness,
+  waitForPopoverControl
+} from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
 
 export class ClaudeApp extends CodexApp {
@@ -61,7 +70,8 @@ export class ClaudeApp extends CodexApp {
     assert.equal(model?.resolvedModel, 'claude-haiku-5-5', 'Required Haiku 5.5, no model substitution')
     assert.ok(model.supportedEffortLevels.includes('medium'))
     await picker.click()
-    await this.browser.$('input[placeholder="Search models"]').setValue('Haiku')
+    const search = await showModelList(this.browser)
+    await search.setValue('Haiku')
     const option = await until(async () => {
       for (const item of await this.browser.$$('[role="option"]'))
         if ((await item.getText()).includes(model.displayName)) return item
