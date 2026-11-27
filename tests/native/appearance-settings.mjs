@@ -111,7 +111,8 @@ export async function appearanceSettings(app) {
   await closeSettings()
   assert.notEqual((await workingLabel.getCSSProperty('animation-name')).value, 'none')
   assert.equal((await ring.getCSSProperty('animation-name')).value, 'none')
-  await browser.$('[data-slot="turn-activity-line"]').saveScreenshot(join(app.output, 'app-working-ring.png'))
+  // A working Turn has no closing ring line (owner, 2026-11-27); the sidebar keeps the ring.
+  await browser.$('[data-slot="session-state-icon"]').saveScreenshot(join(app.output, 'app-working-ring.png'))
   await app.gate('continue')
   await app.terminal('completed', { expand: false })
 

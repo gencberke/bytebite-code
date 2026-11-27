@@ -52,6 +52,7 @@ function projectWork(session: SessionSummary, check: ProviderCheck | undefined):
     steer: latestSteer
       ? {
           turnId: latestSteer.turnId,
+          itemId: latestSteer.itemId,
           text: latestSteer.text,
           status: latestSteer.status,
           reason: latestSteer.reason ?? undefined

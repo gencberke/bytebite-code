@@ -43,17 +43,21 @@ export function workControlView(
 ): WorkControlView {
   const active = turn?.status === 'working' || turn?.status === 'stopping'
   return {
-    messages: control.queue.map((message) => ({
-      id: message.id,
-      text: message.text,
-      ...(message.backgroundTaskId ? { canSteer: false } : {}),
-      attachments: message.attachments?.map(queuedAttachmentChip),
-      settingsLabel: workOptionsLabel(message.options, modelLabel, control.catalog)
-    })),
+    // The follow-up for an ended background task starts by itself once the Turn ends, so the
+    // composer does not list it (owner, 2026-11-27). A paused queue lists it: Resume or Delete
+    // is then the user's to choose, and a hidden entry would hold their own messages back.
+    messages: control.queue
+      .filter((message) => !message.backgroundTaskId || control.paused)
+      .map((message) => ({
+        id: message.id,
+        text: message.text,
+        ...(message.backgroundTaskId ? { canSteer: false } : {}),
+        attachments: message.attachments?.map(queuedAttachmentChip),
+        settingsLabel: workOptionsLabel(message.options, modelLabel, control.catalog)
+      })),
     canSteer: canSteerTurn(control, turn),
     paused: control.paused,
     pausedReason: control.pausedReason,
-    active,
-    steer: control.steer?.turnId === turn?.id ? control.steer : undefined
+    active
   }
 }

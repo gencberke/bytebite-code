@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
 import { heldQueueRestartReason } from '@/components/composer/queued-messages'
-import { QueueTray, SteerReceipt } from '@/components/composer/work-control-dock'
+import { QueueTray } from '@/components/composer/work-control-dock'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { QuestionCard } from '@/components/session-requests/question-card'
 import { DockedTaskList } from '@/components/session-timeline/docked-task-list'
@@ -47,7 +47,6 @@ export function OpenSessionDock({
       {controller.source.editor && selected && !view.selectionPending ? (
         <SessionEditorNotice source={controller.source.editor} sessionId={selected} onRetry={controller.retryEditor} />
       ) : null}
-      {workView ? <SteerReceipt view={workView} /> : null}
       {!storageError &&
       view.control?.pendingRequests.some((request) => !request.question && request.status === 'pending')
         ? view.control.pendingRequests

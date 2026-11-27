@@ -97,8 +97,10 @@ The old Connection details states retired under
 `session-requests/approval-card:claudeMcpConnector` is provisional ([GEN-138](https://linear.app/gencberke/issue/GEN-138));
 `session-timeline/plans-and-notices:providerProcessFailure` ([GEN-133](https://linear.app/gencberke/issue/GEN-133));
 `session-timeline/tool-run:externalToolsRunning` and `externalToolsSettled`
-([GEN-134](https://linear.app/gencberke/issue/GEN-134)); `composer/work-control:applied`
-and `rejected` ([GEN-19](https://linear.app/gencberke/issue/GEN-19)). Whether each is
+([GEN-134](https://linear.app/gencberke/issue/GEN-134)); steering delivery as
+`session-timeline/user-message:steerDelivery`, which replaced the composer's
+`composer/work-control:applied`, `rejected` and `uncertain` receipts on 2026-11-27
+([GEN-19](https://linear.app/gencberke/issue/GEN-19)). Whether each is
 accepted is on its issue.
 
 The provider update whose installed version could not be verified uses

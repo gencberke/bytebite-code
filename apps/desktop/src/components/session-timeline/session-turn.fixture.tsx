@@ -8,7 +8,6 @@ import { TimelineDetailContext, type TimelineDetail } from './timeline-detail'
 import type { TurnBarView } from './timeline-view'
 import { answer, bars, interimReply, liveRun, prompt, reasoning, settledRun } from './timeline-samples'
 import { ToolRun } from './tool-run'
-import { TurnWorkingLine } from './turn-activity-line'
 import { TurnLine } from './turn-line'
 import { UserMessage } from './user-message'
 
@@ -57,7 +56,6 @@ export const working = defineFixture({
           <>
             <AssistantMessage message={{ ...interimReply, text: "I'll start the command now." }} />
             <ToolRun run={liveRun} />
-            <TurnWorkingLine />
           </>
         }
       />

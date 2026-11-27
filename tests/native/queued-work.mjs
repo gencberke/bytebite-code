@@ -117,11 +117,18 @@ export async function nextModel(app) {
   )
 }
 
+/** Guidance shows as the user's message inside the steered Turn, with its delivery under it. */
 async function steerReceipt(app, status, text) {
-  const receipt = app.browser.$(`[data-steer-status="${status}"]`)
-  await until(
-    async () => (await receipt.isDisplayed()) && (await receipt.getText()).includes(text),
-    `${status} steer receipt`
+  await until(async () => {
+    for (const message of await app.browser.$$(`[data-slot="turn-work"] [data-steer-status="${status}"]`)) {
+      if ((await message.isDisplayed()) && (await message.getText()).includes(text)) return true
+    }
+    return false
+  }, `${status} steer message`)
+  assert.equal(
+    await app.browser.$('[data-slot="work-control"]').isExisting(),
+    false,
+    'no steer receipt on the composer'
   )
 }
 
@@ -168,14 +175,14 @@ async function captureRegion(app, id, selector, source = 'app') {
   }
 }
 
-async function captureWorkControlFixtures(app, file = 'composer', states = fixtureStates) {
+async function captureWorkControlFixtures(app, file = 'composer/composer', states = fixtureStates) {
   const { browser } = app
   const origin = await browser.getUrl()
   try {
     for (const [id, fixture, selector] of states) {
       const url = new URL('/fixtures.html', origin)
       url.search = new URLSearchParams({
-        file: `components/composer/${file}`,
+        file: `components/${file}`,
         state: fixture,
         bare: '1',
         motion: 'reduced'
@@ -191,9 +198,9 @@ async function captureWorkControlFixtures(app, file = 'composer', states = fixtu
 }
 
 export function captureSteeringReceiptFixtures(app) {
-  return captureWorkControlFixtures(app, 'work-control', [
-    ['steer-applied', 'applied', '[data-steer-status="applied"]'],
-    ['steer-rejected', 'rejected', '[data-steer-status="rejected"]']
+  return captureWorkControlFixtures(app, 'session-timeline/user-message', [
+    ['steer-applied', 'steerDelivery', '[data-steer-status="applied"]'],
+    ['steer-rejected', 'steerDelivery', '[data-steer-status="rejected"]']
   ])
 }
 

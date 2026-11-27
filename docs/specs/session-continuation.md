@@ -152,8 +152,10 @@ before the setting (T3 Code defaults to Steer). A draft that cannot steer
 (attachments, a Turn that accepts no guidance, Stop) still only queues. The queue shows Steer on an accepted message during the
 same window. Claude and Codex Plan use the ordinary queue controls. Steering
 targets the Turn shown when the action is taken. A refused admission keeps the
-composer draft and shows the refusal. The work dock describes the current
-Turn's steer receipt.
+composer draft and shows the refusal. The guidance appears as the user's
+message inside the steered Turn's work and folds with it; its delivery state,
+and for the latest steer the provider's reason, show under it. The composer
+shows no steer receipt (owner, 2026-11-27).
 
 Admission records the guidance as submitting. An acknowledgement for the exact
 native Turn marks it applied, which means the provider accepted the input. A

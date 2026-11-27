@@ -30,9 +30,9 @@ export async function chatScroll(app) {
     await app.browser.$('[data-slot="session-view"]').getText(),
     /Current work:|Next turn:|Steering is unavailable for this work/
   )
-  // Ordinary work ends with one working line, the sidebar's ring and "Working" (owner, 2026-11-20).
-  assert.equal(await app.browser.$('[data-slot="turn-activity-line"]').getText(), 'Working')
-  assert.ok(await app.browser.$('[data-slot="turn-activity-line"] [data-slot="working-ring"]').isExisting())
+  // A working Turn says so only in its line above the work, not in a closing line (owner, 2026-11-27).
+  assert.equal(await app.browser.$('[data-slot="turn-activity-line"]').isExisting(), false)
+  assert.match(await app.browser.$('[data-slot="turn-line"]').getText(), /^Working/)
   const session = (await app.identity()).session
   await app.browser.$('button=Show full message').click()
   await app.browser.execute((selector) => {

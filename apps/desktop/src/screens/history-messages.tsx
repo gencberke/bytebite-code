@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from 'react'
+import { memo, useContext, type ReactNode } from 'react'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import type { HistoryItem } from '@/generated/contracts'
 import { UserMessage } from '@/components/session-timeline/user-message'
@@ -7,9 +7,10 @@ import { ReasoningRow } from '@/components/session-timeline/reasoning-row'
 import { reasoningLabel } from '@/components/session-timeline/turn-wording'
 import { PlanCard } from '@/components/session-timeline/plan-card'
 import { PlainNotice } from '@/components/session-timeline/notice-row'
+import { SteerMessage } from '@/components/session-timeline/steer-message'
 import type { HistoryPageState } from '@/app/history-page-state'
 import { useHistoryRow } from './history-collection'
-import { steerMessage } from './steer-mapping'
+import { LatestSteer, steerMessage } from './steer-mapping'
 import { HistoryText } from './history-text'
 
 const time = (stamp: number) => new Date(stamp).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
@@ -60,6 +61,7 @@ export const HistoryMessage = memo(function HistoryMessage({
   rowPaced?: boolean
   attachments?: ReactNode
 }) {
+  const latestSteer = useContext(LatestSteer)
   if (!item.completed && item.text.byteLength === '0') return null
   const finalControls = showControls && !active && item.completed
   return (
@@ -92,7 +94,16 @@ export const HistoryMessage = memo(function HistoryMessage({
           if (item.kind === 'plan') return <PlanCard plan={{ text }} />
           if (item.kind === 'reasoning') return <ReasoningRow reasoning={{ text, label: reasoningLabel }} />
           const steer = steerMessage(text)
-          if (steer) return <UserMessage message={{ ...steer, timeLabel: time(item.createdAtMs) }} />
+          if (steer)
+            return (
+              <SteerMessage
+                steer={{
+                  ...steer,
+                  timeLabel: time(item.createdAtMs),
+                  reason: latestSteer?.itemId === item.id ? latestSteer.reason : undefined
+                }}
+              />
+            )
           return <PlainNotice>{text}</PlainNotice>
         }}
       </HistoryText>

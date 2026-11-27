@@ -7,6 +7,16 @@ export type UserMessageView = {
   timeLabel: string
   /** `uncertain`: steering guidance the provider may or may not have received. */
   delivery: 'sending' | 'sent' | 'failed' | 'uncertain'
+  /** Why a message was not delivered or its delivery is uncertain, when the provider said. */
+  deliveryNote?: string
+}
+
+/** Guidance the user sent into a running Turn, shown as their message inside that Turn's work. */
+export type SteerMessageView = {
+  text: string
+  timeLabel: string
+  status: 'submitting' | 'applied' | 'rejected' | 'uncertain'
+  reason?: string
 }
 
 export type AssistantMessageView = {

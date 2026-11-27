@@ -516,8 +516,6 @@ export async function runUiParityCapture({ service, binary, run, only }) {
     const stop = app.browser.$('[data-slot="composer"]').$('button[aria-label="Stop the agent"]')
     assert.ok(await stop.isDisplayed(), 'Stop stays in the composer')
     assert.ok(await stop.isEnabled(), 'Stop remains actionable with a working draft')
-    const workControl = app.browser.$('[data-slot="work-control"]')
-    assert.equal((await workControl.isExisting()) && (await workControl.$('button=Stop').isExisting()), false)
     await shot(app, 'working-draft')
     await message(app).setValue('')
     app.result.assertions.push('UI-3/J04: draft typed while working; Stop stays in the composer')
@@ -888,7 +886,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
                       ['session-timeline/file-change', 'fileChangeOpenWithGap'],
                       ['session-timeline/file-change', 'fileChangeUnavailable'],
                       ['composer/work-control', 'paused'],
-                      ['composer/work-control', 'uncertain']
+                      ['session-timeline/user-message', 'steerDelivery']
                     ]
                   : fixtureStates
       const comparison =

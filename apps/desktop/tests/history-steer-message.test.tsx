@@ -50,6 +50,7 @@ test('steering guidance reads as a user message inside its Turn and folds with t
   const React = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { HistoryTurn } = await import('../src/screens/history-turn')
+  const { LatestSteer } = await import('../src/screens/steer-mapping')
   const { TooltipProvider } = await import('../src/components/ui/tooltip')
   const { PresentationClock } = await import('../src/lib/presentation-clock')
   const { SessionHistoryState } = await import('../src/app/session-history-state')
@@ -58,7 +59,8 @@ test('steering guidance reads as a user message inside its Turn and folds with t
   const userMessage = item('user', 0, 'userMessage', 'Fix the build')
   const steer = item('steer', 2, 'notice', 'Steering applied\n\nUse the release profile')
   const notice = item('notice', 3, 'notice', 'Model switched')
-  const entries = [userMessage, item('work', 1, 'assistantMessage', 'Rebuilding'), steer, notice]
+  const refused = item('refused', 4, 'notice', 'Steering was refused\n\nStop after the build')
+  const entries = [userMessage, item('work', 1, 'assistantMessage', 'Rebuilding'), steer, notice, refused]
   const turn: TurnOverview = {
     id: 'turn',
     origin: 'user',
@@ -76,7 +78,7 @@ test('steering guidance reads as a user message inside its Turn and folds with t
     finalAssistantMessage: null,
     itemCount: entries.length,
     requestCount: 0,
-    noticeCount: 2,
+    noticeCount: 3,
     planCount: 0,
     hasUnfinishedContent: false,
     hasUnfinishedMessageContent: false
@@ -115,7 +117,9 @@ test('steering guidance reads as a user message inside its Turn and folds with t
       root.render(
         <TooltipProvider>
           <PresentationClock.Provider value={clock}>
-            <HistoryTurn history={history} turn={value} active={value.status === 'working'} modelLabel={(id) => id} />
+            <LatestSteer.Provider value={{ itemId: 'refused', reason: 'The Turn ended before the guidance arrived.' }}>
+              <HistoryTurn history={history} turn={value} active={value.status === 'working'} modelLabel={(id) => id} />
+            </LatestSteer.Provider>
           </PresentationClock.Provider>
         </TooltipProvider>
       )
@@ -128,6 +132,14 @@ test('steering guidance reads as a user message inside its Turn and folds with t
     assert.ok(bubble, 'the guidance is a user message')
     assert.equal(bubble.querySelector('[data-slot="chat-markdown"]')!.textContent, 'Use the release profile')
     assert.ok(steerRows()[0]!.closest('[data-slot="turn-work"]'), 'it sits in the Turn work at its position')
+    assert.ok(steerRows()[0]!.querySelector('[data-steer-status="applied"]'))
+    const refusal = container.querySelector('[data-item-id="refused"] [data-steer-status="rejected"]')
+    assert.ok(refusal?.closest('[data-slot="turn-work"]'), 'a refused steer stays in the Turn work')
+    assert.match(
+      refusal!.textContent ?? '',
+      /Not delivered · The Turn ended before the guidance arrived\./,
+      'the latest steer says why it was refused where the user reads it'
+    )
 
     await show({ ...turn, status: 'completed', settledAtMs: 1000 })
     assert.equal(steerRows().length, 0, 'it folds with the settled Turn')

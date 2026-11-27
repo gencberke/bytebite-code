@@ -30,6 +30,8 @@ export type SessionWorkControl = {
   selectionReason?: string
   steer?: {
     turnId?: string
+    /** The history Item that shows the guidance in its Turn. */
+    itemId?: string
     text: string
     status: 'submitting' | 'applied' | 'rejected' | 'uncertain'
     reason?: string

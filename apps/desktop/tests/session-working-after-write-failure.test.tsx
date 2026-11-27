@@ -181,7 +181,6 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
     assert.match(container.textContent ?? '', /Saving stopped/i)
     assert.equal(Boolean(container.querySelector('[aria-label="Approval request"]')), false)
     assert.doesNotMatch(turn().textContent ?? '', /Awaiting approval/)
-    assert.equal(Boolean(turn().querySelector('[data-slot="turn-activity-line"]')), false)
     assert.equal(turn().getAttribute('data-turn-status'), 'working')
     assert.equal(bar().textContent, 'Working')
     assert.equal(Boolean(bar().querySelector('.text-breathe')), false)
@@ -197,13 +196,11 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
       await React.act(async () => engine.resync())
       await flush()
       assert.equal(bar().textContent, 'Working', 'the saved bar stays static during reconnect')
-      assert.equal(turn().querySelector('[data-slot="turn-activity-line"]'), null)
 
       await React.act(async () => reconnect.release())
       await flush()
       assert.match(container.textContent ?? '', /Reconnect failed/)
       assert.equal(bar().textContent, 'Working', 'the saved bar stays static after reconnect fails')
-      assert.equal(turn().querySelector('[data-slot="turn-activity-line"]'), null)
     } finally {
       reconnect.release()
       stopFailing()
@@ -212,11 +209,14 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
     await React.act(async () => engine.resync())
     await flush()
     assert.equal(bar().textContent, 'Working', 'a refreshed control still reports that the runtime is gone')
-    assert.equal(turn().querySelector('[data-slot="turn-activity-line"]'), null)
 
     await React.act(async () => app.controller.select('other'))
     await flush()
-    assert.ok(container.querySelector('[data-turn-id="other-t1"] [data-slot="turn-activity-line"]'))
+    assert.match(
+      container.querySelector('[data-turn-id="other-t1"] [data-slot="turn-line"]')?.textContent ?? '',
+      /Working for /,
+      'another Session with a live runtime still counts its working time'
+    )
 
     await React.act(async () => app.controller.select('open'))
     await flush()
@@ -230,7 +230,6 @@ test('saving stopped leaves the saved Turn readable without claiming that work o
     await flush()
     assert.doesNotMatch(container.textContent ?? '', /Saving stopped/i)
     assert.match(bar().textContent ?? '', /Working for /)
-    assert.ok(turn().querySelector('[data-slot="turn-activity-line"]'))
     await React.act(async () => app.controller.select('saved'))
     await flush()
     assert.match(

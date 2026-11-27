@@ -273,8 +273,8 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   const owningTurnElement = ui.container.querySelector('[data-turn-id="server-t1"]')!
   const work = owningTurnElement.querySelector('[data-slot="turn-work"]')!
   const running = work.querySelector('[data-background-task-id="job"]')!
-  const workingLine = work.querySelector('[data-slot="turn-activity-line"]')!
-  assert.ok(running && workingLine && running.compareDocumentPosition(workingLine) & 4)
+  assert.ok(running, 'the running task row is part of its working Turn')
+  assert.equal(work.querySelector('[data-slot="turn-activity-line"]'), null, 'a working Turn has no closing line')
   assert.equal(owningTurnElement.querySelectorAll('[data-background-task-id="job"]').length, 1)
   await ui.act(async () => {
     engine.changeTurn({ ...engine.latestTurn(server.id)!, status: 'completed', settledAtMs: Date.now() })

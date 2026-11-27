@@ -1130,6 +1130,9 @@ Owner, 2026-11-20, looking at the first fixture/app pairs of the redesign
    which D-43 had removed as a duplicate: the ring that marks an agent at work
    in the sidebar, then "Working". No hourglass; with reduced motion the ring
    stands still.
+   *Replaced on 2026-11-27:* the owner removed the closing line again. The
+   "Working for 12s" line above the work says that a Turn works; the sidebar
+   and the Session popover keep the ring.
 5. **Fixtures.** The landing, which the app never shows, retires with its
    composite. `app-shell:changesOpen` shows the workspace Changes panel of D-43.
 

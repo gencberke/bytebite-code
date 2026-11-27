@@ -20,7 +20,6 @@ import { SessionTurn } from './session-turn'
 import { TaskList } from './task-list'
 import { answer, bars, interruptedTurn, plan, prompt, providerError, settledRun, taskList } from './timeline-samples'
 import { ToolRun } from './tool-run'
-import { TurnWorkingLine } from './turn-activity-line'
 import { UserMessage } from './user-message'
 
 export const taskListInRunningTurn = defineFixture({
@@ -33,7 +32,6 @@ export const taskListInRunningTurn = defineFixture({
           <>
             <TaskList list={taskList} />
             <ToolRun run={settledRun} />
-            <TurnWorkingLine />
           </>
         }
       />

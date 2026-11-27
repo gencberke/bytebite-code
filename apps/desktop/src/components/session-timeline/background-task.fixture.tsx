@@ -15,7 +15,6 @@ import {
 } from './background-task-samples'
 import type { BackgroundTaskView } from './background-task-view'
 import { ToolRun } from './tool-run'
-import { TurnWorkingLine } from './turn-activity-line'
 import { TurnChangesLine } from './turn-changes-line'
 import { SessionTurn } from './session-turn'
 import { UserMessage } from './user-message'
@@ -121,7 +120,6 @@ export const providerOriginWorking = defineFixture({
         work={
           <>
             <ToolRun run={followUpLiveWork} />
-            <TurnWorkingLine />
           </>
         }
       />

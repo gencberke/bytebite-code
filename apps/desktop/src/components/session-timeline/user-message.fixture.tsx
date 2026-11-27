@@ -1,5 +1,6 @@
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
+import { SteerMessage } from './steer-message'
 import { longPrompt, prompt } from './timeline-samples'
 import { UserMessage } from './user-message'
 
@@ -18,6 +19,35 @@ export const longMessageFolded = defineFixture({
   render: () => (
     <ChatFrame>
       <UserMessage message={longPrompt} />
+    </ChatFrame>
+  )
+})
+
+/**
+ * Guidance sent into a running Turn, as it reads among that Turn's work: sending, applied, refused
+ * with the provider's reason and unconfirmed. The composer draws no receipt for it (2026-11-27).
+ */
+export const steerDelivery = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SteerMessage steer={{ text: 'Focus on the public API first.', timeLabel: '3:54 PM', status: 'submitting' }} />
+      <SteerMessage steer={{ text: 'Limit the work to the current file.', timeLabel: '3:54 PM', status: 'applied' }} />
+      <SteerMessage
+        steer={{
+          text: 'Apply this queued guidance now',
+          timeLabel: '3:55 PM',
+          status: 'rejected',
+          reason: 'Codex refused the steer: scripted steer refused'
+        }}
+      />
+      <SteerMessage
+        steer={{
+          text: 'Skip the flaky test for now.',
+          timeLabel: '3:56 PM',
+          status: 'uncertain',
+          reason: 'No acknowledgement received. The queued message is retained.'
+        }}
+      />
     </ChatFrame>
   )
 })
