@@ -7,18 +7,17 @@ old chats, private notes and Obsidian are not prerequisites.
 
 ## Start
 
-Read this file and [status](docs/status.md). Tasks live in Linear; the issue you
-were given and [tracking](docs/workflows/tracking.md) say how to work it. Then
+Read this file and [status](docs/status.md). For tracked work, use its Linear
+package or issue and [tracking](docs/workflows/tracking.md). Then
 use only the relevant rows below; follow links needed for the task, not every
 linked document. The [map](docs/README.md) is a lookup index. Inspect current
 source and dirty changes before editing: recorded acceptance of an older build
 does not verify today's tree.
 
-**A bounded change in one area** (a fix or small change that adds no screen,
-contract or scope) needs only the issue with its linked plan or spec,
-[working an issue](docs/workflows/tracking.md#working-an-issue) and the
-[checks for its area](docs/testing.md#select-checks-by-change-impact). Use the
-table below when the change grows past that.
+**A bounded change in one area** starts with the relevant spec and real entry
+point. Read the package issue if there is one and use the
+[checks for its area](docs/testing.md#select-checks-by-change-impact). The
+table below routes code and visible changes to their specific guidance.
 
 ## Core rules
 
@@ -56,14 +55,14 @@ table below when the change grows past that.
   content/copy; measure before performance-driven changes.
 - **Development:** research proportionally, then develop connected journeys in the
   real app with fixture design previews (D-42). Legacy mock evidence never proves
-  real behavior. Record what you observed as three lines in the issue's result:
-  what the user can now do, which checks passed, what is missing (D-49). The
-  [journey record](docs/journeys.md) is closed history; add nothing to it.
-- **Tracking:** tasks, their state and owner decisions live in Linear, not in
-  repo docs. Name work by issue number and a plain description (`GEN-21`, the
-  question card Enter bug); never coin stage or package codes. Keep the issue's
-  current summary true, including when you stop, and sign its trail with your
-  model, harness and conversation id. An issue is not permission.
+  real behavior. Tracked work records the user outcome, checks and gaps in
+  three lines (D-49). Small changes without an issue put their evidence in
+  the commit. The [journey record](docs/journeys.md) is closed history.
+- **Tracking:** Linear holds delivery packages, task state and owner decisions.
+  Follow the [issue policy](docs/workflows/linear.md) before filing work.
+  Put small steps on the package checklist. Name tracked work by issue number
+  and a plain description. Keep its current summary true and sign its trail
+  with your model, harness and conversation id. Scope comes from the owner.
 - **Tests:** prioritize real behavior and integration evidence. Select checks by
   change impact; full suites are not automatic. Avoid source-text assertions and
   tests that mirror implementation; regression tests must fail without the fix.
@@ -85,10 +84,10 @@ table below when the change grows past that.
   adapters do not depend on the engine in production. Generate TypeScript contracts
   from Rust. Use glossary terms; add agreed missing ones with the change. Use
   concept-named files, never `utils`, `helpers`, `common` or `misc` modules.
-- **Memory:** update the owning docs with an authorized change, file open work
-  as issues and leave the handoff in the issue's current summary. Small tasks need
-  no new plan. The repo holds shared facts; Obsidian is optional personal context.
-  Historical permissions do not renew.
+- **Memory:** update the owning docs with an authorized change. Keep open work
+  and handoffs in the package or separately tracked issue. Small tasks need
+  no new plan. The repo holds shared facts and Obsidian is optional personal
+  context. Historical permissions do not renew.
 - **Reporting:** speak the owner's language; code, commits, UI copy and repo docs
   use English. Explain before/after experience, benefit, observed checks and gaps.
   Show comparable pictures for UI results; reserve code details for questions.
@@ -105,7 +104,9 @@ table below when the change grows past that.
 
 | Trigger | Required reading for that task |
 | --- | --- |
-| Start, pause, hand off or finish a task; file new work | [Tracking](docs/workflows/tracking.md) and the Linear issue. |
+| Start, pause, hand off or finish tracked work | [Tracking](docs/workflows/tracking.md) and the Linear issue. |
+| Decide where new or leftover work belongs | [Linear issue policy](docs/workflows/linear.md). |
+| Edit application code | [Implementing a change](docs/workflows/implementation.md), then the domain guidance below. |
 | Build or integrate a journey; advance design or engine separately | [Journey workflow](docs/workflows/journey.md), the issue's linked plan and the affected [journey dossier](docs/reference/README.md#m1-journey-dossiers). |
 | Change engine, host or app structure | [Planned structure changes](docs/architecture.md#planned-structure-changes) and the invariants above them. |
 | Change product scope, behavior or terms | Relevant [product](docs/product.md), [glossary](docs/glossary.md), [roadmap](docs/roadmap.md), inventory and decisions via the [map](docs/README.md); affected domain spec. |

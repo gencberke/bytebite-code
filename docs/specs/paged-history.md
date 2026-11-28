@@ -33,7 +33,7 @@ search, provider context compaction, new providers and conversation controls are
 excluded. Paging Sphyrna history never changes what the provider receives on resume.
 
 The [paged-history contract](paged-history-contract.md) defines the wire and
-ownership boundaries. The [paged-history brief](../plans/paged-history-brief.md)
+ownership boundaries. The [historical paging brief](../archive/paged-history-brief.md)
 records the original implementation plan.
 
 ## Entities
@@ -195,7 +195,7 @@ Completed Items earlier in an interrupted Turn remain readable in later pages.
 
 New PH cases extend the current native runner. Ordinary flows use actual UI,
 Tauri, engine, SQLite and external scripted peers; prepared large stores are
-fixture setup only. Exact checks/ownership are in [paged-history brief](../plans/paged-history-brief.md).
+fixture setup only. The original check matrix is in the [historical paging brief](../archive/paged-history-brief.md).
 
 | Id | Required evidence |
 | --- | --- |

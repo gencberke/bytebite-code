@@ -11,6 +11,10 @@ checkout may need a transfer or rerun. The recorded result and build identity
 remain useful provenance; absence is never a fresh pass. A later correction is
 a dated annotation or successor link, not silent rewriting of an observation.
 
+## Plan archived 2026-11-28
+
+- [Paged history delivery brief](paged-history-brief.md): the original paging assignment, preview limits and verification matrix. The current behavior and read seam are in the [paging spec](../specs/paged-history.md) and [contract](../specs/paged-history-contract.md).
+
 ## Plans archived 2026-11-21
 
 - [History text and recovery](history-recovery-2026-11-21.md): GEN-13 findings,

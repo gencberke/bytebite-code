@@ -445,7 +445,7 @@ provider-native continuation guarantees remain unchanged. This improves loading
 and resident memory, not disk retention.
 
 Proposed behavior, exact read seam and split delivery are in
-[paged-history.md](specs/paged-history.md), [paged-history-contract.md](specs/paged-history-contract.md) and [paged-history-brief.md](plans/paged-history-brief.md).
+[paged-history.md](specs/paged-history.md), [paged-history-contract.md](specs/paged-history-contract.md) and [paged-history-brief.md](archive/paged-history-brief.md).
 Those drafts are not evidence of implementation or approval of new UI visuals.
 
 ## D-35: Repository-owned shared memory and maintained document lifecycle
@@ -1537,3 +1537,17 @@ Why: the owner wanted ByteBite's world behind the empty session rather than a
 picture of it. A still scene costs one draw per resize or theme change;
 moving at 8 frames a second was measured small enough to keep.
 
+## D-69: Track delivery packages in Linear
+
+Status: accepted
+
+Owner, 2026-11-28. Per-change issues made the board harder to follow and
+consumed workspace capacity. Keep M2 and M3 in Backlog as delivery packages.
+Use the package checklist for small work and sub-issues for work that needs
+independent tracking. Keep earlier M1 delivery and acceptance records
+retrievable. An optional personal journal is for dated recollection and is
+consulted when a dated observation is relevant.
+
+The [Linear issue policy](workflows/linear.md) owns intake and consolidation.
+[Task tracking](workflows/tracking.md), real-app evidence and visible acceptance
+apply to package delivery.

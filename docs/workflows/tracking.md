@@ -1,7 +1,8 @@
 # Task tracking
 
-Linear owns tasks; the repo owns facts. Read this when you start, pause, hand off
-or finish a task, or when you find new work. The project is
+Linear holds tracked work and acceptance. Read this when you start, pause, hand
+off or finish tracked work. Use the [issue policy](linear.md) to choose a package,
+sub-issue or checklist. The project is
 [sphyrna](https://linear.app/gencberke/project/sphyrna-e25be85fa014) in team
 `GEN`, so issues are `GEN-<number>`.
 
@@ -91,15 +92,14 @@ milestone is unscheduled.
    issue to In Review, assign the owner and say exactly what to look at.
    Otherwise move it to Done: work with nothing visible does not wait for the
    owner.
-4. **Leftovers.** File follow-up work as its own issue and link it. A follow-up
-   is something beyond this issue's "Done when" list; a required part of the
-   feature cannot be moved out to close it. Closing an issue must not hide an
-   obligation in a closed description or in repo evidence. File one only when
-   someone should act on it; a limit that the result already states, such as an
-   untested edge, needs no issue of its own.
-5. **New work.** Search for an existing issue first. Then file one from the
-   [template](#issue-shape) with a plain title, the outcome, a "Done when" list,
-   links and a "Reported" trail line. Do not widen the issue you are working on.
+4. **Leftovers.** Keep required acceptance on the package until it is met.
+   Use the [issue policy](linear.md) for follow-ups beyond that acceptance.
+   Keep obligations visible on the receiving package or issue and link them from
+   the result. Verification limits can stay in the result.
+5. **New work.** Follow the [issue policy](linear.md) before filing. For work
+   that needs a card, use the [template](#issue-shape). An authorized small
+   change that fits no package and has no pending obligation records its checks
+   and outcome in the commit. Visible work still follows the review rules below.
 
 ## Issue shape
 
@@ -179,26 +179,28 @@ repeats it. The result links the fixture/app pairs.
 Visible means the change alters what the user sees in the app: a control, a
 state, text, layout or motion. A feature the user reaches through the UI is
 visible even when most of its work was in the engine; its engine part done
-ahead is a sub-issue that closes on its checks. A fix the user cannot see, a
-refactor, tooling and docs are not visible and close without the owner.
+ahead can be tracked in the package checklist or as a sub-issue under the
+[issue policy](linear.md). A fix the user cannot see, a refactor, tooling and
+docs close on their own checks.
 
 The owner accepts visible work in batches (D-48). When the affected native case
 passes and you have compared the pairs yourself, put the pairs in the result,
-write one line saying what to try in the app, move the issue to In Review and
-assign the owner. Then continue with other work; do not wait. The owner looks at
+write one line saying what to try in the app, move the package or independently
+reviewed issue to In Review and assign the owner. Put a shared review in the
+package checklist. Then continue with other work. The owner looks at
 everything In Review together while using the app. On the owner's word the
 session that hears it adds the "Accepted" line and moves the issue to Done; a
 rejection reopens the issue with what was seen.
 
 Design and engine may run as separate tracks
-([journey workflow](journey.md#design-and-engine-on-separate-tracks)). Then the
-feature issue stays the user-visible result, and work done ahead is a
-sub-issue titled by what it delivers ("Design: attachment states", "Engine:
-attachment intake"). A finished sub-issue does not move the feature to Done. A
-design waiting for approval is In Review, assigned to the owner.
+([journey workflow](journey.md#design-and-engine-on-separate-tracks)). Track a
+separate design approval or technical dependency as a sub-issue when it has its
+own acceptance. A design waiting for approval is In Review, assigned to the
+owner. The package stays open through acceptance of the assembled app.
 
-Structure changes (no visible or behavior change) are sub-issues of
-[GEN-55](https://linear.app/gencberke/issue/GEN-55) and block the feature that needs them.
+Put structure work in the package that needs it. [GEN-55](https://linear.app/gencberke/issue/GEN-55)
+indexes earlier structure work. A separately tracked change can block the feature
+that depends on it.
 
 ## Authority
 

@@ -114,9 +114,9 @@ only when asked.
 
 - Commit your finished work yourself (D-48): the work the owner asked for is
   done and `pnpm check --quick` and the checks selected for the change pass. Then
-  write the issue's result, which names the commit. Use small commits, one per
-  outcome. Do not commit
-  unfinished work; say in the issue that it is in the tree. A personal default of
+  write the issue's result, which names the commit, or record evidence in
+  the commit for work without an issue. Use small commits, one per outcome.
+  Leave unfinished work in the tree and record it on the issue. A personal default of
   "commit only when asked" does not apply in this repository.
 - Stage only your own files by name. Another session's finished work in the
   tree is committed separately, naming that session in the body; its
@@ -133,7 +133,7 @@ only when asked.
 - Commit your own changes, with an imperative subject of at most 72 characters
   prefixed `engine:`, `ui:`, `docs:` or `tooling:` (checks, runners and test
   repairs), and a body explaining why. Name the
-  issue (`GEN-21`) in the body.
+  issue (`GEN-21`) in the body when the work is tracked.
 - Uncommitted work is the only copy of itself. When a task pauses with changes
   in the tree, say so in the issue's current summary. A long pause with work
   that passes its checks may be committed as a checkpoint whose subject says

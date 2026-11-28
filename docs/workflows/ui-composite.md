@@ -35,8 +35,8 @@ if source investigation is needed. Check new capability scope against the invent
    ([tracking](tracking.md#issues-with-visible-ui)). When the owner accepts,
    record decisions in surfaces and pin approval
    revision/export/capture in the checkpoint. Record copied/adapted material in
-   [third-party notices](../../THIRD_PARTY_NOTICES.md) and file residuals as
-   Linear issues ([tracking](tracking.md)).
+   [third-party notices](../../THIRD_PARTY_NOTICES.md) and route residual work
+   through the [issue policy](linear.md).
 
 Pending composites do not close design acceptance. The
 [journey reference chain](ui-parity.md#journey-reference-chain) keeps fixture

@@ -1,10 +1,12 @@
 # Workspace Changes read boundary
 
-Status: active
+Status: queued
 
 Keep the Changes panel bound to the selected Session. Each refresh stays
-read-only and each row displays and copies its own patch. The starting point
-is the GEN-13 review of main `7196ca5` and the
+read-only and each row displays and copies its own patch. Steps 1–3 below
+preserve the delivery and review record. [GEN-99](https://linear.app/gencberke/issue/GEN-99)
+groups the remaining work on partial results and Git compatibility.
+The starting point was the GEN-13 review of main `7196ca5` and the
 [workspace Changes contract](../specs/workspace-changes.md).
 
 ## Order and ownership
@@ -31,6 +33,10 @@ is the GEN-13 review of main `7196ca5` and the
 4. [GEN-99](https://linear.app/gencberke/issue/GEN-99) is a lower-priority
    follow-up. Preserve complete status records up to the configured bound and
    distinguish truncation from a failed or changed read.
+5. [GEN-110](https://linear.app/gencberke/issue/GEN-110) covers compatibility
+   under the same package. Settle the minimum Git version in the spec and
+   exercise an allowed repository owned by another user. Verify the supported
+   result or the explicit unavailable state, with metadata-change limits recorded.
 
 Linear records the current implementer for each step, who owns that step's
 completion. Keep one writer per path and review the assembled

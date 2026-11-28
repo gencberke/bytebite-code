@@ -915,7 +915,7 @@ occupancy separate from terminal Turn status. Automatic J01 launch checks remain
 history reads must cause no additional provider traffic. Large Markdown/diff
 rendering must remain ordinary scrolling with bounded content, without the
 rejected body-part controls or silently clipped content. The
-[paging brief](plans/paged-history-brief.md) owns the technical handoff.
+[paging brief](archive/paged-history-brief.md) owns the technical handoff.
 
 J06 mock depth now resets the visible range to the latest three Turns on selection
 and fences an older read from a prior selection, without resetting recovery
@@ -2304,7 +2304,7 @@ This is appearance consistency against provisional fixtures, not baseline approv
 New initial/resync narrow and focus/hover captures remain unverified; the
 existing body/page Retry native checks retain their own narrow-width evidence.
 The implementation review remains required for the combined cutover
-([brief](plans/paged-history-brief.md#recovery-input-and-implementation-review)).
+([brief](archive/paged-history-brief.md#recovery-input-and-implementation-review)).
 
 
 ### Owner acceptance — 2026-11-15

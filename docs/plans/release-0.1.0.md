@@ -51,7 +51,7 @@ design previews. The repository holds nothing that no longer serves a purpose.
   and three paging checkpoints from 2026-11-14 that `main` rebuilt since,
   saved first as `artifacts/recovery/2026-11-21-remote-branches/r5-paging.bundle`.
 
-### Still to decide or do
+### Open on 2026-11-21
 
 | What | Size | Proposal |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ design previews. The repository holds nothing that no longer serves a purpose.
 | `artifacts/native` | 7.4 GB, all from 2026-11-20 and 2026-11-21 | Keep until M1 acceptance: open issues cite these runs. Then delete everything but the acceptance run |
 | Other `artifacts/` folders | 1.3 GB | Keep `measure`, `check` and `recovery`; delete the per-topic folders of closed work after acceptance |
 | `docs/plans/structure-revision.md` | 859 lines, `active` | Archive when GEN-148 and GEN-187 close; its open items already live in their issues |
-| `docs/plans/paged-history-brief.md` | 296 lines, `draft` for built work | Archive; the two paging specs carry the contract |
+| [Paged history delivery brief](../archive/paged-history-brief.md) | Draft for built work at the time | Archived on 2026-11-28; the two paging specs carry the contract |
 | `docs/journeys.md` | 2,765 lines, 153 links to evidence that no longer exists | Move to `docs/archive/` as closed history |
 | Fixture copy that still says "mock" and shows a made-up `Application Support/Sphyrna` path | a few lines | Fix with the rename |
 | `apps/desktop/dist` on disk | 14 MB | It is an acceptance build with test hooks. The package script never reuses it |
@@ -185,6 +185,9 @@ Settled on 2026-11-21:
 
 ## Implementation review
 
-- **State:** not applicable; nothing is implemented.
-- **Last review:** none.
-- **Open findings:** not assessed.
+- **State:** `not reviewed` as a separate packaging change.
+- **Last review:** see the [assembled release review](structure-revision.md#implementation-review)
+  for the reviewed source and package evidence.
+- **Open findings:** follow [GEN-28](https://linear.app/gencberke/issue/GEN-28)
+  for packaging checks and [GEN-29](https://linear.app/gencberke/issue/GEN-29)
+  for installed-app acceptance.

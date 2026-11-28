@@ -45,8 +45,8 @@ D-16. Ids refer to [t3code-inventory.md](reference/t3code-inventory.md); for a P
 | Milestone | Goal | Rows |
 | --- | --- | --- |
 | M1: daily use | One session with Codex or Claude Code, from first message through file work and restart; Session-to-Project move and exact Revert are deferred (D-41). | Engine and sessions: O1–O10, O11, O18, O21, O24. Providers: P1–P4, P6 (update, D-54), P7, P8, P15, X19. Storage: S1–S4. Changes: C2 current uncommitted workspace diff and the required read-only G1 subset (D-43), without per-Turn/checkpoint-comparison UI. App: CL2, CL11, X13, X15, X21, X20 (display detail level; color themes, transparency and motion, D-46, D-47), R3 (project view). |
-| M2: orchestration | Several sessions working together, and the features that keep several sessions manageable. | O12–O17, O20, X1, R1, G2, P18, O22, CL7, X20 (window-close setting), R3 (activity view), R4, R6, X16, R7, R8. |
-| M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O22 (file mentions, D-45), O23, P16, C2 (line comments), CL9, X8, X12, X17, R5. |
+| M2: orchestration | Several sessions working together, and the features that keep several sessions manageable. | O12–O14, O16–O17, O20, X1, R1, G2, P18, O22 (Skills), CL7, X20 (window close), R3 (Activity view), R6, X16, R7, R8. |
+| M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O22 (file mentions, D-45), O23, P16, C2 (line comments), X8, R5. |
 
 The owner-approved [mock coverage](archive/mock-first-m1-run.md#m1-journey-coverage)
 preserves the completed ten-journey mock and its design gaps. D-41 defers
@@ -58,39 +58,32 @@ are future requirements, not changes already delivered by the packages below.
 
 ### Later milestone work in Linear
 
-These issues record the retained scope, not permission to start; a feature
-starts when the owner asks for it. Its behavior then follows T3 Code unless a
-spec says otherwise (D-50), and its design follows the approved composites. Exact Revert
-and Session-to-Project move retain D-41's unscheduled status.
+Linear's phase guides link to the delivery packages and their acceptance
+checklists. The owner assigns a package to start it. Unspecified behavior
+follows D-50 and visible work follows approved composites.
 
-The first-run onboarding ([GEN-82](https://linear.app/gencberke/issue/GEN-82)) moved
-from M3 into release 0.1.0 at the owner's request on 2026-11-21.
+- [M2 packages](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
+  cover work across Sessions, lifecycle and interruption, attention and archive,
+  and Skills and app commands.
+- [M3 packages](https://linear.app/gencberke/document/m3-visibility-and-polish-798983430b30)
+  cover search and import, Session context and outputs, and provider diagnostics.
+  Exact Revert and Session-to-Project move remain unscheduled under D-41.
 
-On 2026-11-24 the owner placed a consolidation of one-session work before M2
-and before M1 acceptance ([D-62](decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2),
-[GEN-245](https://linear.app/gencberke/issue/GEN-245)). It brings following
-provider background work ([GEN-71](https://linear.app/gencberke/issue/GEN-71))
-forward from M2 and the Project file tree
-([GEN-85](https://linear.app/gencberke/issue/GEN-85)) forward from M3; the rows
-below keep their original grouping.
+Earlier delivery moved some original rows out of the later backlog. First-run
+onboarding (CL9, [GEN-82](https://linear.app/gencberke/issue/GEN-82)) shipped in
+the first package. Durable drafts (R4, [GEN-244](https://linear.app/gencberke/issue/GEN-244))
+and the Usage page (X12, [GEN-210](https://linear.app/gencberke/issue/GEN-210))
+have delivery records. Pre-M2 hardening (D-62,
+[GEN-245](https://linear.app/gencberke/issue/GEN-245)) took on provider background
+work (O15, [GEN-71](https://linear.app/gencberke/issue/GEN-71)) and Project
+file browsing (X17, [GEN-85](https://linear.app/gencberke/issue/GEN-85)). File
+mentions and Session-created files remain separate M3 capabilities.
 
-| Result | Issues |
-| --- | --- |
-| M2: fork/result transfer, provider subagents, delegated children and independent Session messaging | [GEN-67](https://linear.app/gencberke/issue/GEN-67), [GEN-68](https://linear.app/gencberke/issue/GEN-68), [GEN-69](https://linear.app/gencberke/issue/GEN-69), [GEN-70](https://linear.app/gencberke/issue/GEN-70) |
-| M2: background work, usage-limit continuation, idle compaction and Git worktrees | [GEN-71](https://linear.app/gencberke/issue/GEN-71), [GEN-72](https://linear.app/gencberke/issue/GEN-72), [GEN-73](https://linear.app/gencberke/issue/GEN-73), [GEN-74](https://linear.app/gencberke/issue/GEN-74) |
-| M2: provider Skills, window-close behavior, Activity view and durable drafts | [GEN-75](https://linear.app/gencberke/issue/GEN-75), [GEN-76](https://linear.app/gencberke/issue/GEN-76), [GEN-77](https://linear.app/gencberke/issue/GEN-77), [GEN-78](https://linear.app/gencberke/issue/GEN-78) |
-| M2: notifications, resource use/Keep awake, archiving and app slash commands | [GEN-41](https://linear.app/gencberke/issue/GEN-41), [GEN-44](https://linear.app/gencberke/issue/GEN-44), [GEN-45](https://linear.app/gencberke/issue/GEN-45), [GEN-46](https://linear.app/gencberke/issue/GEN-46) |
-| M3: external Session import and communication logs | [GEN-79](https://linear.app/gencberke/issue/GEN-79), [GEN-81](https://linear.app/gencberke/issue/GEN-81) |
-| M3: window capture, usage dashboard, Project file tree and Session-created files | [GEN-83](https://linear.app/gencberke/issue/GEN-83), [GEN-84](https://linear.app/gencberke/issue/GEN-84), [GEN-85](https://linear.app/gencberke/issue/GEN-85), [GEN-86](https://linear.app/gencberke/issue/GEN-86) |
-| M3: file mentions, search/find and diff line comments | [GEN-48](https://linear.app/gencberke/issue/GEN-48), [GEN-49](https://linear.app/gencberke/issue/GEN-49), [GEN-50](https://linear.app/gencberke/issue/GEN-50) |
-
-The [hardening round](plans/structure-revision.md) begins once the assembled
-M1 implementation has been reviewed and the owner has agreed the scope.
-[GEN-66](https://linear.app/gencberke/issue/GEN-66) sizes the remaining work
-against that build. Manual M1 checks can proceed in parallel. Packaging follows
-hardening. Formal [M1 acceptance](https://linear.app/gencberke/issue/GEN-29)
-then uses the native evidence for the acceptance revision and daily use of
-both providers in the installed app before M2 orchestration.
+The [hardening record](plans/structure-revision.md) preserves the sizing,
+release checks and remaining technical gaps. [GEN-245](https://linear.app/gencberke/issue/GEN-245)
+owns the delivered pre-M2 scope and draft follow-up. M2 starts after formal
+[M1 acceptance](https://linear.app/gencberke/issue/GEN-29) on both installed
+providers and an owner assignment.
 
 ## M1 delivery order
 
@@ -132,9 +125,9 @@ delivery state.
 | The real app matches the redesigned fixtures on every connected surface (D-53) | [GEN-130](https://linear.app/gencberke/issue/GEN-130) |
 | M1 acceptance on Codex and Claude Code | [GEN-29](https://linear.app/gencberke/issue/GEN-29) |
 
-Before a feature expands, establish its boundary. Each is a structure change
-with its own issue under [GEN-55](https://linear.app/gencberke/issue/GEN-55); [architecture](architecture.md#planned-structure-changes)
-describes them:
+Establish the boundary before expanding a feature. Track structural steps in
+its delivery package. [GEN-55](https://linear.app/gencberke/issue/GEN-55)
+indexes the earlier work described in [architecture](architecture.md#planned-structure-changes).
 
 - **Providers and Claude Code:** done for the interface: the test and scripted
   providers are out of the production build ([GEN-59](https://linear.app/gencberke/issue/GEN-59)).
@@ -181,17 +174,14 @@ followed them (D-47).
 
 ## Entry gates for remaining work
 
-- **Paging:** built and technically verified in the real app: the latest Turns
-  load first, a small top-edge indicator shows, and older Turns are prepended
-  without moving the reader (D-38). The [design](design/paging-states.md) and
-  the draft [spec](specs/paged-history.md)/[contract](specs/paged-history-contract.md)
-  stay pending until the owner accepts the result ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). No retention,
-  body-navigation or clipboard redesign is implied.
-- **Claude and packaging:** Claude remains required for M1; its real
-  integration is built and waits for the owner's acceptance ([GEN-15](https://linear.app/gencberke/issue/GEN-15)). Old
-  mock-first/live allowances do not renew. [Findings](reference/claude-protocol-findings.md) distinguish read, observed and synthetic evidence. Packaging needs an owner choice of code identity;
-  its earlier proposed slot after package 1b (subsequent messages and native Codex
-  resume) was not executed and is not a current dispatch.
+- **Paging:** the accepted baseline loads recent Turns first and prepends older
+  Turns without moving the reader. The [spec](specs/paged-history.md),
+  [contract](specs/paged-history-contract.md) and [GEN-11](https://linear.app/gencberke/issue/GEN-11)
+  record the flow and its verification limits.
+- **Installed app:** follow [GEN-29](https://linear.app/gencberke/issue/GEN-29)
+  for both providers and [GEN-28](https://linear.app/gencberke/issue/GEN-28)
+  for packaging. [D-58](decisions.md#d-58-the-app-ships-as-bytebite-code-first-release-010)
+  settled the shipping identity. Choose provider runs under current authority.
 
 The groups below follow the original packages; the number in parentheses is the
 package's order in the table above.

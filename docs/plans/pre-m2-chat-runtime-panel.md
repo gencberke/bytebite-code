@@ -2,8 +2,8 @@
 
 Status: active
 
-Tracked in [GEN-245](https://linear.app/gencberke/issue/GEN-245); each part
-below is one of its sub-issues. The owner's choices are
+Tracked in [GEN-245](https://linear.app/gencberke/issue/GEN-245), which holds
+current acceptance, links to closed slices and a draft follow-up. The owner's choices are
 [D-62](../decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2).
 The plan was drafted on 2026-11-24 and rewritten the same day from the
 [research findings](../reference/runtime-lifetime-and-right-panel-findings.md),
@@ -179,10 +179,10 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 
 ## Ownership, acceptance and checks
 
-- **Lead and completion owner:** the session the owner talks to, named in the
-  current summary of GEN-245. It reviews each part on the assembled app before
-  the part goes to the owner.
-- **Assignment by the owner (2026-11-24):** exploration and engine work go to
+- **Completion owner:** when a pass is assigned, the active session records
+  its ownership in GEN-245. It verifies the assembled app and leaves the
+  acceptance instructions for the owner in the package.
+- **Original assignment (2026-11-24):** exploration and engine work went to
   GPT-6.2 Sol as subagents; design work goes to Claude Opus 5.5, with the lead
   taking the critical design points itself. Both started at medium effort;
   later the same day the owner raised both to high, after the first fixtures
@@ -230,8 +230,11 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
 
 ## Implementation review
 
-- **State:** `no blocking findings` across Phases 1–5 (`d76d8b7..ea7b0b0`) on
-  assembled `main`. All implementation slices, overnight visual buffs, real-app
+- **State:** `review required` for the later continuation and timeline changes
+  in `46b9e244` and `9a55f174` within the reviewed scope. [GEN-282](https://linear.app/gencberke/issue/GEN-282)
+  records their focused checks and owner review. The last independent review
+  found `no blocking findings` across Phases 1–5 (`d76d8b7..ea7b0b0`) on
+  assembled `main`. On that revision, implementation slices, overnight visual buffs, real-app
   native WebKit verification, independent reviews (Opus 5.5 High visual
   acceptance `VISUALLY ACCEPTED`, Fable 5.2 High clean-code and acceptance
   review `PASS`), and `GEN-62` release smoke measurements are complete on
@@ -318,7 +321,9 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
     recovery 0.998–0.999 (within 1.1); `stream.small` longest frame 104 ms (1
     frame over 50 ms, `stream.large` 44 ms within) and WebContent RSS ratio
     1.254–1.332 (over 1.1, retained JS bytes flat at 10,215).
-- **Remaining before M1 acceptance (`GEN-29`):**
+- **Remaining as of 2026-11-25:** The current acceptance list is in
+  [GEN-245](https://linear.app/gencberke/issue/GEN-245) and
+  [GEN-29](https://linear.app/gencberke/issue/GEN-29). At the time:
   - Owner morning review of the `In Review` visible surfaces (`GEN-249`,
     `GEN-71`, `GEN-255`, `GEN-251`, `GEN-253`, `GEN-85`) in the real app.
   - Owner decision on the 8 draft open questions in `docs/specs/workspace-files.md`
@@ -329,7 +334,7 @@ engine before its spec is agreed (D-50 decides when a spec is agreed).
     `attachments-native-pick`), keyboard/pointer focus (`F1–F6`), and installed
     Codex/Claude CLI checks (`GEN-29`).
 
-## Phase progress · 2026-11-25
+## Historical phase progress · 2026-11-25
 
 - **Phase 1 complete on `main` (`5461b158`, buffed `3ea8cab1`, `c80e5f91`).**
   `GEN-248` Done; `GEN-249` In Review (Opus visual + Fable code verified).

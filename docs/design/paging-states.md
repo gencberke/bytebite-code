@@ -1,6 +1,8 @@
-# Paging loading draft
+# Paging loading preview
 
-Status: draft v2, 2026-11-13. The owner rejected the first eight-state preview
+Historical draft, 2026-11-13. The [current paging spec](../specs/paged-history.md)
+and [GEN-11](https://linear.app/gencberke/issue/GEN-11) describe the delivered
+scope and acceptance. The owner rejected the first eight-state preview
 and clarified the intended interaction (D-38). This replacement is not yet an
 approved fixture or native-app evidence. It settles the flow, not the look:
 visual details follow the current [style guide](STYLEGUIDE.md), and the linked
@@ -18,7 +20,7 @@ preview predates the 2026-11-20 redesign
 There is no body-part picker, Previous/Next message/diff control, copy-job UI,
 copy ceiling, approval redesign or new full-screen state in this proposal.
 The [spec](../specs/paged-history.md) and [contract](../specs/paged-history-contract.md)
-remain technical drafts; implementation is not dispatched.
+describe the current behavior and seam.
 
 ## Preview and disposition
 
@@ -32,6 +34,6 @@ The first preview and its checks remain under `artifacts/paging-design/` as
 **rejected v1**, with the pre-correction documents preserved there. Those checks
 do not approve its design or revive its broader scope. Replacement evidence is
 under [`artifacts/paging-design/upward-loading`](../../artifacts/paging-design/upward-loading/paging-top-loading.html).
-The [plan](../plans/paged-history-brief.md) records current preview checks/limits.
-Review the small loading cue before application implementation; all unrelated
-baseline/parity decisions remain in the [checkpoint](ui-implementation-checkpoint.md).
+The [historical plan](../archive/paged-history-brief.md) preserves preview checks
+and limits at that date. Use the [checkpoint](ui-implementation-checkpoint.md)
+for the current comparison baseline.

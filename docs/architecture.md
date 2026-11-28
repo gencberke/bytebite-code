@@ -41,8 +41,9 @@ stay behind their boundary. Preserve ordering, recovery and data guarantees in
 the affected specs while narrowing responsibilities around the one real
 connection. Create the source outside screens so navigation and remounts do not
 restart work; controllers retain selection, send ordering and drafts. Derived
-caches never invent outcomes. Capabilities absent from the engine remain absent
-from the real UI and are tracked as Linear issues.
+caches never invent outcomes. Expose supported engine capabilities in the real UI. Record
+missing capabilities in engine needs and track work through the
+[issue policy](workflows/linear.md).
 
 ### Parts and what they own
 
@@ -143,8 +144,8 @@ The architecture plan of 2026-11-14 found the structure problems below. It was
 first scheduled after M1, then replaced by decision D-42: rebuild the
 foundation, then narrow each boundary as the first step of the feature that
 needs it. The foundation is done. The table includes the implemented boundaries
-and the remaining work. Current state and order are tracked under
-[GEN-55](https://linear.app/gencberke/issue/GEN-55).
+and links to earlier work under [GEN-55](https://linear.app/gencberke/issue/GEN-55).
+Track new structure work with the delivery package that needs it.
 
 | Change | Today | Issue | Do it before |
 | --- | --- | --- | --- |
@@ -161,10 +162,10 @@ The [original proposal](archive/architecture-transition-proposal-2026-11-14.md)
 preserves the reasoning, risks and measurement workloads. Connecting checkpoint
 capture to Turns belongs to [exact Revert](https://linear.app/gencberke/issue/GEN-42).
 
-[GEN-66](https://linear.app/gencberke/issue/GEN-66) sizes the remaining
-ownership changes against the assembled, reviewed M1 source. It covers child
-and independent Sessions, background continuation, workspace ownership and
-window-close lifetime. The [hardening plan](plans/structure-revision.md)
+[GEN-66](https://linear.app/gencberke/issue/GEN-66) records earlier sizing
+against the reviewed M1 source. Acceptance of the installed app is tracked in
+[GEN-29](https://linear.app/gencberke/issue/GEN-29). The [M2 packages](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
+carry the remaining work on Session coordination, worktrees and window-close lifetime. The [hardening plan](plans/structure-revision.md)
 records the agreed scope before packaging. [D-56](decisions.md#d-56-hardening-round-choices-before-the-critique)
 sets the conditions for storage experiments and a separate runtime-reuse spec.
 The round keeps one ordered writer and excludes a general event bus, a new UI
@@ -178,8 +179,9 @@ and removed duplicate legacy payload tables transactionally. Schema v9 added
 stored message attachments. Schema v10 adds Session-owned background tasks,
 their lifecycle and bounded output. Schema v11 records the Turn origin and keeps older Turns user-origin. Sessions, original Requests, command receipts, settings,
 Projects and owned-runtime records remain durable. The owning
-[paging specification](specs/paged-history.md) stays draft pending full acceptance;
-selected native first-flow evidence is on the [journey record](journeys.md#a2-first-assembled-native-history-and-message-flow).
+[paging specification](specs/paged-history.md) describes the accepted baseline
+and its verification limits. Selected first-flow evidence is on the
+[journey record](journeys.md#a2-first-assembled-native-history-and-message-flow).
 
 Startup reads summaries, Projects/settings and indexed recovery candidates. It
 does not hydrate completed bodies or preload all receipts. Current control and
@@ -527,14 +529,14 @@ values; the engine owns observation, commit and execution.
 
 ## UI and engine seam
 
-UI and engine boundaries hold whether one session or several build them. Assign
-responsibilities in [status.md](status.md) or the active plan under D-36; changing
-the model or chat organization does not change the architecture below.
+UI and engine boundaries hold whether one session or several build them. Record
+the current writer in the [Linear package](workflows/tracking.md#working-an-issue)
+and technical path boundaries in its active plan when applicable (D-36).
 
 - **Contracts belong to the engine.** Ids, entities, commands and events are Rust types in the contracts crate. Their TypeScript types are generated (D-3) and never edited in the UI.
 - **View types belong to the UI.** Each feature's `<feature>-view.ts` describes what a composite shows, for example a formatted time or a delivery state. View types are not engine state and do not have to match contracts one to one.
 - **One mapping per feature.** When a screen is wired to the engine, one module per feature maps contracts to view types. Composites never import contract types or engine stores; screens hold the wiring ([STYLEGUIDE.md](design/STYLEGUIDE.md), "Layers").
-- **States must agree.** A state a view type shows, such as a Request being expired or a message failing to send, must come from a glossary term or a spec. Until the spec exists, the state is a placeholder, tracked as an issue (for example, the runtime mode set before the D-7 spec: [GEN-19](https://linear.app/gencberke/issue/GEN-19)). When a spec fixes the states, the views follow in the same change or get an issue.
+- **States must agree.** A state a view type shows, such as an expired Request or a failed send, comes from the glossary or spec. Fixture placeholders remain provisional while the spec settles them. Keep the view aligned in the same change and put residual work where the [issue policy](workflows/linear.md) directs it.
 - **Samples are not contracts.** Fixture samples show what the UI can display. They are not evidence of engine behavior.
 - **Current workspace reads are independent.** `read_workspace_changes` resolves the folder from Session identity, performs bounded Git I/O outside the engine lock and verifies the binding again. The real feature cache fences stale selections/epochs and refreshes on open, manual request and terminal Turn updates; it has no per-Turn capture. See [workspace Changes](specs/workspace-changes.md).
 - **Background task reads are independent.** The background tasks source subscribes to Session task updates and owns the roster, historical header lookups and watched output. Session control carries the checkout and queue wait flags. See [background task reads](specs/provider-runtime-lifetime.md#slice-5-engine-and-host).
@@ -570,13 +572,13 @@ The owner selected paged history over a separate full-detail lazy-loading stage
 on 2026-11-13. D-34 also accepts detecting cold corruption on first access while
 retaining the existing storage-error policy. D-38's correction clarifies simple
 upward conversation loading after the broad visual draft was rejected. The
-technical spec/contract and implementation plan remain draft. The behavior is built:
-the schema v8 store, the indexed read commands and the top-edge loader are in
-the source, and the owner accepted the result in scope on 2026-11-15.
+recorded delivery included the schema v8 store, indexed read commands and
+a top-edge loader. The owner accepted the result in scope on 2026-11-15
+([GEN-11](https://linear.app/gencberke/issue/GEN-11)).
 
 The domain behavior lives in [paged-history.md](specs/paged-history.md), the exact read/event seam
 in [the contract](specs/paged-history-contract.md), and engine/UI/integration responsibilities in
-[the draft brief](plans/paged-history-brief.md). Summary startup and indexed command-receipt lookup are
+[the historical brief](archive/paged-history-brief.md). Summary startup and indexed command-receipt lookup are
 included in that package. Turn overviews, nested work/receipt pages and versioned
 text chunks prevent a long Session, one large Turn or one output from forcing a
 full history load; authoritative live controls remain independent of the viewport.

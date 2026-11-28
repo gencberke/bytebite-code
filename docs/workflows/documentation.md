@@ -42,11 +42,11 @@ for planned, substantial work.
    focused lint/format and meaningful positive/negative cases. Product changes
    also need the checks selected by [testing](../testing.md); docs alone need no
    native/provider run.
-6. Finish the issue as [tracking](tracking.md#working-an-issue) step 3 says.
-   Touch status only if where things stand changed, and when a plan's state
-   changed, change its `Status:` line and its row in the
-   [plan index](../plans/README.md) together. This upkeep needs no separate
-   permission.
+6. Finish tracked work as [tracking](tracking.md#working-an-issue) step 3
+   says. A small change without an issue records its checks in the commit.
+   Touch status only if where things stand changed. A plan's `Status:` owns
+   its lifecycle. Update the [plan index](../plans/README.md) when its purpose,
+   path or tracking link changes.
 
 ## Which document to update
 

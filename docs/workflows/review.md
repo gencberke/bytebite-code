@@ -12,7 +12,10 @@ Judging existing work. A review changes nothing.
    For a whole connected UI screen, also use the shared reviewer protocol in
    [UI parity](ui-parity.md); upstream Orca-only criteria are not Sphyrna requirements.
 3. Report findings most severe first, each with a file and line and a concrete consequence. Do not report style preferences the rules do not support.
-4. Split the findings into owner decisions and mechanical fixes. Apply fixes only within an authorized change. Preserve the review as a dated observation of its revision; current unresolved items become Linear issues ([tracking](tracking.md)) when the owner asks for them to be filed. A source fix is not runtime or visual acceptance. Read-only review itself files or changes no issue.
+4. Split the findings into owner decisions and mechanical fixes. Apply fixes only
+   within an authorized change. Preserve each review as a dated observation.
+   Use the [issue policy](linear.md) for unresolved work the owner asks to track.
+   Keep source fixes, runtime evidence and visual acceptance distinct.
 5. For implementation review, report the reviewer identity, date, scope, exact
    revision/snapshot, result and open finding IDs for the plan's
    [review record](../plans/README.md#implementation-review). The completion owner

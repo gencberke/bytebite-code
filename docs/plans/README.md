@@ -5,15 +5,17 @@ future/current assignment, not a second product spec or a rolling chat transcrip
 Tasks and ownership are in Linear ([tracking](../workflows/tracking.md)); a plan
 holds the technical detail an issue links to. Historical package assignments are in [archive](../archive/README.md).
 
-| Plan | Lifecycle | Purpose |
-| --- | --- | --- |
-| [M1 closeout](m1-closeout.md) | active | Connect and review the assembled M1 features, then package and accept the hardened app on both providers ([GEN-29](https://linear.app/gencberke/issue/GEN-29)). |
-| [Workspace Changes read boundary](changes-read-boundary.md) | active | Workspace binding, Git configuration isolation, per-file patches and partial results for large status listings (GEN-93, GEN-95, GEN-96, GEN-99). |
-| [Paged history](paged-history-brief.md) | draft | Technical scope and acceptance matrix for the built paging ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). |
-| [Hardening the assembled M1 app before M2](structure-revision.md) | active | Fix retry, reconnect and storage recovery first, measure the release build, and consolidate engine and UI ownership before packaging ([GEN-66](https://linear.app/gencberke/issue/GEN-66)). |
-| [Release 0.1.0 as ByteBite Code](release-0.1.0.md) | draft | The cleanup record, what the package contains item by item, the reach of the rename and the order to the first installed release ([GEN-28](https://linear.app/gencberke/issue/GEN-28), [GEN-124](https://linear.app/gencberke/issue/GEN-124)). Awaits the owner's choices. |
-| [One-session work consolidated before M2](pre-m2-chat-runtime-panel.md) | active | Let a provider runtime and its background work outlive the Turn, make the timeline calmer, and add Files and Background tasks to a tabbed right panel ([GEN-245](https://linear.app/gencberke/issue/GEN-245), D-62). Researched; the runtime spec and the fixtures come next. |
-| [ByteBite's ASCII identity](ascii-character-family.md) | active | An ocean drawn in characters behind New session (still first, moving only if its measured cost in the app is small), ByteBite's poses, the crew, a few decorated surfaces and the icon, all from vector silhouettes. The owner accepted the direction from a measured fixture prototype; the scene's look pass waits for the owner's look ([GEN-272](https://linear.app/gencberke/issue/GEN-272), under [GEN-271](https://linear.app/gencberke/issue/GEN-271)). |
+A plan's opening status describes the document's lifecycle. Follow its Linear
+link for who is working, what is next and what waits for acceptance.
+
+| Plan | Purpose |
+| --- | --- |
+| [M1 closeout](m1-closeout.md) | Accepted order for integrating, packaging and trying daily use on both providers ([GEN-29](https://linear.app/gencberke/issue/GEN-29)). |
+| [Workspace Changes read boundary](changes-read-boundary.md) | Workspace binding, Git read isolation, per-file patches and large status listings ([GEN-99](https://linear.app/gencberke/issue/GEN-99)). |
+| [Hardening the assembled M1 app before M2](structure-revision.md) | Technical sizing, release measurements, review record and ownership boundaries ([GEN-62](https://linear.app/gencberke/issue/GEN-62), [GEN-187](https://linear.app/gencberke/issue/GEN-187)). |
+| [Release 0.1.0 as ByteBite Code](release-0.1.0.md) | Cleanup record, rename decisions and contract for the signed package ([GEN-28](https://linear.app/gencberke/issue/GEN-28)). |
+| [One-session work consolidated before M2](pre-m2-chat-runtime-panel.md) | Runtime lifetime, calmer timeline, independent Sessions and tabbed Files panel ([GEN-245](https://linear.app/gencberke/issue/GEN-245), D-62). |
+| [ByteBite's ASCII identity](ascii-character-family.md) | The ocean scene, character family, decorated surfaces and icon ([GEN-271](https://linear.app/gencberke/issue/GEN-271)). |
 
 Archived plans (engine checks, Claude engine, M1 investigations, UI system
 acceptance, session work controls, Orca reference captures) are listed in the

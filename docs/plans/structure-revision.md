@@ -7,10 +7,14 @@ review and [two reviews of this plan](#the-critique-and-what-it-changed).
 The round starts from the assembled, reviewed M1 implementation. It makes
 daily use more reliable and prepares the code for M2. Packaging and formal
 acceptance of the installed app follow the round. The owner assigns
-implementation separately. [GEN-66](https://linear.app/gencberke/issue/GEN-66)
-owns sizing. Structure sub-issues stay under
-[GEN-55](https://linear.app/gencberke/issue/GEN-55); measurement is
-[GEN-62](https://linear.app/gencberke/issue/GEN-62).
+implementation separately. The sizing is preserved in this plan and in
+[GEN-66](https://linear.app/gencberke/issue/GEN-66). Follow
+[GEN-245](https://linear.app/gencberke/issue/GEN-245) for pre-M2 hardening and
+[GEN-29](https://linear.app/gencberke/issue/GEN-29) for installed acceptance.
+[GEN-55](https://linear.app/gencberke/issue/GEN-55) indexes earlier structure
+work. Measurement and the cross-Session check are in
+[GEN-62](https://linear.app/gencberke/issue/GEN-62) and
+[GEN-187](https://linear.app/gencberke/issue/GEN-187).
 
 The earlier contents of this file, a research scan at `5ae29b7`, are in Git
 history at `c8183ce`. What still holds is folded in below.

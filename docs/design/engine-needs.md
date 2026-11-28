@@ -1,6 +1,6 @@
 # What the UI needs from the engine
 
-This is the data and capability needs list for UI composites. What each surface looks like is in [surfaces](surfaces.md) and the [style guide](STYLEGUIDE.md); the connected scope and parity evidence are in [the checkpoint](ui-implementation-checkpoint.md); open work is tracked in Linear ([tracking](../workflows/tracking.md)). The engine track checks these needs when writing a spec or contract; the UI track updates them as surfaces change.
+This is the data and capability needs list for UI composites. What each surface looks like is in [surfaces](surfaces.md) and the [style guide](STYLEGUIDE.md); fixture revisions are in [the checkpoint](ui-implementation-checkpoint.md). Linear holds verification, acceptance and open work ([tracking](../workflows/tracking.md)). The engine track checks these needs when writing a spec or contract; the UI track updates them as surfaces change.
 
 Rust types in the contracts crate define the engine contract and generate the
 TypeScript consumed by the app. A feature mapping turns contracts into the view
@@ -40,12 +40,12 @@ Ids in brackets are rows in [t3code-inventory.md](../reference/t3code-inventory.
 | User message | Text, attachments, time, delivery: sending, sent or failed. | Saved and queued messages carry `MessageAttachment` metadata. Preview reads require the Session ID, either an Item ID or a queue entry ID, and the attachment ID. See [the attachment contract](../specs/message-attachments.md#host-and-ui-connection). |
 | Assistant message | Markdown text, streamed while it arrives. | The UI reveals newly arrived text at a steady pace, without a per-word fade (D-61). Streaming text is live-only until explicit Item completion; completed content is saved under D-24 and [durable-history.md](../specs/durable-history.md). |
 | Reasoning | Text and a label such as "Thought for 12s", when the provider shares it. | Shown hidden, folded or open by the X20 setting, which is UI-side. |
-| Tool calls | Per call: kind (command, read, list, search, edit, web, mcp, other), verb, target, status (running, succeeded, failed, interrupted, declined, outcome unconfirmed), exit code, duration, command, output. Consecutive calls group into a run with a summary sentence. | Connected mapping groups adjacent calls and keeps per-Item streaming subscriptions; parity evidence is in [ui-implementation-checkpoint.md](ui-implementation-checkpoint.md). |
+| Tool calls | Per call: kind (command, read, list, search, edit, web, mcp, other), verb, target, status (running, succeeded, failed, interrupted, declined, outcome unconfirmed), exit code, duration, command, output. Consecutive calls group into a run with a summary sentence. | Connected mapping groups adjacent calls and keeps per-Item streaming subscriptions. The [checkpoint](ui-implementation-checkpoint.md) links the fixture and issue result. |
 | File changes | Provider-reported file Items with counts and hunks; current workspace Changes comes from its own query. | D-43 does not require a per-Turn rollup; provider cards do not prove the complete workspace diff. |
-| Tasks and plans | A task list (pending, in progress, done) and a plan in markdown, when the provider sends them. | Session control supplies the running dock; paged Turn progress supplies saved task lists. Plans stay Items. |
+| Tasks and plans | A task list (pending, in progress, done) and a plan in markdown, when the provider sends them. | Session control supplies the running [task tray](../specs/turn-progress.md); paged Turn progress supplies saved task lists. Plans stay Items. See [GEN-284](https://linear.app/gencberke/issue/GEN-284) for installed-provider verification. |
 | Notices | Model change, provider error with raw details, interrupted turn. | |
 | Interrupted turn | Whether the turn can continue, and with the auto-continue setting on, the time it will continue. | Answer 19, O10. The engine continues; the notice only counts down. |
-| File references | The UI parses links from reply Markdown and sends the saved Session ID, path and optional line and column to the host's `open_editor` operation. | CL11, X21. General saves the editor choice. System opens the file without positioning and explains the limitation. See [editor links](../specs/editor-links.md). |
+| File references | Reply Markdown links carry a path and optional position in the saved Session's workspace. | CL11, X21. General saves whether file links open in the [side panel](../specs/workspace-files.md) or the chosen [editor](../specs/editor-links.md). The side panel is the default when available. System opens the file without positioning. |
 
 A failed Turn can include one bounded provider process excerpt. The outcome
 notice keeps it under Details and saved history retains it with its Turn.
@@ -87,7 +87,7 @@ notice keeps it under Details and saved history retains it with its Turn.
 | --- | --- | --- |
 | Project or managed workspace | For the picker; adding a Project uses the system folder dialog. The managed target uses an empty draft path and no Project. | The managed workspace is allocated on first send. The saved workspace path is shown in the projectless Session. |
 | Provider instances | Id, provider, name when there are several, and why one cannot start a session now ("Not signed in"). | Checks and model catalogs follow the selected instance. A saved Session keeps its instance. Named profiles are managed in Settings. |
-| Git checkout | For the chosen folder: whether it is Git, the checked-out branch, local branches, existing worktrees with name and branch. | The branch picker and launch-time Git notice are preview states for worktree support. The [Changes panel](#changes-panel) reports Git availability in a saved Session. |
+| Git checkout | For the chosen folder: whether it is Git, the checked-out branch, local branches, existing worktrees with name and branch. | The [local branch picker](../specs/branch-switching.md) is connected in New session and saved Sessions ([GEN-263](https://linear.app/gencberke/issue/GEN-263)). Worktree choices are separate M2 scope (G2). |
 | Start | A reusable draft carrying the Project or managed target and provider instance, with a command for the first message. | StartSession takes the current target and provider from the draft and saves the workspace path with the first Turn. Worktree choices remain later. |
 
 ## Changes panel
@@ -99,7 +99,7 @@ for the first real view. C3 exact Revert remains deferred beyond M1 (D-41).
 | --- | --- | --- |
 | Scope | Current uncommitted workspace state, including external edits. | No Turn selector, checkpoint comparison or authorship claim. |
 | Files | Path, layer, change kind, counts and complete raw patch; staged/unstaged/nonignored untracked state and large/binary/conflict availability. | Connected via the [bounded workspace query](../specs/workspace-changes.md); independent layer+path identities preserve staged/unstaged cancellation. The old mock checkpoint source is separate. |
-| States | ready/clean, loading, error/retry, no Git and unavailable. | Selected native states verified; pending fixture/owner acceptance. Keep Sessions usable; Git initialization/branch actions are later (D-43). |
+| States | ready/clean, loading, error/retry, no Git and unavailable. | The [UI baseline](ui-implementation-checkpoint.md) links accepted workspace Changes states and later comparisons. Keep Sessions usable when Git is unavailable. Branch switching uses its own control and spec. |
 | Revert | A command per turn scope. | Deferred beyond M1 (D-41); retained design need, not a current integration requirement. |
 
 ## Session search

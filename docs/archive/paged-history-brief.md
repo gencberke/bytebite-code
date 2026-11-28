@@ -1,5 +1,11 @@
 # Paged history: delivery brief
 
+Historical record, archived 2026-11-28. [GEN-11](https://linear.app/gencberke/issue/GEN-11)
+records the accepted history scope, and [GEN-13](https://linear.app/gencberke/issue/GEN-13)
+records the later combined review. Use the [current spec](../specs/paged-history.md)
+and [contract](../specs/paged-history-contract.md) for implementation. The dated
+assignments and limits below describe their original revision.
+
 Status: draft, 2026-11-13. The owner rejected the broad paging visual draft and
 clarified the requested UX: latest 2–3 Turns initially, then one preceding Turn
 loads at the scroll top with a small indicator and no reading-position jump.
