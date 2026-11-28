@@ -19,9 +19,12 @@ existing Item rules. Claude's plan proposal from ExitPlanMode stays a completed
 Plan Item and its mode transition remains denied. The user chooses the mode of
 a later Turn as before.
 
-The latest task snapshot belongs to the Turn reporting it. Codex takes tasks
+The latest task snapshot belongs to the Turn reporting it. ByteBite enables
+`tools.update_plan.enabled` on Codex thread start and resume. It takes tasks
 and optional explanation from the matching native Turn's `turn/plan/updated`.
-For Claude, root `TodoWrite` supplies a snapshot. Recognized root task tool
+On Claude work launches, the session setting `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`
+opts models such as Haiku into Claude's native task tools. Root `TodoWrite`
+supplies a snapshot. Recognized root task tool
 results can establish or update a list when they report native task identities
 and enough information to identify the change. A failed or denied tool result
 does not change the task list. Subagent calls, uncorrelated results, and

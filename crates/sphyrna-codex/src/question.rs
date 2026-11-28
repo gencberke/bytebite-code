@@ -50,8 +50,10 @@ pub(crate) fn normalize(
         return Err("Codex question belongs to another thread or Turn".into());
     }
     let item_id = nonempty(params, "itemId")?.to_string();
-    if params.get("isBlocking") != Some(&Value::Bool(true)) {
-        return Err("Unsupported Codex nonblocking or unverifiable question".into());
+    // Default-mode request_user_input uses the same live RPC as Plan even
+    // when it marks the question nonblocking for the client.
+    if params.get("isBlocking").and_then(Value::as_bool).is_none() {
+        return Err("Unsupported Codex question with an unverifiable blocking flag".into());
     }
     if params
         .get("autoResolutionMs")

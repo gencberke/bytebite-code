@@ -1067,32 +1067,8 @@ impl RunState {
                 .await;
             return Err(error.into());
         }
-        if params.get("isBlocking") == Some(&Value::Bool(false))
-            && params.get("threadId").and_then(Value::as_str) == Some(self.thread_id.as_str())
-            && params.get("turnId").and_then(Value::as_str) == Some(self.turn_id.as_str())
-            && let Some(item_id) = params
-                .get("itemId")
-                .and_then(Value::as_str)
-                .filter(|id| !id.trim().is_empty())
-        {
-            if self.request_id_reused(&key) {
-                return Err("Codex reused a request id that cannot be safely correlated".into());
-            }
-            self.seen_question_ids.insert(key);
-            let error = "Unsupported Codex nonblocking question";
-            runtime
-                .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
-                .await?;
-            let _ = events.send(ProviderEvent::ItemUpdated {
-                completed: true,
-                reference: item_id.into(),
-                item_kind: ItemKind::Notice,
-                text: "Codex requested nonblocking input, which is not supported.".into(),
-                work: None,
-            });
-            return Ok(());
-        }
-        let result = if self.request_id_reused(&key) {
+        let reused = self.request_id_reused(&key);
+        let result = if reused {
             Err("Codex reused a request id that cannot be safely correlated".into())
         } else {
             question::normalize(id.clone(), params, &self.thread_id, &self.turn_id)
@@ -1104,9 +1080,27 @@ impl RunState {
                 let _ = events.send(event);
             }
             Err(error) => {
-                let _ = runtime
+                let refusal = runtime
                     .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
                     .await;
+                if !reused
+                    && params.get("isBlocking") == Some(&Value::Bool(false))
+                    && params["threadId"].as_str() == Some(self.thread_id.as_str())
+                    && params["turnId"].as_str() == Some(self.turn_id.as_str())
+                    && let Some(item_id) =
+                        params["itemId"].as_str().filter(|id| !id.trim().is_empty())
+                {
+                    refusal?;
+                    self.seen_question_ids.insert(key);
+                    let _ = events.send(ProviderEvent::ItemUpdated {
+                        completed: true,
+                        reference: item_id.into(),
+                        item_kind: ItemKind::Notice,
+                        text: "Codex requested an unsupported form of nonblocking input.".into(),
+                        work: None,
+                    });
+                    return Ok(());
+                }
                 return Err(error);
             }
         }

@@ -56,6 +56,10 @@ the app or connector name and the provider's message. An automatic decline
 appears in the conversation with its reason. The connector states await
 owner acceptance.
 
+A question whose answer was sent and whose response path closed without
+confirmation shows “Answer sent · Delivery unconfirmed” in its saved receipt.
+The distinction is in the status line of the existing Request receipt.
+
 A failed Turn with a provider process excerpt shows its summary in the usual
 notice and reveals the excerpt through Details. The excerpt stays associated
 with the Turn in saved history.

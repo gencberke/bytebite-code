@@ -106,6 +106,7 @@ function Receipt({
   const failed = parts.find((part) => part.error)
   const pending = parts.some((part) => part.pending)
   if (request.status === 'pending') return null
+  const sentWithoutConfirmation = request.isQuestion && request.status === 'expired' && request.responseSubmitted
   return (
     <div
       data-request-id={request.isQuestion ? undefined : request.id}
@@ -117,8 +118,7 @@ function Receipt({
             title: title.text ?? '',
             detail: request.isQuestion ? undefined : subject.text || undefined,
             answers: selected.text && request.selectedOptionLabel ? [selected.text] : [],
-            status:
-              request.status === 'resolved' ? 'resolved' : request.status === 'cancelled' ? 'cancelled' : 'expired',
+            status: sentWithoutConfirmation ? 'sent' : request.status,
             deliveryUncertain: request.uncertain
           }}
           answers={

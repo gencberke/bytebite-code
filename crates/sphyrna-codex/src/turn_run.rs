@@ -184,6 +184,8 @@ pub(crate) async fn attach(
         "config": {
             "model_reasoning_effort": request.model_selection.effort,
             "sandbox_workspace_write": {"writable_roots": [], "network_access": false},
+            "features.default_mode_request_user_input": true,
+            "tools.update_plan.enabled": true,
         },
     });
     if runtime.shared() {

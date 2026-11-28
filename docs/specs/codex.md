@@ -324,14 +324,13 @@ prompts while existing tasks drain. See [runtime lifetime](provider-runtime-life
 
 ## Draft question adapter boundary
 
-The provisional R5 adapter handles only the blocking non-secret question subset
-in the [question draft](question-requests-draft.md#provisional-codex-adapter-subset).
-The real source/UI and assembled scripted-native flows are verified on the
-[journey record](../journeys.md#r5-j05-blocking-question-subset). Work opts into the
-experimental API; passive checks remain nonexperimental. The provider advertises questions after the installed gpt-6-luna / medium Plan
-flow produced a genuine blocking request, accepted the matching UI answer and
-completed its native plan. The advertised operation remains limited to this
-non-secret blocking subset; it does not promise every native question form. PC-14 preserves uncertainty when
-native closure has no answer-specific outcome. Plan is supported through the provider catalog but has no control in the app (D-60). Scripted behavior,
-installed-provider fidelity and owner acceptance remain separate; this subset
-does not establish full J05 acceptance. See the [mode journey](../journeys.md#gen-15-and-gen-19-provider-work-modes).
+The adapter supports the live, non-secret question subset in the
+[question draft](question-requests-draft.md#provisional-codex-adapter-subset).
+Codex threads started or resumed by ByteBite enable Default-mode structured
+questions. Both Default's nonblocking flag and Plan's blocking flag use the
+same correlated response path while the Turn is live. Work opts into the
+experimental API; passive checks remain nonexperimental. PC-14 preserves
+uncertainty when native closure has no answer-specific outcome. Plan is
+supported through the provider catalog but has no control in the app (D-60).
+Earlier Plan-mode evidence is in the [journey record](../journeys.md#r5-j05-blocking-question-subset).
+Installed-app Default-mode results belong to [GEN-283](https://linear.app/gencberke/issue/GEN-283).

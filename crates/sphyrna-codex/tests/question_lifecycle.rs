@@ -462,7 +462,7 @@ async fn refused_secret_question_is_omitted_from_diagnostic_trace() {
 }
 
 #[tokio::test]
-async fn nonblocking_question_is_refused_and_the_turn_continues() {
+async fn nonblocking_question_with_a_timer_is_refused_and_the_turn_continues() {
     let h = Harness::new("question-nonblocking");
     h.start().await;
     let notice = h
@@ -487,7 +487,7 @@ async fn nonblocking_question_is_refused_and_the_turn_continues() {
         refusals[0]["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("nonblocking")
+            .contains("automatic resolution")
     );
 }
 

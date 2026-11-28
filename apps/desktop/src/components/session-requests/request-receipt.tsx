@@ -4,7 +4,8 @@ import type { ReactNode } from 'react'
 const statusLabel: Record<RequestReceiptView['status'], string> = {
   resolved: 'Resolved',
   cancelled: 'Cancelled',
-  expired: 'No longer answerable'
+  expired: 'No longer answerable',
+  sent: 'Answer sent · Delivery unconfirmed'
 }
 
 /** What remains in the timeline once a Request is settled. */
@@ -17,7 +18,9 @@ export function RequestReceipt({ receipt, answers }: { receipt: RequestReceiptVi
         <span key={answer}>→ {answer}</span>
       ))}
       {answers}
-      {receipt.deliveryUncertain ? <span>The answer may not have reached the provider.</span> : null}
+      {receipt.deliveryUncertain && receipt.status !== 'sent' ? (
+        <span>The answer may not have reached the provider.</span>
+      ) : null}
       <span className="tabular-nums">
         {[statusLabel[receipt.status], receipt.timeLabel].filter(Boolean).join(' · ')}
       </span>

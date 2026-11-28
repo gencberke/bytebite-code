@@ -1,6 +1,6 @@
 # Question Requests
 
-Status: implemented for the supported blocking Codex questions and [Claude Code](claude-code.md)
+Status: implemented for the supported live Codex questions and [Claude Code](claude-code.md)
 `AskUserQuestion`. The real app offers Answer and Stop. The owner approved
 keeping the separate Cancel action in the design preview. Scripted native
 coverage includes host loss, and installed-provider checks exercise answer
@@ -29,7 +29,7 @@ Secret input and other provider-specific types are outside the scope of this spe
 
 ## Answerability and settlement
 
-Both current adapters emit live blocking question Requests. T3 Code permits
+Both current adapters emit live question Requests that wait for an answer. T3 Code permits
 dismissal only for a question answered by a separate message. For a live
 question it offers Answer or Stop. Codex's separate async message question in
 T3 is outside Sphyrna's currently supported adapter forms.
@@ -49,9 +49,11 @@ Duplicate command IDs return the same receipt. Competing answers and unsolicited
 or uncorrelated confirmations are refused.
 
 A closed response path immediately removes the question from live controls and
-keeps the terminal receipt. A withdrawal records cancellation. A closure with
-no answer outcome records expiry. Both preserve any accepted answer and mark
-its delivery uncertain. Stop revokes the Turn's available response and steer
+keeps the terminal receipt. A withdrawal records cancellation. A closure
+without a confirmed answer records expiry. Cancellation and expiry preserve any
+accepted answer. An expired receipt with a recorded provider write says
+“Answer sent · Delivery unconfirmed”. The send describes the observable write
+and does not confirm that the model received the answer. Stop revokes the Turn's available response and steer
 permits before recording Stop. The provider adapter atomically claims a response
 permit before encoding and writing the reply. If Stop revokes the permit first,
 the adapter sends nothing. If the adapter claims it first, it can still write
@@ -73,15 +75,15 @@ is verified on the [journey record](../journeys.md#r5-j05-blocking-question-subs
 runtime initialization opts into the experimental API; passive inspection stays
 nonexperimental. The Codex descriptor now advertises `questions` as true.
 Advertisement is availability for the ordinary configured app, not a dispatch
-fence: actual correlated supported
-Requests can be answered by the conditional handler. The one live protocol
-probe covered two required non-secret single-choice questions in a Plan-mode
-Turn, including one exact offered label and one explicit Other string. It did
-not exercise the app; no Plan-mode or default-mode feature setting is changed
-by this slice.
+fence: actual correlated supported Requests can be answered by the conditional
+handler. ByteBite enables `features.default_mode_request_user_input` on its
+Codex thread start and resume requests. Codex can then ask an optional
+clarification in Default mode with the same live RPC as Plan. It labels the
+Default-mode request `isBlocking: false` although its tool waits for a reply.
+Codex's own Default-mode instructions determine when the tool is appropriate.
 
 The adapter requires the current native thread and a Turn whose start response
-confirmed `inProgress`, a nonempty item ID, explicit blocking and nonempty
+confirmed `inProgress`, a nonempty item ID, a boolean blocking flag and nonempty
 choices with distinct labels and string descriptions. Unknown fields in the
 request parameters, questions and options are ignored. `isSecret` and `isOther`
 default to false when absent, matching the installed version's
@@ -89,24 +91,28 @@ default to false when absent, matching the installed version's
 Automatic resolution, missing or malformed identities or required fields, secret
 input, malformed flags, null or empty choices, duplicate IDs or labels and
 other unverifiable blocking forms fail the Turn.
-A correlated nonblocking request is refused with an RPC error, records a notice
-and leaves the Turn running. Diagnostic tracing omits payloads with secret input
+A supported question is shown with either blocking flag and uses the same live
+response path. An unsupported, correlated nonblocking form receives an RPC
+error and a notice while the Turn continues. Diagnostic tracing omits payloads with secret input
 or a malformed secret flag. The adapter preserves string versus
 integer RPC IDs, native thread/Turn/item/question identities, and
 maps app option IDs to the exact supplied labels; Other sends the exact entered
 string. Every question requires exactly one offered choice or allowed nonblank
-Other answer. Multiple selections and optional or asynchronous questions are
-not supported. Native RPC ID reuse involving a question in one Turn is refused:
+Other answer. Multiple selections, unanswered fields, and carrying a question
+past the end of the Turn are outside this live response path. Native RPC ID
+reuse involving a question in one Turn is refused:
 the resolution event lacks item and Turn IDs, so a late duplicate cannot be
 safely distinguished from resolution of the reused ID.
 
 A response is written at most once and requires a live permit. Codex's correlated
 `serverRequest/resolved` notification retires the path immediately. It carries
-no answer outcome, even if received after the response write. The Request becomes
-expired and any accepted answer remains inspectable with uncertain delivery.
-Normal Turn completion leaves that receipt unchanged. When Stop settles the
-Request first, the receipt stays cancelled. This preserves the R5-J05-R1
-confirmation boundary (PC-14).
+no answer outcome, even if received after the response write. The Request
+becomes expired and any accepted answer remains inspectable. The internal
+raw-item stream can carry a recorded answer on newly started threads but
+cannot be enabled on an ordinary resume in Codex 0.172.0. ByteBite uses the same
+receipt on new and resumed threads. When Stop settles the Request first, the
+receipt stays cancelled. This preserves the R5-J05-R1 confirmation boundary
+(PC-14).
 
 The opaque provider reference carries native thread/Turn/item/RPC identities,
 while the normalized Question event has no separate native item field. An

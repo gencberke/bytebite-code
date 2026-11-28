@@ -52,3 +52,13 @@ export const receiptDeliveryUncertain = defineFixture({
     </ChatFrame>
   )
 })
+
+export const receiptAnswerSent = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <RequestReceipt
+        receipt={{ ...receipts.answered, status: 'sent', timeLabel: undefined, deliveryUncertain: true }}
+      />
+    </ChatFrame>
+  )
+})

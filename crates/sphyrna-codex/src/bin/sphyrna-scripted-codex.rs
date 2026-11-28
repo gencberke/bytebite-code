@@ -1245,7 +1245,7 @@ async fn main() {
                             match scenario.as_str() {
                                 "question-secret"=>{params["questions"][0]["isSecret"]=json!(true);params["questions"][0]["question"]=json!("SECRET_PROVIDER_PAYLOAD");},
                                 "question-unverifiable-secret"=>{params["questions"][0]["isSecret"]=Value::Null;},
-                                "question-nonblocking"=>params["isBlocking"]=json!(false),
+                                "question-nonblocking"=>{params["isBlocking"]=json!(false);params["autoResolutionMs"]=json!(10);},
                                 "question-duplicate-label"=>params["questions"][0]["options"][1]["label"]=json!(" Amber "),
                                 "question-duplicate-id"=>params["questions"][1]["id"]=json!("color"),
                                 "question-missing-item"=>{params.as_object_mut().unwrap().remove("itemId");},

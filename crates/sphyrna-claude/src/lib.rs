@@ -639,6 +639,9 @@ impl Provider for ClaudeProvider {
             mode.flag(),
             "--disallowedTools",
             mode.tool_restrictions(),
+            // Make the native task tools available on models such as Haiku.
+            "--settings",
+            r#"{"env":{"CLAUDE_CODE_ENABLE_TODO_TOOLS":"1"}}"#,
             "--model",
             &request.model_selection.model,
             "--effort",

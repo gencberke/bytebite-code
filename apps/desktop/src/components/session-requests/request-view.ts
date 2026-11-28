@@ -51,7 +51,7 @@ export type RequestReceiptView = {
   detail?: string
   /** One line per answer, already worded: "Allowed for this session", "Blue". */
   answers: string[]
-  status: 'resolved' | 'cancelled' | 'expired'
+  status: 'resolved' | 'cancelled' | 'expired' | 'sent'
   /** Absent when the time the Request settled is not known. */
   timeLabel?: string
   /** The answer may or may not have reached the provider; it is never sent again. */
