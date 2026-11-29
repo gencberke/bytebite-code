@@ -53,6 +53,9 @@ mod disabled {
     #[cfg(target_os = "macos")]
     pub(crate) fn record_quit_menu() {}
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn record_terminate_request() {}
+
     pub(crate) fn configure_builder(
         builder: tauri::Builder<tauri::Wry>,
     ) -> tauri::Builder<tauri::Wry> {
@@ -259,6 +262,17 @@ mod enabled {
     pub(crate) fn record_quit_menu() {
         if let Some(dir) = control_dir() {
             let _ = std::fs::write(dir.join("quit-menu-pid"), std::process::id().to_string());
+        }
+    }
+
+    /// AppKit's terminate (Dock Quit, a quit Apple event) reached the awaited shutdown.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn record_terminate_request() {
+        if let Some(dir) = control_dir() {
+            let _ = std::fs::write(
+                dir.join("terminate-request-pid"),
+                std::process::id().to_string(),
+            );
         }
     }
 
