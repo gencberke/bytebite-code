@@ -621,7 +621,6 @@ impl sphyrna_provider::Provider for PanickingProvider {
                         panic!("controlled provider panic after Stop");
                     }
                     _ => {
-                        tokio::task::yield_now().await;
                         panic!("controlled provider panic");
                     }
                 }
@@ -673,6 +672,11 @@ async fn a_panicking_provider_task_settles_once_and_releases_the_session() {
         "{:?}",
         detail.turns[0].error
     );
+    assert_eq!(detail.turns.len(), 1);
+    assert_eq!(
+        detail.provider_conversation_reference.as_deref(),
+        Some("conversation")
+    );
     // Output accepted before the panic stays.
     assert!(
         detail
@@ -722,4 +726,20 @@ async fn a_panicking_provider_task_settles_once_and_releases_the_session() {
         3
     );
     engine.shutdown().await;
+    drop(engine);
+    let reopened = Engine::open(
+        folder.path().into(),
+        Arc::new(PanickingProvider),
+        folder.path().join("store"),
+    );
+    let saved = reopened.detail(&session).unwrap().session;
+    assert!(
+        saved
+            .items
+            .iter()
+            .any(|item| item.turn_id == saved.turns[0].id
+                && item.completed
+                && item.text == "Accepted before the failure.")
+    );
+    reopened.shutdown().await;
 }
