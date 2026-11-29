@@ -84,7 +84,12 @@ async function mountScreen(setup: (engine: Engine) => void) {
     ['FocusEvent', window.FocusEvent],
     ['DOMRect', window.DOMRect],
     ['SVGElement', window.SVGElement],
-    ['CSSStyleSheet', class { replaceSync() {} }],
+    [
+      'CSSStyleSheet',
+      class {
+        replaceSync() {}
+      }
+    ],
     ['IntersectionObserver', ObserverStub],
     ['customElements', window.customElements],
     ['MutationObserver', window.MutationObserver],
@@ -497,6 +502,72 @@ test('an archived Session loses its tab: closing the last tab opens New session 
       'the archived Session is not selected'
     )
     assert.deepEqual(screen.tabIds(), ['#new-session'])
+  } finally {
+    await screen.close()
+  }
+})
+
+test('an archived Session keeps its draft read-only, says why beside it and offers no attach, mode or model change', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('work', { summary: { title: 'Work in progress' } })
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+  })
+  const { app, engine, document } = screen
+  const composer = () => document.querySelector<HTMLElement>('[data-slot="composer"]')!
+  const message = () => composer().querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!
+  const archivedReason = 'This session is archived. Restore it before sending.'
+  try {
+    await screen.act(() => void app.controller.select('work'))
+    assert.ok(composer().querySelector('button[aria-label="Attach file"]'), 'an active Session can attach')
+    await screen.act(() => app.controller.setDraft('Keep this for later'))
+    await screen.act(() => void app.controller.source.sessionArchive!.archive('work'))
+    await screen.openSettings()
+    await screen.act(() => screen.button('Open Work in progress').click())
+    assert.equal(app.controller.frame.read().selected, 'work')
+
+    assert.equal(message().value, 'Keep this for later', 'the draft is kept for a restore')
+    assert.ok(message().readOnly)
+    assert.equal(
+      composer().querySelector('[data-slot="composer-reason"]')?.textContent,
+      archivedReason,
+      'the kept draft does not hide why it cannot be sent'
+    )
+    assert.equal(composer().querySelector('button[aria-label="Attach file"]'), null, 'nothing can be attached')
+    const model = composer().querySelector<HTMLButtonElement>('button[aria-label^="Model and options, "]')
+    assert.ok(model, 'the model shows')
+    const configures = engine.dispatched.length
+    await screen.act(() => model.click())
+    assert.match(document.body.textContent ?? '', /This session is archived\. Restore it first\./)
+    assert.equal(document.querySelectorAll('[role="option"], [role="menuitemradio"]').length, 0, 'no model to choose')
+    assert.equal(engine.dispatched.length, configures)
+  } finally {
+    await screen.close()
+  }
+})
+
+test('a refused Restore keeps focus on its own row when a newly archived row arrives above it meanwhile', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('active', { summary: { title: 'Active work' } })
+    archivedSummary(engine, 'newer', 2_000)
+    archivedSummary(engine, 'older', 1_000)
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+    engine.decide = (command) => (command.kind === 'restoreSession' ? 'Settings storage is read-only.' : undefined)
+  })
+  const { app, engine, document } = screen
+  try {
+    await screen.openSettings()
+    const held = engine.hold((call) => call.name === 'dispatch' && call.args.command?.kind === 'restoreSession')
+    await screen.act(() => {
+      screen.button('Restore Archived older').click()
+      // The pressed button is disabled while it restores; focus falls to the page.
+      ;(document.activeElement as HTMLElement | null)?.blur()
+    })
+    // Another Session is archived meanwhile and its row arrives at the top.
+    await screen.act(() => void app.controller.source.sessionArchive!.archive('active'))
+    held.release()
+    await screen.flush()
+    assert.match(document.body.textContent ?? '', /Settings storage is read-only\./)
+    assert.equal(document.activeElement?.getAttribute('aria-label'), 'Restore Archived older')
   } finally {
     await screen.close()
   }

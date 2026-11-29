@@ -8,6 +8,7 @@ import { AttachmentFeedback } from '@/components/attachments/attachment-details'
 import { AttachmentIntake } from '@/components/attachments/attachment-intake'
 import { Composer } from '@/components/composer/composer'
 import {
+  archivedChangeReason,
   cannotContinue,
   composerBlockText,
   composerReadOnly,
@@ -117,6 +118,8 @@ export function ComposerPane({
     !attached.length && !!workSource?.steerCommand && canSteerTurn(control, turn)
   )
   const block = shownBlock(view.block, !!control, queueMode)
+  // An archived Session is read until restored: nothing can be attached and its mode and model stay as they are.
+  const archived = restoreBeforeSending(block)
   const selection = control?.next.selection ?? (selected ? session?.latestModelSelection : setup?.selection)
   const catalog = controller.source.providers ? (instance?.models ?? []) : (setup?.availability?.models ?? [])
   const selectedModel = catalog.find((model) => model.id === selection?.model)
@@ -168,8 +171,10 @@ export function ComposerPane({
       }
       attachments={attached.map(attachmentChip)}
       allowPendingAttachments={!!native}
-      onAttach={native ? () => void controller.composer.pick() : undefined}
-      onRemoveAttachment={attachmentSource && !composerStatus.sending ? controller.removeAttachment : undefined}
+      onAttach={native && !archived ? () => void controller.composer.pick() : undefined}
+      onRemoveAttachment={
+        attachmentSource && !composerStatus.sending && !archived ? controller.removeAttachment : undefined
+      }
       onInspectAttachment={
         native ? (attachmentId) => onInspect({ kind: 'draft', target: attachmentTarget, attachmentId }) : undefined
       }
@@ -203,7 +208,7 @@ export function ComposerPane({
           : undefined
       }
       onRestore={
-        restoreBeforeSending(block) && controller.source.sessionArchive
+        archived && controller.source.sessionArchive
           ? () => {
               void controller.restoreSelected()
             }
@@ -214,7 +219,7 @@ export function ComposerPane({
           // Plan has no control of its own (D-60). A Session saved in Plan shows it here, and
           // choosing any permission leaves it.
           <RuntimeModePicker
-            disabled={configuring}
+            disabled={configuring || archived}
             modes={providerWorkModes(modeCatalog)}
             effectiveLabel={controlModes.interactionMode === 'plan' ? planEffectiveLabel(modeCatalog) : undefined}
             modeId={controlModes.runtimeMode}
@@ -238,11 +243,13 @@ export function ComposerPane({
                 }
                 options={[]}
                 disabledReason={
-                  selected && (!workSource?.configure || workSource.canConfigureSelection === false)
-                    ? sessionOptionsFixedReason
-                    : controller.source.providers && instanceId
-                      ? controller.source.providers.unavailableReason(instanceId)
-                      : undefined
+                  archived
+                    ? archivedChangeReason
+                    : selected && (!workSource?.configure || workSource.canConfigureSelection === false)
+                      ? sessionOptionsFixedReason
+                      : controller.source.providers && instanceId
+                        ? controller.source.providers.unavailableReason(instanceId)
+                        : undefined
                 }
                 onModelChange={(model) =>
                   control && workSource?.configure && workSource.canConfigureSelection !== false
@@ -290,7 +297,10 @@ export function ComposerPane({
     composerContent
   )
   return native ? (
-    <ComposerDropOwner listenDrag={controller.composer.listenDrag} accepts={() => !controller.read().selectionPending}>
+    <ComposerDropOwner
+      listenDrag={controller.composer.listenDrag}
+      accepts={() => !archived && !controller.read().selectionPending}
+    >
       {intake}
     </ComposerDropOwner>
   ) : (

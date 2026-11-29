@@ -86,6 +86,9 @@ export function restoreBeforeSending(block: ComposerBlock | undefined) {
   return block?.kind === 'archived'
 }
 
+/** Why an archived session's mode and model cannot change (session-archive.md). */
+export const archivedChangeReason = 'This session is archived. Restore it first.'
+
 /** The engine's reason this Session can take no more messages; a new session is the way on. */
 export function cannotContinue(block: ComposerBlock | undefined) {
   return block?.kind === 'engine' && !block.continuable
