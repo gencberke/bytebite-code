@@ -1,6 +1,10 @@
 use sphyrna_contracts::{ProviderCheck, ProviderProfile};
 use sphyrna_provider::{Provider, ProviderDescriptor};
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 type NamedFactory = Arc<dyn Fn(&ProviderProfile) -> Arc<dyn Provider> + Send + Sync>;
 
@@ -135,9 +139,21 @@ impl ProviderRegistry {
         &self,
         session: &sphyrna_contracts::SessionSummary,
     ) -> Option<Arc<dyn Provider>> {
-        let provider = self.get(&session.provider_instance)?;
-        let current = provider.configuration_directory(Path::new(&session.workspace));
-        (current == session.provider_config_home).then_some(provider)
+        self.for_saved_binding(
+            &session.provider_instance,
+            Path::new(&session.workspace),
+            &session.provider_config_home,
+        )
+    }
+
+    pub(super) fn for_saved_binding(
+        &self,
+        instance: &str,
+        workspace: &Path,
+        expected_home: &Option<PathBuf>,
+    ) -> Option<Arc<dyn Provider>> {
+        let provider = self.get(instance)?;
+        (provider.configuration_directory(workspace) == *expected_home).then_some(provider)
     }
 
     pub(crate) fn reaper(&self, id: &str) -> Option<Arc<dyn Provider>> {

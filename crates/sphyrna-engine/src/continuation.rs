@@ -1,9 +1,6 @@
 use super::admission::Obstacle;
 use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
-use super::{
-    Effect, Engine, State, attachments, directory_identity, draft, model_memory, now,
-    provider_checks,
-};
+use super::{Effect, Engine, State, attachments, draft, model_memory, now, provider_checks};
 use sphyrna_contracts::{CommandReceipt, EntityUpdate, ModelSelection, TurnStatus};
 use std::path::PathBuf;
 
@@ -93,7 +90,7 @@ impl Engine {
         };
         if state
             .providers
-            .for_saved_session(&session.summary)
+            .adapter(&session.detail.provider_instance)
             .is_none()
         {
             receipt.error = Some(Obstacle::ProviderInstanceUnavailable.refusal());
@@ -118,13 +115,6 @@ impl Engine {
             return None;
         }
         let workspace = PathBuf::from(&session.detail.workspace);
-        if !directory_identity::directory_unchanged(&workspace) {
-            receipt.error = Some(format!(
-                "The Session workspace no longer exists or has changed: {}",
-                workspace.display()
-            ));
-            return None;
-        }
         let Some(previous) = session.detail.turns.last() else {
             receipt.error = Some("This Session has no Turn to continue.".into());
             return None;

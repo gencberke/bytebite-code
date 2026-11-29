@@ -499,6 +499,7 @@ impl Drop for AdmissionGuard {
     }
 }
 enum AdmissionResult {
+    SavedTargetUnavailable(String),
     Cancelled,
     Unavailable(String),
     Completed(Result<Option<ProviderVersion>, String>),
@@ -507,6 +508,7 @@ enum AdmissionResult {
 impl AdmissionResult {
     fn measured_label(&self) -> &'static str {
         match self {
+            Self::SavedTargetUnavailable(_) => "target-unavailable",
             Self::Cancelled => "cancelled",
             Self::Unavailable(_) => "unavailable",
             Self::Completed(Ok(_)) => "completed",
@@ -550,6 +552,7 @@ impl AdmissionFences {
     }
 }
 struct PreparedVersion {
+    workspace: PathBuf,
     model_selection: Option<ModelSelection>,
     work_modes: Option<WorkModes>,
     provider: Arc<dyn Provider>,
@@ -686,7 +689,7 @@ fn now() -> f64 {
 
 impl Engine {
     fn valid_work_modes(state: &State, instance: &str, modes: Option<&WorkModes>) -> bool {
-        let Some(provider) = state.providers.get(instance) else {
+        let Some(provider) = state.providers.adapter(instance) else {
             return false;
         };
         match (provider.work_mode_catalog(), modes) {
@@ -1613,11 +1616,22 @@ impl Engine {
         provider: Arc<dyn Provider>,
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
+        session_id: Option<&str>,
         queued: Option<(String, String)>,
     ) -> Result<(AdmissionGuard, AdmissionWorker), String> {
         let id = id();
         let (cancel, mut cancellation) = watch::channel(false);
         let (finished, completion) = watch::channel(false);
+        let saved_target = session_id
+            .and_then(|id| state.sessions.get(id))
+            .map(|session| {
+                (
+                    state.providers.clone(),
+                    session.summary.provider_instance.clone(),
+                    session.summary.provider_config_home.clone(),
+                )
+            });
+        let queue_head = queued.is_some();
         let worker = std::thread::Builder::new()
             .name("provider-admission".into())
             .spawn(move || {
@@ -1632,11 +1646,30 @@ impl Engine {
                         ));
                     }
                 };
-                let result = runtime.block_on(async move {
+                // A Session mount or named profile can stall both metadata reads.
+                // Check on the admission worker, outside the engine state lock.
+                let check_target = || {
+                    let (providers, instance, expected_home) = saved_target.as_ref()?;
+                    if providers.for_saved_binding(instance, &workspace, expected_home).is_none() {
+                        return Some(AdmissionResult::SavedTargetUnavailable(
+                            Obstacle::ProviderInstanceUnavailable.refusal()
+                        ));
+                    }
+                    if directory_identity::directory_unchanged(&workspace) {
+                        return None;
+                    }
+                    let reason = "The Session workspace no longer exists or has changed";
+                    let message = if queue_head { reason.into() } else { format!("{reason}: {}", workspace.display()) };
+                    Some(AdmissionResult::SavedTargetUnavailable(message))
+                };
+                let result = runtime.block_on(async {
+                    if let Some(obstacle) = check_target() {
+                        return obstacle;
+                    }
                     tokio::select! {
                         biased;
                         _ = cancellation.changed() => AdmissionResult::Cancelled,
-                        result = provider.prepare_version_owned(workspace, registry) => AdmissionResult::Completed(result),
+                        result = provider.clone().prepare_version_owned(workspace.clone(), registry) => check_target().unwrap_or(AdmissionResult::Completed(result)),
                     }
                 });
                 // The default compatibility check can be a blocking, non-process
@@ -2692,8 +2725,9 @@ impl Engine {
                     &mut state,
                     Arc::downgrade(&self.0),
                     provider.clone(),
-                    workspace,
+                    workspace.clone(),
                     registry,
+                    operation.session_id(),
                     None,
                 );
                 // Revalidation rebuilds the effect. Release its registry before
@@ -2717,6 +2751,7 @@ impl Engine {
                 let receipt = self.dispatch_prepared(
                     command,
                     Some(PreparedVersion {
+                        workspace,
                         model_selection: Some(model_selection),
                         work_modes,
                         provider,
@@ -2735,25 +2770,38 @@ impl Engine {
                 Command::ContinueInterruptedTurn { .. } => AdmissionPath::RestartContinuation,
                 _ => AdmissionPath::FirstMessage,
             };
-            let obstacle = state.obstacle_after_check(&CheckedStart {
-                path,
-                fences: &preflight.fences,
-                checked_instance: &preflight.provider_instance,
-                provider_instance: &provider_instance,
-                result: &preflight.result,
-                draft: DraftChanges {
-                    work_modes: preflight.work_modes != work_modes,
-                    model_selection: preflight.model_selection.as_ref() != Some(&model_selection),
-                    attachments_unsupported: has_attachments
-                        && !preflight.provider.descriptor().capabilities.attachments,
-                },
-            });
+            let obstacle = (path != AdmissionPath::FirstMessage
+                && workspace != preflight.workspace)
+                .then(|| {
+                    Obstacle::SavedTargetUnavailable(format!(
+                        "The Session workspace no longer exists or has changed: {}",
+                        workspace.display()
+                    ))
+                })
+                .or_else(|| {
+                    state.obstacle_after_check(&CheckedStart {
+                        path,
+                        fences: &preflight.fences,
+                        checked_instance: &preflight.provider_instance,
+                        provider_instance: &provider_instance,
+                        result: &preflight.result,
+                        draft: DraftChanges {
+                            work_modes: preflight.work_modes != work_modes,
+                            model_selection: preflight.model_selection.as_ref()
+                                != Some(&model_selection),
+                            attachments_unsupported: has_attachments
+                                && !preflight.provider.descriptor().capabilities.attachments,
+                        },
+                    })
+                });
             let mut refusal = None;
             match obstacle
                 .map(|obstacle| self.decide_admission(path, obstacle, &model_selection.provider))
             {
                 None => {}
-                Some(AdmissionVerdict::Refuse(error)) => refusal = Some(error),
+                Some(AdmissionVerdict::Refuse(error) | AdmissionVerdict::Pause(error)) => {
+                    refusal = Some(error)
+                }
                 Some(AdmissionVerdict::FailTurn(error)) => {
                     // Accepted as a failed Turn: the message stays, no provider work starts.
                     let timestamp = now();
@@ -2807,8 +2855,8 @@ impl Engine {
                         refusal = Some(Obstacle::CheckFailed(error.clone()).sentence());
                     }
                 }
-                Some(AdmissionVerdict::Wait | AdmissionVerdict::Pause(_)) => {
-                    unreachable!("only the queue head waits or pauses")
+                Some(AdmissionVerdict::Wait) => {
+                    refusal = Some("The provider is not ready. Send the message again.".into())
                 }
             }
             if let Some(error) = refusal {

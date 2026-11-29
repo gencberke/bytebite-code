@@ -186,7 +186,15 @@ impl Engine {
         &self,
         session_id: &str,
     ) -> Result<SessionControl, HistoryReadError> {
-        self.history_read(session_id, |state, store| {
+        self.read_control_with_checkout(session_id, super::draft::checkout_for)
+    }
+
+    pub(super) fn read_control_with_checkout(
+        &self,
+        session_id: &str,
+        inspect: impl Fn(&str) -> Option<sphyrna_contracts::WorkspaceCheckout>,
+    ) -> Result<SessionControl, HistoryReadError> {
+        let mut control = self.history_read(session_id, |state, store| {
             let session = state.sessions.get(session_id).ok_or_else(|| {
                 HistoryStore::read_error(
                     session_id,
@@ -206,7 +214,7 @@ impl Engine {
             }
             Ok(SessionControl {
                 restart_continuation: state.restart_view(session_id),
-                checkout: super::draft::checkout_for(&session.summary.workspace),
+                checkout: None,
                 epoch: state.epoch.clone(),
                 sequence: state.sequence,
                 session_id: session_id.into(),
@@ -217,6 +225,26 @@ impl Engine {
                 waiting_for_background_tasks: Some(state.waiting_for_background_tasks(session_id)),
                 pending_requests: session.detail.requests.clone(),
             })
+        })?;
+        control.checkout = inspect(&control.summary.workspace);
+        self.history_read(session_id, |state, _| {
+            match state.sessions.get(session_id) {
+                Some(session) if session.summary.workspace == control.summary.workspace => {
+                    Ok(control)
+                }
+                Some(_) => Err(HistoryStore::read_error(
+                    session_id,
+                    None,
+                    HistoryReadErrorCode::ReadUnavailable,
+                    "Session workspace changed during checkout lookup",
+                )),
+                None => Err(HistoryStore::read_error(
+                    session_id,
+                    None,
+                    HistoryReadErrorCode::SessionNotFound,
+                    "Session not found",
+                )),
+            }
         })
     }
     pub fn read_session_history(

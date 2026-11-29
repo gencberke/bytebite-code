@@ -35,6 +35,7 @@ pub(super) enum Obstacle {
     /// Direct paths only: the provider lost attachment support during the check.
     AttachmentsUnsupported,
     CheckCancelled,
+    SavedTargetUnavailable(String),
     /// The version check could not run or finish.
     CheckUnavailable(String),
     /// The version check ran and failed.
@@ -82,6 +83,7 @@ impl Obstacle {
     pub(super) fn sentence(&self) -> String {
         match self {
             Self::ProviderUpdating(message)
+            | Self::SavedTargetUnavailable(message)
             | Self::RecoveryFailed(message)
             | Self::Incompatible(message) => message.clone(),
             Self::UpdatedDuringCheck => {
@@ -197,6 +199,9 @@ impl State {
             return Some(Obstacle::AttachmentsUnsupported);
         }
         match result {
+            AdmissionResult::SavedTargetUnavailable(reason) => {
+                Some(Obstacle::SavedTargetUnavailable(reason.clone()))
+            }
             AdmissionResult::Cancelled => Some(Obstacle::CheckCancelled),
             AdmissionResult::Unavailable(error) => Some(Obstacle::CheckUnavailable(error.clone())),
             AdmissionResult::Completed(Err(error)) => Some(Obstacle::CheckFailed(error.clone())),

@@ -51,7 +51,7 @@ impl Engine {
     pub(super) fn start_turn(&self, state: &State, new: NewTurn) -> StartedTurn {
         let catalog = state
             .providers
-            .get(&new.provider_instance)
+            .adapter(&new.provider_instance)
             .and_then(|p| p.work_mode_catalog());
         let modes = new
             .work_modes
