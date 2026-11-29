@@ -35,6 +35,18 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | [Projects and Sessions](projects-and-sessions.md) | agreed for managed launch | Project and Session organization, managed workspaces, separate title model and PJ obligations. |
 | [Paged history](paged-history.md) | implemented for the accepted history foundation | Bounded reads, complete retained content, Retry and reading position, accepted in scope on 2026-11-15 ([GEN-11](https://linear.app/gencberke/issue/GEN-11)). The spec records fixture and physical verification limits. |
 | [Paged history contract](paged-history-contract.md) | implemented for the accepted history foundation | Generated engine–UI wire, bounded pages and text ranges, event reconciliation and read errors. |
+| [Session fork](session-fork.md) | draft, M2 ([GEN-67](https://linear.app/gencberke/issue/GEN-67)) | Fork from a supported settled Turn, the child's own continuation and returning its result to the source. |
+| [Provider subagents](provider-subagents.md) | draft, M2 ([GEN-68](https://linear.app/gencberke/issue/GEN-68)) | Provider-native child work shown in the parent Session, live and saved, without settling the parent Turn. |
+| [Session delegation and communication](session-delegation.md) | draft, M2 ([GEN-69](https://linear.app/gencberke/issue/GEN-69), [GEN-70](https://linear.app/gencberke/issue/GEN-70)) | Addressed messages between independent Sessions, delegated child work, receipts and delivery recovery. |
+| [Session worktrees](session-worktrees.md) | draft, M2 ([GEN-74](https://linear.app/gencberke/issue/GEN-74)) | Launch in the current checkout, an existing linked worktree or a new one, and the removal choice. |
+| [Window close and Quit](window-close-and-quit.md) | draft, M2 ([GEN-76](https://linear.app/gencberke/issue/GEN-76)) | Closing the last window while work continues, reopening, and explicit Quit. |
+| [Limit recovery](limit-recovery.md) | draft, M2 ([GEN-72](https://linear.app/gencberke/issue/GEN-72)) | A Turn stopped by a usage limit, its reported reset, and manual or automatic resume. |
+| [Idle compaction](idle-compaction.md) | draft, M2 ([GEN-73](https://linear.app/gencberke/issue/GEN-73)) | Compacting an eligible idle conversation, new work arriving meanwhile and saved history. |
+| [Resource usage and Keep awake](resource-usage-and-keep-awake.md) | draft, M2 ([GEN-44](https://linear.app/gencberke/issue/GEN-44)) | CPU and memory in the status bar and the Keep awake modes with their sleep assertion. |
+| [Activity view](activity-view.md) | draft, M2 ([GEN-77](https://linear.app/gencberke/issue/GEN-77)) | The sidebar's Activity grouping by urgency and recency beside the Projects view. |
+| [Notifications](notifications.md) | draft, M2 ([GEN-41](https://linear.app/gencberke/issue/GEN-41)) | macOS alerts for work that needs attention, permission, refusal and opening the Session. |
+| [Session archive](session-archive.md) | draft, M2 ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) | Manual and automatic archive, restore, and what stays in history. |
+| [Slash menu](slash-menu.md) | draft, M2 ([GEN-75](https://linear.app/gencberke/issue/GEN-75), [GEN-46](https://linear.app/gencberke/issue/GEN-46)) | Provider Skills and app commands in one composer menu with keyboard and unavailable states. |
 
 Original package-era [walking skeleton](../archive/specs/walking-skeleton.md), [first Codex Turn](../archive/specs/first-codex-turn.md), [durable history](../archive/specs/durable-history.md) and [Session foundation](../archive/specs/session-foundation.md) are historical records, not current specifications.
 
