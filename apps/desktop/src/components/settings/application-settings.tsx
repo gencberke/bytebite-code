@@ -6,6 +6,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { modKeyLabel } from '@/lib/platform-keys'
 import { SettingsChoice, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
+import { SidebarSettingsGroup, type SidebarSettingsValue } from './settings-sections'
 import type { ApplicationSettingsView, DefaultPermissionView } from './application-settings-view'
 
 const permissionChoices: { value: DefaultPermissionView; label: string }[] = [
@@ -17,6 +18,7 @@ const permissionChoices: { value: DefaultPermissionView; label: string }[] = [
 
 type Props = {
   view: ApplicationSettingsView
+  onSidebar?(value: SidebarSettingsValue): void
   onKeepRunning?(value: boolean): void
   onAutoContinue(value: boolean): void
   onFollowUpBehavior?(value: NonNullable<ApplicationSettingsView['followUpBehavior']>): void
@@ -30,6 +32,7 @@ type Props = {
 /** Pending M1 contents in the existing Settings anatomy. */
 export function ApplicationSettings({
   view,
+  onSidebar,
   onKeepRunning,
   onAutoContinue,
   onFollowUpBehavior,
@@ -42,6 +45,7 @@ export function ApplicationSettings({
   const { title, editor, defaultPermission } = view
   return (
     <>
+      {view.sidebar && onSidebar ? <SidebarSettingsGroup value={view.sidebar} onValueChange={onSidebar} /> : null}
       <SettingsGroup title="Sessions">
         {view.keepRunning !== undefined && onKeepRunning ? (
           <SettingsRow

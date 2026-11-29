@@ -25,6 +25,7 @@ import type { UsageView } from '@/components/usage/usage-limits-view'
 import { UsagePage } from '@/components/usage/usage-page'
 import { usageHistoryPanelView } from './usage-history-mapping'
 import { usageView } from './usage-mapping'
+import { chooseSidebar, useSidebarPreferences } from './sidebar-preferences'
 
 function useSettingsPart<State>(
   source: { read(): State; subscribe(listener: () => void): () => void } | undefined
@@ -166,7 +167,8 @@ export function SettingsScreen({
   const settingsState = useSettingsPart(settings)
   const selectedTitle = settingsState?.draft.titleModel
   const diagnostics = controller.source.diagnostics
-  const view = settingsState ? applicationSettingsView(settingsState, providers) : undefined
+  const sidebar = useSidebarPreferences(controller)
+  const view = settingsState ? applicationSettingsView(settingsState, providers, sidebar) : undefined
   const appearanceSource = controller.source.appearance
   const appearance = useAppearance(appearanceSource)
   const pages: SettingsPageId[] = [
@@ -207,6 +209,9 @@ export function SettingsScreen({
         {settings && settingsState && !settingsState.load && view && shown === 'general' ? (
           <ApplicationSettings
             view={view}
+            onSidebar={({ sidebarView, activityOrder }) =>
+              chooseSidebar(controller, { view: sidebarView, activityOrder })
+            }
             onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
             onAutoContinue={(autoContinue) => settings.update({ autoContinue })}
             onFollowUpBehavior={(followUpBehavior) => settings.update({ followUpBehavior })}

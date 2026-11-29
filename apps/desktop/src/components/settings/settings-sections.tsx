@@ -30,6 +30,44 @@ const activityOrderChoices: ChoiceView<ActivityOrderSetting>[] = [
   { value: 'last-activity', label: 'By last activity' }
 ]
 
+export type SidebarSettingsValue = Pick<GeneralSettingsValue, 'sidebarView' | 'activityOrder'>
+
+/** The sidebar's view and the Activity order (answer 12, activity-view.md). */
+export function SidebarSettingsGroup({
+  value,
+  onValueChange
+}: {
+  value: SidebarSettingsValue
+  onValueChange: (value: SidebarSettingsValue) => void
+}) {
+  return (
+    <SettingsGroup title="Sidebar">
+      <SettingsRow
+        label="View"
+        description={`Sessions under their projects, or sorted by what they need from you. ${shortcutHint}`}
+      >
+        <SettingsChoice
+          label="Sidebar view"
+          value={value.sidebarView}
+          choices={sidebarViewChoices}
+          onValueChange={(sidebarView) => onValueChange({ ...value, sidebarView })}
+        />
+      </SettingsRow>
+      <SettingsRow
+        label="Activity order"
+        description="Needs you, Working and Recent; or Working, then Today, Yesterday and older."
+      >
+        <SettingsChoice
+          label="Activity order"
+          value={value.activityOrder}
+          choices={activityOrderChoices}
+          onValueChange={(activityOrder) => onValueChange({ ...value, activityOrder })}
+        />
+      </SettingsRow>
+    </SettingsGroup>
+  )
+}
+
 /** The sidebar's view (answer 12), the window-close behavior (D-11) and restart continuation (O10). */
 export function GeneralSettings({
   value,
@@ -40,30 +78,10 @@ export function GeneralSettings({
 }) {
   return (
     <>
-      <SettingsGroup title="Sidebar">
-        <SettingsRow
-          label="View"
-          description={`Sessions under their projects, or sorted by what they need from you. ${shortcutHint}`}
-        >
-          <SettingsChoice
-            label="Sidebar view"
-            value={value.sidebarView}
-            choices={sidebarViewChoices}
-            onValueChange={(sidebarView) => onValueChange({ ...value, sidebarView })}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Activity order"
-          description="Needs you, Working and Recent; or Working, then Today, Yesterday and older."
-        >
-          <SettingsChoice
-            label="Activity order"
-            value={value.activityOrder}
-            choices={activityOrderChoices}
-            onValueChange={(activityOrder) => onValueChange({ ...value, activityOrder })}
-          />
-        </SettingsRow>
-      </SettingsGroup>
+      <SidebarSettingsGroup
+        value={value}
+        onValueChange={(sidebar) => onValueChange({ ...value, ...sidebar })}
+      />
       <SettingsGroup title="Sessions">
         <SettingsRow
           label="Keep sessions running when the window closes"

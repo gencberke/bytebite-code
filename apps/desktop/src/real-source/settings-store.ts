@@ -4,15 +4,17 @@ import { firstRunKey, RealFirstRun } from './first-run-source.ts'
 import { MarkdownModeSetting, markdownModeKey } from './markdown-mode-setting.ts'
 import { RealSettings } from './settings-source.ts'
 import { RealSidePanels, sidePanelsKey } from './side-panel-source.ts'
+import { RealSidebarPreferences, sidebarPreferencesKey } from './sidebar-preferences-source.ts'
 
 /**
  * The engine's settings store as the window sees it: a startup read, reconciliation at subscription,
- * and each settings event applied once. Appearance, side panels and the settings form each
+ * and each settings event applied once. Appearance, side panels, the sidebar and the settings form each
  * keep their own drafts and saves, so a refused write to one key never holds back another.
  */
 export class SettingsStore {
   readonly appearance: RealAppearance
   readonly sidePanels: RealSidePanels
+  readonly sidebarPreferences: RealSidebarPreferences
   readonly settings: RealSettings
   readonly markdownMode: MarkdownModeSetting
   readonly firstRun: RealFirstRun
@@ -28,6 +30,7 @@ export class SettingsStore {
     this.readSettings = readSettings
     this.appearance = new RealAppearance(submit, commandId)
     this.sidePanels = new RealSidePanels(submit, commandId)
+    this.sidebarPreferences = new RealSidebarPreferences(submit, commandId)
     this.markdownMode = new MarkdownModeSetting(submit, commandId)
     this.firstRun = new RealFirstRun(submit, commandId)
     this.settings = new RealSettings(submit, readSettings, () => void this.load(), commandId)
@@ -61,6 +64,7 @@ export class SettingsStore {
     // Each view rejects a read older than what it already holds; only the latest read settles the form.
     this.appearance.snapshot(snapshot)
     this.sidePanels.snapshot(snapshot)
+    this.sidebarPreferences.snapshot(snapshot)
     this.firstRun.snapshot(snapshot)
     this.markdownMode.setting(snapshot.sequence, snapshot.settings.find(({ key }) => key === markdownModeKey)?.value)
     if (generation === this.generation) this.settings.loaded(snapshot)
@@ -74,6 +78,7 @@ export class SettingsStore {
     const value = update.kind === 'settingChanged' ? update.setting.value : undefined
     if (key === appearanceKey) this.appearance.setting(event.sequence, value)
     else if (key === sidePanelsKey) this.sidePanels.setting(event.sequence, value)
+    else if (key === sidebarPreferencesKey) this.sidebarPreferences.setting(event.sequence, value)
     else if (key === firstRunKey) this.firstRun.setting(event.sequence, value)
     else if (key === markdownModeKey) this.markdownMode.setting(event.sequence, value)
     else this.settings.setting(key, event.sequence, value)

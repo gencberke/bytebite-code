@@ -1,0 +1,94 @@
+import type { ActivityOrder } from '@/app-source/sidebar-preferences-source'
+import type { SessionState } from '@/components/session-list/session-list-view'
+import { activityDateLabel, activityLabels } from '@/components/session-list/session-list-wording'
+import type { SessionSummary } from '@/generated/contracts'
+import { sessionRow } from './session-list-mapping'
+
+/** One section of the Activity view: its heading, an optional count, and its Sessions in order. */
+export type ActivitySection = {
+  id: string
+  label: string
+  count?: number
+  /** Needs you: the card says why instead of when. */
+  showStateLabel?: boolean
+  sessions: SessionSummary[]
+}
+
+/**
+ * How urgently a state needs the user, lowest first (activity-view.md, open question: proposed and
+ * built as the default). Errors come before approval Requests, and those before unanswered questions.
+ */
+const needsYouRank: Partial<Record<SessionState, number>> = {
+  error: 0,
+  failed: 0,
+  'needs-approval': 1,
+  'needs-answer': 2
+}
+/** Running work, including background tasks that outlive their Turn. */
+const workingStates = new Set<SessionState>(['working', 'background'])
+
+/** The local midnight that starts the day of `ms`. */
+export function localDayStart(ms: number): number {
+  const day = new Date(ms)
+  day.setHours(0, 0, 0, 0)
+  return day.getTime()
+}
+
+/** Newest activity first; equal times keep a stable order by Session ID. */
+const byActivity = (a: SessionSummary, b: SessionSummary) =>
+  b.lastActivityAtMs - a.lastActivityAtMs || a.id.localeCompare(b.id)
+
+/**
+ * The Activity view's sections. Every listed Session appears exactly once, pinned and projectless
+ * included, and a section without Sessions is left out. Reordering never marks anything read: this
+ * only sorts the summaries it is given.
+ */
+export function activitySections(
+  sessions: SessionSummary[],
+  order: ActivityOrder,
+  backgroundTaskSessions: ReadonlySet<string> | undefined,
+  todayStartMs: number
+): ActivitySection[] {
+  const needsYou: { session: SessionSummary; rank: number }[] = []
+  const working: SessionSummary[] = []
+  const rest: SessionSummary[] = []
+  for (const session of sessions) {
+    const { state } = sessionRow(session, backgroundTaskSessions?.has(session.id))
+    const rank = needsYouRank[state]
+    if (workingStates.has(state)) working.push(session)
+    else if (order === 'attention' && rank !== undefined) needsYou.push({ session, rank })
+    else rest.push(session)
+  }
+  working.sort(byActivity)
+  rest.sort(byActivity)
+  const sections: ActivitySection[] = []
+  if (order === 'attention' && needsYou.length)
+    sections.push({
+      id: 'needs-you',
+      label: activityLabels.needsYou,
+      count: needsYou.length,
+      showStateLabel: true,
+      sessions: needsYou
+        .sort((a, b) => a.rank - b.rank || byActivity(a.session, b.session))
+        .map(({ session }) => session)
+    })
+  if (working.length)
+    sections.push({ id: 'working', label: activityLabels.working, count: working.length, sessions: working })
+  if (order === 'attention') {
+    if (rest.length) sections.push({ id: 'recent', label: activityLabels.recent, sessions: rest })
+    return sections
+  }
+  // Last activity: the rest by local calendar day, newest day first. Activity dated after today
+  // (a clock set back) counts as today.
+  let day: ActivitySection | undefined
+  for (const session of rest) {
+    const start = Math.min(localDayStart(session.lastActivityAtMs), todayStartMs)
+    const id = `day-${start}`
+    if (day?.id !== id) {
+      day = { id, label: activityDateLabel(start, todayStartMs), sessions: [] }
+      sections.push(day)
+    }
+    day.sessions.push(session)
+  }
+  return sections
+}

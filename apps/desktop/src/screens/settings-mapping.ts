@@ -1,5 +1,6 @@
 import type { SettingsState, TitleModelSelection } from '@/app-source/settings-source'
 import type { ProviderState } from '@/app-source/provider-source'
+import type { SidebarPreferences } from '@/app-source/sidebar-preferences-source'
 import type { ApplicationSettingsView } from '@/components/settings/application-settings-view'
 import {
   titleChoiceLabel,
@@ -56,9 +57,14 @@ function titleModelView(
   }
 }
 
-export function applicationSettingsView(settings: SettingsState, providers?: ProviderState): ApplicationSettingsView {
+export function applicationSettingsView(
+  settings: SettingsState,
+  providers?: ProviderState,
+  sidebar?: SidebarPreferences
+): ApplicationSettingsView {
   const { draft, load } = settings
   return {
+    sidebar: sidebar && { sidebarView: sidebar.view, activityOrder: sidebar.activityOrder },
     keepRunning: draft.keepRunning,
     autoContinue: draft.autoContinue,
     followUpBehavior: draft.followUpBehavior,

@@ -7,6 +7,7 @@ import type { SessionSummary } from '@/generated/contracts'
 import { SessionSidebar } from './session-sidebar'
 import { subscribeToNothing } from './session-background-tasks'
 import { sessionTabs } from './session-list-mapping'
+import { chooseSidebar, useSidebarPreferences } from './sidebar-preferences'
 
 /** The sidebar's Session list; it renders when the listed Sessions or projects change. */
 export function SidebarPane({
@@ -27,8 +28,12 @@ export function SidebarPane({
   const backgroundTaskSessions = useSyncExternalStore(source?.subscribe ?? subscribeToNothing, () =>
     source?.backgroundTaskSessions()
   )
+  const preferences = useSidebarPreferences(controller)
   return (
     <SessionSidebar
+      view={preferences?.view}
+      activityOrder={preferences?.activityOrder}
+      onViewChange={preferences ? (view) => chooseSidebar(controller, { view }) : undefined}
       backgroundTaskSessions={backgroundTaskSessions}
       projects={projects}
       sessions={sessions}

@@ -143,6 +143,7 @@ export function createRealSessionSource(): SessionSource & {
     firstRun: settingsStore.firstRun,
     settingsStore,
     sidePanels: settingsStore.sidePanels,
+    sidebarPreferences: settingsStore.sidebarPreferences,
     historyReader: realHistoryReader,
     providers,
     conversation,

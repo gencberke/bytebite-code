@@ -10,6 +10,7 @@ import type { WorkspaceChangesSource } from './workspace-changes-source'
 import type { SettingsSource } from './settings-source'
 import type { AppearanceSource } from './appearance-source'
 import type { SidePanelSource } from './side-panel-source'
+import type { SidebarPreferencesSource } from './sidebar-preferences-source'
 import type { DiagnosticsSource } from './diagnostics-source'
 import type { UsageHistorySource } from './usage-history-source'
 import type { NativeAttachmentSource } from './attachment-source'
@@ -64,6 +65,7 @@ export interface SessionSource {
   readonly settings?: SettingsSource
   readonly appearance?: AppearanceSource
   readonly sidePanels?: SidePanelSource
+  readonly sidebarPreferences?: SidebarPreferencesSource
   readonly firstRun?: FirstRunSource
   readonly diagnostics?: DiagnosticsSource
   readonly usageHistory?: UsageHistorySource
