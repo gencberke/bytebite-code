@@ -10,6 +10,8 @@ type RequestCardFrameProps = {
   onCancel?: () => void
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void
   busy?: boolean
+  /** Changes when the card shows other content, such as another question, that may disable the focused control. */
+  view?: unknown
   className?: string
   children: ReactNode
 }
@@ -26,6 +28,7 @@ export function RequestCardFrame({
   onCancel,
   onKeyDown,
   busy,
+  view,
   className,
   children
 }: RequestCardFrameProps) {
@@ -41,6 +44,17 @@ export function RequestCardFrame({
     const lost = !ref.current?.contains(active) || (active instanceof HTMLButtonElement && active.disabled)
     if (busy && lost) ref.current?.focus({ preventScroll: true })
   }, [busy])
+
+  // Other content can disable or remove the focused control; the card then takes focus back,
+  // but never from somewhere else the user moved it.
+  useEffect(() => {
+    const active = document.activeElement
+    const lost =
+      !active ||
+      active === document.body ||
+      (ref.current?.contains(active) && active instanceof HTMLButtonElement && active.disabled)
+    if (lost) ref.current?.focus({ preventScroll: true })
+  }, [view])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === 'Escape' && onCancel && !busy) {

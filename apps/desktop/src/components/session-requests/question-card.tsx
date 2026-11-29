@@ -129,6 +129,7 @@ export function QuestionCard({
       onCancel={onCancel}
       onKeyDown={onKeyDown}
       busy={submitting}
+      view={step}
     >
       {questions.length > 1 && (
         <div className="flex items-center gap-1 px-4 pt-2">
