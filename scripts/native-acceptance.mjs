@@ -311,7 +311,13 @@ await copyFile('apps/desktop/src-tauri/tauri.acceptance.conf.json', join(run, 't
 const service = await import('@wdio/tauri-service')
 const results = []
 try {
-  if (installedQuestions) {
+  if (selectedCase?.startsWith('matrix-')) {
+    if (!process.argv.includes('--live')) throw new Error('Matrix cases require --live')
+    const { runMatrix } = await import('../tests/native/live-chat-matrix.mjs')
+    const directory = join(run, 'matrix')
+    await runMatrix({ service, binary, run: directory, only: selectedCase })
+    results.push({ suite: 'live-chat-matrix', status: 'passed', results: 'matrix/' + selectedCase + '/result.json' })
+  } else if (installedQuestions) {
     const { runInstalledQuestions } = await import('../tests/native/installed-questions.mjs')
     const directory = join(run, 'installed-questions')
     await runInstalledQuestions({ service, binary, run: directory, only: selectedCase })

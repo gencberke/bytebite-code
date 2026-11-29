@@ -28,7 +28,7 @@ const image = (name) => ({ name, type: mime, base64: imageBase64 })
 const plainFile = (name, text) => ({ name, type: 'text/plain', base64: Buffer.from(text).toString('base64') })
 
 /** Browser-synthetic bytes enter through actual WebKit event handling and real host preparation. */
-function browserFiles(app, event, files) {
+export function browserFiles(app, event, files) {
   return app.browser.execute(
     (kind, fixtures) => {
       const transfer = new DataTransfer()

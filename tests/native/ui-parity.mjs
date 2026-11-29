@@ -74,6 +74,7 @@ import {
 import { externalToolActivity } from './tool-activity.mjs'
 import { readFixturePair, renderFixturePair } from './fixture-pair.mjs'
 import { composerDesign } from './composer-design.mjs'
+import { assertComposerStates, m1ComposerStates, m1EditedTooltip } from './m1-parity.mjs'
 import { usageLimits } from './usage-limits.mjs'
 import { seedUsageHome, usagePage } from './usage-page.mjs'
 import { draftCoveredMotion } from './draft-covered-motion.mjs'
@@ -212,7 +213,9 @@ const regions = {
   titlebar: '[data-slot="app-shell"] > header',
   outcomeNotice: '[data-slot="toned-notice"][role="alert"]',
   restartOffer: '[data-slot="history-recovery"] [data-slot="toned-notice"]',
-  restartFixture: '[data-fixture-root] [data-slot="toned-notice"]'
+  restartFixture: '[data-fixture-root] [data-slot="toned-notice"]',
+  editedLineOpen: '[data-slot="turn-changes-line"][data-state$="open"]',
+  editedTooltip: '[data-slot="tooltip-content"]'
 }
 
 async function settle(browser) {
@@ -390,11 +393,13 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       ? pairCases
       : only === 'attachments'
         ? ['attachments-codex', 'attachments-claude']
-        : only === 'provider-updates'
-          ? ['provider-update-offline', 'provider-updates', 'provider-update-outdated', 'provider-update-quit']
-          : only
-            ? [only]
-            : undefined
+        : only === 'm1-parity'
+          ? ['m1-parity-edited', 'm1-parity']
+          : only === 'provider-updates'
+            ? ['provider-update-offline', 'provider-updates', 'provider-update-outdated', 'provider-update-quit']
+            : only
+              ? [only]
+              : undefined
   const scenario = async (id, script, body, prepare, App = CodexApp) => {
     if (selected && !selected.includes(id)) return
     const app = new App(service, binary, run, id, script)
@@ -898,6 +903,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         (selection === 'provider-profiles' ? providerProfilesComparison : undefined) ??
         (selection === 'provider-checks' ? providerChecksComparison : undefined) ??
         (selection === 'question-lifecycle' ? questionComparison : undefined) ??
+        (selection === 'm1-parity' ? m1Comparison : undefined) ??
         (selection === 'restart-continuation' ? restartPairs : undefined)
       if (selection === 'settings') {
         for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
@@ -1233,6 +1239,14 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'composer-design')
     })
   }
+  if (only === 'm1-parity') {
+    await scenario('m1-parity-edited', 'approval-file', (app) => m1EditedTooltip(app, { shot }))
+    await scenario('m1-parity', 'ordinary', async (app) => {
+      await m1ComposerStates(app, { shot })
+      await captureFixtures(app, 'm1-parity')
+      assertComposerStates(app.result.observations)
+    })
+  }
   if (only === 'usage-limits') await scenario('usage-limits', 'ordinary', (app) => usageLimits(app, { shot }))
   if (only === 'draft-covered-motion') await scenario('draft-covered-motion', 'ordinary', draftCoveredMotion)
   if (only === 'usage-page') await scenario('usage-page', 'ordinary', (app) => usagePage(app, { shot }), seedUsageHome)
@@ -1497,6 +1511,31 @@ const externalToolPairs = externalToolFixtures.map(([file, state], index) => {
   const id = index === 0 ? 'external-tools-running' : 'external-tools-settled'
   return { id, design: [shotName(file, state), 'toolRun'], app: [id, 'toolRun'] }
 })
+
+// GEN-29 release parity for the composer and Edited-line states changed after 0.1.11. The
+// queueUnavailable fixture is captured without an app pair: no scripted path reaches its reason.
+const m1PairStates = [
+  ['m1-composer-idle', 'composer/composer', 'idleEmpty', 'composer'],
+  ['m1-image-draft', 'composer/composer', 'imageDraftThumbnails', 'composer'],
+  ['m1-mixed-draft', 'composer/composer', 'mixedFileAndImageDraft', 'composer'],
+  ['m1-stop-requested', 'composer/work-control', 'stopRequested', 'composer'],
+  ['m1-edited-tooltip', 'session-timeline/pending-turn', 'changesLine', 'editedTooltip'],
+  ['m1-edited-tooltip', 'session-timeline/pending-turn', 'changesLine', 'editedLineOpen']
+]
+const m1Comparison = {
+  fixtures: [
+    ...new Map(
+      [...m1PairStates.map(([, file, state]) => [file, state]), ['composer/work-control', 'queueUnavailable']].map(
+        (entry) => [entry.join(':'), entry]
+      )
+    ).values()
+  ],
+  pairs: m1PairStates.map(([app, file, state, region]) => ({
+    id: `${app}-${region}`,
+    design: [shotName(file, state), region],
+    app: [app, region]
+  }))
+}
 
 const questionFixture = ['session-requests/question-card', 'twoQuestionsOnSecond']
 const questionComparison = {

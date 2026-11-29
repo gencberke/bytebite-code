@@ -1261,6 +1261,26 @@ Counting mounted Turns after a reopen is also wrong: a reopened Session mounts
 only its latest Turns.
 
 
+## Live chat matrix and release parity
+
+`pnpm test:native --built --live --case matrix-<provider>-<scenario>` drives one
+installed-provider chat flow (`tests/native/live-chat-matrix.mjs`): `recovery`
+(Stop with a queued follow-up, Quit, relaunch, Resume once), `consecutive`,
+`fifo`, `stopstream`, `toolstop`, `approvalstop`, `decline`, `restart` (Quit
+with a pending approval), `crash` (provider SIGKILL), `edited` (first Turn's
+Edited line), `links` (`path:line` links), `scroll` (reading position during a
+long reply) and `concurrent` (two Sessions in one Project); Codex only:
+`foreground`, `server` (a loopback server in Full access, stopped from the
+Session inspector) and `steering`. Each case sends tiny prompts with the
+authorized models and is explicit, never part of a default run.
+
+`pnpm test:native --built --ui-parity --case m1-parity` captures the composer
+idle, image, mixed-attachment and Stop-requested states and the Edited line's
+tooltip beside their fixtures, recording draft type size, wrapping and control
+alignment. The embedded driver's Enter is a synthetic event that cannot
+activate a native button, so keyboard activation of the Edited line needs a
+person.
+
 ## Provider work modes
 
 `SPHYRNA_ACCEPTANCE_BACKGROUND=1 NODE_OPTIONS=--max-old-space-size=2048 pnpm test:native --work-modes --built --case WM-Codex`
