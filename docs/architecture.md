@@ -316,7 +316,7 @@ Engine: prepare changes -> SQLite entity rows + receipt -> publish / effect
 ```
 
 
-The Tauri shell is a thin host: it forwards commands to the engine and engine events to the web view. The engine can run and be tested without it. Configurable window-close background behavior remains a target (D-11, milestone M2). Explicit Quit follows [durable-history.md](specs/durable-history.md) and awaits runtime cleanup before closing.
+The Tauri shell is a thin host: it forwards commands to the engine and engine events to the web view. The engine can run and be tested without it. Window lifetime belongs to the host: closing the last window hides it or enters the shutdown path by the saved close preference ([window close and Quit](specs/window-close-and-quit.md), D-11). Explicit Quit follows [durable-history.md](specs/durable-history.md) and awaits runtime cleanup before closing.
 
 ## Crates
 

@@ -14,13 +14,11 @@ export const requestTeardown = (browser) => browser.execute(() => window.__TAURI
 
 export async function requestNativeQuit(control, input, until) {
   const pid = await hostPid(control)
-  const receipt = join(control, 'quit-menu-pid')
+  // The terminate input (Dock Quit) reaches the host's AppKit terminate hook, not the menu item.
+  const receipt = join(control, input === 'terminate' ? 'terminate-request-pid' : 'quit-menu-pid')
   await rm(receipt, { force: true })
   await run('/usr/bin/swift', [nativeInput, String(pid), input])
-  // Observe the actual MenuItem callback, so a delayed keystroke cannot pass the held-updater case.
-  await until(
-    async () => (await readFile(receipt, 'utf8')) === String(pid),
-    `native ${input} reaches Quit ByteBite Code`
-  )
+  // Observe the actual callback, so a delayed keystroke cannot pass the held-updater case.
+  await until(async () => (await readFile(receipt, 'utf8')) === String(pid), `native ${input} reaches the awaited Quit`)
   return pid
 }

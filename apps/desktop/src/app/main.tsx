@@ -9,6 +9,8 @@ import { FirstRunGate } from '@/screens/onboarding-screen'
 import { SessionController } from './session-controller'
 import { createRealSessionSource } from '@/real-source/session-source'
 import { realPlatform } from '@/real-source/platform-source'
+import { RealWindowClose } from '@/real-source/window-close-source'
+import { WindowCloseConfirmation } from '@/screens/window-close-confirmation'
 import { createSystemClock } from '@/lib/clock'
 import { PresentationClock } from '@/lib/presentation-clock'
 import { followAppearance } from './appearance-root'
@@ -16,12 +18,14 @@ import { followAppearance } from './appearance-root'
 const source = createRealSessionSource()
 const stopAppearance = followAppearance(source.appearance)
 const controller = new SessionController(source, realPlatform)
+const windowClose = new RealWindowClose()
 if (import.meta.env.VITE_SPHYRNA_ACCEPTANCE === '1')
   Object.defineProperty(window, '__SPHYRNA_HISTORY_METRICS__', { value: controller.historyDiagnostics })
 const clock = createSystemClock()
 import.meta.hot?.dispose(() => {
   stopAppearance()
   controller.close()
+  windowClose.close()
 })
 
 // The one startup read of the settings store: the first paint already uses the saved theme, and
@@ -34,6 +38,7 @@ void source.settingsStore.load().then(() =>
           <FirstRunGate controller={controller}>
             <SessionScreen controller={controller} />
           </FirstRunGate>
+          <WindowCloseConfirmation source={windowClose} />
         </PresentationClock.Provider>
       </TooltipProvider>
     </StrictMode>

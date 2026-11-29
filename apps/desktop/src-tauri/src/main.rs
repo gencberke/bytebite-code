@@ -18,10 +18,7 @@ use sphyrna_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
 use sphyrna_provider::Provider;
 use std::{
     path::PathBuf,
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, OnceLock},
 };
 use tauri::{Manager, State, ipc::Channel};
 use tokio::sync::Mutex;
@@ -41,6 +38,7 @@ mod measurement;
 mod named_provider;
 mod renderer_events;
 mod window_appearance;
+mod window_close;
 
 #[derive(Default)]
 struct RendererConnection(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
@@ -454,7 +452,11 @@ fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(attachment_commands::AttachmentSelections::default())
-        .on_window_event(attachment_commands::on_window_event)
+        .manage(window_close::Lifetime::default())
+        .on_window_event(|window, event| {
+            attachment_commands::on_window_event(window, event);
+            window_close::on_window_event(window, event);
+        })
         .setup(move |app| {
             let directory = acceptance::data_directory()
                 .unwrap_or_else(|| app.path().app_local_data_dir().map_err(|e| e.to_string()));
@@ -488,6 +490,8 @@ fn main() {
             tauri::async_runtime::spawn(async move {
                 checks_engine.start_provider_checks();
             });
+            #[cfg(target_os = "macos")]
+            window_close::route_terminate_to_quit(app.handle());
             acceptance::record_host_started();
             Ok(())
         })
@@ -521,6 +525,7 @@ fn main() {
             read_usage_history,
             open_editor,
             connect,
+            window_close::confirm_window_close,
             #[cfg(feature = "acceptance")]
             acceptance::quit_app,
             #[cfg(feature = "measure")]
@@ -544,17 +549,16 @@ fn main() {
             }
         })
         .expect("build ByteBite Code");
-    let shutting_down = Arc::new(AtomicBool::new(false));
-    let reaped = Arc::new(AtomicBool::new(false));
-    app.run(move |app, event| {
-        if let tauri::RunEvent::ExitRequested { api, .. } = event
-            && !reaped.load(Ordering::SeqCst)
-        {
+    app.run(move |app, event| match event {
+        tauri::RunEvent::ExitRequested { api, .. } => {
+            let step = app.state::<window_close::Lifetime>().exit_requested();
+            if step == window_close::ExitStep::Exit {
+                return;
+            }
             api.prevent_exit();
-            if !shutting_down.swap(true, Ordering::SeqCst) {
+            if step == window_close::ExitStep::Start {
                 let app = app.clone();
                 let shutdown = app.state::<Engine>().shutdown_within(SHUTDOWN_LIMIT);
-                let reaped = reaped.clone();
                 let errors = app.state::<Option<ErrorLog>>().inner().clone();
                 tauri::async_runtime::spawn(async move {
                     if !shutdown.await
@@ -569,10 +573,13 @@ fn main() {
                     if let Some(log) = errors {
                         let _ = tauri::async_runtime::spawn_blocking(move || log.flush()).await;
                     }
-                    reaped.store(true, Ordering::SeqCst);
+                    app.state::<window_close::Lifetime>().cleaned_up();
                     app.exit(0);
                 });
             }
         }
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => window_close::reopen(app),
+        _ => {}
     });
 }

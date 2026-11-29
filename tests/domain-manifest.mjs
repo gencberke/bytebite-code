@@ -135,7 +135,8 @@ export const DOMAINS = [
       'apps/desktop/tests/session-working-after-write-failure.test.tsx',
       'apps/desktop/tests/new-session-launch.test.tsx',
       'apps/desktop/tests/ocean-scene-stage.test.tsx',
-      'apps/desktop/tests/restart-countdown.test.tsx'
+      'apps/desktop/tests/restart-countdown.test.tsx',
+      'apps/desktop/tests/window-close.test.tsx'
     ],
     toolingTests: [],
     engineSuites: [
@@ -147,7 +148,8 @@ export const DOMAINS = [
       'sphyrna-engine::stop_answer_permits',
       'sphyrna-engine::managed_workspaces',
       'sphyrna-engine::default_runtime_mode',
-      'sphyrna-engine::followup_preflight'
+      'sphyrna-engine::followup_preflight',
+      'sphyrna-engine::live_work'
     ],
     nativeCases: [
       {
@@ -179,6 +181,12 @@ export const DOMAINS = [
         args: ['--ui-parity', '--case', 'm2-parity'],
         evidenceTier: 'native-scripted-provider',
         description: 'Activity view and Session archive and restore beside their fixtures (GEN-77, GEN-45)'
+      },
+      {
+        id: 'window-close',
+        args: ['--codex', '--case', 'C7-window-close'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Closing the last window keeps a working Turn running; Dock reopen, then Dock-style Quit'
       },
       {
         id: 'titles',

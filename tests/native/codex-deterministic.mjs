@@ -8,6 +8,8 @@ import { backgroundTasks } from './background-tasks.mjs'
 import { composerRetry } from './composer-retry.mjs'
 import { closeProviders, openProviders, providerRow } from './provider-profiles.mjs'
 import { passiveStartup } from './durable-history.mjs'
+import { hostPid } from './app-quit.mjs'
+import { hostWindow, pageWindow } from './window-visibility.mjs'
 
 // Must match the scripted peer's STREAMED_CHUNKS, REPORTED_FAILURE and SILENT_EXIT_CODE.
 const STREAMED_CHUNKS = ['Codex peer is working.', ' Second streamed chunk.', ' Third streamed chunk.']
@@ -33,7 +35,8 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     'C5-reported',
     'C5-silent-exit',
     'C6',
-    'C6-menu'
+    'C6-menu',
+    'C7-window-close'
   ].map((id) => ({ id, status: 'unverified' }))
   if (only && !results.some((r) => r.id === only)) throw new Error(`Unknown Codex native case: ${only}`)
   const failures = []
@@ -589,6 +592,60 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     }
     await app.browser.url(origin)
     await app.browser.$('[data-engine-ready="true"]').waitForExist()
+  })
+  // GEN-76: closing the last window keeps work running (the default), the Dock reopens it and Dock Quit
+  // still takes the awaited shutdown. Needs a visible session with Accessibility access.
+  await scenario('C7-window-close', 'streamed', async (app) => {
+    await app.setup()
+    await app.send('Read fixture.txt and keep streaming while the window is closed.')
+    await app.partial()
+    const host = await hostPid(app.control)
+    const peer = (await peerJournal(app)).find((r) => r.stage === 'turn-started').pid
+    const spawns = (await app.records()).filter((r) => r.direction === 'spawn').length
+    // Read from the DOM: a hidden window renders events at once but draws nothing.
+    const shownText = () =>
+      app.browser.execute(() =>
+        [...document.querySelectorAll('[data-slot="assistant-message"]')].map((node) => node.textContent).join('')
+      )
+    const close = await hostWindow(app.control, 'close')
+    assert.equal(close.requested.close, true, 'the close button was pressed')
+    await until(async () => (await pageWindow(app.browser)).visibility === 'hidden', 'the closed window reports hidden')
+    const closed = await hostWindow(app.control)
+    assert.equal(closed.running, true, 'the application keeps running')
+    assert.equal(closed.windows, 0, 'no window is left on screen')
+    assert.equal(alive(host), true)
+    assert.equal(alive(peer), true, 'the provider keeps working')
+    await app.gate('more')
+    await until(
+      async () => (await shownText()).includes(STREAMED_CHUNKS.join('')),
+      'later chunks stream while the window is closed'
+    )
+    assert.equal(await app.state(), 'working')
+    await app.gate('continue')
+    await until(async () => (await app.state()) === 'completed', 'the Turn settles while the window is closed')
+    app.result.whileClosed = { host: closed, page: await pageWindow(app.browser), text: await shownText() }
+    const reopen = await hostWindow(app.control, 'reopen')
+    assert.equal(reopen.requested.dock, true, 'the Dock tile was clicked')
+    await until(async () => (await pageWindow(app.browser)).visibility === 'visible', 'the Dock shows the window again')
+    assert.equal(alive(host), true, 'the same host process')
+    assert.equal(
+      await app.browser.$('[data-session-id]').getAttribute('data-session-id'),
+      app.result.initialIdentity.session,
+      'the selected Session is shown again'
+    )
+    assert.equal(await app.state(), 'completed')
+    assert.equal(await app.text(), STREAMED_CHUNKS.join(''))
+    assert.equal((await peerJournal(app)).filter((r) => r.stage === 'turn-started').length, 1)
+    assert.equal(
+      (await app.records()).filter((r) => r.direction === 'spawn').length,
+      spawns,
+      'reopening starts no provider process'
+    )
+    await app.capture('reopened')
+    await app.quitFromDock()
+    app.result.assertions.push(
+      'Closing the last window during a working Turn hid it while the same host and provider streamed the later chunks and completed the Turn; the Dock showed the window again on the same Session with no new provider process; Dock Quit reached the awaited shutdown and reaped owned processes'
+    )
   })
   if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
 }

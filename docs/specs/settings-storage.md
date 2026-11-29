@@ -154,6 +154,16 @@ or enforce that restriction on arbitrary values.
   reads as `"queue"`. The window reads it; the engine does not apply it.
   Settings → General autosaves it like the other General settings. No secrets.
 
+- `general.keepRunning` ([GEN-76](https://linear.app/gencberke/issue/GEN-76)):
+  whether work keeps running when the last window closes
+  ([window close and Quit](window-close-and-quit.md)). Only a saved `false`
+  turns it off; absent, not a boolean or unreadable keeps work running
+  (proposed, built as the default). The host reads it at each close, so a
+  change applies to the next close; the engine does not apply it. Settings →
+  General autosaves it like the other General settings, except that a refused
+  or failed save shows the saved value again, because the switch must say what
+  the next close does; Retry sends the refused choice again. No secrets.
+
 - `general.sidebar` ([GEN-77](https://linear.app/gencberke/issue/GEN-77)): the
   sidebar's `{ view, activityOrder }`, `view` `"projects"` or `"activity"` and
   `activityOrder` `"attention"` or `"last-activity"`
@@ -178,7 +188,8 @@ The General page autosaves the boolean `general.autoContinue` with the same
 committed-value and Retry behavior as Session view. An absent or invalid value
 defaults to false. The engine applies it to
 [eligible interrupted Turns](session-continuation.md) after recovery and keeps
-held queues waiting for explicit Resume. Window-close behavior belongs to M2.
+held queues waiting for explicit Resume. Window-close behavior uses
+`general.keepRunning` (M2).
 
 Real-store checks cover v4 migration and migration rollback, saved and cleared
 values across restart, receipts, write rollback and the Session view value

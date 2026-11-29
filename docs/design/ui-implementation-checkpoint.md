@@ -55,6 +55,11 @@ They compare with pending composites at `6b2ce879`, for owner review on
 `archiveOn`, `archiveDaysInvalid`, `archiveSaveFailed`, `listLoading`,
 `listEmpty`, `listReadFailed`, `listMore` and `restoreStates`.
 
+**Window close confirmation (2026-11-29).** Closing the last window with the
+close preference off and work still running asks in the window
+(`app-shell/close-window-dialog:confirmation`), built from the dialog recipe.
+It is pending owner review on [GEN-76](https://linear.app/gencberke/issue/GEN-76).
+
 **Composer, New session and app identity (2026-11-21).** [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon)
 pins `17ba7c8` for the pill composer (`composer/pill-composer:session`),
 the launch canvas (`new-session/pill-new-session:gitProjectReady` and

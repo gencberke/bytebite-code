@@ -485,6 +485,14 @@ export class CodexApp {
     await this.service.cleanupWdioSession(this.browser)
     this.browser = undefined
   }
+  /** Quits the way the Dock's Quit does (AppKit terminate), then waits for owned processes and the host. */
+  async quitFromDock() {
+    const pid = await requestNativeQuit(this.control, 'terminate', until)
+    await this.gone()
+    await until(() => !alive(pid), 'host exits after Dock Quit', 10000)
+    await this.service.cleanupWdioSession(this.browser)
+    this.browser = undefined
+  }
   async run(body) {
     try {
       await this.open()

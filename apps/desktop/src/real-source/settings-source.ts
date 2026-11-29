@@ -12,11 +12,20 @@ import type { Command, CommandReceipt, PermissionLevel, SettingsSnapshot } from 
 type Values = Required<
   Pick<
     SettingsState['draft'],
-    'autoContinue' | 'detail' | 'titleModel' | 'editor' | 'defaultPermission' | 'followUpBehavior' | 'fileLinkTarget'
+    | 'autoContinue'
+    | 'keepRunning'
+    | 'detail'
+    | 'titleModel'
+    | 'editor'
+    | 'defaultPermission'
+    | 'followUpBehavior'
+    | 'fileLinkTarget'
   >
 >
 const keys = [
   'general.autoContinue',
+  // Read by the host at each window close (`KEEP_RUNNING_KEY` in window_close.rs).
+  'general.keepRunning',
   'sessionView',
   'titleModel',
   'editor',
@@ -26,9 +35,16 @@ const keys = [
 ] as const
 type Key = (typeof keys)[number]
 type Write = { key: Key; revision: number; command: Extract<Command, { kind: 'saveSetting' | 'clearSetting' }> }
+/**
+ * The host applies these on its own, so the switch must say what the next window close does: after a
+ * failed write it shows the saved value again, and Retry sends the refused choice once more.
+ */
+const showsSavedOnFailure: ReadonlySet<Key> = new Set(['general.keepRunning'])
 
 const defaults: Values = {
   autoContinue: false,
+  // Proposed default (window-close-and-quit spec): work continues when the last window closes.
+  keepRunning: true,
   titleModel: null,
   editor: 'system',
   defaultPermission: null,
@@ -84,6 +100,8 @@ function withSetting(values: SettingsState['draft'], key: Key, value: unknown): 
       return { ...values, detail: detailFromSetting(value) }
     case 'general.autoContinue':
       return { ...values, autoContinue: value === true }
+    case 'general.keepRunning':
+      return { ...values, keepRunning: value !== false }
     case 'general.defaultRuntimeMode':
       return { ...values, defaultPermission: permissionFromSetting(value) }
     case 'general.followUpBehavior':
@@ -101,6 +119,8 @@ function sameSetting(key: Key, a: SettingsState['draft'], b: SettingsState['draf
       return sameTitleModel(a.titleModel ?? null, b.titleModel ?? null)
     case 'general.autoContinue':
       return a.autoContinue === b.autoContinue
+    case 'general.keepRunning':
+      return a.keepRunning === b.keepRunning
     case 'general.defaultRuntimeMode':
       return (a.defaultPermission ?? null) === (b.defaultPermission ?? null)
     case 'general.followUpBehavior':
@@ -126,6 +146,8 @@ function settingValue(key: Key, values: SettingsState['draft']) {
       return values.detail
     case 'general.autoContinue':
       return values.autoContinue
+    case 'general.keepRunning':
+      return values.keepRunning ?? true
     case 'general.defaultRuntimeMode':
       return values.defaultPermission ?? null
     case 'general.followUpBehavior':
@@ -159,6 +181,7 @@ export class RealSettings implements SettingsSource {
   private readonly listeners = new Set<() => void>()
   private readonly sequence: Record<Key, number> = {
     'general.autoContinue': -1,
+    'general.keepRunning': -1,
     'general.defaultRuntimeMode': -1,
     'general.followUpBehavior': -1,
     'general.fileLinkTarget': -1,
@@ -169,6 +192,8 @@ export class RealSettings implements SettingsSource {
   private readonly edits = new Map<Key, number>()
   // Keep refused drafts out of the write queue until the user edits or retries them.
   private readonly refusals = new Map<Key, { revision: number; error: string }>()
+  // Refused choices the form no longer shows (`showsSavedOnFailure`); Retry shows and sends them again.
+  private readonly withdrawn = new Map<Key, { revision: number; error: string; value: unknown }>()
   private revision = 0
   private writing = false
   private closed = false
@@ -235,6 +260,7 @@ export class RealSettings implements SettingsSource {
     const previous = this.state.draft
     const draft: Values = {
       autoContinue: patch.autoContinue ?? previous.autoContinue,
+      keepRunning: patch.keepRunning ?? previous.keepRunning ?? true,
       editor: patch.editor === undefined ? (previous.editor === undefined ? 'system' : previous.editor) : patch.editor,
       titleModel: patch.titleModel === undefined ? (previous.titleModel ?? null) : patch.titleModel,
       defaultPermission:
@@ -247,6 +273,7 @@ export class RealSettings implements SettingsSource {
     for (const key of keys) {
       if (sameSetting(key, draft, previous)) continue
       this.refusals.delete(key)
+      this.withdrawn.delete(key)
       this.edits.set(key, ++this.revision)
       edited = true
     }
@@ -259,6 +286,13 @@ export class RealSettings implements SettingsSource {
     if (this.state.load?.status === 'error') this.reload()
     else if (this.state.status === 'error') {
       for (const [key, { revision }] of this.refusals) this.edits.set(key, revision)
+      let draft = this.state.draft
+      for (const [key, { revision, value }] of this.withdrawn) {
+        draft = withSetting(draft, key, value)
+        this.edits.set(key, revision)
+      }
+      this.withdrawn.clear()
+      if (draft !== this.state.draft) this.publish({ draft })
       void this.flush()
     }
   }
@@ -291,9 +325,13 @@ export class RealSettings implements SettingsSource {
   }
 
   private saveFeedback(saving: boolean): Pick<SettingsState, 'status' | 'error'> {
-    const errors = new Set(Array.from(this.refusals.values(), ({ error }) => error))
+    const errors = new Set(Array.from([...this.refusals.values(), ...this.withdrawn.values()], ({ error }) => error))
     if (this.uncertain) errors.add(this.uncertain.error)
     return { status: errors.size ? 'error' : saving ? 'saving' : 'saved', error: [...errors].join(' ') || null }
+  }
+
+  private showSaved(key: Key) {
+    this.publish({ draft: withSetting(this.state.draft, key, settingValue(key, this.state.committed)) })
   }
 
   private nextWrite(): Write | undefined {
@@ -339,14 +377,20 @@ export class RealSettings implements SettingsSource {
         } catch (error) {
           if (this.closed) return
           this.uncertain = { write, error: errorText(error, 'Settings could not be saved.') }
+          // Retry replays this write; until then the switch shows the value last read.
+          if (showsSavedOnFailure.has(key) && this.edits.get(key) === revision) this.showSaved(key)
           return
         }
         if (this.edits.get(key) === revision) {
           this.edits.delete(key)
           if (receipt.accepted) {
-            this.publish({ draft: withSetting(this.state.draft, key, settingValue(key, this.state.committed)) })
+            this.showSaved(key)
           } else {
-            this.refusals.set(key, { revision, error: receipt.error || 'Settings could not be saved.' })
+            const error = receipt.error || 'Settings could not be saved.'
+            if (showsSavedOnFailure.has(key)) {
+              this.withdrawn.set(key, { revision, error, value: settingValue(key, this.state.draft) })
+              this.showSaved(key)
+            } else this.refusals.set(key, { revision, error })
           }
         }
         if (this.state.load) break
