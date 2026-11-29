@@ -37,6 +37,6 @@ export function archivedAtLabel(archivedAtMs: number, nowMs: number): string {
     day: 'numeric',
     ...(sameYear ? {} : { year: 'numeric' })
   })
-  const time = archived.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  const time = archived.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
   return `Archived ${date}, ${time}`
 }

@@ -14,21 +14,26 @@ import { automaticArchiveFailed } from './session-archive-wording'
 function Sample({
   automatic = { days: null },
   list = { status: 'ready', rows: archivedRows, hasMore: false, loadingMore: false },
-  footer,
+  notice,
   defaultText
 }: {
   automatic?: AutomaticArchiveView
   defaultText?: string
   list?: ArchivedSessionsView
-  footer?: ReactNode
+  notice?: ReactNode
 }) {
   return (
     <div className="h-190 w-275">
-      <SettingsPage pageId="general" pages={['general', 'session-view', 'providers']} onPageChange={() => {}} onClose={() => {}}>
+      <SettingsPage
+        pageId="general"
+        pages={['general', 'session-view', 'providers']}
+        onPageChange={() => {}}
+        onClose={() => {}}
+        notice={notice}
+      >
         <SettingsSaveStatus view={{ status: 'saved' }} onRetry={() => {}} />
         <AutomaticArchiveGroup view={automatic} onDaysChange={() => {}} defaultText={defaultText} />
         <ArchivedSessionsGroup view={list} onOpen={() => {}} onRestore={() => {}} onRetry={() => {}} onShowMore={() => {}} />
-        {footer}
       </SettingsPage>
     </div>
   )
@@ -45,7 +50,7 @@ export const archiveDaysInvalid = defineFixture({
 /** The engine refused the period: the switch is back on the saved choice and the notice says why. */
 export const archiveSaveFailed = defineFixture({
   render: () => (
-    <Sample footer={<ActionErrorNotice error={automaticArchiveFailed('Settings storage is read-only.')} />} />
+    <Sample notice={<ActionErrorNotice error={automaticArchiveFailed('Settings storage is read-only.')} />} />
   )
 })
 export const listLoading = defineFixture({ render: () => <Sample list={{ status: 'loading' }} /> })
