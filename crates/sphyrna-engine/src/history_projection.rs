@@ -53,12 +53,9 @@ impl PreparedEvent {
         if let Some(change) = self.change {
             state.apply(&change)?;
         }
-        if let EngineUpdate::SessionChanged { session } = &mut self.update {
-            *session = state
-                .sessions
-                .get(&session.id)
-                .ok_or("Session is missing")?
-                .visible_summary();
+        if let EngineUpdate::SessionChanged { session } = &self.update {
+            let id = session.id.clone();
+            self.update = state.session_update(&id)?;
         }
         if let Some(live) = self.live {
             // The batch was checked against the same locked state before commit.

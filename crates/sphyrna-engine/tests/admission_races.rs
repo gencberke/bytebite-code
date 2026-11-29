@@ -593,3 +593,26 @@ async fn failed_version_checks_refuse_a_first_message_and_an_unfinished_check() 
     fx.assert_no_new_turn(&session, "not accepted", 1);
     fx.engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn archive_during_the_check_refuses_the_followup_and_keeps_it_archived() {
+    let fx = Fixture::open().await;
+    let session = fx.session().await;
+    let command = send("during-archive", &session);
+    let pending = fx.hold(command.clone()).await;
+    let archive = fx.engine.dispatch(Command::ArchiveSession {
+        command_id: "archive".into(),
+        session_id: session.clone(),
+    });
+    assert!(archive.accepted, "{archive:?}");
+    let receipt = fx.release(pending).await;
+    // Exactly one outcome commits: the archive, with the Send refused.
+    fx.assert_refused(
+        command,
+        &receipt,
+        "This Session is archived. Restore it before sending.",
+    );
+    fx.assert_no_new_turn(&session, "not accepted", 1);
+    assert!(fx.engine.subscribe().snapshot.sessions.is_empty());
+    fx.engine.shutdown().await;
+}

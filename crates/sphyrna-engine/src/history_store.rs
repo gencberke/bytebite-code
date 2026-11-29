@@ -83,7 +83,7 @@ impl From<String> for CommitError {
     }
 }
 
-const CURRENT_SCHEMA: u32 = 11;
+const CURRENT_SCHEMA: u32 = 12;
 
 const SCHEMA: &str = "
 CREATE TABLE metadata (id INTEGER PRIMARY KEY CHECK(id=1), sequence INTEGER NOT NULL);
@@ -108,6 +108,15 @@ fn migrate_background_tasks(tx: &Transaction<'_>) -> Result<(), String> {
 fn migrate_turn_origin(tx: &Transaction<'_>) -> Result<(), String> {
     // Legacy headers and queue entries have implicit user origin. Publishing
     // schema 11 prevents an older reader from dispatching a task as user work.
+    tx.pragma_update(None, "user_version", 11)
+        .map_err(|error| error.to_string())?;
+    migrate_session_archive(tx)
+}
+
+fn migrate_session_archive(tx: &Transaction<'_>) -> Result<(), String> {
+    // Saved Sessions without archive state are unarchived. Publishing schema 12
+    // prevents an older reader from listing an archived Session as active and
+    // accepting work for it.
     tx.pragma_update(None, "user_version", CURRENT_SCHEMA)
         .map_err(|error| error.to_string())
 }
@@ -351,6 +360,10 @@ impl HistoryStore {
         } else if version == 10 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             migrate_turn_origin(&tx)?;
+            tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 11 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            migrate_session_archive(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         }
         // Existing stores have no changes field. Index only pending measurements

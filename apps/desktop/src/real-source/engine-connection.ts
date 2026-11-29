@@ -58,10 +58,15 @@ export function connectEngine(
         snapshot.projects = [...snapshot.projects.filter((project) => project.id !== update.project.id), update.project]
       } else if (update.kind === 'projectRemoved') {
         snapshot.projects = snapshot.projects.filter((project) => project.id !== update.projectId)
-      } else if (update.kind === 'sessionRemoved') {
+      } else if (update.kind === 'sessionRemoved' || update.kind === 'sessionArchived') {
+        // An archived Session leaves the active lists as a removed one does; its history stays readable.
         snapshot.sessions = snapshot.sessions.filter((session) => session.id !== update.sessionId)
         if (snapshot.backgroundTaskSessions?.includes(update.sessionId))
           snapshot.backgroundTaskSessions = snapshot.backgroundTaskSessions.filter((id) => id !== update.sessionId)
+        if (update.kind === 'sessionArchived')
+          snapshot.restartContinuations = snapshot.restartContinuations.filter(
+            (offer) => offer.sessionId !== update.sessionId
+          )
       } else if (update.kind === 'sessionControlChanged') {
         const sessions = snapshot.backgroundTaskSessions ?? []
         const present = sessions.includes(update.sessionId)

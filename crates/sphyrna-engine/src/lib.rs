@@ -36,6 +36,7 @@ mod provider_sign_in;
 mod question;
 mod queue;
 mod restart_continuation;
+mod session_archive;
 mod session_live;
 mod session_preview;
 mod session_state;
@@ -210,6 +211,11 @@ struct State {
     sign_in_runs: u64,
     provider_observed_versions: HashMap<String, (u64, String)>,
     provider_check_attempted: HashSet<String>,
+    /// The inactivity sweep's wait for the next due Session (GEN-45).
+    archive_sweep: Option<session_archive::SweepTimer>,
+    /// Moves the archive clock forward so tests can age Sessions.
+    #[cfg(test)]
+    archive_clock_offset_ms: f64,
 }
 impl State {
     /// Stop all live work after history can no longer be written: each
@@ -240,7 +246,7 @@ impl State {
             background_task_sessions: Some(
                 self.order
                     .iter()
-                    .filter(|session| self.has_background_tasks(session))
+                    .filter(|session| !self.archived(session) && self.has_background_tasks(session))
                     .cloned()
                     .collect(),
             ),
@@ -248,6 +254,7 @@ impl State {
             restart_continuations: self
                 .order
                 .iter()
+                .filter(|id| !self.archived(id))
                 .filter_map(|id| self.restart_view(id))
                 .collect(),
             epoch: self.epoch.clone(),
@@ -263,7 +270,9 @@ impl State {
             sessions: self
                 .order
                 .iter()
-                .filter_map(|id| self.sessions.get(id).map(SessionState::visible_summary))
+                .filter_map(|id| self.sessions.get(id))
+                .filter(|session| session.summary.archive.is_none())
+                .map(SessionState::visible_summary)
                 .collect(),
             draft: self.draft.clone(),
             storage: self.storage.clone(),
@@ -887,6 +896,9 @@ impl Engine {
             draft_generation: 0,
             runtime_recovery_error: None,
             restart_ready: false,
+            archive_sweep: None,
+            #[cfg(test)]
+            archive_clock_offset_ms: 0.0,
         };
         let mut owned = vec![];
         let loaded = store.and_then(|mut store| {
@@ -1250,13 +1262,7 @@ impl Engine {
                 EntityUpdate::SessionRemoved { session_id } => {
                     EngineUpdate::SessionRemoved { session_id }
                 }
-                EntityUpdate::SessionChanged { session } => EngineUpdate::SessionChanged {
-                    session: state
-                        .sessions
-                        .get(&session.id)
-                        .ok_or("Session is missing")?
-                        .visible_summary(),
-                },
+                EntityUpdate::SessionChanged { session } => state.session_update(&session.id)?,
                 EntityUpdate::TurnChanged { session_id, turn } => {
                     let store = state.store.as_ref().ok_or("History is unavailable")?;
                     let projected = store
@@ -1903,8 +1909,13 @@ impl Engine {
             .ok()
             .and_then(Option::as_ref)
             .and_then(attachments::LoadAttachments::summaries);
+        let archived_refusal = state.archived_refusal(operation.as_ref());
+        let was_inactivity_archive = state.inactivity_archive_days();
         match prepared_attachments {
             Err(error) => receipt.error = Some(error),
+            // Checked again after any provider check, so a Send that raced an
+            // archive is refused rather than starting hidden work.
+            Ok(_) if archived_refusal.is_some() => receipt.error = archived_refusal,
             Ok(prepared_attachments) => match operation.as_ref().clone() {
                 Command::SubmitAttachedMessage { .. } => {
                     receipt.error = Some("Attached message was not prepared".into());
@@ -2034,6 +2045,10 @@ impl Engine {
                         receipt.error = Some("Setting key must not be empty".into());
                     } else if setting.key == default_runtime_mode::SETTING_KEY
                         && let Err(error) = default_runtime_mode::validate(&setting)
+                    {
+                        receipt.error = Some(error);
+                    } else if setting.key == INACTIVITY_ARCHIVE_SETTING_KEY
+                        && let Err(error) = session_archive::validate_inactivity_setting(&setting)
                     {
                         receipt.error = Some(error);
                     } else if setting.key == TITLE_MODEL_SETTING_KEY
@@ -2260,6 +2275,19 @@ impl Engine {
                 ),
                 Command::DeleteSession { session_id, .. } => {
                     self.delete_session(&state, &mut receipt, &mut changes, session_id)
+                }
+                Command::ArchiveSession { session_id, .. } => self.archive_session(
+                    &state,
+                    &mut receipt,
+                    &mut changes,
+                    &session_id,
+                    ArchiveReason::Manual,
+                ),
+                Command::RestoreSession { session_id, .. } => {
+                    self.restore_session(&state, &mut receipt, &mut changes, &session_id)
+                }
+                Command::SetInactivityArchive { days, .. } => {
+                    self.set_inactivity_archive(&state, &mut receipt, &mut changes, days)
                 }
                 Command::SelectSession { session_id, .. } => {
                     if let Some(id) = &session_id {
@@ -2587,6 +2615,8 @@ impl Engine {
                                 latest_model_selection: selection,
                                 pending_requests: 0,
                                 pending_questions: 0,
+                                archive: None,
+                                restored_at_ms: None,
                             };
                             let turn_id = turn.id.clone();
                             changes.extend([
@@ -2990,6 +3020,16 @@ impl Engine {
         if state.update_checks_enabled() != were_update_checks_enabled {
             self.update_checks_changed(&mut state);
         }
+        if receipt.accepted
+            && let Command::ArchiveSession { session_id, .. } = operation.as_ref()
+        {
+            self.after_archive(&mut state, session_id);
+        }
+        if state.inactivity_archive_days() != was_inactivity_archive
+            || (receipt.accepted && matches!(operation.as_ref(), Command::RestoreSession { .. }))
+        {
+            self.sweep_inactive(&mut state);
+        }
         if let Command::ContinueInterruptedTurn { session_id, .. } = &command {
             self.finish_restart(&mut state, session_id, &receipt, restart_ticket.as_deref());
         }
@@ -3182,6 +3222,7 @@ impl Engine {
                 Err(poisoned) => (poisoned.into_inner(), true),
             };
             state.closing = true;
+            state.archive_sweep = None;
             state.turn_changes.cancel_all();
             // Provider writes are revoked before the recovery transition; the
             // rest of each Session's live work stops after it.
@@ -3504,3 +3545,5 @@ mod history_paging_tests;
 mod organization_tests;
 #[cfg(test)]
 mod queue_shutdown_tests;
+#[cfg(test)]
+mod session_archive_tests;

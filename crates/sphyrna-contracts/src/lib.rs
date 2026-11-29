@@ -10,6 +10,7 @@ mod branches;
 mod editor;
 mod history;
 mod local_errors;
+mod session_archive;
 mod session_view;
 mod turn_progress;
 mod usage_history;
@@ -21,6 +22,7 @@ pub use branches::*;
 pub use editor::*;
 pub use history::*;
 pub use local_errors::*;
+pub use session_archive::*;
 pub use session_view::*;
 pub use turn_progress::*;
 pub use usage_history::*;
@@ -369,6 +371,14 @@ pub struct SessionSummary {
     pub pending_requests: u32,
     #[serde(default)]
     pub pending_questions: u32,
+    /// Present while the Session is archived; active lists never carry it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub archive: Option<SessionArchive>,
+    /// The latest restore, which restarts the inactivity period.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub restored_at_ms: Option<f64>,
 }
 
 impl ModelSelection {
@@ -407,6 +417,8 @@ impl Session {
             continuation_unavailable_reason: self.provider_conversation_reference.is_none().then(
                 || "This Session has no provider conversation and cannot be continued".into(),
             ),
+            archive: None,
+            restored_at_ms: None,
             latest_turn_status: turn.status,
             latest_turn_preview: None,
             latest_model_selection: turn.model_selection.clone(),
@@ -667,6 +679,11 @@ pub enum EngineUpdate {
     SessionChanged {
         session: SessionSummary,
     },
+    /// The Session left the active lists because its archive was committed.
+    /// Its history stays readable; Restore returns it with `SessionChanged`.
+    SessionArchived {
+        session_id: String,
+    },
     TurnChanged {
         session_id: String,
         turn: Box<TurnOverview>,
@@ -888,6 +905,21 @@ pub enum Command {
         command_id: String,
         session_id: String,
     },
+    /// Hide a quiet Session from active lists; refused with the blocker while it has work.
+    ArchiveSession {
+        command_id: String,
+        session_id: String,
+    },
+    /// Return an archived Session to active lists and restart its inactivity period.
+    RestoreSession {
+        command_id: String,
+        session_id: String,
+    },
+    /// Archive Sessions inactive for this many whole days (1 to 90); none turns it off.
+    SetInactivityArchive {
+        command_id: String,
+        days: Option<u32>,
+    },
     PromoteFolder {
         command_id: String,
         folder: String,
@@ -1000,6 +1032,9 @@ impl Command {
             | Self::PinSession { command_id, .. }
             | Self::MarkSession { command_id, .. }
             | Self::DeleteSession { command_id, .. }
+            | Self::ArchiveSession { command_id, .. }
+            | Self::RestoreSession { command_id, .. }
+            | Self::SetInactivityArchive { command_id, .. }
             | Self::PromoteFolder { command_id, .. }
             | Self::SelectSession { command_id, .. }
             | Self::AnswerRequest { command_id, .. }
@@ -1040,7 +1075,9 @@ impl Command {
             | Self::RenameSession { session_id, .. }
             | Self::PinSession { session_id, .. }
             | Self::MarkSession { session_id, .. }
-            | Self::DeleteSession { session_id, .. } => Some(session_id),
+            | Self::DeleteSession { session_id, .. }
+            | Self::ArchiveSession { session_id, .. }
+            | Self::RestoreSession { session_id, .. } => Some(session_id),
             Self::ConfigureWorkModes { session_id, .. }
             | Self::SelectSession { session_id, .. } => session_id.as_deref(),
             Self::AddProviderProfile { .. }
@@ -1054,6 +1091,7 @@ impl Command {
             | Self::UpdateProviders { .. }
             | Self::DismissProviderUpdate { .. }
             | Self::SetProviderUpdateChecks { .. }
+            | Self::SetInactivityArchive { .. }
             | Self::SaveSetting { .. }
             | Self::ClearSetting { .. }
             | Self::SelectProvider { .. }
@@ -1529,6 +1567,11 @@ pub fn typescript() -> String {
         ConnectionEvent::decl(&config),
         Command::decl(&config),
         CommandReceipt::decl(&config),
+        ArchiveReason::decl(&config),
+        SessionArchive::decl(&config),
+        ArchivedSession::decl(&config),
+        ArchivedSessionQuery::decl(&config),
+        ArchivedSessionPage::decl(&config),
         SessionSummary::decl(&config),
         EngineUpdate::decl(&config),
         ContentField::decl(&config),
