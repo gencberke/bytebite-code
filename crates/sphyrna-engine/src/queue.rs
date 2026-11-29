@@ -41,14 +41,11 @@ impl Engine {
             receipt.error = Some(error);
             return None;
         }
-        if (state
+        // The saved binding's folders are checked by the queue head's
+        // admission, off the engine lock; a stalled mount must not hold it.
+        if state
             .providers
             .is_retired(&session.summary.provider_instance)
-            || (session.summary.provider_config_home.is_some()
-                && state
-                    .providers
-                    .for_saved_session(&session.summary)
-                    .is_none()))
             && matches!(
                 &command,
                 sphyrna_queue::Command::Enqueue { .. } | sphyrna_queue::Command::Resume
@@ -90,7 +87,7 @@ impl Engine {
             .then(|| {
                 state
                     .providers
-                    .get(&session.detail.provider_instance)
+                    .adapter(&session.detail.provider_instance)
                     .and_then(|provider| provider.work_mode_catalog())
             })
             .flatten();
@@ -128,7 +125,7 @@ impl Engine {
         if enqueue
             && state
                 .providers
-                .get(&session.detail.provider_instance)
+                .adapter(&session.detail.provider_instance)
                 .is_some()
             && !Self::valid_work_modes(
                 state,

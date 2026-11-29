@@ -2121,7 +2121,7 @@ impl Engine {
                         };
                     let catalog = instance
                         .as_ref()
-                        .and_then(|id| state.providers.get(id))
+                        .and_then(|id| state.providers.adapter(id))
                         .and_then(|p| p.work_mode_catalog());
                     if !target_matches {
                         receipt.error =

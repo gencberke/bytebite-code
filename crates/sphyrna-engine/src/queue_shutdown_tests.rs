@@ -175,3 +175,98 @@ async fn quit_does_not_wait_for_a_queue_head_stalled_on_its_folder() {
     drop(release);
     assert!(finished, "Quit waited for the stalled folder check");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queueing_on_a_profile_with_a_stalled_folder_leaves_the_engine_free() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let home_path = home.path().canonicalize().unwrap();
+    let registry = ProviderRegistry::new("default", Arc::new(CompletedProvider))
+        .unwrap()
+        .with_named_provider_factory(|_| Arc::new(CompletedProvider));
+    let engine = Engine::open_with_registry(
+        workspace.path().canonicalize().unwrap(),
+        registry,
+        directory.path().into(),
+    );
+    let add = engine.dispatch(Command::AddProviderProfile {
+        command_id: "add-profile".into(),
+        config: ProviderProfileConfig {
+            driver: ProviderDriver::Codex,
+            display_name: "Named".into(),
+            config_home: home_path.to_string_lossy().into_owned(),
+            executable_path: None,
+        },
+    });
+    assert!(add.accepted, "{add:?}");
+    let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
+    let select = engine.dispatch(Command::SelectProvider {
+        command_id: "select-profile".into(),
+        provider_instance: profile.provider_instance.clone(),
+    });
+    assert!(select.accepted, "{select:?}");
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    assert!(first.accepted, "{:?}", first.error);
+    let session = first.session_id.unwrap();
+    timeout(Duration::from_secs(5), async {
+        while engine.detail(&session).unwrap().session.turns[0]
+            .status
+            .is_active()
+            || engine
+                .read_session_control(&session)
+                .unwrap()
+                .runtime_present
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        engine.detail(&session).unwrap().session.provider_instance,
+        profile.provider_instance
+    );
+
+    // Every read of the profile folder now stalls until the test ends.
+    let (release, blocked) = std_mpsc::channel::<()>();
+    let blocked = Arc::new(Mutex::new(blocked));
+    *directory_identity::FOLDER_READ_HOOK.lock().unwrap() = Some((
+        home_path.clone(),
+        Arc::new(move || {
+            let _ = blocked
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(20));
+        }),
+    ));
+    let model_selection = engine.detail(&session).unwrap().session.turns[0]
+        .model_selection
+        .clone();
+    let queued = tokio::task::spawn_blocking({
+        let engine = engine.clone();
+        let session = session.clone();
+        move || {
+            engine.dispatch(Command::QueueMessage {
+                command_id: "queue".into(),
+                session_id: session,
+                text: "queued".into(),
+                model_selection,
+            })
+        }
+    });
+    let free = timeout(Duration::from_secs(2), async {
+        let receipt = queued.await.unwrap();
+        assert!(receipt.accepted, "{receipt:?}");
+        engine.detail(&session).unwrap()
+    })
+    .await;
+    *directory_identity::FOLDER_READ_HOOK.lock().unwrap() = None;
+    drop(release);
+    free.expect("queueing waited on the stalled profile folder under the engine lock");
+    engine.shutdown().await;
+}

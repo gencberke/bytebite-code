@@ -135,17 +135,6 @@ impl ProviderRegistry {
         self.named.get(id).cloned()
     }
 
-    pub(crate) fn for_saved_session(
-        &self,
-        session: &sphyrna_contracts::SessionSummary,
-    ) -> Option<Arc<dyn Provider>> {
-        self.for_saved_binding(
-            &session.provider_instance,
-            Path::new(&session.workspace),
-            &session.provider_config_home,
-        )
-    }
-
     pub(super) fn for_saved_binding(
         &self,
         instance: &str,
