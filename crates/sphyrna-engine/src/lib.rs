@@ -18,6 +18,7 @@ mod history_recovery;
 mod history_store;
 mod live_fragments;
 mod live_output;
+mod live_work;
 mod local_errors;
 mod managed_workspace;
 pub mod measurement;
