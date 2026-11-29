@@ -170,15 +170,19 @@ The verb is “Created” for all added paths, “Deleted” for all deleted pat
 and “Edited” otherwise. Show positive sides as colored, grouped `+42` and
 `−11`, omitting a zero side. A binary-only or mode-only change can have a
 file label by itself. Preserve the full label and spoken counts in the
-accessible name, including “Open in Changes”. No row appears for zero,
-pending, absent, unavailable, or ambiguous results.
+accessible name, followed by “Open current workspace changes”. The line's
+tooltip says the same on hover and keyboard focus, because the counts belong
+to the Turn while Changes shows the workspace as it is now
+([GEN-286](https://linear.app/gencberke/issue/GEN-286)). No row appears for
+zero, pending, absent, unavailable, or ambiguous results.
 
 Click, Enter or Space opens or focuses Changes for that Session through the
 existing side-panel action. Use the Changes tab where the tabbed panel is
 connected. Keep conversation position and normal focus behavior. Changes
 reads and refreshes the current shared working tree, even when its contents
 no longer match the saved line. There is no per-file expansion, automatic
-historical diff, or path selection.
+historical diff, or path selection. A saved historical diff for an earlier
+Turn is a separate owner decision.
 
 ## Invariants
 

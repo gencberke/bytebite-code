@@ -89,6 +89,9 @@ export const changesLine = defineFixture({
       <Labeled name="Large counts">
         <TurnChangesLine changes={measured(changes.large)} onOpen={noop} />
       </Labeled>
+      <Labeled name="Hovered or focused: the counts are this Turn's, Changes shows the workspace now">
+        <TurnChangesLine changes={measured(changes.many)} onOpen={noop} tooltipOpen />
+      </Labeled>
     </ChatFrame>
   )
 })
