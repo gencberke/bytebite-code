@@ -114,7 +114,8 @@ export function Composer({
   // Enter on a draft a working Turn cannot take says why, until that reason changes; the draft stays.
   const [heldReason, setHeldReason] = useState<string>()
   if (heldReason !== undefined && heldReason !== disabledReason) setHeldReason(undefined)
-  const shownReason = hasDraft && heldReason === disabledReason ? heldReason : undefined
+  // A read-only box says why in place of its placeholder; a draft kept in it hides that, so the reason shows here.
+  const shownReason = hasDraft && (readOnly || heldReason === disabledReason) ? disabledReason : undefined
 
   // The `/` menu is open while the whole draft is `/query`, until Esc dismisses it for this draft.
   const menuId = useId()

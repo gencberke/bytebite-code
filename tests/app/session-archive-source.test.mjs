@@ -13,6 +13,19 @@ import {
 const { createRealSessionArchive } = await importRealSource(
   () => import('../../apps/desktop/src/real-source/session-archive-source.ts')
 )
+const { RealInactivityArchive } = await importRealSource(
+  () => import('../../apps/desktop/src/real-source/inactivity-archive-setting.ts')
+)
+
+const archivedRow = (sessionId, archivedAtMs) => ({
+  sessionId,
+  title: sessionId,
+  projectId: null,
+  projectName: null,
+  workspace: '/work',
+  archivedAtMs,
+  reason: 'manual'
+})
 
 test('archive commands, the archived list and the inactivity period travel the host seam', async () => {
   const engine = new ScriptedEngine({ sessions: [sessionSummary('busy'), sessionSummary('quiet')] })
@@ -116,4 +129,103 @@ test('an archived Session leaves the Session list and a restored one returns', a
   } finally {
     close()
   }
+})
+
+test('Retry after a failed reread of the shown list reads it again from the start', async () => {
+  const engine = new ScriptedEngine({ sessions: [] })
+  let rows = [archivedRow('first', 1)]
+  let failReads = 0
+  engine.handlers.set('read_archived_sessions', () => {
+    if (failReads > 0) {
+      failReads--
+      throw new Error('The archive could not be read.')
+    }
+    return { sessions: rows, nextCursor: null }
+  })
+  connectTransport(engine)
+  try {
+    const archive = createRealSessionArchive()
+    archive.openArchived()
+    await settle()
+    assert.equal(archive.readArchived().status, 'ready')
+    assert.deepEqual(
+      archive.readArchived().sessions.map((row) => row.sessionId),
+      ['first']
+    )
+
+    // A newly archived Session rereads the list; that read fails and keeps what was shown.
+    rows = [archivedRow('second', 2), archivedRow('first', 1)]
+    failReads = 1
+    archive.event({ sequence: 1, update: { kind: 'sessionArchived', sessionId: 'second' } })
+    await settle()
+    assert.equal(archive.readArchived().status, 'ready')
+    assert.equal(archive.readArchived().error, 'The archive could not be read.')
+
+    // Retry repeats the reread rather than asking for a next page there is none of.
+    archive.retryArchived()
+    await settle()
+    assert.equal(archive.readArchived().error, undefined)
+    assert.deepEqual(
+      archive.readArchived().sessions.map((row) => row.sessionId),
+      ['second', 'first']
+    )
+  } finally {
+    disconnectTransport()
+  }
+})
+
+test('a restore failure leaves with its row when the Session is restored elsewhere or archived again', async () => {
+  const engine = new ScriptedEngine({ sessions: [sessionSummary('first'), sessionSummary('second')] })
+  engine.decide = (command) => (command.kind === 'restoreSession' ? 'Settings storage is read-only.' : undefined)
+  let rows = [archivedRow('first', 2), archivedRow('second', 1)]
+  engine.handlers.set('read_archived_sessions', () => ({ sessions: rows, nextCursor: null }))
+  connectTransport(engine)
+  try {
+    const archive = createRealSessionArchive()
+    archive.openArchived()
+    await settle()
+    await archive.restore('first')
+    await archive.restore('second')
+    assert.deepEqual(Object.keys(archive.readArchived().restoreErrors).sort(), ['first', 'second'])
+
+    // Restored from another window: the row and its failure leave together.
+    archive.event({ sequence: 1, update: { kind: 'sessionChanged', session: sessionSummary('first') } })
+    // Restored and archived again in between: the reread no longer lists the old failure's row state.
+    rows = [archivedRow('third', 3)]
+    archive.event({ sequence: 2, update: { kind: 'sessionArchived', sessionId: 'third' } })
+    await settle()
+    assert.deepEqual(
+      archive.readArchived().sessions.map((row) => row.sessionId),
+      ['third']
+    )
+    assert.deepEqual(archive.readArchived().restoreErrors, {})
+
+    // When it is archived again, its row does not come back with yesterday's failure.
+    rows = [archivedRow('second', 4), archivedRow('third', 3)]
+    archive.event({ sequence: 3, update: { kind: 'sessionArchived', sessionId: 'second' } })
+    await settle()
+    assert.deepEqual(archive.readArchived().restoreErrors, {})
+  } finally {
+    disconnectTransport()
+  }
+})
+
+test('an accepted save of the inactivity period does not undo a newer period another window saved', async () => {
+  /** @type {(receipt: import('../../apps/desktop/src/generated/contracts.ts').CommandReceipt) => void} */
+  let resolve = () => {}
+  let ids = 0
+  const setting = new RealInactivityArchive(
+    () => new Promise((done) => (resolve = done)),
+    () => `command-${++ids}`
+  )
+  setting.snapshot({ sequence: 1, settings: [] })
+  const save = setting.choose(7)
+  assert.equal(setting.read(), 7)
+  await settle()
+  // The store commits this save, then another window's: both events arrive before the receipt.
+  setting.setting(2, 7)
+  setting.setting(3, 30)
+  resolve({ commandId: 'command-1', accepted: true, sessionId: null, turnId: null, projectId: null, error: null })
+  await save
+  assert.equal(setting.read(), 30)
 })

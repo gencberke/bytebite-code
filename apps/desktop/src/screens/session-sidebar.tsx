@@ -1,5 +1,5 @@
 import { ComposeEditSquareIcon, PlusIcon } from '@/components/ui/icons'
-import { memo, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Command, Project, SessionSummary } from '@/generated/contracts'
 import type { ActivityOrder, SidebarView } from '@/app-source/sidebar-preferences-source'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
@@ -72,6 +72,7 @@ const SidebarSessionItem = memo(
     const row = sessionRow(session, hasBackgroundTasks)
     const view = { pinned: session.pinned, unread: session.unread }
     const actions = sessionActions(session)
+    const menu = <SessionMenuButton title={session.title} view={view} actions={actions} />
     const rename = (title: string) => {
       void onCommand({ kind: 'renameSession', commandId: commandId(), sessionId: session.id, title }).then(onRenameDone)
     }
@@ -93,6 +94,7 @@ const SidebarSessionItem = memo(
               renaming={renaming}
               onRenameCancel={onRenameDone}
               onRenameCommit={rename}
+              actions={menu}
             />
           ) : (
             <SessionRow
@@ -103,7 +105,7 @@ const SidebarSessionItem = memo(
               renaming={renaming}
               onRenameCancel={onRenameDone}
               onRenameCommit={rename}
-              actions={<SessionMenuButton title={session.title} view={view} actions={actions} />}
+              actions={menu}
             />
           )}
         </div>
@@ -160,8 +162,14 @@ export function SessionSidebar({
     () => sessions.find((session) => session.id === renaming)?.projectId,
     [sessions, renaming]
   )
+  // A folded Project opens for a selection or rename begun in Projects; while Activity shows,
+  // folded Projects stay folded, also when the user switches back (activity-view.md).
+  const shownView = useRef(view)
   useEffect(() => {
-    if (selectedProjectId)
+    shownView.current = view
+  }, [view])
+  useEffect(() => {
+    if (selectedProjectId && shownView.current !== 'activity')
       setCollapsed((current) => {
         if (!current.has(selectedProjectId)) return current
         const next = new Set(current)
@@ -170,7 +178,7 @@ export function SessionSidebar({
       })
   }, [selected, selectedProjectId])
   useEffect(() => {
-    if (renamingProjectId)
+    if (renamingProjectId && shownView.current !== 'activity')
       setCollapsed((current) => {
         if (!current.has(renamingProjectId)) return current
         const next = new Set(current)

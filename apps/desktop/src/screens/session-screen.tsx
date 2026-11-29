@@ -150,6 +150,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const tabs = useSessionTabs({
     selected,
     exists: (id) => sessionIds.current.has(id),
+    listed: frame.connected,
     onSelect: (id) => {
       void select(id)
     },

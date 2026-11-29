@@ -58,9 +58,17 @@ const sessions = [
 ]
 const background = new Set(['bg'])
 
+type ShownProps = {
+  view?: 'projects' | 'activity'
+  order?: 'attention' | 'last-activity'
+  rows?: SessionSummary[]
+  selected?: string
+  renaming?: string
+}
+
 async function withSidebar(
   verify: (sidebar: {
-    show(props: { view?: 'projects' | 'activity'; order?: 'attention' | 'last-activity'; rows?: SessionSummary[] }): Promise<void>
+    show(props: ShownProps): Promise<void>
     sections(): [string, string[]][]
     card(id: string): HTMLElement
     tick(time: number): Promise<void>
@@ -111,8 +119,7 @@ async function withSidebar(
     const commands: string[] = []
     const viewChanges: string[] = []
     const noOp = () => {}
-    let current: { view?: 'projects' | 'activity'; order?: 'attention' | 'last-activity'; rows?: SessionSummary[] } =
-      {}
+    let current: ShownProps = {}
     const show = (props: typeof current) => {
       current = { ...current, ...props }
       return React.act(async () =>
@@ -123,7 +130,8 @@ async function withSidebar(
                 projects={projects}
                 sessions={current.rows ?? sessions}
                 backgroundTaskSessions={background}
-                selected="loose"
+                selected={'selected' in current ? current.selected : 'loose'}
+                renaming={current.renaming}
                 view={current.view}
                 activityOrder={current.order}
                 onViewChange={(view) => viewChanges.push(view)}
@@ -285,5 +293,26 @@ test('switching views and reordering select nothing, mark nothing read and keep 
     assert.equal(folded().querySelectorAll('[data-session-row-id]').length, 0, 'the folded Project is still folded')
     assert.deepEqual(selected, [], 'no Session was opened')
     assert.deepEqual(commands, [], 'no command, such as marking read, was sent')
+  })
+})
+
+test('selecting or renaming a Session while Activity shows leaves its folded Project folded', async () => {
+  await withSidebar(async ({ show, container, act }) => {
+    await show({ view: 'projects' })
+    const app = () => container.querySelector<HTMLElement>('[data-project-id="app"]')!
+    const rowsUnderApp = () => app().querySelectorAll('[data-session-row-id]').length
+    await act(() => app().querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+    assert.equal(rowsUnderApp(), 0)
+
+    await show({ view: 'activity' })
+    await show({ selected: 'err' })
+    await show({ renaming: 'run' })
+    await show({ renaming: undefined })
+    await show({ view: 'projects' })
+    assert.equal(rowsUnderApp(), 0, 'switching back to Projects keeps the Project folded')
+
+    // In Projects, selecting a Session in a folded Project still opens it.
+    await show({ selected: 'bg' })
+    assert.ok(rowsUnderApp() > 0)
   })
 })

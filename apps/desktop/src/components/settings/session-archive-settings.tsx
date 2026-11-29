@@ -120,14 +120,15 @@ export function ArchivedSessionsGroup({
   useLayoutEffect(() => {
     const pending = restoring.current
     if (!pending || !rows) return
-    const row = rows.find((entry) => entry.id === pending.id)
-    if (row?.restoring) return
+    const rowIndex = rows.findIndex((entry) => entry.id === pending.id)
+    if (rows[rowIndex]?.restoring) return
     restoring.current = undefined
     const active = document.activeElement
     if (active && active !== document.body && active.isConnected) return
     const buttons = [...(list.current?.querySelectorAll<HTMLElement>('[data-archived-restore]') ?? [])]
-    // A failed Restore keeps its row and its button; a restored row hands focus to the next.
-    const target = row ? pending.index : Math.min(pending.index, buttons.length - 1)
+    // A failed Restore keeps its row and its button, wherever rows archived meanwhile moved it;
+    // a restored row hands focus to the next.
+    const target = rowIndex !== -1 ? rowIndex : Math.min(pending.index, buttons.length - 1)
     buttons[target]?.focus()
   }, [rows])
   return (

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import { ProjectIcon } from './project-icon'
 import { SessionAge, useShownState, type SessionActivity } from './session-activity-time'
@@ -21,6 +22,8 @@ type SessionCardProps = {
   onRenameCommit?: (title: string) => void
   onRenameCancel?: () => void
   onToggleChildren?: () => void
+  /** The card's "···" menu; with a pointer it shows on hover or focus, in the state and time's place. */
+  actions?: ReactNode
 }
 
 /**
@@ -36,25 +39,49 @@ export function SessionCard({
   renaming,
   onRenameCommit,
   onRenameCancel,
-  onToggleChildren
+  onToggleChildren,
+  actions
 }: SessionCardProps) {
   const state = useShownState(session)
   const labelled = showStateLabel && state !== 'idle'
+  // As on the Session row, the actions take the end of the line instead of narrowing it.
+  const hiddenUnderActions =
+    actions &&
+    'can-hover:group-hover/session:invisible can-hover:group-focus-within/session:invisible can-hover:group-has-[[data-state=open]]/session:invisible'
 
   return (
-    <SessionSurface label={session.title} current={current} onSelect={onSelect} className="gap-1 px-2 py-2">
-      <div className="flex min-w-0 items-center gap-2">
+    <SessionSurface
+      label={session.title}
+      current={current}
+      onSelect={onSelect}
+      className={cn('gap-1 px-2 py-2', actions && 'group/session')}
+    >
+      <div className="relative flex min-w-0 items-center gap-2">
         {session.project ? <ProjectIcon className="size-3.5 text-sidebar-secondary-foreground" /> : null}
         {/* The project is required to act on a card, so it keeps its name; the state label gives way first. */}
         <span className="max-w-1/2 shrink-0 truncate text-xs text-sidebar-secondary-foreground">
           {session.project?.name ?? activityLabels.withoutProject}
         </span>
-        <span className="flex min-w-0 flex-1 items-center justify-end gap-2 text-xs text-sidebar-secondary-foreground">
+        <span
+          className={cn(
+            'flex min-w-0 flex-1 items-center justify-end gap-2 text-xs text-sidebar-secondary-foreground',
+            hiddenUnderActions
+          )}
+        >
           <SessionStateIcon state={state} />
           <span className="min-w-0 truncate tabular-nums">
             {labelled ? sessionStateLabel[state] : <SessionAge session={session} />}
           </span>
         </span>
+        {actions ? (
+          <div
+            className="flex can-hover:absolute can-hover:inset-y-0 can-hover:right-0 can-hover:items-center can-hover:opacity-0 can-hover:group-hover/session:opacity-100 can-hover:group-focus-within/session:opacity-100 can-hover:group-has-[[data-state=open]]/session:opacity-100"
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            {actions}
+          </div>
+        ) : null}
       </div>
       {renaming && onRenameCommit && onRenameCancel ? (
         <SessionTitleEditor title={session.title} onCommit={onRenameCommit} onCancel={onRenameCancel} className="text-row" />

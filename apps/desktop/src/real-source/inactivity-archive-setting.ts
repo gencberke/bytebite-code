@@ -56,13 +56,15 @@ export class RealInactivityArchive implements InactivityArchiveSource {
   }
 
   private async persist(attempt: number, commandId: string, days: number | null): Promise<CommandReceipt> {
+    // An event during the save carries the store's newer value, which the receipt must not undo.
+    const sequence = this.sequence
     let result: CommandReceipt
     try {
       result = await this.submit({ kind: 'setInactivityArchive', commandId, days })
     } catch (cause) {
       result = receipt(commandId, false, (cause instanceof Error ? cause.message : String(cause)) || null)
     }
-    if (result.accepted) this.committed = days
+    if (result.accepted && this.sequence === sequence) this.committed = days
     if (attempt === this.pending) {
       this.pending = 0
       // A failed save returns to the last saved period, which stays in use.

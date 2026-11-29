@@ -26,6 +26,8 @@ type SettingsPageProps = {
   onClose: () => void
   /** The current page's groups. */
   children: ReactNode
+  /** A notice about an action, such as a refused save, kept in view below the page while it scrolls. */
+  notice?: ReactNode
 }
 
 /**
@@ -42,7 +44,8 @@ export function SettingsPage({
   translucent = false,
   onPageChange,
   onClose,
-  children
+  children,
+  notice
 }: SettingsPageProps) {
   const page = settingsPages.find((candidate) => candidate.id === pageId)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -99,16 +102,23 @@ export function SettingsPage({
         <div className={cn('flex min-w-0 flex-1 pr-2 pb-2', responsive && 'max-md:pl-2')}>
           <main
             data-translucent={translucent || undefined}
-            className="surface-panel min-h-0 flex-1 overflow-y-auto text-foreground"
+            className="surface-panel flex min-h-0 flex-1 flex-col overflow-hidden text-foreground"
           >
-            <div
-              className={cn(
-                'mx-auto flex w-full max-w-196 flex-col gap-8 px-8 pt-6 pb-12',
-                responsive && 'max-md:px-4'
-              )}
-            >
-              {children}
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <div
+                className={cn(
+                  'mx-auto flex w-full max-w-196 flex-col gap-8 px-8 pt-6 pb-12',
+                  responsive && 'max-md:px-4'
+                )}
+              >
+                {children}
+              </div>
             </div>
+            {notice ? (
+              <div className={cn('mx-auto w-full max-w-196 shrink-0 px-8 pt-2 pb-4', responsive && 'max-md:px-4')}>
+                {notice}
+              </div>
+            ) : null}
           </main>
         </div>
       </div>

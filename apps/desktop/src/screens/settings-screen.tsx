@@ -246,6 +246,7 @@ export function SettingsScreen({
         onClose={onClose}
         focusOnMount
         responsive
+        notice={actionError ? <ActionErrorNotice error={actionError} /> : undefined}
       >
         {settings && view && savedSettingsPage ? (
           <SettingsSaveStatus view={view.save} onRetry={() => settings.retry()} />
@@ -323,7 +324,6 @@ export function SettingsScreen({
             watchLimits={source.watchUsageLimits ? controller.watchUsageLimits : undefined}
           />
         ) : null}
-        {actionError ? <ActionErrorNotice error={actionError} /> : null}
       </SettingsPage>
     </SettingsWindow>
   )

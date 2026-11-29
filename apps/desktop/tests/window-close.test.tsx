@@ -15,6 +15,7 @@ import type { RealWindowClose } from '../src/real-source/window-close-source'
 type CallArgs = { command?: Command; [name: string]: unknown }
 type Engine = {
   decide: (command: Command) => string | undefined
+  fail(match: (call: { name: string; args: CallArgs }) => boolean, error: unknown): () => void
   handlers: Map<string, (args: CallArgs) => unknown>
   snapshot: Snapshot
   dispatched: Command[]
@@ -198,6 +199,82 @@ test('the close preference shows the saved value, and a refused save shows the s
       assert.equal(saves().length, 3, 'Retry sends the refused choice again')
       assert.equal(persisted, true)
       assert.equal(checked(), 'true')
+      assert.doesNotMatch(body.textContent ?? '', /could not be saved/)
+    } finally {
+      app.close()
+    }
+  })
+})
+
+test('turning the close preference again after a lost save resends that save and never shows an unsent choice', async () => {
+  await withPage(async ({ body, render, act, flush }) => {
+    const { ScriptedEngine, openRealController } = (await import(harnessUrl)) as Harness
+    const { SettingsScreen } = await import('../src/screens/settings-screen')
+    const { ProviderUpdateRequests } = await import('../src/app/provider-update-requests')
+    const engine = new ScriptedEngine()
+    let persisted: boolean | undefined
+    engine.handlers.set('read_settings', (): SettingsSnapshot => ({
+      sequence: engine.snapshot.sequence,
+      settings: persisted === undefined ? [] : [{ key, value: persisted }]
+    }))
+    let refusal: string | undefined
+    engine.decide = (command) => {
+      if (command.kind !== 'saveSetting' || command.setting.key !== key) return
+      if (refusal) return refusal
+      persisted = command.setting.value as boolean
+      engine.snapshot = { ...engine.snapshot, sequence: engine.snapshot.sequence + 1 }
+    }
+    const app = await openRealController(engine)
+    try {
+      await app.source.settingsStore.load()
+      const { controller } = app
+      const updateRequests = new ProviderUpdateRequests(controller.action, controller.commandId, () =>
+        controller.source.providers?.read()
+      )
+      await render(
+        <SettingsScreen
+          controller={controller}
+          page="general"
+          onPageChange={() => undefined}
+          onClose={() => undefined}
+          updateRequests={updateRequests}
+        />
+      )
+      await flush()
+      const toggle = () => body.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
+      const checked = () => toggle()?.getAttribute('aria-checked')
+      const retry = () => [...body.querySelectorAll('button')].find((button) => button.textContent === 'Retry save')
+      const lost = engine.fail(
+        (call) => call.name === 'dispatch' && call.args.command?.kind === 'saveSetting',
+        new Error('The engine did not answer.')
+      )
+
+      // The save is lost on the way: the switch shows the saved value and offers Retry.
+      await act(() => toggle()!.click())
+      await flush()
+      assert.equal(checked(), 'true')
+      assert.ok(retry(), 'a lost save offers Retry')
+
+      // Turning it off again resends the lost save; lost again, the switch still shows what is saved.
+      await act(() => toggle()!.click())
+      await flush()
+      assert.equal(checked(), 'true', 'the switch never shows a choice that was not saved')
+      assert.ok(retry())
+      lost()
+
+      // Retry after a refusal still shows the saved value and offers Retry again.
+      refusal = 'The close preference could not be saved.'
+      await act(() => retry()!.click())
+      await flush()
+      assert.equal(checked(), 'true')
+      assert.match(body.textContent ?? '', /The close preference could not be saved\./)
+      assert.ok(retry(), 'the refusal offers Retry')
+
+      refusal = undefined
+      await act(() => retry()!.click())
+      await flush()
+      assert.equal(persisted, false)
+      assert.equal(checked(), 'false')
       assert.doesNotMatch(body.textContent ?? '', /could not be saved/)
     } finally {
       app.close()

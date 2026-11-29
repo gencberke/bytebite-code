@@ -12,11 +12,11 @@ import type { ReactNode } from 'react'
 function Sample({
   view = applicationSettings,
   logView = { status: 'closed', path: '', content: '' },
-  footer
+  notice
 }: {
   view?: ApplicationSettingsView
   logView?: ErrorLogView
-  footer?: ReactNode
+  notice?: ReactNode
 }) {
   return (
     <div className="h-190 w-275">
@@ -25,6 +25,7 @@ function Sample({
         pages={['general', 'session-view', 'providers']}
         onPageChange={() => {}}
         onClose={() => {}}
+        notice={notice}
       >
         <SettingsSaveStatus view={view.save} onRetry={() => {}} />
         <ApplicationSettings
@@ -39,7 +40,6 @@ function Sample({
           onDefaultPermission={() => {}}
         />
         <LocalErrorLog view={logView} onOpen={() => {}} onClose={() => {}} onRetry={() => {}} />
-        {footer}
       </SettingsPage>
     </div>
   )
@@ -56,7 +56,7 @@ export const sidebarSaveFailed = defineFixture({
   render: () => (
     <Sample
       view={withSidebar}
-      footer={<ActionErrorNotice error={sidebarPreferenceFailed('Settings storage is read-only.')} />}
+      notice={<ActionErrorNotice error={sidebarPreferenceFailed('Settings storage is read-only.')} />}
     />
   )
 })

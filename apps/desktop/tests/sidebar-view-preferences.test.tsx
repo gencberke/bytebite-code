@@ -4,7 +4,7 @@ import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import type { SessionController } from '../src/app/session-controller'
-import type { Command, EngineUpdate, SessionSummary, Snapshot } from '../src/generated/contracts'
+import type { Command, CommandReceipt, EngineUpdate, SessionSummary, Snapshot } from '../src/generated/contracts'
 
 // The real source over a scripted engine (tests/app); typed here only as far as this test uses it.
 type Call = { name: string; args: { command?: Command } }
@@ -249,4 +249,23 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
     }
     window.close()
   }
+})
+
+test('an accepted sidebar save does not undo a newer choice another window saved meanwhile', async () => {
+  const { RealSidebarPreferences } = await import('../src/real-source/sidebar-preferences-source')
+  let resolve: (receipt: CommandReceipt) => void = () => {}
+  let ids = 0
+  const preferences = new RealSidebarPreferences(
+    () => new Promise<CommandReceipt>((done) => (resolve = done)),
+    () => `command-${++ids}`
+  )
+  preferences.snapshot({ sequence: 1, settings: [] })
+  const save = preferences.choose({ view: 'activity' })
+  await setImmediate()
+  // The store commits this save, then another window's: both events arrive before the receipt.
+  preferences.setting(2, { view: 'activity', activityOrder: 'attention' })
+  preferences.setting(3, { view: 'projects', activityOrder: 'last-activity' })
+  resolve({ commandId: 'command-1', accepted: true, sessionId: null, turnId: null, projectId: null, error: null })
+  await save
+  assert.deepEqual(preferences.read(), { view: 'projects', activityOrder: 'last-activity' })
 })

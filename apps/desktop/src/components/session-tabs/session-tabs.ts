@@ -52,3 +52,12 @@ export function closeSessionTab(tabs: SessionTabs, id: string): { tabs: SessionT
 /** The tabs to draw: a deleted Session's tab goes away, the current and the draft's tab stay. */
 export const visibleSessionTabs = (tabs: SessionTabs, exists: (id: string) => boolean) =>
   tabs.ids.filter((id) => id === draftTab || id === tabs.current || exists(id))
+
+/**
+ * Drops the tabs of Sessions that left the list (deleted or archived) unless current, so closing a
+ * tab never selects one and a restored Session does not come back in a tab the user did not reopen.
+ */
+export function pruneSessionTabs(tabs: SessionTabs, exists: (id: string) => boolean): SessionTabs {
+  const ids = visibleSessionTabs(tabs, exists)
+  return ids.length === tabs.ids.length ? tabs : { ...tabs, ids }
+}

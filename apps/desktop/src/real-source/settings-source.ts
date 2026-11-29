@@ -157,6 +157,9 @@ function settingValue(key: Key, values: SettingsState['draft']) {
   }
 }
 
+/** The setting value a write sends; a cleared setting is null. */
+const sentValue = (command: Write['command']) => (command.kind === 'saveSetting' ? command.setting.value : null)
+
 function isKey(key: string): key is Key {
   return (keys as readonly string[]).includes(key)
 }
@@ -270,16 +273,20 @@ export class RealSettings implements SettingsSource {
       detail: { ...previous.detail, ...patch.detail }
     }
     let edited = false
+    let switched = false
     for (const key of keys) {
       if (sameSetting(key, draft, previous)) continue
       this.refusals.delete(key)
       this.withdrawn.delete(key)
       this.edits.set(key, ++this.revision)
       edited = true
+      if (showsSavedOnFailure.has(key)) switched = true
     }
     if (!edited) return
     this.publish({ draft, ...this.saveFeedback(this.writing) })
-    if (!this.uncertain) void this.flush()
+    // A switch never shows a choice it has not sent: changing it while a lost write waits sends
+    // that write again first, as Retry does, then the new choice.
+    if (!this.uncertain || switched) void this.flush()
   }
 
   retry() {
@@ -334,6 +341,19 @@ export class RealSettings implements SettingsSource {
     this.publish({ draft: withSetting(this.state.draft, key, settingValue(key, this.state.committed)) })
   }
 
+  /**
+   * The edit a write's outcome answers: its own, or for a switch a later edit that chose the same
+   * value again (such as turning it back on while its lost write waited).
+   */
+  private answeredEdit({ key, revision, command }: Write): number | undefined {
+    const current = this.edits.get(key)
+    if (current === revision) return current
+    if (current === undefined || !showsSavedOnFailure.has(key)) return undefined
+    return sameSetting(key, withSetting(this.state.draft, key, sentValue(command)), this.state.draft)
+      ? current
+      : undefined
+  }
+
   private nextWrite(): Write | undefined {
     if (this.uncertain) return this.uncertain.write
     for (const [key, revision] of this.edits) {
@@ -376,19 +396,35 @@ export class RealSettings implements SettingsSource {
           }
         } catch (error) {
           if (this.closed) return
-          this.uncertain = { write, error: errorText(error, 'Settings could not be saved.') }
-          // Retry replays this write; until then the switch shows the value last read.
-          if (showsSavedOnFailure.has(key) && this.edits.get(key) === revision) this.showSaved(key)
+          const failure = errorText(error, 'Settings could not be saved.')
+          this.uncertain = { write, error: failure }
+          // Retry replays this write; until then a switch shows the value last read. A switch's
+          // other unsent choice waits for Retry as a refused one does.
+          const answered = this.answeredEdit(write)
+          for (const [pending, current] of [...this.edits]) {
+            if (!showsSavedOnFailure.has(pending)) continue
+            if (pending !== key || current !== answered) {
+              this.withdrawn.set(pending, {
+                revision: current,
+                error: failure,
+                value: settingValue(pending, this.state.draft)
+              })
+              this.edits.delete(pending)
+            } else this.edits.set(key, revision) // the replay answers this edit once the switch shows the saved value
+            this.showSaved(pending)
+          }
           return
         }
-        if (this.edits.get(key) === revision) {
+        const answered = this.answeredEdit(write)
+        if (answered !== undefined) {
           this.edits.delete(key)
           if (receipt.accepted) {
             this.showSaved(key)
           } else {
             const error = receipt.error || 'Settings could not be saved.'
             if (showsSavedOnFailure.has(key)) {
-              this.withdrawn.set(key, { revision, error, value: settingValue(key, this.state.draft) })
+              // The switch may already show the saved value after a lost attempt; Retry sends what was refused.
+              this.withdrawn.set(key, { revision: answered, error, value: sentValue(command) })
               this.showSaved(key)
             } else this.refusals.set(key, { revision, error })
           }
