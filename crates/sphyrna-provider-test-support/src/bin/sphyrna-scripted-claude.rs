@@ -791,7 +791,21 @@ impl Peer {
                 self.finished = true;
             }
             Scenario::ResultOnly => {
-                if self.directory.join("aborted-result").exists() {
+                if self.directory.join("hosted-tool").exists() {
+                    for event in [
+                        json!({"type":"message_start","message":{"id":"m1"}}),
+                        json!({"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s1","name":"advisor","input":{}}}),
+                        json!({"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}),
+                        json!({"type":"content_block_stop","index":0}),
+                        json!({"type":"content_block_start","index":1,"content_block":{"type":"redacted_thinking","data":"opaque"}}),
+                        json!({"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","estimated_tokens":4}}),
+                        json!({"type":"content_block_stop","index":1}),
+                        json!({"type":"message_stop"}),
+                    ] {
+                        stream(&self.session, event)?;
+                    }
+                    result(&self.session, &self.options.model, "Checked.")?;
+                } else if self.directory.join("aborted-result").exists() {
                     send(json!({"type":"result","subtype":"success","is_error":false,
                         "terminal_reason":"aborted_streaming","session_id":self.session,"result":""}))?;
                 } else {

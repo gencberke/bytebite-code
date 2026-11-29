@@ -95,8 +95,11 @@ impl Streams {
                 let delta = &event["delta"];
                 let (item_kind, field, expected) = match delta["type"].as_str() {
                     Some("text_delta") => (ItemKind::AssistantMessage, "text", "text"),
+                    Some("thinking_delta") if kind == "redacted_thinking" => return Ok(()),
                     Some("thinking_delta") => (ItemKind::Reasoning, "thinking", "thinking"),
-                    Some("input_json_delta") if kind != "tool_use" => {
+                    Some("input_json_delta")
+                        if !matches!(kind.as_str(), "tool_use" | "server_tool_use") =>
+                    {
                         return Err("Claude tool input delta has wrong block type".into());
                     }
                     Some("signature_delta") if kind != "thinking" => {

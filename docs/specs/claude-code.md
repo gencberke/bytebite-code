@@ -242,6 +242,7 @@ stored headers without this optional field remain readable.
 | `claude --version`, read before launch | `VersionDetected` (version) |
 | Fully verified `system/init` | `ModelResolved`; first Turn also emits `ConversationConfirmed` |
 | `stream_event` text delta | `ItemDelta`; the complete `assistant` text block gives a completed `ItemUpdated` without duplicating streamed text |
+| Hosted tool input and redacted thinking | Accept hosted tool JSON deltas and ignore redacted thinking deltas. Neither creates a partial text Item. |
 | Thinking, tool use, tool result, subagent messages (`parent_tool_use_id`) | `ItemDelta`, `ItemUpdated`. Thinking may arrive with empty text and only a signature (observed); an empty thinking block creates no visible Item. |
 | An errored tool result for a tool use whose approval the user denied in Sphyrna | The matching tool Item completes as declined with the provider's output. |
 | A tool result that Claude Code itself rejected (for example `Blocked: standalone sleep …`) | The tool Item completes as failed with that text; no Request is created (observed). |

@@ -1326,6 +1326,25 @@ fn assistant_texts(events: &[ProviderEvent]) -> Vec<(String, bool)> {
 }
 
 #[tokio::test]
+async fn a_hosted_tool_input_delta_allows_the_turn_to_complete() {
+    let f = Fixture::new("result-only");
+    std::fs::write(f.root.join("hosted-tool"), "").unwrap();
+    let (_controls, mut events, task) = f.start();
+    task.await.unwrap().unwrap();
+    let seen = until_terminal(&mut events).await;
+    assert!(
+        matches!(
+            seen.last(),
+            Some(ProviderEvent::Terminal {
+                outcome: Outcome::Completed
+            })
+        ),
+        "{seen:?}"
+    );
+    assert_eq!(assistant_texts(&seen), [("Checked.".into(), true)]);
+}
+
+#[tokio::test]
 async fn a_reply_carried_only_by_the_result_is_shown_once() {
     let f = Fixture::new("result-only");
     let (_controls, mut events, task) = f.start();
