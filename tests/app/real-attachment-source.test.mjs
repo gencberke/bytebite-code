@@ -268,7 +268,11 @@ const heldThumbnails = () => {
     made,
     revoked,
     thumbnails: {
-      create: (content) => new Promise((resolve, reject) => made.push({ id: content.attachment.id, resolve, reject })),
+      // A held File is named; an image read back from the engine is its data URL.
+      create: (image) =>
+        new Promise((resolve, reject) =>
+          made.push({ id: typeof image === 'string' ? image : image.name, image, resolve, reject })
+        ),
       revoke: (url) => revoked.push(url)
     }
   }
@@ -276,7 +280,7 @@ const heldThumbnails = () => {
 
 test('ready draft images get one thumbnail each, in place, and release it when removed or sent', async () => {
   const held = heldThumbnails()
-  const { source, calls } = fixture({ prepare: async (_owner, input) => preparedFor(input) }, held.thumbnails)
+  const { source } = fixture({ prepare: async (_owner, input) => preparedFor(input) }, held.thumbnails)
   const { ids } = source.files(session, 'paste', [shot('first.png'), text, shot('second.png')])
   await setImmediate()
   const names = () => source.draft(session).map((item) => item.name)
@@ -292,25 +296,18 @@ test('ready draft images get one thumbnail each, in place, and release it when r
   // One prepared image is decoded at a time, and only images ask for one.
   assert.deepEqual(
     held.made.map((item) => item.id),
-    ['host-first.png']
+    ['first.png']
   )
   held.made[0].resolve('blob:first')
   await setImmediate()
   assert.deepEqual(
     held.made.map((item) => item.id),
-    ['host-first.png', 'host-second.png']
+    ['first.png', 'second.png']
   )
   held.made[1].resolve('blob:second')
   await setImmediate()
   assert.deepEqual(names(), ['first.png', text.name, 'second.png'])
   assert.deepEqual(pictures(), ['blob:first', undefined, 'blob:second'])
-  assert.deepEqual(
-    calls.filter(([kind]) => kind === 'draft'),
-    [
-      ['draft', session.id, 'host-first.png'],
-      ['draft', session.id, 'host-second.png']
-    ]
-  )
 
   // Later changes to the draft reuse the thumbnails rather than making them again.
   source.files(session, 'paste', [text])
@@ -325,6 +322,38 @@ test('ready draft images get one thumbnail each, in place, and release it when r
   assert.deepEqual(held.revoked, ['blob:first', 'blob:second'])
   source.close()
   assert.deepEqual(held.revoked, ['blob:first', 'blob:second'])
+})
+
+test('a pasted image the renderer holds makes its thumbnail without an engine read', async () => {
+  const held = heldThumbnails()
+  const { source, calls } = fixture(
+    {
+      // The engine may store an image other than the one pasted; that one is read back once.
+      prepare: async (_owner, input) =>
+        input.name === 'converted.png' ? { ...preparedFor(input), sizeBytes: 99 } : preparedFor(input),
+      readDraft: async (owner, identifier) => {
+        calls.push(['draft', owner, identifier])
+        return {
+          attachment: { ...preparedFor({ name: 'converted.png' }), sizeBytes: 99 },
+          dataBase64: 'iVBORw0K',
+          textPreview: null
+        }
+      }
+    },
+    held.thumbnails
+  )
+  const pasted = shot('pasted.png')
+  source.files(session, 'paste', [pasted, shot('converted.png')])
+  await setImmediate()
+  assert.equal(held.made[0].image, pasted, 'the held File is the thumbnail source')
+  held.made[0].resolve('blob:pasted')
+  await setImmediate()
+  assert.equal(held.made[1].image, 'data:image/png;base64,iVBORw0K')
+  assert.deepEqual(
+    calls.filter(([kind]) => kind === 'draft'),
+    [['draft', session.id, 'host-converted.png']]
+  )
+  source.close()
 })
 
 test('a failed or unfinished thumbnail keeps the icon, sends the images in order and is released after Send', async () => {
