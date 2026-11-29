@@ -82,9 +82,9 @@ Renderer reload restores the same state and continues streaming without relaunch
   changed leaves that state untrusted: from then on every command is refused
   with "An internal error stopped the engine; restart the application to
   continue." Quit still stops and reaps owned work, and writes nothing more.
-- Closing a macOS window is not assumed to quit the application. D-11 background
-  window-close behavior belongs to its later domain; current lifetime acceptance
-  uses explicit Quit/relaunch.
+- Closing a macOS window is not assumed to quit the application. Closing the
+  last window follows [window close and Quit](window-close-and-quit.md) (D-11);
+  current lifetime acceptance uses explicit Quit/relaunch.
 
 ## Acceptance obligations
 

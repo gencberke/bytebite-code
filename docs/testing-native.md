@@ -237,6 +237,16 @@ Quit Sphyrna through the native application menu during a running Codex Turn. Th
 visible macOS test session and permission for native keyboard or Accessibility
 input respectively. Routine teardown uses an acceptance-only shutdown command.
 
+`pnpm test:native --codex --case C7-window-close` ([GEN-76](https://linear.app/gencberke/issue/GEN-76))
+starts a scripted streamed Codex Turn, presses the window's own close button
+through Accessibility and checks that the host keeps running with no window on
+screen while the same provider streams the later chunks and the Turn completes
+(read from the hidden page's DOM). It then clicks the host's Dock tile, checks
+that the same window shows the same Session with no new provider process, and
+quits through AppKit's terminate (the quit request Dock Quit sends), observing
+the host's terminate hook before the owned processes and host exit. It needs a
+visible macOS session with Accessibility access, and has not been run yet.
+
 `pnpm test:native --ui-parity --case appearance` checks the Full default, the
 stationary working ring, the elapsed-time label in System, Full and Reduced, and the saved choice after
 Quit and restart. The native Motion run with macOS Reduce motion on is recorded
