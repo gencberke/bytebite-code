@@ -9,6 +9,7 @@ pub struct Streams {
     messages: HashMap<Option<String>, Message>,
     finished: HashMap<(Option<String>, String), Message>,
     root_text_delta: Option<String>,
+    final_root_reply_delivered: bool,
 }
 struct Message {
     id: String,
@@ -22,7 +23,17 @@ impl Streams {
         self.root_text_delta.as_deref()
     }
 
-    pub fn finish_root_text(&mut self, reference: &str) {
+    pub fn final_root_reply_delivered(&self) -> bool {
+        self.final_root_reply_delivered
+    }
+
+    pub fn root_tool_started(&mut self) {
+        self.final_root_reply_delivered = false;
+        self.root_text_delta = None;
+    }
+
+    pub fn finish_root_text(&mut self, reference: &str, text: &str) {
+        self.final_root_reply_delivered |= !text.trim().is_empty();
         if self.root_text_delta.as_deref() == Some(reference) {
             self.root_text_delta = None;
         }
@@ -79,6 +90,9 @@ impl Streams {
                 }
                 message.blocks.insert(index, kind.into());
                 message.kinds.insert(index, kind.into());
+                if parent.is_none() && matches!(kind, "tool_use" | "server_tool_use") {
+                    self.root_tool_started();
+                }
             }
             Some("content_block_delta") => {
                 let message = self

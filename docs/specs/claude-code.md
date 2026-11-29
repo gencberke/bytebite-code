@@ -256,7 +256,7 @@ stored headers without this optional field remain readable.
 | Matching provider tool result, or a matching successful Turn result for MCP consent, after response submission | `RequestResolved` |
 | Provider explicitly withdraws the request | `RequestCancelled` |
 | `result` | `Terminal` (completed, interrupted or failed). Frames after `result` (observed: `system/task_summary`) are drained and ignored. See [result correlation](#result-correlation). |
-| Successful `result` without a completed root reply | Result text completes the last unfinished root text Item when present, or creates one assistant message. An empty result or a local command summary appears as a notice. A result with an explicit abort or failure reason retains that outcome even when the envelope claims success. |
+| Successful `result` without a completed final root reply | Result text completes the last unfinished root text Item when present, or creates one assistant message. Text preceding a root tool call is progress. A result-only answer after that call appears once, as does a final reply already delivered by the assistant. An empty result or a local command summary appears as a notice. A result with an explicit abort or failure reason retains that outcome even when the envelope claims success. |
 | `system/api_retry`, `permission_denied`, `rate_limit_event`, `status`, `thinking_tokens`, `task_summary`, `post_turn_summary`, `ui_invalidate`, unknown frames | Ignored or shown as notices where useful; an unknown blocking request fails the Turn explicitly. |
 
 | Engine control | Native action |

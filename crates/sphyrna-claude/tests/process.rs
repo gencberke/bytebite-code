@@ -1366,6 +1366,22 @@ async fn a_reply_carried_only_by_the_result_is_shown_once() {
 }
 
 #[tokio::test]
+async fn a_result_only_answer_survives_an_intervening_root_tool() {
+    let f = Fixture::new("result-only");
+    std::fs::write(f.root.join("result-after-tool"), "").unwrap();
+    let (_controls, mut events, task) = f.start();
+    let seen = until_terminal(&mut events).await;
+    assert_eq!(
+        assistant_texts(&seen),
+        [
+            ("I'll check".into(), true),
+            ("There are 12 records.".into(), true)
+        ]
+    );
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn a_streamed_reply_is_not_repeated_from_the_result() {
     let f = Fixture::new("text");
     let (_controls, mut events, task) = f.start();

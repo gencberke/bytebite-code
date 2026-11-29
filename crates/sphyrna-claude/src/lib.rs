@@ -1020,8 +1020,6 @@ async fn read_turn(
             model: resolved.into(),
         });
     }
-    // Whether a completed root reply reached the Turn; streaming alone is provisional.
-    let mut answered = false;
     let mut verified = autonomous;
     let mut pending = request::Requests::new();
     let mut submitted: HashMap<String, request::Submitted> = HashMap::new();
@@ -1266,6 +1264,7 @@ async fn read_turn(
                             detail: None,
                         }
                     };
+                    let answered = streams.final_root_reply_delivered();
                     let unfinished = streams.unfinished_root_text();
                     if completed && (!answered || unfinished.is_some()) {
                         let (item_kind, text) = match prompt_result::reply(&frame) {
@@ -1375,7 +1374,6 @@ async fn read_turn(
                         pending.clear();
                         submitted.clear();
                         streams = stream::Streams::default();
-                        answered = false;
                         usage =
                             turn_progress::Usage::new(context_windows.clone(), &selection.model);
                         tasks = turn_progress::Tasks::default();
@@ -1529,12 +1527,19 @@ async fn read_turn(
                             let _ = events.send(event);
                         }
                         for (reference, block) in references.into_iter().zip(content) {
+                            if root
+                                && matches!(
+                                    block["type"].as_str(),
+                                    Some("tool_use" | "server_tool_use")
+                                )
+                            {
+                                streams.root_tool_started();
+                            }
                             match block["type"].as_str() {
                                 Some("text") => {
                                     let text = block["text"].as_str().unwrap_or("");
                                     if root {
-                                        answered |= !text.trim().is_empty();
-                                        streams.finish_root_text(&reference);
+                                        streams.finish_root_text(&reference, text);
                                     }
                                     let _ = events.send(ProviderEvent::ItemUpdated {
                                         completed: true,

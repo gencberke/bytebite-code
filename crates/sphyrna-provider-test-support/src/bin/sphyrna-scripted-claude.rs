@@ -805,6 +805,18 @@ impl Peer {
                         stream(&self.session, event)?;
                     }
                     result(&self.session, &self.options.model, "Checked.")?;
+                } else if self.directory.join("result-after-tool").exists() {
+                    send(
+                        json!({"type":"assistant","uuid":"records-snapshot","session_id":self.session,
+                        "parent_tool_use_id":null,"message":{"id":MESSAGE,"content":[
+                            {"type":"text","text":"I'll check"},
+                            {"type":"tool_use","id":TOOL,"name":"Read","input":{"file_path":"records"}}]}}),
+                    )?;
+                    send(
+                        json!({"type":"user","session_id":self.session,"parent_tool_use_id":null,
+                        "message":{"content":[{"type":"tool_result","tool_use_id":TOOL,"content":"12"}]}}),
+                    )?;
+                    result(&self.session, &self.options.model, "There are 12 records.")?;
                 } else if self.directory.join("aborted-result").exists() {
                     send(json!({"type":"result","subtype":"success","is_error":false,
                         "terminal_reason":"aborted_streaming","session_id":self.session,"result":""}))?;
