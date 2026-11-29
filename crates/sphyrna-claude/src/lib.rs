@@ -1250,6 +1250,7 @@ async fn read_turn(
                             .map(|e| {
                                 e.iter()
                                     .filter_map(Value::as_str)
+                                    .filter(|text| !text.trim().is_empty())
                                     .collect::<Vec<_>>()
                                     .join("; ")
                             })

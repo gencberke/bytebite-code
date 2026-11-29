@@ -120,7 +120,7 @@ pub fn interrupted(result: &Value) -> bool {
 }
 
 /// Some provider failures arrive in a success envelope without is_error.
-pub fn failure(result: &Value) -> Option<&'static str> {
+pub fn failure(result: &Value) -> Option<&str> {
     match result["terminal_reason"].as_str() {
         Some("api_error") => Some("Claude stopped after an API error"),
         Some("budget_exhausted") => Some("Claude exhausted the Turn's token budget"),
@@ -135,7 +135,12 @@ pub fn failure(result: &Value) -> Option<&'static str> {
             | "rapid_refill_breaker"
             | "image_error"
             | "model_error",
-        ) => Some("Claude could not complete the Turn"),
+        ) => Some(
+            result["result"]
+                .as_str()
+                .filter(|text| !text.trim().is_empty())
+                .unwrap_or("Claude could not complete the Turn"),
+        ),
         _ if matches!(result["api_error_status"].as_u64(), Some(429 | 529)) => {
             Some("Claude hit an API rate or capacity limit")
         }

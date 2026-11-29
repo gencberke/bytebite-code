@@ -350,6 +350,7 @@ labels.
 | Malformed or oversized frame | Protocol error; Turn fails; process cleaned up. Frame limit as for Codex. |
 | Process exits without `result` | Turn fails ("ended without a result"); pending Requests expire. This holds when a descendant keeps the output open: the Turn fails about a second after the Claude process exits. |
 | App quits or crashes mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable. Claude Code leaves that Turn unfinished in its transcript. |
+| Model failure | Show the provider error list or nonempty diagnostic from the result. Use a generic failure message when Claude supplies neither. |
 | Conversation missing on resume | Observed: exit 1, `No conversation found with session ID`, an error `result`. Failed Turn, text kept, no replacement. |
 | Workspace deleted mid-Turn | The provider warns and shell commands fail; the adapter shows the warning; the Turn settles from `result`. |
 | Usage | The engine records reported root usage and context under [Turn progress](turn-progress.md). The adapter only accepts final result totals for the first Turn of a fresh conversation. Follow-ups use usage attributed to that Turn’s own assistant messages. Desktop display and native verification are pending. |

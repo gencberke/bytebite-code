@@ -1472,6 +1472,22 @@ async fn an_empty_success_is_visible_and_an_abort_is_not_success() {
 }
 
 #[tokio::test]
+async fn a_model_error_retains_the_provider_diagnostic() {
+    let f = Fixture::new("result-only");
+    std::fs::write(f.root.join("model-error"), "").unwrap();
+    let (_controls, mut events, task) = f.start();
+    let seen = until_terminal(&mut events).await;
+    assert!(
+        matches!(seen.last(), Some(ProviderEvent::Terminal {
+        outcome: Outcome::Failed { message, .. }
+    }) if message == "The selected model could not read this attachment."),
+        "{seen:?}"
+    );
+    assert!(assistant_texts(&seen).is_empty());
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn a_result_for_another_conversation_fails_the_turn() {
     let f = Fixture::new("foreign-session");
     let (_controls, mut events, task) = f.start();

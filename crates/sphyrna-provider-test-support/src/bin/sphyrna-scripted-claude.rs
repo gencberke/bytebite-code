@@ -836,6 +836,12 @@ impl Peer {
                         "message":{"content":[{"type":"tool_result","tool_use_id":TOOL,"content":"12"}]}}),
                     )?;
                     result(&self.session, &self.options.model, "There are 12 records.")?;
+                } else if self.directory.join("model-error").exists() {
+                    send(
+                        json!({"type":"result","subtype":"error_during_execution","is_error":true,
+                        "session_id":self.session,"terminal_reason":"model_error",
+                        "result":"The selected model could not read this attachment."}),
+                    )?;
                 } else if self.directory.join("aborted-result").exists() {
                     send(json!({"type":"result","subtype":"success","is_error":false,
                         "terminal_reason":"aborted_streaming","session_id":self.session,"result":""}))?;
