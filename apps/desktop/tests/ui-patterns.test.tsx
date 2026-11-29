@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
+})
 
 test('UI SDK switch pattern checks the application settings control', async (t) => {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
