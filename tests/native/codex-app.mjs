@@ -39,7 +39,10 @@ export const modelPickerSelector = '[data-slot="composer"] button[aria-label^="M
 /** Open model search from either the current model's options or a catalog with no settings. */
 export async function showModelList(browser) {
   const search = browser.$('input[placeholder="Search models"]')
-  if (!(await search.isExisting())) await browser.$('button[aria-label^="Change model, "]').click()
+  const change = browser.$('button[aria-label^="Change model, "]')
+  // The picker may still be opening; wait for whichever view it opens on before choosing.
+  await until(async () => (await search.isExisting()) || (await change.isExisting()), 'model picker opened')
+  if (!(await search.isExisting())) await change.click()
   await search.waitForDisplayed()
   return search
 }
