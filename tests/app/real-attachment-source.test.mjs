@@ -219,8 +219,8 @@ test('an attached queue entry keeps captured settings and never uses the steerin
       },
       workControl: partialWire({
         read: () => partialWire({ sessions: { [session.id]: { next: { selection: next } } } }),
-        steer: () => assert.fail('attached input cannot steer'),
-        enqueue: () => assert.fail('attached input requires its own admission command')
+        steerCommand: () => assert.fail('attached input cannot steer'),
+        queueCommand: () => assert.fail('attached input requires its own admission command')
       })
     },
     () => ({

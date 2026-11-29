@@ -272,6 +272,59 @@ for (const mode of /** @type {ComposerSendMode[]} */ (['send', 'queue', 'steer']
   }
 }
 
+// After the first dispatch the engine may be steering that very message, or the catalog
+// may be checking, so work control could not build the command again; the saved one is sent.
+for (const [mode, change] of /** @type {const} */ ([
+  ['steer', 'the engine is submitting the steer'],
+  ['queue', 'the model catalog is checking']
+])) {
+  test(`a ${mode} sent before a reload while ${change} is delivered once`, async (t) => {
+    const values = keepStorage(t)
+    const engine = startEngine({ sessions: [session] })
+    engine.holdReply = () => engine.dispatched.length === 1
+    const context = () => ({ target, turnId: 't1', block: { kind: 'turn-working' } })
+    const first = await composerFor(engine, context)
+    first.flow.setDraft('Check the failing test')
+    void first.flow.send(mode, 't1')
+    await setImmediate()
+    assert.equal(engine.messages.length, 1)
+    first.close()
+
+    if (mode === 'steer')
+      engine.snapshot.sessions = [
+        {
+          ...session,
+          latestSteer: {
+            commandId: engine.dispatched[0].commandId,
+            queueMessageId: null,
+            turnId: 't1',
+            itemId: null,
+            text: 'Check the failing test',
+            status: 'submitting',
+            reason: null
+          }
+        }
+      ]
+    else engine.snapshot.providerChecks = [{ ...check('default', 'Codex'), checking: true }, check('other', 'Claude')]
+    connectTransport(engine)
+    const second = await composerFor(engine, context)
+    try {
+      await second.flow.send(mode, 't1')
+      assert.equal(engine.dispatched.length, 2)
+      assert.deepEqual(engine.dispatched[1], engine.dispatched[0])
+      assert.equal(engine.messages.length, 1)
+      assert.equal(second.flow.status().error, undefined)
+      assert.equal(second.flow.readDraft(), '')
+      assert.deepEqual(
+        [...values.keys()].filter((key) => key.startsWith('sphyrna.composerPending')),
+        []
+      )
+    } finally {
+      second.close()
+    }
+  })
+}
+
 test('an edited draft restored after a reload is a new message', async (t) => {
   keepStorage(t)
   const engine = startEngine({ sessions: [session] })

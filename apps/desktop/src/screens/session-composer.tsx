@@ -113,7 +113,7 @@ export function ComposerPane({
   const { sendMode, alternateMode } = followUpModes(
     followUp,
     queueMode,
-    !attached.length && !!workSource?.steer && canSteerTurn(control, turn)
+    !attached.length && !!workSource?.steerCommand && canSteerTurn(control, turn)
   )
   const block = shownBlock(view.block, !!control, queueMode)
   const selection = control?.next.selection ?? (selected ? session?.latestModelSelection : setup?.selection)

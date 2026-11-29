@@ -49,11 +49,8 @@ type ComposerContext = {
  */
 type UnconfirmedSend = {
   commandId: string
-  /**
-   * The exact command, once known. Work control builds a queue or steer command itself,
-   * so until its dispatch fails only its id, text and Turn are known.
-   */
-  command?: Command
+  /** The exact command dispatched; sending again submits it unchanged. */
+  command: Command
   /** The action the user chose; only the same action resends this command. */
   mode: ComposerSendMode
   text: string
@@ -88,7 +85,7 @@ export class ComposerFlow {
       const attempts = new Map<ComposerSendMode, UnconfirmedSend>()
       if (Array.isArray(saved))
         for (const pending of saved as UnconfirmedSend[])
-          if (typeof pending?.commandId === 'string' && typeof pending.text === 'string')
+          if (typeof pending?.commandId === 'string' && typeof pending.text === 'string' && pending.command)
             attempts.set(pending.mode, pending)
       if (attempts.size) this.unconfirmed.set(key, attempts)
     }
@@ -299,7 +296,7 @@ export class ComposerFlow {
       fail('Work control is unavailable for this Session.')
       return
     }
-    if (mode === 'steer' && (!work?.steer || !steerTurnId)) {
+    if (mode === 'steer' && (!work?.steerCommand || !steerTurnId)) {
       fail('Steering is unavailable for this Session.')
       return
     }
@@ -335,7 +332,7 @@ export class ComposerFlow {
       let receipt: CommandReceipt
       const commandId = this.source.commandId()
       // Saved before dispatch: a reload while the receipt is outstanding keeps the command id.
-      const dispatching = (command?: Command, consumeIds?: string[]) => {
+      const dispatching = (command: Command, consumeIds?: string[]) => {
         const pending: UnconfirmedSend = {
           commandId,
           command,
@@ -386,10 +383,16 @@ export class ComposerFlow {
         pending = dispatching(command, prepared.clientIds)
         receipt = await (launch ? launch(command, canSubmitDraft ?? (() => true)) : this.source.submit(command))
       } else if (selected && mode !== 'send' && work) {
-        pending = dispatching()
-        receipt = await (mode === 'steer'
-          ? work.steer!(selected, text, commandId, steerTurnId!)
-          : work.enqueue(selected, text, commandId))
+        // Built before dispatch, so a resend repeats this command even when steering or
+        // the next model is unavailable by then. A local refusal dispatches nothing.
+        const built =
+          mode === 'steer'
+            ? work.steerCommand!(selected, text, commandId, steerTurnId!)
+            : work.queueCommand(selected, text, commandId)
+        if ('command' in built) {
+          pending = dispatching(built.command)
+          receipt = await this.source.submit(built.command)
+        } else receipt = built.refused
       } else {
         const message = selected
           ? ({ kind: 'sendMessage', commandId, sessionId: selected, text } as const)
@@ -459,7 +462,7 @@ export class ComposerFlow {
     const capturedText = this.state.drafts[key]
     this.patch(key, { sending: true, error: undefined })
     try {
-      const receipt = await this.dispatchAgain(unconfirmed, context.target)
+      const receipt = await this.source.submit(unconfirmed.command)
       this.forget(key, unconfirmed)
       this.settle(receipt, context, capturedText, unconfirmed.consumeIds)
     } catch (error) {
@@ -472,17 +475,6 @@ export class ComposerFlow {
       // A Session removed meanwhile keeps no state.
       if (key in this.state.targets) this.patch(key, { sending: false })
     }
-  }
-
-  /** The saved command, or a queue or steer whose dispatch never reported back, under its original id. */
-  private dispatchAgain({ command, commandId, mode, text, steerTurnId }: UnconfirmedSend, target: AttachmentTarget) {
-    if (command) return this.source.submit(command)
-    const work = this.source.workControl
-    if (target.kind !== 'session' || !work)
-      return Promise.reject(new Error('Work control is unavailable for this Session.'))
-    if (mode !== 'steer') return work.enqueue(target.id, text, commandId)
-    if (!work.steer || !steerTurnId) return Promise.reject(new Error('Steering is unavailable for this Session.'))
-    return work.steer(target.id, text, commandId, steerTurnId)
   }
 
   private settle(

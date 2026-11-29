@@ -1,4 +1,10 @@
-import type { CommandReceipt, MessageAttachment, ModelSelection, WorkModeCatalog } from '../generated/contracts'
+import type {
+  Command,
+  CommandReceipt,
+  MessageAttachment,
+  ModelSelection,
+  WorkModeCatalog
+} from '../generated/contracts'
 
 // Supported configuration inputs; each provider supplies its allowed mode catalog.
 export type WorkOptions = {
@@ -53,15 +59,21 @@ export function workTargetKey(sessionId?: string | null): string {
 export function isConfiguring(state: WorkControlState | undefined, sessionId?: string | null): boolean {
   return !!state?.configuring?.[workTargetKey(sessionId)]
 }
+/** A command ready to dispatch, or the receipt of a local refusal that dispatched nothing. */
+export type BuiltCommand = { command: Command } | { refused: CommandReceipt }
 export interface WorkControlSource {
   canConfigureSelection?: boolean
   read(): WorkControlState
   subscribe(listener: () => void): () => void
   configureDraft?(patch: Partial<WorkModes>, commandId: string): Promise<CommandReceipt>
   configure?(sessionId: string, patch: Partial<WorkOptions>, commandId: string): Promise<CommandReceipt>
+  /** The queue command for `text` under the next model, built without dispatching it. */
+  queueCommand(sessionId: string, text: string, commandId: string): BuiltCommand
   enqueue(sessionId: string, text: string, commandId: string): Promise<CommandReceipt>
   remove(sessionId: string, messageId: string, commandId: string): Promise<CommandReceipt>
   resume(sessionId: string, commandId: string): Promise<CommandReceipt>
+  /** The steer command for `text`, built without dispatching it. */
+  steerCommand?(sessionId: string, text: string, commandId: string, expectedTurnId: string): BuiltCommand
   steer?(sessionId: string, text: string, commandId: string, expectedTurnId: string): Promise<CommandReceipt>
   steerQueued?(sessionId: string, messageId: string, commandId: string, expectedTurnId: string): Promise<CommandReceipt>
 }
