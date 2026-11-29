@@ -409,8 +409,14 @@ async function interrupted(app, scenario) {
     await evidence(app, 'reopened', after)
     assert.equal(after.turns.length, 1)
     assert.equal(after.turns[0].status, 'interrupted')
-    await app.browser.$('[data-slot="history-recovery"]').$('button=Continue').waitForDisplayed()
-    assert.equal(await app.browser.$('[aria-label="Approval request"]').isDisplayed(), false)
+    // A Quit prevents a restart continuation offer (session-continuation spec); the composer
+    // is the way on, and the lost approval is a receipt, not a live card.
+    assert.equal(await app.browser.$('[data-slot="history-recovery"]').isExisting(), false)
+    assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
+    assert.equal(after.requests?.every((r) => r.status !== 'pending') ?? true, true)
+    await app.send('Reply AFTER. No tools.')
+    await end(app, 2)
+    await evidence(app, 'after-restart', inspect(app).history.sessions[0])
     return
   }
   if (scenario === 'crash') {
@@ -514,9 +520,12 @@ async function concurrent(app) {
   await app.send(prompt)
   await readyWork(app)
   const first = (await app.identity()).session
+  const chip = () => app.browser.$('button[aria-label^="Model and options"]').getText()
+  const chosen = await chip()
   await app.newSession()
   await app.chooseProject(basename(app.workspace))
-  await app.setup()
+  // The new Session starts on the model and effort already chosen; setup would reopen the picker.
+  if ((await chip()) !== chosen) await app.setup()
   await app.send(prompt)
   await readyWork(app)
   const second = (await app.identity()).session
