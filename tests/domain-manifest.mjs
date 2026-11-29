@@ -128,6 +128,7 @@ export const DOMAINS = [
       'apps/desktop/tests/model-labels.test.ts',
       'apps/desktop/tests/session-screen-render.test.tsx',
       'apps/desktop/tests/session-sidebar.test.tsx',
+      'apps/desktop/tests/session-archive.test.tsx',
       'apps/desktop/tests/session-tabs.test.tsx',
       'apps/desktop/tests/session-working-after-write-failure.test.tsx',
       'apps/desktop/tests/new-session-launch.test.tsx',
