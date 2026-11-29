@@ -413,11 +413,29 @@ impl Engine {
                     &sender,
                 );
                 tokio::pin!(drive);
+                // Keep the event receiver alive if polling the adapter unwinds.
+                let guarded = std::future::poll_fn(|cx| {
+                    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        drive.as_mut().poll(cx)
+                    })) {
+                        Ok(poll) => poll.map(Ok),
+                        Err(panic) => std::task::Poll::Ready(Err(panic)),
+                    }
+                });
+                tokio::pin!(guarded);
                 loop {
                     tokio::select! {
                         biased;
                         Some(event) = receiver.recv() => ingest(event, true),
-                        end = &mut drive => break end,
+                        result = &mut guarded => match result {
+                            Ok(end) => break end,
+                            Err(panic) => {
+                                while let Ok(event) = receiver.try_recv() {
+                                    ingest(event, true);
+                                }
+                                std::panic::resume_unwind(panic);
+                            }
+                        },
                     }
                 }
             };
@@ -780,6 +798,7 @@ impl Engine {
                 attachment.queue_waits_for_tasks = false;
                 if idle {
                     attachment.quiet_since = Some((Instant::now(), sequence));
+                    attachment.wake.notify_one();
                 }
             }
             if idle && !pinned && (attachment.stale || attachment.identity.is_none()) {

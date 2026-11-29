@@ -2,7 +2,7 @@ use super::admission::{AdmissionPath, AdmissionVerdict, CheckedStart, Obstacle};
 use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
 use super::{
     AdmissionFences, AdmissionResult, Effect, Engine, Inner, PreparedVersion, State,
-    StoreRuntimeRegistry, attachments, directory_identity, now, provider_checks, steering,
+    StoreRuntimeRegistry, attachments, now, provider_checks, steering,
 };
 use sphyrna_contracts::{CommandReceipt, EntityUpdate, TurnStatus};
 use sphyrna_provider::RuntimeRegistry;
@@ -199,7 +199,7 @@ impl Engine {
                 hook();
             }
         }
-        let (entry_id, fences, provider_instance, provider, admission) = {
+        let (entry_id, fences, workspace, provider_instance, provider, admission) = {
             let Ok(mut state) = inner.lock_state() else {
                 return;
             };
@@ -227,13 +227,22 @@ impl Engine {
                 return;
             };
             let entry_id = entry.id.clone();
+            if state.admissions.values().any(|admission| {
+                !*admission.cancel.borrow()
+                    && admission
+                        .queued
+                        .as_ref()
+                        .is_some_and(|(session, head)| session == &session_id && head == &entry_id)
+            }) {
+                return;
+            }
             let provider_instance = session.detail.provider_instance.clone();
             let workspace = PathBuf::from(&session.detail.workspace);
             let obstacle = if let Err(message) = state.admit_while_updating(&provider_instance) {
                 Some(Obstacle::ProviderUpdating(message))
             } else if state
                 .providers
-                .for_saved_session(&session.summary)
+                .adapter(&session.detail.provider_instance)
                 .is_none()
             {
                 Some(Obstacle::ProviderInstanceUnavailable)
@@ -251,7 +260,7 @@ impl Engine {
                 );
                 return;
             }
-            let Some(owner) = state.providers.for_saved_session(&session.summary) else {
+            let Some(owner) = state.providers.adapter(&session.detail.provider_instance) else {
                 return;
             };
             let unavailable = if entry
@@ -261,8 +270,6 @@ impl Engine {
                 && !owner.descriptor().capabilities.attachments
             {
                 Some("The original provider cannot send the queued attachments.".into())
-            } else if !directory_identity::directory_unchanged(&workspace) {
-                Some("The Session workspace no longer exists or has changed".into())
             } else {
                 None
             };
@@ -295,11 +302,19 @@ impl Engine {
                 &mut state,
                 engine.clone(),
                 provider.clone(),
-                workspace,
+                workspace.clone(),
                 Some(registry),
+                Some(&session_id),
                 Some((session_id.clone(), entry_id.clone())),
             );
-            (entry_id, fences, provider_instance, provider, admission)
+            (
+                entry_id,
+                fences,
+                workspace,
+                provider_instance,
+                provider,
+                admission,
+            )
         };
         // A slow provider check must not keep the engine's store ownership alive
         // after shutdown. Reacquire the engine only after the check returns.
@@ -323,7 +338,9 @@ impl Engine {
             Self(inner).start_queued_prepared(
                 session_id,
                 entry_id,
+                guard.as_ref(),
                 PreparedVersion {
+                    workspace,
                     model_selection: None,
                     work_modes: None,
                     fences,
@@ -365,6 +382,7 @@ impl Engine {
         &self,
         session_id: String,
         entry_id: String,
+        guard: Option<&super::AdmissionGuard>,
         prepared: PreparedVersion,
     ) {
         let PreparedVersion {
@@ -377,6 +395,13 @@ impl Engine {
         let Ok(mut state) = self.0.lock_state() else {
             return;
         };
+        if let Some(admission) = guard.and_then(|guard| state.admissions.get_mut(&guard.id)) {
+            // A later kick may retry a waiting head after this verdict.
+            admission.queued = None;
+            if *admission.cancel.borrow() {
+                return;
+            }
+        }
         let Some(session) = state.sessions.get(&session_id) else {
             return;
         };
@@ -404,6 +429,16 @@ impl Engine {
             return;
         }
         let workspace = PathBuf::from(&session.detail.workspace);
+        if workspace != prepared.workspace {
+            self.hold_queue_head(
+                &mut state,
+                &session_id,
+                AdmissionVerdict::Pause(
+                    "The Session workspace no longer exists or has changed".into(),
+                ),
+            );
+            return;
+        }
         let head = &session.summary.queue.entries[0];
         let continuation = match head.background_task_id.as_deref() {
             Some(id) => {
@@ -458,7 +493,7 @@ impl Engine {
             .or_else(|| {
                 state
                     .providers
-                    .for_saved_session(&session.summary)
+                    .adapter(&session.detail.provider_instance)
                     .is_none()
                     .then_some(Obstacle::ProviderInstanceUnavailable)
             });
@@ -483,8 +518,6 @@ impl Engine {
                 Some("The queued work mode is no longer supported".to_string())
             } else if session.detail.provider_conversation_reference.is_none() {
                 Some("The provider conversation was not confirmed".into())
-            } else if !directory_identity::directory_unchanged(&workspace) {
-                Some("The Session workspace no longer exists or has changed".into())
             } else {
                 None
             };

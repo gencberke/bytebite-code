@@ -31,6 +31,7 @@ struct Controls {
     finish_update: Notify,
     hold_check: AtomicBool,
     check_entered: AtomicBool,
+    checks: AtomicU32,
     release_check: Notify,
     release_turn: Notify,
     /// The installed version each provider run was bound to, by message.
@@ -146,6 +147,7 @@ impl Provider for Peer {
         workspace: PathBuf,
         _: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<Option<ProviderVersion>, String> {
+        self.controls.checks.fetch_add(1, SeqCst);
         // The installer verifies from the temporary directory and is never held.
         if workspace != std::env::temp_dir() && self.controls.hold_check.swap(false, SeqCst) {
             self.controls.check_entered.store(true, SeqCst);
@@ -570,5 +572,44 @@ async fn a_setup_change_during_the_check_refuses_the_direct_send_and_pauses_the_
         "Provider setup changed while checking its version.",
     )
     .await;
+    fx.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn appending_behind_a_checking_head_shares_its_admission() {
+    let fx = Fixture::open().await;
+    let session = fx.idle_session("first").await;
+    fx.arm_check();
+    fx.enqueue(&session, "B");
+    fx.check_held().await;
+    let checks = fx.peer.controls.checks.load(SeqCst);
+    fx.enqueue(&session, "C");
+    let duplicate = timeout(Duration::from_millis(250), async {
+        while fx.peer.controls.checks.load(SeqCst) == checks {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    fx.peer.controls.release_check.notify_one();
+    assert!(
+        duplicate.is_err(),
+        "a second probe started while B was held"
+    );
+    wait(|| {
+        fx.detail(&session).turns.len() == 3
+            && fx.detail(&session).turns[2].status == TurnStatus::Completed
+    })
+    .await;
+    assert_eq!(
+        fx.peer
+            .controls
+            .runs
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(text, _)| text.as_str())
+            .collect::<Vec<_>>(),
+        ["first", "B", "C"]
+    );
     fx.engine.shutdown().await;
 }

@@ -21,7 +21,25 @@ impl Provider for IdleProvider {
     ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         Ok(sphyrna_provider_test_support::execution::scripted_runtime(
             launch,
-            move |_, _, _| async move { Ok(()) },
+            move |request, mut controls, events| async move {
+                if request.text == "wait for Stop" {
+                    events
+                        .send(ProviderEvent::ConversationConfirmed {
+                            reference: "waiting".into(),
+                        })
+                        .unwrap();
+                    assert!(matches!(
+                        controls.recv().await,
+                        Some(ProviderControl::Interrupt)
+                    ));
+                    events
+                        .send(ProviderEvent::Terminal {
+                            outcome: Outcome::Interrupted,
+                        })
+                        .unwrap();
+                }
+                Ok(())
+            },
         ))
     }
 }
@@ -148,4 +166,75 @@ async fn shutdown_stops_waiting_for_a_provider_that_never_ends() {
     .await
     .expect("shutdown gives up at its limit");
     assert!(!finished);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_checkout_read_allows_stop_in_another_session() {
+    let workspace = tempfile::tempdir().unwrap();
+    let engine = Engine::new(workspace.path().into(), Arc::new(IdleProvider));
+    let working = engine.dispatch(Command::StartSession {
+        command_id: "hold".into(),
+        text: "wait for Stop".into(),
+        expected_draft_revision: None,
+    });
+    let working_session = working.session_id.unwrap();
+    let working_turn = working.turn_id.unwrap();
+    timeout(Duration::from_secs(5), async {
+        while engine
+            .detail(&working_session)
+            .unwrap()
+            .session
+            .provider_conversation_reference
+            .is_none()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let session = engine
+        .dispatch(Command::StartSession {
+            command_id: "start".into(),
+            text: "first".into(),
+            expected_draft_revision: None,
+        })
+        .session_id
+        .unwrap();
+    let (entered, waiting) = std::sync::mpsc::channel();
+    let (release, blocked) = std::sync::mpsc::channel();
+    let read = std::thread::spawn({
+        let engine = engine.clone();
+        move || {
+            engine.read_control_with_checkout(&session, |_| {
+                entered.send(()).unwrap();
+                blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+                None
+            })
+        }
+    });
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    let command = tokio::task::spawn_blocking({
+        let engine = engine.clone();
+        let session = working_session.clone();
+        move || {
+            engine.dispatch(Command::Interrupt {
+                command_id: "stop".into(),
+                session_id: session,
+                turn_id: working_turn,
+            })
+        }
+    });
+    let interrupted = timeout(Duration::from_secs(1), async {
+        assert!(command.await.unwrap().accepted);
+        while engine.detail(&working_session).unwrap().session.turns[0].status
+            != TurnStatus::Interrupted
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    release.send(()).unwrap();
+    assert!(read.join().unwrap().is_ok());
+    interrupted.expect("Stop was blocked on another Session's checkout");
+    engine.shutdown().await;
 }

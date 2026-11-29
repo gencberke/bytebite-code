@@ -123,6 +123,14 @@ impl Provider for Peer {
                         questions: vec![question()],
                     });
                 }
+                if request.text.starts_with("queued ") {
+                    events
+                        .send(ProviderEvent::Terminal {
+                            outcome: Outcome::Completed,
+                        })
+                        .unwrap();
+                    return Ok(());
+                }
                 loop {
                     self.0.reads.acquire().await.unwrap().forget();
                     match controls.recv().await {
@@ -418,4 +426,69 @@ async fn stop_between_the_last_permit_read_and_the_write_prevents_the_write() {
     assert_eq!(request.status, RequestStatus::Cancelled);
     assert!(request.uncertain && !request.response_submitted);
     fx.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quit_preserves_a_revoked_queued_steer_before_cleanup() {
+    let fx = Fixture::working("work").await;
+    let selection = fx.engine.detail(&fx.session).unwrap().session.turns[0]
+        .model_selection
+        .clone();
+    for text in ["queued first", "queued steer"] {
+        assert!(
+            fx.engine
+                .dispatch(Command::QueueMessage {
+                    command_id: text.into(),
+                    session_id: fx.session.clone(),
+                    text: text.into(),
+                    model_selection: selection.clone()
+                })
+                .accepted
+        );
+    }
+    let entries = fx.engine.detail(&fx.session).unwrap().session.queue.entries;
+    fx.accepted(Command::SteerQueuedMessage {
+        command_id: "steer".into(),
+        session_id: fx.session.clone(),
+        expected_turn_id: fx.turn.clone(),
+        expected_provider_instance: "default".into(),
+        message_id: entries[1].id.clone(),
+    });
+    assert!(!fx.engine.shutdown_within(Duration::from_millis(100)).await);
+    fx.peer.0.reads.add_permits(2);
+    wait(|| !fx.peer.0.steers.lock().unwrap().is_empty()).await;
+    drop(fx.engine);
+    let reopened = Engine::open(
+        fx._root.path().canonicalize().unwrap(),
+        Arc::new(fx.peer),
+        fx._root.path().join("store"),
+    );
+    let detail = reopened.read_session_control(&fx.session).unwrap().summary;
+    assert_eq!(detail.latest_steer.unwrap().status, SteerStatus::Rejected);
+    assert!(detail.queue.paused);
+    assert_eq!(detail.queue.entries, entries);
+    assert!(
+        reopened
+            .dispatch(Command::ResumeQueue {
+                command_id: "resume".into(),
+                session_id: fx.session.clone()
+            })
+            .accepted
+    );
+    wait(|| {
+        let detail = reopened.detail(&fx.session).unwrap().session;
+        detail.turns.len() == 3 && detail.turns[2].status == TurnStatus::Completed
+    })
+    .await;
+    let texts: Vec<_> = reopened
+        .detail(&fx.session)
+        .unwrap()
+        .session
+        .items
+        .into_iter()
+        .filter(|item| item.kind == sphyrna_contracts::ItemKind::UserMessage)
+        .map(|item| item.text)
+        .collect();
+    assert_eq!(texts, ["work", "queued first", "queued steer"]);
+    reopened.shutdown().await;
 }

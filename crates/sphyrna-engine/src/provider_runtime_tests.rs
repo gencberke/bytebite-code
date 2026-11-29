@@ -107,8 +107,30 @@ impl ProviderRuntime for Connection {
         &mut self,
         request: TurnRequest,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
-        _: &mpsc::UnboundedSender<ProviderEvent>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<Option<TurnEnd>, String> {
+        if request.text == "background" {
+            use sphyrna_provider::background_task::{BackgroundEvent, DescribedTask};
+            for event in [
+                BackgroundEvent::Observed(DescribedTask {
+                    id: "job".into(),
+                    item_reference: None,
+                    kind: sphyrna_contracts::BackgroundTaskKind::Command,
+                    label: "job".into(),
+                    output_while_running: true,
+                }),
+                BackgroundEvent::Ended {
+                    id: "job".into(),
+                    exit_code: Some(0),
+                    stopped: false,
+                    request_continuation: false,
+                },
+            ] {
+                events
+                    .send(ProviderEvent::BackgroundTask { event })
+                    .unwrap();
+            }
+        }
         let busy = request.text == "busy";
         self.script
             .record(Wire::Prompt(self.generation, request.text));
@@ -623,5 +645,23 @@ async fn the_shared_host_expires_only_after_its_last_attachment_and_its_own_idle
     assert!(!script.saw(Wire::Closed(physical)));
     advance(QUIET_LIMIT).await;
     until(|| script.saw(Wire::Closed(physical))).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn final_output_timeout_starts_idle_eviction() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (engine, script) = fixture(workspace.path());
+    let session = start(&engine, "background");
+    completed(&engine, &session, 0).await;
+    let generation = script.generation("background");
+    assert!(engine.0.lock_state().unwrap().task_pinned(&session));
+    tokio::task::yield_now().await;
+    advance(Duration::from_secs(2)).await;
+    until(|| !engine.0.lock_state().unwrap().task_pinned(&session)).await;
+    advance(QUIET_LIMIT - Duration::from_millis(1)).await;
+    assert!(!script.saw(Wire::Closing(generation)));
+    advance(Duration::from_millis(1)).await;
+    until(|| script.saw(Wire::Closed(generation))).await;
     engine.shutdown().await;
 }
