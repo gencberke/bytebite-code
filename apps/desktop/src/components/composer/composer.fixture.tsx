@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { providers } from '@/components/session-list/session-list-samples'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
@@ -8,6 +8,10 @@ import {
   codexModels,
   contextUsage,
   contextUsageCritical,
+  draftImages,
+  failedThumbnailAttachments,
+  imageDraft,
+  mixedDraftAttachments,
   multilineDraft,
   queuedMessages
 } from './composer-samples'
@@ -93,6 +97,86 @@ export const attachments = defineFixture({
     <ComposerFrame>
       <ComposerDemo attachments={sampleAttachments} draft="What differs between these two screenshots?" />
     </ComposerFrame>
+  )
+})
+
+// GEN-281: the draft reads at the reading size, and attachments share the text's leading edge.
+export const imageDraftThumbnails = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <ComposerDemo attachments={draftImages} draft={imageDraft} usage={contextUsage} />
+    </ComposerFrame>
+  )
+})
+
+export const mixedFileAndImageDraft = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <ComposerDemo attachments={mixedDraftAttachments} draft="Compare the decisions with both screenshots." />
+    </ComposerFrame>
+  )
+})
+
+export const thumbnailFailed = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <ComposerDemo attachments={failedThumbnailAttachments} draft="The scan could not be pictured; it still sends." />
+    </ComposerFrame>
+  )
+})
+
+/**
+ * An Appearance text size for this frame alone. The sizes derive from `--ui-font-size` on the
+ * root (main.css), so the frame restates them to scale without touching other fixture states.
+ */
+function TextSize({ px, children }: { px: number; children: ReactNode }) {
+  const sizes = {
+    '--ui-font-size': `${px}px`,
+    '--text-row': 'var(--ui-font-size)',
+    '--text-sm': 'var(--ui-font-size)',
+    '--text-reading': 'calc(var(--ui-font-size) + 1px)',
+    '--text-xs': 'calc(var(--ui-font-size) - 2px)'
+  } as CSSProperties
+  return <div style={sizes}>{children}</div>
+}
+
+export const imageDraftSmallestText = defineFixture({
+  render: () => (
+    <TextSize px={13}>
+      <ComposerFrame>
+        <ComposerDemo attachments={draftImages} draft={imageDraft} usage={contextUsage} />
+      </ComposerFrame>
+    </TextSize>
+  )
+})
+
+export const imageDraftLargestText = defineFixture({
+  render: () => (
+    <TextSize px={16}>
+      <ComposerFrame>
+        <ComposerDemo attachments={draftImages} draft={imageDraft} usage={contextUsage} />
+      </ComposerFrame>
+    </TextSize>
+  )
+})
+
+export const singleLineSmallestText = defineFixture({
+  render: () => (
+    <TextSize px={13}>
+      <ComposerFrame>
+        <ComposerDemo draft="Run the checks." usage={contextUsage} />
+      </ComposerFrame>
+    </TextSize>
+  )
+})
+
+export const singleLineLargestText = defineFixture({
+  render: () => (
+    <TextSize px={16}>
+      <ComposerFrame>
+        <ComposerDemo draft="Run the checks." usage={contextUsage} />
+      </ComposerFrame>
+    </TextSize>
   )
 })
 

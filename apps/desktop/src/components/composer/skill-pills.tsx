@@ -6,7 +6,7 @@ import type { SkillPillView } from './composer-view'
 export function SkillPills({ skills, onRemove }: { skills: SkillPillView[]; onRemove?: (id: string) => void }) {
   if (skills.length === 0) return null
   return (
-    <ul className="flex flex-wrap gap-1.5 px-2 pt-1.5" aria-label="Skills">
+    <ul className="flex flex-wrap gap-1.5 px-1 pt-1.5" aria-label="Skills">
       {skills.map((skill) => (
         <li
           key={skill.id}

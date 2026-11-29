@@ -20,7 +20,7 @@ export function AttachmentFeedback({
   return (
     <div
       data-slot="attachment-feedback"
-      className="flex flex-col gap-1.5 px-2 py-1 text-xs text-muted-foreground"
+      className="flex flex-col gap-1.5 px-1 py-1 text-xs text-muted-foreground"
       role="status"
     >
       {pending.length ? (

@@ -214,9 +214,6 @@ export function Composer({
             onChoose={chooseSlashItem}
           />
         ) : null}
-        <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />
-        {attachmentFeedback}
-        <SkillPills skills={skills} onRemove={onRemoveSkill} />
         <div className="flex min-w-0 items-end gap-2">
           {onAttach ? (
             <IconButton
@@ -229,33 +226,39 @@ export function Composer({
               <PlusIcon className="size-5" />
             </IconButton>
           ) : null}
-          <textarea
-            ref={textarea}
-            value={draft}
-            rows={1}
-            readOnly={readOnly}
-            autoFocus={autoFocus}
-            aria-label="Message"
-            // A prompt is not prose: macOS autocorrect would rewrite code, paths and other languages.
-            spellCheck={false}
-            autoCorrect="off"
-            autoCapitalize="off"
-            placeholder={
-              readOnly && disabledReason ? disabledReason : (placeholder ?? messageHint(turn, sendMode, slashMenu))
-            }
-            role={slashMenu ? 'combobox' : undefined}
-            aria-autocomplete={slashMenu ? 'list' : undefined}
-            aria-expanded={slashMenu ? menuOpen : undefined}
-            aria-controls={menuOpen ? menuId : undefined}
-            aria-activedescendant={menuOpen && slashItems.length > 0 ? optionId(menuId, active) : undefined}
-            onChange={(event) => {
-              setActiveIndex(0)
-              onDraftChange(event.target.value)
-            }}
-            onKeyDown={handleKeyDown}
-            // ui-check-ignore bare-outline-none: the message bar shows focus (focus-field-within)
-            className="max-h-42 min-h-control-lg min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-sm leading-6 text-chat-foreground-strong outline-none placeholder:truncate placeholder:text-chat-foreground-faint"
-          />
+          {/* Attachments and skills sit in the text's column, so they share its leading edge (GEN-281). */}
+          <div data-slot="composer-draft" className="flex min-w-0 flex-1 flex-col">
+            <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />
+            {attachmentFeedback}
+            <SkillPills skills={skills} onRemove={onRemoveSkill} />
+            <textarea
+              ref={textarea}
+              value={draft}
+              rows={1}
+              readOnly={readOnly}
+              autoFocus={autoFocus}
+              aria-label="Message"
+              // A prompt is not prose: macOS autocorrect would rewrite code, paths and other languages.
+              spellCheck={false}
+              autoCorrect="off"
+              autoCapitalize="off"
+              placeholder={
+                readOnly && disabledReason ? disabledReason : (placeholder ?? messageHint(turn, sendMode, slashMenu))
+              }
+              role={slashMenu ? 'combobox' : undefined}
+              aria-autocomplete={slashMenu ? 'list' : undefined}
+              aria-expanded={slashMenu ? menuOpen : undefined}
+              aria-controls={menuOpen ? menuId : undefined}
+              aria-activedescendant={menuOpen && slashItems.length > 0 ? optionId(menuId, active) : undefined}
+              onChange={(event) => {
+                setActiveIndex(0)
+                onDraftChange(event.target.value)
+              }}
+              onKeyDown={handleKeyDown}
+              // ui-check-ignore bare-outline-none: the message bar shows focus (focus-field-within)
+              className="max-h-42 min-h-control-lg min-w-0 resize-none bg-transparent px-1 composer-draft text-chat-foreground-strong outline-none placeholder:truncate placeholder:text-chat-foreground-faint"
+            />
+          </div>
           <SendButton
             turn={turn}
             hasDraft={hasDraft}

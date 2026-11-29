@@ -4,6 +4,7 @@ import { ProjectPicker } from './project-picker'
 import { projectList } from './new-session-samples'
 import { NewSessionDemo } from './new-session-demo'
 import { gitProject, plainFolder } from './new-session-samples'
+import { imageDraft, mixedDraftAttachments } from '@/components/composer/composer-samples'
 
 /** The session view's size, with room above the composer for the launch menus. */
 function Frame({ children }: { children: ReactNode }) {
@@ -22,6 +23,15 @@ export const folderWithoutGit = defineFixture({
   render: () => (
     <Frame>
       <NewSessionDemo location={plainFolder} instanceId="codex-personal" />
+    </Frame>
+  )
+})
+
+// GEN-281: an image draft on the launch canvas, with thumbnails on the text's leading edge.
+export const imageDraftThumbnails = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={gitProject} draft={imageDraft} attachments={mixedDraftAttachments} />
     </Frame>
   )
 })

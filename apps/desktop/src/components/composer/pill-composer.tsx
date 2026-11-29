@@ -66,7 +66,7 @@ export function PillComposer({
           placeholder={placeholder ?? (turn === 'idle' ? 'Ask anything' : 'Queue a message')}
           onChange={(event) => setDraft(event.target.value)}
           // ui-check-ignore bare-outline-none: the bar shows the focus (focus-field-within)
-          className="max-h-42 min-h-control-lg min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-sm leading-6 text-chat-foreground-strong outline-none placeholder:truncate placeholder:text-chat-foreground-faint"
+          className="max-h-42 min-h-control-lg min-w-0 flex-1 resize-none bg-transparent px-1 composer-draft text-chat-foreground-strong outline-none placeholder:truncate placeholder:text-chat-foreground-faint"
         />
         <SendCircle turn={turn} hasDraft={draft.trim().length > 0} onSend={() => setDraft('')} />
       </div>
