@@ -1,9 +1,11 @@
 import type { Command, CommandReceipt, EngineEvent, SettingsSnapshot } from '../generated/contracts'
 import { appearanceKey, RealAppearance } from './appearance-source.ts'
 import { firstRunKey, RealFirstRun } from './first-run-source.ts'
+import { RealInactivityArchive } from './inactivity-archive-setting.ts'
 import { MarkdownModeSetting, markdownModeKey } from './markdown-mode-setting.ts'
 import { RealSettings } from './settings-source.ts'
 import { RealSidePanels, sidePanelsKey } from './side-panel-source.ts'
+import { inactivityArchiveKey } from './session-archive-source.ts'
 import { RealSidebarPreferences, sidebarPreferencesKey } from './sidebar-preferences-source.ts'
 
 /**
@@ -18,6 +20,7 @@ export class SettingsStore {
   readonly settings: RealSettings
   readonly markdownMode: MarkdownModeSetting
   readonly firstRun: RealFirstRun
+  readonly inactivityArchive: RealInactivityArchive
   private generation = 0
   private latestRead?: Promise<number | undefined>
   private readonly readSettings: () => Promise<SettingsSnapshot>
@@ -33,6 +36,7 @@ export class SettingsStore {
     this.sidebarPreferences = new RealSidebarPreferences(submit, commandId)
     this.markdownMode = new MarkdownModeSetting(submit, commandId)
     this.firstRun = new RealFirstRun(submit, commandId)
+    this.inactivityArchive = new RealInactivityArchive(submit, commandId)
     this.settings = new RealSettings(submit, readSettings, () => void this.load(), commandId)
   }
 
@@ -66,6 +70,7 @@ export class SettingsStore {
     this.sidePanels.snapshot(snapshot)
     this.sidebarPreferences.snapshot(snapshot)
     this.firstRun.snapshot(snapshot)
+    this.inactivityArchive.snapshot(snapshot)
     this.markdownMode.setting(snapshot.sequence, snapshot.settings.find(({ key }) => key === markdownModeKey)?.value)
     if (generation === this.generation) this.settings.loaded(snapshot)
     return snapshot.sequence
@@ -81,6 +86,7 @@ export class SettingsStore {
     else if (key === sidebarPreferencesKey) this.sidebarPreferences.setting(event.sequence, value)
     else if (key === firstRunKey) this.firstRun.setting(event.sequence, value)
     else if (key === markdownModeKey) this.markdownMode.setting(event.sequence, value)
+    else if (key === inactivityArchiveKey) this.inactivityArchive.setting(event.sequence, value)
     else this.settings.setting(key, event.sequence, value)
   }
 

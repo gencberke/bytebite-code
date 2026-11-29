@@ -17,6 +17,7 @@ import type { NativeAttachmentSource } from './attachment-source'
 import type { EditorSource } from './editor-source'
 import type { FirstRunSource } from './first-run-source'
 import type { BranchSource } from './branch-source'
+import type { InactivityArchiveSource, SessionArchiveSource } from './session-archive-source'
 
 export type AttachedDraftDispatch = (
   command: Extract<Command, { kind: 'submitAttachedMessage' }>,
@@ -66,6 +67,8 @@ export interface SessionSource {
   readonly appearance?: AppearanceSource
   readonly sidePanels?: SidePanelSource
   readonly sidebarPreferences?: SidebarPreferencesSource
+  readonly sessionArchive?: SessionArchiveSource
+  readonly inactivityArchive?: InactivityArchiveSource
   readonly firstRun?: FirstRunSource
   readonly diagnostics?: DiagnosticsSource
   readonly usageHistory?: UsageHistorySource
