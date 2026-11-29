@@ -134,7 +134,8 @@ export const DOMAINS = [
       'apps/desktop/tests/session-working-after-write-failure.test.tsx',
       'apps/desktop/tests/new-session-launch.test.tsx',
       'apps/desktop/tests/ocean-scene-stage.test.tsx',
-      'apps/desktop/tests/restart-countdown.test.tsx'
+      'apps/desktop/tests/restart-countdown.test.tsx',
+      'apps/desktop/tests/window-close.test.tsx'
     ],
     toolingTests: [],
     engineSuites: [
@@ -146,7 +147,8 @@ export const DOMAINS = [
       'sphyrna-engine::stop_answer_permits',
       'sphyrna-engine::managed_workspaces',
       'sphyrna-engine::default_runtime_mode',
-      'sphyrna-engine::followup_preflight'
+      'sphyrna-engine::followup_preflight',
+      'sphyrna-engine::live_work'
     ],
     nativeCases: [
       {
@@ -172,6 +174,12 @@ export const DOMAINS = [
         args: ['--ui-parity', '--case', 'restart-continuation'],
         evidenceTier: 'native-scripted-provider',
         description: 'Restart recovery offer banner and follow-up flow'
+      },
+      {
+        id: 'window-close',
+        args: ['--codex', '--case', 'C7-window-close'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Closing the last window keeps a working Turn running; Dock reopen, then Dock-style Quit'
       },
       {
         id: 'titles',
