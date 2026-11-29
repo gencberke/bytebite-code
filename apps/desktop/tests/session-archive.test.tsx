@@ -146,6 +146,18 @@ async function mountScreen(setup: (engine: Engine) => void) {
     const row = document.querySelector(`[data-session-row-id="${id}"]`)!
     await act(() => row.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
   }
+  /** Opens a row's or card's own "···" menu as a pointer press does. */
+  const openMenuButton = async (id: string) => {
+    const trigger = document.querySelector<HTMLButtonElement>(
+      `[data-session-row-id="${id}"] button[aria-label^="Session actions: "]`
+    )
+    assert.ok(trigger, `the "···" button of ${id}`)
+    await act(() =>
+      trigger.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }))
+    )
+  }
+  const tabIds = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-slot="session-tab"]')].map((tab) => tab.dataset.tabId)
   const choose = async (label: string) => {
     const item = menuItem(label)
     assert.ok(item, `menu item ${label}`)
@@ -173,6 +185,8 @@ async function mountScreen(setup: (engine: Engine) => void) {
     rowIds,
     menuItem,
     openMenu,
+    openMenuButton,
+    tabIds,
     choose,
     type,
     openSettings,
@@ -235,13 +249,22 @@ test('archiving from the Session menu leaves both sidebar views, navigates away 
     assert.equal(app.controller.frame.read().selected, undefined, 'the New session draft shows')
     assert.equal(app.controller.selectedSession.read().error, undefined)
 
-    // Activity view leaves it out as well.
+    // Activity view leaves it out as well, and an Activity card's own "···" button offers Archive.
     await screen.act(() => void app.controller.source.sidebarPreferences!.choose({ view: 'activity' }))
     assert.deepEqual(new Set(screen.rowIds()), new Set(['busy', 'other']))
+    assert.match(
+      screen.document.querySelector('[data-session-row-id="other"]')?.textContent ?? '',
+      /Without a project/,
+      'Activity shows the Session as a card'
+    )
+    await screen.openMenuButton('other')
+    assert.ok(screen.menuItem('Archive'), 'the card menu offers Archive')
+    await screen.keydown(screen.menuItem('Archive')!, 'Escape')
+    assert.equal(archives().length, 2)
 
     // From the row's own "···" button too, on an unselected Session.
     await screen.act(() => void app.controller.source.sidebarPreferences!.choose({ view: 'projects' }))
-    await screen.openMenu('other')
+    await screen.openMenuButton('other')
     await screen.choose('Archive')
     assert.deepEqual(screen.rowIds(), ['busy'])
   } finally {
@@ -430,6 +453,50 @@ test('an archived Session opened from Settings reads its history and asks for a 
     assert.equal(app.controller.frame.read().selected, 'old', 'the restored Session stays open')
     assert.ok(screen.rowIds().includes('old'), 'and is back in the sidebar')
     assert.ok(!message().readOnly, 'and takes messages again')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('an archived Session loses its tab: closing the last tab opens New session and a restore reopens no tab', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('first', { summary: { title: 'First work' } })
+    engine.addSession('second', { summary: { title: 'Second work' } })
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+  })
+  const { app, engine } = screen
+  const archive = app.controller.source.sessionArchive!
+  const openInNewTab = async (id: string) => {
+    await screen.act(() => screen.button('New session tab').click())
+    await screen.act(() => void app.controller.select(id))
+  }
+  try {
+    await screen.act(() => void app.controller.select('first'))
+    await openInNewTab('second')
+    assert.deepEqual(screen.tabIds(), ['first', 'second'])
+
+    // Archiving the other tab's Session takes its tab away; restoring it does not bring the tab back.
+    await screen.act(() => void archive.archive('first'))
+    assert.deepEqual(screen.tabIds(), ['second'])
+    await screen.act(() => void archive.restore('first'))
+    assert.ok(screen.rowIds().includes('first'))
+    assert.deepEqual(screen.tabIds(), ['second'])
+
+    // Closing the last shown tab after an archive opens New session, not the archived Session.
+    await openInNewTab('first')
+    await screen.act(() => void app.controller.select('second'))
+    assert.deepEqual(screen.tabIds(), ['second', 'first'])
+    await screen.act(() => void archive.archive('first'))
+    const dispatchedBefore = engine.dispatched.length
+    await screen.act(() => screen.button('Close Second work').click())
+    assert.equal(app.controller.frame.read().selected, undefined, 'the New session draft shows')
+    assert.ok(
+      !engine.dispatched
+        .slice(dispatchedBefore)
+        .some((command) => command.kind === 'selectSession' && command.sessionId === 'first'),
+      'the archived Session is not selected'
+    )
+    assert.deepEqual(screen.tabIds(), ['#new-session'])
   } finally {
     await screen.close()
   }
