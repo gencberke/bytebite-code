@@ -194,6 +194,8 @@ export async function runMatrix({ service, binary, run, only }) {
     foreground,
     server,
     consecutive,
+    toolanswer,
+    hosted,
     fifo,
     steering,
     stopstream: interrupted,
@@ -206,6 +208,7 @@ export async function runMatrix({ service, binary, run, only }) {
   assert.ok(['claude', 'codex'].includes(provider), 'Unknown live matrix provider')
   assert.ok(Object.hasOwn(bodies, scenario))
   if (['steering', 'server', 'foreground'].includes(scenario)) assert.equal(provider, 'codex')
+  if (['toolanswer', 'hosted'].includes(scenario)) assert.equal(provider, 'claude')
   const App = provider === 'claude' ? ClaudeApp : CodexApp
   const app = new App(service, binary, run, only, 'live', true)
   await app.run(async () => {
@@ -244,6 +247,32 @@ async function readyWork(app) {
     'visible real tool work',
     60000
   )
+}
+
+async function toolanswer(app) {
+  await app.send('Use the Read tool on fixture.txt, then reply with only its first line. Nothing else.')
+  await end(app, 1)
+  const session = inspect(app).history.sessions[0]
+  const answers = session.items.filter((i) => i.kind === 'assistantMessage' && /SPHYRNA fixture 42/.test(i.text))
+  const visible = await app.browser.execute(
+    () => (document.querySelector('[data-slot="history-scroll"]').textContent.match(/SPHYRNA fixture 42/g) ?? []).length
+  )
+  await evidence(app, 'tool-answer', { session, visibleOccurrences: visible })
+  assert.ok(
+    session.items.some((i) => !['userMessage', 'assistantMessage', 'reasoning'].includes(i.kind)),
+    'a tool ran'
+  )
+  assert.equal(answers.length, 1, 'the answer is saved once')
+  assert.equal(visible, 1, 'the answer is shown once')
+}
+
+async function hosted(app) {
+  await app.send('Use the WebSearch tool once to look up the capital of France, then reply with only the city name.')
+  await end(app, 1)
+  const session = inspect(app).history.sessions[0]
+  await evidence(app, 'hosted-tool', { session, text: await app.text() })
+  assert.equal(session.turns[0].status, 'completed')
+  assert.match(await app.text(), /Paris/)
 }
 
 async function consecutive(app) {
@@ -405,8 +434,29 @@ async function interrupted(app, scenario) {
     await app.choose(button)
     await end(app, 1)
   } else {
+    const visibleReply = () =>
+      app.browser.execute(() =>
+        [...document.querySelectorAll('[data-slot="assistant-message"]')].map((e) => e.textContent.length)
+      )
+    const beforeStop = await visibleReply()
     await stopButton(app).click()
     await end(app, 1, 'interrupted')
+    if (scenario === 'stopstream') {
+      const afterStop = { lengths: await visibleReply(), text: await app.text() }
+      await app.capture('after-stop')
+      const durable = inspect(app).history.sessions[0]
+      await app.close()
+      await app.open()
+      await app.selectSession(session.id, { expand: false })
+      const reopened = { lengths: await visibleReply(), text: await app.text() }
+      await app.capture('after-reopen')
+      await evidence(app, 'partial-text', {
+        beforeStop,
+        afterStop,
+        reopened,
+        durableAssistantLengths: durable.items.filter((i) => i.kind === 'assistantMessage').map((i) => i.text.length)
+      })
+    }
   }
   await app.send('Reply NEXT. No tools.')
   await end(app, 2)

@@ -42,7 +42,9 @@ async function sendAfterReopen(app, text, count) {
   await until(async () => inspect(app).history.sessions[0].turns.length === count, `Turn ${count} saved`)
   const turn = inspect(app).history.sessions[0].turns.at(-1)
   const latest = app.browser.$('button=Jump to latest')
-  if (await latest.isDisplayed()) await latest.click()
+  // Jump to latest may leave between the check and the press once its read installs (GEN-285);
+  // the wait below is what decides.
+  if (await latest.isDisplayed()) await latest.click().catch(() => undefined)
   await until(async () => {
     const shown = await app.browser.$$('[data-turn-id]')
     return shown.length > 0 && (await shown.at(-1).getAttribute('data-turn-id')) === turn.id
