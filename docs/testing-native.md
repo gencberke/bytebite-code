@@ -247,6 +247,15 @@ quits through AppKit's terminate (the quit request Dock Quit sends), observing
 the host's terminate hook before the owned processes and host exit. It needs a
 visible macOS session with Accessibility access, and has not been run yet.
 
+`pnpm test:native --codex --case C7-window-close-confirm` (GEN-76) starts a
+scripted streamed Codex Turn, turns Keep sessions running off in Settings →
+General and checks the saved value, then presses the window's close button. The
+window must ask "Stop running work and quit?" (captured as `confirmation`).
+Cancel must close the dialog and leave the window visible, the Turn working and
+its provider alive; a second close and Quit must take the awaited shutdown,
+reap every owned provider process and end the host. It needs the same visible
+session and Accessibility access, and has not been run yet.
+
 `pnpm test:native --ui-parity --case appearance` checks the Full default, the
 stationary working ring, the elapsed-time label in System, Full and Reduced, and the saved choice after
 Quit and restart. The native Motion run with macOS Reduce motion on is recorded

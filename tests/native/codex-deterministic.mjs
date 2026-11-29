@@ -36,7 +36,8 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     'C5-silent-exit',
     'C6',
     'C6-menu',
-    'C7-window-close'
+    'C7-window-close',
+    'C7-window-close-confirm'
   ].map((id) => ({ id, status: 'unverified' }))
   if (only && !results.some((r) => r.id === only)) throw new Error(`Unknown Codex native case: ${only}`)
   const failures = []
@@ -645,6 +646,80 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.quitFromDock()
     app.result.assertions.push(
       'Closing the last window during a working Turn hid it while the same host and provider streamed the later chunks and completed the Turn; the Dock showed the window again on the same Session with no new provider process; Dock Quit reached the awaited shutdown and reaped owned processes'
+    )
+  })
+  // GEN-76: with Keep sessions running off, closing the last window during live work asks first.
+  // Cancel keeps the window and the Turn; Quit takes the awaited shutdown. Needs Accessibility access.
+  await scenario('C7-window-close-confirm', 'streamed', async (app) => {
+    await app.setup()
+    await app.send('Read fixture.txt and keep streaming until the window close is confirmed.')
+    await app.partial()
+    const host = await hostPid(app.control)
+    const peer = (await peerJournal(app)).find((r) => r.stage === 'turn-started').pid
+    const keepRunningLabel = 'Keep sessions running when the window closes'
+    const keepRunning = () => app.browser.$(`button[aria-label="${keepRunningLabel}"]`)
+    const savedKeepRunning = async () => {
+      const [snapshot] = await app.browser.execute(async () => [
+        await window.__TAURI_INTERNALS__.invoke('read_settings')
+      ])
+      return snapshot.settings.find(({ key }) => key === 'general.keepRunning')?.value
+    }
+    await app.browser.$('button[aria-label="Settings"]').click()
+    await app.browser.$('aside[aria-label="Settings pages"]').$('button=General').click()
+    await app.browser.$('h1=General').waitForDisplayed()
+    assert.equal(await keepRunning().getAttribute('aria-checked'), 'true', 'work keeps running by default')
+    await keepRunning().click()
+    await until(async () => (await savedKeepRunning()) === false, 'Keep sessions running is saved off')
+    await until(async () => (await keepRunning().getAttribute('aria-checked')) === 'false', 'the switch shows Off')
+    await app.browser.$('button[aria-label="Close settings"]').click()
+    await app.browser.$('[data-slot="settings-page"]').waitForExist({ reverse: true })
+    assert.equal(
+      await app.browser.$('[data-session-id]').getAttribute('data-session-id'),
+      app.result.initialIdentity.session
+    )
+    assert.equal(await app.state(), 'working')
+
+    const dialogSelector = '[role="dialog"], [role="alertdialog"]'
+    const confirmation = async () => {
+      const close = await hostWindow(app.control, 'close')
+      assert.equal(close.requested.close, true, 'the close button was pressed')
+      const dialog = app.browser.$(dialogSelector)
+      await dialog.waitForDisplayed({ timeout: 15000 })
+      await until(
+        async () => (await dialog.getText()).includes('Stop running work and quit?'),
+        'the window asks before stopping live work'
+      )
+      return dialog
+    }
+    const asked = await confirmation()
+    await app.capture('confirmation')
+    app.result.confirmation = { text: await asked.getText() }
+    await asked.$('button=Cancel').click()
+    await app.browser.$(dialogSelector).waitForExist({ reverse: true, timeout: 15000 })
+    assert.equal((await pageWindow(app.browser)).visibility, 'visible', 'Cancel keeps the window')
+    const kept = await hostWindow(app.control)
+    assert.equal(kept.running, true)
+    assert.ok(kept.windows >= 1, 'the window stays on screen')
+    assert.equal(alive(host), true)
+    assert.equal(alive(peer), true, 'Cancel leaves the provider working')
+    assert.equal(await app.state(), 'working', 'Cancel does not interrupt the Turn')
+    app.result.afterCancel = { host: kept, page: await pageWindow(app.browser) }
+
+    const quit = await confirmation()
+    // The host exits after this click, so its WebDriver reply may never arrive.
+    await quit
+      .$('button=Quit')
+      .click()
+      .catch((error) => {
+        app.result.quitResponse = String(error)
+      })
+    await app.gone({ required: true })
+    assert.equal(alive(peer), false, 'Quit stopped the provider')
+    await until(() => !alive(host), 'host exits after the confirmed close', 10000)
+    await app.service.cleanupWdioSession(app.browser)
+    app.browser = undefined
+    app.result.assertions.push(
+      'With Keep sessions running saved off, closing the last window during a working Turn asked "Stop running work and quit?"; Cancel kept the window and the working Turn and provider; Quit in the confirmation took the awaited shutdown, reaped every owned provider process and ended the host'
     )
   })
   if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)

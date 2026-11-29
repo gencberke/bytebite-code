@@ -189,6 +189,12 @@ export const DOMAINS = [
         description: 'Closing the last window keeps a working Turn running; Dock reopen, then Dock-style Quit'
       },
       {
+        id: 'window-close-confirm',
+        args: ['--codex', '--case', 'C7-window-close-confirm'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'With Keep sessions running off, a close during live work asks; Cancel keeps work, Quit shuts down'
+      },
+      {
         id: 'titles',
         args: ['--ui-parity', '--case', 'titles'],
         evidenceTier: 'native-scripted-provider',

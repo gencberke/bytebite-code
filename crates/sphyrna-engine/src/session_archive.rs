@@ -92,13 +92,11 @@ impl State {
         now()
     }
 
-    /// Why this Session cannot be archived now, worded for the user. Archive
-    /// never interrupts work, so every kind of pending work refuses it.
+    /// Why this Session cannot be archived now, worded for the user, checked in
+    /// the spec's order. Archive never interrupts work, so every kind of pending
+    /// work refuses it.
     pub(super) fn archive_blocker(&self, session_id: &str) -> Option<&'static str> {
         let session = self.sessions.get(session_id)?;
-        if self.deleting_sessions.contains(session_id) {
-            return Some("This Session is being deleted.");
-        }
         if session.summary.pending_requests != 0 {
             return Some("This Session is waiting for your answer. Answer it, then archive.");
         }
@@ -123,6 +121,9 @@ impl State {
             return Some(
                 "This Session is about to continue its interrupted Turn. Cancel the continuation, then archive.",
             );
+        }
+        if self.deleting_sessions.contains(session_id) {
+            return Some("This Session is being deleted.");
         }
         None
     }
