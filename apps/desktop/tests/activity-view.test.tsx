@@ -1,0 +1,289 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import { JSDOM } from 'jsdom'
+import type { Project, SessionSummary } from '../src/generated/contracts'
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
+})
+
+const minute = 60_000
+// Local wall-clock times, so the date groups follow this machine's calendar like the app's.
+const at = (month: number, day: number, hour: number, minutes = 0, year = 2026) =>
+  new Date(year, month - 1, day, hour, minutes).getTime()
+const now = at(11, 29, 10)
+
+const project = (id: string, position: number): Project => ({ id, name: id, pinned: false, position, root: `/${id}` })
+
+const session = (id: string, patch: Partial<SessionSummary> = {}): SessionSummary => ({
+  id,
+  projectId: 'app',
+  title: id,
+  provider: 'Codex',
+  providerInstance: 'default',
+  workspace: '/workspace',
+  pinned: false,
+  unread: false,
+  queue: { entries: [], paused: false, pauseReason: null },
+  providerConversationReference: null,
+  nextWorkModes: null,
+  createdAtMs: 1,
+  lastActivityAtMs: now,
+  continuationUnavailableReason: null,
+  latestTurnStatus: 'completed',
+  latestTurnPreview: null,
+  latestModelSelection: { provider: 'Codex', model: 'example-model', effort: null },
+  pendingRequests: 0,
+  pendingQuestions: 0,
+  ...patch
+})
+
+const projects = [project('app', 0), project('docs', 1)]
+const sessions = [
+  session('loose', { projectId: null, lastActivityAtMs: at(11, 29, 9) }),
+  session('question', { pendingRequests: 1, pendingQuestions: 1, lastActivityAtMs: now - 2 * minute }),
+  session('approve-old', { pendingRequests: 1, lastActivityAtMs: now - 30 * minute }),
+  session('err', { latestTurnStatus: 'failed', lastActivityAtMs: now - 5 * minute }),
+  session('approve', { pendingRequests: 2, pendingQuestions: 1, lastActivityAtMs: now - minute }),
+  session('run', { latestTurnStatus: 'working', lastActivityAtMs: now - 10 * minute }),
+  session('bg', { lastActivityAtMs: now - 20 * minute }),
+  session('pinned', { pinned: true, projectId: 'docs', lastActivityAtMs: at(11, 28, 15) }),
+  session('tie-b', { lastActivityAtMs: at(11, 27, 12) }),
+  session('tie-a', { lastActivityAtMs: at(11, 27, 12) }),
+  session('old', { lastActivityAtMs: at(12, 31, 18, 0, 2025) })
+]
+const background = new Set(['bg'])
+
+async function withSidebar(
+  verify: (sidebar: {
+    show(props: { view?: 'projects' | 'activity'; order?: 'attention' | 'last-activity'; rows?: SessionSummary[] }): Promise<void>
+    sections(): [string, string[]][]
+    card(id: string): HTMLElement
+    tick(time: number): Promise<void>
+    container: HTMLElement
+    selected: string[]
+    commands: string[]
+    viewChanges: string[]
+    act: (run: () => void) => Promise<void>
+  }) => Promise<void>
+) {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
+  const { window } = dom
+  const globals = {
+    window,
+    document: window.document,
+    navigator: window.navigator,
+    HTMLElement: window.HTMLElement,
+    Element: window.Element,
+    Node: window.Node,
+    MutationObserver: window.MutationObserver,
+    CustomEvent: window.CustomEvent,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    IS_REACT_ACT_ENVIRONMENT: true
+  }
+  const saved = Object.keys(globals).map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)] as const)
+  for (const [name, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  try {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { PresentationClock } = await import('../src/lib/presentation-clock')
+    const { SessionSidebar } = await import('../src/screens/session-sidebar')
+    const listeners = new Set<() => void>()
+    let time = now
+    const clock = {
+      now: () => time,
+      subscribe(listener: () => void) {
+        listeners.add(listener)
+        return () => {
+          listeners.delete(listener)
+        }
+      }
+    }
+    const container = window.document.getElementById('root')!
+    const root = createRoot(container)
+    const selected: string[] = []
+    const commands: string[] = []
+    const viewChanges: string[] = []
+    const noOp = () => {}
+    let current: { view?: 'projects' | 'activity'; order?: 'attention' | 'last-activity'; rows?: SessionSummary[] } =
+      {}
+    const show = (props: typeof current) => {
+      current = { ...current, ...props }
+      return React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <PresentationClock.Provider value={clock}>
+              <SessionSidebar
+                projects={projects}
+                sessions={current.rows ?? sessions}
+                backgroundTaskSessions={background}
+                selected="loose"
+                view={current.view}
+                activityOrder={current.order}
+                onViewChange={(view) => viewChanges.push(view)}
+                onRenameDone={noOp}
+                onNew={noOp}
+                onSelect={(id) => selected.push(id)}
+                onCommand={async (command) => {
+                  commands.push(command.kind)
+                  return true
+                }}
+                commandId={() => 'test'}
+                sessionActions={() => ({
+                  onRename: noOp,
+                  onTogglePin: noOp,
+                  onToggleUnread: noOp,
+                  onDelete: noOp
+                })}
+              />
+            </PresentationClock.Provider>
+          </TooltipProvider>
+        )
+      )
+    }
+    const sections = () =>
+      [...container.querySelectorAll<HTMLElement>('[data-slot="session-section"]')].map(
+        (section) =>
+          [
+            section.getAttribute('aria-label')!,
+            [...section.querySelectorAll('[data-session-row-id]')].map((node) => node.getAttribute('data-session-row-id')!)
+          ] as [string, string[]]
+      )
+    const card = (id: string) =>
+      container.querySelector<HTMLElement>(`[data-session-row-id="${id}"]`)!.querySelector<HTMLElement>('[role="button"]')!
+    const tick = (next: number) =>
+      React.act(async () => {
+        time = next
+        for (const listener of listeners) listener()
+      })
+    try {
+      await verify({
+        show,
+        sections,
+        card,
+        tick,
+        container,
+        selected,
+        commands,
+        viewChanges,
+        act: (run) => React.act(async () => run())
+      })
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  } finally {
+    window.close()
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+}
+
+const listed = (groups: [string, string[]][]) => groups.flatMap(([, ids]) => ids)
+
+test('Attention puts errors, then approvals, then questions in Needs you, running work in Working and the rest in Recent', async () => {
+  await withSidebar(async ({ show, sections, card, container }) => {
+    await show({ view: 'activity', order: 'attention' })
+    assert.deepEqual(sections(), [
+      ['Needs you', ['err', 'approve', 'approve-old', 'question']],
+      ['Working', ['run', 'bg']],
+      ['Recent', ['loose', 'pinned', 'tie-a', 'tie-b', 'old']]
+    ])
+    const ids = listed(sections())
+    assert.equal(new Set(ids).size, sessions.length, 'every Session, pinned and projectless included, appears once')
+    assert.equal(ids.length, sessions.length)
+    const needsYou = container.querySelector('[aria-label="Needs you"]')!
+    assert.match(needsYou.textContent!, /Needs approval/, 'Needs you says why instead of when')
+    assert.match(container.querySelector('[data-session-row-id="loose"]')!.textContent!, /Without a project/)
+    assert.equal(card('loose').getAttribute('aria-current'), 'true', 'the selected Session stays selected')
+    await show({ rows: sessions.filter((row) => !['err', 'approve', 'approve-old', 'question'].includes(row.id)) })
+    assert.deepEqual(
+      sections().map(([label]) => label),
+      ['Working', 'Recent'],
+      'an empty section disappears'
+    )
+  })
+})
+
+test('Last activity shows Working, then local dates newest first, and turns its labels over at midnight', async () => {
+  await withSidebar(async ({ show, sections, tick }) => {
+    await show({ view: 'activity', order: 'last-activity' })
+    const groups = sections()
+    assert.deepEqual(groups.slice(0, 3), [
+      ['Working', ['run', 'bg']],
+      ['Today', ['approve', 'question', 'err', 'approve-old', 'loose']],
+      ['Yesterday', ['pinned']]
+    ])
+    const [older, oldest] = groups.slice(3)
+    assert.deepEqual(older![1], ['tie-a', 'tie-b'], 'equal times keep their order by Session ID')
+    assert.doesNotMatch(older![0], /Today|Yesterday|2026/)
+    assert.match(oldest![0], /2025/, 'a date in another year names its year')
+    assert.deepEqual(oldest![1], ['old'])
+    assert.equal(groups.length, 5)
+
+    await tick(at(11, 29, 23, 59))
+    assert.equal(sections()[1]![0], 'Today', 'the labels hold until midnight')
+    await tick(at(11, 30, 0, 1))
+    const after = sections()
+    assert.deepEqual(after[1], ['Yesterday', ['approve', 'question', 'err', 'approve-old', 'loose']])
+    assert.equal(after[2]![1][0], 'pinned')
+    assert.doesNotMatch(after[2]![0], /Today|Yesterday/, 'the day before yesterday is named by its date')
+  })
+})
+
+test('a Session whose state changes moves once to its new section and keeps keyboard focus', async () => {
+  await withSidebar(async ({ show, sections, card, act, container }) => {
+    await show({ view: 'activity', order: 'attention' })
+    await act(() => card('run').focus())
+    assert.equal(container.ownerDocument.activeElement, card('run'))
+    const finished = sessions.map((row) =>
+      row.id === 'run' ? { ...row, latestTurnStatus: 'completed' as const, lastActivityAtMs: now } : row
+    )
+    await show({ rows: finished })
+    const groups = sections()
+    assert.deepEqual(groups[1], ['Working', ['bg']])
+    assert.deepEqual(groups[2]![1].slice(0, 2), ['run', 'loose'], 'it joins Recent at its completion time')
+    assert.equal(listed(groups).filter((id) => id === 'run').length, 1)
+    assert.equal(container.ownerDocument.activeElement, card('run'), 'focus follows the card to its new section')
+
+    // Focus the user moved elsewhere stays where it went.
+    const outside = container.ownerDocument.createElement('button')
+    container.ownerDocument.body.append(outside)
+    await act(() => outside.focus())
+    await show({ rows: sessions })
+    assert.equal(container.ownerDocument.activeElement, outside)
+  })
+})
+
+test('switching views and reordering select nothing, mark nothing read and keep folded Projects', async () => {
+  await withSidebar(async ({ show, sections, container, selected, commands, viewChanges, act }) => {
+    await show({ view: 'projects' })
+    const folded = () => container.querySelector<HTMLElement>('[data-project-id="app"]')!
+    await act(() => folded().querySelector<HTMLButtonElement>('button[aria-expanded]')!.click())
+    assert.equal(folded().querySelectorAll('[data-session-row-id]').length, 0)
+    const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-label="Activity view"]')!
+    assert.equal(toggle().getAttribute('aria-pressed'), 'false')
+    await act(() => toggle().click())
+    assert.deepEqual(viewChanges, ['activity'])
+
+    await show({ view: 'activity', order: 'attention' })
+    assert.equal(toggle().getAttribute('aria-pressed'), 'true')
+    await show({ order: 'last-activity' })
+    await show({ rows: sessions.map((row) => (row.id === 'err' ? { ...row, unread: true } : row)) })
+    assert.equal(listed(sections()).length, sessions.length)
+    await act(() => toggle().click())
+    assert.deepEqual(viewChanges, ['activity', 'projects'])
+    await show({ view: 'projects', rows: sessions })
+
+    assert.equal(folded().querySelectorAll('[data-session-row-id]').length, 0, 'the folded Project is still folded')
+    assert.deepEqual(selected, [], 'no Session was opened')
+    assert.deepEqual(commands, [], 'no command, such as marking read, was sent')
+  })
+})

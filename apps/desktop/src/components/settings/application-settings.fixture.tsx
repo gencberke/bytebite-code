@@ -5,13 +5,18 @@ import { ApplicationSettings, SettingsSaveStatus } from './application-settings'
 import { LocalErrorLog } from './local-error-log'
 import { applicationSettings, errorLog } from './application-settings-samples'
 import type { ApplicationSettingsView, ErrorLogView } from './application-settings-view'
+import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
+import { sidebarPreferenceFailed } from '@/components/session-list/session-list-wording'
+import type { ReactNode } from 'react'
 
 function Sample({
   view = applicationSettings,
-  logView = { status: 'closed', path: '', content: '' }
+  logView = { status: 'closed', path: '', content: '' },
+  footer
 }: {
   view?: ApplicationSettingsView
   logView?: ErrorLogView
+  footer?: ReactNode
 }) {
   return (
     <div className="h-190 w-275">
@@ -24,6 +29,7 @@ function Sample({
         <SettingsSaveStatus view={view.save} onRetry={() => {}} />
         <ApplicationSettings
           view={view}
+          onSidebar={() => {}}
           onKeepRunning={() => {}}
           onAutoContinue={() => {}}
           onFollowUpBehavior={() => {}}
@@ -33,11 +39,27 @@ function Sample({
           onDefaultPermission={() => {}}
         />
         <LocalErrorLog view={logView} onOpen={() => {}} onClose={() => {}} onRetry={() => {}} />
+        {footer}
       </SettingsPage>
     </div>
   )
 }
 export const general = defineFixture({ render: () => <Sample /> })
+// Design (pending, GEN-77): the connected Sidebar rows of `settings:general` at the top of this page,
+// and a sidebar choice the engine refused, reported where the user is, as other sidebar actions are.
+const withSidebar: ApplicationSettingsView = {
+  ...applicationSettings,
+  sidebar: { sidebarView: 'activity', activityOrder: 'attention' }
+}
+export const sidebarRows = defineFixture({ render: () => <Sample view={withSidebar} /> })
+export const sidebarSaveFailed = defineFixture({
+  render: () => (
+    <Sample
+      view={withSidebar}
+      footer={<ActionErrorNotice error={sidebarPreferenceFailed('Settings storage is read-only.')} />}
+    />
+  )
+})
 // The connected rollout uses the selected General anatomy with the capabilities backed by the engine.
 function ConnectedSample({ page, failed = false }: { page: 'general' | 'session-view'; failed?: boolean }) {
   return (

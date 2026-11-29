@@ -1,6 +1,7 @@
 import { ComposeEditSquareIcon, PlusIcon } from '@/components/ui/icons'
-import { memo, useEffect, useMemo, useState } from 'react'
+import { memo, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { Command, Project, SessionSummary } from '@/generated/contracts'
+import type { ActivityOrder, SidebarView } from '@/app-source/sidebar-preferences-source'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { SidebarSearchButton } from '@/components/app-shell/sidebar-search-button'
@@ -8,9 +9,13 @@ import { SidebarViewToggle } from '@/components/app-shell/sidebar-view-toggle'
 import { ProjectGroup, SessionSection } from '@/components/session-list/session-list-groups'
 import { RemoveProjectDialog } from '@/components/session-list/remove-project-dialog'
 import { SessionContextMenu, SessionMenuButton, type SessionMenuActions } from '@/components/session-list/session-menu'
+import { SessionCard } from '@/components/session-list/session-card'
+import { SessionFocusKeeper } from '@/components/session-list/session-focus-keeper'
 import { SessionRow } from '@/components/session-list/session-row'
 import { sidebarLabels } from '@/components/session-list/session-list-wording'
 import { IconButton } from '@/components/ui/icon-button'
+import { PresentationClock } from '@/lib/presentation-clock'
+import { activitySections, localDayStart } from './activity-sections'
 import { sessionRow, sidebarProjects, sidebarSessions } from './session-list-mapping'
 
 type Props = {
@@ -27,6 +32,11 @@ type Props = {
   onAddProject?: () => void
   sessionActions: (session: SessionSummary) => SessionMenuActions
   onCommand: (command: Command) => Promise<boolean>
+  /** Projects unless Activity was chosen. */
+  view?: SidebarView
+  activityOrder?: ActivityOrder
+  /** Absent while the view cannot be chosen: the toggle holds its place and says so. */
+  onViewChange?: (view: SidebarView) => void
 }
 
 type SidebarSessionItemProps = {
@@ -34,6 +44,8 @@ type SidebarSessionItemProps = {
   hasBackgroundTasks?: boolean
   current: boolean
   underProject: boolean
+  /** In Activity: a three-line card with its Project; `showStateLabel` in Needs you. */
+  card?: { project?: Project; showStateLabel: boolean }
   renaming: boolean
   onSelect: (id: string) => void
   onRenameDone: () => void
@@ -49,6 +61,7 @@ const SidebarSessionItem = memo(
     hasBackgroundTasks,
     current,
     underProject,
+    card,
     renaming,
     onSelect,
     onRenameDone,
@@ -59,6 +72,9 @@ const SidebarSessionItem = memo(
     const row = sessionRow(session, hasBackgroundTasks)
     const view = { pinned: session.pinned, unread: session.unread }
     const actions = sessionActions(session)
+    const rename = (title: string) => {
+      void onCommand({ kind: 'renameSession', commandId: commandId(), sessionId: session.id, title }).then(onRenameDone)
+    }
     return (
       <SessionContextMenu title={session.title} view={view} actions={actions}>
         <div
@@ -68,20 +84,28 @@ const SidebarSessionItem = memo(
           }
           data-unread={session.unread}
         >
-          <SessionRow
-            session={row}
-            current={current}
-            underProject={underProject}
-            onSelect={() => onSelect(session.id)}
-            renaming={renaming}
-            onRenameCancel={onRenameDone}
-            onRenameCommit={(title) => {
-              void onCommand({ kind: 'renameSession', commandId: commandId(), sessionId: session.id, title }).then(
-                onRenameDone
-              )
-            }}
-            actions={<SessionMenuButton title={session.title} view={view} actions={actions} />}
-          />
+          {card ? (
+            <SessionCard
+              session={{ ...row, project: card.project && { id: card.project.id, name: card.project.name } }}
+              showStateLabel={card.showStateLabel}
+              current={current}
+              onSelect={() => onSelect(session.id)}
+              renaming={renaming}
+              onRenameCancel={onRenameDone}
+              onRenameCommit={rename}
+            />
+          ) : (
+            <SessionRow
+              session={row}
+              current={current}
+              underProject={underProject}
+              onSelect={() => onSelect(session.id)}
+              renaming={renaming}
+              onRenameCancel={onRenameDone}
+              onRenameCommit={rename}
+              actions={<SessionMenuButton title={session.title} view={view} actions={actions} />}
+            />
+          )}
         </div>
       </SessionContextMenu>
     )
@@ -91,10 +115,23 @@ const SidebarSessionItem = memo(
     previous.hasBackgroundTasks === next.hasBackgroundTasks &&
     previous.current === next.current &&
     previous.underProject === next.underProject &&
+    !previous.card === !next.card &&
+    previous.card?.project === next.card?.project &&
+    previous.card?.showStateLabel === next.card?.showStateLabel &&
     previous.renaming === next.renaming
 )
 
-/** Project view; collapse is deliberately local view state. */
+/** The local midnight that starts today, read on the minute clock so date groups turn over at midnight. */
+function useTodayStart() {
+  const clock = useContext(PresentationClock)
+  const now = clock.getMinuteSnapshot ?? clock.getSnapshot ?? clock.now
+  return useSyncExternalStore(clock.subscribeMinute ?? clock.subscribe, () => localDayStart(now()))
+}
+
+/**
+ * Projects view or Activity view. Collapse is deliberately local view state, kept while Activity
+ * shows, so a round trip returns the Projects the user left.
+ */
 export function SessionSidebar({
   projects,
   sessions,
@@ -107,7 +144,10 @@ export function SessionSidebar({
   onAddProject,
   sessionActions,
   onCommand,
-  commandId
+  commandId,
+  view = 'projects',
+  activityOrder = 'attention',
+  onViewChange
 }: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [renamingProject, setRenamingProject] = useState<string>()
@@ -140,13 +180,21 @@ export function SessionSidebar({
   }, [renaming, renamingProjectId])
   const groups = useMemo(() => sidebarProjects(projects), [projects])
   const { pinned, folders, byProject } = useMemo(() => sidebarSessions(sessions), [sessions])
-  const renderSession = (session: SessionSummary, underProject = false) => (
+  const activity = view === 'activity'
+  const todayStart = useTodayStart()
+  const sections = useMemo(
+    () => (activity ? activitySections(sessions, activityOrder, backgroundTaskSessions, todayStart) : []),
+    [activity, sessions, activityOrder, backgroundTaskSessions, todayStart]
+  )
+  const projectsById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects])
+  const renderSession = (session: SessionSummary, underProject = false, card?: SidebarSessionItemProps['card']) => (
     <SidebarSessionItem
       key={session.id}
       session={session}
       hasBackgroundTasks={backgroundTaskSessions?.has(session.id)}
       current={selected === session.id}
       underProject={underProject}
+      card={card}
       renaming={renaming === session.id}
       onSelect={onSelect}
       onRenameDone={onRenameDone}
@@ -159,7 +207,7 @@ export function SessionSidebar({
     <SidebarContent
       actions={
         <>
-          <SidebarViewToggle view="projects" />
+          <SidebarViewToggle view={view} onViewChange={onViewChange} />
           <SidebarSearchButton />
         </>
       }
@@ -173,12 +221,26 @@ export function SessionSidebar({
         />
       }
     >
-      {pinned.length ? (
+      {activity ? (
+        <SessionFocusKeeper>
+          {sections.map((section) => (
+            <SessionSection key={section.id} label={section.label} count={section.count}>
+              {section.sessions.map((session) =>
+                renderSession(session, false, {
+                  project: session.projectId ? projectsById.get(session.projectId) : undefined,
+                  showStateLabel: !!section.showStateLabel
+                })
+              )}
+            </SessionSection>
+          ))}
+        </SessionFocusKeeper>
+      ) : null}
+      {!activity && pinned.length ? (
         <SessionSection label={sidebarLabels.pinned} count={pinned.length}>
           {pinned.map((session) => renderSession(session))}
         </SessionSection>
       ) : null}
-      {groups.length ? (
+      {!activity && groups.length ? (
         <SessionSection
           label={sidebarLabels.projects}
           action={
@@ -243,7 +305,7 @@ export function SessionSidebar({
           })}
         </SessionSection>
       ) : null}
-      {folders.length ? (
+      {!activity && folders.length ? (
         <SessionSection label={sidebarLabels.recents}>
           {folders.map((session) => renderSession(session))}
         </SessionSection>

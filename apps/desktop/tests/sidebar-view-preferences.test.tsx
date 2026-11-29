@@ -1,0 +1,252 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { JSDOM } from 'jsdom'
+import type { SessionController } from '../src/app/session-controller'
+import type { Command, EngineUpdate, SessionSummary, Snapshot } from '../src/generated/contracts'
+
+// The real source over a scripted engine (tests/app); typed here only as far as this test uses it.
+type Call = { name: string; args: { command?: Command } }
+type Engine = {
+  decide: (command: Command) => string | undefined
+  handlers: Map<string, () => unknown>
+  snapshot: Snapshot
+  dispatched: Command[]
+  addSession(id: string, options?: { status?: string; summary?: Partial<SessionSummary> }): SessionSummary
+  emit(update: EngineUpdate): void
+  hold(match: (call: Call) => boolean): { release(): void }
+}
+type Harness = {
+  ScriptedEngine: new () => Engine
+  openRealController(engine: Engine): Promise<{
+    controller: SessionController
+    source: { settingsStore: { load(): Promise<unknown> } }
+    close(): void
+  }>
+}
+const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
+})
+
+const key = 'general.sidebar'
+const isSidebarSave = (command: Command | undefined) =>
+  command?.kind === 'saveSetting' && command.setting.key === key
+
+test('the sidebar view and Activity order are saved, restored, and a refused save returns the saved choice', async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
+  const window = dom.window
+  window.HTMLElement.prototype.scrollTo = function () {}
+  window.HTMLElement.prototype.scrollIntoView = function () {}
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {}
+  })) as unknown as typeof window.matchMedia
+  const globals = new Map<string, unknown>([
+    ['window', window],
+    ['document', window.document],
+    ['navigator', window.navigator],
+    ['HTMLElement', window.HTMLElement],
+    ['HTMLButtonElement', window.HTMLButtonElement],
+    ['HTMLFormElement', window.HTMLFormElement],
+    ['HTMLInputElement', window.HTMLInputElement],
+    ['SVGElement', window.SVGElement],
+    ['Document', window.Document],
+    ['DocumentFragment', window.DocumentFragment],
+    ['ShadowRoot', window.ShadowRoot],
+    ['NodeFilter', window.NodeFilter],
+    ['CustomEvent', window.CustomEvent],
+    ['Element', window.Element],
+    ['Node', window.Node],
+    ['Event', window.Event],
+    ['MouseEvent', window.MouseEvent],
+    ['PointerEvent', window.MouseEvent],
+    ['KeyboardEvent', window.KeyboardEvent],
+    ['FocusEvent', window.FocusEvent],
+    ['DOMRect', window.DOMRect],
+    ['MutationObserver', window.MutationObserver],
+    ['getComputedStyle', window.getComputedStyle.bind(window)],
+    ['requestAnimationFrame', window.requestAnimationFrame.bind(window)],
+    ['cancelAnimationFrame', window.cancelAnimationFrame.bind(window)],
+    [
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    ],
+    ['IS_REACT_ACT_ENVIRONMENT', true]
+  ])
+  const saved = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of globals) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+
+  const React = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { SidebarPane } = await import('../src/screens/session-list-panes')
+  const { SettingsScreen } = await import('../src/screens/settings-screen')
+  const { useSessionShortcuts } = await import('../src/screens/session-commands')
+  const { ProviderUpdateRequests } = await import('../src/app/provider-update-requests')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const { isMacPlatform } = await import('../src/lib/platform-keys')
+  const { ScriptedEngine, openRealController } = (await import(harnessUrl)) as Harness
+
+  // The engine's store: the saved choice survives the window, and a refusal leaves it as it was.
+  let stored: unknown = { view: 'activity', activityOrder: 'last-activity' }
+  let refuse = false
+  const engine = new ScriptedEngine()
+  engine.addSession('done', { summary: { lastActivityAtMs: Date.now() - 60_000 } })
+  engine.addSession('running', { status: 'working', summary: { latestTurnStatus: 'working' } })
+  engine.handlers.set('read_settings', () => ({
+    sequence: engine.snapshot.sequence,
+    settings: [{ key, value: stored }]
+  }))
+  engine.decide = (command) => {
+    if (!isSidebarSave(command) || command.kind !== 'saveSetting') return
+    if (refuse) return 'Settings storage is read-only.'
+    stored = command.setting.value
+    queueMicrotask(() => engine.emit({ kind: 'settingChanged', setting: command.setting }))
+  }
+
+  const flush = async () => {
+    for (let round = 0; round < 20; round++) await React.act(() => setImmediate())
+  }
+  const app = await openRealController(engine)
+  const { controller } = app
+  await app.source.settingsStore.load()
+  const container = window.document.getElementById('root')!
+  const root = createRoot(container)
+  const updateRequests = new ProviderUpdateRequests(controller.action, controller.commandId, () =>
+    controller.source.providers?.read()
+  )
+  function Shortcuts() {
+    useSessionShortcuts(controller, { selected: undefined, enabled: true, onToggleSidebar: () => undefined })
+    return null
+  }
+  const press = (digit: string) =>
+    React.act(async () => {
+      window.dispatchEvent(
+        new window.KeyboardEvent('keydown', { key: digit, metaKey: isMacPlatform, ctrlKey: !isMacPlatform })
+      )
+    })
+  const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-label="Activity view"]')!
+  const sectionLabels = () =>
+    [...container.querySelectorAll('[data-slot="session-section"]')].map((node) => node.getAttribute('aria-label'))
+  const choice = (group: string, label: string) =>
+    [...window.document.body.querySelectorAll<HTMLButtonElement>(`[aria-label="${group}"] button`)].find(
+      (button) => button.textContent === label
+    )!
+  const sidebarSaves = () =>
+    engine.dispatched.flatMap((command) => (command.kind === 'saveSetting' && isSidebarSave(command) ? [command.setting.value] : []))
+  try {
+    await React.act(async () => {
+      root.render(
+        <TooltipProvider>
+          <Shortcuts />
+          <SidebarPane
+            controller={controller}
+            onRenameDone={() => undefined}
+            onSelect={() => undefined}
+            onNew={() => undefined}
+            onAddProject={() => undefined}
+            sessionActions={() => ({
+              onRename: () => undefined,
+              onTogglePin: () => undefined,
+              onToggleUnread: () => undefined,
+              onDelete: () => undefined
+            })}
+          />
+          <SettingsScreen
+            controller={controller}
+            page="general"
+            onPageChange={() => undefined}
+            onClose={() => undefined}
+            updateRequests={updateRequests}
+          />
+        </TooltipProvider>
+      )
+    })
+    await flush()
+    const startup = engine.dispatched.length
+
+    // The saved choice is restored: Activity, by last activity, in the sidebar and in Settings.
+    assert.equal(toggle().getAttribute('aria-pressed'), 'true')
+    assert.equal(sectionLabels()[0], 'Working')
+    assert.equal(choice('Sidebar view', 'Activity').getAttribute('data-state'), 'on')
+    assert.equal(choice('Activity order', 'By last activity').getAttribute('data-state'), 'on')
+
+    // ⌘1 shows Projects and saves it with the order kept.
+    await press('1')
+    assert.equal(toggle().getAttribute('aria-pressed'), 'false')
+    await flush()
+    assert.deepEqual(stored, { view: 'projects', activityOrder: 'last-activity' })
+    assert.equal(choice('Sidebar view', 'Projects').getAttribute('data-state'), 'on', 'Settings agrees')
+
+    // Settings changes the order; ⌘2 shows Activity in it.
+    await React.act(async () => choice('Activity order', 'By attention').click())
+    await flush()
+    assert.deepEqual(stored, { view: 'projects', activityOrder: 'attention' })
+    await press('2')
+    await flush()
+    assert.equal(toggle().getAttribute('aria-pressed'), 'true')
+    assert.deepEqual(sectionLabels(), ['Working', 'Recent'])
+    assert.deepEqual(stored, { view: 'activity', activityOrder: 'attention' })
+    await press('2')
+    await flush()
+    assert.equal(sidebarSaves().length, 3, 'choosing the view already shown saves nothing')
+
+    // A refused save shows the choice while it is pending, then returns to the saved one and says so.
+    refuse = true
+    const held = engine.hold((call) => call.name === 'dispatch' && isSidebarSave(call.args.command))
+    await React.act(async () => toggle().click())
+    assert.equal(toggle().getAttribute('aria-pressed'), 'false', 'the choice shows at once')
+    held.release()
+    await flush()
+    assert.equal(toggle().getAttribute('aria-pressed'), 'true', 'the last saved view is back')
+    assert.equal(choice('Sidebar view', 'Activity').getAttribute('data-state'), 'on')
+    assert.deepEqual(stored, { view: 'activity', activityOrder: 'attention' })
+    assert.match(
+      controller.actionError ?? '',
+      /^Settings storage is read-only\. The sidebar view could not be saved\. Your last saved choice is still in use\.$/
+    )
+    assert.match(window.document.body.textContent ?? '', /The sidebar view could not be saved/)
+
+    assert.equal(controller.read().selected, undefined, 'switching selected no Session')
+    assert.ok(
+      engine.dispatched.slice(startup).every((command) => isSidebarSave(command)),
+      'only the choices were saved; nothing was marked read'
+    )
+  } finally {
+    await React.act(async () => root.unmount())
+    app.close()
+  }
+
+  // A new window reads the saved choice back.
+  const reopened = await openRealController(engine)
+  try {
+    await reopened.source.settingsStore.load()
+    assert.deepEqual(reopened.controller.source.sidebarPreferences?.read(), {
+      view: 'activity',
+      activityOrder: 'attention'
+    })
+  } finally {
+    reopened.close()
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+    window.close()
+  }
+})

@@ -2,18 +2,33 @@ import type { SessionController } from '@/app/session-controller'
 import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
+import { activitySections, localDayStart } from './activity-sections'
 import { orderedProjects, orderedSessions } from './session-list-mapping'
+import { chooseSidebar } from './sidebar-preferences'
 
-/** Selects the Session `step` rows away from the selected one, in the sidebar's list order. */
-function changeSelection(controller: SessionController, selected: string | undefined, step: number) {
+/** The Sessions in the order the sidebar lists them, in the view it shows. */
+function sidebarOrder(controller: SessionController) {
   const { sessions, projects } = controller.sidebar.read()
+  const preferences = controller.source.sidebarPreferences?.read()
+  if (preferences?.view === 'activity')
+    return activitySections(
+      sessions,
+      preferences.activityOrder,
+      controller.source.backgroundTasks?.backgroundTaskSessions(),
+      localDayStart(Date.now())
+    ).flatMap((section) => section.sessions)
   const allSessions = orderedSessions(sessions)
   const allProjects = orderedProjects(projects)
-  const listOrder = [
+  return [
     ...allSessions.filter((row) => row.pinned),
     ...allProjects.flatMap((project) => allSessions.filter((row) => !row.pinned && row.projectId === project.id)),
     ...allSessions.filter((row) => !row.pinned && !row.projectId)
   ]
+}
+
+/** Selects the Session `step` rows away from the selected one, in the sidebar's list order. */
+function changeSelection(controller: SessionController, selected: string | undefined, step: number) {
+  const listOrder = sidebarOrder(controller)
   if (!listOrder.length) return
   const current = listOrder.findIndex((row) => row.id === selected)
   const next =
@@ -47,7 +62,13 @@ export function useSessionShortcuts(
         void controller.openDraft()
       },
       'previous-session': () => changeSelection(controller, selected, -1),
-      'next-session': () => changeSelection(controller, selected, 1)
+      'next-session': () => changeSelection(controller, selected, 1),
+      'projects-view': controller.source.sidebarPreferences
+        ? () => chooseSidebar(controller, { view: 'projects' })
+        : undefined,
+      'activity-view': controller.source.sidebarPreferences
+        ? () => chooseSidebar(controller, { view: 'activity' })
+        : undefined
     },
     enabled
   )
