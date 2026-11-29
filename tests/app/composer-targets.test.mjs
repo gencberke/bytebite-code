@@ -254,6 +254,44 @@ test('a refused send stays with its Session and a later action error in that Ses
   }
 })
 
+test('a New session configuration in flight leaves an existing Session free to send and queue', async () => {
+  const f = await controllerFor([{ id: 'a' }, { id: 'b', turn: 'working', steerableTurnId: 'b-turn' }])
+  f.engine.hold = (command) => command.kind === 'configure'
+  try {
+    const configuring = f.controller.configure('model-a', 'high')
+    assert.deepEqual(f.controller.block, { kind: 'updating-target' })
+
+    await f.select('a')
+    assert.equal(f.controller.block, undefined)
+    f.controller.setDraft('Run the checks')
+    await f.controller.send()
+    assert.deepEqual(
+      of(f.engine.dispatched, 'sendMessage').map((command) => 'sessionId' in command && command.sessionId),
+      ['a']
+    )
+    assert.equal(f.controller.composer.readDraft(), '')
+
+    await f.select('b')
+    assert.deepEqual(f.controller.block, { kind: 'turn-working' })
+    f.controller.setDraft('Then update the notes')
+    await f.controller.send('queue')
+    assert.deepEqual(
+      of(f.engine.dispatched, 'queueMessage').map((command) => 'sessionId' in command && command.sessionId),
+      ['b']
+    )
+
+    // The draft itself still waits for its configuration.
+    await f.controller.select()
+    await tick()
+    assert.deepEqual(f.controller.block, { kind: 'updating-target' })
+    f.engine.releaseHeld()
+    await configuring
+    assert.notDeepEqual(f.controller.block, { kind: 'updating-target' })
+  } finally {
+    f.close()
+  }
+})
+
 test('an action that fails after switching Sessions shows its error only in its own Session', async () => {
   const f = await controllerFor([{ id: 'a' }, { id: 'b' }])
   f.engine.refuse = (command) =>
