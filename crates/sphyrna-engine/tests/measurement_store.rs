@@ -25,7 +25,7 @@ fn generated_store_opens_and_reads_through_the_engine() {
         (summary.sessions, summary.turns, summary.items),
         (3, 12, 60)
     );
-    assert_eq!(summary.schema, 11);
+    assert_eq!(summary.schema, 12);
     assert!(summary.file_bytes > 60 * 300);
     // The same seed writes the same content; an existing store is refused.
     let again = generate_store(&dir.path().join("again"), &spec).unwrap();

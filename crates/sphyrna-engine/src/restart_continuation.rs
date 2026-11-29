@@ -54,6 +54,11 @@ impl Offer {
         }
     }
 
+    /// An automatic continuation is counting down or being prepared.
+    pub(super) fn armed(&self) -> bool {
+        self.countdown.is_some() || self.attempt.is_some()
+    }
+
     fn recent_chain(&self, timestamp: f64) -> Vec<f64> {
         self.chain
             .iter()

@@ -2,12 +2,12 @@ use sphyrna_claude::ClaudeProvider;
 use sphyrna_claude::ExecutableSearch as ClaudeExecutableSearch;
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
 use sphyrna_contracts::{
-    BackgroundTaskOutput, BackgroundTasksSnapshot, Command, CommandReceipt, ConnectionEvent,
-    EditorOpenRequest, EditorOpenResult, HistoryFileChange, HistoryItem, HistoryItemCollection,
-    HistoryPage, HistoryQuestionAnswer, HistoryQuestionSelection, HistoryReadError,
-    HistoryReadErrorCode, HistoryRequest, HistoryTextChunk, HistoryTextRef, HistoryTextWindow,
-    HistoryWindow, LocalErrorLogSnapshot, SessionControl, SettingsSnapshot, Snapshot, TurnOverview,
-    UsageHistory, UsageHistoryQuery,
+    ArchivedSessionPage, ArchivedSessionQuery, BackgroundTaskOutput, BackgroundTasksSnapshot,
+    Command, CommandReceipt, ConnectionEvent, EditorOpenRequest, EditorOpenResult,
+    HistoryFileChange, HistoryItem, HistoryItemCollection, HistoryPage, HistoryQuestionAnswer,
+    HistoryQuestionSelection, HistoryReadError, HistoryReadErrorCode, HistoryRequest,
+    HistoryTextChunk, HistoryTextRef, HistoryTextWindow, HistoryWindow, LocalErrorLogSnapshot,
+    SessionControl, SettingsSnapshot, Snapshot, TurnOverview, UsageHistory, UsageHistoryQuery,
 };
 use sphyrna_contracts::{
     BranchList, BranchSwitchOutcome, BranchTarget, ListWorkspaceDirectoryRequest,
@@ -355,6 +355,19 @@ async fn read_settings(engine: State<'_, Engine>) -> Result<SettingsSnapshot, St
     background_worker::run("Settings reader failed", move || engine.read_settings()).await?
 }
 
+/// Archived Sessions, newest archived first, one page at a time.
+#[tauri::command]
+async fn read_archived_sessions(
+    engine: State<'_, Engine>,
+    query: ArchivedSessionQuery,
+) -> Result<ArchivedSessionPage, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Archived Session reader failed", move || {
+        engine.read_archived_sessions(query)
+    })
+    .await?
+}
+
 #[tauri::command]
 async fn connect(
     engine: State<'_, Engine>,
@@ -503,6 +516,7 @@ fn main() {
             read_item_changes,
             read_history_text,
             read_settings,
+            read_archived_sessions,
             read_local_error_log,
             read_usage_history,
             open_editor,

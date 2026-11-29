@@ -201,6 +201,9 @@ impl Engine {
 
     fn start_unchecked(&self, state: &mut State) {
         self.start_restart_continuations(state);
+        // Startup recovery has settled and continuations are armed, so the
+        // sweep sees the Sessions that still have work.
+        self.sweep_inactive(state);
         let pending: Vec<_> = state
             .provider_checks
             .values()

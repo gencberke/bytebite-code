@@ -83,7 +83,7 @@ impl State {
         attachment.quiet_since
     }
 
-    fn task_pinned(&self, session: &str) -> bool {
+    pub(super) fn task_pinned(&self, session: &str) -> bool {
         self.runtime(session)
             .and_then(|r| r.attachment.as_ref())
             .is_some_and(|attachment| {
