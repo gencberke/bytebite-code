@@ -67,13 +67,15 @@ export class RealSidebarPreferences implements SidebarPreferencesSource {
   }
 
   private async persist(attempt: number, commandId: string, value: SidebarPreferences): Promise<CommandReceipt> {
+    // An event during the save carries the store's newer value, which the receipt must not undo.
+    const sequence = this.sequence
     let result: CommandReceipt
     try {
       result = await this.submit({ kind: 'saveSetting', commandId, setting: { key, value } })
     } catch (cause) {
       result = receipt(commandId, false, (cause instanceof Error ? cause.message : String(cause)) || null)
     }
-    if (result.accepted) this.committed = value
+    if (result.accepted && this.sequence === sequence) this.committed = value
     if (attempt === this.pending) {
       this.pending = 0
       // A failed save returns the sidebar to the last saved choice, which stays in use.

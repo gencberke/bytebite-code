@@ -58,6 +58,8 @@ export class RealSessionArchive implements SessionArchiveSource {
   private cursor: string | null = null
   /** Each read of the list; an older read's answer is dropped. */
   private generation = 0
+  /** The read whose failure the list shows, so Retry repeats that read: the first page or a reread, or Show more. */
+  private failedRead?: 'reread' | 'loadMore'
   private readonly listeners = new Set<() => void>()
 
   constructor(transport: SessionArchiveTransport, commandId: () => string) {
@@ -134,12 +136,16 @@ export class RealSessionArchive implements SessionArchiveSource {
   closeArchived = () => {
     this.generation++
     this.cursor = null
+    this.failedRead = undefined
     if (this.list.status !== 'closed') this.publish(closedList)
   }
 
   retryArchived = () => {
     if (this.list.status === 'error') {
       this.publish({ status: 'loading', error: undefined })
+      void this.reread()
+    } else if (this.list.error && this.failedRead === 'reread') {
+      this.publish({ error: undefined })
       void this.reread()
     } else if (this.list.error) this.loadMoreArchived()
   }
@@ -148,6 +154,7 @@ export class RealSessionArchive implements SessionArchiveSource {
     if (this.list.status !== 'ready' || !this.cursor || this.list.loadingMore) return
     const generation = this.generation
     const cursor = this.cursor
+    this.failedRead = undefined
     this.publish({ loadingMore: true, error: undefined })
     this.transport.readArchived({ cursor, limit: pageSize }).then(
       (page) => {
@@ -161,8 +168,9 @@ export class RealSessionArchive implements SessionArchiveSource {
         })
       },
       (error: unknown) => {
-        if (generation === this.generation)
-          this.publish({ loadingMore: false, error: errorText(error, 'More archived Sessions could not be read.') })
+        if (generation !== this.generation) return
+        this.failedRead = 'loadMore'
+        this.publish({ loadingMore: false, error: errorText(error, 'More archived Sessions could not be read.') })
       }
     )
   }
@@ -175,7 +183,9 @@ export class RealSessionArchive implements SessionArchiveSource {
       if (!this.list.sessions.some((session) => session.sessionId === update.sessionId)) void this.reread()
     } else if (update.kind === 'sessionChanged' || update.kind === 'sessionRemoved') {
       const id = update.kind === 'sessionChanged' ? update.session.id : update.sessionId
-      if (this.list.sessions.some((session) => session.sessionId === id)) this.publish({ sessions: this.without(id) })
+      if (this.list.sessions.some((session) => session.sessionId === id))
+        this.publish({ sessions: this.without(id), restoreErrors: this.withoutError(id) })
+      else if (id in this.list.restoreErrors) this.publish({ restoreErrors: this.withoutError(id) })
     }
   }
 
@@ -197,15 +207,21 @@ export class RealSessionArchive implements SessionArchiveSource {
       const page = await this.transport.readArchived({ cursor: null, limit })
       if (generation !== this.generation) return
       this.cursor = page.nextCursor ?? null
+      this.failedRead = undefined
+      // A restore failure belongs to its row; a Session no longer listed takes it away.
+      const listed = new Set(page.sessions.map((session) => session.sessionId))
+      const restoreErrors = Object.fromEntries(Object.entries(this.list.restoreErrors).filter(([id]) => listed.has(id)))
       this.publish({
         status: 'ready',
         sessions: page.sessions,
         hasMore: !!this.cursor,
         loadingMore: false,
+        restoreErrors,
         error: undefined
       })
     } catch (error) {
       if (generation !== this.generation) return
+      this.failedRead = 'reread'
       // A failed reread after the first keeps what was shown; the first read offers Retry.
       if (this.list.status === 'ready')
         this.publish({ error: errorText(error, 'Archived Sessions could not be read.') })
@@ -215,6 +231,11 @@ export class RealSessionArchive implements SessionArchiveSource {
 
   private without(sessionId: string) {
     return this.list.sessions.filter((session) => session.sessionId !== sessionId)
+  }
+
+  private withoutError(sessionId: string) {
+    const { [sessionId]: _, ...restoreErrors } = this.list.restoreErrors
+    return restoreErrors
   }
 
   private publish(patch: Partial<ArchivedSessionsState>) {
