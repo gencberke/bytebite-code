@@ -35,8 +35,7 @@ standard is the same in both cases.
    motion, real-data, hover/focus/disabled states; extend capture support or record
    gaps. Compare anatomy/order, spacing, size/alignment, type, icons, color, copy,
    surfaces, interaction and motion, and whether controls follow the style guide's
-   [controls, states, motion and surfaces](../design/STYLEGUIDE.md#controls). Attach
-   the pairs to the issue (D-49).
+   [controls, states, motion and surfaces](../design/STYLEGUIDE.md#controls).
 4. Classify and fix differences within assigned UI ownership:
 
    | Cause | Action |
@@ -53,14 +52,23 @@ standard is the same in both cases.
    state; add no account of the pass, which belongs in the issue's result.
 6. Inspect fresh pairs, through an independent reviewer for a new surface or
    composite, fix confirmed differences, and repeat affected comparisons until
-   none remain unlisted. Put the matched-state pairs on the issue with plain
-   outcomes/questions and move it to In Review for the owner
+   none remain unlisted. Put the [review screenshots](#review-screenshots) and
+   plain outcomes or questions on the issue and move it to In Review for the owner
    ([tracking](tracking.md#issues-with-visible-ui)); record dated decisions.
 
 Done when affected supported states match their approved reference or have
 owner-approved differences, relevant checks pass, the comparison (independent
 where required) has no unlisted difference, and the owner accepts the pairs. A reviewer/test pass alone
 is not owner acceptance or proof of the whole shared feature.
+
+## Review screenshots
+
+In the **Result** of each Linear issue that changes visible UI, embed a
+**Target** and a **Test app** screenshot together for each affected surface and
+state being reviewed. Use the same state, viewport and theme, and frame the
+affected area the same way. Name the fixture or design revision and the tested
+build. Mark provisional targets and any missing captures explicitly. In a shared
+review, link from the package checklist to the issue that holds each pair.
 
 ## Independent design reviewer protocol
 

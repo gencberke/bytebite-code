@@ -17,7 +17,9 @@ The approved GEN-250 drawings at `7c427ac` are the visual contract.
 Upstream reference (read-only): T3 Code at
 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`. Paths and observed defaults are
 listed under [Differences from the reference](#differences-from-the-reference).
-Open product choices are recommendations awaiting agreement.
+The owner accepted the recommended direction in the shared Files review.
+The [viewer and editor follow-up](https://linear.app/gencberke/issue/GEN-253)
+tracks verification of the large-preview limits and installed editor positioning.
 
 ## Purpose
 
@@ -51,11 +53,11 @@ migrates saved visibility and tool selection into per-Session tabs.
 | State and trigger | Result |
 | --- | --- |
 | First visit or window-bar panel button | A Session starts with the panel closed. Toggling it reopens the current tab, or the Open page when there are no tabs. Closing the panel retains its tabs and current choice and returns focus to its window-bar control if focus was inside. |
-| `+` or a visible panel with no content tabs | Show the Open page, with Changes and Files tiles. Show known Changes counts or an honest availability state and the workspace name for Files. How the page is consumed and what closing the last tab does are in [Open questions](#open-questions). |
+| `+` or a visible panel with no content tabs | Show the Open page, with Changes and Files tiles. Show known Changes counts or an honest availability state and the workspace name for Files. How the page is consumed and what closing the last tab does are in [Reviewed defaults](#reviewed-defaults). |
 | Choose Changes or Files, or explicitly open Changes from the conversation | Open and activate that tab, or activate its existing instance in place. Opening a new content tab appends it unless it replaces the Open page. Counts have the semantics of [Changes](workspace-changes.md). |
 | Activate a file in the tree, choose a file action in Changes, or follow a conversation file link routed to the side panel | Show the panel and activate the file tab. Open it at the requested position. Keep Files and Changes in the strip. A new position for an existing tab issues a fresh reveal even when the line is the same. Without a position, a new tab starts at the top and an existing tab keeps its reading anchor. The Changes file action reads the current workspace file, including when invoked from a staged row. |
 | Select, close or reorder | Selecting a tab reveals it in the strip. Close acts on a single tab through its close button, middle click or Close in its context menu. Closing an inactive tab leaves selection alone. Closing the active tab selects its right neighbor, or the left neighbor if there is no tab on the right. A drag reorders tabs without changing the active tab. Provide an equivalent move action for keyboard users and keep focus on the moved tab. |
-| Press ⌘⇧D | Open or activate Changes. If Changes is already visible and current, hide the panel and retain its tab set. Bare-letter behavior is in [Open questions](#open-questions). |
+| Press ⌘⇧D | Open or activate Changes. If Changes is already visible and current, hide the panel and retain its tab set. Bare-letter behavior is in [Reviewed defaults](#reviewed-defaults). |
 | Switch Sessions or restart | Restore visibility, content tabs in their saved order, the current tab and the last linked position of each file tab per Session. Revalidate all saved paths before reading and load content on activation. Restore a legacy saved Changes tool to its single tab and preserve the visibility flag. An unrecognized saved tool falls back to the Open page. Remove saved view state with a deleted Session. |
 
 One header bar holds the horizontally scrollable strip, the reachable `+`,
@@ -66,7 +68,7 @@ new active tab when its predecessor is closed with the keyboard. Keyboard
 activation from the tree, Open page or a conversation link can continue in
 the newly active tab. The conversation keeps its reading anchor. A refresh
 never opens a tab or pulls focus from the composer. The open file tab limit
-is in [Open questions](#open-questions).
+is in [Reviewed defaults](#reviewed-defaults).
 
 ### Files tree
 
@@ -75,7 +77,7 @@ is in [Open questions](#open-questions).
   each group by case-insensitive name with the literal name as the tie-breaker.
   Include dotfiles, dotfolders and ignored children, with a muted accessible
   ignored mark. Omit any `.git` entry from the tree, and refuse a preview
-  through it. The symlink policy is in [Open questions](#open-questions).
+  through it. The symlink policy is in [Reviewed defaults](#reviewed-defaults).
 - A folder expands or collapses without opening a file. The tree has one
   primary tab stop, arrow navigation, Home and End, and type-ahead among
   loaded rows. Activating a file selects its row and opens the file. The
@@ -88,7 +90,7 @@ is in [Open questions](#open-questions).
   staged deletion with a recreated file, mark the present row from its
   present change and retain both entries in Changes. A folder gets a dot if
   known Changes include descendants, even when its children are closed.
-  The proposal for **D** rows is in [Open questions](#open-questions).
+  The proposal for **D** rows is in [Reviewed defaults](#reviewed-defaults).
   Partial or unavailable Changes leave unmatched rows unmarked, with no
   claim that the tree is clean. A non-Git workspace has no Git marks.
 - A large folder has **Load more** at the page boundary. Expanding or paging
@@ -110,7 +112,7 @@ is in [Open questions](#open-questions).
   nearest surviving visible parent or row when the tree still owns focus. A failed otherwise
   valid folder refresh may retain its last result with a stale label and
   Retry, scoped to that folder. Restart behavior for the tree is in
-  [Open questions](#open-questions).
+  [Reviewed defaults](#reviewed-defaults).
 - A missing or redirected workspace clears the cached tree and file bodies
   and leaves the user's tabs in place with an unavailable state. Retry uses
   the recorded workspace and obtains fresh data if it returns. A changed
@@ -145,7 +147,7 @@ is in [Open questions](#open-questions).
   bounded verified image data.
   Report unsupported encoding, binary, image decode failure and preview
   limits explicitly. Encoding, image formats and large-file limits are in
-  [Open questions](#open-questions).
+  [Reviewed defaults](#reviewed-defaults).
 - If a refresh observes a revision change, replace the previous text only
   with a consistent new read, keeping the reading anchor where it still
   exists. Background refresh does not replay a handled reveal. If the old
@@ -208,7 +210,7 @@ Session, Turn and settings events provide invalidation and preference changes.
 | Read | Input and result |
 | --- | --- |
 | List workspace directory | Session ID, workspace-relative folder (empty for the root), and optional opaque continuation. Return ordered immediate entries with literal names, normalized path, kind and ignore state (ignored, not ignored or unknown), the directory revision, page coverage and an optional next continuation. Cap replies at 250 entries. Sort after a bounded enumeration, failing with a folder limit if there are more than 100,000 children or a complete ordered result cannot be built within the resource budget. A continuation is bound to Session, workspace and directory revision. If the directory changes or its in-memory result expires, start a fresh first-page read. |
-| Read workspace file | Session ID, local path reference, optional one-based line or inclusive range, and optional opaque continuation for the requested view. Return normalized identity, revision, size, kind and a bounded piece of complete text, a numbered plain-text window or validated image data. Include the actual byte and line coverage where applicable, EOF or a limit indication, and a continuation where more pieces of the same preview are needed. Return typed outcomes for binary and unsupported encoding without raw binary content. Scan in fixed-size buffers. Read pieces and continuations are tied to the same revision. The proposed budgets are in [Open questions](#open-questions). |
+| Read workspace file | Session ID, local path reference, optional one-based line or inclusive range, and optional opaque continuation for the requested view. Return normalized identity, revision, size, kind and a bounded piece of complete text, a numbered plain-text window or validated image data. Include the actual byte and line coverage where applicable, EOF or a limit indication, and a continuation where more pieces of the same preview are needed. Return typed outcomes for binary and unsupported encoding without raw binary content. Scan in fixed-size buffers. Read pieces and continuations are tied to the same revision. The proposed budgets are in [Reviewed defaults](#reviewed-defaults). |
 
 Use a small bounded number of concurrent reads (at most four for the visible
 panel), a five-second deadline per read, and bounded in-memory caching.
@@ -320,7 +322,10 @@ for visible slices.
    tabs against GEN-250. Run affected app/component tests, `pnpm check:ui`
    and `pnpm docs:check` with the Editor links update.
 
-## Open questions
+## Reviewed defaults
+
+These recommendations are the accepted direction from the Files review.
+Confirm the proposed preview budgets in the real viewer before finalizing them.
 
 1. **How should the Open page behave alongside tabs?** Recommend one
    transient New tab. `+` focuses it if already open. Choosing a tile

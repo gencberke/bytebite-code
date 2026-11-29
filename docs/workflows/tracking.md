@@ -174,7 +174,8 @@ first add a trail to one of them, start it with this line:
 An issue labeled `ui` that changes what the user sees is Done only when the
 real app matches the approved design in the affected states, or the owner
 approved each listed difference. This holds whether or not its "Done when" list
-repeats it. The result links the fixture/app pairs.
+repeats it. Embed the [review screenshots](ui-parity.md#review-screenshots) in
+the issue's result.
 
 Visible means the change alters what the user sees in the app: a control, a
 state, text, layout or motion. A feature the user reaches through the UI is
@@ -188,9 +189,11 @@ passes and you have compared the pairs yourself, put the pairs in the result,
 write one line saying what to try in the app, move the package or independently
 reviewed issue to In Review and assign the owner. Put a shared review in the
 package checklist. Then continue with other work. The owner looks at
-everything In Review together while using the app. On the owner's word the
-session that hears it adds the "Accepted" line and moves the issue to Done; a
-rejection reopens the issue with what was seen.
+everything In Review together while using the app. The session that hears the
+owner's approval records it and closes the issue when its checks are complete.
+If implementation or verification remains on the same issue, return it to
+agent work with the next step recorded. A rejection reopens the issue with
+what was seen.
 
 Design and engine may run as separate tracks
 ([journey workflow](journey.md#design-and-engine-on-separate-tracks)). Track a
