@@ -41,14 +41,14 @@ pane is `17d94e34` ([GEN-280](https://linear.app/gencberke/issue/GEN-280)).
 **Activity view (2026-11-29).** The connected sidebar compares with
 `session-list/sidebar-views:projectView`, `activityByAttention` and
 `activityByLastActivity` from the shared baseline. The states those
-compositions do not show are pending owner review on
-[GEN-77](https://linear.app/gencberke/issue/GEN-77):
+compositions do not show compare with pending composites at `bb546c12`,
+for owner review on [GEN-77](https://linear.app/gencberke/issue/GEN-77):
 `session-list/activity-view:projectlessCards`, `olderDateGroups` and `empty`,
 and `settings/application-settings:sidebarRows` and `sidebarSaveFailed`.
 
 **Session archive (2026-11-29).** The connected Session menu, Settings →
 General archive groups and archived reading state have no approved reference.
-They compare with pending composites at `6b2ce879`, for owner review on
+They compare with pending composites at `bb546c12`, for owner review on
 [GEN-45](https://linear.app/gencberke/issue/GEN-45):
 `session-list/session-archive:menuWithArchive`, `archiveRefused` and
 `restoreBeforeSending`, and `settings/session-archive-settings:archiveOff`,
