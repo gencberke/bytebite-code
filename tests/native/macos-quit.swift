@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -54,6 +55,11 @@ case "app-menu":
     let pressed = AXUIElementPerformAction(item, kAXPressAction as CFString)
     guard pressed == .success || pressed == .cannotComplete else {
         fail("Could not press Quit ByteBite Code in the native menu (AX error \(pressed.rawValue)).")
+    }
+case "terminate":
+    // The quit Apple event the Dock's Quit sends, through AppKit's terminate path.
+    guard let app = NSRunningApplication(processIdentifier: pid), app.terminate() else {
+        fail("Could not ask the acceptance host to quit.")
     }
 default:
     fail("Unknown native Quit input mode.")
