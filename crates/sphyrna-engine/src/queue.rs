@@ -227,6 +227,15 @@ impl Engine {
                 return;
             };
             let entry_id = entry.id.clone();
+            if state.admissions.values().any(|admission| {
+                !*admission.cancel.borrow()
+                    && admission
+                        .queued
+                        .as_ref()
+                        .is_some_and(|(session, head)| session == &session_id && head == &entry_id)
+            }) {
+                return;
+            }
             let provider_instance = session.detail.provider_instance.clone();
             let workspace = PathBuf::from(&session.detail.workspace);
             let obstacle = if let Err(message) = state.admit_while_updating(&provider_instance) {
@@ -323,6 +332,7 @@ impl Engine {
             Self(inner).start_queued_prepared(
                 session_id,
                 entry_id,
+                guard.as_ref(),
                 PreparedVersion {
                     model_selection: None,
                     work_modes: None,
@@ -365,6 +375,7 @@ impl Engine {
         &self,
         session_id: String,
         entry_id: String,
+        guard: Option<&super::AdmissionGuard>,
         prepared: PreparedVersion,
     ) {
         let PreparedVersion {
@@ -377,6 +388,13 @@ impl Engine {
         let Ok(mut state) = self.0.lock_state() else {
             return;
         };
+        if let Some(admission) = guard.and_then(|guard| state.admissions.get_mut(&guard.id)) {
+            // A later kick may retry a waiting head after this verdict.
+            admission.queued = None;
+            if *admission.cancel.borrow() {
+                return;
+            }
+        }
         let Some(session) = state.sessions.get(&session_id) else {
             return;
         };
