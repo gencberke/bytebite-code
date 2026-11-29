@@ -2,6 +2,7 @@
 // gallery. Screens wire it to the engine instead.
 import { useState, type ReactNode, type RefObject } from 'react'
 import { ComposerDemo } from '@/components/composer/composer-demo'
+import type { AttachmentView } from '@/components/composer/composer-view'
 import { NewSessionLaunch, newSessionPlaceholder } from './new-session-launch'
 import { instances, projectList } from './new-session-samples'
 import type { LaunchLocationView, WorkspaceChoice } from './new-session-view'
@@ -15,6 +16,8 @@ export type NewSessionDemoProps = {
   workspace?: WorkspaceChoice
   art?: ReactNode
   backdrop?: (quiet: RefObject<HTMLElement | null>) => ReactNode
+  draft?: string
+  attachments?: AttachmentView[]
 }
 
 export function NewSessionDemo(props: NewSessionDemoProps) {
@@ -28,6 +31,8 @@ export function NewSessionDemo(props: NewSessionDemoProps) {
       backdrop={props.backdrop}
       composer={
         <ComposerDemo
+          draft={props.draft}
+          attachments={props.attachments}
           placeholder={newSessionPlaceholder}
           locationControls={
             <>

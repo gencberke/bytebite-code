@@ -8,6 +8,9 @@ import type {
   SessionOptionView,
   SlashMenuView
 } from './composer-view'
+import timingChart from '@/fixtures/assets/chat-image-sample.svg'
+import appIcon from '@/fixtures/assets/app-icon-mark.jpg'
+import hammerhead from '@/fixtures/assets/app-icon-character.jpg'
 
 // Placeholder modes until the D-7 spec settles the shared set. Orca's four are the stand-in.
 export const runtimeModes: RuntimeModeView[] = [
@@ -101,6 +104,28 @@ export const attachments: AttachmentView[] = [
   { id: 'a3', kind: 'image', name: 'composer.png', status: 'pending' },
   { id: 'a4', kind: 'image', name: 'old-shot.png', status: 'unavailable' }
 ]
+
+/** GEN-281: a ready draft image shows a thumbnail of the prepared image (sample pictures here). */
+export const draftImages: AttachmentView[] = [
+  { id: 'd1', kind: 'image', name: 'turn-timing.png', status: 'ready', previewUrl: timingChart },
+  { id: 'd2', kind: 'image', name: 'app-icon.png', status: 'ready', previewUrl: appIcon },
+  { id: 'd3', kind: 'image', name: 'hammerhead.png', status: 'ready', previewUrl: hammerhead }
+]
+export const mixedDraftAttachments: AttachmentView[] = [
+  draftImages[0]!,
+  { id: 'd4', kind: 'file', name: 'decisions.md', status: 'ready' },
+  draftImages[2]!,
+  { id: 'd5', kind: 'image', name: 'composer.png', status: 'pending' }
+]
+/** The middle image's thumbnail could not be made: it keeps the icon and still sends. */
+export const failedThumbnailAttachments: AttachmentView[] = [
+  draftImages[0]!,
+  { id: 'd6', kind: 'image', name: 'scan.png', status: 'ready' },
+  draftImages[1]!
+]
+export const imageDraft =
+  'Look at these three screenshots together. The first shows how long each Turn took, the second the app icon. ' +
+  'In the third, compare how the attachments line up with the text.'
 
 export const queuedMessages: QueuedMessageView[] = [
   { id: 'q1', text: 'Also run the fixture gallery in dark mode before you finish.' },

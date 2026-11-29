@@ -10,6 +10,8 @@ export type DraftAttachment = {
   kind: 'image' | 'file'
   status: 'preparing' | 'ready' | 'error'
   preview?: AttachmentSample
+  /** A small picture of a ready image, released when the attachment leaves the draft. Absent: the icon shows. */
+  thumbnailUrl?: string
   error?: string
 }
 

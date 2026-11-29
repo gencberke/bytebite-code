@@ -119,12 +119,12 @@ The conversation's content uses three sizes and no others. Controls inside the s
 
 | Step             | Size (at the default 14px)   | Use for                                                         |
 | ---------------- | ---------------------------- | --------------------------------------------------------------- |
-| `text-reading`   | one larger, 15px on 24px     | Message prose: replies, the user's messages, plans              |
-| `text-sm`        | the interface size, 14px     | Other reading: activity rows, reasoning, cards, composer        |
+| `text-reading`   | one larger, 15px on 24px     | Message prose: replies, the user's messages, plans; the draft   |
+| `text-sm`        | the interface size, 14px     | Other reading: activity rows, reasoning, cards                  |
 | `text-xs`        | two smaller, 12px            | Labels, timestamps, counters, captions, badges, secondary lines |
 | `text-chat-code` | the code size, 12px          | Code blocks, diffs, commands, tool output (mono)                |
 
-Message prose sits on 24px lines with 16px between paragraphs (owner, 2026-11-23); headings and tables inside it keep its size. Other text keeps its step's line height; do not loosen it with `leading-relaxed`.
+Message prose sits on 24px lines with 16px between paragraphs (owner, 2026-11-23); headings and tables inside it keep its size. The composer's draft takes the reading size on a proportional 1.4 line (15/21 by default; `composer-draft`, GEN-281), so the caret stays close to the letters. Other text keeps its step's line height; do not loosen it with `leading-relaxed`.
 
 ## Typography
 
@@ -133,8 +133,8 @@ One family, few sizes, two weights: hierarchy comes from the text color steps an
 | Role                                                                                        | Size                           | Weight                           |
 | ------------------------------------------------------------------------------------------- | ------------------------------ | -------------------------------- |
 | Interface text: rows, tabs, menus, buttons, fields, card and dialog titles, settings labels | `text-row`, the base           | normal; emphasis `font-medium`   |
-| Message prose: replies, the user's messages, plans                                          | `text-reading`, one larger     | normal                           |
-| Reading: activity rows and cards in the conversation, the composer                          | `text-sm`, the base            | normal                           |
+| Message prose: replies, the user's messages, plans; the composer's draft (`composer-draft`) | `text-reading`, one larger     | normal                           |
+| Reading: activity rows and cards in the conversation                                        | `text-sm`, the base            | normal                           |
 | Meta: times, model, counts, the project on an Activity card, captions, badges, paths        | `text-xs`, two pixels smaller  | normal, in a secondary text step |
 | The title of an empty surface, including New session; the app's name atop the sidebar       | `text-title`, six pixels larger | medium                          |
 
@@ -155,8 +155,9 @@ One family, few sizes, two weights: hierarchy comes from the text color steps an
 
 The rounded message bar has a 23px radius and 4px padding inside its 1px
 border, so its corners are concentric with the 36px circles inside (18 + 4 + 1)
-at any height. A single-line draft gives it a 46px height; the placeholder stays on
-that one line and is cut at the bar's edge. Attach and Send or Stop have 36px
+at any height. A single-line draft gives it a 46px height at every text size; the placeholder stays on
+that one line and is cut at the bar's edge. Attachments and skill pills sit above
+the draft in its column, so they share the text's leading edge. Attach and Send or Stop have 36px
 circular targets (`size-control-lg`). Below the bar the controls sit as plain
 icon and text with no frame (`composer-track`, D-59): 28px chips in the faint
 text step that wash and brighten on hover or while their menu is open. When

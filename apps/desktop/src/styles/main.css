@@ -1113,6 +1113,17 @@
 }
 
 /*
+ * The draft in the message bar (GEN-281): message prose's reading size on a proportional 1.4
+ * line, so the caret stays close to the letters at every Appearance text size. One line sits
+ * centered in the 36px row beside Attach and Send, so their positions do not move.
+ */
+@utility composer-draft {
+  font-size: var(--text-reading);
+  line-height: 1.4;
+  padding-block: calc((var(--spacing-control-lg) - var(--text-reading) * 1.4) / 2);
+}
+
+/*
  * The tracks under the message bar (D-59): plain icon and text with no frame. A chip answers the
  * pointer, and shows its open menu or pressed state, with a wash. Chips keep one row: when the
  * labels no longer fit (the composer's `data-compact`, measured in `useCompactRow`), each chip

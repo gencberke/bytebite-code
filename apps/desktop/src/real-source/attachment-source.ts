@@ -12,6 +12,7 @@ import type {
   PreparedNativeSend
 } from '../app-source/attachment-source'
 import type { MessageAttachment, MessageAttachmentContent, MessageAttachmentInput } from '../generated/contracts'
+import { browserThumbnails, type AttachmentThumbnails } from './attachment-thumbnail.ts'
 
 type IntakeFile = { kind: 'selectedPath'; path: string } | { kind: 'file'; file: File }
 type IntakeRecord = {
@@ -20,6 +21,8 @@ type IntakeRecord = {
   view: DraftAttachment
   prepared?: MessageAttachment
   task?: Promise<void>
+  /** A ready image asks for its thumbnail once; a failed attempt keeps the icon. */
+  thumbnailRequested?: boolean
 }
 type Port = {
   pick(): Promise<string[]>
@@ -63,10 +66,14 @@ export class RealAttachments implements NativeAttachmentSource {
   private closed = false
   private readonly port: Port
   private readonly commandId: () => string
+  private readonly thumbnails: AttachmentThumbnails
+  /** Thumbnails are made one at a time, so a large paste decodes one prepared image at once. */
+  private thumbnailQueue = Promise.resolve()
 
-  constructor(port: Port, commandId: () => string) {
+  constructor(port: Port, commandId: () => string, thumbnails: AttachmentThumbnails = browserThumbnails) {
     this.port = port
     this.commandId = commandId
+    this.thumbnails = thumbnails
   }
 
   read = () => this.state
@@ -154,6 +161,42 @@ export class RealAttachments implements NativeAttachmentSource {
       record.view = { ...record.view, status: 'error', error: errorText(error) }
     }
     this.publish(record.target)
+    if (record.view.status === 'ready' && record.view.kind === 'image') this.requestThumbnail(record)
+  }
+
+  /**
+   * The thumbnail follows readiness and never gates it: Send waits only for preparation, and a
+   * thumbnail that cannot be made leaves the image's icon in place.
+   */
+  private requestThumbnail(record: IntakeRecord) {
+    if (record.thumbnailRequested) return
+    record.thumbnailRequested = true
+    this.thumbnailQueue = this.thumbnailQueue.then(() => this.makeThumbnail(record)).catch(() => undefined)
+  }
+
+  private async makeThumbnail(record: IntakeRecord) {
+    const prepared = record.prepared
+    const current = () => !this.closed && this.records.get(record.view.id) === record
+    if (!prepared || !current()) return
+    let url: string
+    try {
+      const content = await this.port.readDraft(owner(record.target), prepared.id)
+      if (!current()) return
+      url = await this.thumbnails.create(content)
+    } catch {
+      return
+    }
+    if (!current()) {
+      this.thumbnails.revoke(url)
+      return
+    }
+    record.view = { ...record.view, thumbnailUrl: url }
+    this.publish(record.target)
+  }
+
+  /** The tile is gone (removed, sent or closed), so its picture is released. */
+  private release(record: IntakeRecord) {
+    if (record.view.thumbnailUrl) this.thumbnails.revoke(record.view.thumbnailUrl)
   }
 
   async retry(target: AttachmentTarget, id: string, isCurrent: () => boolean) {
@@ -176,6 +219,7 @@ export class RealAttachments implements NativeAttachmentSource {
     if (record.prepared) await this.port.remove(owner(target), record.prepared.id)
     if (this.records.get(id) !== record) return
     this.records.delete(id)
+    this.release(record)
     this.publish(target)
   }
 
@@ -204,7 +248,10 @@ export class RealAttachments implements NativeAttachmentSource {
   /** A positive receipt transfers ownership to the engine. It now serves the queue or history. */
   consume(target: AttachmentTarget, clientIds: string[]) {
     for (const id of clientIds) {
-      if (this.owned(target, id)) this.records.delete(id)
+      const record = this.owned(target, id)
+      if (!record) continue
+      this.records.delete(id)
+      this.release(record)
     }
     this.publish(target)
   }
@@ -246,6 +293,7 @@ export class RealAttachments implements NativeAttachmentSource {
 
   close() {
     this.closed = true
+    for (const record of this.records.values()) this.release(record)
     this.records.clear()
     this.listeners.clear()
   }

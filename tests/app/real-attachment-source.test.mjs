@@ -19,7 +19,7 @@ const path = '/private/fixture notes.txt'
 const metadata = (id, name = text.name) => ({ id, name, kind: 'text', mimeType: 'text/plain', sizeBytes: 16 })
 /** @type {(id: string) => MessageAttachmentContent} */
 const reply = (id) => ({ attachment: metadata(id), dataBase64: 'Zml4dHVyZQ==', textPreview: 'fixture' })
-const fixture = (overrides = {}) => {
+const fixture = (overrides = {}, thumbnails = undefined) => {
   const calls = []
   let id = 0
   const source = new RealAttachments(
@@ -47,7 +47,8 @@ const fixture = (overrides = {}) => {
       },
       ...overrides
     },
-    () => `client-${++id}`
+    () => `client-${++id}`,
+    thumbnails
   )
   return { source, calls }
 }
@@ -250,5 +251,125 @@ test('an attached queue entry keeps captured settings and never uses the steerin
   ])
   assert.equal(flow.readDraft(), '')
   assert.deepEqual(source.draft(session), [])
+  flow.close()
+})
+
+const shot = (name) => new File(['png bytes'], name, { type: 'image/png' })
+/** @type {(input: { name?: string }) => MessageAttachment} */
+const preparedFor = (input) =>
+  input.name?.endsWith('.png')
+    ? { id: `host-${input.name}`, name: input.name, kind: 'image', mimeType: 'image/png', sizeBytes: 9 }
+    : metadata(`host-${input.name}`, input.name)
+/** Thumbnails the test finishes by hand, in any order, recording what was made and released. */
+const heldThumbnails = () => {
+  const made = []
+  const revoked = []
+  return {
+    made,
+    revoked,
+    thumbnails: {
+      create: (content) => new Promise((resolve, reject) => made.push({ id: content.attachment.id, resolve, reject })),
+      revoke: (url) => revoked.push(url)
+    }
+  }
+}
+
+test('ready draft images get one thumbnail each, in place, and release it when removed or sent', async () => {
+  const held = heldThumbnails()
+  const { source, calls } = fixture({ prepare: async (_owner, input) => preparedFor(input) }, held.thumbnails)
+  const { ids } = source.files(session, 'paste', [shot('first.png'), text, shot('second.png')])
+  await setImmediate()
+  const names = () => source.draft(session).map((item) => item.name)
+  const pictures = () => source.draft(session).map((item) => item.thumbnailUrl)
+  assert.deepEqual(names(), ['first.png', text.name, 'second.png'])
+  assert.deepEqual(
+    source.draft(session).map((item) => item.status),
+    ['ready', 'ready', 'ready']
+  )
+  // A thumbnail still being made does not hold the message back.
+  assert.equal((await source.prepareSend(session, ids)).ready, true)
+
+  // One prepared image is decoded at a time, and only images ask for one.
+  assert.deepEqual(
+    held.made.map((item) => item.id),
+    ['host-first.png']
+  )
+  held.made[0].resolve('blob:first')
+  await setImmediate()
+  assert.deepEqual(
+    held.made.map((item) => item.id),
+    ['host-first.png', 'host-second.png']
+  )
+  held.made[1].resolve('blob:second')
+  await setImmediate()
+  assert.deepEqual(names(), ['first.png', text.name, 'second.png'])
+  assert.deepEqual(pictures(), ['blob:first', undefined, 'blob:second'])
+  assert.deepEqual(
+    calls.filter(([kind]) => kind === 'draft'),
+    [
+      ['draft', session.id, 'host-first.png'],
+      ['draft', session.id, 'host-second.png']
+    ]
+  )
+
+  // Later changes to the draft reuse the thumbnails rather than making them again.
+  source.files(session, 'paste', [text])
+  await setImmediate()
+  assert.equal(held.made.length, 2)
+  assert.deepEqual(pictures(), ['blob:first', undefined, 'blob:second', undefined])
+
+  await source.remove(session, ids[0])
+  assert.deepEqual(held.revoked, ['blob:first'])
+  assert.deepEqual(names(), [text.name, 'second.png', text.name])
+  source.consume(session, ids.slice(1))
+  assert.deepEqual(held.revoked, ['blob:first', 'blob:second'])
+  source.close()
+  assert.deepEqual(held.revoked, ['blob:first', 'blob:second'])
+})
+
+test('a failed or unfinished thumbnail keeps the icon, sends the images in order and is released after Send', async () => {
+  const held = heldThumbnails()
+  const { source } = fixture({ prepare: async (_owner, input) => preparedFor(input) }, held.thumbnails)
+  const calls = []
+  const flow = new ComposerFlow(
+    {
+      attachments: source,
+      commandId: () => 'submit',
+      submit: async (command) => {
+        calls.push(command)
+        return partialWire({ accepted: true, sessionId: 'new-session' })
+      }
+    },
+    () => ({
+      target: draft,
+      canSubmitDraft: () => true,
+      beforeSend: () => undefined,
+      firstMessageAccepted: () => {}
+    })
+  )
+  flow.files('drop', [shot('broken.png'), shot('slow.png')])
+  await setImmediate()
+  held.made[0].reject(new Error('The image could not be decoded.'))
+  await setImmediate()
+  assert.equal(held.made.length, 2)
+  assert.deepEqual(
+    source.draft(draft).map((item) => [item.name, item.status, item.thumbnailUrl]),
+    [
+      ['broken.png', 'ready', undefined],
+      ['slow.png', 'ready', undefined]
+    ]
+  )
+
+  await flow.send()
+  assert.deepEqual(
+    calls.map((command) => command.attachmentIds),
+    [['host-broken.png', 'host-slow.png']]
+  )
+  assert.deepEqual(source.draft(draft), [])
+  // The thumbnail that finishes after Send is released at once and never shown.
+  held.made[1].resolve('blob:slow')
+  await setImmediate()
+  assert.deepEqual(held.revoked, ['blob:slow'])
+  assert.deepEqual(source.draft(draft), [])
   flow.close()
 })
