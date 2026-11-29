@@ -88,7 +88,8 @@ export class ComposerFlow {
       const attempts = new Map<ComposerSendMode, UnconfirmedSend>()
       if (Array.isArray(saved))
         for (const pending of saved as UnconfirmedSend[])
-          if (typeof pending?.commandId === 'string' && typeof pending.text === 'string') attempts.set(pending.mode, pending)
+          if (typeof pending?.commandId === 'string' && typeof pending.text === 'string')
+            attempts.set(pending.mode, pending)
       if (attempts.size) this.unconfirmed.set(key, attempts)
     }
     this.stopAttachments = source.attachments?.subscribe(() => {
@@ -477,7 +478,8 @@ export class ComposerFlow {
   private dispatchAgain({ command, commandId, mode, text, steerTurnId }: UnconfirmedSend, target: AttachmentTarget) {
     if (command) return this.source.submit(command)
     const work = this.source.workControl
-    if (target.kind !== 'session' || !work) return Promise.reject(new Error('Work control is unavailable for this Session.'))
+    if (target.kind !== 'session' || !work)
+      return Promise.reject(new Error('Work control is unavailable for this Session.'))
     if (mode !== 'steer') return work.enqueue(target.id, text, commandId)
     if (!work.steer || !steerTurnId) return Promise.reject(new Error('Steering is unavailable for this Session.'))
     return work.steer(target.id, text, commandId, steerTurnId)
