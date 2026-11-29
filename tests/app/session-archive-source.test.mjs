@@ -33,7 +33,14 @@ test('archive commands, the archived list and the inactivity period travel the h
     first: { sessions: [row('newest', 3), row('middle', 2)], nextCursor: '2:middle' },
     '2:middle': { sessions: [row('oldest', 1)], nextCursor: null }
   }
-  engine.handlers.set('read_archived_sessions', ({ query }) => pages[query.cursor ?? 'first'])
+  engine.handlers.set(
+    'read_archived_sessions',
+    ({ query }) =>
+      pages[
+        /** @type {import('../../apps/desktop/src/generated/contracts.ts').ArchivedSessionQuery} */ (query).cursor ??
+          'first'
+      ]
+  )
   let saved = []
   engine.handlers.set('read_settings', () => ({ sequence: 1, settings: saved }))
   connectTransport(engine)

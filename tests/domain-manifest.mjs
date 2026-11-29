@@ -119,6 +119,7 @@ export const DOMAINS = [
     appTests: [
       'tests/app/session-control-state.test.mjs',
       'tests/app/session-list-publication.test.mjs',
+      'tests/app/session-archive-source.test.mjs',
       'tests/app/navigation-history.test.mjs',
       'tests/app/real-work-control-source.test.mjs'
     ],
