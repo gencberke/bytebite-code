@@ -1281,6 +1281,21 @@ alignment. The embedded driver's Enter is a synthetic event that cannot
 activate a native button, so keyboard activation of the Edited line needs a
 person.
 
+`pnpm test:native --built --ui-parity --case m2-parity`
+(`tests/native/m2-parity.mjs`) drives the sidebar Activity view
+([GEN-77](specs/activity-view.md)) and Session archive and restore
+([GEN-45](specs/session-archive.md)) over one private store in four launches
+of the scripted Codex peer: a failed Turn, then settled, pinned, projectless,
+waiting-for-approval and working Sessions, ⌘1/⌘2, both Activity orders, the
+saved view across relaunch, Archive from the Session menu and its working-Turn
+refusal, automatic archive (7, 0, 91, 30 days), Open, Restore from the
+composer and the list, and archive state across relaunch. Refused saves come
+from a SQLite trigger on the private store, last in a launch because the fault
+latches. It writes `observations.json` and Target, or Pending fixture, beside
+Test app pairs in light and dark. A wrong behavior fails after the pairs are
+written; fixture states the scripted app cannot reach are listed with their
+reasons instead.
+
 ## Provider work modes
 
 `SPHYRNA_ACCEPTANCE_BACKGROUND=1 NODE_OPTIONS=--max-old-space-size=2048 pnpm test:native --work-modes --built --case WM-Codex`

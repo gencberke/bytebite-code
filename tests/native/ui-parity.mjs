@@ -75,6 +75,7 @@ import { externalToolActivity } from './tool-activity.mjs'
 import { readFixturePair, renderFixturePair } from './fixture-pair.mjs'
 import { composerDesign } from './composer-design.mjs'
 import { assertComposerStates, m1ComposerStates, m1EditedTooltip } from './m1-parity.mjs'
+import { assertM2States, m2Comparison, m2ParityStates, prepareM2Parity } from './m2-parity.mjs'
 import { usageLimits } from './usage-limits.mjs'
 import { seedUsageHome, usagePage } from './usage-page.mjs'
 import { draftCoveredMotion } from './draft-covered-motion.mjs'
@@ -904,6 +905,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         (selection === 'provider-checks' ? providerChecksComparison : undefined) ??
         (selection === 'question-lifecycle' ? questionComparison : undefined) ??
         (selection === 'm1-parity' ? m1Comparison : undefined) ??
+        (selection === 'm2-parity' ? m2Comparison(app.result.captures) : undefined) ??
         (selection === 'restart-continuation' ? restartPairs : undefined)
       if (selection === 'settings') {
         for (const state of ['connectedGeneral', 'connectedSessionView', 'connectedSaveFailed'])
@@ -980,7 +982,8 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           continue
         }
         for (const [theme, images] of byTheme) {
-          const labels = [
+          // A pair may name its own labels, such as Target or Pending fixture beside Test app.
+          const labels = pair.labels ?? [
             (comparison && comparison !== composerDesignComparison && !providerUpdateComparisons[selection]) ||
             pair.id === 'provider-updates-checks' ||
             // These post-install states await the owner's visual review.
@@ -1247,6 +1250,23 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       assertComposerStates(app.result.observations)
     })
   }
+  if (only === 'm2-parity')
+    await scenario(
+      'm2-parity',
+      'reported-failure',
+      async (app) => {
+        await m2ParityStates(app, {
+          shot,
+          openMenu,
+          dispatch,
+          // A relaunched window opens at its configured size; captures need the parity viewport.
+          frame: () => viewport(app.browser, VIEWPORT.width, VIEWPORT.height)
+        })
+        await captureFixtures(app, 'm2-parity')
+        assertM2States(app.result.observations)
+      },
+      prepareM2Parity
+    )
   if (only === 'usage-limits') await scenario('usage-limits', 'ordinary', (app) => usageLimits(app, { shot }))
   if (only === 'draft-covered-motion') await scenario('draft-covered-motion', 'ordinary', draftCoveredMotion)
   if (only === 'usage-page') await scenario('usage-page', 'ordinary', (app) => usagePage(app, { shot }), seedUsageHome)

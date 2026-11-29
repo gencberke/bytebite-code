@@ -175,6 +175,12 @@ export const DOMAINS = [
         description: 'Restart recovery offer banner and follow-up flow'
       },
       {
+        id: 'm2-parity',
+        args: ['--ui-parity', '--case', 'm2-parity'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'Activity view and Session archive and restore beside their fixtures (GEN-77, GEN-45)'
+      },
+      {
         id: 'titles',
         args: ['--ui-parity', '--case', 'titles'],
         evidenceTier: 'native-scripted-provider',
