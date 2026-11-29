@@ -300,7 +300,7 @@ fn notice_text(steer: &SteerReceipt) -> String {
     format!("{label}\n\n{}", steer.text)
 }
 
-fn settle_item(
+pub(super) fn settle_item(
     connection: &rusqlite::Connection,
     summary: &mut SessionSummary,
     result: SteerResult,

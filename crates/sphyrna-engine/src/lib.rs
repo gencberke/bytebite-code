@@ -3104,19 +3104,22 @@ impl Engine {
             }
             state.clear_restart_offers();
             if !failed && !Self::storage_failed(&state) {
-                let mut changes = recovery(
+                let changes = recovery(
                     &state,
                     "Application closed during this Turn. Unfinished content was not saved; work outcome is unconfirmed.",
                 );
-                match background_task_store::finish_all(
-                    &state,
-                    sphyrna_contracts::BackgroundTaskEnd::Closed,
-                ) {
-                    Ok(task_changes) => changes.extend(task_changes),
+                match changes.and_then(|mut changes| {
+                    changes.extend(background_task_store::finish_all(
+                        &state,
+                        sphyrna_contracts::BackgroundTaskEnd::Closed,
+                    )?);
+                    Ok(changes)
+                }) {
+                    Ok(changes) if !changes.is_empty() => {
+                        self.transition(&mut state, changes, None, true);
+                    }
+                    Ok(_) => {}
                     Err(error) => self.fail_storage_read(&mut state, &error),
-                }
-                if !changes.is_empty() && !Self::storage_failed(&state) {
-                    self.transition(&mut state, changes, None, true);
                 }
             }
             // Runtimes move out first, so stopping each Session sends them
@@ -3325,7 +3328,7 @@ fn close_requests(
     }
 }
 
-fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
+fn recovery(state: &State, notice: &str) -> Result<Vec<EntityUpdate>, String> {
     let mut changes = vec![];
     for session in state.sessions.values() {
         let mut changed = false;
@@ -3358,8 +3361,33 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
                 }
             }
         }
-        if changed || (!session.summary.queue.entries.is_empty() && !session.summary.queue.paused) {
-            let mut summary = session.summary.clone();
+        let mut summary = session.summary.clone();
+        let revoked = summary
+            .latest_steer
+            .as_ref()
+            .is_some_and(|steer| steer.status == SteerStatus::Submitting)
+            && state
+                .live(&summary.id)
+                .and_then(|live| live.steer_permit.as_ref())
+                .is_some_and(sphyrna_provider::SteerPermit::revoke_before_submit);
+        if revoked {
+            let item = steering::settle_item(
+                &state
+                    .store
+                    .as_ref()
+                    .ok_or("History is unavailable")?
+                    .connection,
+                &mut summary,
+                sphyrna_provider::protocol::SteerResult::Rejected {
+                    reason: "The application closed before the steer was sent".into(),
+                },
+            )?;
+            changes.push(EntityUpdate::ItemChanged {
+                session_id: summary.id.clone(),
+                item,
+            });
+        }
+        if revoked || changed || (!summary.queue.entries.is_empty() && !summary.queue.paused) {
             if changed {
                 summary.latest_turn_status = TurnStatus::Interrupted;
             }
@@ -3375,7 +3403,7 @@ fn recovery(state: &State, notice: &str) -> Vec<EntityUpdate> {
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
     }
-    changes
+    Ok(changes)
 }
 
 #[cfg(test)]
