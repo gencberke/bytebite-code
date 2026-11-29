@@ -51,10 +51,24 @@ struct PendingCommand {
 }
 
 struct Roster {
-    request: String,
+    first_request: String,
+    params: Value,
+    retries: u64,
+    retry_delay: Duration,
     received: Vec<(DescribedTask, String)>,
     pages: usize,
     membership_revision: u64,
+}
+
+impl Roster {
+    fn accepts(&self, key: &str) -> bool {
+        key == self.first_request
+            || key
+                .strip_prefix(&self.first_request)
+                .and_then(|suffix| suffix.strip_prefix(":retry:"))
+                .and_then(|attempt| attempt.parse::<u64>().ok())
+                .is_some_and(|attempt| (1..=self.retries).contains(&attempt))
+    }
 }
 
 impl TaskFrames {
@@ -139,16 +153,21 @@ impl TaskFrames {
     }
 
     pub fn poll(&mut self) -> Option<Value> {
-        if self.roster.take().is_some() {
-            self.poll_at = (self.scan_requested || !self.commands.is_empty())
-                .then(|| Instant::now() + POLL_INTERVAL);
-            return None;
+        if let Some(roster) = self.roster.as_mut() {
+            // Every attempt reads the same page at the same membership revision.
+            // Keep delayed replies eligible without storing each retry ID.
+            roster.retries += 1;
+            let id = format!("{}:retry:{}", roster.first_request, roster.retries);
+            roster.retry_delay = (roster.retry_delay * 2).min(Duration::from_secs(60));
+            self.poll_at = Some(Instant::now() + roster.retry_delay);
+            return Some(
+                json!({"id":id,"method":"thread/backgroundTerminals/list","params":roster.params}),
+            );
         }
         if !self.scan_requested && self.commands.is_empty() {
             self.poll_at = None;
             return None;
         }
-        self.scan_requested = false;
         self.roster_page(None, Vec::new(), 1, self.membership_revision)
     }
 
@@ -168,7 +187,10 @@ impl TaskFrames {
         let message =
             json!({"id":request,"method":"thread/backgroundTerminals/list","params":params});
         self.roster = Some(Roster {
-            request,
+            first_request: request,
+            params,
+            retries: 0,
+            retry_delay: RESPONSE_TIMEOUT,
             received,
             pages,
             membership_revision,
@@ -195,7 +217,7 @@ impl TaskFrames {
             } else if self
                 .roster
                 .as_ref()
-                .is_some_and(|pending| pending.request == key)
+                .is_some_and(|pending| pending.accepts(key))
             {
                 self.handle_roster(&frame["result"]);
             }
@@ -396,6 +418,7 @@ impl TaskFrames {
         {
             return;
         }
+        self.scan_requested = false;
         let now = Instant::now();
         let mut present = std::collections::HashSet::new();
         let mut tasks = Vec::new();

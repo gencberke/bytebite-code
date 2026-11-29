@@ -156,7 +156,8 @@ A unified-exec process ID can identify a foreground command. Even a command
 that Codex is still awaiting can appear in its terminal roster. During a Turn,
 track a new command as background only if it remains live when the same Turn
 starts another model message or reasoning Item, or completes normally. An idle
-roster can also discover a surviving command. A foreground command that exits
+roster can also discover a surviving command. Discovery retries with backoff until a
+complete roster for the current membership arrives. A foreground command that exits
 before that evidence stays an ordinary command Item.
 
 The first explicit terminal event for a tracked background command that

@@ -519,6 +519,7 @@ struct ScriptedThread {
     answered: Option<(Value, Value)>,
     interrupted: bool,
     held_steer: Option<Value>,
+    held_roster: Option<Value>,
     correlated: HashMap<String, Value>,
     first_resolved: bool,
     request_closed: bool,
@@ -1047,7 +1048,16 @@ async fn main() {
                         let data: Vec<_> = thread_state.background_tasks.iter().map(|task| json!({
                             "processId":task,"itemId":task,"command":format!("fixture background command {task}"),"cwd":thread_state.workspace
                         })).collect();
-                        send(json!({"id":id,"result":{"data":data,"nextCursor":null}})).await;
+                        let reply = json!({"id":id,"result":{"data":data,"nextCursor":null}});
+                        if dir.join("return-first-roster-on-retry").exists() {
+                            if let Some(first) = thread_state.held_roster.take() {
+                                send(first).await;
+                            } else {
+                                thread_state.held_roster = Some(reply);
+                            }
+                        } else {
+                            send(reply).await;
+                        }
                     },
                     Some("thread/backgroundTerminals/terminate") if background => {
                         let thread = p["threadId"].as_str().unwrap();
