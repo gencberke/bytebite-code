@@ -1326,6 +1326,25 @@ fn assistant_texts(events: &[ProviderEvent]) -> Vec<(String, bool)> {
 }
 
 #[tokio::test]
+async fn a_hosted_tool_input_delta_allows_the_turn_to_complete() {
+    let f = Fixture::new("result-only");
+    std::fs::write(f.root.join("hosted-tool"), "").unwrap();
+    let (_controls, mut events, task) = f.start();
+    task.await.unwrap().unwrap();
+    let seen = until_terminal(&mut events).await;
+    assert!(
+        matches!(
+            seen.last(),
+            Some(ProviderEvent::Terminal {
+                outcome: Outcome::Completed
+            })
+        ),
+        "{seen:?}"
+    );
+    assert_eq!(assistant_texts(&seen), [("Checked.".into(), true)]);
+}
+
+#[tokio::test]
 async fn a_reply_carried_only_by_the_result_is_shown_once() {
     let f = Fixture::new("result-only");
     let (_controls, mut events, task) = f.start();
@@ -1344,6 +1363,22 @@ async fn a_reply_carried_only_by_the_result_is_shown_once() {
     // The prompt carried a provider-compatible uuid for Claude Code to echo.
     let prompt = std::fs::read_to_string(f.root.join("prompt-uuid")).unwrap();
     assert!(uuid::Uuid::parse_str(&prompt).is_ok(), "{prompt}");
+}
+
+#[tokio::test]
+async fn a_result_only_answer_survives_an_intervening_root_tool() {
+    let f = Fixture::new("result-only");
+    std::fs::write(f.root.join("result-after-tool"), "").unwrap();
+    let (_controls, mut events, task) = f.start();
+    let seen = until_terminal(&mut events).await;
+    assert_eq!(
+        assistant_texts(&seen),
+        [
+            ("I'll check".into(), true),
+            ("There are 12 records.".into(), true)
+        ]
+    );
+    task.await.unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -1434,6 +1469,22 @@ async fn an_empty_success_is_visible_and_an_abort_is_not_success() {
         assert!(assistant_texts(&seen).is_empty(), "{seen:?}");
         task.await.unwrap().unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_model_error_retains_the_provider_diagnostic() {
+    let f = Fixture::new("result-only");
+    std::fs::write(f.root.join("model-error"), "").unwrap();
+    let (_controls, mut events, task) = f.start();
+    let seen = until_terminal(&mut events).await;
+    assert!(
+        matches!(seen.last(), Some(ProviderEvent::Terminal {
+        outcome: Outcome::Failed { message, .. }
+    }) if message == "The selected model could not read this attachment."),
+        "{seen:?}"
+    );
+    assert!(assistant_texts(&seen).is_empty());
+    task.await.unwrap().unwrap();
 }
 
 #[tokio::test]

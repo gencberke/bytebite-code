@@ -205,7 +205,7 @@ unless the frame itself proves it belongs elsewhere:
 | --- | --- |
 | `session_id` names another conversation | Fails the Turn ("Claude reported a result for another conversation"); while Stopping it is the interruption. An error result before `system/init` keeps its own message, as for a missing conversation. |
 | Echoes uuids that exclude this prompt | Ignored; the Turn waits for its own result. |
-| No echo, `origin.kind` not `human`, on a Claude Code seen echoing this prompt | Ignored. |
+| No echo, `origin.kind` not `human`, after this live attachment has echoed any of its prompts | Ignored. |
 | No echo, `origin.kind: task-notification`, `producer: session-task`, and a run ID | Ignored by the user Turn. The provider identified a separate task run. |
 | No echo, `origin.kind: task-notification`, `num_turns: 0` | Ignored: a notification that ran no model turn cannot be this prompt's answer. |
 | Anything else, including results without `origin`, echo or `session_id` | This Turn's. A `num_turns` of 0 alone never discards a result. |
@@ -242,6 +242,7 @@ stored headers without this optional field remain readable.
 | `claude --version`, read before launch | `VersionDetected` (version) |
 | Fully verified `system/init` | `ModelResolved`; first Turn also emits `ConversationConfirmed` |
 | `stream_event` text delta | `ItemDelta`; the complete `assistant` text block gives a completed `ItemUpdated` without duplicating streamed text |
+| Hosted tool input and redacted thinking | Accept hosted tool JSON deltas and ignore redacted thinking deltas. Neither creates a partial text Item. |
 | Thinking, tool use, tool result, subagent messages (`parent_tool_use_id`) | `ItemDelta`, `ItemUpdated`. Thinking may arrive with empty text and only a signature (observed); an empty thinking block creates no visible Item. |
 | An errored tool result for a tool use whose approval the user denied in Sphyrna | The matching tool Item completes as declined with the provider's output. |
 | A tool result that Claude Code itself rejected (for example `Blocked: standalone sleep …`) | The tool Item completes as failed with that text; no Request is created (observed). |
@@ -255,7 +256,7 @@ stored headers without this optional field remain readable.
 | Matching provider tool result, or a matching successful Turn result for MCP consent, after response submission | `RequestResolved` |
 | Provider explicitly withdraws the request | `RequestCancelled` |
 | `result` | `Terminal` (completed, interrupted or failed). Frames after `result` (observed: `system/task_summary`) are drained and ignored. See [result correlation](#result-correlation). |
-| Successful `result` without a completed root reply | Result text completes the last unfinished root text Item when present, or creates one assistant message. An empty result or a local command summary appears as a notice. A result with an explicit abort or failure reason retains that outcome even when the envelope claims success. |
+| Successful `result` without a completed final root reply | Result text completes the last unfinished root text Item when present, or creates one assistant message. Text preceding a root tool call is progress. A result-only answer after that call appears once, as does a final reply already delivered by the assistant. An empty result or a local command summary appears as a notice. A result with an explicit abort or failure reason retains that outcome even when the envelope claims success. |
 | `system/api_retry`, `permission_denied`, `rate_limit_event`, `status`, `thinking_tokens`, `task_summary`, `post_turn_summary`, `ui_invalidate`, unknown frames | Ignored or shown as notices where useful; an unknown blocking request fails the Turn explicitly. |
 
 | Engine control | Native action |
@@ -349,6 +350,7 @@ labels.
 | Malformed or oversized frame | Protocol error; Turn fails; process cleaned up. Frame limit as for Codex. |
 | Process exits without `result` | Turn fails ("ended without a result"); pending Requests expire. This holds when a descendant keeps the output open: the Turn fails about a second after the Claude process exits. |
 | App quits or crashes mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable. Claude Code leaves that Turn unfinished in its transcript. |
+| Model failure | Show the provider error list or nonempty diagnostic from the result. Use a generic failure message when Claude supplies neither. |
 | Conversation missing on resume | Observed: exit 1, `No conversation found with session ID`, an error `result`. Failed Turn, text kept, no replacement. |
 | Workspace deleted mid-Turn | The provider warns and shell commands fail; the adapter shows the warning; the Turn settles from `result`. |
 | Usage | The engine records reported root usage and context under [Turn progress](turn-progress.md). The adapter only accepts final result totals for the first Turn of a fresh conversation. Follow-ups use usage attributed to that Turn’s own assistant messages. Desktop display and native verification are pending. |

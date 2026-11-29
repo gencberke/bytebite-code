@@ -1245,6 +1245,44 @@ fn background_prompts(dir: &std::path::Path) -> Vec<serde_json::Value> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_discovery_roster_exposes_a_stoppable_terminal() {
+    use sphyrna_contracts::{BackgroundTaskEnd, BackgroundTaskState};
+
+    let h = Harness::new("background-roster");
+    h.gate("return-first-roster-on-retry");
+    h.start().await;
+    let session = h.engine.snapshot().sessions[0].id.clone();
+    h.gate("complete-user-turn");
+    let tasks = || h.engine.read_background_tasks(&session).unwrap().tasks;
+    h.wait_with_timeout(Duration::from_secs(10), |_| !tasks().is_empty())
+        .await;
+    let task = tasks().remove(0).id;
+    assert!(
+        h.engine
+            .dispatch(Command::StopBackgroundTask {
+                command_id: "stop-late-terminal".into(),
+                session_id: session.clone(),
+                task_id: task.clone()
+            })
+            .accepted
+    );
+    h.wait(|_| {
+        tasks().iter().any(|t| {
+            t.id == task
+                && matches!(
+                    t.state,
+                    BackgroundTaskState::Ended {
+                        reason: BackgroundTaskEnd::Stopped,
+                        ..
+                    }
+                )
+        })
+    })
+    .await;
+    h.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_foreground_pty_command_does_not_create_a_task_or_a_followup() {
     let h = Harness::new("background-foreground");
     h.start().await;
