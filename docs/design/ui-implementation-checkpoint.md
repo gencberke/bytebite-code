@@ -53,6 +53,17 @@ revises the composer fixtures in place: `composer/pill-composer` and
 uses the system face at the 14px interface size. See [GEN-197](https://linear.app/gencberke/issue/GEN-197) and
 [GEN-198](https://linear.app/gencberke/issue/GEN-198) for the results.
 
+**Composer draft type and attachment thumbnails (2026-11-29).** The owner
+approved the lower example on [GEN-281](https://linear.app/gencberke/issue/GEN-281):
+the draft at the reading size on a 1.4 line, attachments on the text's leading
+edge and thumbnails of ready images. `7c03320e` revises `composer/composer` and
+`composer/pill-composer` in place and adds `composer/composer:imageDraftThumbnails`,
+`mixedFileAndImageDraft`, `thumbnailFailed`, `imageDraftSmallestText`,
+`imageDraftLargestText`, `singleLineSmallestText`, `singleLineLargestText` and
+`new-session/new-session:imageDraftThumbnails`. The fixtures use sample
+pictures. They are the working reference until the owner accepts the native
+pairs on the issue.
+
 **Harness rail in the model picker (2026-11-22).** The owner chose option B of
 the three drafts on [GEN-192](https://linear.app/gencberke/issue/GEN-192). The
 New session fixtures (`new-session/pill-new-session`, `new-session/new-session`,

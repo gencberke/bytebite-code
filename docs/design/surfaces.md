@@ -91,6 +91,11 @@ On New session, the still Turn hammerhead sits above “Welcome back” and
 “What should we work on?” on a canvas with a soft glow and dot texture.
 Sending the first message starts the Session. The pill-shaped message bar
 holds round Attach and Send controls. Stop takes Send's place during work.
+The draft reads at message prose's size on a proportional line, and its
+attachments and skill pills sit above it on the text's leading edge. A ready
+image shows a thumbnail of the prepared image; a file, or an image whose
+thumbnail could not be made, keeps its icon (owner, 2026-11-29,
+[GEN-281](https://linear.app/gencberke/issue/GEN-281)).
 The same slot shows a disabled progress control while a send is waiting for
 its receipt or a settled Turn is releasing its runtime. The draft stays visible.
 Below the bar, frameless controls (D-59) select the Project or workspace on the
