@@ -46,6 +46,15 @@ compositions do not show are pending owner review on
 `session-list/activity-view:projectlessCards`, `olderDateGroups` and `empty`,
 and `settings/application-settings:sidebarRows` and `sidebarSaveFailed`.
 
+**Session archive (2026-11-29).** The connected Session menu, Settings →
+General archive groups and archived reading state have no approved reference.
+They compare with pending composites at `6b2ce879`, for owner review on
+[GEN-45](https://linear.app/gencberke/issue/GEN-45):
+`session-list/session-archive:menuWithArchive`, `archiveRefused` and
+`restoreBeforeSending`, and `settings/session-archive-settings:archiveOff`,
+`archiveOn`, `archiveDaysInvalid`, `archiveSaveFailed`, `listLoading`,
+`listEmpty`, `listReadFailed`, `listMore` and `restoreStates`.
+
 **Composer, New session and app identity (2026-11-21).** [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon)
 pins `17ba7c8` for the pill composer (`composer/pill-composer:session`),
 the launch canvas (`new-session/pill-new-session:gitProjectReady` and
