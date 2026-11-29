@@ -77,10 +77,12 @@ records the original implementation plan.
    the visible conversation and show a small retry at the same edge. At the real
    beginning, stop requesting and remove the loading indicator.
 5. Jump to latest and the user's own send read the latest page when it is not
-   loaded, then follow the end. The reader keeps control while that read is
-   pending: scrolling away releases following, and the finished read then
-   leaves their position and the Turns they returned to in place. A failed read
-   moves nothing and shows Retry at the newer edge (GEN-285).
+   loaded, then follow the end. The view does not move while that read is
+   pending; only a read that installed the latest Turns moves it to the end.
+   The reader keeps control meanwhile: a scroll or wheel of theirs ends the
+   jump, and the finished read then leaves their position and the Turns they
+   returned to in place. A failed read moves nothing and shows Retry at the
+   newer edge (GEN-285).
 
 The [replacement draft](../design/paging-states.md) shows this single flow.
 The rejected eight-state preview does not authorize manual Previous/Next controls
