@@ -2987,6 +2987,9 @@ impl Engine {
                 effect = Some(Effect::HoldQueueForTasks { session_id });
             }
         }
+        // Archiving an archived Session is accepted without a change and keeps its selection.
+        let archive_changed =
+            matches!(operation.as_ref(), Command::ArchiveSession { .. }) && !changes.is_empty();
         if !self.transition(&mut state, changes, Some(&receipt), true) {
             receipt.accepted = false;
             receipt.provider_profile_id = None;
@@ -3022,6 +3025,7 @@ impl Engine {
             self.update_checks_changed(&mut state);
         }
         if receipt.accepted
+            && archive_changed
             && let Command::ArchiveSession { session_id, .. } = operation.as_ref()
         {
             self.after_archive(&mut state, session_id);

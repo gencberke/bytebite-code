@@ -131,8 +131,10 @@ queued Turn start, and the strict "longer than the period" comparison.
 ## Verification
 
 Engine tests in `crates/sphyrna-engine/src/session_archive_tests.rs` cover
-durable, idempotent archive and restore across restart, the blocker refusals,
-the inactivity sweep skipping pinned and busy Sessions, restore resetting the
+durable, idempotent archive and restore across restart (archiving an
+archived Session keeps it selected for reading), the blocker refusals in their
+order (deletion last), including a live background task and an armed
+automatic continuation, the inactivity sweep skipping pinned and busy Sessions, restore resetting the
 anchor, catch-up at startup, archive at the due time, list paging and order,
 and schema 11 migration. `tests/admission_races.rs` covers the Send race and
 `tests/app/session-archive-source.test.mjs` the renderer seam.
@@ -141,9 +143,7 @@ over the scripted engine: archive from the menu (dismiss, refusal, selected
 and pinned Session, both sidebar views), the archived list (order, paging,
 Restore, refused Restore, live changes, failed read and Retry, empty), the
 automatic archive setting (default, prefill, bounds, refused save, Off) and
-reading an archived Session until Restore. The live background-task and
-armed-continuation blockers have no dedicated test; native behavior is not
-verified.
+reading an archived Session until Restore. Native behavior is not verified.
 
 ## Open questions
 

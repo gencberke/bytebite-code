@@ -342,6 +342,18 @@ async fn archive_refuses_with_the_blocker_and_never_interrupts_work() {
         held.error.as_deref(),
         Some("This Session has queued messages. Send or remove them, then archive.")
     );
+    // A deletion in progress is checked last, after every kind of pending work.
+    let blocker_while_deleting = |engine: &Engine| {
+        let mut state = engine.0.state.lock().unwrap();
+        state.deleting_sessions.insert(session.clone());
+        let blocker = state.archive_blocker(&session);
+        state.deleting_sessions.remove(&session);
+        blocker
+    };
+    assert_eq!(
+        blocker_while_deleting(&engine),
+        Some("This Session has queued messages. Send or remove them, then archive.")
+    );
     let message_id = engine.detail(&session).unwrap().session.queue.entries[0]
         .id
         .clone();
@@ -353,6 +365,10 @@ async fn archive_refuses_with_the_blocker_and_never_interrupts_work() {
                 message_id,
             })
             .accepted
+    );
+    assert_eq!(
+        blocker_while_deleting(&engine),
+        Some("This Session is being deleted.")
     );
     // A refusal saved under its command id stays a refusal; a new attempt archives.
     assert_eq!(
@@ -588,5 +604,256 @@ async fn schema_eleven_stores_migrate_with_every_session_unarchived() {
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
     assert_eq!(version, 12);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn archiving_an_archived_session_keeps_it_selected_for_reading() {
+    let fixture = Fixture::new();
+    let engine = fixture.open();
+    let (session, _) = start(&engine, "start", "read me").await;
+    let selected = |engine: &Engine| engine.0.state.lock().unwrap().selected_session.clone();
+    let select = Command::SelectSession {
+        command_id: "select".into(),
+        session_id: Some(session.clone()),
+    };
+    assert!(engine.dispatch(select).accepted);
+    assert!(engine.dispatch(archive("archive", &session)).accepted);
+    // The committed archive leaves the selection, as delete does.
+    assert_eq!(selected(&engine), None);
+
+    let read = Command::SelectSession {
+        command_id: "select-archived".into(),
+        session_id: Some(session.clone()),
+    };
+    assert!(engine.dispatch(read).accepted);
+    assert_eq!(selected(&engine).as_deref(), Some(session.as_str()));
+    let mut events = engine.subscribe().events;
+    let again = engine.dispatch(archive("archive-again", &session));
+    assert!(again.accepted, "{again:?}");
+    // Accepted without a change: still open for reading, nothing published.
+    assert_eq!(selected(&engine).as_deref(), Some(session.as_str()));
+    assert!(drain(&mut events).is_empty());
+    engine.shutdown().await;
+}
+
+/// Keeps a reusable runtime whose first Turn completes and leaves a
+/// background task running.
+#[derive(Clone)]
+struct Tasking;
+#[async_trait]
+impl Provider for Tasking {
+    fn caps_quiet_runtimes(&self) -> bool {
+        true
+    }
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+    fn runtime_reuse_key(
+        &self,
+        _: &RuntimeLaunch,
+    ) -> Option<sphyrna_provider::execution::RuntimeReuseKey> {
+        Some(sphyrna_provider::execution::RuntimeReuseKey::default())
+    }
+    async fn open_runtime(
+        &self,
+        _: RuntimeLaunch,
+        events: &tokio::sync::mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        let _ = events.send(ProviderEvent::ConversationConfirmed {
+            reference: "tasking conversation".into(),
+        });
+        Ok(Box::new(TaskingRuntime))
+    }
+}
+
+struct TaskingRuntime;
+#[async_trait]
+impl sphyrna_provider::ProviderRuntime for TaskingRuntime {
+    async fn send_turn(
+        &mut self,
+        _: sphyrna_provider::TurnRequest,
+        _: &mut tokio::sync::mpsc::UnboundedReceiver<sphyrna_provider::ProviderControl>,
+        events: &tokio::sync::mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Option<sphyrna_provider::TurnEnd>, String> {
+        use sphyrna_provider::background_task::{BackgroundEvent, DescribedTask};
+        let _ = events.send(ProviderEvent::BackgroundTask {
+            event: BackgroundEvent::Observed(DescribedTask {
+                id: "job".into(),
+                item_reference: None,
+                kind: sphyrna_contracts::BackgroundTaskKind::Command,
+                label: "job".into(),
+                output_while_running: true,
+            }),
+        });
+        Ok(Some(Outcome::Completed.into()))
+    }
+    async fn wait_for_exit(&mut self) -> String {
+        std::future::pending().await
+    }
+    async fn close(self: Box<Self>) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_live_background_task_refuses_archive() {
+    let fixture = Fixture::new();
+    let engine = Engine::open(
+        fixture.workspace.clone(),
+        Arc::new(Tasking),
+        fixture.store.clone(),
+    );
+    let started = engine.dispatch(Command::StartSession {
+        command_id: "start".into(),
+        text: "start a background task".into(),
+        expected_draft_revision: None,
+    });
+    assert!(started.accepted, "{started:?}");
+    let session = started.session_id.unwrap();
+    wait_for(|| {
+        let state = engine.0.state.lock().unwrap();
+        state.task_pinned(&session)
+            && !state.sessions[&session]
+                .summary
+                .latest_turn_status
+                .is_active()
+            && state.runtime_turn(&session).is_none()
+    })
+    .await;
+    let refused = engine.dispatch(archive("archive-task", &session));
+    assert!(!refused.accepted);
+    assert_eq!(
+        refused.error.as_deref(),
+        Some(
+            "This Session has background tasks running. Stop them or wait for them to finish, then archive."
+        )
+    );
+    assert_eq!(active(&engine), vec![session]);
+    engine.shutdown().await;
+}
+
+/// Confirms its conversation and works until stopped, so a crash leaves an
+/// interrupted Turn the engine offers to continue.
+#[derive(Clone)]
+struct Recoverable;
+#[async_trait]
+impl Provider for Recoverable {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+    fn descriptor(&self) -> sphyrna_provider::ProviderDescriptor {
+        sphyrna_provider::ProviderDescriptor {
+            name: "Recoverable peer".into(),
+            runtime_mode: "test".into(),
+            requires_setup: false,
+            capabilities: sphyrna_contracts::ProviderCapabilities {
+                continuation: true,
+                interrupt: true,
+                ..Default::default()
+            },
+        }
+    }
+    async fn open_runtime(
+        &self,
+        launch: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Ok(sphyrna_provider_test_support::execution::scripted_runtime(
+            launch,
+            move |request, mut controls, events| async move {
+                if request.conversation_reference.is_none() {
+                    let _ = events.send(ProviderEvent::ConversationConfirmed {
+                        reference: "recoverable conversation".into(),
+                    });
+                }
+                let _ = events.send(ProviderEvent::Text {
+                    text: "provider started work".into(),
+                });
+                while let Some(control) = controls.recv().await {
+                    if matches!(control, sphyrna_provider::ProviderControl::Shutdown) {
+                        break;
+                    }
+                }
+                Ok(())
+            },
+        ))
+    }
+}
+
+/// Waits without advancing paused time, so a countdown does not run out.
+async fn yield_until(mut ready: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !ready() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "condition did not become true"
+        );
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_armed_automatic_continuation_refuses_archive_until_cancelled() {
+    let fixture = Fixture::new();
+    let open = || {
+        Engine::open(
+            fixture.workspace.clone(),
+            Arc::new(Recoverable),
+            fixture.store.clone(),
+        )
+    };
+    let engine = open();
+    let automatic = engine.dispatch(Command::SaveSetting {
+        command_id: "automatic".into(),
+        setting: Setting {
+            key: restart_continuation::SETTING.into(),
+            value: true.into(),
+        },
+    });
+    assert!(automatic.accepted, "{automatic:?}");
+    let started = engine.dispatch(Command::StartSession {
+        command_id: "start".into(),
+        text: "interrupted".into(),
+        expected_draft_revision: None,
+    });
+    assert!(started.accepted, "{started:?}");
+    let session = started.session_id.unwrap();
+    let turn = started.turn_id.unwrap();
+    yield_until(|| {
+        let detail = engine.detail(&session).unwrap().session;
+        detail.provider_conversation_reference.is_some() && detail.items.len() >= 2
+    })
+    .await;
+    // The application ends without its awaited shutdown.
+    drop(engine);
+
+    let engine = open();
+    engine.start_provider_checks();
+    yield_until(|| {
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .restart_continuation
+            .is_some_and(|offer| offer.auto_continue_at.is_some())
+    })
+    .await;
+    let refused = engine.dispatch(archive("archive-armed", &session));
+    assert!(!refused.accepted);
+    assert_eq!(
+        refused.error.as_deref(),
+        Some(
+            "This Session is about to continue its interrupted Turn. Cancel the continuation, then archive."
+        )
+    );
+    let cancelled = engine.dispatch(Command::CancelRestartContinuation {
+        command_id: "cancel".into(),
+        session_id: session.clone(),
+        turn_id: turn,
+    });
+    assert!(cancelled.accepted, "{cancelled:?}");
+    let archived = engine.dispatch(archive("archive-cancelled", &session));
+    assert!(archived.accepted, "{archived:?}");
+    assert!(active(&engine).is_empty());
     engine.shutdown().await;
 }
