@@ -12,6 +12,8 @@ export type ComposerBlock =
   | { kind: 'updating-settings' }
   | { kind: 'sending' }
   | { kind: 'loading-session' }
+  /** The session is archived; restoring it is the way on. */
+  | { kind: 'archived' }
   | { kind: 'turn-working' }
   /** The latest turn ended and its agent is still shutting down. */
   | { kind: 'turn-finishing' }
@@ -40,6 +42,8 @@ export function composerBlockText(block: ComposerBlock): string {
       return 'Sending…'
     case 'loading-session':
       return 'Loading session…'
+    case 'archived':
+      return 'This session is archived. Restore it before sending.'
     case 'turn-working':
       return 'Wait for this turn to finish, or stop it'
     case 'turn-finishing':
@@ -67,6 +71,7 @@ export function composerReadOnly(block: ComposerBlock | undefined) {
     block !== undefined &&
     (block.kind === 'history-unavailable' ||
       block.kind === 'saving-stopped' ||
+      block.kind === 'archived' ||
       (block.kind === 'engine' && !block.continuable))
   )
 }
@@ -74,6 +79,11 @@ export function composerReadOnly(block: ComposerBlock | undefined) {
 /** A short wait the composer shows as progress in its send slot rather than as a disabled Send. */
 export function composerWaiting(block: ComposerBlock | undefined) {
   return block?.kind === 'sending' || block?.kind === 'turn-finishing'
+}
+
+/** The session is archived: Restore is the way on. */
+export function restoreBeforeSending(block: ComposerBlock | undefined) {
+  return block?.kind === 'archived'
 }
 
 /** The engine's reason this Session can take no more messages; a new session is the way on. */

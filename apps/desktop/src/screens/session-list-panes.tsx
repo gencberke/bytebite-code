@@ -61,7 +61,11 @@ export function TabsPane({
   sessionActions: (row: SessionSummary) => SessionMenuActions
 }) {
   const sessions = useSyncExternalStore(controller.sidebar.subscribe, () => controller.sidebar.read().sessions)
-  const { tabs: views, rows } = sessionTabs(tabs.ids, sessions)
+  const archived = useSyncExternalStore(controller.selectedSession.subscribe, () => {
+    const summary = controller.selectedSession.read().control?.summary
+    return summary?.archive ? summary : undefined
+  })
+  const { tabs: views, rows } = sessionTabs(tabs.ids, sessions, archived)
   return (
     <SessionTabStrip
       tabs={views}

@@ -172,6 +172,8 @@ export class SessionController {
   private configureQueue: Promise<void> = Promise.resolve()
   private configureGeneration = 0
   private desiredSelection?: string
+  /** An archived Session the user opened to read; it is outside the active list until restored. */
+  private archivedSelection?: string
   private desiredProjectId: string | null = null
   private inFlightSelection?: { id?: string; removed: boolean }
   private knownProjects = new Set<string>()
@@ -217,6 +219,8 @@ export class SessionController {
       snapshot: (snapshot) => {
         const { sessions } = snapshot
         // Only a new list can change the identities that the frame tracks.
+        if (this.archivedSelection && sessions.some((row) => row.id === this.archivedSelection))
+          this.archivedSelection = undefined
         if (
           sessions !== this.state.snapshot?.sessions &&
           (sessions.length !== this.sessionIds.length ||
@@ -251,13 +255,25 @@ export class SessionController {
           this.currentHistory?.disconnect()
           this.awaitingHistorySnapshot = false
           const selected = this.state.selected
-          if (selected && !snapshot.sessions.some((session) => session.id === selected)) this.removed(selected)
+          if (
+            selected &&
+            selected !== this.archivedSelection &&
+            !snapshot.sessions.some((session) => session.id === selected)
+          )
+            this.removed(selected)
           else if (selected) this.openHistory(true)
         }
       },
       event: (event) => {
-        if (event.update.kind === 'sessionRemoved') this.removed(event.update.sessionId)
-        else this.currentHistory?.event(event.sequence, event.update)
+        const update = event.update
+        if (update.kind === 'sessionRemoved') this.removed(update.sessionId)
+        else {
+          // An archive leaves the active list: the window leaves the Session as it would a deleted
+          // one, but keeps its drafts for a restore. An archived Session opened to read stays open.
+          if (update.kind === 'sessionArchived' && update.sessionId !== this.archivedSelection)
+            this.leave(update.sessionId)
+          this.currentHistory?.event(event.sequence, update)
+        }
       },
       resync: () => {
         this.awaitingHistorySnapshot = true
@@ -796,6 +812,11 @@ export class SessionController {
     this.source.editor?.remove(id)
     this.composer.removeSession(id)
     this.setActionError(sessionTarget(id))
+    this.leave(id)
+  }
+
+  /** The Session left the active list: a selection of it gives way to the New session draft. */
+  private leave(id: string) {
     if (this.inFlightSelection?.id === id) this.inFlightSelection.removed = true
     if (this.desiredSelection === id) {
       const invalidated = ++this.selectionGeneration
@@ -816,6 +837,7 @@ export class SessionController {
 
   select = (id?: string): Promise<void> => {
     if (this.closed) return Promise.resolve()
+    if (id !== this.archivedSelection) this.archivedSelection = undefined
     this.desiredSelection = id
     this.update({ selectionPending: true })
     const generation = ++this.selectionGeneration
@@ -853,6 +875,20 @@ export class SessionController {
         if (generation === this.selectionGeneration) this.update({ selectionPending: false })
       })
     return this.selectionQueue
+  }
+
+  /** Opens an archived Session to read its history; sending waits for a restore. */
+  openArchived = (id: string) => {
+    this.archivedSelection = id
+    return this.select(id)
+  }
+
+  /** Restores the open archived Session; a refusal shows where its composer is. */
+  restoreSelected = () => {
+    const { selected } = this.state
+    const archive = this.source.sessionArchive
+    if (!selected || !archive) return Promise.resolve()
+    return this.once(`restore:${selected}`, () => this.workAction(() => archive.restore(selected)))
   }
 
   /**
@@ -935,6 +971,7 @@ export class SessionController {
     if (configurePending && !selected) return { kind: 'updating-target' }
     if (this.composerStatus.sending) return { kind: 'sending' }
     if (selected && !control) return { kind: 'loading-session' }
+    if (selected && control?.summary.archive) return { kind: 'archived' }
     if (selected) {
       const { sessions } = snapshot
       // SessionChanged may update the reason or shift the row's position.

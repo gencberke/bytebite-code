@@ -1,4 +1,4 @@
-import { ComposeEditSquareIcon, PlusIcon } from '@/components/ui/icons'
+import { ArchiveIcon, ComposeEditSquareIcon, PlusIcon } from '@/components/ui/icons'
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -35,6 +35,8 @@ type ComposerProps = {
   pending?: boolean
   /** Offered in a read-only box whose session can take no more messages. */
   onStartNewSession?: () => void
+  /** Offered in a read-only box whose session is archived: restoring it lets it take messages again. */
+  onRestore?: () => void
   attachments?: AttachmentView[]
   allowPendingAttachments?: boolean
   onAttach?: () => void
@@ -80,6 +82,7 @@ export function Composer({
   readOnly,
   pending,
   onStartNewSession,
+  onRestore,
   attachments = [],
   allowPendingAttachments = false,
   onAttach,
@@ -203,7 +206,8 @@ export function Composer({
   }
 
   const startNewSession = readOnly && onStartNewSession
-  const hasLocation = Boolean(locationControls || startNewSession)
+  const restore = readOnly && onRestore
+  const hasLocation = Boolean(locationControls || startNewSession || restore)
   const hasRunControls = Boolean(leadingControls || trailingControls)
   const controlsRow = useRef<HTMLDivElement>(null)
   const compact = useCompactRow(controlsRow, `${hasLocation}-${hasRunControls}`)
@@ -303,6 +307,12 @@ export function Composer({
                 <Button variant="ghost" onClick={onStartNewSession}>
                   <ComposeEditSquareIcon />
                   <span>New session</span>
+                </Button>
+              ) : null}
+              {restore ? (
+                <Button variant="ghost" onClick={onRestore}>
+                  <ArchiveIcon />
+                  <span>Restore</span>
                 </Button>
               ) : null}
             </div>

@@ -1,5 +1,6 @@
 import type { SessionController } from '@/app/session-controller'
 import type { SessionMenuActions } from '@/components/session-list/session-menu'
+import { rememberSessionNeighbors } from '@/components/session-list/session-focus-keeper'
 import type { SessionSummary } from '@/generated/contracts'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { activitySections, localDayStart } from './activity-sections'
@@ -74,7 +75,11 @@ export function useSessionShortcuts(
   )
 }
 
-/** A Session row's menu commands; renaming and deleting go through the frame, which owns their state. */
+/**
+ * A Session row's menu commands; renaming and deleting go through the frame, which owns their state.
+ * Archive is offered where the source can archive (GEN-45). A refusal, such as a working Turn, shows
+ * where the user is, as the other sidebar actions' failures do; nothing is interrupted.
+ */
 export function sessionMenuActions(
   controller: SessionController,
   frame: { onRename: (row: SessionSummary) => void; onDelete: (row: SessionSummary) => void }
@@ -102,6 +107,17 @@ export function sessionMenuActions(
       : () => {
           void controller.action({ kind: 'promoteFolder', commandId: controller.commandId(), folder: row.workspace })
         },
+    onArchive: controller.source.sessionArchive
+      ? () => {
+          const archive = controller.source.sessionArchive!
+          const restoreFocus = rememberSessionNeighbors(row.id)
+          void controller.workAction(async () => {
+            const receipt = await archive.archive(row.id)
+            if (receipt.accepted) restoreFocus()
+            return receipt
+          })
+        }
+      : undefined,
     onDelete: () => frame.onDelete(row)
   })
 }
