@@ -115,3 +115,63 @@ async fn shutdown_waits_for_queue_kick_before_releasing_store() {
     );
     reopened.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quit_does_not_wait_for_a_queue_head_stalled_on_its_folder() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        workspace.path().canonicalize().unwrap(),
+        Arc::new(CompletedProvider),
+        directory.path().into(),
+    );
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    assert!(first.accepted, "{:?}", first.error);
+    let session = first.session_id.unwrap();
+    timeout(Duration::from_secs(5), async {
+        while engine.detail(&session).unwrap().session.turns[0]
+            .status
+            .is_active()
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // The queued head's folder check never returns until the test ends.
+    let (entered, stalled) = std_mpsc::channel();
+    let (release, blocked) = std_mpsc::channel::<()>();
+    let blocked = Arc::new(Mutex::new(blocked));
+    *engine.0.admission_folder_hook.lock().unwrap() = Some(Arc::new(move || {
+        let _ = entered.send(());
+        let _ = blocked
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(20));
+    }));
+    let model_selection = engine.detail(&session).unwrap().session.turns[0]
+        .model_selection
+        .clone();
+    let queued = engine.dispatch(Command::QueueMessage {
+        command_id: "queue".into(),
+        session_id: session.clone(),
+        text: "queued".into(),
+        model_selection,
+    });
+    assert!(queued.accepted, "{:?}", queued.error);
+    tokio::task::spawn_blocking(move || stalled.recv_timeout(Duration::from_secs(5)).unwrap())
+        .await
+        .unwrap();
+    let finished = timeout(
+        Duration::from_secs(5),
+        engine.shutdown_within(Duration::from_millis(500)),
+    )
+    .await
+    .expect("shutdown gives up at its limit");
+    drop(release);
+    assert!(finished, "Quit waited for the stalled folder check");
+}
