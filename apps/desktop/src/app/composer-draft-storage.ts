@@ -1,6 +1,7 @@
 type Drafts = Record<string, { text: string }>
 const legacyKey = 'sphyrna.composerDrafts.v1'
 const prefix = 'sphyrna.composerDraft.v2:'
+const pendingPrefix = 'sphyrna.composerPending.v1:'
 
 /** Each edit persists just its target. Existing drafts move out of the old shared value on first edit. */
 export class ComposerDraftStorage {
@@ -62,6 +63,36 @@ export class ComposerDraftStorage {
       if (!text) storage.removeItem(item)
     } catch {
       // A quota failure must leave the in-memory draft usable.
+    }
+  }
+
+  /** Unconfirmed sends by draft key, saved as written: their shape belongs to the composer flow. */
+  readPending(): Record<string, unknown> {
+    const pending: Record<string, unknown> = {}
+    const storage = this.storage
+    if (!storage) return pending
+    try {
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index)
+        if (!key?.startsWith(pendingPrefix)) continue
+        try {
+          pending[key.slice(pendingPrefix.length)] = JSON.parse(storage.getItem(key) ?? 'null')
+        } catch {
+          // An unreadable entry only loses that retry identity.
+        }
+      }
+    } catch {
+      // Sending still works when the webview restricts storage.
+    }
+    return pending
+  }
+
+  writePending(key: string, value: unknown) {
+    try {
+      if (value === undefined) this.storage?.removeItem(pendingPrefix + key)
+      else this.storage?.setItem(pendingPrefix + key, JSON.stringify(value))
+    } catch {
+      // A quota failure keeps the in-memory retry identity.
     }
   }
 
