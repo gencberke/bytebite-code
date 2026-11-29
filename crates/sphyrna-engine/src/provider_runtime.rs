@@ -798,6 +798,7 @@ impl Engine {
                 attachment.queue_waits_for_tasks = false;
                 if idle {
                     attachment.quiet_since = Some((Instant::now(), sequence));
+                    attachment.wake.notify_one();
                 }
             }
             if idle && !pinned && (attachment.stale || attachment.identity.is_none()) {
