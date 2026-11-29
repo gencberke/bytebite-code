@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-11-28. Start here for the current product and checkout.
+Updated: 2026-11-29. Start here for the current product and checkout.
 [Linear](https://linear.app/gencberke/project/sphyrna-e25be85fa014) holds package
 progress, owner reviews and dependencies.
 
@@ -27,6 +27,10 @@ Use the affected revision and its issue when comparing a changed surface.
 - [GEN-29](https://linear.app/gencberke/issue/GEN-29) owns M1 installed-app
   acceptance across both providers. The [M1 plan](plans/m1-closeout.md) owns
   the technical order and check routes.
+- [GEN-285](https://linear.app/gencberke/issue/GEN-285) holds the chat-flow
+  hardening that followed and its leftovers.
+- The M2 orchestration specs are drafts in the [spec index](specs/README.md).
+  Each lists its proposed owner choices under Open questions; none is agreed.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.
   [GEN-55](https://linear.app/gencberke/issue/GEN-55) indexes earlier structural work.
