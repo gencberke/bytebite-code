@@ -3408,10 +3408,9 @@ fn b2_measure_retained_partials_across_failed_turns_and_restart() {
         drop(state);
         assert_eq!(retained(&engine), *terminal_samples.last().unwrap());
     }
-    assert_eq!(
-        terminal_samples.last().copied(),
-        Some((ATTEMPTS, ATTEMPTS * PARTIAL_BYTES))
-    );
+    // A stopped or failed Turn saves its shown reply (GEN-285), so its partial
+    // leaves memory at settlement instead of accumulating across Turns.
+    assert_eq!(terminal_samples.last().copied(), Some((0, 0)));
     let page = engine
         .read_turn_items(
             &session,
@@ -3462,8 +3461,8 @@ fn b2_measure_retained_partials_across_failed_turns_and_restart() {
         .iter()
         .find(|item| item.kind == ItemKind::AssistantMessage)
         .unwrap();
-    assert!(!first.completed);
-    assert_eq!(first.text.byte_length, "0");
+    assert!(first.completed);
+    assert_eq!(first.text.byte_length, PARTIAL_BYTES.to_string());
     println!(
         "retained_partials {}",
         serde_json::json!({
@@ -5999,6 +5998,166 @@ fn interrupted_plan_discloses_unpersisted_delta_after_restart() {
         plans.entries[0].text.byte_length, "0",
         "the unsaved delta is not presented as persisted content"
     );
+}
+
+fn mark_stopping(engine: &Engine, session: &str) {
+    let mut state = engine.0.state.lock().unwrap();
+    let current = &state.sessions[session];
+    let mut turn = current.detail.turns.last().unwrap().clone();
+    turn.status = TurnStatus::Stopping;
+    let mut summary = current.summary.clone();
+    summary.latest_turn_status = TurnStatus::Stopping;
+    assert!(engine.transition(
+        &mut state,
+        vec![
+            EntityUpdate::TurnChanged {
+                session_id: session.into(),
+                turn
+            },
+            EntityUpdate::SessionChanged { session: summary },
+        ],
+        None,
+        true
+    ));
+}
+
+fn reopen(dir: &tempfile::TempDir) -> Engine {
+    Engine::open(
+        dir.path().into(),
+        Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            PathBuf::from("/missing-unused"),
+        )),
+        dir.path().into(),
+    )
+}
+
+fn final_reply(engine: &Engine, session: &str) -> (TurnStatus, HistoryItem, bool) {
+    let turn = engine
+        .read_session_control(session)
+        .unwrap()
+        .latest_turn
+        .unwrap();
+    let reply = turn
+        .final_assistant_message
+        .clone()
+        .expect("the shown reply is the Turn's final message");
+    (turn.status, reply, turn.has_unfinished_message_content)
+}
+
+#[test]
+fn stopped_reply_keeps_its_shown_text_live_and_after_reopening() {
+    let outcomes = [
+        sphyrna_provider::protocol::Outcome::Interrupted,
+        sphyrna_provider::protocol::Outcome::Failed {
+            message: "Codex exited before the turn finished.".into(),
+            detail: None,
+        },
+    ];
+    for outcome in outcomes {
+        let interrupted = matches!(outcome, sphyrna_provider::protocol::Outcome::Interrupted);
+        let (dir, engine, session, turn_id) = live_engine_fixture();
+        for text in ["1. one\n", "2. two\n", "3. thr"] {
+            engine.ingest(
+                &session,
+                &turn_id,
+                ProviderEvent::Text { text: text.into() },
+            );
+        }
+        let shown = "1. one\n2. two\n3. thr";
+        if interrupted {
+            mark_stopping(&engine, &session);
+        }
+        engine.ingest(&session, &turn_id, ProviderEvent::Terminal { outcome });
+        let expected = if interrupted {
+            TurnStatus::Interrupted
+        } else {
+            TurnStatus::Failed
+        };
+        let (status, reply, unsaved) = final_reply(&engine, &session);
+        assert_eq!(status, expected);
+        assert!(reply.completed);
+        assert_eq!(reply.text.preview, shown, "live reply after {expected:?}");
+        assert!(
+            !unsaved,
+            "no unfinished message remains once the reply is kept"
+        );
+        drop(engine);
+        let reopened = reopen(&dir);
+        let (status, reply, unsaved) = final_reply(&reopened, &session);
+        assert_eq!(status, expected);
+        assert_eq!(reply.text.byte_length, shown.len().to_string());
+        assert!(!unsaved);
+        let chunk = reopened
+            .read_history_text(&session, reply.text.text_ref, HistoryTextWindow::Head)
+            .unwrap();
+        assert_eq!(chunk.text, shown, "saved text reads back exactly");
+        let assistants = reopened
+            .read_turn_items(
+                &session,
+                &turn_id,
+                HistoryItemCollection::All,
+                HistoryWindow::First,
+            )
+            .unwrap()
+            .entries
+            .into_iter()
+            .filter(|item| item.kind == ItemKind::AssistantMessage)
+            .count();
+        assert_eq!(assistants, 1);
+    }
+}
+
+#[test]
+fn completed_reply_racing_stop_is_saved_once() {
+    let (dir, engine, session, turn_id) = live_engine_fixture();
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Text { text: "Hel".into() },
+    );
+    mark_stopping(&engine, &session);
+    // The provider's completed Item wins over the accepted prefix.
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::TextCompleted {
+            text: "Hello there".into(),
+        },
+    );
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::Terminal {
+            outcome: sphyrna_provider::protocol::Outcome::Interrupted,
+        },
+    );
+    // A completion delivered after the Turn settled changes nothing.
+    engine.ingest(
+        &session,
+        &turn_id,
+        ProviderEvent::TextCompleted {
+            text: "Late text".into(),
+        },
+    );
+    drop(engine);
+    let reopened = reopen(&dir);
+    let (status, reply, _) = final_reply(&reopened, &session);
+    assert_eq!(status, TurnStatus::Interrupted);
+    assert_eq!(reply.text.preview, "Hello there");
+    let assistants: Vec<_> = reopened
+        .read_turn_items(
+            &session,
+            &turn_id,
+            HistoryItemCollection::All,
+            HistoryWindow::First,
+        )
+        .unwrap()
+        .entries
+        .into_iter()
+        .filter(|item| item.kind == ItemKind::AssistantMessage)
+        .collect();
+    assert_eq!(assistants.len(), 1);
+    assert!(assistants[0].completed);
 }
 
 #[test]
