@@ -11,6 +11,23 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
     ['document', window.document],
     ['navigator', window.navigator],
     ['HTMLElement', window.HTMLElement],
+    // The Stop tooltip opens on focus, and Radix announces it with a custom event.
+    ['CustomEvent', window.CustomEvent],
+    ['getComputedStyle', window.getComputedStyle.bind(window)],
+    ['MutationObserver', window.MutationObserver],
+    ['Element', window.Element],
+    ['Node', window.Node],
+    ['DOMRect', window.DOMRect],
+    ['requestAnimationFrame', () => 0],
+    ['cancelAnimationFrame', () => {}],
+    [
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    ],
     ['IS_REACT_ACT_ENVIRONMENT', true]
   ])
   const previous = new Map<string, PropertyDescriptor | undefined>()
@@ -129,15 +146,33 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
       await enter()
       assert.deepEqual(events, ['queue', 'steer', 'queue'], 'Enter submits pending attachment-only drafts')
 
+      // GEN-172: Enter on a draft that cannot be queued says why, and Stop keeps its tooltip.
+      const reason = () => container.querySelector('[data-slot="composer-reason"]')
+      await render({ disabledReason: 'Provider model catalog is unavailable.' })
+      assert.equal(reason()?.getAttribute('role'), 'status', 'the reason line is a status region')
+      assert.equal(reason()?.textContent, '', 'nothing is said before the user acts')
+      await enter()
+      assert.equal(reason()?.textContent, 'Provider model catalog is unavailable.')
+      await React.act(async () => stop()?.focus())
+      assert.equal(
+        document.querySelector('[role="tooltip"]')?.textContent,
+        'Provider model catalog is unavailable.',
+        'Stop names the reason'
+      )
+      await React.act(async () => stop()?.blur())
       await render({ disabledReason: 'Updating Codex…' })
+      assert.equal(reason()?.textContent, '', 'a different reason waits for the next Enter')
       await enter()
       await enter(true)
+      assert.equal(reason()?.textContent, 'Updating Codex…')
       const stopDuringUpdate = stop()
       assert.equal(stopDuringUpdate?.disabled, false)
       await React.act(async () => stopDuringUpdate?.click())
       assert.deepEqual(events, ['queue', 'steer', 'queue', 'stop'])
       assert.equal(container.querySelector('textarea')?.value, 'Keep the draft until accepted')
 
+      await render()
+      assert.equal(reason()?.textContent, '', 'the reason leaves once the draft can go')
       await render({ turn: 'stopping' })
       assert.equal(container.querySelector<HTMLButtonElement>('button[aria-label="Stopping…"]')?.disabled, true)
       await enter()

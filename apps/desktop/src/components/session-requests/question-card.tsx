@@ -80,7 +80,9 @@ export function QuestionCard({
     if (!canMove || submitting) return
     if (!last) return setStep(step + 1)
     // The step chips can pass over a question; Submit first returns to a required one left unanswered.
-    const missing = questions.findIndex((item, index) => !item.optional && !(answers[index] && isAnswered(answers[index])))
+    const missing = questions.findIndex(
+      (item, index) => !item.optional && !(answers[index] && isAnswered(answers[index]))
+    )
     if (missing >= 0) setStep(missing)
     else onSubmit?.(answers)
   }
@@ -205,7 +207,8 @@ export function QuestionCard({
                   // The typed answer is one more option: its mark fills once it is the answer.
                   // ui-check-ignore focus-recipe, box: the mark's edge shows the focus of the plain field beside it
                   'flex size-control-xs shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground transition-control group-focus-within/answer:border-ring group-focus-within/answer:text-foreground',
-                  answer.text.trim() && 'border-transparent bg-primary text-primary-foreground group-focus-within/answer:text-primary-foreground'
+                  answer.text.trim() &&
+                    'border-transparent bg-primary text-primary-foreground group-focus-within/answer:text-primary-foreground'
                 )}
               >
                 <PencilIcon className="size-3.5" />

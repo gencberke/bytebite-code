@@ -91,6 +91,13 @@ On New session, the still Turn hammerhead sits above “Welcome back” and
 “What should we work on?” on a canvas with a soft glow and dot texture.
 Sending the first message starts the Session. The pill-shaped message bar
 holds round Attach and Send controls. Stop takes Send's place during work.
+When the working Turn cannot take the draft (for example the model catalog is
+unavailable for Queue), Enter keeps the draft and says why in a status line in
+the draft's column, and Stop's tooltip names the same reason
+([GEN-172](https://linear.app/gencberke/issue/GEN-172); fixture
+`composer/work-control:queueUnavailable`).
+Stop shows the Stopping spinner from the click, before the engine's update
+arrives (fixture `composer/work-control:stopRequested`).
 The draft reads at message prose's size on a proportional line, and its
 attachments and skill pills sit above it on the text's leading edge. A ready
 image shows a thumbnail of the prepared image; a file, or an image whose

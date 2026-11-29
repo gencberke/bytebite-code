@@ -47,7 +47,15 @@ export type SessionControllerState = {
   conversation?: ConversationState
   workControl?: WorkControlState
   questionDrafts: Record<string, QuestionDraft>
+  /** A Stop the user asked for whose Turn the engine still reports as working. */
+  stopRequest?: { sessionId: string; turnId: string }
 }
+
+/**
+ * How long a Stop the engine has not yet reflected keeps Stop showing progress. A missed or late
+ * Turn update then offers Stop again instead of leaving it waiting.
+ */
+const STOP_ACKNOWLEDGE_MS = 5000
 
 /** What the sidebar and the tab strip list. */
 export type SidebarView = { sessions: SessionSummary[]; projects: Project[] }
@@ -102,6 +110,8 @@ export type ComposerView = {
   workDraft?: WorkControlState['draft']
   workDraftCatalog?: WorkControlState['draftCatalog']
   configuring: boolean
+  /** Stop was clicked for this Turn and the engine has not reported it yet: Stop shows progress. */
+  stopRequested: boolean
   context?: ConversationState['progress'][string]['context']
   block?: SendBlock
 }
@@ -146,7 +156,7 @@ export class SessionController {
     questionDrafts: {},
     workEndedUnsaved: false
   })
-  readonly composerView = new ViewStore<ComposerView>({ configuring: false })
+  readonly composerView = new ViewStore<ComposerView>({ configuring: false, stopRequested: false })
   private state: SessionControllerState = {
     draftProjectId: null,
     workspaceDraft: { value: '', checked: true },
@@ -167,6 +177,7 @@ export class SessionController {
   private knownProjects = new Set<string>()
   private sessionIds: string[] = []
   private selectedSummaryIndex = -1
+  private stopTimer?: ReturnType<typeof setTimeout>
   /** Continue and queued-message steering in flight, per Session. */
   private readonly pendingWork = new Set<string>()
   /** The Session of each question draft, so deletion can discard drafts of unselected Sessions. */
@@ -668,6 +679,7 @@ export class SessionController {
       workDraft: workControl?.draft,
       workDraftCatalog: workControl?.draftCatalog,
       configuring: isConfiguring(workControl, selected),
+      stopRequested: this.stopRequested,
       context: turn ? conversation?.progress[turn.id]?.context : undefined,
       block
     })
@@ -1046,11 +1058,36 @@ export class SessionController {
     if (id && source?.configure)
       return this.workAction(() => source.configure!(id, patch, this.commandId()), sessionTarget(id))
   }
+  /** A Stop applies while the engine still shows its Turn working; its own update then takes over. */
+  get stopRequested() {
+    const { stopRequest, control } = this.state
+    const turn = control?.latestTurn
+    return (
+      !!stopRequest &&
+      control?.sessionId === stopRequest.sessionId &&
+      turn?.id === stopRequest.turnId &&
+      turn.status === 'working'
+    )
+  }
+  /** One interrupt per Session and Turn until the engine answers; a refusal offers Stop again. */
   stop = async () => {
     const session = this.state.control?.summary
     const turn = this.state.control?.latestTurn
-    if (session && turn?.status === 'working')
-      await this.action({ kind: 'interrupt', commandId: this.commandId(), sessionId: session.id, turnId: turn.id })
+    if (this.closed || !session || turn?.status !== 'working' || this.stopRequested) return
+    const request = { sessionId: session.id, turnId: turn.id }
+    const release = () => {
+      if (this.state.stopRequest === request) this.update({ stopRequest: undefined })
+    }
+    clearTimeout(this.stopTimer)
+    this.stopTimer = setTimeout(release, STOP_ACKNOWLEDGE_MS)
+    this.update({ stopRequest: request })
+    const accepted = await this.action({
+      kind: 'interrupt',
+      commandId: this.commandId(),
+      sessionId: request.sessionId,
+      turnId: request.turnId
+    })
+    if (!accepted) release()
   }
 
   configure = (
@@ -1158,6 +1195,7 @@ export class SessionController {
   close() {
     // Teardown releases history and sources without publishing to listeners.
     this.closed = true
+    clearTimeout(this.stopTimer)
     this.clearHistory()
     this.composer.close()
     this.branches.close()

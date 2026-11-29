@@ -56,14 +56,17 @@ export function SendButton({
         {stopping ? <Spinner /> : <StopIcon className="size-5" />}
       </Button>
     )
-    if (stopping || !hasDraft || disabledReason !== undefined) return button
+    if (stopping || !hasDraft) return button
 
+    // A draft that cannot go yet keeps Stop and says why in place of the keys.
     return (
       <Tooltip>
         <TooltipTrigger asChild>{button}</TooltipTrigger>
         <TooltipContent side="top">
-          Enter to {modeLabel[sendMode].label.toLowerCase()}
-          {alternateMode ? ` · ${modKeyLabel}Enter to ${modeLabel[alternateMode].label.toLowerCase()}` : ''}
+          {disabledReason ??
+            `Enter to ${modeLabel[sendMode].label.toLowerCase()}${
+              alternateMode ? ` · ${modKeyLabel}Enter to ${modeLabel[alternateMode].label.toLowerCase()}` : ''
+            }`}
         </TooltipContent>
       </Tooltip>
     )

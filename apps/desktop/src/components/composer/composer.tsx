@@ -108,6 +108,10 @@ export function Composer({
     )
   const modifierHeld = useModifierHeld(turn === 'idle' && alternateMode !== undefined)
   const canSend = hasDraft && disabledReason === undefined
+  // Enter on a draft a working Turn cannot take says why, until that reason changes; the draft stays.
+  const [heldReason, setHeldReason] = useState<string>()
+  if (heldReason !== undefined && heldReason !== disabledReason) setHeldReason(undefined)
+  const shownReason = hasDraft && heldReason === disabledReason ? heldReason : undefined
 
   // The `/` menu is open while the whole draft is `/query`, until Esc dismisses it for this draft.
   const menuId = useId()
@@ -181,7 +185,12 @@ export function Composer({
 
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
-      if (!canSend) return
+      if (!canSend) {
+        // While a Turn works, Stop holds the send slot, so the reason is said beside the draft.
+        // A read-only box already shows it in place of the placeholder.
+        if (hasDraft && turn !== 'idle' && !readOnly) setHeldReason(disabledReason)
+        return
+      }
       const modified = hasModKey(event)
       onSend(modified && alternateMode ? alternateMode : sendMode, modified)
       return
@@ -230,6 +239,14 @@ export function Composer({
           <div data-slot="composer-draft" className="flex min-w-0 flex-1 flex-col">
             <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />
             {attachmentFeedback}
+            {/* Present while empty, so assistive technology announces the reason when it appears. */}
+            <p
+              role="status"
+              data-slot="composer-reason"
+              className="px-1 py-1 text-xs text-muted-foreground empty:hidden"
+            >
+              {shownReason}
+            </p>
             <SkillPills skills={skills} onRemove={onRemoveSkill} />
             <textarea
               ref={textarea}
