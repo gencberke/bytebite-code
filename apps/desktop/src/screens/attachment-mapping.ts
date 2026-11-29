@@ -10,7 +10,7 @@ export function attachmentChip(item: DraftAttachment): AttachmentView {
     name: item.name,
     kind: item.kind,
     status: item.status === 'preparing' ? 'pending' : item.status === 'error' ? 'unavailable' : 'ready',
-    previewUrl: item.preview?.imageDataUrl
+    previewUrl: item.thumbnailUrl ?? item.preview?.imageDataUrl
   }
 }
 export function attachmentDetail(item: DraftAttachment): AttachmentDetailView {
