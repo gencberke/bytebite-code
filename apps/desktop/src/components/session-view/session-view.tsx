@@ -33,7 +33,8 @@ type HistoryNavigation = HistoryEdgeView & {
   onLoadNewer?(): void
   /** Reads the preceding Turn when the loaded top edge is already in view, without reader input. */
   onLoadInView?(): void
-  onLatest?(): Promise<void>
+  /** Reads the latest page; resolves whether it was installed. */
+  onLatest?(): Promise<boolean>
   onViewport?(view: HistoryViewport): void
 }
 type SessionViewProps = {
@@ -272,7 +273,12 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       const element = scroller.current
       if (element) scrollToEnd(element, scrollGeometry(element), smooth)
     }
-    if (latest?.onLatest) void latest.onLatest().then(() => scroll(false))
+    // The jump owns the viewport only while it follows: a reader who scrolls away during the read
+    // keeps their place, and a read that installed nothing moves nothing.
+    if (latest?.onLatest)
+      void latest.onLatest().then((installed) => {
+        if (installed && following.current) scroll(false)
+      })
     else scroll(true)
   }, [scrollToEnd])
   // A send of the user's own returns the view to the latest Turn; a view already following

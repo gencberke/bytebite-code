@@ -1,11 +1,41 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import React from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
 import { JSDOM } from 'jsdom'
-import { TurnChangesLine } from '../src/components/session-timeline/turn-changes-line'
 import type { TurnChanges } from '../src/generated/contracts'
-import { turnChangesView } from '../src/screens/turn-changes-mapping'
+
+// Radix decides at import whether layout effects run, so the document exists before the line loads.
+const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' })
+const window = dom.window
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+const browser = ['navigator', 'Node', 'Element', 'HTMLElement', 'Event', 'CustomEvent', 'DOMRect', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame'] as const
+const globals: Record<string, unknown> = {
+  ...Object.fromEntries(browser.map((name) => [name, (window as unknown as Record<string, unknown>)[name]])),
+  window,
+  document: window.document,
+  ResizeObserver: ResizeObserverStub,
+  IS_REACT_ACT_ENVIRONMENT: true
+}
+const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
+for (const [key, value] of Object.entries(globals)) {
+  Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+}
+test.after(() => {
+  window.close()
+  for (const [key, descriptor] of previous) {
+    if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+    else Reflect.deleteProperty(globalThis, key)
+  }
+})
+
+const React = await import('react')
+const { renderToStaticMarkup } = await import('react-dom/server')
+const { TurnChangesLine } = await import('../src/components/session-timeline/turn-changes-line')
+const { TooltipProvider } = await import('../src/components/ui/tooltip')
+const { turnChangesView } = await import('../src/screens/turn-changes-mapping')
 
 const edited = {
   status: 'measured',
@@ -15,6 +45,16 @@ const edited = {
   additions: 42,
   deletions: 11
 } as const
+
+/** The counts describe the Turn; activating the line opens the workspace as it is now (GEN-286). */
+const destination = 'Open current workspace changes'
+
+const markup = (changes: TurnChanges | undefined) =>
+  renderToStaticMarkup(
+    <TooltipProvider>
+      <TurnChangesLine changes={turnChangesView(changes)} onOpen={() => {}} />
+    </TooltipProvider>
+  )
 
 test('Turn changes renders literal paths, grouped counts and only positive sides', () => {
   const cases: [TurnChanges, string, string][] = [
@@ -32,16 +72,14 @@ test('Turn changes renders literal paths, grouped counts and only positive sides
     [{ ...edited, additions: 0, deletions: 0 }, `Edited ${edited.singlePath}`, `Edited ${edited.singlePath}`]
   ]
   for (const [changes, text, spoken] of cases) {
-    const dom = new JSDOM(
-      renderToStaticMarkup(<TurnChangesLine changes={turnChangesView(changes)} onOpen={() => {}} />)
-    )
+    const rendered = new JSDOM(markup(changes))
     try {
-      const button = dom.window.document.querySelector('button')
+      const button = rendered.window.document.querySelector('button')
       assert.ok(button)
       assert.equal(button.textContent, text)
-      assert.equal(button.getAttribute('aria-label'), `${spoken}. Open in Changes`)
+      assert.equal(button.getAttribute('aria-label'), `${spoken}. ${destination}`)
     } finally {
-      dom.window.close()
+      rendered.window.close()
     }
   }
 })
@@ -54,52 +92,42 @@ test('Turn changes omits the row unless a nonzero measurement is saved', () => {
     { status: 'unavailable', reason: 'nonGit' },
     { status: 'ambiguous' }
   ]
-  for (const changes of cases) {
-    assert.equal(renderToStaticMarkup(<TurnChangesLine changes={turnChangesView(changes)} onOpen={() => {}} />), '')
-  }
+  for (const changes of cases) assert.equal(markup(changes), '')
 })
 
-test('the Changes button activates by click, Enter and Space', async () => {
-  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' })
-  const window = dom.window
-  const globals = { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true }
-  const previous = Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
-  for (const [key, value] of Object.entries(globals)) {
-    Object.defineProperty(globalThis, key, { configurable: true, value })
-  }
+test('the Changes line says what it opens on keyboard focus and activates by click, Enter and Space', async () => {
+  const { createRoot } = await import('react-dom/client')
+  const container = window.document.getElementById('root')!
+  const root = createRoot(container)
+  let opened = 0
   try {
-    const { createRoot } = await import('react-dom/client')
-    const container = window.document.getElementById('root')!
-    const root = createRoot(container)
-    let opened = 0
-    try {
-      await React.act(async () =>
-        root.render(<TurnChangesLine changes={turnChangesView(edited)} onOpen={() => opened++} />)
+    await React.act(async () =>
+      root.render(
+        <TooltipProvider>
+          <TurnChangesLine changes={turnChangesView(edited)} onOpen={() => opened++} />
+        </TooltipProvider>
       )
-      const button = container.querySelector('button')!
-      await React.act(async () => button.click())
-      assert.equal(opened, 1)
-      button.focus()
-      for (const [key, expected] of [
-        ['Enter', 2],
-        [' ', 3]
-      ] as const) {
-        // jsdom does not perform native button keyboard activation.
-        const init = { key, bubbles: true, cancelable: true }
-        const down = button.dispatchEvent(new window.KeyboardEvent('keydown', init))
-        const up = button.dispatchEvent(new window.KeyboardEvent('keyup', init))
-        if (key === 'Enter' ? down : down && up) await React.act(async () => button.click())
-        assert.equal(opened, expected)
-        assert.equal(window.document.activeElement, button)
-      }
-    } finally {
-      await React.act(async () => root.unmount())
+    )
+    const button = container.querySelector('button')!
+    // The open tooltip describes its trigger.
+    const tooltip = () => window.document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent
+    await React.act(async () => button.focus())
+    assert.equal(tooltip(), destination, 'keyboard focus names the destination')
+    await React.act(async () => button.click())
+    assert.equal(opened, 1)
+    for (const [key, expected] of [
+      ['Enter', 2],
+      [' ', 3]
+    ] as const) {
+      // jsdom does not perform native button keyboard activation.
+      const init = { key, bubbles: true, cancelable: true }
+      const down = button.dispatchEvent(new window.KeyboardEvent('keydown', init))
+      const up = button.dispatchEvent(new window.KeyboardEvent('keyup', init))
+      if (key === 'Enter' ? down : down && up) await React.act(async () => button.click())
+      assert.equal(opened, expected)
+      assert.equal(window.document.activeElement, button)
     }
   } finally {
-    dom.window.close()
-    for (const [key, descriptor] of previous) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
-      else Reflect.deleteProperty(globalThis, key)
-    }
+    await React.act(async () => root.unmount())
   }
 })

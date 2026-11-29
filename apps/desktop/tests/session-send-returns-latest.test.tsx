@@ -47,6 +47,7 @@ async function openSession() {
         hasNewer,
         async onLatest() {
           latestReads++
+          return true
         }
       }}
     />
