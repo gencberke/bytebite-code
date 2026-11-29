@@ -39,6 +39,11 @@ matching live runtime. The renderer can read the current Turn and runtime from
 `SessionControl`. A question in `pendingRequests` is answerable while its Turn
 is working, the runtime is present, and its answer and submission fields are
 empty. Once an answer is accepted, the card is submitting until it settles.
+A Request with several questions shows one question at a time, with a chip per
+question to move between them. Submit on the last question sends only when every
+required question has an answer; otherwise it moves to the first required
+question still unanswered (GEN-285). T3 Code disables Submit instead; moving
+there keeps the way to the missing answer one key away.
 Stop interrupts the Turn and cancels all of its pending Requests. Neither
 current adapter offers standalone dismissal for a live question.
 

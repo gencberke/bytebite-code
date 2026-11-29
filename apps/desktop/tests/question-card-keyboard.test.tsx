@@ -89,3 +89,72 @@ test('question card keys choose the focused option', async () => {
     }
   }
 })
+
+// GEN-285: stepping past a required question by its chip must not let Submit send it unanswered.
+test('Submit on the last question first goes to a required question still unanswered', async () => {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
+  const window = dom.window
+  const globals = ['window', 'document', 'navigator', 'Node', 'Element', 'HTMLElement', 'HTMLInputElement']
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  const setGlobal = (name: string, value: unknown) => {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  for (const name of globals) setGlobal(name, window[name as keyof typeof window])
+  setGlobal('HTMLButtonElement', window.HTMLButtonElement)
+  setGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+
+  try {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { QuestionCard } = await import('../src/components/session-requests/question-card')
+    const { colorQuestion, scopeQuestion } = await import('../src/components/session-requests/request-samples')
+
+    const submitted: string[][][] = []
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    const button = (label: string) => {
+      const found = [...container.querySelectorAll<HTMLButtonElement>('button')].find((item) =>
+        item.textContent?.includes(label)
+      )
+      assert.ok(found, `button ${label}`)
+      return found
+    }
+    const click = (target: HTMLButtonElement) => React.act(async () => target.click())
+    const current = () => container.querySelector('[aria-current="step"]')?.textContent
+    const required = { ...scopeQuestion, id: 'area', header: 'Area', optional: false }
+
+    try {
+      await React.act(async () =>
+        root.render(
+          <QuestionCard
+            questions={[colorQuestion, required]}
+            onSubmit={(answers) => submitted.push(answers.map((answer) => answer.optionIds))}
+          />
+        )
+      )
+      // The user skips the first question by its chip and answers the last one.
+      await click(button('Area'))
+      await click(button('Sidebar'))
+      await click(button('Submit'))
+      assert.deepEqual(submitted, [], 'nothing is sent with a required answer missing')
+      assert.equal(current(), colorQuestion.header, 'Submit goes to the unanswered question')
+
+      await click(button('Red'))
+      await React.act(async () => new Promise((resolve) => setTimeout(resolve, 250)))
+      assert.equal(current(), 'Area')
+      await click(button('Submit'))
+      assert.deepEqual(submitted, [[['red'], ['sidebar']]], 'all required answers are sent once')
+    } finally {
+      await React.act(async () => root.unmount())
+      container.remove()
+    }
+  } finally {
+    dom.window.close()
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})
