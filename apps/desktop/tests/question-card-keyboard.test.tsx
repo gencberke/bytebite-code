@@ -137,9 +137,13 @@ test('Submit on the last question first goes to a required question still unansw
       // The user skips the first question by its chip and answers the last one.
       await click(button('Area'))
       await click(button('Sidebar'))
-      await click(button('Submit'))
+      // Activating the focused Submit turns it into a disabled Next; the card keeps the keys.
+      const submit = button('Submit')
+      submit.focus()
+      await click(submit)
       assert.deepEqual(submitted, [], 'nothing is sent with a required answer missing')
       assert.equal(current(), colorQuestion.header, 'Submit goes to the unanswered question')
+      assert.ok(document.activeElement === container.querySelector('section'), 'focus returns to the card')
 
       await click(button('Red'))
       await React.act(async () => new Promise((resolve) => setTimeout(resolve, 250)))

@@ -749,7 +749,8 @@ export class SessionController {
     const target = sessionTarget(request.sessionId)
     try {
       const receipt = await source.answer(request.id, this.questionDraft(request).answers, this.commandId())
-      if (!receipt.accepted) this.setActionError(target, receipt.error ?? 'Answer rejected')
+      // An accepted retry clears the error its failed dispatch left, as other actions do.
+      this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Answer rejected'))
     } catch (error) {
       this.setActionError(target, String(error))
     }

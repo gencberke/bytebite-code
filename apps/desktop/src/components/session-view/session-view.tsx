@@ -70,6 +70,11 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   const previousGeometry = useRef({ height: 0, client: 0 })
   const automaticTop = useRef<number | undefined>(undefined)
   const anchor = useRef<Anchor | undefined>(undefined)
+  /**
+   * The Jump to latest whose read is in flight. A scroll or wheel of the reader's ends it, so
+   * its read no longer moves the view; until then the viewport reports the intent to follow.
+   */
+  const jump = useRef<object | undefined>(undefined)
   const lastViewport = useRef<HistoryViewport | undefined>(undefined)
   const latestHistory = useRef(history)
   latestHistory.current = history
@@ -157,13 +162,14 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       if (box.height > 0 && box.top <= viewport.top) break
     }
     visibleIds.reverse()
-    const saved = !following.current && anchor.current?.turnId === visibleIds[0] ? anchor.current : undefined
+    const follows = following.current || !!jump.current
+    const saved = !follows && anchor.current?.turnId === visibleIds[0] ? anchor.current : undefined
     const next: HistoryViewport = {
       visibleIds,
       anchorId: visibleIds[0],
       anchorItemId: saved?.itemId,
       anchorEntryId: saved?.entryId,
-      following: following.current
+      following: follows
     }
     const previous = lastViewport.current
     if (
@@ -224,6 +230,7 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
       })
       // Anchor restoration already records its offset, independently of follow.
       if (!upward && !downward) return
+      jump.current = undefined
       automaticTop.current = undefined
       previousTop.current = top
       const distance = maximum - top
@@ -265,22 +272,26 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
   )
   /** Jump to latest: read the latest Turns when they are not loaded, then follow the end. */
   const jumpToLatest = useCallback(() => {
-    following.current = true
-    anchor.current = undefined
-    setAwayFromEnd(false)
-    const latest = latestHistory.current
-    const scroll = (smooth: boolean) => {
+    const follow = (smooth: boolean) => {
+      following.current = true
+      anchor.current = undefined
+      setAwayFromEnd(false)
       const element = scroller.current
       if (element) scrollToEnd(element, scrollGeometry(element), smooth)
     }
-    // The jump owns the viewport only while it follows: a reader who scrolls away during the read
-    // keeps their place, and a read that installed nothing moves nothing.
-    if (latest?.onLatest)
-      void latest.onLatest().then((installed) => {
-        if (installed && following.current) scroll(false)
-      })
-    else scroll(true)
-  }, [scrollToEnd])
+    const latest = latestHistory.current
+    if (!latest?.onLatest) return follow(true)
+    // The view stays where it is while the latest Turns are read. Only a read that installed
+    // them, with no scroll or wheel of the reader's since, moves it; anything else moves nothing.
+    const ticket = {}
+    jump.current = ticket
+    void latest.onLatest().then((installed) => {
+      if (jump.current !== ticket) return
+      jump.current = undefined
+      if (installed) follow(false)
+      else reportViewport()
+    })
+  }, [scrollToEnd, reportViewport])
   // A send of the user's own returns the view to the latest Turn; a view already following
   // the loaded end shows the new Turn by following it.
   const handledRequest = useRef(latestRequest)
@@ -397,6 +408,10 @@ export function SessionView({ timeline, dock, composer, history, latestRequest }
           data-slot="history-scroll"
           onScroll={onScroll}
           onWheel={(event) => {
+            if (jump.current) {
+              jump.current = undefined
+              reportViewport()
+            }
             automaticTop.current = undefined
             const element = scroller.current
             if (!element) return

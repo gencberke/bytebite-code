@@ -1,5 +1,6 @@
 import {
   workTargetKey,
+  type BuiltCommand,
   type WorkControlSource,
   type WorkControlState,
   type WorkModes
@@ -140,26 +141,41 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
     }
   }
 
-  function steer(
+  function steerCommand(
     sessionId: string,
     commandId: string,
     expectedTurnId: string,
     input: { kind: 'steerTurn'; text: string } | { kind: 'steerQueuedMessage'; messageId: string }
-  ) {
+  ): BuiltCommand {
     const error = unavailable(sessionId, commandId)
-    if (error) return Promise.resolve(error)
+    if (error) return { refused: error }
     const current = state.sessions[sessionId]!
     if (!current.canSteer || current.steerableTurnId !== expectedTurnId)
-      return Promise.resolve(refused(sessionId, commandId, 'Steering is unavailable for this Turn.'))
+      return { refused: refused(sessionId, commandId, 'Steering is unavailable for this Turn.') }
     const session = snapshotTarget!.sessions.find((entry) => entry.id === sessionId)!
-    return submit({
-      ...input,
-      commandId,
-      sessionId,
-      expectedTurnId,
-      expectedProviderInstance: session.providerInstance
-    })
+    return {
+      command: {
+        ...input,
+        commandId,
+        sessionId,
+        expectedTurnId,
+        expectedProviderInstance: session.providerInstance
+      }
+    }
   }
+
+  function queueCommand(sessionId: string, text: string, commandId: string): BuiltCommand {
+    const error = unavailable(sessionId, commandId)
+    if (error) return { refused: error }
+    const session = state.sessions[sessionId]!
+    if (session.selectionReason) return { refused: refused(sessionId, commandId, session.selectionReason) }
+    return {
+      command: { kind: 'queueMessage', commandId, sessionId, text, modelSelection: { ...session.next.selection } }
+    }
+  }
+
+  const dispatch = (built: BuiltCommand) =>
+    'command' in built ? submit(built.command) : Promise.resolve(built.refused)
 
   const source: WorkControlSource = {
     canConfigureSelection: true,
@@ -227,25 +243,14 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
         modeCommand
       )
     },
-    enqueue(sessionId, text, commandId) {
-      const error = unavailable(sessionId, commandId)
-      if (error) return Promise.resolve(error)
-      const session = state.sessions[sessionId]!
-      if (session.selectionReason) return Promise.resolve(refused(sessionId, commandId, session.selectionReason))
-      return submit({
-        kind: 'queueMessage',
-        commandId,
-        sessionId,
-        text,
-        modelSelection: { ...session.next.selection }
-      })
-    },
-    steer(sessionId, text, commandId, expectedTurnId) {
-      return steer(sessionId, commandId, expectedTurnId, { kind: 'steerTurn', text })
-    },
-    steerQueued(sessionId, messageId, commandId, expectedTurnId) {
-      return steer(sessionId, commandId, expectedTurnId, { kind: 'steerQueuedMessage', messageId })
-    },
+    queueCommand,
+    enqueue: (sessionId, text, commandId) => dispatch(queueCommand(sessionId, text, commandId)),
+    steerCommand: (sessionId, text, commandId, expectedTurnId) =>
+      steerCommand(sessionId, commandId, expectedTurnId, { kind: 'steerTurn', text }),
+    steer: (sessionId, text, commandId, expectedTurnId) =>
+      dispatch(steerCommand(sessionId, commandId, expectedTurnId, { kind: 'steerTurn', text })),
+    steerQueued: (sessionId, messageId, commandId, expectedTurnId) =>
+      dispatch(steerCommand(sessionId, commandId, expectedTurnId, { kind: 'steerQueuedMessage', messageId })),
     remove(sessionId, messageId, commandId) {
       const error = unavailable(sessionId, commandId)
       return error ? Promise.resolve(error) : submit({ kind: 'removeQueuedMessage', commandId, sessionId, messageId })

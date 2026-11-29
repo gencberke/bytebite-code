@@ -239,9 +239,11 @@ test('off-screen updates and Session deletion preserve the right drafts and targ
     assert.match(f.controller.actionError, /receipt lost/i)
     assert.deepEqual(f.controller.read().questionDrafts.q1, savedDraft)
     const before = f.commands.length
+    f.transport.answer = (command) => receipt(command, true)
     await f.controller.answerQuestion(question(f, 'q1'))
     assert.equal(f.commands.length, before + 1)
     assert.deepEqual(f.commands.at(-1), f.commands.at(-2), 'a retry repeats the unconfirmed answer under its id')
+    assert.equal(f.controller.actionError, undefined, 'the accepted retry clears the earlier error')
     await f.controller.cancelQuestion('q1')
     assert.equal(f.commands.length, before + 1, 'unsupported cancellation is not dispatched')
 

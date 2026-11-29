@@ -99,8 +99,11 @@ entry, and attachment identity.
   and `dataBase64`. It returns the attachment's ID, name, kind, canonical
   MIME type and size.
 - A ready draft image shows a thumbnail in the composer (GEN-281). The
-  renderer reads the prepared image with `read_draft_attachment`, crops it to a
-  112 px square and shows it as an object URL. It makes one thumbnail per
+  renderer decodes a pasted or dropped file it still holds directly when the
+  prepared size and MIME type match it; any other image it reads with
+  `read_draft_attachment` and decodes from its data URL in the webview's image
+  pipeline (GEN-285). It crops the image to a 112 px square and shows it as an
+  object URL. It makes one thumbnail per
   attachment, one image at a time, and revokes it when the attachment is
   removed or sent, or when its thumbnail finishes after the tile has gone.
   Send never waits for a thumbnail; one that cannot be made leaves the icon.

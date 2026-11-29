@@ -279,11 +279,13 @@ test('scrolling up while Jump to latest reads keeps the reader where they went',
 test('a failed Jump to latest read leaves the reader in place', async () => {
   const session = await openOlderHistory('fail')
   try {
+    const top = session.scroller.scrollTop
     await session.jump()
-    await session.scrollTo(500)
+    await session.settle()
+    assert.equal(session.scroller.scrollTop, top, 'the view waits for the read')
     session.release()
     await session.settle()
-    assert.equal(session.scroller.scrollTop, 500, 'a failed read moves nothing')
+    assert.equal(session.scroller.scrollTop, top, 'a failed read moves nothing')
     assert.deepEqual(session.turnIds(), ['turn-0', 'turn-1', 'turn-2'])
     assert.match(session.container.textContent ?? '', /Newer history is unavailable/)
   } finally {

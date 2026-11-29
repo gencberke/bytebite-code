@@ -178,11 +178,19 @@ export class RealAttachments implements NativeAttachmentSource {
     const prepared = record.prepared
     const current = () => !this.closed && this.records.get(record.view.id) === record
     if (!prepared || !current()) return
+    // A pasted or dropped File is the prepared image when the engine kept its size and type;
+    // only another image is read back, and it decodes from its data URL in the image pipeline.
+    const file = record.input.kind === 'file' ? record.input.file : undefined
     let url: string
     try {
-      const content = await this.port.readDraft(owner(record.target), prepared.id)
-      if (!current()) return
-      url = await this.thumbnails.create(content)
+      let image: Blob | string
+      if (file && file.size === prepared.sizeBytes && file.type === prepared.mimeType) image = file
+      else {
+        const content = await this.port.readDraft(owner(record.target), prepared.id)
+        if (!current()) return
+        image = `data:${content.attachment.mimeType};base64,${content.dataBase64}`
+      }
+      url = await this.thumbnails.create(image)
     } catch {
       return
     }
