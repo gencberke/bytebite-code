@@ -53,6 +53,8 @@ T3 supports a separately installed user service. D-11 only requires window-indep
 
 Adopted from T3 Code's desktop lifecycle: on macOS closing the window does not quit; activating the application shows the window; activation while a quit waits on shutdown opens nothing; Dock Quit takes the same awaited shutdown as the menu. T3 Code destroys its window and creates a new one on activation; ByteBite Code hides and shows the same window, so the page keeps its state. T3 Code has no close preference and no confirmation.
 
+Hiding the last window applies only on macOS, where the Dock and menu bar can reopen or quit the application; on platforms without a background reopen and quit surface, closing the last window follows the confirmation-or-shutdown path regardless of the preference.
+
 ## Known gaps
 
 - Answering AppKit's terminate with a cancel also cancels a macOS logout or restart once while the application shuts down; logging out again succeeds.
