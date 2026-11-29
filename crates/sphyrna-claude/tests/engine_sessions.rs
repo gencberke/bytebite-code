@@ -2332,3 +2332,49 @@ async fn claude_distinguishes_a_wake_at_prompt_write_from_the_user_result_withou
     assert_eq!(prompts(&fixture.control).len(), 2);
     engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_followup_remembers_echo_support_before_its_first_echo() {
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("scenario"), "result-only").unwrap();
+    fs::write(fixture.control.join("echo-on-attachment"), "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session = start(&engine);
+    wait_turn(&engine, &session, 1).await;
+    follow(&engine, &session, "second");
+    wait(|| {
+        let detail = engine.detail(&session).unwrap().session;
+        detail
+            .turns
+            .get(1)
+            .is_some_and(|turn| !turn.status.is_active())
+            || detail
+                .items
+                .iter()
+                .any(|item| item.text == "Waiting for the answer.")
+    })
+    .await;
+    let active = engine.detail(&session).unwrap().session.turns[1]
+        .status
+        .is_active();
+    fs::write(fixture.control.join("release-second-answer"), "").unwrap();
+    assert!(active, "the background result settled the follow-up");
+    wait_turn(&engine, &session, 2).await;
+    let detail = engine.detail(&session).unwrap().session;
+    let turn = &detail.turns[1];
+    assert_eq!(turn.status, TurnStatus::Completed);
+    let replies: Vec<_> = detail
+        .items
+        .iter()
+        .filter(|item| item.turn_id == turn.id && item.kind == ItemKind::AssistantMessage)
+        .map(|item| item.text.as_str())
+        .collect();
+    assert_eq!(replies, ["answer"]);
+    let sent = prompts(&fixture.control);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["pid"], sent[1]["pid"]);
+    assert_eq!(sent[0]["session"], sent[1]["session"]);
+    assert_ne!(sent[0]["uuid"], sent[1]["uuid"]);
+    engine.shutdown().await;
+}

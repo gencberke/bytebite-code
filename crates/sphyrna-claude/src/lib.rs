@@ -666,6 +666,7 @@ impl Provider for ClaudeProvider {
             version: v,
             catalog: Value::Null,
             prompted: false,
+            echoes_prompt_uuids: false,
             prompt_guard: None,
             verified_settings: None,
             context_windows: self.context_windows.clone(),
@@ -682,6 +683,7 @@ struct AttachedRuntime {
     catalog: Value,
     settings: turn_settings::Applied,
     prompted: bool,
+    echoes_prompt_uuids: bool,
     prompt_guard: Option<sphyrna_provider::execution::PromptGuard>,
     verified_settings: Option<(ModelSelection, Mode)>,
     context_windows: turn_progress::ContextWindows,
@@ -992,6 +994,7 @@ async fn read_turn(
 ) -> Result<Option<TurnEnd>, String> {
     let AttachedRuntime {
         runtime: rt,
+        echoes_prompt_uuids,
         launch,
         reference,
         catalog,
@@ -1003,7 +1006,7 @@ async fn read_turn(
         selection,
         mode,
         fresh,
-        mut prompt,
+        prompt,
         mut first_frame,
         leading,
     } = turn;
@@ -1159,8 +1162,8 @@ async fn read_turn(
                     }
                 };
                 let kind = frame["type"].as_str().unwrap_or("");
-                if let Some(prompt) = &mut prompt {
-                    prompt.observe(&frame);
+                if let Some(prompt) = &prompt {
+                    *echoes_prompt_uuids |= prompt.is_echoed_by(&frame);
                 }
                 if autonomous
                     && (frame["session_id"]
@@ -1187,9 +1190,9 @@ async fn read_turn(
                         && frame["subtype"] == "success"
                         && !prompt_result::interrupted(&frame)
                         && failed.is_none();
-                    let owner = prompt
-                        .as_ref()
-                        .map_or(prompt_result::Owner::Turn, |p| p.owner(&frame, reference));
+                    let owner = prompt.as_ref().map_or(prompt_result::Owner::Turn, |p| {
+                        p.owner(&frame, reference, *echoes_prompt_uuids)
+                    });
                     // Claude may start a wake in the gap between our last
                     // idle read and its receipt of a follow-up prompt.
                     let preceding_wake = (init_may_be_wake
@@ -1341,15 +1344,17 @@ async fn read_turn(
                 }
                 if matches!(kind, "assistant" | "stream_event" | "user")
                     && turn_progress::root(&frame)
-                    && prompt
-                        .as_ref()
-                        .is_some_and(|p| p.owner(&frame, reference) != prompt_result::Owner::Turn)
+                    && prompt.as_ref().is_some_and(|p| {
+                        p.owner(&frame, reference, *echoes_prompt_uuids)
+                            != prompt_result::Owner::Turn
+                    })
                 {
                     continue;
                 }
                 if kind == "system" && frame["subtype"] == "init" {
                     if let Some(prompt) = &prompt
-                        && prompt.owner(&frame, reference) == prompt_result::Owner::OtherPrompt
+                        && prompt.owner(&frame, reference, *echoes_prompt_uuids)
+                            == prompt_result::Owner::OtherPrompt
                     {
                         continue;
                     }
@@ -1416,7 +1421,8 @@ async fn read_turn(
                         .as_str()
                         .is_some_and(|id| id != reference)
                         || prompt.as_ref().is_some_and(|p| {
-                            p.owner(&frame, reference) == prompt_result::Owner::OtherPrompt
+                            p.owner(&frame, reference, *echoes_prompt_uuids)
+                                == prompt_result::Owner::OtherPrompt
                         }))
                 {
                     rt.refuse_idle_request(&frame).await?;

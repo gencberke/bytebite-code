@@ -21,16 +21,12 @@ pub enum Owner {
 
 pub struct Prompt {
     uuid: String,
-    /// This Claude Code was seen echoing this Turn's prompt uuid, so a result
-    /// with neither an echo nor a human origin is not this Turn's.
-    echoes: bool,
 }
 
 impl Prompt {
     pub fn new() -> Self {
         Self {
             uuid: Uuid::new_v4().to_string(),
-            echoes: false,
         }
     }
 
@@ -38,17 +34,13 @@ impl Prompt {
         &self.uuid
     }
 
-    /// Records evidence that this Claude Code echoes prompt uuids.
-    pub fn observe(&mut self, frame: &Value) {
-        if echoed(frame).contains(&self.uuid.as_str())
+    pub fn is_echoed_by(&self, frame: &Value) -> bool {
+        echoed(frame).contains(&self.uuid.as_str())
             || (frame["type"] == "command_lifecycle"
                 && frame["command_uuid"].as_str() == Some(&self.uuid))
-        {
-            self.echoes = true;
-        }
     }
 
-    pub fn owner(&self, result: &Value, conversation: &str) -> Owner {
+    pub fn owner(&self, result: &Value, conversation: &str, echoes: bool) -> Owner {
         if result["session_id"]
             .as_str()
             .is_some_and(|session| session != conversation)
@@ -72,7 +64,7 @@ impl Prompt {
         }
         match result["origin"]["kind"].as_str() {
             None | Some("human") => Owner::Turn,
-            Some(_) if self.echoes => Owner::OtherPrompt,
+            Some(_) if echoes => Owner::OtherPrompt,
             // A task notification that ran no model turn cannot be this prompt's answer.
             Some("task-notification") if result["num_turns"] == 0 => Owner::OtherPrompt,
             // Without echo support, a non-human origin alone does not prove another prompt.
@@ -171,13 +163,16 @@ mod tests {
     #[test]
     fn older_results_without_echo_or_origin_belong_to_the_turn() {
         let prompt = Prompt::new();
-        assert_eq!(prompt.owner(&result(json!({})), CONVERSATION), Owner::Turn);
+        assert_eq!(
+            prompt.owner(&result(json!({})), CONVERSATION, false),
+            Owner::Turn
+        );
         let mut frame = result(json!({}));
         frame.as_object_mut().unwrap().remove("session_id");
-        assert_eq!(prompt.owner(&frame, CONVERSATION), Owner::Turn);
+        assert_eq!(prompt.owner(&frame, CONVERSATION, false), Owner::Turn);
         // A valid prompt's result is not swallowed merely for running no model turn.
         assert_eq!(
-            prompt.owner(&result(json!({"num_turns":0})), CONVERSATION),
+            prompt.owner(&result(json!({"num_turns":0})), CONVERSATION, false),
             Owner::Turn
         );
     }
@@ -186,31 +181,38 @@ mod tests {
     fn echoes_decide_ownership_when_present() {
         let prompt = Prompt::new();
         let ours = result(json!({"user_message_uuid":prompt.uuid()}));
-        assert_eq!(prompt.owner(&ours, CONVERSATION), Owner::Turn);
+        assert_eq!(prompt.owner(&ours, CONVERSATION, false), Owner::Turn);
         let listed = result(json!({"user_message_uuids":["other",prompt.uuid()],
             "origin":{"kind":"task-notification"},"num_turns":0}));
-        assert_eq!(prompt.owner(&listed, CONVERSATION), Owner::Turn);
+        assert_eq!(prompt.owner(&listed, CONVERSATION, false), Owner::Turn);
         let other = result(
             json!({"user_message_uuid":"22222222-2222-4222-8222-222222222222","num_turns":3}),
         );
-        assert_eq!(prompt.owner(&other, CONVERSATION), Owner::OtherPrompt);
+        assert_eq!(
+            prompt.owner(&other, CONVERSATION, false),
+            Owner::OtherPrompt
+        );
     }
 
     #[test]
     fn task_notifications_are_foreign_only_with_positive_evidence() {
-        let mut prompt = Prompt::new();
+        let prompt = Prompt::new();
         let idle = result(json!({"origin":{"kind":"task-notification"},"num_turns":0}));
-        assert_eq!(prompt.owner(&idle, CONVERSATION), Owner::OtherPrompt);
+        assert_eq!(prompt.owner(&idle, CONVERSATION, false), Owner::OtherPrompt);
         // Without echo support, a notification-origin result that ran a turn may carry the prompt.
         let ran = result(json!({"origin":{"kind":"task-notification"},"num_turns":2}));
-        assert_eq!(prompt.owner(&ran, CONVERSATION), Owner::Turn);
-        prompt.observe(
+        assert_eq!(prompt.owner(&ran, CONVERSATION, false), Owner::Turn);
+        let echoes = prompt.is_echoed_by(
             &json!({"type":"command_lifecycle","command_uuid":prompt.uuid(),
             "state":"started"}),
         );
-        assert_eq!(prompt.owner(&ran, CONVERSATION), Owner::OtherPrompt);
+        assert_eq!(prompt.owner(&ran, CONVERSATION, echoes), Owner::OtherPrompt);
         assert_eq!(
-            prompt.owner(&result(json!({"origin":{"kind":"human"}})), CONVERSATION),
+            prompt.owner(
+                &result(json!({"origin":{"kind":"human"}})),
+                CONVERSATION,
+                echoes
+            ),
             Owner::Turn
         );
     }
@@ -220,7 +222,10 @@ mod tests {
         let prompt = Prompt::new();
         let frame = result(json!({"session_id":"33333333-3333-4333-8333-333333333333",
             "user_message_uuid":prompt.uuid()}));
-        assert_eq!(prompt.owner(&frame, CONVERSATION), Owner::OtherConversation);
+        assert_eq!(
+            prompt.owner(&frame, CONVERSATION, false),
+            Owner::OtherConversation
+        );
     }
 
     #[test]

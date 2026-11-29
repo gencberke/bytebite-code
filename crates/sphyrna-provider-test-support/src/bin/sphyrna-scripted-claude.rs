@@ -791,7 +791,26 @@ impl Peer {
                 self.finished = true;
             }
             Scenario::ResultOnly => {
-                if self.directory.join("hosted-tool").exists() {
+                if self.directory.join("echo-on-attachment").exists() {
+                    if self.prompt_count == 2 {
+                        send(
+                            json!({"type":"result","subtype":"success","session_id":self.session,
+                            "num_turns":1,"origin":{"kind":"task-notification"},"result":"background"}),
+                        )?;
+                        send(
+                            json!({"type":"assistant","uuid":"after-background","session_id":self.session,
+                            "parent_tool_use_id":null,"message":{"id":MESSAGE,"content":[
+                                {"type":"thinking","thinking":"Waiting for the answer."}]}}),
+                        )?;
+                        while !self.directory.join("release-second-answer").exists() {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                    }
+                    send(
+                        json!({"type":"result","subtype":"success","session_id":self.session,
+                        "user_message_uuid":self.prompt,"result":"answer"}),
+                    )?;
+                } else if self.directory.join("hosted-tool").exists() {
                     for event in [
                         json!({"type":"message_start","message":{"id":"m1"}}),
                         json!({"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s1","name":"advisor","input":{}}}),
