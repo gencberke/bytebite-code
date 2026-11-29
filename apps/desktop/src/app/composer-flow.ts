@@ -43,14 +43,24 @@ type ComposerContext = {
   firstMessageAccepted(sessionId: string): void
 }
 
-/** A send whose receipt never arrived. Sending the same draft again resends this exact command. */
+/**
+ * A send whose receipt has not arrived. It is saved with the draft before dispatch, so
+ * sending the same draft again, also after the renderer reloads, repeats its command id.
+ */
 type UnconfirmedSend = {
-  command: Command
+  commandId: string
+  /**
+   * The exact command, once known. Work control builds a queue or steer command itself,
+   * so until its dispatch fails only its id, text and Turn are known.
+   */
+  command?: Command
   /** The action the user chose; only the same action resends this command. */
   mode: ComposerSendMode
   text: string
   attachmentIds: string[]
   consumeIds?: string[]
+  /** The Turn a steer was written for. */
+  steerTurnId?: string
 }
 
 type ComposerSource = Pick<
@@ -74,6 +84,13 @@ export class ComposerFlow {
     this.source = source
     this.context = context
     this.state = { drafts: this.storage.read(), targets: {}, attachments: source.attachments?.read() }
+    for (const [key, saved] of Object.entries(this.storage.readPending())) {
+      const attempts = new Map<ComposerSendMode, UnconfirmedSend>()
+      if (Array.isArray(saved))
+        for (const pending of saved as UnconfirmedSend[])
+          if (typeof pending?.commandId === 'string' && typeof pending.text === 'string') attempts.set(pending.mode, pending)
+      if (attempts.size) this.unconfirmed.set(key, attempts)
+    }
     this.stopAttachments = source.attachments?.subscribe(() => {
       this.update({ attachments: source.attachments?.read() })
     })
@@ -128,7 +145,7 @@ export class ComposerFlow {
   setDraft = (value: string) => {
     const key = attachmentTargetKey(this.target)
     if (this.closed || (this.state.drafts[key]?.text ?? '') === value) return
-    this.unconfirmed.delete(key)
+    this.forgetAll(key)
     this.storage.write(key, value)
     this.update({ drafts: { ...this.state.drafts, [key]: { text: value } } })
   }
@@ -137,7 +154,7 @@ export class ComposerFlow {
     if (this.closed) return
     this.native?.removeSession(sessionId)
     const key = attachmentTargetKey({ kind: 'session', id: sessionId })
-    this.unconfirmed.delete(key)
+    this.forgetAll(key)
     if (!(key in this.state.drafts) && !(key in this.state.targets)) return
     const drafts = { ...this.state.drafts }
     const targets = { ...this.state.targets }
@@ -299,7 +316,7 @@ export class ComposerFlow {
     if (!text.trim() && !attachments.length) return
     beforeSend(mode)
     this.patch(key, { sending: true, error: undefined })
-    let consumeIds: string[] | undefined
+    let pending: UnconfirmedSend | undefined
     try {
       if (!selected && context.prepareLaunch) {
         const prepared = await context.prepareLaunch(draftRevision)
@@ -316,6 +333,20 @@ export class ComposerFlow {
       }
       let receipt: CommandReceipt
       const commandId = this.source.commandId()
+      // Saved before dispatch: a reload while the receipt is outstanding keeps the command id.
+      const dispatching = (command?: Command, consumeIds?: string[]) => {
+        const pending: UnconfirmedSend = {
+          commandId,
+          command,
+          mode,
+          text,
+          attachmentIds: attachments.map((item) => item.id),
+          consumeIds,
+          steerTurnId: mode === 'steer' ? steerTurnId : undefined
+        }
+        this.rememberUnconfirmed(key, pending)
+        return pending
+      }
       if (native && attachments.length) {
         const modelSelection = selected ? work?.read().sessions[selected]?.next.selection : undefined
         const submission: AttachedMessageTarget =
@@ -351,9 +382,10 @@ export class ComposerFlow {
           text,
           attachmentIds: prepared.attachmentIds
         } as const
-        consumeIds = prepared.clientIds
+        pending = dispatching(command, prepared.clientIds)
         receipt = await (launch ? launch(command, canSubmitDraft ?? (() => true)) : this.source.submit(command))
       } else if (selected && mode !== 'send' && work) {
+        pending = dispatching()
         receipt = await (mode === 'steer'
           ? work.steer!(selected, text, commandId, steerTurnId!)
           : work.enqueue(selected, text, commandId))
@@ -361,20 +393,20 @@ export class ComposerFlow {
         const message = selected
           ? ({ kind: 'sendMessage', commandId, sessionId: selected, text } as const)
           : ({ kind: 'startSession', commandId, text, expectedDraftRevision: draftRevision } as const)
+        pending = dispatching(message)
         receipt = await this.source.submit(message)
       }
-      this.settle(receipt, context, capturedText, consumeIds)
+      // A receipt is definite: a refusal is saved under this id, so the next Send needs a new one.
+      if (pending) this.forget(key, pending)
+      this.settle(receipt, context, capturedText, pending?.consumeIds)
     } catch (error) {
-      if (!(key in this.state.targets)) return
-      if (error instanceof UnconfirmedCommand && this.state.drafts[key] === capturedText) {
-        this.rememberUnconfirmed(key, {
-          command: error.command,
-          mode,
-          text,
-          attachmentIds: attachments.map((item) => item.id),
-          consumeIds
-        })
+      if (pending) {
+        if (error instanceof UnconfirmedCommand && this.state.drafts[key] === capturedText) {
+          pending.command = error.command
+          if (this.unconfirmed.get(key)?.get(mode) === pending) this.rememberUnconfirmed(key, pending)
+        } else this.forget(key, pending)
       }
+      if (!(key in this.state.targets)) return
       fail(sendErrorText(error))
     } finally {
       // A Session removed meanwhile keeps no state.
@@ -388,12 +420,25 @@ export class ComposerFlow {
     attempts.delete(pending.mode)
     attempts.set(pending.mode, pending)
     this.unconfirmed.set(key, attempts)
+    this.storage.writePending(key, [...attempts.values()])
+  }
+
+  private forget(key: string, pending: UnconfirmedSend) {
+    const attempts = this.unconfirmed.get(key)
+    if (attempts?.get(pending.mode) !== pending) return
+    attempts.delete(pending.mode)
+    if (attempts.size) this.storage.writePending(key, [...attempts.values()])
+    else this.forgetAll(key)
+  }
+
+  private forgetAll(key: string) {
+    if (this.unconfirmed.delete(key)) this.storage.writePending(key, undefined)
   }
 
   private retryOf(target: AttachmentTarget, mode: ComposerSendMode, steerTurnId?: string) {
     const pending = this.unconfirmed.get(attachmentTargetKey(target))?.get(mode)
     if (!pending || !this.unchanged(target, pending)) return undefined
-    if (pending.command.kind === 'steerTurn' && pending.command.expectedTurnId !== steerTurnId) return undefined
+    if (pending.mode === 'steer' && pending.steerTurnId !== steerTurnId) return undefined
     return pending
   }
 
@@ -413,17 +458,29 @@ export class ComposerFlow {
     const capturedText = this.state.drafts[key]
     this.patch(key, { sending: true, error: undefined })
     try {
-      const receipt = await this.source.submit(unconfirmed.command)
-      this.unconfirmed.get(key)?.delete(unconfirmed.mode)
+      const receipt = await this.dispatchAgain(unconfirmed, context.target)
+      this.forget(key, unconfirmed)
       this.settle(receipt, context, capturedText, unconfirmed.consumeIds)
     } catch (error) {
-      if (error instanceof UnconfirmedCommand && this.unconfirmed.get(key)?.get(unconfirmed.mode) === unconfirmed)
+      if (error instanceof UnconfirmedCommand && this.unconfirmed.get(key)?.get(unconfirmed.mode) === unconfirmed) {
+        unconfirmed.command = error.command
         this.rememberUnconfirmed(key, unconfirmed)
+      }
       if (key in this.state.targets) this.patch(key, { error: sendErrorText(error) })
     } finally {
       // A Session removed meanwhile keeps no state.
       if (key in this.state.targets) this.patch(key, { sending: false })
     }
+  }
+
+  /** The saved command, or a queue or steer whose dispatch never reported back, under its original id. */
+  private dispatchAgain({ command, commandId, mode, text, steerTurnId }: UnconfirmedSend, target: AttachmentTarget) {
+    if (command) return this.source.submit(command)
+    const work = this.source.workControl
+    if (target.kind !== 'session' || !work) return Promise.reject(new Error('Work control is unavailable for this Session.'))
+    if (mode !== 'steer') return work.enqueue(target.id, text, commandId)
+    if (!work.steer || !steerTurnId) return Promise.reject(new Error('Steering is unavailable for this Session.'))
+    return work.steer(target.id, text, commandId, steerTurnId)
   }
 
   private settle(
@@ -441,7 +498,7 @@ export class ComposerFlow {
     if (consumeIds) this.native?.consume(target, consumeIds)
     const current = this.state.drafts
     if (current[key] === capturedText) {
-      this.unconfirmed.delete(key)
+      this.forgetAll(key)
       if (capturedText) {
         this.storage.write(key, '')
         this.update({ drafts: { ...current, [key]: { text: '' } } })

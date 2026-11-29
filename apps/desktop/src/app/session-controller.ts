@@ -918,7 +918,8 @@ export class SessionController {
     if (snapshot.runtimeRecoveryError)
       return { kind: 'engine', reason: snapshot.runtimeRecoveryError, continuable: true }
     if (selectionPending) return { kind: 'switching' }
-    if (configurePending) return { kind: 'updating-target' }
+    // A New session configuration waits for the draft only, never for a Session the user opens meanwhile.
+    if (configurePending && !selected) return { kind: 'updating-target' }
     if (this.composerStatus.sending) return { kind: 'sending' }
     if (selected && !control) return { kind: 'loading-session' }
     if (selected) {

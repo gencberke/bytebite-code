@@ -88,6 +88,8 @@ function startEngine({ sessions = [], draft } = {}) {
     loseReply: () => false,
     /** @type {(command: Command) => string | undefined} */
     refuse: () => undefined,
+    /** @type {(command: Command, attempt: number) => boolean} */
+    holdReply: () => false,
     /** @param {EngineUpdate} update */
     emit(update) {
       engine.snapshot = { ...engine.snapshot, sequence: engine.snapshot.sequence + 1 }
@@ -145,6 +147,7 @@ function startEngine({ sessions = [], draft } = {}) {
       if (engine.unreachable(command, attempt)) throw new Error('The host could not be reached')
       if (!receipts.has(command.commandId)) receipts.set(command.commandId, engine.decide(command))
       if (engine.loseReply(command, attempt)) throw new Error('The reply was lost')
+      if (engine.holdReply(command, attempt)) return new Promise(() => {})
       return receipts.get(command.commandId)
     }
   }
@@ -207,6 +210,88 @@ for (const mode of /** @type {ComposerSendMode[]} */ (['send', 'queue', 'steer']
     }
   })
 }
+
+/** A webview store that outlives the renderer, as localStorage does across a reload. */
+function keepStorage(t) {
+  const values = new Map()
+  const localStorage = {
+    get length() {
+      return values.size
+    },
+    key: (index) => [...values.keys()][index] ?? null,
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => void values.set(key, String(value)),
+    removeItem: (key) => void values.delete(key)
+  }
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage } })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous)
+    else delete globalThis.window
+  })
+  return values
+}
+
+for (const mode of /** @type {ComposerSendMode[]} */ (['send', 'queue', 'steer'])) {
+  for (const reply of ['lost', 'outstanding']) {
+    test(`a ${mode} whose reply was ${reply} when the renderer reloaded is delivered once`, async (t) => {
+      const values = keepStorage(t)
+      const engine = startEngine({ sessions: [session] })
+      // Only the first dispatch loses or holds its reply, so a resend under a new id finishes.
+      const firstDispatch = () => engine.dispatched.length === 1
+      if (reply === 'lost') engine.loseReply = firstDispatch
+      else engine.holdReply = firstDispatch
+      const context = () => ({ target, turnId: 't1', block: mode === 'send' ? undefined : { kind: 'turn-working' } })
+      const first = await composerFor(engine, context)
+      first.flow.setDraft('Check the failing test')
+      const sending = first.flow.send(mode, 't1')
+      await setImmediate()
+      if (reply === 'lost') await sending
+      assert.equal(engine.messages.length, 1)
+      first.close()
+
+      // The reloaded renderer restores the draft, and with it the command id it was sent under.
+      connectTransport(engine)
+      const second = await composerFor(engine, context)
+      try {
+        assert.equal(second.flow.readDraft(), 'Check the failing test')
+        await second.flow.send(mode, 't1')
+        assert.equal(engine.messages.length, 1)
+        assert.equal(engine.dispatched.length, 2)
+        assert.equal(engine.dispatched[1].commandId, engine.dispatched[0].commandId)
+        assert.equal(second.flow.status().error, undefined)
+        assert.equal(second.flow.readDraft(), '')
+        assert.deepEqual(
+          [...values.keys()].filter((key) => key.startsWith('sphyrna.composerPending')),
+          []
+        )
+      } finally {
+        second.close()
+      }
+    })
+  }
+}
+
+test('an edited draft restored after a reload is a new message', async (t) => {
+  keepStorage(t)
+  const engine = startEngine({ sessions: [session] })
+  engine.loseReply = (_command, attempt) => attempt === 1
+  const first = await composerFor(engine, () => ({ target }))
+  first.flow.setDraft('Fix the typo')
+  await first.flow.send()
+  first.close()
+
+  connectTransport(engine)
+  const second = await composerFor(engine, () => ({ target }))
+  try {
+    second.flow.setDraft('Fix the typo, please')
+    await second.flow.send()
+    assert.equal(engine.messages.length, 2)
+    assert.notEqual(engine.messages[1].commandId, engine.messages[0].commandId)
+  } finally {
+    second.close()
+  }
+})
 
 test('choosing another action after an unconfirmed steer sends that action, never the old steer', async () => {
   const engine = startEngine({ sessions: [session] })

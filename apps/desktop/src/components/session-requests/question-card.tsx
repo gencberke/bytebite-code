@@ -78,8 +78,11 @@ export function QuestionCard({
 
   const move = () => {
     if (!canMove || submitting) return
-    if (last) onSubmit?.(answers)
-    else setStep(step + 1)
+    if (!last) return setStep(step + 1)
+    // The step chips can pass over a question; Submit first returns to a required one left unanswered.
+    const missing = questions.findIndex((item, index) => !item.optional && !(answers[index] && isAnswered(answers[index])))
+    if (missing >= 0) setStep(missing)
+    else onSubmit?.(answers)
   }
 
   const pick = (optionId: string) => {

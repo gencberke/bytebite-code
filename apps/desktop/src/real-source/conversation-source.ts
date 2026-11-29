@@ -1,7 +1,14 @@
 import type { ConversationSource, ConversationState } from '../app-source/conversation-source'
 import type { Command, CommandReceipt, EngineEvent, SessionControl, Snapshot } from '../generated/contracts'
 
-type Submission = { commandId: string; sessionId: string; sequence: number; receipt: Promise<CommandReceipt> }
+type Submission = {
+  command: Extract<Command, { kind: 'answerQuestion' }>
+  sessionId: string
+  sequence: number
+  receipt: Promise<CommandReceipt>
+  /** The dispatch failed without a receipt; the engine may have committed it. */
+  unconfirmed?: true
+}
 
 /** The selected, reconciled control owns live questions; history owns terminal receipts. */
 export function createRealConversationSource(submit: (command: Command) => Promise<CommandReceipt>) {
@@ -90,15 +97,23 @@ export function createRealConversationSource(submit: (command: Command) => Promi
     answer(requestId, answers, commandId) {
       if (closed) return Promise.resolve(refused(commandId, null, 'Conversation source is closed.'))
       const previous = submissions.get(requestId)
-      if (previous) {
-        return previous.commandId === commandId
+      if (previous && !previous.unconfirmed) {
+        return previous.command.commandId === commandId
           ? previous.receipt
           : Promise.resolve(refused(commandId, null, 'An answer is already being submitted.'))
       }
       const request = state.questions.find((item) => item.id === requestId)
       if (!request || request.status !== 'pending' || request.submitting || request.uncertain)
-        return Promise.resolve(refused(commandId, request?.sessionId ?? null, 'This question is no longer answerable.'))
-      const command: Command = {
+        return Promise.resolve(
+          refused(
+            commandId,
+            request?.sessionId ?? null,
+            previous ? 'An answer is already being submitted.' : 'This question is no longer answerable.'
+          )
+        )
+      // A rejected dispatch may still have been committed, so a retry repeats that command and its
+      // answers under its id: the engine answers a repeated id with its saved receipt.
+      const command = previous?.command ?? {
         kind: 'answerQuestion',
         commandId,
         sessionId: request.sessionId,
@@ -106,16 +121,23 @@ export function createRealConversationSource(submit: (command: Command) => Promi
         answers: answers.map((answer) => ({ ...answer, optionIds: [...answer.optionIds] }))
       }
       const submission: Submission = {
-        commandId,
+        command,
         sessionId: request.sessionId,
         sequence: controlSequence,
         receipt: Promise.resolve()
           .then(() => submit(command))
-          .then((result) => {
-            // Refusal is definite; rejection or a lost receipt can follow a native write.
-            if (!closed && !result.accepted && submissions.get(requestId) === submission) submissions.delete(requestId)
-            return result
-          })
+          .then(
+            (result) => {
+              // Refusal is definite; rejection or a lost receipt can follow a native write.
+              if (!closed && !result.accepted && submissions.get(requestId) === submission)
+                submissions.delete(requestId)
+              return result
+            },
+            (error: unknown) => {
+              if (submissions.get(requestId) === submission) submission.unconfirmed = true
+              throw error
+            }
+          )
       }
       submissions.set(requestId, submission)
       return submission.receipt

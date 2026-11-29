@@ -39,6 +39,11 @@ matching live runtime. The renderer can read the current Turn and runtime from
 `SessionControl`. A question in `pendingRequests` is answerable while its Turn
 is working, the runtime is present, and its answer and submission fields are
 empty. Once an answer is accepted, the card is submitting until it settles.
+A Request with several questions shows one question at a time, with a chip per
+question to move between them. Submit on the last question sends only when every
+required question has an answer; otherwise it moves to the first required
+question still unanswered (GEN-285). T3 Code disables Submit instead; moving
+there keeps the way to the missing answer one key away.
 Stop interrupts the Turn and cancels all of its pending Requests. Neither
 current adapter offers standalone dismissal for a live question.
 
@@ -46,7 +51,10 @@ Approval commands and question commands validate their own Request types.
 Acceptance records the proposed answer and delivers a typed control correlated
 by native reference. Separate events record submission and confirmed resolution.
 Duplicate command IDs return the same receipt. Competing answers and unsolicited
-or uncorrelated confirmations are refused.
+or uncorrelated confirmations are refused. When an answer's dispatch fails without
+a receipt, the card keeps its answers, and Submit on the still-pending Request,
+also after switching Sessions, repeats that command and its answers under the
+same ID; a click while an answer is in flight sends nothing new (GEN-285).
 
 A closed response path immediately removes the question from live controls and
 keeps the terminal receipt. A withdrawal records cancellation. A closure
