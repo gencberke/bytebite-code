@@ -20,7 +20,7 @@ export function useSessionPaging(
   const running = useRef<{ view: SessionHistoryState; window: HistoryWindow; settled: Promise<void> } | undefined>(
     undefined
   )
-  const latestIntent = useRef<{ view: SessionHistoryState; done: Promise<void> } | undefined>(undefined)
+  const latestIntent = useRef<{ view: SessionHistoryState; done: Promise<boolean> } | undefined>(undefined)
   const following = useRef(true)
   // The reader's last viewport while a latest read owned the view. SessionView reports each
   // distinct viewport once, so it is applied when that read ends instead of being lost.
@@ -47,7 +47,9 @@ export function useSessionPaging(
       try {
         const installed = await history.turns.request(window)
         if (current.current !== history || !installed) return
-        if (replace)
+        // A reader who scrolled away during a latest read keeps their Turns: the viewport they
+        // reported meanwhile chooses the retained window when the read ends.
+        if (replace && heldViewport.current?.following !== false)
           history.retainTurns(
             history.turns
               .entries()
@@ -84,17 +86,19 @@ export function useSessionPaging(
   }, [history])
   const { first, last } = history ? historyEdges(history.turns) : {}
   const hasNewer = last?.hasNewer ?? history?.turns.hasNewerThanEmpty()
+  /** Reads the latest page; resolves whether it was installed, so a failed read moves nothing. */
   const jumpLatest = useCallback(() => {
-    if (!history) return Promise.resolve()
+    if (!history) return Promise.resolve(false)
     if (latestIntent.current?.view === history) return latestIntent.current.done
     following.current = false
     const active = running.current?.view === history ? running.current.settled : Promise.resolve()
-    const intent = { view: history, done: Promise.resolve() }
+    const intent = { view: history, done: Promise.resolve(false) }
     latestIntent.current = intent
     intent.done = active
       .then(async () => {
-        if (current.current !== history) return
-        if (await load({ kind: 'latest' }, true)) following.current = true
+        if (current.current !== history || !(await load({ kind: 'latest' }, true))) return false
+        following.current = true
+        return true
       })
       .finally(() => {
         if (latestIntent.current !== intent) return
