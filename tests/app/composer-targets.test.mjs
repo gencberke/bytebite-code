@@ -292,6 +292,54 @@ test('a New session configuration in flight leaves an existing Session free to s
   }
 })
 
+test('Stop clicked twice sends one interrupt, shows progress, and never stays waiting for a missed update', async (t) => {
+  /** @type {SessionSpec} */
+  const working = { id: 'b', turn: 'working', steerableTurnId: 'b-turn' }
+  const f = await controllerFor([{ id: 'a' }, working])
+  const interrupts = () => of(f.engine.dispatched, 'interrupt')
+  // Only the first interrupt waits for the test, so an unfenced repeat would still finish.
+  f.engine.hold = (command) => command.kind === 'interrupt' && interrupts().length === 1
+  const requested = () => f.controller.composerView.read().stopRequested
+  try {
+    await f.select('b')
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const first = f.controller.stop()
+    await f.controller.stop()
+    assert.equal(interrupts().length, 1, 'a second click before the engine answers sends nothing')
+    assert.equal(requested(), true, 'Stop shows progress at once')
+
+    // The engine accepts, but its Turn update never arrives.
+    f.engine.releaseHeld()
+    await first
+    assert.equal(requested(), true)
+    await f.controller.stop()
+    assert.equal(interrupts().length, 1)
+    t.mock.timers.tick(5000)
+    assert.equal(requested(), false, 'a missed update offers Stop again')
+    await f.controller.stop()
+    assert.equal(interrupts().length, 2)
+
+    // A refusal offers Stop again at once and says why.
+    t.mock.timers.tick(5000)
+    f.engine.refuse = (command) => (command.kind === 'interrupt' ? 'Stop was refused.' : undefined)
+    await f.controller.stop()
+    assert.equal(requested(), false)
+    assert.equal(shownError(f.controller), 'Stop was refused.')
+    f.engine.refuse = () => undefined
+
+    // The engine's own state takes over once it reports the Turn stopping.
+    await f.controller.stop()
+    assert.equal(requested(), true)
+    working.turn = 'stopping'
+    await f.select('a')
+    await f.select('b')
+    assert.equal(requested(), false)
+    assert.equal(f.controller.read().control?.latestTurn?.status, 'stopping')
+  } finally {
+    f.close()
+  }
+})
+
 test('an action that fails after switching Sessions shows its error only in its own Session', async () => {
   const f = await controllerFor([{ id: 'a' }, { id: 'b' }])
   f.engine.refuse = (command) =>

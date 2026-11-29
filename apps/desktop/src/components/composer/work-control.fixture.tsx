@@ -67,3 +67,12 @@ export const queueUnavailable = defineFixture({
     </ChatFrame>
   )
 })
+// GEN-285: Stop was clicked and the engine has not reported it yet. Stop shows the spinner and takes
+// no second click; the draft stays.
+export const stopRequested = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <ComposerDemo turn="stopping" draft="Run the slow tests too" />
+    </ChatFrame>
+  )
+})

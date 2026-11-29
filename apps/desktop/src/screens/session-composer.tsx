@@ -182,7 +182,7 @@ export function ComposerPane({
         ) : undefined
       }
       onDraftChange={setDraft}
-      turn={composerTurn(storageError ? undefined : turn)}
+      turn={!storageError && view.stopRequested ? 'stopping' : composerTurn(storageError ? undefined : turn)}
       sendMode={sendMode}
       alternateMode={alternateMode}
       disabledReason={
