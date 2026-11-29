@@ -181,6 +181,7 @@ fn options(args: &[String]) -> Result<Options, String> {
             | "--input-format"
             | "--output-format"
             | "--tools"
+            | "--settings"
             | "--permission-prompt-tool"
             | "--permission-prompts"
             | "--disallowedTools" => {
@@ -200,6 +201,13 @@ fn options(args: &[String]) -> Result<Options, String> {
                     "--permission-prompts" => permission_prompts.clone_from(value),
                     "--disallowedTools" => disallowed_tools.clone_from(value),
                     "--tools" => tools = Some(value.clone()),
+                    "--settings"
+                        if !serde_json::from_str::<Value>(value).is_ok_and(|settings| {
+                            settings["env"]["CLAUDE_CODE_ENABLE_TODO_TOOLS"] == "1"
+                        }) =>
+                    {
+                        return Err("expected inline settings to enable task tools".into());
+                    }
                     "--input-format" | "--output-format" if value != "stream-json" => {
                         return Err(format!("{arg} must be stream-json for this peer"));
                     }
