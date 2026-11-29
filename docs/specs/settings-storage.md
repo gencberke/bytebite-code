@@ -154,6 +154,16 @@ or enforce that restriction on arbitrary values.
   reads as `"queue"`. The window reads it; the engine does not apply it.
   Settings → General autosaves it like the other General settings. No secrets.
 
+- `general.sidebar` ([GEN-77](https://linear.app/gencberke/issue/GEN-77)): the
+  sidebar's `{ view, activityOrder }`, `view` `"projects"` or `"activity"` and
+  `activityOrder` `"attention"` or `"last-activity"`
+  ([Activity view](activity-view.md)). An absent key or a field that does not
+  decode uses its default, Projects and Attention. The window reads it; the
+  engine does not apply it. The toggle, ⌘1/⌘2 and Settings → General save the
+  whole value in the order chosen and show the choice at once. A refused or
+  failed save returns the sidebar to the last saved value and says so where the
+  user is. No secrets.
+
 ## Integration and open choices
 
 The engine uses the generic key/value seam. Each setting's owning journey must
@@ -168,8 +178,7 @@ The General page autosaves the boolean `general.autoContinue` with the same
 committed-value and Retry behavior as Session view. An absent or invalid value
 defaults to false. The engine applies it to
 [eligible interrupted Turns](session-continuation.md) after recovery and keeps
-held queues waiting for explicit Resume. Window-close behavior and
-Activity view belong to M2.
+held queues waiting for explicit Resume. Window-close behavior belongs to M2.
 
 Real-store checks cover v4 migration and migration rollback, saved and cleared
 values across restart, receipts, write rollback and the Session view value

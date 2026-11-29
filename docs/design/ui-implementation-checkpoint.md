@@ -38,6 +38,14 @@ working reference pending owner review on [GEN-282](https://linear.app/gencberke
 The working revision for the sidebar harness mark and default model picker
 pane is `17d94e34` ([GEN-280](https://linear.app/gencberke/issue/GEN-280)).
 
+**Activity view (2026-11-29).** The connected sidebar compares with
+`session-list/sidebar-views:projectView`, `activityByAttention` and
+`activityByLastActivity` from the shared baseline. The states those
+compositions do not show are pending owner review on
+[GEN-77](https://linear.app/gencberke/issue/GEN-77):
+`session-list/activity-view:projectlessCards`, `olderDateGroups` and `empty`,
+and `settings/application-settings:sidebarRows` and `sidebarSaveFailed`.
+
 **Composer, New session and app identity (2026-11-21).** [D-57](../decisions.md#d-57-adopt-the-pill-composer-new-session-canvas-and-solid-app-icon)
 pins `17ba7c8` for the pill composer (`composer/pill-composer:session`),
 the launch canvas (`new-session/pill-new-session:gitProjectReady` and
