@@ -630,6 +630,9 @@ impl Engine {
                 if let Some(changes) = Self::turn_changes_at_terminal(&state, session_id, turn_id, cessation_confirmed) {
                     turn.changes = Some(changes);
                 }
+                if matches!(turn.status, TurnStatus::Interrupted | TurnStatus::Failed) {
+                    keep_shown_replies(session, turn_id, &mut changes);
+                }
                 let summary = summary.to_mut();
                 if turn.status != TurnStatus::Completed {
                     summary.queue = sphyrna_queue::hold_waiting(
@@ -746,6 +749,29 @@ fn adjust_pending(
     summary.pending_requests = requests;
     summary.pending_questions = questions;
     Ok(())
+}
+/// A Turn the provider ended by Stop or failure keeps the reply text it had
+/// already shown, as T3 Code does: each still-streaming assistant message
+/// settles as completed with exactly its accepted text. A completed Item that
+/// arrived first is already saved and is skipped; one arriving later is ignored
+/// because the Turn is no longer active. Reasoning and plans stay unsaved.
+fn keep_shown_replies(session: &SessionState, turn_id: &str, changes: &mut Vec<EntityUpdate>) {
+    for item in &session.detail.items {
+        if item.turn_id == turn_id
+            && !item.completed
+            && item.kind == ItemKind::AssistantMessage
+            && item.work.is_none()
+            && !item.text.is_empty()
+        {
+            changes.push(EntityUpdate::ItemChanged {
+                session_id: session.summary.id.clone(),
+                item: Item {
+                    completed: true,
+                    ..item.clone()
+                },
+            });
+        }
+    }
 }
 fn existing_item<'a>(
     session: &'a SessionState,
