@@ -44,6 +44,15 @@ not overwrite already confirmed Item content.
   chosen responses at their meaningful boundaries. Completed work output and
   file-change descriptions can be saved when their Item finishes. Metadata needed
   to explain a pending approval is durable even though that work has not finished.
+- One exception keeps shown text: when the provider settles a Turn as
+  interrupted after Stop, or as failed, each still-streaming assistant message is
+  stored in the same terminal transaction as a completed message holding exactly
+  its accepted text (T3 Code ends streaming messages the same way), so the
+  reply the provider also keeps in its own conversation stays readable. The Turn
+  keeps its interrupted or failed status. Unfinished reasoning, plans, command
+  output and diffs are still not saved. Quit, crash and application loss are not
+  provider settlements: recovery still omits unfinished text and shows the
+  application-closed or lost-connection notice (GEN-285).
 - A restored unfinished message need not retain an empty bubble. Explain that
   unfinished message content was not saved. Retained work without a confirmed
   result shows outcome unconfirmed; never infer success from a Turn's outcome.
@@ -145,4 +154,4 @@ and diff bodies stay transient. An explicit `item/completed` event remains
 independent Item completion evidence. Preserve the full authoritative terminal
 message fallback already allowed above.
 
-A stale unfinished terminal entry must not overwrite previously confirmed content, outcome, id or order. H2 terminal-interrupted and terminal-completed cover both Turn outcomes and ensure unfinished fragments stay absent from SQLite before and after relaunch.
+A stale unfinished terminal entry must not overwrite previously confirmed content, outcome, id or order. H2 terminal-interrupted and terminal-completed cover both Turn outcomes and ensure unfinished fragments stay absent from SQLite before and after relaunch, except the shown assistant text an interrupted or failed settlement keeps (see Persistence boundaries, GEN-285).
