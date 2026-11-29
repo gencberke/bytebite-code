@@ -497,6 +497,10 @@ impl Engine {
                     .is_none()
                     .then_some(Obstacle::ProviderInstanceUnavailable)
             });
+        // An update that settled during the check already kicked the queue;
+        // the head retries on the new version.
+        let retry = matches!(obstacle, Some(Obstacle::UpdatedDuringCheck))
+            && state.admit_while_updating(provider_instance).is_ok();
         let verdict = if let Some(obstacle) = obstacle {
             Some(self.decide_admission(
                 AdmissionPath::QueueHead,
@@ -527,7 +531,12 @@ impl Engine {
         };
         match verdict {
             None => {}
-            Some(AdmissionVerdict::Wait) => return,
+            Some(AdmissionVerdict::Wait) => {
+                if retry {
+                    self.schedule_queue(&mut state, session_id);
+                }
+                return;
+            }
             Some(AdmissionVerdict::Pause(reason)) => {
                 if self.hold_queue_head(&mut state, &session_id, AdmissionVerdict::Pause(reason))
                     && let AdmissionResult::Completed(Ok(Some(version))) = result

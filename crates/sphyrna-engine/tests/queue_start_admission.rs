@@ -613,3 +613,50 @@ async fn appending_behind_a_checking_head_shares_its_admission() {
     );
     fx.engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_update_during_the_head_check_lets_the_head_start_after_it() {
+    let fx = Fixture::open().await;
+    let session = fx.idle_session("first").await;
+    wait(|| {
+        !fx.engine
+            .subscribe()
+            .snapshot
+            .provider_updates
+            .entries
+            .is_empty()
+    })
+    .await;
+    fx.arm_check();
+    fx.enqueue(&session, "B");
+    fx.check_held().await;
+
+    // The whole update starts and settles while B's check is still held.
+    fx.dispatch_accepted(Command::UpdateProviders {
+        command_id: "update".into(),
+        provider_instance: None,
+    });
+    fx.peer.controls.finish_update.notify_one();
+    wait(|| {
+        fx.engine
+            .subscribe()
+            .snapshot
+            .provider_updates
+            .entries
+            .iter()
+            .any(|entry| entry.state == ProviderUpdateState::Updated)
+    })
+    .await;
+    fx.peer.controls.release_check.notify_one();
+
+    wait(|| {
+        let detail = fx.detail(&session);
+        detail.turns.len() == 2 && detail.turns[1].status == TurnStatus::Completed
+    })
+    .await;
+    let detail = fx.detail(&session);
+    assert!(detail.queue.entries.is_empty() && !detail.queue.paused);
+    let runs = fx.peer.controls.runs.lock().unwrap().clone();
+    assert_eq!(runs.last(), Some(&("B".to_string(), 2)));
+    fx.engine.shutdown().await;
+}
