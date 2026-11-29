@@ -1,6 +1,7 @@
 import { registerHooks } from 'node:module'
 import { setImmediate } from 'node:timers/promises'
 import type {
+  ArchivedSessionQuery,
   ApprovalRequest,
   Command,
   CommandReceipt,
@@ -349,8 +350,9 @@ type Tracker = { running: number; maximum: number }
  * Like the engine, it answers when it receives a call: a held call's answer is
  * computed then and arrives when the test releases it. Dispatch accepts every
  * command unless `decide` refuses it, and applies a few commands to its history:
- * `sendMessage` starts a working Turn, `interrupt` marks the Turn stopping and
- * `deleteSession` removes the Session, each published as an update.
+ * `sendMessage` starts a working Turn, `interrupt` marks the Turn stopping,
+ * `deleteSession` removes the Session, and `archiveSession` and `restoreSession`
+ * move it out of and back into the active list, each published as an update.
  */
 export class ScriptedEngine implements EngineTransport {
   channel?: (message: ConnectionEvent) => void
@@ -376,6 +378,8 @@ export class ScriptedEngine implements EngineTransport {
     string,
     Partial<Pick<SessionControl, 'restartContinuation' | 'runtimePresent' | 'pendingRequests'>>
   >()
+  /** Archived Sessions, newest archived last; their history stays readable. */
+  readonly archived = new Map<string, SessionSummary>()
   /** Refuses a command with the returned error, or adjusts its receipt. */
   decide: (command: Command) => string | Partial<CommandReceipt> | undefined = () => undefined
   /** Answers for other Tauri commands, by name. */
@@ -562,6 +566,25 @@ export class ScriptedEngine implements EngineTransport {
       }
       case 'remove_draft_attachment':
         return null
+      case 'read_archived_sessions': {
+        // Newest archived first; the cursor is the count of rows already read.
+        const rows = [...this.archived.values()].reverse()
+        const query = args.query as ArchivedSessionQuery
+        const start = query.cursor ? Number(query.cursor) : 0
+        const end = start + (query.limit || 50)
+        return {
+          sessions: rows.slice(start, end).map((session) => ({
+            sessionId: session.id,
+            title: session.title,
+            projectId: session.projectId ?? null,
+            projectName: this.snapshot.projects.find((project) => project.id === session.projectId)?.name ?? null,
+            workspace: session.workspace,
+            archivedAtMs: session.archive!.archivedAtMs,
+            reason: session.archive!.reason
+          })),
+          nextCursor: end < rows.length ? String(end) : null
+        }
+      }
       default:
         throw new Error(`Unexpected ${name}`)
     }
@@ -598,20 +621,37 @@ export class ScriptedEngine implements EngineTransport {
       }
       this.turns.delete(command.sessionId)
       this.emit({ kind: 'sessionRemoved', sessionId: command.sessionId })
+    } else if (command.kind === 'archiveSession') {
+      const row = this.snapshot.sessions.find((session) => session.id === command.sessionId)
+      if (row) {
+        const archivedAtMs = Math.max(Date.now(), ...[...this.archived.values()].map((s) => s.archive!.archivedAtMs + 1))
+        this.archived.set(row.id, { ...row, archive: { archivedAtMs, reason: 'manual' } })
+        this.snapshot = { ...this.snapshot, sessions: this.snapshot.sessions.filter((session) => session !== row) }
+        this.emit({ kind: 'sessionArchived', sessionId: row.id })
+      }
+    } else if (command.kind === 'restoreSession') {
+      const archived = this.archived.get(command.sessionId)
+      if (archived) {
+        this.archived.delete(command.sessionId)
+        const row: SessionSummary = { ...archived }
+        delete row.archive
+        this.snapshot = { ...this.snapshot, sessions: [row, ...this.snapshot.sessions] }
+        this.emit({ kind: 'sessionChanged', session: row })
+      }
     }
     return { ...receipt, ...decision }
   }
 
   private history(sessionId: string) {
     const turns = this.turns.get(sessionId)
-    if (!turns || !this.snapshot.sessions.some((session) => session.id === sessionId))
+    if (!turns || !(this.snapshot.sessions.some((session) => session.id === sessionId) || this.archived.has(sessionId)))
       throw readError('sessionNotFound', 'Session not found', sessionId)
     return turns
   }
 
   /** The Session's current controls: its summary, latest Turn and scripted fields. */
   control(sessionId: string): SessionControl {
-    const summary = this.snapshot.sessions.find((session) => session.id === sessionId)
+    const summary = this.snapshot.sessions.find((session) => session.id === sessionId) ?? this.archived.get(sessionId)
     if (!summary) throw readError('sessionNotFound', 'Session not found', sessionId)
     const pendingRequests: ApprovalRequest[] = []
     return {

@@ -93,7 +93,8 @@ export function modelLabeller(setup: DraftState | null | undefined) {
 }
 
 /** The window bar's tabs and their menu rows, without sorting or indexing closed Sessions. */
-export function sessionTabs(ids: string[], sessions: SessionSummary[]) {
+/** `archived` is an archived Session open to read: its tab keeps its title but offers no menu. */
+export function sessionTabs(ids: string[], sessions: SessionSummary[], archived?: SessionSummary) {
   const remaining = new Set(ids)
   remaining.delete(draftTab)
   const rows = new Map<string, SessionSummary>()
@@ -106,7 +107,7 @@ export function sessionTabs(ids: string[], sessions: SessionSummary[]) {
     }
   const tabs = ids.map((id): SessionTabView => {
     if (id === draftTab) return { id, title: draftTabTitle, draft: true }
-    const session = rows.get(id)
+    const session = rows.get(id) ?? (archived?.id === id ? archived : undefined)
     return {
       id,
       title: session?.title ?? unknownSessionTabTitle,

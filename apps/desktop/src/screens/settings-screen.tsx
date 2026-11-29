@@ -26,6 +26,10 @@ import { UsagePage } from '@/components/usage/usage-page'
 import { usageHistoryPanelView } from './usage-history-mapping'
 import { usageView } from './usage-mapping'
 import { chooseSidebar, useSidebarPreferences } from './sidebar-preferences'
+import type { InactivityArchiveSource, SessionArchiveSource } from '@/app-source/session-archive-source'
+import { ArchivedSessionsGroup, AutomaticArchiveGroup } from '@/components/settings/session-archive-settings'
+import { automaticArchiveFailed } from '@/components/settings/session-archive-wording'
+import { archivedSessionsView } from './session-archive-mapping'
 
 function useSettingsPart<State>(
   source: { read(): State; subscribe(listener: () => void): () => void } | undefined
@@ -33,6 +37,55 @@ function useSettingsPart<State>(
   const subscribe = useCallback((listener: () => void) => source?.subscribe(listener) ?? (() => {}), [source])
   const read = useCallback(() => source?.read(), [source])
   return useSyncExternalStore(subscribe, read)
+}
+
+/** Automatic archive: a refused save shows the last saved period again and says why where the user is. */
+function SettingsAutomaticArchive({
+  controller,
+  source
+}: {
+  controller: SessionController
+  source: InactivityArchiveSource
+}) {
+  const days = useSettingsPart(source)
+  if (days === undefined) return null
+  return (
+    <AutomaticArchiveGroup
+      view={{ days }}
+      onDaysChange={(next) =>
+        void controller.workAction(async () => {
+          const receipt = await source.choose(next)
+          return receipt.accepted ? receipt : { ...receipt, error: automaticArchiveFailed(receipt.error) }
+        })
+      }
+    />
+  )
+}
+
+/** The archived list reads while General shows and follows the engine's membership changes. */
+function SettingsArchivedSessions({
+  source,
+  onOpenSession
+}: {
+  source: SessionArchiveSource
+  onOpenSession?: (id: string) => void
+}) {
+  const subscribe = useCallback((listener: () => void) => source.subscribeArchived(listener), [source])
+  const state = useSyncExternalStore(subscribe, source.readArchived)
+  const watch = useCallback(() => {
+    source.openArchived()
+    return () => source.closeArchived()
+  }, [source])
+  return (
+    <ArchivedSessionsGroup
+      view={archivedSessionsView(state, Date.now())}
+      onOpen={onOpenSession}
+      onRestore={(id) => void source.restore(id)}
+      onRetry={source.retryArchived}
+      onShowMore={source.loadMoreArchived}
+      watch={watch}
+    />
+  )
 }
 
 function SettingsDiagnostics({ source }: { source: DiagnosticsSource }) {
@@ -148,12 +201,15 @@ export function SettingsScreen({
   page,
   onPageChange,
   onClose,
-  updateRequests
+  updateRequests,
+  onOpenArchived
 }: {
   controller: SessionController
   page: SettingsPageId
   onPageChange(page: SettingsPageId): void
   onClose(): void
+  /** Closes Settings and opens an archived Session to read. */
+  onOpenArchived?: (id: string) => void
   /** The session screen's update requests, so a pending one stays pending across Settings and the status bar. */
   updateRequests: ProviderUpdateRequests
 }) {
@@ -237,6 +293,12 @@ export function SettingsScreen({
               selectedTitle ? (effort) => settings.update({ titleModel: { ...selectedTitle, effort } }) : undefined
             }
           />
+        ) : null}
+        {shown === 'general' && controller.source.inactivityArchive && settingsState && !settingsState.load ? (
+          <SettingsAutomaticArchive controller={controller} source={controller.source.inactivityArchive} />
+        ) : null}
+        {shown === 'general' && controller.source.sessionArchive ? (
+          <SettingsArchivedSessions source={controller.source.sessionArchive} onOpenSession={onOpenArchived} />
         ) : null}
         {shown === 'general' && diagnostics ? <SettingsDiagnostics source={diagnostics} /> : null}
         {settings && settingsState && !settingsState.load && shown === 'session-view' ? (

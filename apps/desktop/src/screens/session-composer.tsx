@@ -11,7 +11,8 @@ import {
   cannotContinue,
   composerBlockText,
   composerReadOnly,
-  composerWaiting
+  composerWaiting,
+  restoreBeforeSending
 } from '@/components/composer/composer-availability'
 import { ComposerLocation } from '@/components/composer/composer-location'
 import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
@@ -198,6 +199,13 @@ export function ComposerPane({
         cannotContinue(block)
           ? () => {
               void openDraft()
+            }
+          : undefined
+      }
+      onRestore={
+        restoreBeforeSending(block) && controller.source.sessionArchive
+          ? () => {
+              void controller.restoreSelected()
             }
           : undefined
       }

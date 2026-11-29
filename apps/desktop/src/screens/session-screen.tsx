@@ -365,6 +365,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 onPageChange={setSettingsPage}
                 onClose={closeSettings}
                 updateRequests={updateRequests}
+                onOpenArchived={(id) => {
+                  closeSettings()
+                  void controller.openArchived(id)
+                }}
               />
             ) : null}
             {native && inspection.target ? (

@@ -11,6 +11,8 @@ export type SendBlock =
   | { kind: 'updating-target' }
   | { kind: 'sending' }
   | { kind: 'loading-session' }
+  /** The open Session is archived: its history reads, and sending waits for a restore. */
+  | { kind: 'archived' }
   | { kind: 'turn-working' }
   /** The latest Turn ended, but its provider is still cleaning up; the next message waits for it. */
   | { kind: 'turn-finishing' }

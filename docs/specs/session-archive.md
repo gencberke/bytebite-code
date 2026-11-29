@@ -1,8 +1,10 @@
 # Archive and restore Sessions
 
-Status: draft, engine implemented. The engine, store, host commands and the
-renderer seam are built and tested; the visible parts (Session menu action,
-Settings row, archived list) are not built yet.
+Status: draft, connected in the app; owner review pending. The engine, store,
+host commands, renderer source and the visible parts (Session menu action,
+automatic archive rows, archived list, restore before sending) are built and
+tested over the scripted engine; native behavior and design approval are
+pending.
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/server/src/orchestration-v2/ThreadSettlementService.ts`, `packages/contracts/src/settings.ts`.
 
@@ -74,6 +76,42 @@ other changes to it are refused with "This Session is archived. Restore it
 first." Selecting, reading history, deleting, archiving and restoring stay
 available.
 
+## UI
+
+- **Session menu.** Archive sits in its own group before Delete in the row's
+  and the card's right-click menu, their "···" menu and the tab's menu. On
+  success the Session leaves both sidebar views; if it was open, the window
+  moves to the New session draft, as on delete, and keeps the Session's
+  composer draft for a restore. Focus that fell to the page moves to the row
+  that took its place, else the one before. A refusal reads the engine's
+  reason where other sidebar action failures show (the open Session's or New
+  session's notice, or Settings'); nothing is interrupted. Dismissing the menu
+  changes nothing.
+- **Settings → General → Archive.** A switch, Off by default; turning it on
+  saves seven days. While on, an "Archive after" field takes whole days from 1
+  to 90 and saves on Enter or blur; other input is not saved and the row says
+  why; Escape puts back the saved value. A refused save shows the saved period
+  again and says so where preference failures show.
+- **Settings → General → Archived sessions.** Title, Project ("Without a
+  project" when none) and local archive date and time, newest archived first;
+  50 rows per read with Show more. Each row has Open and Restore. Loading,
+  empty, failed read with Retry and a failed Restore (reason on its row) are
+  separate states. The list follows `sessionArchived`, restore and delete
+  events while shown; a newly archived Session rereads the rows shown so far.
+  A restored row hands focus to the next row's Restore.
+- **Reading an archived Session.** Open closes Settings and selects the
+  Session: its history and tab title show, it stays out of the sidebar, and
+  the composer is read-only with "This session is archived. Restore it before
+  sending." and a Restore action. A later `sessionArchived` for it (such as
+  being marked read) keeps it open. After Restore it is back in both sidebar
+  views and takes messages.
+
+Pending composites, not yet approved: `session-list/session-archive`
+(`menuWithArchive`, `archiveRefused`, `restoreBeforeSending`) and
+`settings/session-archive-settings` (`archiveOff`, `archiveOn`,
+`archiveDaysInvalid`, `archiveSaveFailed`, `listLoading`, `listEmpty`,
+`listReadFailed`, `listMore`, `restoreStates`).
+
 ## Invariants
 
 Archive and restore are idempotent across restart. Preserve Project, pin, provider continuation, messages, attachments and workspace files. A race with Send commits either work on a visible Session or archive with Send refused: a Send that was checking its provider while the archive committed is refused when it revalidates. No intermediate state accepts hidden work.
@@ -97,10 +135,23 @@ durable, idempotent archive and restore across restart, the blocker refusals,
 the inactivity sweep skipping pinned and busy Sessions, restore resetting the
 anchor, catch-up at startup, archive at the due time, list paging and order,
 and schema 11 migration. `tests/admission_races.rs` covers the Send race and
-`tests/app/session-archive-source.test.mjs` the renderer seam. The live
-background-task and armed-continuation blockers have no dedicated test; native
-behavior is not verified.
+`tests/app/session-archive-source.test.mjs` the renderer seam.
+`apps/desktop/tests/session-archive.test.tsx` drives the real Session screen
+over the scripted engine: archive from the menu (dismiss, refusal, selected
+and pinned Session, both sidebar views), the archived list (order, paging,
+Restore, refused Restore, live changes, failed read and Retry, empty), the
+automatic archive setting (default, prefill, bounds, refused save, Off) and
+reading an archived Session until Restore. The live background-task and
+armed-continuation blockers have no dedicated test; native behavior is not
+verified.
 
 ## Open questions
 
-Which initial policy and restore entry should ship? Recommend Off, with seven days prefilled on enable, and an Archived Sessions entry in General Settings. It makes automatic hiding opt-in and gives restore a stable home. Off is proposed, built as the default; the prefill and the entry point are still proposals for the UI.
+Which initial policy and restore entry should ship? Off by default, seven
+days prefilled when turned on, and the Archived sessions list in Settings →
+General: proposed, built as the default. It makes automatic hiding opt-in and
+gives restore a stable home.
+
+Opening an archived Session to read and the Open action on its row are a
+proposal beyond T3 Code, whose archived list offers only Unarchive and Delete:
+proposed, built as the default. Deleting from the archived list is not built.

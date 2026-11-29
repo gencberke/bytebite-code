@@ -16,6 +16,7 @@ import { SettingsStore } from './settings-store'
 import { RealDiagnostics } from './diagnostics-source'
 import { RealBackgroundTasks } from './background-tasks-source'
 import { RealUsageHistory } from './usage-history-source'
+import { createRealSessionArchive } from './session-archive-source'
 import { EditorAttempts } from '@/app/editor-attempts'
 
 // The composer's message commands. A failed dispatch leaves their outcome unknown.
@@ -111,6 +112,7 @@ export function createRealSessionSource(): SessionSource & {
     submit
   )
   const usageHistory = new RealUsageHistory(readUsageHistory)
+  const sessionArchive = createRealSessionArchive(submit)
   const attachments = new RealAttachments(
     {
       pick: () => invoke('pick_attachment_files'),
@@ -144,6 +146,8 @@ export function createRealSessionSource(): SessionSource & {
     settingsStore,
     sidePanels: settingsStore.sidePanels,
     sidebarPreferences: settingsStore.sidebarPreferences,
+    inactivityArchive: settingsStore.inactivityArchive,
+    sessionArchive,
     historyReader: realHistoryReader,
     providers,
     conversation,
@@ -194,6 +198,7 @@ export function createRealSessionSource(): SessionSource & {
           workspaceChanges.event(event)
           workspaceFiles.event(event)
           backgroundTasks.event(event)
+          sessionArchive.event(event)
         },
         () => {
           synchronizeSettings = true
@@ -201,6 +206,7 @@ export function createRealSessionSource(): SessionSource & {
           workspaceChanges.resync()
           workspaceFiles.resync()
           backgroundTasks.resync()
+          sessionArchive.resync()
           observer.resync()
         },
         observer.error
@@ -227,6 +233,7 @@ export function createRealSessionSource(): SessionSource & {
           unsubscribeFiles()
           workspaceFiles.close()
           backgroundTasks.close()
+          sessionArchive.close()
         }
       }
     }

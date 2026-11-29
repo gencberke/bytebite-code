@@ -46,3 +46,39 @@ export function SessionFocusKeeper({ children }: { children: ReactNode }) {
     </div>
   )
 }
+
+const sessionButton = (id: string) =>
+  [...document.querySelectorAll<HTMLElement>(sessionSelector)]
+    .find((holder) => holder.dataset.sessionRowId === id)
+    ?.querySelector<HTMLElement>('[role="button"]')
+
+/**
+ * Before a Session's row or card may leave the sidebar, such as on archive: the returned call, made
+ * once it has gone, gives focus that fell to the page to the row that took its place, else the one
+ * before it. Focus that went elsewhere stays there.
+ */
+export function rememberSessionNeighbors(id: string) {
+  const holders = [...document.querySelectorAll<HTMLElement>(sessionSelector)]
+  const index = holders.findIndex((holder) => holder.dataset.sessionRowId === id)
+  const neighbors =
+    index < 0
+      ? []
+      : [holders[index + 1], holders[index - 1]].flatMap((holder) =>
+          holder?.dataset.sessionRowId && holder.dataset.sessionRowId !== id ? [holder.dataset.sessionRowId] : []
+        )
+  // The receipt may arrive before the membership event removes the row: wait a few frames for it.
+  const settle = (frames: number) =>
+    requestAnimationFrame(() => {
+      if (sessionButton(id)) {
+        if (frames > 0) settle(frames - 1)
+        return
+      }
+      const active = document.activeElement
+      if (active && active !== document.body && active.isConnected) return
+      for (const neighbor of neighbors) {
+        const button = sessionButton(neighbor)
+        if (button) return button.focus({ preventScroll: true })
+      }
+    })
+  return () => settle(30)
+}

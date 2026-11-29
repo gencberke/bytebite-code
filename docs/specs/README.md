@@ -45,7 +45,7 @@ Implemented identifies a domain with an accepted implementation baseline, not a 
 | [Resource usage and Keep awake](resource-usage-and-keep-awake.md) | draft, M2 ([GEN-44](https://linear.app/gencberke/issue/GEN-44)) | CPU and memory in the status bar and the Keep awake modes with their sleep assertion. |
 | [Activity view](activity-view.md) | draft, connected in the app; owner review pending ([GEN-77](https://linear.app/gencberke/issue/GEN-77)) | The sidebar's Activity grouping by urgency and recency beside the Projects view, and the saved view and order. |
 | [Notifications](notifications.md) | draft, M2 ([GEN-41](https://linear.app/gencberke/issue/GEN-41)) | macOS alerts for work that needs attention, permission, refusal and opening the Session. |
-| [Session archive](session-archive.md) | draft, engine implemented, M2 ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) | Manual and automatic archive, restore, and what stays in history. |
+| [Session archive](session-archive.md) | draft, connected in the app; owner review pending, M2 ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) | Manual and automatic archive, restore, and what stays in history. |
 | [Slash menu](slash-menu.md) | draft, M2 ([GEN-75](https://linear.app/gencberke/issue/GEN-75), [GEN-46](https://linear.app/gencberke/issue/GEN-46)) | Provider Skills and app commands in one composer menu with keyboard and unavailable states. |
 
 Original package-era [walking skeleton](../archive/specs/walking-skeleton.md), [first Codex Turn](../archive/specs/first-codex-turn.md), [durable history](../archive/specs/durable-history.md) and [Session foundation](../archive/specs/session-foundation.md) are historical records, not current specifications.

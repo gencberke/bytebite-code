@@ -1,0 +1,436 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { JSDOM } from 'jsdom'
+import type { SessionController } from '../src/app/session-controller'
+import type { Command, EngineUpdate, Project, SessionSummary, Snapshot } from '../src/generated/contracts'
+
+// The real source over a scripted engine (tests/app); typed here only as far as this test uses it.
+type Engine = {
+  snapshot: Snapshot
+  archived: Map<string, SessionSummary>
+  dispatched: Command[]
+  decide: (command: Command) => string | undefined
+  handlers: Map<string, (args: Record<string, unknown>) => unknown>
+  addSession(id: string, options?: { status?: string; summary?: Partial<SessionSummary> }): SessionSummary
+  emit(update: EngineUpdate): void
+  fail(match: string, error: unknown): () => void
+  hold(match: (call: { name: string; args: { command?: Command } }) => boolean): { release(): void }
+}
+type Harness = {
+  ScriptedEngine: new () => Engine
+  openRealController(engine: Engine): Promise<{
+    controller: SessionController
+    source: { settingsStore: { load(): Promise<unknown> } }
+    close(): void
+  }>
+}
+const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
+
+// Vite serves the provider marks' SVG files as URLs; here they are empty ones.
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
+})
+
+const workingRefusal = 'This Session has a working Turn. Stop it or wait for it to finish, then archive.'
+const inactivityKey = 'general.archiveAfterInactiveDays'
+
+/** The real Session screen over a scripted engine, with a few interaction helpers. */
+async function mountScreen(setup: (engine: Engine) => void) {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
+  const window = dom.window
+  class ObserverStub {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  window.HTMLElement.prototype.scrollTo = function () {}
+  window.HTMLElement.prototype.scrollIntoView = function () {}
+  window.HTMLElement.prototype.hasPointerCapture = () => false
+  window.HTMLElement.prototype.releasePointerCapture = () => {}
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {}
+  })) as unknown as typeof window.matchMedia
+  window.document.documentElement.dataset.motion = 'reduced'
+  const globals = new Map<string, unknown>([
+    ['window', window],
+    ['document', window.document],
+    ['navigator', window.navigator],
+    ['HTMLElement', window.HTMLElement],
+    ['HTMLButtonElement', window.HTMLButtonElement],
+    ['HTMLInputElement', window.HTMLInputElement],
+    ['HTMLFormElement', window.HTMLFormElement],
+    ['HTMLTextAreaElement', window.HTMLTextAreaElement],
+    ['Element', window.Element],
+    ['Node', window.Node],
+    ['NodeFilter', window.NodeFilter],
+    ['Document', window.Document],
+    ['DocumentFragment', window.DocumentFragment],
+    ['ShadowRoot', window.ShadowRoot],
+    ['Event', window.Event],
+    ['CustomEvent', window.CustomEvent],
+    ['MouseEvent', window.MouseEvent],
+    ['PointerEvent', window.MouseEvent],
+    ['KeyboardEvent', window.KeyboardEvent],
+    ['FocusEvent', window.FocusEvent],
+    ['DOMRect', window.DOMRect],
+    ['SVGElement', window.SVGElement],
+    ['CSSStyleSheet', class { replaceSync() {} }],
+    ['IntersectionObserver', ObserverStub],
+    ['customElements', window.customElements],
+    ['MutationObserver', window.MutationObserver],
+    ['getComputedStyle', window.getComputedStyle.bind(window)],
+    ['requestAnimationFrame', window.requestAnimationFrame.bind(window)],
+    ['cancelAnimationFrame', window.cancelAnimationFrame.bind(window)],
+    ['ResizeObserver', ObserverStub],
+    ['IS_REACT_ACT_ENVIRONMENT', true]
+  ])
+  const saved = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of globals) {
+    saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  const React = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const harness = (await import(harnessUrl)) as Harness
+  const engine = new harness.ScriptedEngine()
+  setup(engine)
+  const app = await harness.openRealController(engine)
+  await app.source.settingsStore.load()
+  const container = window.document.getElementById('root')!
+  const root = createRoot(container)
+  const document = window.document
+  const flush = async () => {
+    for (let round = 0; round < 20; round++) await React.act(() => setImmediate())
+    await React.act(() => new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve())))
+  }
+  const act = async (action: () => void) => {
+    await React.act(async () => action())
+    await flush()
+  }
+  await act(() =>
+    root.render(
+      <TooltipProvider>
+        <SessionScreen controller={app.controller} />
+      </TooltipProvider>
+    )
+  )
+  const buttons = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('button')].filter(
+      (button) => button.getAttribute('aria-label') === label || button.textContent?.trim() === label
+    )
+  const button = (label: string) => {
+    const found = buttons(label)[0]
+    assert.ok(found, `button ${label}`)
+    return found
+  }
+  const keydown = (target: EventTarget, key: string) =>
+    act(() => target.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key })))
+  const rowIds = () =>
+    [...document.querySelectorAll<HTMLElement>('[data-session-row-id]')].map((row) => row.dataset.sessionRowId)
+  const menuItem = (label: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === label)
+  /** Right-clicks a Session's row and opens its menu. */
+  const openMenu = async (id: string) => {
+    const row = document.querySelector(`[data-session-row-id="${id}"]`)!
+    await act(() => row.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  }
+  const choose = async (label: string) => {
+    const item = menuItem(label)
+    assert.ok(item, `menu item ${label}`)
+    await act(() => item.focus())
+    await keydown(item, 'Enter')
+  }
+  const type = async (input: HTMLInputElement, value: string) => {
+    const setValue = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!
+    await act(() => {
+      setValue.call(input, value)
+      input.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+  }
+  const openSettings = () => act(() => button('Settings').click())
+  return {
+    app,
+    engine,
+    document,
+    window,
+    act,
+    flush,
+    button,
+    buttons,
+    keydown,
+    rowIds,
+    menuItem,
+    openMenu,
+    choose,
+    type,
+    openSettings,
+    async close() {
+      await React.act(async () => root.unmount())
+      app.close()
+      for (const [name, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+        else Reflect.deleteProperty(globalThis, name)
+      }
+      window.close()
+    }
+  }
+}
+
+const project: Project = { id: 'p1', name: 'ledger-api', root: '/work/ledger', pinned: false, position: 0 }
+
+function archivedSummary(engine: Engine, id: string, archivedAtMs: number, patch: Partial<SessionSummary> = {}) {
+  const row = engine.addSession(id, { summary: { title: `Archived ${id}`, ...patch } })
+  engine.snapshot = { ...engine.snapshot, sessions: engine.snapshot.sessions.filter((session) => session !== row) }
+  engine.archived.set(id, { ...row, archive: { archivedAtMs, reason: 'manual' } })
+}
+
+test('archiving from the Session menu leaves both sidebar views, navigates away and shows a refusal where the user is', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('pinned', { summary: { title: 'Pinned work', pinned: true } })
+    engine.addSession('busy', { status: 'working', summary: { title: 'Busy work', latestTurnStatus: 'working' } })
+    engine.addSession('other', { summary: { title: 'Other work' } })
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+    engine.decide = (command) =>
+      command.kind === 'archiveSession' && command.sessionId === 'busy' ? workingRefusal : undefined
+  })
+  const { app, engine } = screen
+  try {
+    await screen.act(() => void app.controller.select('pinned'))
+    assert.equal(app.controller.frame.read().selected, 'pinned')
+    assert.deepEqual(new Set(screen.rowIds()), new Set(['pinned', 'busy', 'other']))
+    const archives = () => engine.dispatched.filter((command) => command.kind === 'archiveSession')
+
+    // Dismissing the menu changes nothing.
+    await screen.openMenu('other')
+    assert.ok(screen.menuItem('Archive'), 'the menu offers Archive')
+    await screen.keydown(screen.menuItem('Archive')!, 'Escape')
+    assert.equal(archives().length, 0)
+    assert.ok(screen.rowIds().includes('other'))
+
+    // A refusal keeps the Session listed, interrupts nothing and says why in the open Session.
+    await screen.openMenu('busy')
+    await screen.choose('Archive')
+    assert.equal(archives().length, 1)
+    assert.ok(screen.rowIds().includes('busy'))
+    assert.ok(!engine.dispatched.some((command) => command.kind === 'interrupt'))
+    assert.equal(app.controller.selectedSession.read().error, workingRefusal)
+    assert.match(screen.document.body.textContent ?? '', /This Session has a working Turn/)
+
+    // The selected, pinned Session can be archived: it leaves the sidebar and the window opens New session.
+    await screen.openMenu('pinned')
+    await screen.choose('Archive')
+    assert.deepEqual(new Set(screen.rowIds()), new Set(['busy', 'other']))
+    assert.equal(app.controller.frame.read().selected, undefined, 'the New session draft shows')
+    assert.equal(app.controller.selectedSession.read().error, undefined)
+
+    // Activity view leaves it out as well.
+    await screen.act(() => void app.controller.source.sidebarPreferences!.choose({ view: 'activity' }))
+    assert.deepEqual(new Set(screen.rowIds()), new Set(['busy', 'other']))
+
+    // From the row's own "···" button too, on an unselected Session.
+    await screen.act(() => void app.controller.source.sidebarPreferences!.choose({ view: 'projects' }))
+    await screen.openMenu('other')
+    await screen.choose('Archive')
+    assert.deepEqual(screen.rowIds(), ['busy'])
+  } finally {
+    await screen.close()
+  }
+})
+
+test('Settings lists archived Sessions newest first in pages, restores them and follows membership changes', async () => {
+  let failRestore = false
+  const screen = await mountScreen((engine) => {
+    engine.snapshot = { ...engine.snapshot, projects: [project] }
+    engine.addSession('active', { summary: { title: 'Active work' } })
+    // 55 archived Sessions: a first page of 50 and five more.
+    for (let index = 0; index < 55; index++)
+      archivedSummary(engine, `a${index}`, 1_000 + index, index === 54 ? { projectId: 'p1' } : {})
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+    engine.decide = (command) =>
+      failRestore && command.kind === 'restoreSession' ? 'Settings storage is read-only.' : undefined
+  })
+  const { app, document } = screen
+  const titles = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('[data-archived-restore]')].map((restore) =>
+      restore.getAttribute('aria-label')!.replace(/^Restore /, '')
+    )
+  try {
+    await screen.openSettings()
+    assert.equal(titles().length, 50, 'the first page')
+    assert.equal(titles()[0], 'Archived a54', 'newest archived first')
+    assert.equal(titles()[49], 'Archived a5')
+    assert.match(document.body.textContent ?? '', /ledger-api · Archived/)
+    assert.match(document.body.textContent ?? '', /Without a project · Archived/)
+
+    await screen.act(() => screen.button('Show more').click())
+    assert.equal(titles().length, 55)
+    assert.equal(titles()[54], 'Archived a0')
+    assert.equal(screen.buttons('Show more').length, 0, 'nothing more to read')
+
+    // Restore: the row leaves the list and the Session is back in the sidebar.
+    await screen.act(() => screen.button('Restore Archived a54').click())
+    assert.ok(!titles().includes('Archived a54'))
+    assert.ok(screen.rowIds().includes('a54'))
+
+    // A refused Restore keeps the row and says why on it.
+    failRestore = true
+    await screen.act(() => screen.button('Restore Archived a53').click())
+    assert.ok(titles().includes('Archived a53'))
+    assert.match(document.body.textContent ?? '', /Settings storage is read-only\./)
+    assert.ok(!screen.rowIds().includes('a53'))
+    failRestore = false
+
+    // An archive elsewhere appears at the top without a reload.
+    await screen.act(() => void app.controller.source.sessionArchive!.archive('active'))
+    assert.equal(titles()[0], 'Active work')
+    assert.ok(!screen.rowIds().includes('active'))
+    // A restore elsewhere removes the row.
+    await screen.act(() => void app.controller.source.sessionArchive!.restore('a52'))
+    assert.ok(!titles().includes('Archived a52'))
+  } finally {
+    await screen.close()
+  }
+
+  // A failed read offers Retry; Retry reads the list.
+  const failing = await mountScreen((engine) => {
+    archivedSummary(engine, 'old', 1_000)
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+  })
+  try {
+    const stop = failing.engine.fail('read_archived_sessions', new Error('The archive could not be read.'))
+    await failing.openSettings()
+    assert.match(failing.document.body.textContent ?? '', /The archive could not be read\./)
+    stop()
+    await failing.act(() => failing.button('Retry').click())
+    assert.ok(failing.buttons('Restore Archived old').length)
+  } finally {
+    await failing.close()
+  }
+
+  // No archived Sessions: the list says so.
+  const empty = await mountScreen((engine) => {
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+  })
+  try {
+    await empty.openSettings()
+    assert.match(empty.document.body.textContent ?? '', /No archived sessions\./)
+  } finally {
+    await empty.close()
+  }
+})
+
+test('automatic archive is Off by default, proposes seven days, keeps to 1 to 90 days and restores a refused save', async () => {
+  let stored: number | undefined
+  let refuse = false
+  const screen = await mountScreen((engine) => {
+    engine.handlers.set('read_settings', () => ({
+      sequence: engine.snapshot.sequence,
+      settings: stored === undefined ? [] : [{ key: inactivityKey, value: stored }]
+    }))
+    engine.decide = (command) => {
+      if (command.kind !== 'setInactivityArchive') return
+      if (refuse) return 'Settings storage is read-only.'
+      stored = command.days ?? undefined
+      queueMicrotask(() =>
+        engine.emit(
+          command.days === null
+            ? { kind: 'settingRemoved', key: inactivityKey }
+            : { kind: 'settingChanged', setting: { key: inactivityKey, value: command.days } }
+        )
+      )
+    }
+  })
+  const { engine, document } = screen
+  const toggle = () => screen.button('Archive inactive sessions automatically')
+  const field = () => document.querySelector<HTMLInputElement>('input[aria-label="Archive after, days"]')
+  const saves = () =>
+    engine.dispatched.flatMap((command) => (command.kind === 'setInactivityArchive' ? [command.days] : []))
+  try {
+    await screen.openSettings()
+    assert.equal(toggle().getAttribute('aria-checked'), 'false', 'Off by default')
+    assert.equal(field(), null)
+
+    await screen.act(() => toggle().click())
+    assert.deepEqual(saves(), [7], 'turning it on proposes seven days')
+    assert.equal(field()?.value, '7')
+
+    // Out of range or not whole days: nothing is saved and the row says why.
+    for (const value of ['0', '91', '7.5', '']) {
+      await screen.type(field()!, value)
+      await screen.act(() => field()!.dispatchEvent(new screen.window.FocusEvent('focusout', { bubbles: true })))
+      assert.equal(field()?.getAttribute('aria-invalid'), 'true', `"${value}" is refused`)
+    }
+    assert.deepEqual(saves(), [7])
+    assert.match(document.body.textContent ?? '', /Enter a whole number of days from 1 to 90\./)
+
+    for (const value of ['1', '90', '30']) {
+      await screen.type(field()!, value)
+      await screen.keydown(field()!, 'Enter')
+    }
+    assert.deepEqual(saves(), [7, 1, 90, 30])
+    assert.equal(stored, 30)
+
+    // A refused save shows the saved period again and says so.
+    refuse = true
+    await screen.type(field()!, '45')
+    await screen.keydown(field()!, 'Enter')
+    assert.equal(field()?.value, '30')
+    assert.equal(stored, 30)
+    assert.match(
+      document.body.textContent ?? '',
+      /Settings storage is read-only\. Automatic archive could not be saved\. Your last saved choice is still in use\./
+    )
+    refuse = false
+
+    await screen.act(() => toggle().click())
+    assert.deepEqual(saves().at(-1), null, 'Off clears the period')
+    assert.equal(stored, undefined)
+    assert.equal(field(), null)
+  } finally {
+    await screen.close()
+  }
+})
+
+test('an archived Session opened from Settings reads its history and asks for a restore before sending', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('active', { summary: { title: 'Active work' } })
+    archivedSummary(engine, 'old', 1_000)
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+  })
+  const { app, engine, document } = screen
+  const message = () => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!
+  try {
+    await screen.openSettings()
+    await screen.act(() => screen.button('Open Archived old').click())
+    assert.equal(app.controller.frame.read().selected, 'old')
+    assert.equal(app.controller.read().historyRead?.error, undefined, 'its history reads')
+    assert.ok(app.controller.read().timeline, 'its timeline is open')
+    assert.ok(!screen.rowIds().includes('old'), 'it stays out of the sidebar')
+    assert.ok(message().readOnly)
+    assert.equal(message().placeholder, 'This session is archived. Restore it before sending.')
+
+    // A later summary event for it, such as being marked read, leaves it open.
+    await screen.act(() => engine.emit({ kind: 'sessionArchived', sessionId: 'old' }))
+    assert.equal(app.controller.frame.read().selected, 'old')
+
+    await screen.act(() => screen.button('Restore').click())
+    assert.ok(engine.dispatched.some((command) => command.kind === 'restoreSession' && command.sessionId === 'old'))
+    assert.equal(app.controller.frame.read().selected, 'old', 'the restored Session stays open')
+    assert.ok(screen.rowIds().includes('old'), 'and is back in the sidebar')
+    assert.ok(!message().readOnly, 'and takes messages again')
+  } finally {
+    await screen.close()
+  }
+})
