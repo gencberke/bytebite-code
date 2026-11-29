@@ -13,6 +13,9 @@ use tokio::time::{Instant, sleep_until};
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_ROSTER_PAGES: usize = 64;
+// With no tracked terminal, a requested scan gives up after this many
+// unanswered retries instead of asking for the whole idle lifetime.
+const MAX_SILENT_RETRIES: u64 = 3;
 
 #[derive(Default)]
 pub(crate) struct TaskFrames {
@@ -153,6 +156,24 @@ impl TaskFrames {
     }
 
     pub fn poll(&mut self) -> Option<Value> {
+        if self
+            .roster
+            .as_ref()
+            .is_some_and(|roster| roster.membership_revision != self.membership_revision)
+        {
+            // An unanswered page from an older membership cannot be reconciled;
+            // start over at the first page instead of retrying it.
+            self.roster = None;
+        }
+        if self.commands.is_empty()
+            && self
+                .roster
+                .as_ref()
+                .is_some_and(|roster| roster.retries >= MAX_SILENT_RETRIES)
+        {
+            self.roster = None;
+            self.scan_requested = false;
+        }
         if let Some(roster) = self.roster.as_mut() {
             // Every attempt reads the same page at the same membership revision.
             // Keep delayed replies eligible without storing each retry ID.
@@ -380,20 +401,22 @@ impl TaskFrames {
         let Some(mut roster) = self.roster.take() else {
             return;
         };
-        self.poll_at = Some(Instant::now() + POLL_INTERVAL);
         if roster.membership_revision != self.membership_revision {
             // The pages predate a newer lifecycle notification. Keep it and
             // request a fresh roster instead of reconciling a mixed view.
             self.scan_requested = true;
+            self.poll_at = Some(Instant::now() + POLL_INTERVAL);
             return;
         }
+        // An error reply or an invalid payload ends the scan; asking again
+        // would only repeat it.
         let Some(items) = response["data"].as_array() else {
-            return;
+            return self.end_scan();
         };
         for item in items {
             let (Some(id), Some(process)) = (item["itemId"].as_str(), item["processId"].as_str())
             else {
-                return;
+                return self.end_scan();
             };
             roster
                 .received
@@ -409,16 +432,16 @@ impl TaskFrames {
                 )
             {
                 self.outbound.push_back(request);
+                return;
             }
-            return;
+            return self.end_scan();
         }
         if response
             .get("nextCursor")
             .is_some_and(|cursor| !cursor.is_null())
         {
-            return;
+            return self.end_scan();
         }
-        self.scan_requested = false;
         let now = Instant::now();
         let mut present = std::collections::HashSet::new();
         let mut tasks = Vec::new();
@@ -451,6 +474,13 @@ impl TaskFrames {
         if let Some(channel) = &self.channel {
             channel.emit(BackgroundEvent::Roster(tasks));
         }
+        self.end_scan();
+    }
+
+    /// Settles the requested scan; only tracked terminals keep polling.
+    fn end_scan(&mut self) {
+        self.scan_requested = false;
+        self.poll_at = (!self.commands.is_empty()).then(|| Instant::now() + POLL_INTERVAL);
     }
 }
 
@@ -472,5 +502,42 @@ pub(crate) async fn when(at: Option<Instant>) {
         sleep_until(at).await;
     } else {
         std::future::pending().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc;
+
+    fn frames() -> TaskFrames {
+        let (_, controls) = mpsc::unbounded_channel();
+        let (events, _) = mpsc::unbounded_channel();
+        TaskFrames {
+            channel: Some(BackgroundChannel::new(controls, events)),
+            thread: Some("thread".into()),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_scan_with_nothing_tracked_stops_after_its_retries() {
+        let mut frames = frames();
+        frames.schedule_scan();
+        let requests = std::iter::from_fn(|| frames.poll()).take(20).count();
+        assert_eq!(requests as u64, 1 + MAX_SILENT_RETRIES);
+        assert_eq!(frames.poll_at(), None);
+    }
+
+    #[tokio::test]
+    async fn a_page_from_an_older_membership_is_asked_again_from_the_start() {
+        let mut frames = frames();
+        frames.schedule_scan();
+        let first = frames.poll().unwrap();
+        frames.set_in_turn(false);
+        let next = frames.poll().unwrap();
+        assert_ne!(next["id"], first["id"]);
+        assert!(!next["id"].as_str().unwrap().contains(":retry:"), "{next}");
+        assert!(next["params"].get("cursor").is_none());
     }
 }

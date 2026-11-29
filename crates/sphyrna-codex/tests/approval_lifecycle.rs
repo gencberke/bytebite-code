@@ -1283,6 +1283,31 @@ async fn a_late_discovery_roster_exposes_a_stoppable_terminal() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_discovery_roster_is_not_asked_again() {
+    let h = Harness::new("background-roster");
+    h.gate("refuse-roster");
+    h.start().await;
+    h.gate("complete-user-turn");
+    let listings = || {
+        journal(h.dir.path(), "received")
+            .into_iter()
+            .filter(|event| event["value"]["method"] == "thread/backgroundTerminals/list")
+            .count()
+    };
+    timeout(Duration::from_secs(5), async {
+        while listings() == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a discovery roster request");
+    // Polling every two seconds would have asked again by now.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(listings(), 1);
+    h.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_foreground_pty_command_does_not_create_a_task_or_a_followup() {
     let h = Harness::new("background-foreground");
     h.start().await;

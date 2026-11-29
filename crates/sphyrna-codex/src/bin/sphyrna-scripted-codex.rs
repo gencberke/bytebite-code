@@ -1049,7 +1049,9 @@ async fn main() {
                             "processId":task,"itemId":task,"command":format!("fixture background command {task}"),"cwd":thread_state.workspace
                         })).collect();
                         let reply = json!({"id":id,"result":{"data":data,"nextCursor":null}});
-                        if dir.join("return-first-roster-on-retry").exists() {
+                        if dir.join("refuse-roster").exists() {
+                            send(json!({"id":id,"error":{"code":-32601,"message":"Method not found"}})).await;
+                        } else if dir.join("return-first-roster-on-retry").exists() {
                             if let Some(first) = thread_state.held_roster.take() {
                                 send(first).await;
                             } else {
