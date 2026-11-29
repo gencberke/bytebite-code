@@ -270,6 +270,22 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     browser().execute(() =>
       [...document.querySelectorAll('[data-slot="toned-notice"]')].map((notice) => notice.innerText)
     )
+  /** Whether a notice in Settings lies wholly inside its visible panel, rather than scrolled or clipped off it. */
+  const noticeInSettingsView = () =>
+    browser().execute((selector) => {
+      const panel = document.querySelector(`${selector} main`)?.getBoundingClientRect()
+      if (!panel) return false
+      return [...document.querySelectorAll(`${selector} [data-slot="toned-notice"]`)].some((notice) => {
+        const box = notice.getBoundingClientRect()
+        return (
+          box.width > 0 &&
+          box.height > 0 &&
+          box.top >= panel.top &&
+          box.bottom <= panel.bottom &&
+          box.bottom <= window.innerHeight
+        )
+      })
+    }, settingsPageSelector)
 
   const archiveSwitch = () => browser().$('button[aria-label="Archive inactive sessions automatically"]')
   const daysField = () => browser().$('input[aria-label="Archive after, days"]')
@@ -547,6 +563,15 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     activityAfterArchive.rows
   )
   observed.archive.afterIdleArchive = { activityRows: activityAfterArchive.rows, archived: await archivedSessions() }
+  // An Activity card has its own "···" menu with the same actions as a Projects row.
+  await openMenu(app, menuOf(ids.working))
+  expect(
+    await browser().$('//*[@role="menuitem" and normalize-space(.)="Archive"]').isExisting(),
+    'an Activity card\'s "···" menu offers Archive',
+    null
+  )
+  await browser().keys('Escape')
+  await browser().$('[role="menu"][data-state="open"]').waitForExist({ reverse: true })
 
   // A refused sidebar save, last in this launch: a store fault latches until the engine reopens.
   await reach(`${sidebarSettings}:sidebarSaveFailed`, async () => {
@@ -564,6 +589,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       expect(fault.stored() === before, 'the refused sidebar choice was not written', fault.stored())
       observed.activity.saveFailed = { notices: await noticeTexts(), stored: fault.stored() }
       await scrollToGroup('Sidebar')
+      expect(await noticeInSettingsView(), 'the refused sidebar save notice is in view in Settings', null)
       await capture('m2-settings-sidebar-failed')
     } finally {
       fault.release()
@@ -742,6 +768,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       )
       expect(fault.stored() === before, 'the refused period was not written', fault.stored())
       observed.archive.saveFailed = { notices: await noticeTexts(), stored: fault.stored() }
+      expect(await noticeInSettingsView(), 'the refused period save notice is in view in Settings', null)
       await capture('m2-archive-save-failed')
     } finally {
       fault.release()
