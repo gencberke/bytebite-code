@@ -240,8 +240,10 @@ test('off-screen updates and Session deletion preserve the right drafts and targ
     assert.deepEqual(f.controller.read().questionDrafts.q1, savedDraft)
     const before = f.commands.length
     await f.controller.answerQuestion(question(f, 'q1'))
+    assert.equal(f.commands.length, before + 1)
+    assert.deepEqual(f.commands.at(-1), f.commands.at(-2), 'a retry repeats the unconfirmed answer under its id')
     await f.controller.cancelQuestion('q1')
-    assert.equal(f.commands.length, before, 'neither a competing answer nor unsupported cancellation is dispatched')
+    assert.equal(f.commands.length, before + 1, 'unsupported cancellation is not dispatched')
 
     // Expiry removes the Request from the actionable set; history keeps its receipt.
     f.transport.emit(12, requestChanged('s1', 'q1', null, { status: 'expired', uncertain: true, hasAnswers: true }))
@@ -252,7 +254,7 @@ test('off-screen updates and Session deletion preserve the right drafts and targ
     await f.controller.answerQuestion(
       partialWire({ ...q1, sessionId: 's1', answers: [], submitting: false, canCancel: false })
     )
-    assert.equal(f.commands.length, before, 'an expired question is never answered again')
+    assert.equal(f.commands.length, before + 1, 'an expired question is never answered again')
 
     f.transport.emit(13, { kind: 'sessionRemoved', sessionId: 's1' })
     assert.equal(f.controller.read().selected, undefined)

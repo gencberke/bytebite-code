@@ -46,7 +46,10 @@ Approval commands and question commands validate their own Request types.
 Acceptance records the proposed answer and delivers a typed control correlated
 by native reference. Separate events record submission and confirmed resolution.
 Duplicate command IDs return the same receipt. Competing answers and unsolicited
-or uncorrelated confirmations are refused.
+or uncorrelated confirmations are refused. When an answer's dispatch fails without
+a receipt, the card keeps its answers, and Submit on the still-pending Request,
+also after switching Sessions, repeats that command and its answers under the
+same ID; a click while an answer is in flight sends nothing new (GEN-285).
 
 A closed response path immediately removes the question from live controls and
 keeps the terminal receipt. A withdrawal records cancellation. A closure

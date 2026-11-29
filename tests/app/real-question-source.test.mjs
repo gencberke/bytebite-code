@@ -131,11 +131,13 @@ test('selected control preserves complete pending payload, partial and canonical
   source.close()
 })
 
-test('answer coalescing clones payload, preserves unknown delivery and only refusal allows retry', async () => {
+test('answer coalescing clones payload, and a retry after a lost receipt repeats the original command', async () => {
   const calls = [],
-    result = deferred()
+    results = []
   const source = createRealConversationSource((command) => {
     calls.push(command)
+    const result = deferred()
+    results.push(result)
     return result.promise
   })
   source.control(control(5))
@@ -147,15 +149,40 @@ test('answer coalescing clones payload, preserves unknown delivery and only refu
   await Promise.resolve()
   assert.equal(calls.length, 1)
   assert.deepEqual(calls[0].answers, answers)
-  result.reject(new Error('lost receipt'))
+  results[0].reject(new Error('lost receipt'))
   await assert.rejects(one, /lost receipt/)
-  assert.equal(source.answer('request-1', answers, 'first'), one)
-  assert.equal((await source.answer('request-1', answers, 'other')).accepted, false)
-  source.event(changed(6, null))
-  source.control(control(7))
-  const retry = source.answer('request-1', answers, 'retry')
-  await assert.rejects(retry, /lost receipt/)
+
+  // The controller gives every click a new id; the retry still repeats the first command and its
+  // answers, so the engine answers from its saved receipt if the first one was committed.
+  const edited = [{ ...answers[0], text: 'changed meanwhile' }]
+  const retry = source.answer('request-1', edited, 'second click')
+  assert.equal(source.answer('request-1', edited, 'first'), retry)
+  assert.equal((await source.answer('request-1', edited, 'double click')).accepted, false)
+  await Promise.resolve()
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[1], calls[0])
+  results[1].resolve(receipt(calls[1]))
+  assert.equal((await retry).accepted, true)
+  assert.equal(calls.length, 2)
   source.close()
+
+  // A retry after switching Sessions and back, once the Request is pending in view again.
+  const switched = createRealConversationSource((command) => {
+    calls.push(command)
+    return calls.length === 3 ? Promise.reject(new Error('IPC failed')) : Promise.resolve(receipt(command))
+  })
+  switched.control(control(30))
+  await assert.rejects(switched.answer('request-1', answers, 'third'), /IPC failed/)
+  switched.control(control(31, [], 'session-2'))
+  assert.equal((await switched.answer('request-1', answers, 'elsewhere')).accepted, false)
+  switched.control(control(32))
+  assert.equal((await switched.answer('request-1', answers, 'back')).accepted, true)
+  assert.deepEqual(calls[3], calls[2])
+  // Once the engine shows the answer as submitted, a click sends nothing.
+  switched.control(control(33, [request({ question: { questions, answers } })]))
+  assert.equal((await switched.answer('request-1', answers, 'late')).accepted, false)
+  assert.equal(calls.length, 4)
+  switched.close()
 
   let count = 0
   const refused = createRealConversationSource(async (command) => {
