@@ -1,6 +1,6 @@
 //! Closing the last window, reopening and explicit Quit (window-close-and-quit spec, GEN-76).
 //! Window visibility and application lifetime are independent: with the close preference
-//! on, closing the last window only hides it and the same engine keeps working. Explicit
+//! on, closing the last window on macOS only hides it and the same engine keeps working. Explicit
 //! Quit, and a close with the preference off, take the one awaited shutdown path in `main`.
 
 use sphyrna_contracts::SettingsSnapshot;
@@ -39,11 +39,24 @@ pub(crate) enum CloseAction {
     ShutDown,
 }
 
-pub(crate) fn close_action(keep_running: bool, live_work: bool) -> CloseAction {
-    match (keep_running, live_work) {
-        (true, _) => CloseAction::Hide,
-        (false, true) => CloseAction::Confirm,
-        (false, false) => CloseAction::ShutDown,
+/// Whether a hidden window can come back and the application can still be quit: macOS
+/// has Dock activation and the application menu's Quit. Elsewhere a hidden last window
+/// would leave a process the user can neither show nor quit, so a close shuts down.
+pub(crate) const CAN_REOPEN_IN_BACKGROUND: bool = cfg!(target_os = "macos");
+
+/// `live_work` is asked only when the close would shut down, so a hiding close does not
+/// take the engine lock a second time on the UI thread.
+pub(crate) fn close_action(
+    keep_running: bool,
+    can_reopen: bool,
+    live_work: impl FnOnce() -> bool,
+) -> CloseAction {
+    if keep_running && can_reopen {
+        CloseAction::Hide
+    } else if live_work() {
+        CloseAction::Confirm
+    } else {
+        CloseAction::ShutDown
     }
 }
 
@@ -59,19 +72,30 @@ pub(crate) enum ExitStep {
 }
 
 const RUNNING: u8 = 0;
-const CLOSING: u8 = 1;
-const CLOSED: u8 = 2;
+/// The window confirmed a close and asked to exit; the exit request has not run yet.
+const EXIT_PENDING: u8 = 1;
+const CLOSING: u8 = 2;
+const CLOSED: u8 = 3;
 
 /// The application's lifetime once the user asked it to end.
 #[derive(Default)]
 pub(crate) struct Lifetime(AtomicU8);
 
 impl Lifetime {
+    /// A confirmed close: from now on activation shows nothing, while the exit request
+    /// that follows still starts the one shutdown.
+    pub(crate) fn exit_confirmed(&self) {
+        let _ = self
+            .0
+            .compare_exchange(RUNNING, EXIT_PENDING, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
     pub(crate) fn exit_requested(&self) -> ExitStep {
         match self
             .0
-            .compare_exchange(RUNNING, CLOSING, Ordering::SeqCst, Ordering::SeqCst)
-        {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |state| {
+                matches!(state, RUNNING | EXIT_PENDING).then_some(CLOSING)
+            }) {
             Ok(_) => ExitStep::Start,
             Err(CLOSING) => ExitStep::Join,
             Err(_) => ExitStep::Exit,
@@ -105,7 +129,11 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
     let Some(engine) = app.try_state::<Engine>() else {
         return;
     };
-    match close_action(keep_running(engine.read_settings()), engine.has_live_work()) {
+    match close_action(
+        keep_running(engine.read_settings()),
+        CAN_REOPEN_IN_BACKGROUND,
+        || engine.has_live_work(),
+    ) {
         CloseAction::ShutDown => {}
         CloseAction::Hide => {
             api.prevent_close();
@@ -126,6 +154,8 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
 /// The window confirmed a close that interrupts live work: dismiss it and shut down.
 #[tauri::command]
 pub(crate) fn confirm_window_close(app: AppHandle) {
+    // A Dock activation that arrives before the exit request must not show the window again.
+    app.state::<Lifetime>().exit_confirmed();
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
         let _ = window.hide();
     }
@@ -233,10 +263,54 @@ mod tests {
 
     #[test]
     fn the_last_window_hides_asks_or_shuts_down() {
-        assert_eq!(close_action(true, true), CloseAction::Hide);
-        assert_eq!(close_action(true, false), CloseAction::Hide);
-        assert_eq!(close_action(false, true), CloseAction::Confirm);
-        assert_eq!(close_action(false, false), CloseAction::ShutDown);
+        let live = || true;
+        let quiet = || false;
+        assert_eq!(close_action(true, true, live), CloseAction::Hide);
+        assert_eq!(close_action(true, true, quiet), CloseAction::Hide);
+        assert_eq!(close_action(false, true, live), CloseAction::Confirm);
+        assert_eq!(close_action(false, true, quiet), CloseAction::ShutDown);
+    }
+
+    #[test]
+    fn a_hiding_close_does_not_ask_for_live_work() {
+        let asked = std::cell::Cell::new(false);
+        let action = close_action(true, true, || {
+            asked.set(true);
+            true
+        });
+        assert_eq!(action, CloseAction::Hide);
+        assert!(
+            !asked.get(),
+            "live work is asked only when closing shuts down"
+        );
+    }
+
+    #[test]
+    fn without_reopen_and_quit_a_close_shuts_down_even_when_kept_running() {
+        // A hidden window there could be neither shown again nor quit.
+        assert_eq!(close_action(true, false, || true), CloseAction::Confirm);
+        assert_eq!(close_action(true, false, || false), CloseAction::ShutDown);
+        assert_eq!(CAN_REOPEN_IN_BACKGROUND, cfg!(target_os = "macos"));
+    }
+
+    #[test]
+    fn a_confirmed_close_stops_reopen_and_still_runs_the_one_shutdown() {
+        let lifetime = Lifetime::default();
+        lifetime.exit_confirmed();
+        assert!(
+            lifetime.closing(),
+            "a reopen before the exit request shows nothing"
+        );
+        assert_eq!(lifetime.exit_requested(), ExitStep::Start);
+        assert_eq!(lifetime.exit_requested(), ExitStep::Join);
+        lifetime.exit_confirmed();
+        assert_eq!(
+            lifetime.exit_requested(),
+            ExitStep::Join,
+            "a late confirm joins"
+        );
+        lifetime.cleaned_up();
+        assert_eq!(lifetime.exit_requested(), ExitStep::Exit);
     }
 
     #[test]
