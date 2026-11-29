@@ -16,7 +16,6 @@ import { ProviderUpdateIndicator } from '@/components/status-bar/provider-update
 import { ProviderUsageIndicator } from '@/components/status-bar/provider-usage-indicator'
 import { StatusBar } from '@/components/status-bar/status-bar'
 import { useSidePanel } from '@/components/side-panel/use-side-panel'
-import { sidePanelStore } from './side-panel-mapping'
 import type { SessionSummary } from '@/generated/contracts'
 import { SettingsScreen } from './settings-screen'
 import { useAppearance } from './use-appearance'
@@ -111,24 +110,14 @@ export function SessionScreen({ controller }: { controller: SessionController })
   )
   const sessionIds = useRef(new Set<string>())
   const panelToggle = useRef<HTMLButtonElement>(null)
-  const panelSource = controller.source.sidePanels
-  const panelStore = useMemo(
-    () => panelSource && sidePanelStore(panelSource, (id) => sessionIds.current.has(id)),
-    [panelSource]
-  )
   const sidePanel = useSidePanel(selected, {
-    store: panelStore,
+    store: controller.source.sidePanels,
     onHide: () => {
       if (document.activeElement?.closest('[data-slot="side-panel"], [data-panel-tab-menu]')) {
         requestAnimationFrame(() => panelToggle.current?.focus())
       }
     }
   })
-  useEffect(() => {
-    if (!frame.connected || !panelStore) return
-    panelStore.prune()
-    return panelStore.subscribe(panelStore.prune)
-  }, [frame.connected, frame.sessionIds, panelStore])
   const [inspectorSession, setInspectorSession] = useState<string>()
   const [taskRequest, setTaskRequest] = useState<TaskNavigation>()
   const inspectorOpen = !!selected && inspectorSession === selected

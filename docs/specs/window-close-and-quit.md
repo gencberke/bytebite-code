@@ -1,6 +1,6 @@
 # Window close and explicit Quit
 
-Status: draft, built; native run and owner review pending ([GEN-76](https://linear.app/gencberke/issue/GEN-76)).
+Status: draft, built and verified natively (`C7-window-close`, `C7-window-close-confirm`); owner review pending ([GEN-76](https://linear.app/gencberke/issue/GEN-76)).
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `docs/user/background-service.md` and `apps/desktop/src/app/DesktopLifecycle.ts`.
 
@@ -58,7 +58,7 @@ Hiding the last window applies only on macOS, where the Dock and menu bar can re
 ## Known gaps
 
 - Answering AppKit's terminate with a cancel also cancels a macOS logout or restart once while the application shuts down; logging out again succeeds.
-- Whether macOS App Nap slows a hidden window's engine work is not measured. The native case `C7-window-close` shows a Turn streaming and settling with the window closed; it has not been run yet.
+- Whether macOS App Nap slows a hidden window's engine work over long periods is not measured. The native cases `C7-window-close` and `C7-window-close-confirm` verify a Turn streaming and settling while hidden, Dock reopen, Dock Quit, and the close confirmation path.
 
 ## Open questions
 

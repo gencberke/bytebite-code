@@ -25,7 +25,9 @@ export const sessionArchiveLabels = {
 
 /** An automatic archive period the engine did not save; the last saved period is still in use. */
 export function automaticArchiveFailed(error: string | null | undefined): string {
-  return `${error ? `${error} ` : ''}Automatic archive could not be saved. Your last saved choice is still in use.`
+  const reason = error?.trim()
+  const prefix = reason ? `${/[.!?]$/.test(reason) ? reason : `${reason}.`} ` : ''
+  return `${prefix}Automatic archive could not be saved. Your last saved choice is still in use.`
 }
 
 /** "Archived" with the local date and time it happened, the year only when it is not this year. */

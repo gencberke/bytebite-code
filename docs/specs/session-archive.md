@@ -3,8 +3,8 @@
 Status: draft, connected in the app; owner review pending. The engine, store,
 host commands, renderer source and the visible parts (Session menu action,
 automatic archive rows, archived list, restore before sending) are built and
-tested over the scripted engine; native behavior and design approval are
-pending.
+verified over the scripted engine and native WebKit (`m2-parity`); owner review
+and design approval are pending.
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/server/src/orchestration-v2/ThreadSettlementService.ts`, `packages/contracts/src/settings.ts`.
 
@@ -142,8 +142,10 @@ and schema 11 migration. `tests/admission_races.rs` covers the Send race and
 over the scripted engine: archive from the menu (dismiss, refusal, selected
 and pinned Session, both sidebar views), the archived list (order, paging,
 Restore, refused Restore, live changes, failed read and Retry, empty), the
-automatic archive setting (default, prefill, bounds, refused save, Off) and
-reading an archived Session until Restore. Native behavior is not verified.
+automatic archive setting (default, prefill, bounds, refused save, Off),
+reading an archived Session until Restore, and preserving its side panel across
+archive and restore while deleting prunes it. Native behavior and fixture pairs
+are verified by `m2-parity`; owner acceptance is pending.
 
 ## Open questions
 

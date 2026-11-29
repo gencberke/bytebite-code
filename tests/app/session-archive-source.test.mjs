@@ -229,3 +229,64 @@ test('an accepted save of the inactivity period does not undo a newer period ano
   await save
   assert.equal(setting.read(), 30)
 })
+
+test('a restore or delete during a reread drops the stale page, and a burst of archives coalesces into one trailing reread', async () => {
+  const engine = new ScriptedEngine({ sessions: [sessionSummary('first'), sessionSummary('second')] })
+  let rows = [archivedRow('first', 2), archivedRow('second', 1)]
+  /** @type {Array<(page: { sessions: typeof rows; nextCursor: null }) => void>} */
+  const reads = []
+  engine.handlers.set(
+    'read_archived_sessions',
+    () =>
+      new Promise((resolve) => {
+        reads.push(resolve)
+      })
+  )
+  connectTransport(engine)
+  try {
+    const archive = createRealSessionArchive()
+    archive.openArchived()
+    await settle()
+    assert.equal(reads.length, 1)
+    reads.shift()({ sessions: rows, nextCursor: null })
+    await settle()
+
+    // A burst of sessionArchived events while a reread is in flight starts only one trailing read.
+    archive.event({ sequence: 1, update: { kind: 'sessionArchived', sessionId: 'third' } })
+    archive.event({ sequence: 2, update: { kind: 'sessionArchived', sessionId: 'fourth' } })
+    archive.event({ sequence: 3, update: { kind: 'sessionArchived', sessionId: 'fifth' } })
+    await settle()
+    assert.equal(reads.length, 1, 'concurrent archive events coalesce while a reread is in flight')
+
+    // Meanwhile first is restored: the in-flight reread holds an older snapshot that still lists first.
+    archive.event({ sequence: 4, update: { kind: 'sessionChanged', session: sessionSummary('first') } })
+    assert.deepEqual(
+      archive.readArchived().sessions.map((row) => row.sessionId),
+      ['second']
+    )
+
+    // The older reread resolves with first still present; it must be dropped and replaced by one fresh read.
+    reads.shift()({
+      sessions: [archivedRow('third', 3), archivedRow('first', 2), archivedRow('second', 1)],
+      nextCursor: null
+    })
+    await settle()
+    assert.deepEqual(
+      archive.readArchived().sessions.map((row) => row.sessionId),
+      ['second'],
+      'the stale reread does not put the restored Session back'
+    )
+    assert.equal(reads.length, 1, 'exactly one trailing reread follows the burst and restore')
+    reads.shift()({
+      sessions: [archivedRow('fifth', 5), archivedRow('fourth', 4), archivedRow('third', 3), archivedRow('second', 1)],
+      nextCursor: null
+    })
+    await settle()
+    assert.deepEqual(
+      archive.readArchived().sessions.map((row) => row.sessionId),
+      ['fifth', 'fourth', 'third', 'second']
+    )
+  } finally {
+    disconnectTransport()
+  }
+})

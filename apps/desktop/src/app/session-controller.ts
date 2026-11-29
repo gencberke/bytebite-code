@@ -812,6 +812,11 @@ export class SessionController {
     this.source.editor?.remove(id)
     this.composer.removeSession(id)
     this.setActionError(sessionTarget(id))
+    const panels = this.source.sidePanels?.read()
+    if (panels && id in panels) {
+      const { [id]: _, ...rest } = panels
+      this.source.sidePanels?.save(rest)
+    }
     this.leave(id)
   }
 

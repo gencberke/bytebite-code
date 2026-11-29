@@ -49,16 +49,16 @@ export class RealSidePanels implements SidePanelSource {
     this.set(next)
   }
 
-  read() {
+  read = () => {
     return this.panels
   }
 
-  subscribe(listener: () => void) {
+  subscribe = (listener: () => void) => {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
   }
 
-  save(panels: StoredSidePanels) {
+  save = (panels: StoredSidePanels) => {
     this.pending += 1
     const settled = () => {
       this.pending -= 1

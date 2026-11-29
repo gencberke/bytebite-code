@@ -47,7 +47,9 @@ export function activityDateLabel(dayStartMs: number, todayStartMs: number): str
 
 /** A sidebar choice the engine did not save; the sidebar is back on the last saved choice. */
 export function sidebarPreferenceFailed(error: string | null | undefined): string {
-  return `${error ? `${error} ` : ''}The sidebar view could not be saved. Your last saved choice is still in use.`
+  const reason = error?.trim()
+  const prefix = reason ? `${/[.!?]$/.test(reason) ? reason : `${reason}.`} ` : ''
+  return `${prefix}The sidebar view could not be saved. Your last saved choice is still in use.`
 }
 
 /** "now", then minutes, hours and days since the last activity. */

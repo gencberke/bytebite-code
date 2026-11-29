@@ -58,6 +58,10 @@ export class RealSessionArchive implements SessionArchiveSource {
   private cursor: string | null = null
   /** Each read of the list; an older read's answer is dropped. */
   private generation = 0
+  /** Active reread loop token, so bursts coalesce into one trailing read and close/reopen stays clean. */
+  private readerId = 0
+  private activeReader: number | null = null
+  private rereadAgain = false
   /** The read whose failure the list shows, so Retry repeats that read: the first page or a reread, or Show more. */
   private failedRead?: 'reread' | 'loadMore'
   private readonly listeners = new Set<() => void>()
@@ -91,8 +95,10 @@ export class RealSessionArchive implements SessionArchiveSource {
     if (this.list.status !== 'closed') {
       const restoring = new Set(this.list.restoring)
       restoring.delete(sessionId)
-      if (receipt.accepted) this.publish({ restoring, sessions: this.without(sessionId) })
-      else
+      if (receipt.accepted) {
+        this.publish({ restoring, sessions: this.without(sessionId) })
+        if (this.activeReader !== null) this.scheduleReread(true)
+      } else
         this.publish({
           restoring,
           restoreErrors: {
@@ -130,11 +136,13 @@ export class RealSessionArchive implements SessionArchiveSource {
   openArchived = () => {
     if (this.list.status !== 'closed') return
     this.publish({ status: 'loading' })
-    void this.reread()
+    this.scheduleReread()
   }
 
   closeArchived = () => {
     this.generation++
+    this.activeReader = null
+    this.rereadAgain = false
     this.cursor = null
     this.failedRead = undefined
     if (this.list.status !== 'closed') this.publish(closedList)
@@ -143,10 +151,10 @@ export class RealSessionArchive implements SessionArchiveSource {
   retryArchived = () => {
     if (this.list.status === 'error') {
       this.publish({ status: 'loading', error: undefined })
-      void this.reread()
+      this.scheduleReread(true)
     } else if (this.list.error && this.failedRead === 'reread') {
       this.publish({ error: undefined })
-      void this.reread()
+      this.scheduleReread(true)
     } else if (this.list.error) this.loadMoreArchived()
   }
 
@@ -180,18 +188,20 @@ export class RealSessionArchive implements SessionArchiveSource {
     if (this.list.status === 'closed') return
     const update = event.update
     if (update.kind === 'sessionArchived') {
-      if (!this.list.sessions.some((session) => session.sessionId === update.sessionId)) void this.reread()
+      if (!this.list.sessions.some((session) => session.sessionId === update.sessionId)) this.scheduleReread()
     } else if (update.kind === 'sessionChanged' || update.kind === 'sessionRemoved') {
       const id = update.kind === 'sessionChanged' ? update.session.id : update.sessionId
       if (this.list.sessions.some((session) => session.sessionId === id))
         this.publish({ sessions: this.without(id), restoreErrors: this.withoutError(id) })
       else if (id in this.list.restoreErrors) this.publish({ restoreErrors: this.withoutError(id) })
+      // Drop any in-flight reread whose older snapshot might still contain the restored or deleted row.
+      if (this.activeReader !== null) this.scheduleReread(true)
     }
   }
 
   /** A stream gap may have hidden membership changes. */
   resync() {
-    if (this.list.status !== 'closed') void this.reread()
+    if (this.list.status !== 'closed') this.scheduleReread(true)
   }
 
   close() {
@@ -199,33 +209,57 @@ export class RealSessionArchive implements SessionArchiveSource {
     this.listeners.clear()
   }
 
+  /** Coalesces concurrent rereads into one in-flight read plus at most one trailing reread. */
+  private scheduleReread(invalidate = false) {
+    if (invalidate) this.generation++
+    if (this.activeReader !== null) {
+      this.rereadAgain = true
+      return
+    }
+    void this.runReread()
+  }
+
   /** Reads from the start, covering as many rows as are shown, so a change keeps the reader's place. */
-  private async reread() {
-    const generation = ++this.generation
-    const limit = Math.min(maxPage, Math.max(pageSize, this.list.sessions.length))
+  private async runReread() {
+    const reader = ++this.readerId
+    this.activeReader = reader
     try {
-      const page = await this.transport.readArchived({ cursor: null, limit })
-      if (generation !== this.generation) return
-      this.cursor = page.nextCursor ?? null
-      this.failedRead = undefined
-      // A restore failure belongs to its row; a Session no longer listed takes it away.
-      const listed = new Set(page.sessions.map((session) => session.sessionId))
-      const restoreErrors = Object.fromEntries(Object.entries(this.list.restoreErrors).filter(([id]) => listed.has(id)))
-      this.publish({
-        status: 'ready',
-        sessions: page.sessions,
-        hasMore: !!this.cursor,
-        loadingMore: false,
-        restoreErrors,
-        error: undefined
-      })
-    } catch (error) {
-      if (generation !== this.generation) return
-      this.failedRead = 'reread'
-      // A failed reread after the first keeps what was shown; the first read offers Retry.
-      if (this.list.status === 'ready')
-        this.publish({ error: errorText(error, 'Archived Sessions could not be read.') })
-      else this.publish({ status: 'error', error: errorText(error, 'Archived Sessions could not be read.') })
+      do {
+        this.rereadAgain = false
+        const generation = ++this.generation
+        const limit = Math.min(maxPage, Math.max(pageSize, this.list.sessions.length))
+        try {
+          const page = await this.transport.readArchived({ cursor: null, limit })
+          if (generation !== this.generation || this.activeReader !== reader) continue
+          this.cursor = page.nextCursor ?? null
+          this.failedRead = undefined
+          // A restore failure belongs to its row; a Session no longer listed takes it away.
+          const listed = new Set(page.sessions.map((session) => session.sessionId))
+          const restoreErrors = Object.fromEntries(
+            Object.entries(this.list.restoreErrors).filter(([id]) => listed.has(id))
+          )
+          this.publish({
+            status: 'ready',
+            sessions: page.sessions,
+            hasMore: !!this.cursor,
+            loadingMore: false,
+            restoreErrors,
+            error: undefined
+          })
+        } catch (error) {
+          if (generation !== this.generation || this.activeReader !== reader) continue
+          this.failedRead = 'reread'
+          // A failed reread after the first keeps what was shown; the first read offers Retry.
+          if (this.list.status === 'ready')
+            this.publish({ error: errorText(error, 'Archived Sessions could not be read.') })
+          else this.publish({ status: 'error', error: errorText(error, 'Archived Sessions could not be read.') })
+        }
+      } while (this.rereadAgain && this.activeReader === reader && this.list.status !== 'closed')
+    } finally {
+      if (this.activeReader === reader) {
+        this.activeReader = null
+        this.rereadAgain = false
+      }
     }
   }
 

@@ -572,3 +572,47 @@ test('a refused Restore keeps focus on its own row when a newly archived row arr
     await screen.close()
   }
 })
+
+test('archiving keeps a Session side panel openable while reading and intact after restore, while deleting prunes it', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.addSession('work', { summary: { title: 'Panel work' } })
+    engine.addSession('doomed', { summary: { title: 'Doomed work' } })
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+  })
+  const { app, engine, document } = screen
+  try {
+    await screen.act(() => void app.controller.select('work'))
+    await screen.act(() => screen.button('Show side panel').click())
+    const panels = () => app.controller.source.sidePanels!.read()
+    assert.ok(panels().work?.open, 'the active Session saves its side panel')
+
+    // Archiving keeps the saved side panel for reading and restore.
+    await screen.act(() => void app.controller.source.sessionArchive!.archive('work'))
+    assert.ok(panels().work?.open, 'archiving does not prune the saved side panel')
+
+    // Opening the archived Session to read keeps the side panel usable.
+    await screen.openSettings()
+    await screen.act(() => screen.button('Open Panel work').click())
+    assert.equal(app.controller.frame.read().selected, 'work')
+    assert.ok(document.querySelector('[data-slot="side-panel"]'), 'the archived Session shows its saved side panel')
+    await screen.act(() => screen.button('Hide side panel').click())
+    assert.equal(panels().work?.open, false, 'panel changes save while reading an archived Session')
+    await screen.act(() => screen.button('Show side panel').click())
+    assert.equal(panels().work?.open, true)
+
+    // Restoring brings the Session back with its side panel intact.
+    await screen.act(() => screen.button('Restore').click())
+    assert.ok(panels().work?.open, 'the side panel survives restore')
+
+    // Deleting a Session still prunes its saved side panel.
+    await screen.act(() => void app.controller.select('doomed'))
+    await screen.act(() => screen.button('Show side panel').click())
+    assert.ok(panels().doomed?.open)
+    await screen.act(() => {
+      engine.emit({ kind: 'sessionRemoved', sessionId: 'doomed' })
+    })
+    assert.equal(panels().doomed, undefined, 'deleting a Session prunes its saved side panel')
+  } finally {
+    await screen.close()
+  }
+})
