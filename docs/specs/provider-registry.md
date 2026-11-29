@@ -85,6 +85,10 @@ receipts and check results intact.
 Editing the name or executable in the same driver and directory preserves the
 runtime binding. A different driver or directory gets a fresh binding. Removal
 and rebinding keep the old Session history readable and hold queued messages.
+A Session's saved workspace and profile folders are checked by its admission,
+off the engine lock, so a stalled mount never holds other work: a message
+queued or resumed while those folders no longer match is kept, and the queue
+pauses with the reason.
 The previous draft needs a new provider choice. A running Turn keeps its
 adapter. Startup can still use a retired binding to reap previously owned work.
 The host never needs the old directory or an authenticated CLI to reap a job.

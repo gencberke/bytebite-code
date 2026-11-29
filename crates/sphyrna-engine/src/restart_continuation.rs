@@ -100,9 +100,11 @@ impl State {
 }
 
 impl Engine {
+    /// Read under the engine lock, so it uses the in-memory adapter; the
+    /// continuation's admission checks the saved binding's folders.
     fn restart_provider_matches(providers: &ProviderRegistry, session: &SessionState) -> bool {
         providers
-            .for_saved_session(&session.summary)
+            .adapter(&session.summary.provider_instance)
             .map(|provider| provider.descriptor())
             .is_some_and(|descriptor| {
                 descriptor.name == session.summary.provider && descriptor.capabilities.continuation

@@ -148,6 +148,30 @@ pub fn failure(result: &Value) -> Option<&str> {
     }
 }
 
+/// What a failed result says: its errors, a known failure, its own text, or
+/// a generic sentence when none of them has visible text.
+pub fn failure_message(result: &Value) -> String {
+    result["errors"]
+        .as_array()
+        .map(|errors| {
+            errors
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("; ")
+        })
+        .filter(|joined| !joined.is_empty())
+        .or_else(|| failure(result).map(String::from))
+        .or_else(|| {
+            result["result"]
+                .as_str()
+                .filter(|text| !text.trim().is_empty())
+                .map(String::from)
+        })
+        .unwrap_or_else(|| "Claude Turn failed".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,5 +282,15 @@ mod tests {
         assert!(!confirmed_completion(&result(
             json!({"terminal_reason":"completed","is_error":true})
         )));
+    }
+
+    #[test]
+    fn a_failure_without_visible_text_says_the_turn_failed() {
+        let failed = result(json!({"subtype":"error_during_execution","is_error":true,
+            "result":"  \n "}));
+        assert_eq!(failure_message(&failed), "Claude Turn failed");
+        let explained = result(json!({"subtype":"error_during_execution","is_error":true,
+            "result":"Out of credits"}));
+        assert_eq!(failure_message(&explained), "Out of credits");
     }
 }

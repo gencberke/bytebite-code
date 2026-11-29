@@ -594,6 +594,16 @@ impl Engine {
                 .revisions
                 .entry(target.kind.clone())
                 .or_default() += 1;
+            // A queue head checking against the old version waits, and the
+            // settled update kicks it again; an uncancelled check would
+            // swallow that kick and strand the head.
+            for session in state
+                .sessions
+                .values()
+                .filter(|session| target.instances.contains(&session.detail.provider_instance))
+            {
+                Self::cancel_queued_admissions(state, &session.summary.id, None);
+            }
             for instance in &target.instances {
                 self.stop_check_for_update(state, instance);
                 let current = state

@@ -41,14 +41,11 @@ impl Engine {
             receipt.error = Some(error);
             return None;
         }
-        if (state
+        // The saved binding's folders are checked by the queue head's
+        // admission, off the engine lock; a stalled mount must not hold it.
+        if state
             .providers
             .is_retired(&session.summary.provider_instance)
-            || (session.summary.provider_config_home.is_some()
-                && state
-                    .providers
-                    .for_saved_session(&session.summary)
-                    .is_none()))
             && matches!(
                 &command,
                 sphyrna_queue::Command::Enqueue { .. } | sphyrna_queue::Command::Resume
@@ -90,7 +87,7 @@ impl Engine {
             .then(|| {
                 state
                     .providers
-                    .get(&session.detail.provider_instance)
+                    .adapter(&session.detail.provider_instance)
                     .and_then(|provider| provider.work_mode_catalog())
             })
             .flatten();
@@ -128,7 +125,7 @@ impl Engine {
         if enqueue
             && state
                 .providers
-                .get(&session.detail.provider_instance)
+                .adapter(&session.detail.provider_instance)
                 .is_some()
             && !Self::valid_work_modes(
                 state,
@@ -497,6 +494,10 @@ impl Engine {
                     .is_none()
                     .then_some(Obstacle::ProviderInstanceUnavailable)
             });
+        // An update that settled during the check already kicked the queue;
+        // the head retries on the new version.
+        let retry = matches!(obstacle, Some(Obstacle::UpdatedDuringCheck))
+            && state.admit_while_updating(provider_instance).is_ok();
         let verdict = if let Some(obstacle) = obstacle {
             Some(self.decide_admission(
                 AdmissionPath::QueueHead,
@@ -527,7 +528,12 @@ impl Engine {
         };
         match verdict {
             None => {}
-            Some(AdmissionVerdict::Wait) => return,
+            Some(AdmissionVerdict::Wait) => {
+                if retry {
+                    self.schedule_queue(&mut state, session_id);
+                }
+                return;
+            }
             Some(AdmissionVerdict::Pause(reason)) => {
                 if self.hold_queue_head(&mut state, &session_id, AdmissionVerdict::Pause(reason))
                     && let AdmissionResult::Completed(Ok(Some(version))) = result

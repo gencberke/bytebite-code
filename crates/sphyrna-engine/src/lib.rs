@@ -445,6 +445,10 @@ struct Inner {
     state: measurement::EngineLock<State>,
     #[cfg(test)]
     queue_start_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Runs as an admission checks a Session's saved folders, standing in for
+    /// a stalled mount.
+    #[cfg(test)]
+    admission_folder_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// Runs at a branch switch's stages: "opened" before it claims the
     /// checkout, "claimed" once it holds it, "rechecked" after its last Git
     /// probe and before its final serialized step.
@@ -946,6 +950,8 @@ impl Engine {
             state: measurement::EngineLock::new(state),
             #[cfg(test)]
             queue_start_hook: Mutex::new(None),
+            #[cfg(test)]
+            admission_folder_hook: Mutex::new(None),
             #[cfg(test)]
             branch_switch_hook: Mutex::new(None),
             #[cfg(test)]
@@ -1632,6 +1638,39 @@ impl Engine {
                 )
             });
         let queue_head = queued.is_some();
+        #[cfg(test)]
+        let folder_hook = engine
+            .upgrade()
+            .and_then(|inner| inner.admission_folder_hook.lock().unwrap().clone());
+        // A Session mount or named profile can stall both metadata reads.
+        // They run on a blocking thread, raced against cancellation, so Stop
+        // and Quit detach a stalled read instead of waiting on it.
+        let check_workspace = workspace.clone();
+        let check_target = Arc::new(move || {
+            let (providers, instance, expected_home) = saved_target.as_ref()?;
+            #[cfg(test)]
+            if let Some(hook) = &folder_hook {
+                hook();
+            }
+            if providers
+                .for_saved_binding(instance, &check_workspace, expected_home)
+                .is_none()
+            {
+                return Some(AdmissionResult::SavedTargetUnavailable(
+                    Obstacle::ProviderInstanceUnavailable.refusal(),
+                ));
+            }
+            if directory_identity::directory_unchanged(&check_workspace) {
+                return None;
+            }
+            let reason = "The Session workspace no longer exists or has changed";
+            let message = if queue_head {
+                reason.into()
+            } else {
+                format!("{reason}: {}", check_workspace.display())
+            };
+            Some(AdmissionResult::SavedTargetUnavailable(message))
+        });
         let worker = std::thread::Builder::new()
             .name("provider-admission".into())
             .spawn(move || {
@@ -1646,30 +1685,29 @@ impl Engine {
                         ));
                     }
                 };
-                // A Session mount or named profile can stall both metadata reads.
-                // Check on the admission worker, outside the engine state lock.
-                let check_target = || {
-                    let (providers, instance, expected_home) = saved_target.as_ref()?;
-                    if providers.for_saved_binding(instance, &workspace, expected_home).is_none() {
-                        return Some(AdmissionResult::SavedTargetUnavailable(
-                            Obstacle::ProviderInstanceUnavailable.refusal()
-                        ));
+                let checked = || {
+                    let check = check_target.clone();
+                    async move {
+                        tokio::task::spawn_blocking(move || check())
+                            .await
+                            .unwrap_or_else(|_| {
+                                Some(AdmissionResult::Unavailable(
+                                    "Provider version check failed unexpectedly".into(),
+                                ))
+                            })
                     }
-                    if directory_identity::directory_unchanged(&workspace) {
-                        return None;
-                    }
-                    let reason = "The Session workspace no longer exists or has changed";
-                    let message = if queue_head { reason.into() } else { format!("{reason}: {}", workspace.display()) };
-                    Some(AdmissionResult::SavedTargetUnavailable(message))
                 };
                 let result = runtime.block_on(async {
-                    if let Some(obstacle) = check_target() {
-                        return obstacle;
-                    }
                     tokio::select! {
                         biased;
                         _ = cancellation.changed() => AdmissionResult::Cancelled,
-                        result = provider.clone().prepare_version_owned(workspace.clone(), registry) => check_target().unwrap_or(AdmissionResult::Completed(result)),
+                        result = async {
+                            if let Some(obstacle) = checked().await {
+                                return obstacle;
+                            }
+                            let result = provider.clone().prepare_version_owned(workspace.clone(), registry).await;
+                            checked().await.unwrap_or(AdmissionResult::Completed(result))
+                        } => result,
                     }
                 });
                 // The default compatibility check can be a blocking, non-process
@@ -2083,7 +2121,7 @@ impl Engine {
                         };
                     let catalog = instance
                         .as_ref()
-                        .and_then(|id| state.providers.get(id))
+                        .and_then(|id| state.providers.adapter(id))
                         .and_then(|p| p.work_mode_catalog());
                     if !target_matches {
                         receipt.error =

@@ -1245,26 +1245,8 @@ async fn read_turn(
                         }
                         Outcome::Completed
                     } else {
-                        let message = frame["errors"]
-                            .as_array()
-                            .map(|e| {
-                                e.iter()
-                                    .filter_map(Value::as_str)
-                                    .filter(|text| !text.trim().is_empty())
-                                    .collect::<Vec<_>>()
-                                    .join("; ")
-                            })
-                            .filter(|s| !s.is_empty())
-                            .or_else(|| failed.map(String::from))
-                            .or_else(|| {
-                                frame["result"]
-                                    .as_str()
-                                    .filter(|text| !text.is_empty())
-                                    .map(String::from)
-                            })
-                            .unwrap_or_else(|| "Claude Turn failed".into());
                         Outcome::Failed {
-                            message,
+                            message: prompt_result::failure_message(&frame),
                             detail: None,
                         }
                     };

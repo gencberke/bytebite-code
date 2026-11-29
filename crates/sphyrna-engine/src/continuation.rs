@@ -15,9 +15,11 @@ impl Engine {
         selection: ModelSelection,
     ) -> Result<(), String> {
         let session = state.sessions.get(session_id).ok_or("Session not found")?;
+        // In-memory under the engine lock; the next send's admission checks
+        // the saved binding's folders.
         if state
             .providers
-            .for_saved_session(&session.summary)
+            .adapter(&session.summary.provider_instance)
             .is_none()
             || session.summary.provider_instance != expected_provider_instance
             || session.summary.provider != selection.provider
