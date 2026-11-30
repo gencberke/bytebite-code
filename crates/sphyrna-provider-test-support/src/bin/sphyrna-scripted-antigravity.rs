@@ -7,16 +7,18 @@
 //!
 //! Set `SPHYRNA_ANTIGRAVITY_SCENARIO` to what a prompt does: `text`,
 //! `fragmented`, `progress`, `approval`, `approval-number-id`, `command`,
-//! `question`, `stop-command`, `exit-without-result`, `malformed`,
-//! `oversized`, `prompt-error` or `silent`. Launch scenarios: `old-protocol`,
+//! `question`, `question-interaction`, `stop-command`, `exit-without-result`,
+//! `malformed`, `oversized`, `prompt-error` or `silent`. `question` asks as
+//! Antigravity 1.5.20 does: a form elicitation when the client offered to
+//! answer forms, else as text in the chat. `question-interaction` asks through
+//! the permission method, as older runtimes are read to do. Launch scenarios: `old-protocol`,
 //! `no-load-session`, `missing-conversation`, `refused-setting`, `signed-out`
 //! and `old-version`; their prompts answer like `text`.
 //!
 //! `SPHYRNA_ANTIGRAVITY_CONTROL_DIR` names an existing disposable directory.
-//! Every `acp` process appends its id to `acp-pids` there and every received
-//! line to `received`; a request answered with another id or an always-allow
-//! option creates `violation`. An allowed write creates `hello.txt` in the
-//! session's workspace.
+//! Every received line is appended to `received` there, a request answered
+//! with another id or an always-allow option creates `violation`, and an
+//! allowed write creates `hello.txt` in the session's workspace.
 
 use serde_json::{Value, json};
 use std::{
@@ -31,6 +33,7 @@ use std::{
 
 const SESSION: &str = "scripted-session-1";
 const TOOL: &str = "tool-1";
+const QUESTION_TOOL: &str = "call_question_1";
 const REPLAYED: &str = "REPLAYED HISTORY";
 
 struct Peer {
@@ -42,6 +45,8 @@ struct Peer {
     mode: String,
     loaded: bool,
     prompts: u32,
+    /// Whether the client offered to answer form elicitations.
+    forms: bool,
     input: io::Lines<io::StdinLock<'static>>,
 }
 
@@ -83,6 +88,7 @@ fn main() {
             mode: "default".into(),
             loaded: false,
             prompts: 0,
+            forms: false,
             input: io::stdin().lines(),
         }
         .serve(),
@@ -155,30 +161,25 @@ impl Peer {
     }
 
     fn serve(mut self) {
-        if let Some(control) = &self.control {
-            let mut pids = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(control.join("acp-pids"))
-                .unwrap();
-            writeln!(pids, "{}", std::process::id()).unwrap();
-        }
         while let Some(frame) = self.receive() {
             let id = frame["id"].clone();
             let params = &frame["params"];
             match frame["method"].as_str() {
-                Some("initialize") => reply(
-                    &id,
-                    json!({
-                        "protocolVersion": if self.scenario == "old-protocol" { 0 } else { 1 },
-                        "agentCapabilities": {
-                            "loadSession": self.scenario != "no-load-session",
-                            "promptCapabilities": {"image":true,"audio":false,"embeddedContext":true}
-                        },
-                        "agentInfo": {"name":"Antigravity ACP Server","version":"1.5.20"},
-                        "authMethods": [{"id":"oauth-personal","name":"Personal"}]
-                    }),
-                ),
+                Some("initialize") => {
+                    self.forms = params["clientCapabilities"]["elicitation"]["form"].is_object();
+                    reply(
+                        &id,
+                        json!({
+                            "protocolVersion": if self.scenario == "old-protocol" { 0 } else { 1 },
+                            "agentCapabilities": {
+                                "loadSession": self.scenario != "no-load-session",
+                                "promptCapabilities": {"image":true,"audio":false,"embeddedContext":true}
+                            },
+                            "agentInfo": {"name":"Antigravity ACP Server","version":"1.5.20"},
+                            "authMethods": [{"id":"oauth-personal","name":"Personal"}]
+                        }),
+                    )
+                }
                 Some("session/new") => {
                     self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
                     // The agent talks before it answers; none of it belongs to a Turn.
@@ -303,7 +304,8 @@ impl Peer {
                     Answer::Cancelled => self.end(id, "cancelled"),
                 }
             }
-            "question" => {
+            "question" => self.question(id),
+            "question-interaction" => {
                 let call = json!({"toolCallId":"interaction_1","title":"Which color?"});
                 let options = json!([
                     {"optionId":"color-red","name":"Red","kind":"allow_once"},
@@ -392,6 +394,77 @@ impl Peer {
                               "status":"failed","rawOutput":"user denied permission"}));
                 self.end(id, "cancelled");
             }
+        }
+    }
+
+    /// Ask two questions with the `ask_question` tool, in the frames observed
+    /// from Antigravity 1.5.20.
+    fn question(&mut self, id: &Value) {
+        let call = json!({"toolCallId":QUESTION_TOOL,"name":"ask_question","kind":"other",
+            "title":"Run ask_question","status":"in_progress",
+            "rawInput":{"questions":[
+                {"is_multi_select":false,"options":["Amber","Blue"],"question":"Which color?"},
+                {"is_multi_select":true,"options":["Small","Medium","Large"],
+                 "question":"Which sizes?"}]}});
+        let progress = |status: &str| {
+            let mut update = call.clone();
+            update["sessionUpdate"] = json!(if status == "in_progress" {
+                "tool_call"
+            } else {
+                "tool_call_update"
+            });
+            update["status"] = json!(status);
+            notify(update);
+        };
+        progress("in_progress");
+        progress("pending");
+        let in_chat = "\nWhich color?\n- [1] Amber\n- [2] Blue\n";
+        if !self.forms {
+            notify(text("agent_message_chunk", in_chat));
+            return self.end(id, "end_turn");
+        }
+        let request_id = json!("1");
+        send(
+            json!({"jsonrpc":"2.0","id":request_id,"method":"elicitation/create","params":{
+            "sessionId":SESSION,"toolCallId":QUESTION_TOOL,"mode":"form",
+            "message":"The agent has 2 questions.",
+            "requestedSchema":{"type":"object","properties":{
+                "q1":{"type":"string","title":"Which color?","oneOf":[
+                    {"const":"1","title":"Amber"},{"const":"2","title":"Blue"}]},
+                "q1_other":{"type":"string","title":"Other",
+                    "description":"Optional free-form answer to: Which color?"},
+                "q2":{"type":"array","title":"Which sizes?","items":{"anyOf":[
+                    {"const":"1","title":"Small"},{"const":"2","title":"Medium"},
+                    {"const":"3","title":"Large"}]}},
+                "q2_other":{"type":"string","title":"Other",
+                    "description":"Optional free-form answer to: Which sizes?"}}}}}),
+        );
+        let response = loop {
+            let Some(frame) = self.receive() else { exit(0) };
+            if frame["method"] == "session/cancel" {
+                continue;
+            }
+            if frame.get("method").is_some() || frame["id"] != request_id {
+                self.violation(&format!("expected the response to {request_id}: {frame}"));
+            }
+            break frame["result"].clone();
+        };
+        match response["action"].as_str() {
+            Some("accept") => {
+                progress("in_progress");
+                progress("completed");
+                notify(text(
+                    "agent_message_chunk",
+                    &format!("Answers: {}", response["content"]),
+                ));
+                self.end(id, "end_turn");
+            }
+            Some("decline") => {
+                notify(text("agent_message_chunk", in_chat));
+                self.end(id, "end_turn");
+            }
+            Some("cancel") => self.end(id, "cancelled"),
+            _ => self.violation(&format!("invalid elicitation response: {response}")),
         }
     }
 

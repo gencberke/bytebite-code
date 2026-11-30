@@ -6,8 +6,9 @@ use crate::{
 };
 use serde_json::Value;
 use sphyrna_acp::{
-    Connection, Incoming, PromptWrite, SessionUpdate, ToolCalls, permission_cancelled,
-    permission_request, permission_selected, session_update,
+    Connection, Incoming, PromptWrite, SessionUpdate, ToolCalls, elicitation_cancelled,
+    elicitation_declined, form_elicitation, permission_cancelled, permission_request,
+    permission_selected, session_update,
 };
 use sphyrna_contracts::{
     ItemKind, TaskStatus, TokenCounts, TurnContextUsage, TurnTask, TurnTasks, TurnUsage,
@@ -34,6 +35,8 @@ const STOP_LIMIT: Duration = Duration::from_secs(10);
 /// Frames already written still drain for this long after the process exits.
 const EXIT_DRAIN: Duration = Duration::from_secs(1);
 const QUESTION_PREFIX: &str = "interaction_";
+/// The tool Antigravity asks its questions with (observed with 1.5.20).
+const QUESTION_TOOL: &str = "ask_question";
 
 pub(crate) async fn run_turn(
     attached: &mut AttachedRuntime,
@@ -174,7 +177,7 @@ impl Turn<'_> {
                         // A cancelled prompt answers its open requests as cancelled, never allowed.
                         for (_, request) in self.pending.drain() {
                             connection
-                                .respond(&request.native_id, permission_cancelled())
+                                .respond(&request.native_id, request.cancelled())
                                 .await?;
                         }
                     }
@@ -215,11 +218,9 @@ impl Turn<'_> {
                         if permit.is_live()
                             && let Some(request) = self.pending.get(&reference)
                         {
-                            let option = request.question(&answers)?.to_owned();
+                            let response = request.answer(&answers)?;
                             if permit.try_submit() {
-                                connection
-                                    .respond(&request.native_id, permission_selected(&option))
-                                    .await?;
+                                connection.respond(&request.native_id, response).await?;
                                 self.answered(reference, false);
                             }
                         }
@@ -240,12 +241,18 @@ impl Turn<'_> {
                     }
                 }
                 Event::Frame(Ok(Incoming::Request { id, method, params })) => {
-                    if method != "session/request_permission" {
-                        connection.reject_method(&id).await?;
-                    } else if stopping {
-                        connection.respond(&id, permission_cancelled()).await?;
-                    } else {
-                        self.permission(connection, &id, &params).await?;
+                    match method.as_str() {
+                        "session/request_permission" if stopping => {
+                            connection.respond(&id, permission_cancelled()).await?;
+                        }
+                        "session/request_permission" => {
+                            self.permission(connection, &id, &params).await?;
+                        }
+                        "elicitation/create" if stopping => {
+                            connection.respond(&id, elicitation_cancelled()).await?;
+                        }
+                        "elicitation/create" => self.form(connection, &id, &params).await?,
+                        _ => connection.reject_method(&id).await?,
                     }
                 }
             }
@@ -293,7 +300,7 @@ impl Turn<'_> {
                     false
                 });
                 // A question is a Request, not work.
-                if !id.starts_with(QUESTION_PREFIX) {
+                if !id.starts_with(QUESTION_PREFIX) && fields["name"] != QUESTION_TOOL {
                     self.tool_call(id, fields);
                 }
             }
@@ -380,6 +387,36 @@ impl Turn<'_> {
                 let _ = self.events.send(*event);
                 Ok(())
             }
+        }
+    }
+
+    /// A form the agent asks the user to fill: Antigravity's questions.
+    async fn form(
+        &mut self,
+        connection: &mut Connection,
+        id: &Value,
+        params: &Value,
+    ) -> Result<(), String> {
+        let reference = request::reference(id);
+        if !self.seen.insert(reference.clone()) {
+            return Err("Duplicate Antigravity request id".into());
+        }
+        // A form this app cannot show is declined; the agent asks in the chat.
+        let Ok(form) = form_elicitation(params) else {
+            return connection.respond(id, elicitation_declined()).await;
+        };
+        if form.session.as_deref() != Some(self.session) {
+            return connection.refuse(id).await;
+        }
+        match request::form(id, &form) {
+            Some((pending, event)) => {
+                self.streams.finish(self.events);
+                self.produced = true;
+                self.pending.insert(reference, pending);
+                let _ = self.events.send(event);
+                Ok(())
+            }
+            None => connection.respond(id, elicitation_declined()).await,
         }
     }
 

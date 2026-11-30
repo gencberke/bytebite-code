@@ -425,7 +425,12 @@ impl AttachedRuntime {
     async fn open(&mut self) -> Result<(), String> {
         let agent = self
             .connection
-            .initialize("bytebite-code", "ByteBite Code", env!("CARGO_PKG_VERSION"))
+            .initialize(
+                "bytebite-code",
+                "ByteBite Code",
+                env!("CARGO_PKG_VERSION"),
+                true,
+            )
             .await
             .map_err(|failure| {
                 format!("Antigravity {}: {}", self.version, failure.into_message())

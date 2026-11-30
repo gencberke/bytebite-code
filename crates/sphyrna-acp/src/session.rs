@@ -52,21 +52,28 @@ pub enum PromptWrite {
 
 impl Connection {
     /// Open the protocol. The client offers no file system and no terminal.
+    /// With `answers_forms` it tells the agent it may ask the user through form
+    /// elicitation; the caller then answers every `elicitation/create` request.
     pub async fn initialize(
         &mut self,
         name: &str,
         title: &str,
         version: &str,
+        answers_forms: bool,
     ) -> Result<Agent, CallFailure> {
+        let mut capabilities = json!({
+            "fs": {"readTextFile": false, "writeTextFile": false},
+            "terminal": false
+        });
+        if answers_forms {
+            capabilities["elicitation"] = json!({"form": {}});
+        }
         let mut reply = self
             .call(
                 "initialize",
                 json!({
                     "protocolVersion": PROTOCOL_VERSION,
-                    "clientCapabilities": {
-                        "fs": {"readTextFile": false, "writeTextFile": false},
-                        "terminal": false
-                    },
+                    "clientCapabilities": capabilities,
                     "clientInfo": {"name": name, "title": title, "version": version}
                 }),
                 HANDSHAKE_LIMIT,

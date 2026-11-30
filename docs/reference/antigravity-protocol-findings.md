@@ -98,7 +98,30 @@ Every finding carries one of three labels:
 - **Read (T3):** a request whose `toolCallId` starts with `interaction_` is a
   question with fixed choices, not an approval; the answer is the chosen
   `optionId`. Allow-always options may carry an `agy.security.warning` in
-  `_meta`. **Not observed** in this probe.
+  `_meta`. **Not observed** with 1.5.20, which asks as described next.
+- **Observed (live acceptance, Gemini 4 Hydrogen at low thinking):** the agent
+  asks with its `ask_question` tool. The tool call goes `in_progress`, then
+  `pending`. What follows depends on `clientCapabilities.elicitation.form` in
+  `initialize`:
+  - Without it, the agent writes the question and its numbered options into
+    the chat (`Which color?`, `- [1] Amber`, `- [2] Blue`) and ends the Turn
+    with `end_turn`. The binary's own message for this is "asking in chat
+    instead".
+  - With it, the agent sends the request `elicitation/create` (string id) with
+    `{sessionId, toolCallId, mode: "form", message: "The agent has 2
+    questions.", requestedSchema}`. Each question is a property: single choice
+    is `{type: "string", title, oneOf: [{const: "1", title: "Amber"}, …]}`,
+    multiple choice is `{type: "array", title, items: {anyOf: [{const, title},
+    …]}}`, and each has a companion `q<n>_other` `{type: "string", title:
+    "Other"}` for a free-form answer. The schema lists no `required` fields.
+  - The response `{action: "accept", content: {q1: "2", q2: ["1"]}}` completed
+    the tool call and the agent replied with the chosen answers ("Blue,
+    Small"). `decline` and `cancel` are the other actions.
+- **Observed:** in `default` mode a file write into a workspace under the
+  process's temporary directory (`TMPDIR`) ran with no permission request. The
+  same prompt in a workspace under `/private/tmp`, outside `TMPDIR`, asked
+  first. The mode's own description is "Ask before edits and commands, per
+  your permission settings".
 
 ## Stop (Observed)
 
@@ -118,6 +141,9 @@ Every finding carries one of three labels:
   `user_message_chunk`, `tool_call` and `agent_message_chunk` updates before
   answering. A follow-up asking what was created earlier answered correctly,
   so the native context survived the process restart.
+- After `session/load` the session reported the account's default model and
+  thinking level again, not the ones set before the restart (observed in live
+  acceptance). Settings must be applied again after every load.
 - `session/resume` (advertised) was not tried. The replay from `load` must not
   be written as new history (Assumed: the adapter drops updates that arrive
   before the load result).

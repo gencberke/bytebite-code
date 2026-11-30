@@ -584,9 +584,115 @@ async fn a_command_approval_shows_the_command_and_its_output() {
     assert_eq!(replies(&events), ["The command printed hi."]);
 }
 
+/// The first question of a Turn, with its reference.
+async fn question(events: &mut Events) -> (String, Vec<sphyrna_contracts::Question>) {
+    let (_, question) = until(events, |event| {
+        matches!(event, ProviderEvent::Question { .. })
+    })
+    .await;
+    let ProviderEvent::Question {
+        reference,
+        questions,
+        ..
+    } = question
+    else {
+        unreachable!()
+    };
+    (reference, questions)
+}
+
 #[tokio::test]
-async fn a_question_is_answered_with_the_chosen_option() {
+async fn a_question_form_is_one_card_answered_under_its_native_keys() {
     let fixture = Fixture::new("question");
+    // Full access never answers a question for the user.
+    let (controls, mut events, task) = fixture.start_turn(full_access(), None);
+    let (reference, questions) = question(&mut events).await;
+    assert_eq!(
+        questions
+            .iter()
+            .map(|question| (
+                question.prompt.as_str(),
+                question.multi_select,
+                question.allow_free_text,
+                question
+                    .options
+                    .iter()
+                    .map(|option| option.label.as_str())
+                    .collect::<Vec<_>>()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("Which color?", false, true, vec!["Amber", "Blue"]),
+            ("Which sizes?", true, true, vec!["Small", "Medium", "Large"]),
+        ]
+    );
+    controls
+        .send(ProviderControl::AnswerQuestion {
+            reference: reference.clone(),
+            answers: vec![
+                QuestionAnswer {
+                    question_id: questions[0].id.clone(),
+                    option_ids: vec![questions[0].options[1].id.clone()],
+                    text: String::new(),
+                },
+                QuestionAnswer {
+                    question_id: questions[1].id.clone(),
+                    option_ids: vec![
+                        questions[1].options[0].id.clone(),
+                        questions[1].options[2].id.clone(),
+                    ],
+                    text: "and XL".into(),
+                },
+            ],
+            permit: ResponsePermit::default(),
+        })
+        .unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(
+        replies(&events),
+        [r#"Answers: {"q1":"2","q2":["1","3"],"q2_other":"and XL"}"#]
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::RequestResolved { reference: resolved } if *resolved == reference
+    )));
+    // The client offered to answer forms, and the question is not tool work.
+    let received = fixture.received();
+    assert_eq!(
+        received[0]["params"]["clientCapabilities"]["elicitation"],
+        serde_json::json!({"form":{}})
+    );
+    assert!(work(&events, "call_question_1").is_empty());
+    assert!(!fixture.violated());
+}
+
+#[tokio::test]
+async fn stop_during_a_pending_question_form_cancels_it() {
+    let fixture = Fixture::new("question");
+    let (controls, mut events, task) = fixture.start();
+    question(&mut events).await;
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    let received = fixture.received();
+    let cancel = received
+        .iter()
+        .position(|frame| frame["method"] == "session/cancel")
+        .expect("the cancel");
+    assert_eq!(received[cancel + 1]["id"], serde_json::json!("1"));
+    assert_eq!(
+        received[cancel + 1]["result"],
+        serde_json::json!({"action":"cancel"})
+    );
+    assert!(!fixture.violated());
+}
+
+#[tokio::test]
+async fn a_question_through_the_permission_method_is_answered_with_the_chosen_option() {
+    let fixture = Fixture::new("question-interaction");
     // Full access never answers a question for the user.
     let (controls, mut events, task) = fixture.start_turn(full_access(), None);
     let (_, question) = until(&mut events, |event| {

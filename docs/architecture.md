@@ -331,7 +331,7 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `sphyrna-queue` | Input-only queue command and queued-head proposals; no engine, SQL or provider access. | contracts |
 | `sphyrna-checkpoint` | Standalone Git capture foundation and a separate bounded read-only current-workspace query. | contracts |
 | `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | provider |
-| `sphyrna-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates and permission requests. It names no agent. | provider, runtime |
+| `sphyrna-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates, permission requests and form elicitations. It names no agent. | provider, runtime |
 | adapter crates | `sphyrna-codex`, `sphyrna-claude` and `sphyrna-antigravity`: provider protocol and policy translation. The Antigravity adapter also uses `sphyrna-acp`. | contracts, provider, runtime |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
@@ -496,6 +496,7 @@ its public entry and the modules listed after it.
 | `session` | `initialize`, opening and loading a session, acknowledged settings, the prompt and its cancel |
 | `session_update` | Reading `session/update` notifications and keeping each tool call whole across partial changes |
 | `permission` | Reading `session/request_permission` and building its responses |
+| `elicitation` | Reading a form `elicitation/create` request into its fields and building its responses |
 
 **`sphyrna-antigravity`** (the Antigravity adapter, `AntigravityProvider`)
 
@@ -503,7 +504,7 @@ its public entry and the modules listed after it.
 | --- | --- |
 | `lib.rs` | `AntigravityProvider`, its checks, and the attached runtime with its conversation and settings |
 | `turn` | One prompt: streamed replies and reasoning, tool calls, tasks, usage, Requests and Stop |
-| `request` | Approvals and questions from permission requests, and their native answers |
+| `request` | Approvals from permission requests, questions from forms, and their native answers |
 | `tool_item` | Tool calls as command, file change and tool work |
 | `edit_patch` | A patch between an edit's old and new text |
 | `catalog` | The model catalog from `agy models` |

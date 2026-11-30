@@ -1,9 +1,12 @@
 # Antigravity
 
-Status: agreed ([GEN-287](https://linear.app/gencberke/issue/GEN-287)). The owner scheduled it before the remaining M2
+Status: agreed; the first slice is implemented and its live acceptance
+scenarios passed against the installed CLI. It waits for the owner
+([GEN-287](https://linear.app/gencberke/issue/GEN-287)). The owner scheduled it before the remaining M2
 packages and agreed the protocol and mode choices on 2026-11-30
 ([D-70](../decisions.md#d-70-antigravity-starts-before-the-remaining-m2-packages)).
-Source: the installed `agy` 1.5.20 and the live ACP probes recorded in
+Source: the installed `agy` 1.5.20, the live ACP probes and the live
+acceptance observations recorded in
 [Antigravity protocol findings](../reference/antigravity-protocol-findings.md).
 T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`:
 `docs/user/providers-antigravity.md`,
@@ -34,8 +37,8 @@ The work splits into two parts:
 - **ACP client.** A provider-neutral Agent Client Protocol client: JSON-RPC 2.0
   over newline-delimited stdio, `initialize`, `session/new`, `session/load`,
   `session/prompt`, `session/cancel`, `session/set_config_option`,
-  `session/update` notifications and `session/request_permission` requests.
-  It knows no Antigravity names. OpenCode (D-9) and generic ACP agents
+  `session/update` notifications, `session/request_permission` requests and
+  form `elicitation/create` requests. It knows no Antigravity names. OpenCode (D-9) and generic ACP agents
   (inventory P9) can reuse it later.
 - **Antigravity adapter.** It implements the engine's provider interface on
   top of the client: executable search, checks, launch flags, modes, question
@@ -49,7 +52,8 @@ The adapter runs the installed `agy acp` as a child process in the Session's
 workspace. Every launch:
 
 1. sends `initialize` with protocol version 1, no file system or terminal
-   client capabilities, and the app's name and version as `clientInfo`;
+   client capabilities, the form elicitation capability, and the app's name
+   and version as `clientInfo`;
 2. verifies protocol version 1 and `loadSession: true` in the reply;
 3. opens the conversation with `session/new {cwd, mcpServers: []}` for a
    first Turn, or `session/load {sessionId, cwd, mcpServers: []}` for a
@@ -73,7 +77,7 @@ different settings reuses the process.
 | Continuation (follow-up, resume after restart) | yes | `session/load` in a fresh process restored context (observed) |
 | Interrupt (Stop) | yes | `session/cancel` during a pending approval and a running command (observed) |
 | Approvals | yes | `session/request_permission` with allow once and deny (observed) |
-| Questions | yes | Permission requests whose tool call id starts with `interaction_` (read from T3; to be observed) |
+| Questions | yes | A form `elicitation/create` request from the `ask_question` tool, sent because the client offers form elicitation (observed with 1.5.20). Without that capability the agent writes the question into the chat and ends the Turn (observed) |
 | Steering a running Turn | no | ACP has no message for input during a running prompt |
 | Rollback | no | Antigravity cannot rewind its conversation (T3 user doc) |
 | Fork | no | Not offered by the agent |
@@ -84,7 +88,7 @@ different settings reuses the process.
 
 | App mode | Antigravity behavior |
 | --- | --- |
-| Manual (default) | Native mode `default`: asks before edits and commands. |
+| Manual (default) | Native mode `default`: asks before edits and commands, under the user's own Antigravity permission settings. A write inside the process's temporary directory ran without a request (observed); the same write in another folder asked. |
 | Accept edits | Native mode `accept-edits`. |
 | Full access | Native mode stays `default`. The adapter answers each approval with the `allow_once` option itself, following T3 Code for the `agy` CLI. Questions still wait for the user. |
 | Plan (engine interaction mode only) | Native mode `plan`. The app offers no Plan control (D-60); a Session saved in Plan leaves it when any permission is chosen. |
@@ -99,9 +103,17 @@ An approval offers Allow once and Deny, each only when the agent offered it.
   Session's provider conversation reference when the first prompt is accepted.
 - **Request:** an approval or question with its own app id. The adapter keeps
   the native JSON-RPC request id exactly as received; Antigravity sends string
-  ids. It also keeps the tool call id and the offered options. A question is
-  one prompt (the tool call's title) with one choice among the offered options
-  and no free text, following T3 Code.
+  ids. It also keeps the tool call id and the offered options.
+- **Question:** one form is one question card. A field with choices is one
+  question, single or multiple choice as the form says, shown in key order
+  (`q1`, `q2`, …). Its `<key>_other` text field is that question's own-words
+  answer, not a question of its own. A text field alone is a question to type
+  an answer to. The answer goes back under the form's keys with the choices'
+  native values. A form with any other kind of field, or a URL elicitation, is
+  declined, and the agent then asks in the chat. The `ask_question` tool call
+  is not shown as work. A permission request whose tool call id starts with
+  `interaction_` is also read as a one-choice question (read from T3 Code for
+  older runtimes; not observed with 1.5.20).
 - **Turn model selection:** the base model value and thinking level from
   `configOptions`, and the mode. The thinking levels offered are those the
   agent lists after the model is selected.
@@ -124,9 +136,9 @@ Checks never start a Turn, write a transcript or start a login.
 | Launching | Spawn failure, `initialize` error, unsupported protocol, `session/load` error or refused setting | Failed | Specific message. No prompt written. No replacement conversation |
 | Ready | Prompt written | Running | — |
 | Running | `session/update` | Running | Items created or updated with stable identities |
-| Running | `session/request_permission` | Waiting | Approval or question shown. Stop remains available |
+| Running | `session/request_permission` or a form `elicitation/create` | Waiting | Approval or question shown. Stop remains available |
 | Waiting | User answers and the response is written | Running | Response submitted once |
-| Running or Waiting | Stop | Stopping | `session/cancel` sent. Each pending request answered `cancelled` |
+| Running or Waiting | Stop | Stopping | `session/cancel` sent. Each pending approval is answered `cancelled` and each pending form `cancel` |
 | Stopping | Prompt result `cancelled` | Ready | Turn settles Interrupted |
 | Stopping | 10 seconds pass without the result | Closing | Settle Interrupted, then end the process tree |
 | Running | Prompt result `end_turn`, `max_tokens`, `max_turn_requests` or `refusal` | Ready | The Turn completes, as in T3 Code, and usage is published. A reason other than `end_turn` adds a notice naming it |
@@ -178,20 +190,24 @@ Tool text is bounded as for the other adapters.
 | Older release | Dismissible warning; work proceeds under the protocol checks. |
 | Malformed or oversized frame | Protocol error; the Turn fails; the process is cleaned up. Frame limit as for Codex. |
 | Process exits without a prompt result | The Turn fails ("ended without a result"); pending Requests expire. |
-| Upstream error ending as `end_turn` | Following T3 Code, the adapter reads the agent's native session log for the error and its reset time, such as a used-up quota. If the log is unreadable, a Turn with no output says so. |
+| Upstream error ending as `end_turn` | Following T3 Code, the adapter reads the agent's native session log for the error and its reset time, such as a used-up quota. If the log is unreadable, a Turn with no output says so. The first slice only says so; reading the log is not built yet. |
 | App quits mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable through `session/load`. |
 
 ## Acceptance scenarios
 
 A scripted ACP peer exercises the production client and adapter through a real
 process. It covers fragmented lines, string and number request ids, approvals
-answered each way, a question, Stop during a pending approval and during a
-command, exit without a result, load replay and a missing conversation on load.
+answered each way, a question form and a question through the permission
+method, Stop during a pending approval, a pending form and a command, exit
+without a result, load replay and a missing conversation on load.
 
 Live acceptance needs the owner's word for the model (D-63 covers only Claude
-and Codex models). It repeats first message, follow-up, restart and resume,
-one approval each way, one question, Stop and process cleanup in a disposable
-workspace with the real CLI.
+and Codex models). The owner approved Gemini 4 Hydrogen at low or medium
+thinking for it on 2026-11-30. Native cases AL1–AL6
+([native guide](../testing-native.md#commands-and-prerequisites)) repeat first
+message, follow-up, restart and resume, one approval each way, Stop during an
+approval and during a command with process cleanup, and one question, in a
+disposable workspace with the real CLI at low thinking.
 
 ## Later slices
 
@@ -209,6 +225,10 @@ signed-out CLI.
   Later). Sphyrna uses the user's installed `agy` and its existing sign-in.
 - T3 Code builds its ACP client from the published ACP schema in TypeScript.
   Sphyrna writes the client in Rust (D-1).
+- T3 Code at the pinned commit reads questions from `interaction_` permission
+  requests with one choice and no free text. The installed `agy` 1.5.20 asks
+  through form elicitation, with several questions, multiple choice and an
+  own-words answer, so Sphyrna answers forms.
 
 ## Open questions
 
