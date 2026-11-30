@@ -53,10 +53,9 @@ export type SessionRowView = {
   branch?: BranchView
   childCount: number
   provider: ProviderView
-  /**
-   * Why the session needs the user, or its latest reply: the start of the last line of a row or
-   * card. The engine's session summary does not carry it yet, so the app's rows show none.
-   */
+  /** The latest Turn's model as the catalog names it ("Opus 5.5"); the activity card shows it. */
+  model?: string
+  /** Why the session needs the user, or its latest reply; the activity card shows its opening. */
   preview?: string
 }
 

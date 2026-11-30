@@ -3,7 +3,11 @@
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import { ComposerDemo, type ComposerDemoProps } from '@/components/composer/composer-demo'
 import { contextUsage } from '@/components/composer/composer-samples'
-import { ActivityByAttentionSample, ProjectViewSample } from '@/components/session-list/sidebar-samples'
+import {
+  ActivityByAttentionSample,
+  ActivityByLastActivitySample,
+  ProjectViewSample
+} from '@/components/session-list/sidebar-samples'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
 import { editApproval } from '@/components/session-requests/request-samples'
@@ -46,7 +50,7 @@ import { NavigationButtons } from './navigation-buttons'
 import { SidebarContent } from './sidebar-content'
 import { SidebarNavButton } from './sidebar-nav-button'
 import { SidebarSearchButton } from './sidebar-search-button'
-import { SidebarViewToggle, type SidebarView } from './sidebar-view-toggle'
+import { SidebarViewToggle, type ActivityOrder, type SidebarView } from './sidebar-view-toggle'
 import { SessionTabsDemo } from '@/components/session-tabs/session-tabs-demo'
 import { StatusBarDemo } from '@/components/status-bar/status-bar-demo'
 
@@ -82,6 +86,7 @@ function SessionScreen({
 }: ScreenProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsed)
   const [view, setView] = useState(initialView)
+  const [activityOrder, setActivityOrder] = useState<ActivityOrder>('attention')
   const panel = useSidePanel('fixture', {
     initial:
       initialPanel === 'changes'
@@ -123,7 +128,15 @@ function SessionScreen({
           <SidebarContent
             actions={
               <>
-                <SidebarViewToggle view={view} onViewChange={setView} />
+                <SidebarViewToggle
+                  view={view}
+                  onViewChange={setView}
+                  activityOrder={activityOrder}
+                  onActivityOrderChange={(order) => {
+                    setActivityOrder(order)
+                    setView('activity')
+                  }}
+                />
                 <SidebarSearchButton onOpen={() => undefined} />
               </>
             }
@@ -137,7 +150,13 @@ function SessionScreen({
               />
             }
           >
-            {view === 'activity' ? <ActivityByAttentionSample /> : sidebar}
+            {view !== 'activity' ? (
+              sidebar
+            ) : activityOrder === 'attention' ? (
+              <ActivityByAttentionSample />
+            ) : (
+              <ActivityByLastActivitySample />
+            )}
           </SidebarContent>
         }
         tabs={center && !newSessionOpen ? undefined : <SessionTabsDemo draft={newSessionOpen} />}

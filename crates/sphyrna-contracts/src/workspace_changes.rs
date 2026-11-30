@@ -63,6 +63,14 @@ pub struct WorkspaceCheckout {
     pub detached: bool,
 }
 
+/// The checkout of one workspace that an active Session works in (the activity card's branch).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceCheckoutEntry {
+    pub workspace: String,
+    pub checkout: WorkspaceCheckout,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceChangesSnapshot {

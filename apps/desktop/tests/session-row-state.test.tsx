@@ -12,7 +12,7 @@ registerHooks({
 })
 
 // GEN-258: the row shows only what needs attention.
-test('a working row has no age, and a read Done drops its tick a few minutes after finishing', async (t) => {
+test('a project-view row shows its state without an age, and a read Done drops its tick a few minutes after finishing', async (t) => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
   const globals = new Map<string, unknown>([
@@ -68,12 +68,11 @@ test('a working row has no age, and a read Done drops its tick a few minutes aft
       assert.match(working!.text!, /Working/)
       assert.doesNotMatch(waiting!.text!, /now/, 'a row waiting for an answer shows no age')
       assert.match(read!.text!, /Done/)
-      assert.match(read!.text!, /now/, 'a finished row shows its age')
+      assert.doesNotMatch(read!.text!, /now/, 'a finished row shows no age either; the activity card has it')
 
       await React.act(async () => t.mock.timers.tick(5 * 60_000))
       const [, , readLater, unreadLater] = rows()
       assert.doesNotMatch(readLater!.text!, /Done/, 'a read Done drops its tick after a few minutes')
-      assert.match(readLater!.text!, /5m/, 'its age stays')
       assert.match(unreadLater!.text!, /Done/, 'an unread Done keeps its tick')
       assert.equal(unread!.title, 'Unread done')
     } finally {

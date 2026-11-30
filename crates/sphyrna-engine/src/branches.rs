@@ -7,9 +7,10 @@ use super::{Engine, State, draft};
 use sphyrna_checkpoint::{BranchCheckout, SwitchPreparation};
 use sphyrna_contracts::{
     BranchList, BranchSwitchOutcome, BranchTarget, EngineUpdate, EntityUpdate, SwitchBranchRequest,
-    WorkspaceCheckout,
+    WorkspaceCheckout, WorkspaceCheckoutEntry,
 };
 use std::{
+    collections::BTreeSet,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -145,6 +146,32 @@ impl Engine {
         if let Some(hook) = hook {
             hook(stage);
         }
+    }
+
+    /// The checkout of every workspace an active Session works in, each read once from its Git
+    /// HEAD outside the state lock. A workspace outside Git, or one Git cannot read, is left out.
+    pub fn read_session_checkouts(&self) -> Result<Vec<WorkspaceCheckoutEntry>, String> {
+        let workspaces: BTreeSet<String> = {
+            let state = self.0.lock_state()?;
+            state
+                .order
+                .iter()
+                .filter(|id| !state.archived(id))
+                .filter_map(|id| state.sessions.get(id))
+                .map(|session| session.summary.workspace.clone())
+                .filter(|workspace| !workspace.is_empty())
+                .collect()
+        };
+        Ok(workspaces
+            .into_iter()
+            .filter_map(|workspace| {
+                let checkout = draft::checkout_for(&workspace)?;
+                Some(WorkspaceCheckoutEntry {
+                    workspace,
+                    checkout,
+                })
+            })
+            .collect())
     }
 
     pub fn read_branches(&self, target: BranchTarget) -> Result<BranchList, String> {
@@ -868,6 +895,40 @@ mod tests {
         ));
         assert_eq!(head(&workspace), "feature");
         assert_eq!(head(&nested), "nested");
+    }
+
+    #[tokio::test]
+    async fn session_checkouts_follow_the_workspace_head_and_leave_out_archived_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let workspace = repository(dir.path());
+        let engine = Engine::open(workspace.clone(), Arc::new(Peer), dir.path().join("store"));
+        let first = start(&engine, "start-first", "finish");
+        wait_status(&engine, &first, false).await;
+        let second = start(&engine, "start-second", "finish");
+        wait_status(&engine, &second, false).await;
+
+        // Two Sessions in one workspace read its checkout once.
+        let entries = engine.read_session_checkouts().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].workspace, workspace.to_string_lossy());
+        assert_eq!(entries[0].checkout.label, "main");
+        assert!(!entries[0].checkout.is_worktree);
+
+        // A switch made outside the app shows on the next read.
+        git(&workspace, &["checkout", "-q", "feature"]);
+        assert_eq!(
+            engine.read_session_checkouts().unwrap()[0].checkout.label,
+            "feature"
+        );
+
+        for (index, id) in [first, second].into_iter().enumerate() {
+            let receipt = engine.dispatch(Command::ArchiveSession {
+                command_id: format!("archive-{index}"),
+                session_id: id,
+            });
+            assert!(receipt.accepted, "{receipt:?}");
+        }
+        assert_eq!(engine.read_session_checkouts().unwrap(), vec![]);
     }
 
     #[tokio::test]

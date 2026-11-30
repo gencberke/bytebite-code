@@ -1305,8 +1305,9 @@ person.
 ([GEN-77](specs/activity-view.md)) and Session archive and restore
 ([GEN-45](specs/session-archive.md)) over one private store in four launches
 of the scripted Codex peer: a failed Turn, then settled, pinned, projectless,
-waiting-for-approval and working Sessions, ⌘1/⌘2, both Activity orders, the
-saved view across relaunch, Archive from the Session menu and its working-Turn
+waiting-for-approval and working Sessions, ⌘1/⌘2, both Activity orders from
+the view button's right-click, a card's branch from a Git Project, the saved
+view across relaunch, Archive from the Session menu and its working-Turn
 refusal, automatic archive (7, 0, 91, 30 days), Open, Restore from the
 composer and the list, and archive state across relaunch. Refused saves come
 from a SQLite trigger on the private store, last in a launch because the fault

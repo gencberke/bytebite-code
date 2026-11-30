@@ -1598,6 +1598,7 @@ pub fn typescript() -> String {
         WorkspaceFileChange::decl(&config),
         WorkspaceChangesData::decl(&config),
         WorkspaceCheckout::decl(&config),
+        WorkspaceCheckoutEntry::decl(&config),
         WorkspaceChangesSnapshot::decl(&config),
         BranchTarget::decl(&config),
         BranchEntry::decl(&config),

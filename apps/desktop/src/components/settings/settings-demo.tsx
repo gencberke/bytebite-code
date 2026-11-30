@@ -28,7 +28,6 @@ export function SettingsDemo({
   const [pageId, setPageId] = useState(initialPage)
   const [general, setGeneral] = useState<GeneralSettingsValue>({
     sidebarView: 'projects',
-    activityOrder: 'attention',
     keepRunning: true,
     autoContinue: false
   })

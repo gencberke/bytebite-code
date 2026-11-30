@@ -391,6 +391,8 @@ export type WorkspaceChangesData = { "kind": "ready", files: Array<WorkspaceFile
 
 export type WorkspaceCheckout = { label: string, isWorktree: boolean, detached: boolean, };
 
+export type WorkspaceCheckoutEntry = { workspace: string, checkout: WorkspaceCheckout, };
+
 export type WorkspaceChangesSnapshot = { epoch: string, sessionId: string, workspace: string, data: WorkspaceChangesData, };
 
 export type BranchTarget = { "kind": "session", sessionId: string, } | { "kind": "draft" };

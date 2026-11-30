@@ -31,7 +31,7 @@ test('idle sidebar activity timestamps subscribe at minute cadence instead of wa
     const React = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { PresentationClock } = await import('../src/lib/presentation-clock')
-    const { SessionRow } = await import('../src/components/session-list/session-row')
+    const { SessionCard } = await import('../src/components/session-list/session-card')
 
     t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 100_000 })
     const rawClock = createSystemClock()
@@ -56,7 +56,7 @@ test('idle sidebar activity timestamps subscribe at minute cadence instead of wa
       await React.act(async () =>
         root.render(
           <PresentationClock.Provider value={clock}>
-            <SessionRow
+            <SessionCard
               session={{
                 title: 'Idle session',
                 unread: false,
@@ -69,7 +69,7 @@ test('idle sidebar activity timestamps subscribe at minute cadence instead of wa
           </PresentationClock.Provider>
         )
       )
-      assert.equal(secondSubscriptions, 0, 'idle session rows must not subscribe to 1 Hz ticks')
+      assert.equal(secondSubscriptions, 0, 'idle activity cards must not subscribe to 1 Hz ticks')
       assert.match(container.textContent, /now/)
 
       await React.act(async () => t.mock.timers.tick(59_000))

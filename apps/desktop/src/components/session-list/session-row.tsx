@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
-import type { SessionRowView, SessionState } from './session-list-view'
-import { SessionAge, useShownState, type SessionActivity } from './session-activity-time'
-import { SessionMetaLine } from './session-meta-line'
+import type { SessionRowView } from './session-list-view'
+import { useShownState, type SessionActivity } from './session-activity-time'
+import { ChildSessionsToggle } from './session-meta-line'
+import { ProviderMark } from './provider-mark'
 import { SessionStateIcon } from './session-state-icon'
 import { SessionSurface } from './session-surface'
 import { SessionTitleEditor } from './session-title-editor'
@@ -14,7 +15,7 @@ type SessionRowProps = {
   current?: boolean
   /** Nesting level for child sessions shown under their parent. */
   depth?: 0 | 1 | 2
-  /** Inside a project group: the title starts where the project name starts (past the tile). */
+  /** Inside a project group: the harness mark starts where the project name starts (past the folder). */
   underProject?: boolean
   childrenExpanded?: boolean
   onSelect?: () => void
@@ -26,12 +27,10 @@ type SessionRowProps = {
   actions?: ReactNode
 }
 
-/** While these last, the state itself is the news; an age beside it adds nothing. */
-const statesWithoutAge = new Set<SessionState>(['working', 'background', 'needs-approval', 'needs-answer'])
-
 /**
- * Two-line session row of the project view: title, state and time; then the latest turn with
- * child sessions, a worktree, the provider's mark at its end.
+ * One-line session row of the project view: the harness mark, the title, then the state alone.
+ * The age and the latest Turn stay in the activity card, so a project's Sessions read as a
+ * compact list of titles; the state mark marks only what runs, needs you or has news.
  */
 export function SessionRow({
   session,
@@ -47,9 +46,8 @@ export function SessionRow({
   actions
 }: SessionRowProps) {
   const state = useShownState(session)
-  const showAge = !statesWithoutAge.has(state)
-  // With a pointer, the actions take the end of the row instead of narrowing it: the age's place,
-  // or the state mark's when no age is shown (the button is as wide as the mark and its gap).
+  // With a pointer, the actions take the end of the row instead of narrowing it: the state mark's
+  // place (the button is as wide as the mark and its gap), or the title's faded end.
   const hiddenUnderActions =
     actions &&
     'can-hover:group-hover/session:invisible can-hover:group-focus-within/session:invisible can-hover:group-has-[[data-state=open]]/session:invisible'
@@ -58,9 +56,12 @@ export function SessionRow({
       label={session.title}
       current={current}
       onSelect={onSelect}
-      className={cn('group/session gap-0.5 py-1.5 pr-2', underProject ? 'pl-8' : 'pl-2', depthIndent[depth])}
+      className={cn('group/session py-1.5 pr-2', underProject ? 'pl-8' : 'pl-2', depthIndent[depth])}
     >
       <div className="relative flex min-w-0 items-center gap-2">
+        <span className="flex shrink-0 text-sidebar-secondary-foreground">
+          <ProviderMark provider={session.provider} />
+        </span>
         {renaming && onRenameCommit && onRenameCancel ? (
           <SessionTitleEditor title={session.title} onCommit={onRenameCommit} onCancel={onRenameCancel} />
         ) : (
@@ -68,12 +69,10 @@ export function SessionRow({
             {session.title}
           </span>
         )}
-        <SessionStateIcon state={state} className={showAge ? undefined : hiddenUnderActions || undefined} />
-        {showAge ? (
-          <span className={cn('shrink-0 text-xs text-sidebar-secondary-foreground tabular-nums', hiddenUnderActions)}>
-            <SessionAge session={session} />
-          </span>
-        ) : null}
+        {session.childCount > 0 && (
+          <ChildSessionsToggle count={session.childCount} expanded={childrenExpanded} onToggle={onToggleChildren} />
+        )}
+        <SessionStateIcon state={state} className={hiddenUnderActions || undefined} />
         {actions ? (
           <div
             className="flex can-hover:absolute can-hover:inset-y-0 can-hover:right-0 can-hover:items-center can-hover:opacity-0 can-hover:group-hover/session:opacity-100 can-hover:group-focus-within/session:opacity-100 can-hover:group-has-[[data-state=open]]/session:opacity-100"
@@ -84,7 +83,6 @@ export function SessionRow({
           </div>
         ) : null}
       </div>
-      <SessionMetaLine session={session} childrenExpanded={childrenExpanded} onToggleChildren={onToggleChildren} />
     </SessionSurface>
   )
 }

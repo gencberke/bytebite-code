@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
+import { BranchIcon, FolderGit2Icon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { ProjectIcon } from './project-icon'
 import { SessionAge, useShownState, type SessionActivity } from './session-activity-time'
-import { sessionStateLabel, type ProjectView, type SessionRowView } from './session-list-view'
+import { sessionStateLabel, type BranchView, type ProjectView, type SessionRowView } from './session-list-view'
 import { activityLabels } from './session-list-wording'
 import { SessionMetaLine } from './session-meta-line'
 import { SessionStateIcon } from './session-state-icon'
@@ -27,8 +28,8 @@ type SessionCardProps = {
 }
 
 /**
- * Session card of the activity view, three lines: project, state and time; the title; the latest
- * turn with the provider's mark at its end.
+ * Session card of the activity view: the Project and its branch or worktree, state and time; the
+ * title; then two lines of the latest Turn, cut on the second by the harness mark and the model.
  */
 export function SessionCard({
   session,
@@ -57,19 +58,15 @@ export function SessionCard({
       className={cn('gap-1 px-2 py-2', actions && 'group/session')}
     >
       <div className="relative flex min-w-0 items-center gap-2">
-        {session.project ? <ProjectIcon className="size-3.5 text-sidebar-secondary-foreground" /> : null}
-        {/* The project is required to act on a card, so it keeps its name; the state label gives way first. */}
-        <span className="max-w-1/2 shrink-0 truncate text-xs text-sidebar-secondary-foreground">
-          {session.project?.name ?? activityLabels.withoutProject}
-        </span>
+        <ProjectAndBranch project={session.project} branch={session.branch} />
         <span
           className={cn(
-            'flex min-w-0 flex-1 items-center justify-end gap-2 text-xs text-sidebar-secondary-foreground',
+            'flex shrink-0 items-center gap-2 text-xs text-sidebar-secondary-foreground',
             hiddenUnderActions
           )}
         >
           <SessionStateIcon state={state} />
-          <span className="min-w-0 truncate tabular-nums">
+          <span className="whitespace-nowrap tabular-nums">
             {labelled ? sessionStateLabel[state] : <SessionAge session={session} />}
           </span>
         </span>
@@ -86,14 +83,7 @@ export function SessionCard({
       {renaming && onRenameCommit && onRenameCancel ? (
         <SessionTitleEditor title={session.title} onCommit={onRenameCommit} onCancel={onRenameCancel} className="text-row" />
       ) : (
-        <span
-          className={cn(
-            'truncate text-row',
-            session.unread && 'font-medium'
-          )}
-        >
-          {session.title}
-        </span>
+        <span className={cn('text-fade text-row', session.unread && 'font-medium')}>{session.title}</span>
       )}
       <SessionMetaLine
         session={session}
@@ -102,4 +92,33 @@ export function SessionCard({
       />
     </SessionSurface>
   )
+}
+
+/**
+ * Where the Session works: its Project (or that it has none) and the branch it is on; a worktree
+ * shows its own mark before the branch it has checked out. One line that fades at its end, so a
+ * long state label beside it shortens the branch first.
+ */
+function ProjectAndBranch({ project, branch }: { project?: ProjectView; branch?: BranchView }) {
+  return (
+    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-fade text-xs text-sidebar-secondary-foreground">
+      {project ? <ProjectIcon className="size-3.5 shrink-0" /> : null}
+      <span className="shrink-0">{project?.name ?? activityLabels.withoutProject}</span>
+      {branch ? (
+        <span title={branchTitle(branch)} className="ml-1.5 flex shrink-0 items-center gap-1.5">
+          {branch.kind === 'worktree' ? (
+            <FolderGit2Icon aria-hidden="true" className="size-3.5 shrink-0" />
+          ) : (
+            <BranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
+          )}
+          <span className="sr-only">{branch.kind === 'worktree' ? 'Worktree on' : 'Branch'}</span>
+          {branch.name}
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
+function branchTitle(branch: BranchView) {
+  return branch.kind === 'worktree' ? `Worktree on ${branch.name}` : `Branch ${branch.name}`
 }

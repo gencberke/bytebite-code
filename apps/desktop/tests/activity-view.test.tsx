@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
-import type { Project, SessionSummary } from '../src/generated/contracts'
+import type { Project, SessionSummary, WorkspaceCheckout } from '../src/generated/contracts'
 
 registerHooks({
   load(url, context, nextLoad) {
@@ -64,6 +64,8 @@ type ShownProps = {
   rows?: SessionSummary[]
   selected?: string
   renaming?: string
+  checkouts?: ReadonlyMap<string, WorkspaceCheckout>
+  modelLabel?: (model: string) => string
 }
 
 async function withSidebar(
@@ -76,6 +78,7 @@ async function withSidebar(
     selected: string[]
     commands: string[]
     viewChanges: string[]
+    orderChanges: string[]
     act: (run: () => void) => Promise<void>
   }) => Promise<void>
 ) {
@@ -90,6 +93,18 @@ async function withSidebar(
     Node: window.Node,
     MutationObserver: window.MutationObserver,
     CustomEvent: window.CustomEvent,
+    // The view button's order menu measures and positions itself.
+    DOMRect: window.DOMRect,
+    MouseEvent: window.MouseEvent,
+    PointerEvent: window.PointerEvent ?? window.MouseEvent,
+    KeyboardEvent: window.KeyboardEvent,
+    requestAnimationFrame: window.requestAnimationFrame.bind(window),
+    cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
     getComputedStyle: window.getComputedStyle.bind(window),
     IS_REACT_ACT_ENVIRONMENT: true
   }
@@ -118,6 +133,7 @@ async function withSidebar(
     const selected: string[] = []
     const commands: string[] = []
     const viewChanges: string[] = []
+    const orderChanges: string[] = []
     const noOp = () => {}
     let current: ShownProps = {}
     const show = (props: typeof current) => {
@@ -135,6 +151,9 @@ async function withSidebar(
                 view={current.view}
                 activityOrder={current.order}
                 onViewChange={(view) => viewChanges.push(view)}
+                onActivityOrderChange={(order) => orderChanges.push(order)}
+                checkouts={current.checkouts}
+                modelLabel={current.modelLabel}
                 onRenameDone={noOp}
                 onNew={noOp}
                 onSelect={(id) => selected.push(id)}
@@ -160,11 +179,15 @@ async function withSidebar(
         (section) =>
           [
             section.getAttribute('aria-label')!,
-            [...section.querySelectorAll('[data-session-row-id]')].map((node) => node.getAttribute('data-session-row-id')!)
+            [...section.querySelectorAll('[data-session-row-id]')].map((node) =>
+              node.getAttribute('data-session-row-id')!
+            )
           ] as [string, string[]]
       )
     const card = (id: string) =>
-      container.querySelector<HTMLElement>(`[data-session-row-id="${id}"]`)!.querySelector<HTMLElement>('[role="button"]')!
+      container
+        .querySelector<HTMLElement>(`[data-session-row-id="${id}"]`)!
+        .querySelector<HTMLElement>('[role="button"]')!
     const tick = (next: number) =>
       React.act(async () => {
         time = next
@@ -180,6 +203,7 @@ async function withSidebar(
         selected,
         commands,
         viewChanges,
+        orderChanges,
         act: (run) => React.act(async () => run())
       })
     } finally {
@@ -314,5 +338,50 @@ test('selecting or renaming a Session while Activity shows leaves its folded Pro
     // In Projects, selecting a Session in a folded Project still opens it.
     await show({ selected: 'bg' })
     assert.ok(rowsUnderApp() > 0)
+  })
+})
+
+test("an activity card shows its branch beside its Project and its model; the view button's right-click orders Activity", async () => {
+  await withSidebar(async ({ show, container, act, orderChanges, commands, selected }) => {
+    const rows = [
+      session('in-worktree', { workspace: '/worktrees/feature' }),
+      session('on-main', { projectId: null, workspace: '/plain', lastActivityAtMs: now - minute }),
+      session('outside-git', { workspace: '/no-git', lastActivityAtMs: now - 2 * minute })
+    ]
+    const checkouts = new Map<string, WorkspaceCheckout>([
+      ['/worktrees/feature', { label: 'feature/cards', isWorktree: true, detached: false }],
+      ['/plain', { label: 'main', isWorktree: false, detached: false }]
+    ])
+    const modelLabel = (model: string) => (model === 'example-model' ? 'Example 5' : model)
+    const text = (id: string) => container.querySelector(`[data-session-row-id="${id}"]`)!.textContent!
+    await show({ view: 'activity', order: 'attention', rows, checkouts, modelLabel })
+    assert.match(
+      text('in-worktree'),
+      /^app\s*Worktree on\s*feature\/cards/,
+      'a worktree names its branch beside the Project'
+    )
+    assert.match(text('on-main'), /^Without a project\s*Branch\s*main/)
+    assert.doesNotMatch(text('outside-git'), /Branch|Worktree/, 'a workspace outside Git shows no branch')
+    assert.match(text('in-worktree'), /Example 5/, 'the card names its model as the catalog does')
+
+    await show({ view: 'projects' })
+    assert.doesNotMatch(text('in-worktree'), /feature\/cards|Example 5/, 'a project-view row shows neither')
+
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Activity view"]')!
+    await act(() => {
+      toggle.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
+    })
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    assert.deepEqual(
+      items.map((item) => [item.textContent, item.getAttribute('aria-checked')]),
+      [
+        ['By attention', 'true'],
+        ['By last activity', 'false']
+      ]
+    )
+    await act(() => items[1]!.click())
+    assert.deepEqual(orderChanges, ['last-activity'])
+    assert.deepEqual(selected, [], 'choosing an order opens no Session')
+    assert.deepEqual(commands, [])
   })
 })

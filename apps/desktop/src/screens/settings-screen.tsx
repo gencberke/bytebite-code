@@ -266,9 +266,7 @@ export function SettingsScreen({
         {settings && settingsState && !settingsState.load && view && shown === 'general' ? (
           <ApplicationSettings
             view={view}
-            onSidebar={({ sidebarView, activityOrder }) =>
-              chooseSidebar(controller, { view: sidebarView, activityOrder })
-            }
+            onSidebar={({ sidebarView }) => chooseSidebar(controller, { view: sidebarView })}
             onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
             onAutoContinue={(autoContinue) => settings.update({ autoContinue })}
             onFollowUpBehavior={(followUpBehavior) => settings.update({ followUpBehavior })}

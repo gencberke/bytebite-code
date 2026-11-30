@@ -49,7 +49,7 @@ export const general = defineFixture({ render: () => <Sample /> })
 // and a sidebar choice the engine refused, reported where the user is, as other sidebar actions are.
 const withSidebar: ApplicationSettingsView = {
   ...applicationSettings,
-  sidebar: { sidebarView: 'activity', activityOrder: 'attention' }
+  sidebar: { sidebarView: 'activity' }
 }
 export const sidebarRows = defineFixture({ render: () => <Sample view={withSidebar} /> })
 export const sidebarSaveFailed = defineFixture({

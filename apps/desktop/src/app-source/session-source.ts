@@ -17,6 +17,7 @@ import type { NativeAttachmentSource } from './attachment-source'
 import type { EditorSource } from './editor-source'
 import type { FirstRunSource } from './first-run-source'
 import type { BranchSource } from './branch-source'
+import type { SessionCheckoutsSource } from './session-checkouts-source'
 import type { InactivityArchiveSource, SessionArchiveSource } from './session-archive-source'
 
 export type AttachedDraftDispatch = (
@@ -75,6 +76,7 @@ export interface SessionSource {
   readonly attachments?: NativeAttachmentSource
   readonly editor?: EditorSource
   readonly branches?: BranchSource
+  readonly sessionCheckouts?: SessionCheckoutsSource
   connect(observer: SessionObserver): SessionConnection
   submit(command: Command): Promise<CommandReceipt>
   /** Fence launch submission against draft reconfiguration during attachment preparation. */

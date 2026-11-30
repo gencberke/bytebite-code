@@ -41,7 +41,7 @@ const session = (id: string, projectId: string | null, createdAtMs: number, pinn
   pendingQuestions: 0
 })
 
-test('the clock updates only visible age labels and a selected Session opens its group', async () => {
+test('project-view rows show no age, clock ticks prepare no Session menus, and a selected Session opens its group', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const { window } = dom
   const globals = {
@@ -136,9 +136,9 @@ test('the clock updates only visible age labels and a selected Session opens its
           for (const listener of listeners) listener()
         })
       await tick(59_999)
-      assert.match(openRow.textContent!, /now/)
+      assert.doesNotMatch(openRow.textContent!, /now/, 'a project-view row shows no age')
       await tick(60_000)
-      assert.match(openRow.textContent!, /1m/)
+      assert.doesNotMatch(openRow.textContent!, /1m/)
       assert.deepEqual(menus, [], 'clock ticks do not prepare Session menus')
       await show('b')
       assert.deepEqual(rowIds(folded()), ['a', 'b'])
