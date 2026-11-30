@@ -1,0 +1,850 @@
+#![cfg(target_os = "macos")]
+//! The production ACP client and Antigravity adapter against the scripted
+//! peer, through a real owned process.
+use serde_json::Value;
+use sphyrna_antigravity::AntigravityProvider;
+use sphyrna_contracts::{
+    InteractionMode, ItemKind, ModelSelection, ProviderCompatibility, QuestionAnswer, TaskStatus,
+    ToolActionKind, WorkModes, WorkStatus,
+};
+use sphyrna_provider::{
+    Provider, ProviderControl, ResponsePermit, RuntimeGeneration, RuntimeLaunch, TurnRequest,
+    execution::run_single_turn,
+    protocol::{Outcome, ProviderEvent},
+};
+use std::{os::unix::fs::PermissionsExt, path::PathBuf, sync::Arc, time::Duration};
+use tokio::{sync::mpsc, time::timeout};
+
+const SESSION: &str = "scripted-session-1";
+
+type Controls = mpsc::UnboundedSender<ProviderControl>;
+type Events = mpsc::UnboundedReceiver<ProviderEvent>;
+type Task = tokio::task::JoinHandle<Result<(), String>>;
+
+struct Fixture {
+    root: PathBuf,
+    provider: Arc<AntigravityProvider>,
+}
+
+impl Fixture {
+    fn new(scenario: &str) -> Self {
+        let root =
+            std::env::temp_dir().join(format!("sphyrna-antigravity-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("workspace")).unwrap();
+        let peer = std::env::var("SPHYRNA_TEST_ANTIGRAVITY").unwrap_or_else(|_| {
+            let executable = std::env::current_exe().unwrap();
+            let parent = executable.parent().unwrap();
+            [
+                parent.join("sphyrna-scripted-antigravity"),
+                parent.join("../sphyrna-scripted-antigravity"),
+            ]
+            .into_iter()
+            .find(|path| path.is_file())
+            .expect("build the scripted Antigravity peer first")
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+        });
+        let quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
+        let executable = root.join("agy");
+        let script = format!(
+            "#!/bin/sh\n\
+             export SPHYRNA_ANTIGRAVITY_SCENARIO={}\n\
+             export SPHYRNA_ANTIGRAVITY_CONTROL_DIR={}\n\
+             printf '%s\\n' \"$*\" >> \"$SPHYRNA_ANTIGRAVITY_CONTROL_DIR/launches\"\n\
+             exec {} \"$@\"\n",
+            quote(scenario),
+            quote(root.to_str().unwrap()),
+            quote(&peer)
+        );
+        std::fs::write(&executable, script).unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Self {
+            root,
+            provider: Arc::new(AntigravityProvider::new(executable)),
+        }
+    }
+
+    fn workspace(&self) -> PathBuf {
+        self.root.join("workspace")
+    }
+
+    fn start(&self) -> (Controls, Events, Task) {
+        self.start_turn(None, None)
+    }
+
+    fn start_turn(
+        &self,
+        work_modes: Option<WorkModes>,
+        conversation_reference: Option<String>,
+    ) -> (Controls, Events, Task) {
+        let (controls, control_receiver) = mpsc::unbounded_channel();
+        let (event_sender, events) = mpsc::unbounded_channel();
+        let model_selection = ModelSelection {
+            provider: "antigravity".into(),
+            model: "scripted-model".into(),
+            effort: Some("medium".into()),
+        };
+        let launch = RuntimeLaunch {
+            provider_instance: "antigravity".into(),
+            generation: RuntimeGeneration::next(),
+            model_selection: model_selection.clone(),
+            work_modes: work_modes.clone(),
+            workspace: self.workspace(),
+            conversation_reference,
+            runtime_registry: None,
+        };
+        let request = TurnRequest {
+            model_selection,
+            work_modes,
+            attachments: vec![],
+            text: "Hello".into(),
+        };
+        let provider = self.provider.clone();
+        let task = tokio::spawn(async move {
+            run_single_turn(
+                provider.as_ref(),
+                launch,
+                request,
+                control_receiver,
+                event_sender,
+            )
+            .await
+            .1
+        });
+        (controls, events, task)
+    }
+
+    /// The frames the peer received from the app, in order.
+    fn received(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.root.join("received"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    fn methods(&self) -> Vec<String> {
+        self.received()
+            .iter()
+            .filter_map(|frame| frame["method"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    fn launches(&self) -> Vec<String> {
+        std::fs::read_to_string(self.root.join("launches"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn violated(&self) -> bool {
+        self.root.join("violation").exists()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+async fn next(events: &mut Events) -> ProviderEvent {
+    timeout(Duration::from_secs(10), events.recv())
+        .await
+        .expect("the provider went quiet")
+        .expect("the provider stopped before the event")
+}
+
+/// Read events until one matches, returning it with those before it.
+async fn until(
+    events: &mut Events,
+    wanted: impl Fn(&ProviderEvent) -> bool,
+) -> (Vec<ProviderEvent>, ProviderEvent) {
+    let mut earlier = vec![];
+    loop {
+        let event = next(events).await;
+        if wanted(&event) {
+            return (earlier, event);
+        }
+        earlier.push(event);
+    }
+}
+
+/// Wait for the Turn to end and return every remaining event.
+async fn finish(mut events: Events, task: Task) -> (Vec<ProviderEvent>, Result<(), String>) {
+    let mut all = vec![];
+    while let Some(event) = timeout(Duration::from_secs(15), events.recv())
+        .await
+        .expect("the Turn did not end")
+    {
+        all.push(event);
+    }
+    (all, task.await.unwrap())
+}
+
+fn outcome(events: &[ProviderEvent]) -> Option<&Outcome> {
+    events.iter().find_map(|event| match event {
+        ProviderEvent::Terminal { outcome } => Some(outcome),
+        _ => None,
+    })
+}
+
+/// The completed assistant messages, in order.
+fn replies(events: &[ProviderEvent]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                completed: true,
+                item_kind: ItemKind::AssistantMessage,
+                text,
+                ..
+            } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn work<'a>(
+    events: &'a [ProviderEvent],
+    reference: &str,
+) -> Vec<(&'a ItemKind, &'a sphyrna_contracts::WorkItem)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemUpdated {
+                reference: item,
+                item_kind,
+                work: Some(work),
+                ..
+            } if item == reference => Some((item_kind, work)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn full_access() -> Option<WorkModes> {
+    Some(WorkModes {
+        runtime_mode: "full-access".into(),
+        interaction_mode: InteractionMode::Default,
+    })
+}
+
+#[tokio::test]
+async fn a_first_turn_opens_a_conversation_and_streams_one_reply() {
+    let fixture = Fixture::new("text");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(replies(&events), ["Hello, Turn 1."]);
+    let deltas: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            ProviderEvent::ItemDelta {
+                reference, text, ..
+            } => Some((reference.as_str(), text.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(deltas, [("message:1", "Hello, "), ("message:1", "Turn 1.")]);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::VersionDetected { version } if version == "1.5.20"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::ModelResolved { model } if model == "scripted-model"
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::ConversationConfirmed { reference } if reference == SESSION
+    )));
+    let usage = events
+        .iter()
+        .find_map(|event| match event {
+            ProviderEvent::UsageFinalized { usage } => Some(usage.counts),
+            _ => None,
+        })
+        .expect("the prompt result's usage");
+    assert_eq!(
+        (usage.input_tokens, usage.output_tokens),
+        (Some(500), Some(70))
+    );
+
+    // Nothing is prompted before the protocol, the session and each setting are settled.
+    let received = fixture.received();
+    assert_eq!(
+        fixture.methods(),
+        [
+            "initialize",
+            "session/new",
+            "session/set_config_option",
+            "session/set_config_option",
+            "session/prompt"
+        ]
+    );
+    let initialize = &received[0]["params"];
+    assert_eq!(initialize["protocolVersion"], 1);
+    assert_eq!(initialize["clientCapabilities"]["terminal"], false);
+    assert_eq!(
+        initialize["clientCapabilities"]["fs"]["writeTextFile"],
+        false
+    );
+    assert_eq!(initialize["clientInfo"]["title"], "ByteBite Code");
+    assert_eq!(
+        received[1]["params"]["cwd"],
+        fixture.workspace().to_str().unwrap()
+    );
+    assert_eq!(received[1]["params"]["mcpServers"], serde_json::json!([]));
+    let settings: Vec<_> = received[2..4]
+        .iter()
+        .map(|frame| {
+            (
+                frame["params"]["configId"].as_str().unwrap(),
+                frame["params"]["value"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        settings,
+        [("model", "scripted-model"), ("thought_level", "medium")]
+    );
+    assert_eq!(received[4]["params"]["sessionId"], SESSION);
+    assert_eq!(received[4]["params"]["prompt"][0]["text"], "Hello");
+    assert_eq!(fixture.launches(), ["--version", "acp"]);
+}
+
+#[tokio::test]
+async fn lines_split_across_writes_and_sharing_a_write_read_whole() {
+    let fixture = Fixture::new("fragmented");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(replies(&events), ["Hello, world."]);
+}
+
+#[tokio::test]
+async fn progress_becomes_reasoning_tool_work_tasks_and_context_use() {
+    let fixture = Fixture::new("progress");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::ItemUpdated { completed: true, item_kind: ItemKind::Reasoning, text, .. }
+            if text == "Thinking it over."
+    )));
+    let read = work(&events, "read-1");
+    let (kind, read) = read.last().expect("the read tool call");
+    assert_eq!(**kind, ItemKind::Tool);
+    assert_eq!(read.title, "Read notes.md");
+    assert_eq!(read.output, "# Notes");
+    assert_eq!(read.status, WorkStatus::Succeeded);
+    let action = read.action.as_ref().unwrap();
+    assert_eq!(action.kind, ToolActionKind::Read);
+    assert_eq!(action.path.as_deref(), Some("notes.md"));
+    let tasks = events
+        .iter()
+        .find_map(|event| match event {
+            ProviderEvent::TasksUpdated { tasks } => Some(tasks),
+            _ => None,
+        })
+        .expect("the plan");
+    assert_eq!(
+        tasks
+            .steps
+            .iter()
+            .map(|step| (step.text.as_str(), step.status))
+            .collect::<Vec<_>>(),
+        [
+            ("Read the notes", TaskStatus::Completed),
+            ("Write the file", TaskStatus::InProgress)
+        ]
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::UsageUpdated { context: Some(context), .. }
+            if context.used_tokens == 1200 && context.max_tokens == Some(1_048_576)
+    )));
+    assert_eq!(replies(&events), ["Done."]);
+}
+
+#[tokio::test]
+async fn an_allowed_approval_runs_the_edit_and_echoes_the_string_id() {
+    let fixture = Fixture::new("approval");
+    let (controls, mut events, task) = fixture.start();
+    let (earlier, approval) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::Approval { .. })
+    })
+    .await;
+    let ProviderEvent::Approval {
+        reference,
+        item_reference,
+        options,
+        is_command,
+        ..
+    } = approval
+    else {
+        unreachable!()
+    };
+    assert_eq!(item_reference, "tool-1");
+    assert!(!is_command);
+    // The always-allow option the agent offered is not shown.
+    assert_eq!(
+        options
+            .iter()
+            .map(|option| option.id.as_str())
+            .collect::<Vec<_>>(),
+        ["allow", "deny"]
+    );
+    // The edit is on screen before its approval.
+    let (kind, pending) = *work(&earlier, "tool-1").last().expect("the edit item");
+    assert_eq!(*kind, ItemKind::FileChange);
+    assert_eq!(pending.status, WorkStatus::Running);
+    assert!(!fixture.workspace().join("hello.txt").exists());
+
+    controls
+        .send(ProviderControl::Answer {
+            reference: reference.clone(),
+            option_id: "allow".into(),
+            permit: ResponsePermit::default(),
+        })
+        .unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::ResponseSubmitted { reference: submitted } if *submitted == reference
+    )));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::RequestResolved { reference: resolved } if *resolved == reference
+    )));
+    let (_, done) = *work(&events, "tool-1").last().unwrap();
+    assert_eq!(done.status, WorkStatus::Succeeded);
+    assert_eq!(done.changes[0].change, "add");
+    assert_eq!(done.changes[0].diff, "hi\n");
+    assert_eq!(
+        done.action.as_ref().unwrap().path.as_deref(),
+        Some("hello.txt")
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.workspace().join("hello.txt")).unwrap(),
+        "hi\n"
+    );
+    assert_eq!(replies(&events), ["Wrote hello.txt."]);
+
+    let response = fixture
+        .received()
+        .into_iter()
+        .find(|frame| frame.get("result").is_some())
+        .expect("the permission response");
+    assert_eq!(response["id"], serde_json::json!("1"));
+    assert_eq!(
+        response["result"],
+        serde_json::json!({"outcome":{"outcome":"selected","optionId":"allow"}})
+    );
+    assert!(!fixture.violated());
+}
+
+#[tokio::test]
+async fn a_denied_approval_leaves_the_file_alone_and_echoes_the_number_id() {
+    let fixture = Fixture::new("approval-number-id");
+    let (controls, mut events, task) = fixture.start();
+    let (_, approval) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::Approval { .. })
+    })
+    .await;
+    let ProviderEvent::Approval { reference, .. } = approval else {
+        unreachable!()
+    };
+    controls
+        .send(ProviderControl::Answer {
+            reference,
+            option_id: "deny".into(),
+            permit: ResponsePermit::default(),
+        })
+        .unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    let (_, declined) = *work(&events, "tool-1").last().unwrap();
+    assert_eq!(declined.status, WorkStatus::Declined);
+    assert!(!fixture.workspace().join("hello.txt").exists());
+    assert_eq!(replies(&events), ["I did not write the file."]);
+    let response = fixture
+        .received()
+        .into_iter()
+        .find(|frame| frame.get("result").is_some())
+        .unwrap();
+    assert_eq!(response["id"], serde_json::json!(7));
+    assert_eq!(response["result"]["outcome"]["optionId"], "deny");
+    assert!(!fixture.violated());
+}
+
+#[tokio::test]
+async fn an_answer_whose_permit_was_revoked_is_never_written() {
+    let fixture = Fixture::new("approval");
+    let (controls, mut events, task) = fixture.start();
+    let (_, approval) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::Approval { .. })
+    })
+    .await;
+    let ProviderEvent::Approval { reference, .. } = approval else {
+        unreachable!()
+    };
+    let permit = ResponsePermit::default();
+    permit.revoke();
+    controls
+        .send(ProviderControl::Answer {
+            reference,
+            option_id: "allow".into(),
+            permit,
+        })
+        .unwrap();
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::ResponseSubmitted { .. }))
+    );
+    assert!(!fixture.workspace().join("hello.txt").exists());
+}
+
+#[tokio::test]
+async fn full_access_allows_once_without_asking() {
+    let fixture = Fixture::new("approval");
+    let (_controls, events, task) = fixture.start_turn(full_access(), None);
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::Approval { .. }))
+    );
+    assert!(fixture.workspace().join("hello.txt").exists());
+    // The native mode stays `default`: no mode change is requested.
+    let received = fixture.received();
+    assert!(
+        !received
+            .iter()
+            .any(|frame| frame["params"]["configId"] == "mode")
+    );
+    let response = received
+        .iter()
+        .find(|frame| frame.get("result").is_some())
+        .unwrap();
+    assert_eq!(response["result"]["outcome"]["optionId"], "allow");
+    assert!(!fixture.violated());
+}
+
+#[tokio::test]
+async fn a_command_approval_shows_the_command_and_its_output() {
+    let fixture = Fixture::new("command");
+    let (controls, mut events, task) = fixture.start();
+    let (_, approval) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::Approval { .. })
+    })
+    .await;
+    let ProviderEvent::Approval {
+        reference,
+        subject,
+        is_command,
+        ..
+    } = approval
+    else {
+        unreachable!()
+    };
+    assert!(is_command);
+    assert_eq!(subject, "echo hi");
+    controls
+        .send(ProviderControl::Answer {
+            reference,
+            option_id: "allow".into(),
+            permit: ResponsePermit::default(),
+        })
+        .unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    let (kind, command) = *work(&events, "tool-1").last().unwrap();
+    assert_eq!(*kind, ItemKind::CommandExecution);
+    assert_eq!(command.title, "echo hi");
+    assert_eq!(command.output, "hi\n");
+    assert_eq!(command.status, WorkStatus::Succeeded);
+    assert_eq!(replies(&events), ["The command printed hi."]);
+}
+
+#[tokio::test]
+async fn a_question_is_answered_with_the_chosen_option() {
+    let fixture = Fixture::new("question");
+    // Full access never answers a question for the user.
+    let (controls, mut events, task) = fixture.start_turn(full_access(), None);
+    let (_, question) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::Question { .. })
+    })
+    .await;
+    let ProviderEvent::Question {
+        reference,
+        questions,
+        ..
+    } = question
+    else {
+        unreachable!()
+    };
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0].prompt, "Which color?");
+    assert_eq!(
+        questions[0]
+            .options
+            .iter()
+            .map(|option| option.label.as_str())
+            .collect::<Vec<_>>(),
+        ["Red", "Blue"]
+    );
+    controls
+        .send(ProviderControl::AnswerQuestion {
+            reference: reference.clone(),
+            answers: vec![QuestionAnswer {
+                question_id: questions[0].id.clone(),
+                option_ids: vec![questions[0].options[1].id.clone()],
+                text: String::new(),
+            }],
+            permit: ResponsePermit::default(),
+        })
+        .unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(replies(&events), ["You chose color-blue."]);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::RequestResolved { reference: resolved } if *resolved == reference
+    )));
+    // A question is not tool work.
+    assert!(work(&events, "interaction_1").is_empty());
+    assert!(!fixture.violated());
+}
+
+#[tokio::test]
+async fn stop_during_a_pending_approval_cancels_and_never_allows() {
+    let fixture = Fixture::new("approval");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::Approval { .. })
+    })
+    .await;
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    assert!(!fixture.workspace().join("hello.txt").exists());
+    let received = fixture.received();
+    let cancel = received
+        .iter()
+        .position(|frame| frame["method"] == "session/cancel")
+        .expect("the cancel");
+    let response = &received[cancel + 1];
+    assert_eq!(response["id"], serde_json::json!("1"));
+    assert_eq!(
+        response["result"],
+        serde_json::json!({"outcome":{"outcome":"cancelled"}})
+    );
+    assert!(!fixture.violated());
+}
+
+#[tokio::test]
+async fn stop_during_a_running_command_settles_interrupted() {
+    let fixture = Fixture::new("stop-command");
+    let (controls, mut events, task) = fixture.start();
+    let (_, running) = until(&mut events, |event| {
+        matches!(event, ProviderEvent::ItemUpdated { reference, .. } if reference == "tool-1")
+    })
+    .await;
+    assert!(matches!(
+        running,
+        ProviderEvent::ItemUpdated { completed: false, item_kind: ItemKind::CommandExecution, work: Some(work), .. }
+            if work.title == "sleep 15" && work.status == WorkStatus::Running
+    ));
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    assert!(fixture.methods().contains(&"session/cancel".to_owned()));
+}
+
+#[tokio::test]
+async fn a_process_that_exits_without_a_result_fails_the_turn() {
+    let fixture = Fixture::new("exit-without-result");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    let Some(Outcome::Failed { message, detail }) = outcome(&events) else {
+        panic!("expected a failed Turn, got {:?}", outcome(&events));
+    };
+    assert_eq!(message, "Antigravity ended without a result");
+    assert!(detail.as_deref().unwrap().contains("fatal upstream error"));
+}
+
+#[tokio::test]
+async fn frames_outside_the_protocol_fail_the_turn() {
+    for (scenario, problem) in [
+        ("malformed", "Antigravity protocol: invalid JSON"),
+        ("oversized", "Antigravity protocol frame exceeds 8 MiB"),
+    ] {
+        let fixture = Fixture::new(scenario);
+        let (_controls, events, task) = fixture.start();
+        let (events, result) = finish(events, task).await;
+        let error = result.expect_err(scenario);
+        assert!(error.starts_with(problem), "{scenario}: {error}");
+        assert!(outcome(&events).is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_prompt_the_agent_refuses_fails_with_its_message() {
+    let fixture = Fixture::new("prompt-error");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(
+        outcome(&events),
+        Some(Outcome::Failed { message, .. }) if message == "Quota exhausted. Resets in 2 hours."
+    ));
+}
+
+#[tokio::test]
+async fn a_turn_with_no_output_says_so() {
+    let fixture = Fixture::new("silent");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ProviderEvent::ItemUpdated { item_kind: ItemKind::Notice, text, .. }
+            if text == "Antigravity completed without a reply."
+    )));
+}
+
+#[tokio::test]
+async fn a_saved_conversation_loads_without_replaying_its_history() {
+    let fixture = Fixture::new("text");
+    let (_controls, events, task) = fixture.start_turn(None, Some(SESSION.into()));
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Completed)));
+    assert_eq!(replies(&events), ["Resumed. Turn 1."]);
+    assert!(
+        !format!("{events:?}").contains("REPLAYED"),
+        "replayed history reached the Turn"
+    );
+    let methods = fixture.methods();
+    assert!(methods.contains(&"session/load".to_owned()));
+    assert!(!methods.contains(&"session/new".to_owned()));
+    let load = fixture
+        .received()
+        .into_iter()
+        .find(|frame| frame["method"] == "session/load")
+        .unwrap();
+    assert_eq!(load["params"]["sessionId"], SESSION);
+}
+
+#[tokio::test]
+async fn a_missing_conversation_fails_without_opening_a_new_one() {
+    let fixture = Fixture::new("missing-conversation");
+    let (_controls, events, task) = fixture.start_turn(None, Some("gone".into()));
+    let (events, result) = finish(events, task).await;
+    assert_eq!(
+        result,
+        Err("Antigravity could not reopen this conversation: Session not found: gone".into())
+    );
+    assert!(outcome(&events).is_none());
+    let methods = fixture.methods();
+    assert!(!methods.contains(&"session/new".to_owned()));
+    assert!(!methods.contains(&"session/prompt".to_owned()));
+}
+
+#[tokio::test]
+async fn a_launch_the_agent_cannot_serve_writes_no_prompt() {
+    for (scenario, problem) in [
+        ("old-protocol", "speaks protocol version 0"),
+        ("no-load-session", "cannot reopen saved conversations"),
+        (
+            "refused-setting",
+            "did not apply model: requested scripted-model",
+        ),
+    ] {
+        let fixture = Fixture::new(scenario);
+        let (_controls, events, task) = fixture.start();
+        let (_, result) = finish(events, task).await;
+        let error = result.expect_err(scenario);
+        assert!(error.contains(problem), "{scenario}: {error}");
+        assert!(
+            !fixture.methods().contains(&"session/prompt".to_owned()),
+            "{scenario} wrote a prompt"
+        );
+    }
+}
+
+#[tokio::test]
+async fn checks_read_the_version_and_catalog_without_a_conversation() {
+    let fixture = Fixture::new("text");
+    let availability = fixture
+        .provider
+        .inspect(fixture.workspace(), None)
+        .await
+        .unwrap();
+    assert_eq!(availability.version, "1.5.20");
+    assert_eq!(availability.compatibility, ProviderCompatibility::Supported);
+    assert_eq!(
+        availability
+            .models
+            .iter()
+            .map(|model| (
+                model.id.as_str(),
+                model.label.as_str(),
+                model.efforts.join(",")
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (
+                "scripted-model",
+                "Scripted Model",
+                "low,medium,high".to_string()
+            ),
+            ("gemini-4-neon", "Gemini 4 Neon", "high,xhigh".to_string())
+        ]
+    );
+    // No ACP process, so no conversation and no login.
+    assert_eq!(fixture.launches(), ["--version", "models"]);
+
+    let signed_out = Fixture::new("signed-out");
+    let error = signed_out
+        .provider
+        .inspect(signed_out.workspace(), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        "Antigravity did not list its models. Sign in to Antigravity in a terminal, then retry."
+    );
+
+    let old = Fixture::new("old-version");
+    let availability = old.provider.inspect(old.workspace(), None).await.unwrap();
+    assert!(matches!(
+        availability.compatibility,
+        ProviderCompatibility::Unsupported { .. }
+    ));
+    // An older release warns and still lists its models.
+    assert!(!availability.models.is_empty());
+}

@@ -89,8 +89,9 @@ different settings reuses the process.
 | Full access | Native mode stays `default`. The adapter answers each approval with the `allow_once` option itself, following T3 Code for the `agy` CLI. Questions still wait for the user. |
 | Plan (engine interaction mode only) | Native mode `plan`. The app offers no Plan control (D-60); a Session saved in Plan leaves it when any permission is chosen. |
 
-Antigravity's `auto` mode is not offered (open question 2). The adapter never
-answers with an `allow_always` option, so no permission rule is saved.
+Antigravity's `auto` mode is not offered (D-70). The adapter never answers with
+an `allow_always` option and never shows one, so no permission rule is saved.
+An approval offers Allow once and Deny, each only when the agent offered it.
 
 ## Entities
 
@@ -98,7 +99,9 @@ answers with an `allow_always` option, so no permission rule is saved.
   Session's provider conversation reference when the first prompt is accepted.
 - **Request:** an approval or question with its own app id. The adapter keeps
   the native JSON-RPC request id exactly as received; Antigravity sends string
-  ids. It also keeps the tool call id and the offered options.
+  ids. It also keeps the tool call id and the offered options. A question is
+  one prompt (the tool call's title) with one choice among the offered options
+  and no free text, following T3 Code.
 - **Turn model selection:** the base model value and thinking level from
   `configOptions`, and the mode. The thinking levels offered are those the
   agent lists after the model is selected.
@@ -109,7 +112,7 @@ answers with an `allow_always` option, so no permission rule is saved.
 | --- | --- |
 | Install | Search `PATH` and `~/.local/bin` for `agy`, or use the instance's configured path. |
 | Version | `agy --version` prints the bare version. 1.5.20 is the floor. |
-| Sign-in and models | `agy models`: a list proves access and gives the catalog. Model ids with a `-low`, `-medium`, `-high` or `-xhigh` suffix group under one base model with those thinking levels. No conversation is created. |
+| Sign-in and models | `agy models`: a list proves access and gives the catalog. Model ids with a `-low`, `-medium`, `-high` or `-xhigh` suffix group under one base model with those thinking levels. A model listed without a thinking level is not offered, because every Turn names one. No conversation is created. |
 
 Checks never start a Turn, write a transcript or start a login.
 
@@ -125,8 +128,9 @@ Checks never start a Turn, write a transcript or start a login.
 | Waiting | User answers and the response is written | Running | Response submitted once |
 | Running or Waiting | Stop | Stopping | `session/cancel` sent. Each pending request answered `cancelled` |
 | Stopping | Prompt result `cancelled` | Ready | Turn settles Interrupted |
-| Stopping | Deadline passes | Closing | Settle Interrupted, then end the process tree |
-| Running | Prompt result `end_turn`, `max_tokens`, `max_turn_requests` or `refusal` | Ready | Outcome and usage published |
+| Stopping | 10 seconds pass without the result | Closing | Settle Interrupted, then end the process tree |
+| Running | Prompt result `end_turn`, `max_tokens`, `max_turn_requests` or `refusal` | Ready | The Turn completes, as in T3 Code, and usage is published. A reason other than `end_turn` adds a notice naming it |
+| Running | Prompt answered with an error | Ready | The Turn fails with the agent's message |
 | Running | Protocol failure or process exit without a prompt result | Closing | Turn fails with the reason; Requests expire |
 | Closing | Owned process tree gone | Gone | Owned-runtime record removed |
 
@@ -139,12 +143,12 @@ replies. The adapter drops every update that arrives before the load reply.
 | --- | --- |
 | `agent_message_chunk` | Assistant text, streamed |
 | `agent_thought_chunk` | Reasoning |
-| `tool_call` / `tool_call_update` with kind `edit` | File change, with the `diff` content as the change |
+| `tool_call` / `tool_call_update` with kind `edit` | File change, with the `diff` content as the change: a block without old text shows the new file's body, any other a patch between its old and new text. Line numbers count from the start of the text the agent sent |
 | `tool_call` / `tool_call_update` with kind `execute` | Command, with its output from `rawOutput` |
 | Other tool calls | Tool activity, titled from `title` |
 | `plan` | Turn tasks under [Turn progress](turn-progress.md), shown in the composer tray (D-60) |
 | `usage_update {used, size}` | Latest context usage |
-| Prompt result `usage` | Turn usage |
+| Prompt result `usage` | Turn usage. Antigravity counts in Gemini's way (read from T3 Code): cached reads are added to input and thinking to output |
 | `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md) when that lands |
 | `config_option_update`, `session_info_update` | No item |
 
@@ -194,7 +198,10 @@ workspace with the real CLI.
 Usage limits (T3 reads the agent's quota groups), usage history, skills in the
 composer, provider-native subagent batches (see
 [provider subagents](provider-subagents.md)) and title generation follow the
-first slice, each under its own spec.
+first slice, each under its own spec. So do several Antigravity accounts (the
+first slice has the one installed CLI and its sign-in), provider updates from
+the app, and the terminal commands onboarding suggests for a missing or
+signed-out CLI.
 
 ## Differences from the reference
 

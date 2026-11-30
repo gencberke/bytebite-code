@@ -1,0 +1,438 @@
+//! Deterministic external peer for the Antigravity adapter; not an Antigravity implementation.
+//!
+//! It answers the three ways the adapter runs `agy`: `--version`, `models` and
+//! `acp` (Agent Client Protocol, JSON-RPC 2.0 lines on stdio). Message shapes
+//! follow the probes recorded in the Antigravity protocol findings; the
+//! scripted order and every failure are fixtures.
+//!
+//! Set `SPHYRNA_ANTIGRAVITY_SCENARIO` to what a prompt does: `text`,
+//! `fragmented`, `progress`, `approval`, `approval-number-id`, `command`,
+//! `question`, `stop-command`, `exit-without-result`, `malformed`,
+//! `oversized`, `prompt-error` or `silent`. Launch scenarios: `old-protocol`,
+//! `no-load-session`, `missing-conversation`, `refused-setting`, `signed-out`
+//! and `old-version`; their prompts answer like `text`.
+//!
+//! `SPHYRNA_ANTIGRAVITY_CONTROL_DIR` names an existing disposable directory.
+//! Every `acp` process appends its id to `acp-pids` there and every received
+//! line to `received`; a request answered with another id or an always-allow
+//! option creates `violation`. An allowed write creates `hello.txt` in the
+//! session's workspace.
+
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    fs::OpenOptions,
+    io::{self, Write},
+    path::PathBuf,
+    process::exit,
+    thread,
+    time::Duration,
+};
+
+const SESSION: &str = "scripted-session-1";
+const TOOL: &str = "tool-1";
+const REPLAYED: &str = "REPLAYED HISTORY";
+
+struct Peer {
+    scenario: String,
+    control: Option<PathBuf>,
+    cwd: PathBuf,
+    model: String,
+    thought_level: String,
+    mode: String,
+    loaded: bool,
+    prompts: u32,
+    input: io::Lines<io::StdinLock<'static>>,
+}
+
+fn main() {
+    let scenario = env::var("SPHYRNA_ANTIGRAVITY_SCENARIO").unwrap_or_else(|_| "text".into());
+    let args: Vec<String> = env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--version") => {
+            println!(
+                "{}",
+                if scenario == "old-version" {
+                    "1.4.0"
+                } else {
+                    "1.5.20"
+                }
+            );
+        }
+        Some("models") => {
+            eprintln!("Fetching available models...");
+            if scenario == "signed-out" {
+                eprintln!("Error: you are not signed in.");
+                exit(1);
+            }
+            print!(
+                "scripted-model-high\tScripted Model (High)\n\
+                 scripted-model-medium\tScripted Model (Medium)\n\
+                 scripted-model-low\tScripted Model (Low)\n\
+                 gemini-4-neon-high\tGemini 4 Neon (High)\n\
+                 gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n\
+                 gemini-pro-orchestrator\tOrchestrator (Carbon)\n"
+            );
+        }
+        Some("acp") => Peer {
+            scenario,
+            control: env::var_os("SPHYRNA_ANTIGRAVITY_CONTROL_DIR").map(PathBuf::from),
+            cwd: env::current_dir().unwrap(),
+            model: "gemini-4-neon".into(),
+            thought_level: "high".into(),
+            mode: "default".into(),
+            loaded: false,
+            prompts: 0,
+            input: io::stdin().lines(),
+        }
+        .serve(),
+        _ => {
+            eprintln!("usage: sphyrna-scripted-antigravity --version | models | acp");
+            exit(2);
+        }
+    }
+}
+
+fn send(frame: Value) {
+    let mut out = io::stdout().lock();
+    writeln!(out, "{frame}").unwrap();
+    out.flush().unwrap();
+}
+
+fn notify(update: Value) {
+    send(
+        json!({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":SESSION,"update":update}}),
+    );
+}
+
+fn reply(id: &Value, result: Value) {
+    send(json!({"jsonrpc":"2.0","id":id,"result":result}));
+}
+
+fn text(kind: &str, text: &str) -> Value {
+    json!({"sessionUpdate":kind,"content":{"type":"text","text":text}})
+}
+
+impl Peer {
+    /// The next frame from the app, or `None` at end of input.
+    fn receive(&mut self) -> Option<Value> {
+        let line = self.input.next()?.unwrap();
+        if let Some(control) = &self.control {
+            let mut log = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(control.join("received"))
+                .unwrap();
+            writeln!(log, "{line}").unwrap();
+        }
+        Some(serde_json::from_str(&line).expect("the app sends JSON lines"))
+    }
+
+    fn violation(&self, what: &str) -> ! {
+        if let Some(control) = &self.control {
+            fs::write(control.join("violation"), what).unwrap();
+        }
+        eprintln!("scripted Antigravity: {what}");
+        exit(3);
+    }
+
+    fn config_options(&self) -> Value {
+        let choices = |values: &[&str]| -> Value {
+            values
+                .iter()
+                .map(|value| json!({"value":value,"name":value}))
+                .collect()
+        };
+        json!([
+            {"id":"model","name":"Model","category":"model","type":"select",
+             "currentValue":self.model,
+             "options":[{"group":"all","name":"Models","options":choices(&["gemini-4-neon","scripted-model"])}]},
+            {"id":"thought_level","name":"Thinking","category":"thought_level","type":"select",
+             "currentValue":self.thought_level,"options":choices(&["low","medium","high","xhigh"])},
+            {"id":"mode","name":"Mode","category":"mode","type":"select",
+             "currentValue":self.mode,"options":choices(&["default","accept-edits","auto","plan"])}
+        ])
+    }
+
+    fn serve(mut self) {
+        if let Some(control) = &self.control {
+            let mut pids = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(control.join("acp-pids"))
+                .unwrap();
+            writeln!(pids, "{}", std::process::id()).unwrap();
+        }
+        while let Some(frame) = self.receive() {
+            let id = frame["id"].clone();
+            let params = &frame["params"];
+            match frame["method"].as_str() {
+                Some("initialize") => reply(
+                    &id,
+                    json!({
+                        "protocolVersion": if self.scenario == "old-protocol" { 0 } else { 1 },
+                        "agentCapabilities": {
+                            "loadSession": self.scenario != "no-load-session",
+                            "promptCapabilities": {"image":true,"audio":false,"embeddedContext":true}
+                        },
+                        "agentInfo": {"name":"Antigravity ACP Server","version":"1.5.20"},
+                        "authMethods": [{"id":"oauth-personal","name":"Personal"}]
+                    }),
+                ),
+                Some("session/new") => {
+                    self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
+                    // The agent talks before it answers; none of it belongs to a Turn.
+                    notify(
+                        json!({"sessionUpdate":"available_commands_update","availableCommands":[]}),
+                    );
+                    reply(
+                        &id,
+                        json!({"sessionId":SESSION,"configOptions":self.config_options()}),
+                    );
+                }
+                Some("session/load") => {
+                    if self.scenario == "missing-conversation" {
+                        send(json!({"jsonrpc":"2.0","id":id,"error":{
+                            "code":-32002,
+                            "message":format!("Session not found: {}", params["sessionId"].as_str().unwrap())
+                        }}));
+                        continue;
+                    }
+                    self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
+                    self.loaded = true;
+                    notify(text("user_message_chunk", "Hello"));
+                    notify(json!({"sessionUpdate":"tool_call","toolCallId":"old-tool",
+                                  "title":REPLAYED,"kind":"other","status":"completed"}));
+                    notify(text("agent_message_chunk", REPLAYED));
+                    reply(&id, json!({"configOptions":self.config_options()}));
+                }
+                Some("session/set_config_option") => {
+                    let value = params["value"].as_str().unwrap().to_owned();
+                    if self.scenario != "refused-setting" {
+                        match params["configId"].as_str() {
+                            Some("model") => self.model = value,
+                            Some("thought_level") => self.thought_level = value,
+                            Some("mode") => self.mode = value,
+                            other => self.violation(&format!("unknown setting {other:?}")),
+                        }
+                    }
+                    reply(&id, json!({"configOptions":self.config_options()}));
+                    notify(json!({"sessionUpdate":"config_option_update",
+                                  "configOptions":self.config_options()}));
+                }
+                Some("session/prompt") => self.prompt(&id),
+                // A cancel with no running prompt has nothing to stop.
+                Some("session/cancel") => {}
+                other => self.violation(&format!("unexpected frame {other:?}: {frame}")),
+            }
+        }
+    }
+
+    fn end(&self, id: &Value, stop_reason: &str) {
+        reply(
+            id,
+            json!({"stopReason":stop_reason,"usage":{
+                "inputTokens":100,"outputTokens":20,"cachedReadTokens":400,
+                "cachedWriteTokens":0,"thoughtTokens":50,"totalTokens":570
+            }}),
+        );
+    }
+
+    fn prompt(&mut self, id: &Value) {
+        self.prompts += 1;
+        match self.scenario.as_str() {
+            "fragmented" => {
+                // One frame across several writes, then two frames in one write.
+                let first = format!(
+                    "{}\n",
+                    json!({"jsonrpc":"2.0","method":"session/update","params":{
+                        "sessionId":SESSION,"update":text("agent_message_chunk","Hello, ")}})
+                );
+                let mut out = io::stdout().lock();
+                for piece in first.as_bytes().chunks(7) {
+                    out.write_all(piece).unwrap();
+                    out.flush().unwrap();
+                    thread::sleep(Duration::from_millis(2));
+                }
+                let rest = format!(
+                    "{}\n\n{}\n",
+                    json!({"jsonrpc":"2.0","method":"session/update","params":{
+                        "sessionId":SESSION,"update":text("agent_message_chunk","world.")}}),
+                    json!({"jsonrpc":"2.0","id":id,"result":{"stopReason":"end_turn"}})
+                );
+                out.write_all(rest.as_bytes()).unwrap();
+                out.flush().unwrap();
+            }
+            "progress" => {
+                notify(json!({"sessionUpdate":"usage_update","used":1200,"size":1048576}));
+                notify(json!({"sessionUpdate":"plan","entries":[
+                    {"content":"Read the notes","priority":"high","status":"completed"},
+                    {"content":"Write the file","priority":"medium","status":"in_progress"}]}));
+                notify(text("agent_thought_chunk", "Thinking it over."));
+                notify(json!({"sessionUpdate":"tool_call","toolCallId":"read-1",
+                              "title":"Read notes.md","kind":"read","status":"completed",
+                              "locations":[{"path":self.cwd.join("notes.md")}],
+                              "content":[{"type":"content","content":{"type":"text","text":"# Notes"}}]}));
+                notify(text("agent_message_chunk", "Done."));
+                notify(json!({"sessionUpdate":"session_info_update","title":"Scripted"}));
+                self.end(id, "end_turn");
+            }
+            "approval" => self.approval(id, json!("1")),
+            "approval-number-id" => self.approval(id, json!(7)),
+            "command" => {
+                let call = json!({"toolCallId":TOOL,"title":"Running run_command","kind":"execute",
+                                  "status":"pending","name":"run_command",
+                                  "rawInput":{"CommandLine":"echo hi","Cwd":self.cwd}});
+                let mut announced = call.clone();
+                announced["sessionUpdate"] = json!("tool_call");
+                notify(announced);
+                match self.ask(json!("2"), call, false) {
+                    Answer::Selected(option) if option == "allow" => {
+                        notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                                      "status":"completed",
+                                      "rawOutput":{"combinedOutput":"hi\n","exitCode":0}}));
+                        notify(text("agent_message_chunk", "The command printed hi."));
+                        self.end(id, "end_turn");
+                    }
+                    Answer::Selected(_) => {
+                        notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                                      "status":"failed","rawOutput":"user denied permission"}));
+                        notify(text("agent_message_chunk", "I did not run the command."));
+                        self.end(id, "end_turn");
+                    }
+                    Answer::Cancelled => self.end(id, "cancelled"),
+                }
+            }
+            "question" => {
+                let call = json!({"toolCallId":"interaction_1","title":"Which color?"});
+                let options = json!([
+                    {"optionId":"color-red","name":"Red","kind":"allow_once"},
+                    {"optionId":"color-blue","name":"Blue","kind":"allow_once"}]);
+                match self.ask_with(json!("q-1"), call, options) {
+                    Answer::Selected(option) => {
+                        notify(text("agent_message_chunk", &format!("You chose {option}.")));
+                        self.end(id, "end_turn");
+                    }
+                    Answer::Cancelled => self.end(id, "cancelled"),
+                }
+            }
+            "stop-command" => {
+                notify(json!({"sessionUpdate":"tool_call","toolCallId":TOOL,
+                              "title":"Running run_command","kind":"execute","status":"in_progress",
+                              "rawInput":{"CommandLine":"sleep 15"}}));
+                loop {
+                    let Some(frame) = self.receive() else { return };
+                    if frame["method"] == "session/cancel" {
+                        break;
+                    }
+                }
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"failed","rawOutput":"cancelled"}));
+                self.end(id, "cancelled");
+            }
+            "exit-without-result" => {
+                notify(text("agent_message_chunk", "Partial"));
+                eprintln!("scripted Antigravity: fatal upstream error");
+                exit(1);
+            }
+            "malformed" => {
+                println!("this line is not JSON");
+                io::stdout().flush().unwrap();
+            }
+            "oversized" => {
+                let mut out = io::stdout().lock();
+                out.write_all(&vec![b'x'; 8 * 1024 * 1024 + 1]).unwrap();
+                out.write_all(b"\n").unwrap();
+                out.flush().unwrap();
+            }
+            "prompt-error" => send(json!({"jsonrpc":"2.0","id":id,"error":{
+                "code":-32000,"message":"Quota exhausted. Resets in 2 hours."}})),
+            "silent" => self.end(id, "end_turn"),
+            _ => {
+                notify(text(
+                    "agent_message_chunk",
+                    if self.loaded { "Resumed. " } else { "Hello, " },
+                ));
+                notify(text(
+                    "agent_message_chunk",
+                    &format!("Turn {}.", self.prompts),
+                ));
+                self.end(id, "end_turn");
+            }
+        }
+    }
+
+    fn approval(&mut self, id: &Value, request_id: Value) {
+        let path = self.cwd.join("hello.txt");
+        let call = json!({"toolCallId":TOOL,"title":"Write hello.txt","kind":"edit",
+                          "status":"pending","name":"write_file",
+                          "locations":[{"path":path}],
+                          "content":[{"type":"diff","path":path,"newText":"hi\n"}]});
+        let mut announced = call.clone();
+        announced["sessionUpdate"] = json!("tool_call");
+        notify(announced);
+        match self.ask(request_id, call, true) {
+            Answer::Selected(option) if option == "allow" => {
+                fs::write(&path, "hi\n").unwrap();
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"completed",
+                              "content":[{"type":"diff","path":path,"newText":"hi\n"}]}));
+                notify(text("agent_message_chunk", "Wrote hello.txt."));
+                self.end(id, "end_turn");
+            }
+            Answer::Selected(option) if option == "deny" => {
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"failed","rawOutput":"user denied permission"}));
+                notify(text("agent_message_chunk", "I did not write the file."));
+                self.end(id, "end_turn");
+            }
+            Answer::Selected(option) => self.violation(&format!("selected {option}")),
+            Answer::Cancelled => {
+                notify(json!({"sessionUpdate":"tool_call_update","toolCallId":TOOL,
+                              "status":"failed","rawOutput":"user denied permission"}));
+                self.end(id, "cancelled");
+            }
+        }
+    }
+
+    fn ask(&mut self, request_id: Value, call: Value, with_always: bool) -> Answer {
+        let mut options = vec![];
+        if with_always {
+            options.push(
+                json!({"optionId":"allow_always","name":"Always allow","kind":"allow_always"}),
+            );
+        }
+        options.push(json!({"optionId":"allow","name":"Allow","kind":"allow_once"}));
+        options.push(json!({"optionId":"deny","name":"Deny","kind":"reject_once"}));
+        self.ask_with(request_id, call, Value::Array(options))
+    }
+
+    /// Send a permission request and wait for its response. A cancel may come
+    /// before it; the response must carry the request's id unchanged.
+    fn ask_with(&mut self, request_id: Value, call: Value, options: Value) -> Answer {
+        send(
+            json!({"jsonrpc":"2.0","id":request_id,"method":"session/request_permission",
+                    "params":{"sessionId":SESSION,"toolCall":call,"options":options}}),
+        );
+        loop {
+            let Some(frame) = self.receive() else { exit(0) };
+            if frame["method"] == "session/cancel" {
+                continue;
+            }
+            if frame.get("method").is_some() || frame["id"] != request_id {
+                self.violation(&format!("expected the response to {request_id}: {frame}"));
+            }
+            let outcome = &frame["result"]["outcome"];
+            return match outcome["outcome"].as_str() {
+                Some("selected") => Answer::Selected(outcome["optionId"].as_str().unwrap().into()),
+                Some("cancelled") => Answer::Cancelled,
+                _ => self.violation(&format!("invalid permission response: {frame}")),
+            };
+        }
+    }
+}
+
+enum Answer {
+    Selected(String),
+    Cancelled,
+}

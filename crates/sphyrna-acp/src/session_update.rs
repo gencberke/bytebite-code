@@ -1,0 +1,240 @@
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+
+/// One `session/update` notification, reduced to what a transcript needs.
+#[derive(Debug, PartialEq)]
+pub enum SessionUpdate<'a> {
+    /// A piece of the agent's reply. Chunks of one message share `message_id`
+    /// when the agent sends one.
+    MessageChunk {
+        text: &'a str,
+        message_id: Option<&'a str>,
+    },
+    /// A piece of the agent's reasoning.
+    ThoughtChunk {
+        text: &'a str,
+        message_id: Option<&'a str>,
+    },
+    /// A tool call was announced or changed. A change carries only the fields
+    /// that changed; `ToolCalls` keeps the whole call.
+    ToolCall {
+        id: &'a str,
+        fields: &'a Value,
+    },
+    Plan(Vec<PlanEntry<'a>>),
+    /// Tokens in the context window and the window's size.
+    Usage {
+        used: u64,
+        size: u64,
+    },
+    /// An update this client gives no meaning to, by its `sessionUpdate` name.
+    Other(&'a str),
+}
+
+#[derive(Debug, PartialEq)]
+pub struct PlanEntry<'a> {
+    pub content: &'a str,
+    /// `pending`, `in_progress` or `completed`.
+    pub status: &'a str,
+}
+
+/// Read the params of a `session/update` notification: the session it belongs
+/// to and the update.
+pub fn session_update(params: &Value) -> Result<(&str, SessionUpdate<'_>), &'static str> {
+    let session = params["sessionId"]
+        .as_str()
+        .ok_or("session update names no session")?;
+    let update = &params["update"];
+    let kind = update["sessionUpdate"]
+        .as_str()
+        .ok_or("session update has no kind")?;
+    let chunk = || {
+        let content = &update["content"];
+        (content["type"] == "text")
+            .then(|| content["text"].as_str())
+            .flatten()
+            .map(|text| (text, update["messageId"].as_str()))
+    };
+    let update = match kind {
+        "agent_message_chunk" => match chunk() {
+            Some((text, message_id)) => SessionUpdate::MessageChunk { text, message_id },
+            None => SessionUpdate::Other(kind),
+        },
+        "agent_thought_chunk" => match chunk() {
+            Some((text, message_id)) => SessionUpdate::ThoughtChunk { text, message_id },
+            None => SessionUpdate::Other(kind),
+        },
+        "tool_call" | "tool_call_update" => SessionUpdate::ToolCall {
+            id: update["toolCallId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or("tool call has no id")?,
+            fields: update,
+        },
+        "plan" => SessionUpdate::Plan(
+            update["entries"]
+                .as_array()
+                .ok_or("plan has no entries")?
+                .iter()
+                .map(|entry| {
+                    Ok(PlanEntry {
+                        content: entry["content"]
+                            .as_str()
+                            .ok_or("plan entry has no content")?,
+                        status: entry["status"].as_str().ok_or("plan entry has no status")?,
+                    })
+                })
+                .collect::<Result<_, &'static str>>()?,
+        ),
+        "usage_update" => match (update["used"].as_u64(), update["size"].as_u64()) {
+            (Some(used), Some(size)) => SessionUpdate::Usage { used, size },
+            _ => SessionUpdate::Other(kind),
+        },
+        _ => SessionUpdate::Other(kind),
+    };
+    Ok((session, update))
+}
+
+/// The tool calls of one prompt, each kept whole across its partial changes.
+#[derive(Default)]
+pub struct ToolCalls(HashMap<String, ToolCall>);
+
+/// Everything the agent has reported about one tool call so far, including
+/// fields outside the protocol that an agent adds.
+#[derive(Clone, Debug)]
+pub struct ToolCall(Value);
+
+impl Default for ToolCall {
+    fn default() -> Self {
+        Self(Value::Object(Map::new()))
+    }
+}
+
+impl ToolCalls {
+    /// Apply an announcement or a change and return the whole call.
+    pub fn merge(&mut self, id: &str, fields: &Value) -> &ToolCall {
+        let call = self.0.entry(id.into()).or_default();
+        if let (Value::Object(known), Some(fields)) = (&mut call.0, fields.as_object()) {
+            for (name, value) in fields {
+                if !value.is_null() {
+                    known.insert(name.clone(), value.clone());
+                }
+            }
+        }
+        call
+    }
+
+    pub fn get(&self, id: &str) -> Option<&ToolCall> {
+        self.0.get(id)
+    }
+
+    /// Forget a call that reached its end.
+    pub fn remove(&mut self, id: &str) -> Option<ToolCall> {
+        self.0.remove(id)
+    }
+}
+
+impl ToolCall {
+    /// The call as one object of the fields reported so far.
+    pub fn fields(&self) -> &Value {
+        &self.0
+    }
+    pub fn field(&self, name: &str) -> &Value {
+        &self.0[name]
+    }
+    pub fn title(&self) -> &str {
+        self.field("title").as_str().unwrap_or("")
+    }
+    /// `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`
+    /// or `other`; empty until the agent says.
+    pub fn kind(&self) -> &str {
+        self.field("kind").as_str().unwrap_or("")
+    }
+    /// `pending`, `in_progress`, `completed` or `failed`; a call announced
+    /// without a status is pending.
+    pub fn status(&self) -> &str {
+        self.field("status").as_str().unwrap_or("pending")
+    }
+    pub fn ended(&self) -> bool {
+        matches!(self.status(), "completed" | "failed")
+    }
+    pub fn content(&self) -> &[Value] {
+        self.field("content")
+            .as_array()
+            .map_or(&[], |content| content.as_slice())
+    }
+    pub fn locations(&self) -> &[Value] {
+        self.field("locations")
+            .as_array()
+            .map_or(&[], |locations| locations.as_slice())
+    }
+    pub fn raw_input(&self) -> &Value {
+        self.field("rawInput")
+    }
+    pub fn raw_output(&self) -> &Value {
+        self.field("rawOutput")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_tool_call_change_keeps_the_fields_it_does_not_mention() {
+        let mut calls = ToolCalls::default();
+        calls.merge(
+            "t1",
+            &json!({"sessionUpdate":"tool_call","toolCallId":"t1","title":"Write a.txt",
+                    "kind":"edit","rawInput":{"path":"a.txt"},"name":"write_file"}),
+        );
+        let call = calls.merge(
+            "t1",
+            &json!({"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed",
+                    "title":null,"content":[{"type":"diff","path":"a.txt","newText":"hi"}]}),
+        );
+        assert_eq!(call.title(), "Write a.txt");
+        assert_eq!(call.kind(), "edit");
+        assert_eq!(call.status(), "completed");
+        assert!(call.ended());
+        assert_eq!(call.raw_input()["path"], "a.txt");
+        assert_eq!(call.field("name"), "write_file");
+        assert_eq!(call.content().len(), 1);
+    }
+
+    #[test]
+    fn updates_are_read_by_kind() {
+        let read = |update: Value| {
+            let params = json!({"sessionId": "s1", "update": update});
+            session_update(&params).map(|(session, update)| {
+                assert_eq!(session, "s1");
+                format!("{update:?}")
+            })
+        };
+        assert_eq!(
+            read(
+                json!({"sessionUpdate":"agent_message_chunk","messageId":"m1",
+                        "content":{"type":"text","text":"Hi"}})
+            )
+            .unwrap(),
+            r#"MessageChunk { text: "Hi", message_id: Some("m1") }"#
+        );
+        assert_eq!(
+            read(json!({"sessionUpdate":"usage_update","used":12,"size":100})).unwrap(),
+            "Usage { used: 12, size: 100 }"
+        );
+        assert_eq!(
+            read(json!({"sessionUpdate":"plan","entries":[
+                {"content":"One","priority":"high","status":"in_progress"}]}))
+            .unwrap(),
+            r#"Plan([PlanEntry { content: "One", status: "in_progress" }])"#
+        );
+        assert_eq!(
+            read(json!({"sessionUpdate":"session_info_update","title":"T"})).unwrap(),
+            r#"Other("session_info_update")"#
+        );
+        assert!(read(json!({"sessionUpdate":"tool_call"})).is_err());
+        assert!(session_update(&json!({"update":{"sessionUpdate":"plan"}})).is_err());
+    }
+}

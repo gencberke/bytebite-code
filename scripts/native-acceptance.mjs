@@ -60,6 +60,7 @@ if (selectedCase?.startsWith('N') && !process.argv.includes('--foundation')) pro
 if (/^C\d/.test(selectedCase ?? '') && !process.argv.includes('--codex') && !process.argv.includes('--live'))
   process.argv.push('--codex')
 if (/^H\d/.test(selectedCase ?? '') && !process.argv.includes('--history')) process.argv.push('--history')
+if (/^AG\d/.test(selectedCase ?? '') && !process.argv.includes('--antigravity')) process.argv.push('--antigravity')
 
 if (!process.argv.includes('--runner')) {
   const run = resolve('artifacts/native', new Date().toISOString().replaceAll(':', '-'))
@@ -97,23 +98,25 @@ if (!process.argv.includes('--runner')) {
                 ? process.argv.includes('--live')
                   ? 'live-claude'
                   : 'claude'
-                : process.argv.includes('--paged-history')
-                  ? 'paged-history'
-                  : process.argv.includes('--ui-parity')
-                    ? 'ui-parity'
-                    : process.argv.includes('--ui-focus')
-                      ? 'ui-focus'
-                      : process.argv.includes('--projects')
-                        ? 'projects'
-                        : process.argv.includes('--continuation')
-                          ? 'continuation'
-                          : process.argv.includes('--foundation')
-                            ? 'foundation'
-                            : process.argv.includes('--live')
-                              ? 'live-codex'
-                              : process.argv.includes('--codex')
-                                ? 'codex'
-                                : 'deterministic'
+                : process.argv.includes('--antigravity')
+                  ? 'antigravity'
+                  : process.argv.includes('--paged-history')
+                    ? 'paged-history'
+                    : process.argv.includes('--ui-parity')
+                      ? 'ui-parity'
+                      : process.argv.includes('--ui-focus')
+                        ? 'ui-focus'
+                        : process.argv.includes('--projects')
+                          ? 'projects'
+                          : process.argv.includes('--continuation')
+                            ? 'continuation'
+                            : process.argv.includes('--foundation')
+                              ? 'foundation'
+                              : process.argv.includes('--live')
+                                ? 'live-codex'
+                                : process.argv.includes('--codex')
+                                  ? 'codex'
+                                  : 'deterministic'
       },
       null,
       2
@@ -208,7 +211,7 @@ if (!process.argv.includes('--runner')) {
     }
     await writeFile(join(run, 'staging.json'), JSON.stringify(stage, null, 2))
     console.log(
-      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--holistic') ? 'holistic journeys' : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL7' : 'CS1–CS10') : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5 and N7' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C7' : 'C1–C7, H1–H5, N1–N5, N7, PH1–PH9, T1–T8, PJ1–PJ6, controls, M1 closeout, CS1–CS10, WM and test-adapter A2/A5'} in native WebKit`
+      `Running ${process.argv.includes('--case') ? process.argv[process.argv.indexOf('--case') + 1] : process.argv.includes('--holistic') ? 'holistic journeys' : process.argv.includes('--work-modes') ? (process.argv.includes('--live') ? 'WML-Codex and WML-Claude' : 'WM-Codex and WM-Claude') : process.argv.includes('--claude') ? (process.argv.includes('--live') ? 'CL1–CL7' : 'CS1–CS10') : process.argv.includes('--antigravity') ? 'AG1' : process.argv.includes('--paged-history') ? 'PH1–PH9 native cases' : process.argv.includes('--projects') ? 'PJ1–PJ6 and migration' : process.argv.includes('--continuation') ? (process.argv.includes('--live') ? 'LT1–LT2' : 'T1–T8') : process.argv.includes('--ui-parity') ? 'UI parity captures' : process.argv.includes('--ui-focus') ? 'F1–F6' : process.argv.includes('--foundation') ? 'N1–N5 and N7' : process.argv.includes('--history') ? (process.argv.includes('--live') ? 'H6' : 'H1–H5') : process.argv.includes('--live') ? 'L1–L4' : process.argv.includes('--codex') ? 'C1–C7' : 'C1–C7, H1–H5, N1–N5, N7, PH1–PH9, T1–T8, PJ1–PJ6, controls, M1 closeout, CS1–CS10, AG1, WM and test-adapter A2/A5'} in native WebKit`
     )
     result = spawnSync(
       process.execPath,
@@ -224,6 +227,7 @@ if (!process.argv.includes('--runner')) {
         ...(process.argv.includes('--work-modes') ? ['--work-modes'] : []),
         ...(process.argv.includes('--holistic') ? ['--holistic'] : []),
         ...(process.argv.includes('--claude') ? ['--claude'] : []),
+        ...(process.argv.includes('--antigravity') ? ['--antigravity'] : []),
         ...(process.argv.includes('--history') ? ['--history'] : []),
         ...(process.argv.includes('--foundation') ? ['--foundation'] : []),
         ...(process.argv.includes('--continuation') ? ['--continuation'] : []),
@@ -362,6 +366,12 @@ try {
       status: 'passed',
       results: 'claude/results.json'
     })
+  } else if (process.argv.includes('--antigravity')) {
+    const { runAntigravityAcceptance } = await import('../tests/native/antigravity-sessions.mjs')
+    const directory = join(run, 'antigravity')
+    await mkdir(directory, { recursive: true })
+    await runAntigravityAcceptance({ service, binary, run: directory, only: selectedCase })
+    results.push({ suite: 'antigravity', status: 'passed', results: 'antigravity/results.json' })
   } else if (process.argv.includes('--paged-history')) {
     const { runPagedHistoryAcceptance } = await import('../tests/native/ui-parity.mjs')
     await runPagedHistoryAcceptance({ service, binary, run: join(run, 'paged-history'), only: selectedCase })
@@ -499,6 +509,11 @@ try {
         const { runClaudeAcceptance } = await import('../tests/native/claude-sessions.mjs')
         await mkdir(directory, { recursive: true })
         await runClaudeAcceptance({ service, binary, run: directory })
+      })
+      suite('antigravity', async (directory) => {
+        const { runAntigravityAcceptance } = await import('../tests/native/antigravity-sessions.mjs')
+        await mkdir(directory, { recursive: true })
+        await runAntigravityAcceptance({ service, binary, run: directory })
       })
       // Work modes drive their menus in a hidden window; the other suites need a visible one.
       suite(

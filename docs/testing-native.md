@@ -387,6 +387,7 @@ Run from the repository root:
 | `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
 | `pnpm test:native --projects` | Project and session cases PJ1–PJ6, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
 | `pnpm test:native --claude` | Scripted Claude cases CS1–CS10, which run without a live model; `--claude --live` runs CL1–CL7 against installed Claude. |
+| `pnpm test:native --antigravity` | Scripted Antigravity case AG1 (GEN-287): Antigravity chosen in the model picker, an edit approval answered Allow once and the completed Turn. No live cases yet. |
 | `pnpm test:native --work-modes` | Scripted WM-Codex and WM-Claude; `--live` runs WML-Codex, WML-Claude and, by `--case`, WML-Claude-restrictions. |
 | `pnpm test:native --paged-history` | Paged-history cases PH1–PH9. No live cases. |
 | `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |
@@ -619,7 +620,7 @@ run. Compare those hashes with the identity record to tie a measurement to its b
 To run acceptance against a specific retained release build, use
 `pnpm test:native --built --release --stage <root> …`, where `<root>` contains
 `identity.json` and `bin/` from `pnpm native:build --release --stage`. The runner
-checks all five executable names and hashes, verifies its private run copies,
+checks all six executable names and hashes, verifies its private run copies,
 and records the selected build identity in `staging.json`. Measurement stages
 and files that differ from their recorded hashes are refused. Without `--stage`,
 `--built --release` continues to use `target/release`.

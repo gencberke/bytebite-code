@@ -1,0 +1,19 @@
+[package]
+name = "sphyrna-antigravity"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+base64 = "0.22"
+serde_json.workspace = true
+tokio.workspace = true
+sphyrna-acp = { path = "../sphyrna-acp" }
+sphyrna-contracts = { path = "../sphyrna-contracts" }
+sphyrna-provider = { path = "../sphyrna-provider" }
+sphyrna-runtime = { path = "../sphyrna-runtime" }
+
+[dev-dependencies]
+sphyrna-engine = { path = "../sphyrna-engine", features = ["diagnostics"] }
+tempfile = "3"
+uuid.workspace = true

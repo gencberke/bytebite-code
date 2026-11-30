@@ -1,0 +1,129 @@
+use sphyrna_contracts::ModelInfo;
+
+/// Thinking levels in the order they are offered.
+const LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+
+/// Read the `agy models` listing: one `id<TAB>name` line per model and thinking
+/// level. Ids ending in a thinking level group under their base model, which
+/// is the value the agent's `model` setting takes. A model listed without a
+/// thinking level is left out: every Turn names one.
+pub(crate) fn models(listing: &str) -> Result<Vec<ModelInfo>, String> {
+    let mut models: Vec<ModelInfo> = vec![];
+    for line in listing.lines() {
+        let Some((id, name)) = line.split_once('\t') else {
+            continue;
+        };
+        let (id, name) = (id.trim(), name.trim());
+        let Some((base, level)) = id
+            .rsplit_once('-')
+            .filter(|(base, level)| !base.is_empty() && LEVELS.contains(level))
+        else {
+            continue;
+        };
+        match models.iter_mut().find(|model| model.id == base) {
+            Some(model) => {
+                if !model.efforts.iter().any(|known| known == level) {
+                    model.efforts.push(level.into());
+                }
+            }
+            None => models.push(ModelInfo {
+                id: base.into(),
+                label: base_name(name).into(),
+                efforts: vec![level.into()],
+                default_effort: String::new(),
+                is_default: false,
+            }),
+        }
+    }
+    if models.len() > 1000 {
+        return Err("Antigravity model catalog is invalid".into());
+    }
+    for model in &mut models {
+        model
+            .efforts
+            .sort_by_key(|effort| LEVELS.iter().position(|level| level == effort));
+        model.default_effort = if model.efforts.iter().any(|effort| effort == "medium") {
+            "medium".into()
+        } else {
+            model.efforts[0].clone()
+        };
+    }
+    // The listing has no default marker; the CLI's first model leads.
+    match models.first_mut() {
+        Some(first) => first.is_default = true,
+        None => return Err("Antigravity lists no model with a thinking level".into()),
+    }
+    Ok(models)
+}
+
+/// "Gemini 4 Neon (High)" names the model "Gemini 4 Neon".
+fn base_name(name: &str) -> &str {
+    match name.rsplit_once(" (") {
+        Some((base, level)) if level.ends_with(')') && !base.trim().is_empty() => base.trim(),
+        _ => name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thinking_levels_group_under_their_base_model() {
+        // Lines as `agy models` 1.5.20 prints them.
+        let listing = "gemini-4-neon-high\tGemini 4 Neon (High)\n\
+            gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n\
+            gemini-4-neon-medium\tGemini 4 Neon (Medium)\n\
+            gemini-4-neon-low\tGemini 4 Neon (Low)\n\
+            gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n\
+            gemini-pro-orchestrator\tOrchestrator (Carbon)\n\
+            gemini-3.8-flash-high\tGemini 3.8 Flash (High)\n\
+            gemini-3.8-flash-low\tGemini 3.8 Flash (Low)\n\
+            gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n";
+        let models = models(listing).unwrap();
+        let summary: Vec<_> = models
+            .iter()
+            .map(|model| {
+                (
+                    model.id.as_str(),
+                    model.label.as_str(),
+                    model.efforts.join(","),
+                    model.default_effort.as_str(),
+                    model.is_default,
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (
+                    "gemini-4-neon",
+                    "Gemini 4 Neon",
+                    "low,medium,high,xhigh".to_string(),
+                    "medium",
+                    true
+                ),
+                (
+                    "gemini-3.8-flash",
+                    "Gemini 3.8 Flash",
+                    "low,high".to_string(),
+                    "low",
+                    false
+                ),
+                (
+                    "gpt-oss-120b",
+                    "GPT-OSS 120B",
+                    "medium".to_string(),
+                    "medium",
+                    false
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_listing_without_a_usable_model_is_refused() {
+        assert!(models("Fetching available models...\n").is_err());
+        assert!(models("gemini-pro-orchestrator\tOrchestrator (Carbon)\n").is_err());
+    }
+}

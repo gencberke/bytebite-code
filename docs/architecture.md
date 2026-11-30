@@ -331,11 +331,12 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `sphyrna-queue` | Input-only queue command and queued-head proposals; no engine, SQL or provider access. | contracts |
 | `sphyrna-checkpoint` | Standalone Git capture foundation and a separate bounded read-only current-workspace query. | contracts |
 | `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | provider |
-| adapter crates | `sphyrna-codex` and `sphyrna-claude`: provider protocol and policy translation. | contracts, provider, runtime |
+| `sphyrna-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates and permission requests. It names no agent. | provider, runtime |
+| adapter crates | `sphyrna-codex`, `sphyrna-claude` and `sphyrna-antigravity`: provider protocol and policy translation. The Antigravity adapter also uses `sphyrna-acp`. | contracts, provider, runtime |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
-Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, and adapters never depend on the engine. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host registers the built-in Codex and Claude adapters and supplies the
-factory for named profiles. The engine owns profile revisions and binds each Session to
+Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, and adapters never depend on the engine. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host registers the built-in Codex, Claude and Antigravity adapters and supplies the
+factory for named profiles, which exist for Codex and Claude. The engine owns profile revisions and binds each Session to
 its provider instance and native configuration directory. The runtime passes the selected
 profile's home to each child and uses the same resolved executable search path for
 provider discovery and launch. See [provider registry](specs/provider-registry.md) and
@@ -487,6 +488,29 @@ its public entry and the modules listed after it.
 | `usage_history` | Token use from Claude Code transcripts under `projects` |
 | `attached_input` | Claude's content blocks for attachments |
 
+**`sphyrna-acp`** (the Agent Client Protocol client; no agent's names)
+
+| Module | Owns |
+| --- | --- |
+| `connection` | `Connection`: the owned agent process, JSON-RPC requests, replies, notifications and agent requests with their ids kept as sent, idle output and process exit |
+| `session` | `initialize`, opening and loading a session, acknowledged settings, the prompt and its cancel |
+| `session_update` | Reading `session/update` notifications and keeping each tool call whole across partial changes |
+| `permission` | Reading `session/request_permission` and building its responses |
+
+**`sphyrna-antigravity`** (the Antigravity adapter, `AntigravityProvider`)
+
+| Module | Owns |
+| --- | --- |
+| `lib.rs` | `AntigravityProvider`, its checks, and the attached runtime with its conversation and settings |
+| `turn` | One prompt: streamed replies and reasoning, tool calls, tasks, usage, Requests and Stop |
+| `request` | Approvals and questions from permission requests, and their native answers |
+| `tool_item` | Tool calls as command, file change and tool work |
+| `edit_patch` | A patch between an edit's old and new text |
+| `catalog` | The model catalog from `agy models` |
+| `permission_mode` | The app's permission modes and Antigravity's `mode` setting |
+| `compatibility` | Antigravity's version policy |
+| `attached_input` | Prompt content blocks for attachments |
+
 **`sphyrna-provider-test-support`** (test providers)
 
 | Module | Owns |
@@ -496,6 +520,7 @@ its public entry and the modules listed after it.
 | `liveness` | Shared process-liveness probes for test assertions |
 | `bin/sphyrna-fake-provider` | The scripted fake provider |
 | `bin/sphyrna-scripted-claude` | A scripted Claude peer for tests |
+| `bin/sphyrna-scripted-antigravity` | A scripted Antigravity peer for tests: `--version`, `models` and the ACP server |
 
 **`sphyrna-checkpoint`** (Git snapshots and workspace Changes reads; not connected to Turns)
 

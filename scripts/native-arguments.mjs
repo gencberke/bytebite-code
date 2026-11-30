@@ -7,6 +7,7 @@ export const NATIVE_SWITCHES = [
   '--live',
   '--codex',
   '--claude',
+  '--antigravity',
   '--history',
   '--foundation',
   '--continuation',

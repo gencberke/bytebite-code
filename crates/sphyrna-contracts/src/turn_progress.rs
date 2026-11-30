@@ -75,6 +75,7 @@ pub enum TurnUsageSource {
     CodexThreadCounters,
     ClaudeResult,
     ClaudeAssistantReports,
+    AntigravityPromptResult,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]

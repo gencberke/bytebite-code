@@ -1,0 +1,10 @@
+[package]
+name = "sphyrna-acp"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tokio.workspace = true
+sphyrna-provider = { path = "../sphyrna-provider" }
+sphyrna-runtime = { path = "../sphyrna-runtime" }

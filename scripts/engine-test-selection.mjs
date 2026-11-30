@@ -5,6 +5,8 @@ export const engineTestPackages = [
   'sphyrna-queue',
   'sphyrna-codex',
   'sphyrna-claude',
+  'sphyrna-acp',
+  'sphyrna-antigravity',
   'sphyrna-runtime',
   'sphyrna-provider-test-support'
 ]

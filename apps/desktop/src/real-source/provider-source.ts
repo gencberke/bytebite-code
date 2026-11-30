@@ -20,7 +20,12 @@ import type {
 
 type Submit = (command: Command) => Promise<CommandReceipt>
 
-function config(input: ProviderInput): ProviderProfileConfig {
+/** Named accounts exist for Codex and Claude; Antigravity runs as its one installed CLI. */
+type ProfileInput = ProviderInput & { provider: 'Codex' | 'Claude' }
+const hasProfiles = (input: ProviderInput): input is ProfileInput => input.provider !== 'Antigravity'
+const noProfiles = 'Antigravity accounts cannot be added yet.'
+
+function config(input: ProfileInput): ProviderProfileConfig {
   return {
     driver: input.provider === 'Codex' ? 'codex' : 'claude',
     displayName: input.name,
@@ -36,7 +41,9 @@ function checkFailure(reason: string): ProviderStatus {
     reason.startsWith('Codex is not available in PATH') ||
     reason.startsWith('Codex is not available. Install Codex') ||
     reason.startsWith('Claude Code is not available in PATH') ||
-    reason.startsWith('Claude Code is not available at ')
+    reason.startsWith('Claude Code is not available at ') ||
+    reason.startsWith('Antigravity is not available in PATH') ||
+    reason.startsWith('Antigravity is not available at ')
   )
     return 'missing'
   return 'failed'
@@ -44,7 +51,7 @@ function checkFailure(reason: string): ProviderStatus {
 
 function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile): ProviderInstance | undefined {
   const provider = profile ? (profile.driver === 'codex' ? 'Codex' : 'Claude') : check?.provider
-  if (provider !== 'Codex' && provider !== 'Claude') return undefined
+  if (provider !== 'Codex' && provider !== 'Claude' && provider !== 'Antigravity') return undefined
   const availability = check?.availability
   const compatibility = availability?.compatibility
   const lastCatalog = check?.lastSuccessfulCatalog
@@ -192,23 +199,26 @@ export class RealProviders implements ProviderSource {
   }
   async create(input: ProviderInput, commandId: string) {
     if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
+    if (!hasProfiles(input)) return this.refused(commandId, noProfiles)
     return this.submit({ kind: 'addProviderProfile', commandId, config: config(input) })
   }
   async edit(instanceId: string, patch: Partial<ProviderInput>, commandId: string, target?: ProfileRevision) {
     const current = this.state.instances.find((entry) => entry.id === instanceId)
     if (this.closed || !current?.profile || !target || current.profile.id !== target.id)
       return this.refused(commandId, 'Provider profile changed or is unavailable. Reopen it and try again.')
+    const input = {
+      provider: patch.provider ?? current.provider,
+      name: patch.name ?? current.name,
+      command: patch.command ?? current.profile.executablePath ?? '',
+      configDirectory: patch.configDirectory ?? current.configDirectory
+    }
+    if (!hasProfiles(input)) return this.refused(commandId, noProfiles)
     return this.submit({
       kind: 'editProviderProfile',
       commandId,
       profileId: target.id,
       expectedRevision: target.revision,
-      config: config({
-        provider: patch.provider ?? current.provider,
-        name: patch.name ?? current.name,
-        command: patch.command ?? current.profile.executablePath ?? '',
-        configDirectory: patch.configDirectory ?? current.configDirectory
-      })
+      config: config(input)
     })
   }
   async remove(instanceId: string, commandId: string, target?: ProfileRevision) {

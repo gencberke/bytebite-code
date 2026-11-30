@@ -90,7 +90,8 @@ const expectedExecutables = [
   'sphyrna-fake-provider',
   'bytebite-code-launcher',
   'sphyrna-scripted-codex',
-  'sphyrna-scripted-claude'
+  'sphyrna-scripted-claude',
+  'sphyrna-scripted-antigravity'
 ]
 const sha256 = (value) => createHash('sha256').update(value).digest('hex')
 
@@ -122,7 +123,7 @@ function retainedStage(t) {
   return { root, bin, identityPath, identity, record, stage }
 }
 
-test('acceptance copies all five recorded executables out of the explicitly selected stage', async (t) => {
+test('acceptance copies all six recorded executables out of the explicitly selected stage', async (t) => {
   const fixture = retainedStage(t)
   const stage = await fixture.stage()
   assert.notEqual(stage.root, fixture.root)
@@ -152,13 +153,13 @@ test('acceptance refuses debug and measurement stage identities', async (t) => {
 
 test('acceptance refuses a changed executable or an incomplete name set', async (t) => {
   const fixture = retainedStage(t)
-  writeFileSync(join(fixture.bin, 'sphyrna-scripted-claude'), 'changed after the build')
-  await assert.rejects(fixture.stage(), /sphyrna-scripted-claude differs from its identity record/)
+  writeFileSync(join(fixture.bin, 'sphyrna-scripted-antigravity'), 'changed after the build')
+  await assert.rejects(fixture.stage(), /sphyrna-scripted-antigravity differs from its identity record/)
   const records = fixture.identity.stage.binaries
-  const claude = records.pop()
+  const last = records.pop()
   fixture.record()
-  await assert.rejects(fixture.stage(), /must list the five acceptance executables/)
-  records.push({ ...claude, staged: records[0].staged })
+  await assert.rejects(fixture.stage(), /must list the six acceptance executables/)
+  records.push({ ...last, staged: records[0].staged })
   fixture.record()
   await assert.rejects(fixture.stage(), /duplicate executable 'sphyrna-desktop'/)
 })

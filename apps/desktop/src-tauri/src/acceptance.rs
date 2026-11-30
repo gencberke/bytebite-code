@@ -71,6 +71,7 @@ mod disabled {
 
 #[cfg(feature = "acceptance")]
 mod enabled {
+    use sphyrna_antigravity::AntigravityProvider;
     use sphyrna_claude::ClaudeProvider;
     use sphyrna_codex::{CodexProvider, ExecutableSearch};
     use sphyrna_contracts::ProviderDriver;
@@ -196,6 +197,14 @@ mod enabled {
                     Arc::new(ClaudeProvider::new(PathBuf::from(executable))),
                 )
                 .expect("Claude acceptance provider");
+        }
+        if let Some(executable) = std::env::var_os("SPHYRNA_ANTIGRAVITY_EXECUTABLE") {
+            providers
+                .register(
+                    "antigravity",
+                    Arc::new(AntigravityProvider::new(PathBuf::from(executable))),
+                )
+                .expect("Antigravity acceptance provider");
         }
         Some((provider, providers, workspace))
     }

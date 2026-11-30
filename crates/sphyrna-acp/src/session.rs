@@ -1,0 +1,249 @@
+use crate::connection::{CallFailure, Connection};
+use serde_json::{Value, json};
+use sphyrna_provider::execution::{PromptGuard, PromptReadiness};
+use std::{path::Path, time::Duration};
+
+/// The protocol version this client speaks.
+const PROTOCOL_VERSION: u64 = 1;
+const HANDSHAKE_LIMIT: Duration = Duration::from_secs(15);
+/// Opening a session can replay a long history or reach the agent's servers.
+const SESSION_LIMIT: Duration = Duration::from_secs(60);
+
+/// What the agent reported in `initialize`.
+pub struct Agent {
+    pub capabilities: Value,
+    pub info: Value,
+}
+impl Agent {
+    /// Whether the agent can reopen a saved session in a new process.
+    pub fn loads_sessions(&self) -> bool {
+        self.capabilities["loadSession"] == true
+    }
+}
+
+/// A session opened by `session/new`.
+pub struct Session {
+    pub id: String,
+    pub config_options: Vec<ConfigOption>,
+}
+
+/// One single-choice session setting, such as the model or the mode.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConfigOption {
+    pub id: String,
+    pub category: Option<String>,
+    pub current: String,
+    pub values: Vec<ConfigValue>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConfigValue {
+    pub value: String,
+    pub name: String,
+}
+
+/// What became of a prompt at the point of writing.
+pub enum PromptWrite {
+    /// Written. Its result arrives as the `Response` with this id.
+    Sent(u64),
+    /// The guard held it back; nothing was written.
+    Held(PromptReadiness),
+}
+
+impl Connection {
+    /// Open the protocol. The client offers no file system and no terminal.
+    pub async fn initialize(
+        &mut self,
+        name: &str,
+        title: &str,
+        version: &str,
+    ) -> Result<Agent, CallFailure> {
+        let mut reply = self
+            .call(
+                "initialize",
+                json!({
+                    "protocolVersion": PROTOCOL_VERSION,
+                    "clientCapabilities": {
+                        "fs": {"readTextFile": false, "writeTextFile": false},
+                        "terminal": false
+                    },
+                    "clientInfo": {"name": name, "title": title, "version": version}
+                }),
+                HANDSHAKE_LIMIT,
+            )
+            .await?;
+        if reply["protocolVersion"].as_u64() != Some(PROTOCOL_VERSION) {
+            return Err(CallFailure::Broken(format!(
+                "{} speaks protocol version {}, and this app speaks version {PROTOCOL_VERSION}",
+                self.agent(),
+                reply["protocolVersion"]
+            )));
+        }
+        Ok(Agent {
+            capabilities: reply["agentCapabilities"].take(),
+            info: reply["agentInfo"].take(),
+        })
+    }
+
+    pub async fn new_session(&mut self, cwd: &Path) -> Result<Session, CallFailure> {
+        let reply = self
+            .call(
+                "session/new",
+                json!({"cwd": cwd.to_string_lossy(), "mcpServers": []}),
+                SESSION_LIMIT,
+            )
+            .await?;
+        let id = reply["sessionId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| {
+                CallFailure::Broken(format!("{} opened a session without an id", self.agent()))
+            })?;
+        Ok(Session {
+            id: id.into(),
+            config_options: config_options(&reply),
+        })
+    }
+
+    /// Reopen a saved session. The agent replays its history as updates before
+    /// it replies; they are dropped here and never become new history.
+    pub async fn load_session(
+        &mut self,
+        session: &str,
+        cwd: &Path,
+    ) -> Result<Vec<ConfigOption>, CallFailure> {
+        let reply = self
+            .call(
+                "session/load",
+                json!({"sessionId": session, "cwd": cwd.to_string_lossy(), "mcpServers": []}),
+                SESSION_LIMIT,
+            )
+            .await?;
+        Ok(config_options(&reply))
+    }
+
+    /// Change one setting and confirm the reply reports the requested value.
+    pub async fn set_config_option(
+        &mut self,
+        session: &str,
+        config_id: &str,
+        value: &str,
+    ) -> Result<Vec<ConfigOption>, CallFailure> {
+        let reply = self
+            .call(
+                "session/set_config_option",
+                json!({"sessionId": session, "configId": config_id, "value": value}),
+                HANDSHAKE_LIMIT,
+            )
+            .await?;
+        let options = config_options(&reply);
+        let reported = options
+            .iter()
+            .find(|option| option.id == config_id)
+            .map(|option| option.current.as_str());
+        if reported != Some(value) {
+            return Err(CallFailure::Refused(format!(
+                "{} did not apply {config_id}: requested {value}, reported {}",
+                self.agent(),
+                reported.unwrap_or("nothing")
+            )));
+        }
+        Ok(options)
+    }
+
+    /// Write a prompt of content blocks unless `guard` holds it back.
+    pub async fn prompt(
+        &mut self,
+        session: &str,
+        blocks: Vec<Value>,
+        guard: Option<&PromptGuard>,
+    ) -> Result<PromptWrite, String> {
+        let (id, readiness) = self
+            .request_guarded(
+                "session/prompt",
+                json!({"sessionId": session, "prompt": blocks}),
+                guard,
+            )
+            .await?;
+        Ok(match readiness {
+            PromptReadiness::Ready => PromptWrite::Sent(id),
+            held => PromptWrite::Held(held),
+        })
+    }
+
+    /// Ask the agent to stop the running prompt. Its result follows with the
+    /// stop reason `cancelled`.
+    pub async fn cancel(&mut self, session: &str) -> Result<(), String> {
+        self.notify("session/cancel", json!({"sessionId": session}))
+            .await
+    }
+}
+
+/// The single-choice settings in a reply. Grouped choices are flattened and
+/// other setting types are left out.
+fn config_options(reply: &Value) -> Vec<ConfigOption> {
+    let Some(options) = reply["configOptions"].as_array() else {
+        return vec![];
+    };
+    options
+        .iter()
+        .filter_map(|option| {
+            let id = option["id"].as_str()?;
+            let current = option["currentValue"].as_str()?;
+            let mut values = vec![];
+            for entry in option["options"].as_array()? {
+                let choices = match entry["options"].as_array() {
+                    Some(group) => group.as_slice(),
+                    None => std::slice::from_ref(entry),
+                };
+                for choice in choices {
+                    if let Some(value) = choice["value"].as_str() {
+                        values.push(ConfigValue {
+                            value: value.into(),
+                            name: choice["name"].as_str().unwrap_or(value).into(),
+                        });
+                    }
+                }
+            }
+            Some(ConfigOption {
+                id: id.into(),
+                category: option["category"].as_str().map(str::to_owned),
+                current: current.into(),
+                values,
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flat_and_grouped_choices_read_the_same() {
+        let reply = json!({"configOptions": [
+            {"id": "model", "name": "Model", "category": "model", "type": "select",
+             "currentValue": "b", "options": [
+                {"group": "g1", "name": "Group", "options": [
+                    {"value": "a", "name": "A"}, {"value": "b", "name": "B"}]},
+                {"value": "c", "name": "C"}]},
+            {"id": "mode", "type": "select", "currentValue": "default",
+             "options": [{"value": "default", "name": "Default"}]},
+            {"id": "verbose", "type": "boolean", "currentValue": true}
+        ]});
+        let options = config_options(&reply);
+        assert_eq!(options.len(), 2);
+        assert_eq!(options[0].current, "b");
+        assert_eq!(options[0].category.as_deref(), Some("model"));
+        assert_eq!(
+            options[0]
+                .values
+                .iter()
+                .map(|value| value.value.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+        assert_eq!(options[1].id, "mode");
+        assert!(config_options(&json!(null)).is_empty());
+    }
+}

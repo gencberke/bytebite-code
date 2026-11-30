@@ -85,9 +85,13 @@ if (!suite)
 if (!artifacts.length) throw new Error('Cargo produced no executable tests')
 const stage = await stageProcesses([
   ...artifacts.map((artifact) => artifact.executable),
-  ...['sphyrna-fake-provider', 'bytebite-code-launcher', 'sphyrna-scripted-codex', 'sphyrna-scripted-claude'].map(
-    (name) => resolve('target/debug', name)
-  )
+  ...[
+    'sphyrna-fake-provider',
+    'bytebite-code-launcher',
+    'sphyrna-scripted-codex',
+    'sphyrna-scripted-claude',
+    'sphyrna-scripted-antigravity'
+  ].map((name) => resolve('target/debug', name))
 ])
 const output = resolve('artifacts/engine', new Date().toISOString().replaceAll(':', '-'))
 const logs = join(stage.root, 'output')
@@ -129,7 +133,12 @@ try {
     const args = [
       ...(artifact.test ? [artifact.test, '--exact'] : []),
       '--nocapture',
-      ...(artifact.manifest_path.endsWith('/sphyrna-claude/Cargo.toml') ? ['--test-threads=1'] : [])
+      // These suites start one owned provider process per test.
+      ...(['/sphyrna-claude/Cargo.toml', '/sphyrna-antigravity/Cargo.toml'].some((manifest) =>
+        artifact.manifest_path.endsWith(manifest)
+      )
+        ? ['--test-threads=1']
+        : [])
     ]
     console.log(`Running ${artifact.id}${artifact.test ? ` --test ${artifact.test}` : ''}`)
     const result = spawnSync(executable, args, {
@@ -138,7 +147,8 @@ try {
         ...env,
         TMPDIR: `${stage.temporary}/`,
         SPHYRNA_FAKE_PROVIDER: join(stage.bin, 'sphyrna-fake-provider'),
-        SPHYRNA_TEST_CLAUDE: join(stage.bin, 'sphyrna-scripted-claude')
+        SPHYRNA_TEST_CLAUDE: join(stage.bin, 'sphyrna-scripted-claude'),
+        SPHYRNA_TEST_ANTIGRAVITY: join(stage.bin, 'sphyrna-scripted-antigravity')
       },
       encoding: 'utf8',
       maxBuffer: 32 * 1024 * 1024

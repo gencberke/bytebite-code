@@ -1,0 +1,161 @@
+//! Antigravity reports an edit as the old and the new text. The transcript
+//! shows a patch, so the two are compared line by line here.
+
+const CONTEXT: usize = 3;
+/// Largest table of line pairs compared exactly; a larger edit is shown as
+/// one replacement.
+const EXACT_CELLS: usize = 4_000_000;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Line<'a> {
+    Same(&'a str),
+    Removed(&'a str),
+    Added(&'a str),
+}
+
+/// A unified patch from `old` to `new`, without file headers. Line numbers
+/// count from the start of the texts given. Empty when nothing changed.
+pub(crate) fn patch(old: &str, new: &str) -> String {
+    let (old, new): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+    let lines = compare(&old, &new);
+    let mut text = String::new();
+    let mut start = 0;
+    while let Some(first) = (start..lines.len()).find(|&at| !matches!(lines[at], Line::Same(_))) {
+        // A hunk runs until more unchanged lines follow than two contexts hold.
+        let mut end = first + 1;
+        let mut last = first;
+        while end < lines.len() && end - last <= 2 * CONTEXT {
+            if !matches!(lines[end], Line::Same(_)) {
+                last = end;
+            }
+            end += 1;
+        }
+        let from = first.saturating_sub(CONTEXT).max(start);
+        let to = (last + 1 + CONTEXT).min(lines.len());
+        let before = &lines[..from];
+        let old_start = before
+            .iter()
+            .filter(|line| !matches!(line, Line::Added(_)))
+            .count();
+        let new_start = before
+            .iter()
+            .filter(|line| !matches!(line, Line::Removed(_)))
+            .count();
+        let hunk = &lines[from..to];
+        let old_count = hunk
+            .iter()
+            .filter(|line| !matches!(line, Line::Added(_)))
+            .count();
+        let new_count = hunk
+            .iter()
+            .filter(|line| !matches!(line, Line::Removed(_)))
+            .count();
+        // An empty side starts at the line before it, as `diff -u` writes it.
+        let position = |start: usize, count: usize| if count == 0 { start } else { start + 1 };
+        text.push_str(&format!(
+            "@@ -{},{old_count} +{},{new_count} @@\n",
+            position(old_start, old_count),
+            position(new_start, new_count)
+        ));
+        for line in hunk {
+            let (sign, line) = match line {
+                Line::Same(line) => (' ', line),
+                Line::Removed(line) => ('-', line),
+                Line::Added(line) => ('+', line),
+            };
+            text.push(sign);
+            text.push_str(line);
+            text.push('\n');
+        }
+        start = to;
+    }
+    text
+}
+
+fn compare<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Line<'a>> {
+    let prefix = old
+        .iter()
+        .zip(new)
+        .take_while(|(old, new)| old == new)
+        .count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(old, new)| old == new)
+        .count();
+    let (old_middle, new_middle) = (
+        &old[prefix..old.len() - suffix],
+        &new[prefix..new.len() - suffix],
+    );
+    let mut lines: Vec<Line> = old[..prefix].iter().copied().map(Line::Same).collect();
+    let (rows, columns) = (old_middle.len(), new_middle.len());
+    if rows.saturating_mul(columns) > EXACT_CELLS {
+        lines.extend(old_middle.iter().copied().map(Line::Removed));
+        lines.extend(new_middle.iter().copied().map(Line::Added));
+    } else {
+        // Longest common subsequence, filled from the end so the walk runs forward.
+        let width = columns + 1;
+        let mut common = vec![0u32; (rows + 1) * width];
+        for row in (0..rows).rev() {
+            for column in (0..columns).rev() {
+                common[row * width + column] = if old_middle[row] == new_middle[column] {
+                    common[(row + 1) * width + column + 1] + 1
+                } else {
+                    common[(row + 1) * width + column].max(common[row * width + column + 1])
+                };
+            }
+        }
+        let (mut row, mut column) = (0, 0);
+        while row < rows && column < columns {
+            if old_middle[row] == new_middle[column] {
+                lines.push(Line::Same(old_middle[row]));
+                row += 1;
+                column += 1;
+            } else if common[(row + 1) * width + column] >= common[row * width + column + 1] {
+                lines.push(Line::Removed(old_middle[row]));
+                row += 1;
+            } else {
+                lines.push(Line::Added(new_middle[column]));
+                column += 1;
+            }
+        }
+        lines.extend(old_middle[row..].iter().copied().map(Line::Removed));
+        lines.extend(new_middle[column..].iter().copied().map(Line::Added));
+    }
+    lines.extend(old[old.len() - suffix..].iter().copied().map(Line::Same));
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::patch;
+
+    #[test]
+    fn a_changed_line_keeps_its_context_and_line_numbers() {
+        let old = "a\nb\nc\nd\ne\nf\ng\nh\n";
+        let new = "a\nb\nc\nd\nE\nf\ng\nh\n";
+        assert_eq!(
+            patch(old, new),
+            "@@ -2,7 +2,7 @@\n b\n c\n d\n-e\n+E\n f\n g\n h\n"
+        );
+    }
+
+    #[test]
+    fn distant_changes_get_their_own_hunks() {
+        let old: String = (1..=20).map(|n| format!("{n}\n")).collect();
+        let new = old.replace("2\n3\n", "two\n3\n").replace("19\n", "");
+        assert_eq!(
+            patch(&old, &new),
+            "@@ -1,5 +1,5 @@\n 1\n-2\n+two\n 3\n 4\n 5\n\
+             @@ -16,5 +16,4 @@\n 16\n 17\n 18\n-19\n 20\n"
+        );
+    }
+
+    #[test]
+    fn added_and_removed_text_count_from_the_empty_side() {
+        assert_eq!(patch("", "x\ny\n"), "@@ -0,0 +1,2 @@\n+x\n+y\n");
+        assert_eq!(patch("x\n", ""), "@@ -1,1 +0,0 @@\n-x\n");
+        assert_eq!(patch("same\n", "same\n"), "");
+    }
+}

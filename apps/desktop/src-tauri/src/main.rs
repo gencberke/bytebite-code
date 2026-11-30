@@ -1,3 +1,5 @@
+use sphyrna_antigravity::AntigravityProvider;
+use sphyrna_antigravity::ExecutableSearch as AntigravityExecutableSearch;
 use sphyrna_claude::ClaudeProvider;
 use sphyrna_claude::ExecutableSearch as ClaudeExecutableSearch;
 use sphyrna_codex::{CodexProvider, ExecutableSearch};
@@ -455,6 +457,14 @@ fn main() {
                 )),
             )
             .expect("Claude provider");
+        providers
+            .register(
+                "antigravity",
+                Arc::new(AntigravityProvider::installed(
+                    AntigravityExecutableSearch::environment(),
+                )),
+            )
+            .expect("Antigravity provider");
         (provider, providers, workspace)
     });
     let providers = providers.with_named_provider_factory(named_provider::create);

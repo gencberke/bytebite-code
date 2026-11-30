@@ -261,7 +261,7 @@ export type TurnTasks = { explanation: string | null, steps: Array<TurnTask>, };
 
 export type TokenCounts = { inputTokens: number | null, outputTokens: number | null, cachedInputTokens: number | null, cacheCreationInputTokens: number | null, reasoningOutputTokens: number | null, };
 
-export type TurnUsageSource = "codexThreadCounters" | "claudeResult" | "claudeAssistantReports";
+export type TurnUsageSource = "codexThreadCounters" | "claudeResult" | "claudeAssistantReports" | "antigravityPromptResult";
 
 export type TurnUsageCoverage = "partial" | "complete";
 
