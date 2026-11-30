@@ -1551,3 +1551,17 @@ consulted when a dated observation is relevant.
 The [Linear issue policy](workflows/linear.md) owns intake and consolidation.
 [Task tracking](workflows/tracking.md), real-app evidence and visible acceptance
 apply to package delivery.
+
+## D-70: Antigravity starts before the remaining M2 packages
+
+Status: accepted
+
+Owner, 2026-11-30. M1 acceptance closed on 2026-11-29, so D-9's condition for
+adding Antigravity is met. The Antigravity provider
+([GEN-287](https://linear.app/gencberke/issue/GEN-287)) is built before the
+remaining M2 packages. It uses the Agent Client Protocol through a
+provider-neutral ACP client in its own crate, which OpenCode can reuse; the
+installed OpenCode 2.4.2 also offers `opencode acp`, not yet probed.
+Antigravity's own `auto` mode is not offered in the first slice, as with
+Claude's Auto (D-44). OpenCode stays unscheduled until the owner asks for it.
+The [Antigravity spec](specs/antigravity.md) owns the behavior.

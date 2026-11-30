@@ -1,7 +1,8 @@
 # Antigravity
 
-Status: draft ([GEN-287](https://linear.app/gencberke/issue/GEN-287)). Inventory P10 marks Antigravity as Later, and D-9 adds it after
-Codex and Claude Code are stable. Scheduling is open question 1.
+Status: agreed ([GEN-287](https://linear.app/gencberke/issue/GEN-287)). The owner scheduled it before the remaining M2
+packages and agreed the protocol and mode choices on 2026-11-30
+([D-70](../decisions.md#d-70-antigravity-starts-before-the-remaining-m2-packages)).
 Source: the installed `agy` 1.5.20 and the live ACP probes recorded in
 [Antigravity protocol findings](../reference/antigravity-protocol-findings.md).
 T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`:
@@ -204,14 +205,6 @@ first slice, each under its own spec.
 
 ## Open questions
 
-1. **Scheduling.** Inventory P10 is Later and D-9 waits for stable Codex and
-   Claude Code. M1 installed acceptance (GEN-29) is still open. Recommendation:
-   keep the package in Backlog until GEN-29 is accepted. Moving P10 to Keep is
-   the owner's decision.
-2. **Auto mode.** Antigravity's `auto` approves edits and safe commands and asks
-   before irreversible ones. Claude's Auto is not offered (D-44).
-   Recommendation: leave it out of the first slice, the same as for Claude.
-3. **Protocol.** Recommendation: ACP with a shared client, as the findings
-   explain. D-9 leaves the choice to investigation. The owner's agreement
-   matters here because the shared client is a new crate other providers will
-   rely on.
+None. The owner settled scheduling, the `auto` mode and the protocol on
+2026-11-30 (D-70): the package starts now, `auto` is not offered in the first
+slice, and the adapter uses ACP through a shared client crate.
