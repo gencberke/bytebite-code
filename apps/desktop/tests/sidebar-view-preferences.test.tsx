@@ -35,8 +35,7 @@ registerHooks({
 })
 
 const key = 'general.sidebar'
-const isSidebarSave = (command: Command | undefined) =>
-  command?.kind === 'saveSetting' && command.setting.key === key
+const isSidebarSave = (command: Command | undefined) => command?.kind === 'saveSetting' && command.setting.key === key
 
 test('the sidebar view and Activity order are saved, restored, and a refused save returns the saved choice', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
@@ -149,7 +148,9 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
       (button) => button.textContent === label
     )!
   const sidebarSaves = () =>
-    engine.dispatched.flatMap((command) => (command.kind === 'saveSetting' && isSidebarSave(command) ? [command.setting.value] : []))
+    engine.dispatched.flatMap((command) =>
+      command.kind === 'saveSetting' && isSidebarSave(command) ? [command.setting.value] : []
+    )
   try {
     await React.act(async () => {
       root.render(
@@ -185,7 +186,11 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
     assert.equal(toggle().getAttribute('aria-pressed'), 'true')
     assert.equal(sectionLabels()[0], 'Working')
     assert.equal(choice('Sidebar view', 'Activity').getAttribute('data-state'), 'on')
-    assert.equal(choice('Activity order', 'By last activity').getAttribute('data-state'), 'on')
+    assert.equal(
+      window.document.querySelector('[aria-label="Activity order"]'),
+      null,
+      'Settings no longer chooses the order; the view button does'
+    )
 
     // ⌘1 shows Projects and saves it with the order kept.
     await press('1')
@@ -194,18 +199,26 @@ test('the sidebar view and Activity order are saved, restored, and a refused sav
     assert.deepEqual(stored, { view: 'projects', activityOrder: 'last-activity' })
     assert.equal(choice('Sidebar view', 'Projects').getAttribute('data-state'), 'on', 'Settings agrees')
 
-    // Settings changes the order; ⌘2 shows Activity in it.
-    await React.act(async () => choice('Activity order', 'By attention').click())
-    await flush()
-    assert.deepEqual(stored, { view: 'projects', activityOrder: 'attention' })
-    await press('2')
+    // The view button's right-click marks the saved order; choosing another shows Activity in it.
+    await React.act(async () => {
+      toggle().dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }))
+    })
+    const orders = () => [...window.document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    assert.deepEqual(
+      orders().map((item) => [item.textContent, item.getAttribute('aria-checked')]),
+      [
+        ['By attention', 'false'],
+        ['By last activity', 'true']
+      ]
+    )
+    await React.act(async () => orders()[0]!.click())
     await flush()
     assert.equal(toggle().getAttribute('aria-pressed'), 'true')
     assert.deepEqual(sectionLabels(), ['Working', 'Recent'])
     assert.deepEqual(stored, { view: 'activity', activityOrder: 'attention' })
     await press('2')
     await flush()
-    assert.equal(sidebarSaves().length, 3, 'choosing the view already shown saves nothing')
+    assert.equal(sidebarSaves().length, 2, 'one save for the order and its view; the view already shown saves nothing')
 
     // A refused save shows the choice while it is pending, then returns to the saved one and says so.
     refuse = true

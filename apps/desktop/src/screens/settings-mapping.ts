@@ -64,7 +64,7 @@ export function applicationSettingsView(
 ): ApplicationSettingsView {
   const { draft, load } = settings
   return {
-    sidebar: sidebar && { sidebarView: sidebar.view, activityOrder: sidebar.activityOrder },
+    sidebar: sidebar && { sidebarView: sidebar.view },
     keepRunning: draft.keepRunning,
     autoContinue: draft.autoContinue,
     followUpBehavior: draft.followUpBehavior,

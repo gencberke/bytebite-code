@@ -10,11 +10,9 @@ import { SettingsChoice, SettingsGroup, SettingsRow } from './settings-rows'
 import type { ChoiceView, ProviderStatusView } from './settings-view'
 
 export type SidebarViewSetting = 'projects' | 'activity'
-export type ActivityOrderSetting = 'attention' | 'last-activity'
 
 export type GeneralSettingsValue = {
   sidebarView: SidebarViewSetting
-  activityOrder: ActivityOrderSetting
   /** D-11. Its default waits on the spec. */
   keepRunning: boolean
   /** O10, answer 19: off by default; applies only where the provider can continue. */
@@ -25,14 +23,10 @@ const sidebarViewChoices: ChoiceView<SidebarViewSetting>[] = [
   { value: 'projects', label: 'Projects' },
   { value: 'activity', label: 'Activity' }
 ]
-const activityOrderChoices: ChoiceView<ActivityOrderSetting>[] = [
-  { value: 'attention', label: 'By attention' },
-  { value: 'last-activity', label: 'By last activity' }
-]
 
-export type SidebarSettingsValue = Pick<GeneralSettingsValue, 'sidebarView' | 'activityOrder'>
+export type SidebarSettingsValue = Pick<GeneralSettingsValue, 'sidebarView'>
 
-/** The sidebar's view and the Activity order (answer 12, activity-view.md). */
+/** The sidebar's view (answer 12, activity-view.md). Activity's order is chosen from the view toggle's right-click. */
 export function SidebarSettingsGroup({
   value,
   onValueChange
@@ -51,17 +45,6 @@ export function SidebarSettingsGroup({
           value={value.sidebarView}
           choices={sidebarViewChoices}
           onValueChange={(sidebarView) => onValueChange({ ...value, sidebarView })}
-        />
-      </SettingsRow>
-      <SettingsRow
-        label="Activity order"
-        description="Needs you, Working and Recent; or Working, then Today, Yesterday and older."
-      >
-        <SettingsChoice
-          label="Activity order"
-          value={value.activityOrder}
-          choices={activityOrderChoices}
-          onValueChange={(activityOrder) => onValueChange({ ...value, activityOrder })}
         />
       </SettingsRow>
     </SettingsGroup>
@@ -108,7 +91,7 @@ export function GeneralSettings({
   )
 }
 
-const shortcutHint = `${shortcutLabel('projects-view')} and ${shortcutLabel('activity-view')} switch views.`
+const shortcutHint = `${shortcutLabel('projects-view')} and ${shortcutLabel('activity-view')} switch views; right-click the view button to order Activity.`
 
 export type ThemeSetting = 'system' | 'light' | 'dark'
 export type MotionSetting = 'system' | 'full' | 'reduced'

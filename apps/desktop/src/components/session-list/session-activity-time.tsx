@@ -26,6 +26,13 @@ export function useMinuteValue<T>(read: (now: number) => T, active = true): T {
   return useSyncExternalStore(subscribe, () => read(now()))
 }
 
+/** While these last, the state itself is the news; an age beside it adds nothing (row and card). */
+const statesWithoutAge = new Set<SessionState>(['working', 'background', 'needs-approval', 'needs-answer'])
+
+export function showsAge(state: SessionState) {
+  return !statesWithoutAge.has(state)
+}
+
 /** How long a read Session keeps its Done tick after it finished. Unread keeps it until read. */
 const readDoneTickMs = 5 * 60_000
 

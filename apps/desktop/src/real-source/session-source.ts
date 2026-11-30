@@ -17,6 +17,7 @@ import { RealDiagnostics } from './diagnostics-source'
 import { RealBackgroundTasks } from './background-tasks-source'
 import { RealUsageHistory } from './usage-history-source'
 import { createRealSessionArchive } from './session-archive-source'
+import { RealSessionCheckouts } from './session-checkouts-source'
 import { EditorAttempts } from '@/app/editor-attempts'
 
 // The composer's message commands. A failed dispatch leaves their outcome unknown.
@@ -129,6 +130,13 @@ export function createRealSessionSource(): SessionSource & {
     () => crypto.randomUUID()
   )
   const editor = new EditorAttempts((request) => invoke('open_editor', { request }))
+  const sessionCheckouts = new RealSessionCheckouts({
+    read: () => invoke('read_session_checkouts'),
+    onFocus: (listener) => {
+      window.addEventListener('focus', listener)
+      return () => window.removeEventListener('focus', listener)
+    }
+  })
   const branches: BranchSource = {
     read: (target) => invoke('read_branches', { target }),
     switch: (request) => invoke('switch_branch', { request })
@@ -141,6 +149,7 @@ export function createRealSessionSource(): SessionSource & {
     usageHistory,
     editor,
     branches,
+    sessionCheckouts,
     settings: settingsStore.settings,
     firstRun: settingsStore.firstRun,
     settingsStore,
@@ -184,6 +193,7 @@ export function createRealSessionSource(): SessionSource & {
           workspaceFiles.snapshot(snapshot)
           observer.snapshot(snapshot)
           backgroundTasks.snapshot(snapshot)
+          sessionCheckouts.snapshot(snapshot)
           if (workChanged) workControl.publish()
         },
         (event) => {
@@ -199,6 +209,7 @@ export function createRealSessionSource(): SessionSource & {
           workspaceFiles.event(event)
           backgroundTasks.event(event)
           sessionArchive.event(event)
+          sessionCheckouts.event(event)
         },
         () => {
           synchronizeSettings = true
@@ -207,6 +218,7 @@ export function createRealSessionSource(): SessionSource & {
           workspaceFiles.resync()
           backgroundTasks.resync()
           sessionArchive.resync()
+          sessionCheckouts.resync()
           observer.resync()
         },
         observer.error
@@ -234,6 +246,7 @@ export function createRealSessionSource(): SessionSource & {
           workspaceFiles.close()
           backgroundTasks.close()
           sessionArchive.close()
+          sessionCheckouts.close()
         }
       }
     }

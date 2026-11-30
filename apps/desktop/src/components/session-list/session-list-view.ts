@@ -40,7 +40,9 @@ export type ProviderView = {
 export type BranchView = {
   /** `worktree` when the session runs in its own worktree. */
   kind: 'branch' | 'worktree'
+  /** The branch name, or the short commit of a detached HEAD. */
   name: string
+  detached?: boolean
 }
 
 export type SessionRowView = {
@@ -53,10 +55,7 @@ export type SessionRowView = {
   branch?: BranchView
   childCount: number
   provider: ProviderView
-  /**
-   * Why the session needs the user, or its latest reply: the start of the last line of a row or
-   * card. The engine's session summary does not carry it yet, so the app's rows show none.
-   */
+  /** Why the session needs the user, or its latest reply: the start of an activity card's last line. */
   preview?: string
 }
 

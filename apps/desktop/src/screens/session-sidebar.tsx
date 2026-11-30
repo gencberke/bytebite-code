@@ -1,6 +1,6 @@
 import { ComposeEditSquareIcon, PlusIcon } from '@/components/ui/icons'
 import { memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { Command, Project, SessionSummary } from '@/generated/contracts'
+import type { Command, Project, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
 import type { ActivityOrder, SidebarView } from '@/app-source/sidebar-preferences-source'
 import { SidebarContent } from '@/components/app-shell/sidebar-content'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
@@ -17,6 +17,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { PresentationClock } from '@/lib/presentation-clock'
 import { activitySections, localDayStart } from './activity-sections'
 import { sessionRow, sidebarProjects, sidebarSessions } from './session-list-mapping'
+import { branchView } from './session-checkouts'
 
 type Props = {
   commandId: () => string
@@ -37,6 +38,10 @@ type Props = {
   activityOrder?: ActivityOrder
   /** Absent while the view cannot be chosen: the toggle holds its place and says so. */
   onViewChange?: (view: SidebarView) => void
+  /** The view toggle's right-click; choosing an order also shows Activity. */
+  onActivityOrderChange?: (order: ActivityOrder) => void
+  /** Each workspace's checkout, read while Activity shows; a card shows its branch. */
+  checkouts?: ReadonlyMap<string, WorkspaceCheckout>
 }
 
 type SidebarSessionItemProps = {
@@ -44,8 +49,8 @@ type SidebarSessionItemProps = {
   hasBackgroundTasks?: boolean
   current: boolean
   underProject: boolean
-  /** In Activity: a three-line card with its Project; `showStateLabel` in Needs you. */
-  card?: { project?: Project; showStateLabel: boolean }
+  /** In Activity: a three-line card with its Project and branch; `showStateLabel` in Needs you. */
+  card?: { project?: Project; showStateLabel: boolean; checkout?: WorkspaceCheckout }
   renaming: boolean
   onSelect: (id: string) => void
   onRenameDone: () => void
@@ -87,7 +92,11 @@ const SidebarSessionItem = memo(
         >
           {card ? (
             <SessionCard
-              session={{ ...row, project: card.project && { id: card.project.id, name: card.project.name } }}
+              session={{
+                ...row,
+                project: card.project && { id: card.project.id, name: card.project.name },
+                branch: branchView(card.checkout)
+              }}
               showStateLabel={card.showStateLabel}
               current={current}
               onSelect={() => onSelect(session.id)}
@@ -120,6 +129,7 @@ const SidebarSessionItem = memo(
     !previous.card === !next.card &&
     previous.card?.project === next.card?.project &&
     previous.card?.showStateLabel === next.card?.showStateLabel &&
+    previous.card?.checkout === next.card?.checkout &&
     previous.renaming === next.renaming
 )
 
@@ -149,7 +159,9 @@ export function SessionSidebar({
   commandId,
   view = 'projects',
   activityOrder = 'attention',
-  onViewChange
+  onViewChange,
+  onActivityOrderChange,
+  checkouts
 }: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [renamingProject, setRenamingProject] = useState<string>()
@@ -215,7 +227,12 @@ export function SessionSidebar({
     <SidebarContent
       actions={
         <>
-          <SidebarViewToggle view={view} onViewChange={onViewChange} />
+          <SidebarViewToggle
+            view={view}
+            onViewChange={onViewChange}
+            activityOrder={activityOrder}
+            onActivityOrderChange={onActivityOrderChange}
+          />
           <SidebarSearchButton />
         </>
       }
@@ -236,7 +253,8 @@ export function SessionSidebar({
               {section.sessions.map((session) =>
                 renderSession(session, false, {
                   project: session.projectId ? projectsById.get(session.projectId) : undefined,
-                  showStateLabel: !!section.showStateLabel
+                  showStateLabel: !!section.showStateLabel,
+                  checkout: checkouts?.get(session.workspace)
                 })
               )}
             </SessionSection>

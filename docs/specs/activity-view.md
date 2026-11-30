@@ -6,30 +6,31 @@ Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb
 
 ## Purpose
 
-GEN-77 (R3) makes Sessions discoverable by attention or recent activity across Projects. `screens/session-list-mapping.ts` supplies each Session's state, `screens/activity-sections.ts` groups and orders the summaries, and the Session card composite draws them. The shell toggle, ⌘1/⌘2 and Settings → General choose the view and order, which are saved as the `general.sidebar` setting ([settings storage](settings-storage.md#defined-keys)).
+GEN-77 (R3) makes Sessions discoverable by attention or recent activity across Projects. `screens/session-list-mapping.ts` supplies each Session's state, `screens/activity-sections.ts` groups and orders the summaries, and the Session card composite draws them. The shell toggle, ⌘1/⌘2 and Settings → General choose the view; the toggle's right-click chooses the order (owner, 2026-11-30). Both are saved as the `general.sidebar` setting ([settings storage](settings-storage.md#defined-keys)).
 
 ## Entities
 
-One saved sidebar view (Projects or Activity) and Activity order (Last activity or Attention) belong to the user. A card has a Session ID, Project when present, title, last meaningful activity, latest reply or actionable reason, state and existing unread marker. A card without a Project says "Without a project" where the Project would be.
+One saved sidebar view (Projects or Activity) and Activity order (Last activity or Attention) belong to the user. A card has a Session ID, Project when present, the workspace's branch when it is in Git, title, last meaningful activity, latest reply or actionable reason, state and existing unread marker. A card without a Project says "Without a project" where the Project would be. A worktree shows its mark before the branch it has checked out.
 
 ## States and transitions
 
 | Current state | Trigger | Result |
 | --- | --- | --- |
 | Projects | Toggle, ⌘2 or Settings | Show Activity in its saved order without changing the selected Session. |
+| Any view | Right-click the toggle, choose an order | Save the order and show Activity in it; the menu marks the saved order. |
 | Activity | Choose Last activity | Show Working separately. Group remaining Sessions by local calendar date, newest group and activity first. |
 | Activity | Choose Attention | Place actionable Sessions in Needs you, running work in Working, and the rest in Recent. Errors precede approval Requests. See open choice for remaining priorities. |
 | Visible card | State changes | Move once to its new section. On completion leave Working and use the completion time. Use Today, Yesterday and descending older local dates. Refresh date labels across local midnight. |
 | Any view | Open card, or switch back with ⌘1 | Open the same Session through existing navigation or restore Projects ordering. Settings and keyboard changes agree. |
 
 - A Session's state is the sidebar row's state. Needs you holds a failed latest Turn and pending approval Requests or questions; Working holds a working or stopping Turn and running background tasks; Recent holds the rest. Last activity has no Needs you: those Sessions sit in their date group.
-- Needs you and Working show their counts. In Needs you a card shows its state label instead of its age.
+- Needs you and Working show their counts. In Needs you a card shows its state label instead of its age. Elsewhere a working card, one with background tasks or one waiting for approval or an answer shows its state mark alone, as its Projects row does (owner, 2026-11-30); the rest show state and age.
 - Date groups are Today, Yesterday, then the local date with its weekday, and the year only when it is not the current year. Activity dated after today counts as today. Labels follow the minute clock, so they change within a minute of local midnight.
 - ⌘↑/⌘↓ step through Sessions in the order the current view lists them.
 
 ## Commands and events
 
-Set sidebar view(view), set Activity order(order), open Session(id). The window shows a choice at once and saves the whole `general.sidebar` value in the order the choices were made; choosing what is already shown saves nothing. Reconcile summary events with their sequence. Opening a card uses existing selection and read acknowledgement. Focus traversal and keyboard activation follow the card when its group changes.
+Set sidebar view(view), set Activity order(order), open Session(id). Read session checkouts returns the branch of each active Session's workspace, read from its Git HEAD once per workspace. The window reads them only while Activity shows: when it opens, when a workspace not read before appears, after a branch switch or a settled Turn, and when the window takes focus. Reads do not overlap, and a read that finds what is shown changes nothing on screen. Projects view reads no branches. The window shows a choice at once and saves the whole `general.sidebar` value in the order the choices were made; choosing what is already shown saves nothing. Reconcile summary events with their sequence. Opening a card uses existing selection and read acknowledgement. Focus traversal and keyboard activation follow the card when its group changes.
 
 ## Invariants
 
@@ -37,11 +38,11 @@ A nonarchived Session appears once, including a projectless or pinned Session. E
 
 ## Failure modes
 
-On an event gap rebuild from the current summary snapshot. If a card disappears during navigation retain a valid selection and report unavailable. A failed preference write restores the previous saved value. The refusal is reported where the user is, as the sidebar's other actions are: the composer's notice, or the open Settings page, says the sidebar view could not be saved and the last saved choice is still in use.
+On an event gap rebuild from the current summary snapshot. If a card disappears during navigation retain a valid selection and report unavailable. A failed preference write restores the previous saved value. The refusal is reported where the user is, as the sidebar's other actions are: the composer's notice, or the open Settings page, says the sidebar view could not be saved and the last saved choice is still in use. A failed branch read keeps the branches shown; the next trigger reads again. A workspace outside Git shows no branch.
 
 ## Differences from the reference
 
-R3 specifies an Activity layout beyond T3's Project grouping. Follow the three-line design in [surfaces](../design/surfaces.md). Future related Session data may enrich cards when available. T3 Code has no Activity view, so the saved choice, its shortcuts and its failure feedback follow this app's other General settings.
+R3 specifies an Activity layout beyond T3's Project grouping. Follow the card design in [surfaces](../design/surfaces.md). Future related Session data may enrich cards when available. T3 Code has no Activity view, so the saved choice, its shortcuts and its failure feedback follow this app's other General settings.
 
 ## Open questions
 

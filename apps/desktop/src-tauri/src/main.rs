@@ -12,7 +12,7 @@ use sphyrna_contracts::{
 use sphyrna_contracts::{
     BranchList, BranchSwitchOutcome, BranchTarget, ListWorkspaceDirectoryRequest,
     ReadWorkspaceFileRequest, SwitchBranchRequest, WorkspaceChangesSnapshot,
-    WorkspaceDirectoryPage, WorkspaceFileRead,
+    WorkspaceCheckoutEntry, WorkspaceDirectoryPage, WorkspaceFileRead,
 };
 use sphyrna_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
 use sphyrna_provider::Provider;
@@ -155,6 +155,18 @@ async fn read_branches(
 ) -> Result<BranchList, String> {
     let engine = engine.inner().clone();
     background_worker::run("Branch reader failed", move || engine.read_branches(target)).await?
+}
+
+/// The branch of each active Session's workspace, for the activity cards.
+#[tauri::command]
+async fn read_session_checkouts(
+    engine: State<'_, Engine>,
+) -> Result<Vec<WorkspaceCheckoutEntry>, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Checkout reader failed", move || {
+        engine.read_session_checkouts()
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -505,6 +517,7 @@ fn main() {
             attachment_commands::read_queued_attachment,
             dispatch,
             read_branches,
+            read_session_checkouts,
             switch_branch,
             read_workspace_changes,
             read_workspace_directory,

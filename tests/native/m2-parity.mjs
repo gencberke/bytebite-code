@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -97,6 +98,21 @@ export async function prepareM2Parity(app) {
     await writeFile(join(folder, 'paging-approval-command.txt'), 'deploy staging with the rotated certificates')
     app.m2Folders[name] = folder
   }
+  // ledger-api is a Git checkout on a feature branch, so its Activity cards name it; sphyrna stays
+  // outside Git and shows none.
+  const git = (...args) =>
+    execFileSync(
+      'git',
+      ['-c', 'commit.gpgsign=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args],
+      {
+        cwd: app.m2Folders['ledger-api'],
+        env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+        stdio: 'ignore'
+      }
+    )
+  git('init', '-q', '--initial-branch=feat/idempotency')
+  git('add', '-A')
+  git('commit', '-qm', 'fixture')
   app.workspace = app.m2Folders.scratch
 }
 
@@ -264,6 +280,47 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
       `${settingsPageSelector} section[aria-label="${label}"]`
     )
   const choice = (group, label) => browser().$(`[aria-label="${group}"]`).$(`button=${label}`)
+  /** Right-clicks the view button, which opens the Activity order menu, and lists its orders. */
+  /**
+   * Right-clicks the view button for the Activity order menu. The embedded web view may not turn a
+   * driver's right-click into a contextmenu event (as ui-focus F4 records); then the event is sent
+   * directly and the observation says so.
+   */
+  const openOrderMenu = async () => {
+    await browser().$(toggleSelector).click({ button: 'right' })
+    try {
+      await until(async () => (await orders()).length === 2, 'a real right-click opens the order menu', 2000)
+      observed.activity.orderMenuOpenedBy = 'right-click'
+      return
+    } catch {
+      observed.activity.orderMenuOpenedBy = 'contextmenu event (the driver right-click opened nothing)'
+    }
+    await browser().execute((selector) => {
+      const button = document.querySelector(selector)
+      const box = button.getBoundingClientRect()
+      button.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          clientX: box.left + 4,
+          clientY: box.bottom - 4
+        })
+      )
+    }, toggleSelector)
+    await until(async () => (await orders()).length === 2, 'the Activity order menu opens')
+  }
+  const orders = () =>
+    browser().execute(() =>
+      [...document.querySelectorAll('[role="menuitemradio"]')].map((item) => [
+        item.textContent,
+        item.getAttribute('aria-checked')
+      ])
+    )
+  const chooseOrder = (label) =>
+    browser().execute((label) => {
+      const item = [...document.querySelectorAll('[role="menuitemradio"]')].find((entry) => entry.textContent === label)
+      item.click()
+    }, label)
   const chosen = async (group, label) => (await choice(group, label).getAttribute('data-state')) === 'on'
   const settingsText = () => browser().$(settingsPageSelector).getText()
   const noticeTexts = () =>
@@ -452,12 +509,41 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     'switching to Activity keeps the selected Session',
     { selected: attention.selected, open: attention.open }
   )
+  // The branch is read when Activity opens, so it may arrive after the cards.
+  await observe('a card in a Git checkout names its branch beside the Project', async () =>
+    /feat\/idempotency/.test((await sidebar()).text[ids.approval] ?? '')
+  )
+  expect(
+    !/Branch|Worktree/.test(attention.text[ids.working] ?? ''),
+    'a card whose workspace is outside Git shows no branch',
+    attention.text[ids.working]
+  )
+  expect(
+    !/feat\/idempotency/.test(baseline.text[ids.approval] ?? ''),
+    'a project-view row shows no branch',
+    baseline.text[ids.approval]
+  )
   await capture('m2-activity-attention')
+  // The view button's right-click marks the order in use.
+  await openOrderMenu()
+  observed.activity.ordersAtStart = await orders()
+  expect(
+    isDeepStrictEqual(observed.activity.ordersAtStart, [
+      ['By attention', 'true'],
+      ['By last activity', 'false']
+    ]),
+    'Activity starts in Attention order',
+    observed.activity.ordersAtStart
+  )
+  await browser().keys('Escape')
 
   // Settings → General: the Sidebar rows, the default Archive rows and the empty archived list.
   await openGeneral()
   await observe('Settings shows the Activity view chosen by ⌘2', () => chosen('Sidebar view', 'Activity'))
-  await observe('Activity starts in Attention order', () => chosen('Activity order', 'By attention'))
+  await observe(
+    'Settings no longer chooses the Activity order',
+    async () => !(await browser().$('[aria-label="Activity order"]').isExisting())
+  )
   await capture('m2-settings-sidebar')
   await scrollToGroup('Archive')
   observed.archive.defaultSwitch = await archiveSwitch().getAttribute('aria-checked')
@@ -470,16 +556,19 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     (await settingsText()).includes('No archived sessions.')
   )
   await capture('m2-archive-list-empty')
-  await scrollToGroup('Sidebar')
-  await choice('Activity order', 'By last activity').click()
-  await observe('By last activity is chosen', () => chosen('Activity order', 'By last activity'))
+  await closeSettings()
+  await openOrderMenu()
+  await chooseOrder('By last activity')
+  await observe(
+    'By last activity is saved',
+    async () => (await savedSettings())['general.sidebar']?.activityOrder === 'last-activity'
+  )
   observed.activity.savedAfterOrder = (await savedSettings())['general.sidebar']
   expect(
     isDeepStrictEqual(observed.activity.savedAfterOrder, { view: 'activity', activityOrder: 'last-activity' }),
     'general.sidebar saves the view and order',
     observed.activity.savedAfterOrder
   )
-  await closeSettings()
 
   const lastActivity = await sidebar()
   observed.activity.lastActivity = lastActivity

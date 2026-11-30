@@ -8,6 +8,7 @@ import { SessionSidebar } from './session-sidebar'
 import { subscribeToNothing } from './session-background-tasks'
 import { sessionTabs } from './session-list-mapping'
 import { chooseSidebar, useSidebarPreferences } from './sidebar-preferences'
+import { useSessionCheckouts } from './session-checkouts'
 
 /** The sidebar's Session list; it renders when the listed Sessions or projects change. */
 export function SidebarPane({
@@ -29,11 +30,16 @@ export function SidebarPane({
     source?.backgroundTaskSessions()
   )
   const preferences = useSidebarPreferences(controller)
+  const checkouts = useSessionCheckouts(controller, preferences?.view === 'activity')
   return (
     <SessionSidebar
       view={preferences?.view}
       activityOrder={preferences?.activityOrder}
       onViewChange={preferences ? (view) => chooseSidebar(controller, { view }) : undefined}
+      onActivityOrderChange={
+        preferences ? (activityOrder) => chooseSidebar(controller, { view: 'activity', activityOrder }) : undefined
+      }
+      checkouts={checkouts}
       backgroundTaskSessions={backgroundTaskSessions}
       projects={projects}
       sessions={sessions}
