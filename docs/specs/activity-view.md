@@ -10,7 +10,7 @@ GEN-77 (R3) makes Sessions discoverable by attention or recent activity across P
 
 ## Entities
 
-One saved sidebar view (Projects or Activity) and Activity order (Last activity or Attention) belong to the user. A card has a Session ID, Project when present, the workspace's branch when it is in Git, title, last meaningful activity, latest reply or actionable reason, state and existing unread marker. A card without a Project says "Without a project" where the Project would be. A worktree shows its mark before the branch it has checked out.
+One saved sidebar view (Projects or Activity) and Activity order (Last activity or Attention) belong to the user. A card has a Session ID, Project when present, the workspace's worktree when the Session runs in one, title, last meaningful activity, latest reply or actionable reason, state and existing unread marker. A card without a Project says "Without a project" where the Project would be. A worktree shows its mark before the branch it has checked out. A plain checkout shows no branch: it moves with every switch, and the composer shows it (owner, 2026-11-30).
 
 ## States and transitions
 
@@ -30,7 +30,7 @@ One saved sidebar view (Projects or Activity) and Activity order (Last activity 
 
 ## Commands and events
 
-Set sidebar view(view), set Activity order(order), open Session(id). Read session checkouts returns the branch of each active Session's workspace, read from its Git HEAD once per workspace. The window reads them only while Activity shows: when it opens, when a workspace not read before appears, after a branch switch or a settled Turn, and when the window takes focus. Reads do not overlap, and a read that finds what is shown changes nothing on screen. Projects view reads no branches. The window shows a choice at once and saves the whole `general.sidebar` value in the order the choices were made; choosing what is already shown saves nothing. Reconcile summary events with their sequence. Opening a card uses existing selection and read acknowledgement. Focus traversal and keyboard activation follow the card when its group changes.
+Set sidebar view(view), set Activity order(order), open Session(id). Read session checkouts returns the checkout of each active Session's workspace, read from its Git HEAD once per workspace. The window reads them only while Activity shows: when it opens, when a workspace not read before appears, after a branch switch or a settled Turn, and when the window takes focus. Reads do not overlap, and a read that finds what is shown changes nothing on screen. Projects view reads none. The window shows a choice at once and saves the whole `general.sidebar` value in the order the choices were made; choosing what is already shown saves nothing. Reconcile summary events with their sequence. Opening a card uses existing selection and read acknowledgement. Focus traversal and keyboard activation follow the card when its group changes.
 
 ## Invariants
 
@@ -38,7 +38,7 @@ A nonarchived Session appears once, including a projectless or pinned Session. E
 
 ## Failure modes
 
-On an event gap rebuild from the current summary snapshot. If a card disappears during navigation retain a valid selection and report unavailable. A failed preference write restores the previous saved value. The refusal is reported where the user is, as the sidebar's other actions are: the composer's notice, or the open Settings page, says the sidebar view could not be saved and the last saved choice is still in use. A failed branch read keeps the branches shown; the next trigger reads again. A workspace outside Git shows no branch.
+On an event gap rebuild from the current summary snapshot. If a card disappears during navigation retain a valid selection and report unavailable. A failed preference write restores the previous saved value. The refusal is reported where the user is, as the sidebar's other actions are: the composer's notice, or the open Settings page, says the sidebar view could not be saved and the last saved choice is still in use. A failed checkout read keeps the worktrees shown; the next trigger reads again. A workspace outside Git or in a plain checkout shows nothing beside its Project.
 
 ## Differences from the reference
 

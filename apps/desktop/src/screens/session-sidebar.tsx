@@ -17,7 +17,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { PresentationClock } from '@/lib/presentation-clock'
 import { activitySections, localDayStart } from './activity-sections'
 import { sessionRow, sidebarProjects, sidebarSessions } from './session-list-mapping'
-import { branchView } from './session-checkouts'
+import { worktreeView } from './session-checkouts'
 
 type Props = {
   commandId: () => string
@@ -40,7 +40,7 @@ type Props = {
   onViewChange?: (view: SidebarView) => void
   /** The view toggle's right-click; choosing an order also shows Activity. */
   onActivityOrderChange?: (order: ActivityOrder) => void
-  /** Each workspace's checkout, read while Activity shows; a card shows its branch. */
+  /** Each workspace's checkout, read while Activity shows; a card shows its worktree. */
   checkouts?: ReadonlyMap<string, WorkspaceCheckout>
 }
 
@@ -95,7 +95,7 @@ const SidebarSessionItem = memo(
               session={{
                 ...row,
                 project: card.project && { id: card.project.id, name: card.project.name },
-                branch: branchView(card.checkout)
+                branch: worktreeView(card.checkout)
               }}
               showStateLabel={card.showStateLabel}
               current={current}
@@ -254,7 +254,7 @@ export function SessionSidebar({
                 renderSession(session, false, {
                   project: session.projectId ? projectsById.get(session.projectId) : undefined,
                   showStateLabel: !!section.showStateLabel,
-                  checkout: checkouts?.get(session.workspace)
+                  checkout: worktreeOf(checkouts, session.workspace)
                 })
               )}
             </SessionSection>
@@ -348,4 +348,10 @@ export function SessionSidebar({
       />
     </SidebarContent>
   )
+}
+
+/** Only a worktree reaches a card, so a branch switch in a plain checkout renders no card again. */
+function worktreeOf(checkouts: ReadonlyMap<string, WorkspaceCheckout> | undefined, workspace: string) {
+  const checkout = checkouts?.get(workspace)
+  return checkout?.isWorktree ? checkout : undefined
 }

@@ -28,13 +28,7 @@ export function useSessionCheckouts(
   return useSyncExternalStore(subscribe, () => (active ? source?.read() : undefined))
 }
 
-/** A card's branch: a worktree's own mark with the branch it has checked out, or the branch. */
-export function branchView(checkout: WorkspaceCheckout | undefined): BranchView | undefined {
-  return (
-    checkout && {
-      kind: checkout.isWorktree ? 'worktree' : 'branch',
-      name: checkout.label,
-      detached: checkout.detached || undefined
-    }
-  )
+/** A card's worktree: the branch a Session's own worktree has checked out. A plain checkout shows none. */
+export function worktreeView(checkout: WorkspaceCheckout | undefined): BranchView | undefined {
+  return checkout?.isWorktree ? { kind: 'worktree', name: checkout.label } : undefined
 }

@@ -343,7 +343,7 @@ test('selecting or renaming a Session while Activity shows leaves its folded Pro
   })
 })
 
-test("an activity card shows its branch beside its Project; the view button's right-click orders Activity", async () => {
+test("an activity card shows its worktree beside its Project; the view button's right-click orders Activity", async () => {
   await withSidebar(async ({ show, container, act, orderChanges, commands, selected }) => {
     const rows = [
       session('in-worktree', { workspace: '/worktrees/feature' }),
@@ -363,9 +363,9 @@ test("an activity card shows its branch beside its Project; the view button's ri
       /^app\s*Worktree\s*feature\/cards/,
       'a worktree names its branch beside the Project'
     )
-    assert.match(text('on-main'), /^Without a project\s*Branch\s*main/)
-    assert.doesNotMatch(text('outside-git'), /Branch|Worktree/, 'a workspace outside Git shows no branch')
-    assert.match(text('detached'), /^app\s*Detached HEAD\s*a1b2c3d/, 'a detached HEAD is not called a branch')
+    assert.match(text('on-main'), /^Without a project\s*Done/, 'a plain checkout leaves its branch to the composer')
+    assert.doesNotMatch(text('outside-git'), /Branch|Worktree/, 'a workspace outside Git shows nothing')
+    assert.doesNotMatch(text('detached'), /a1b2c3d|Worktree/, 'a detached plain checkout shows nothing')
 
     await show({ view: 'projects' })
     assert.doesNotMatch(text('in-worktree'), /feature\/cards/, 'a project-view row shows no branch')

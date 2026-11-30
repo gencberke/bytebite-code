@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { BranchIcon, FolderGit2Icon } from '@/components/ui/icons'
+import { FolderGit2Icon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { ProjectIcon } from './project-icon'
 import { SessionAge, showsAge, useShownState, type SessionActivity } from './session-activity-time'
@@ -58,7 +58,7 @@ export function SessionCard({
       className={cn('gap-1 px-2 py-2', actions && 'group/session')}
     >
       <div className="relative flex min-w-0 items-center gap-2">
-        <ProjectAndBranch project={session.project} branch={session.branch} />
+        <ProjectAndWorktree project={session.project} branch={session.branch} />
         <span
           className={cn(
             'flex shrink-0 items-center gap-2 text-xs text-sidebar-secondary-foreground',
@@ -99,35 +99,24 @@ export function SessionCard({
 }
 
 /**
- * Where the Session works: its Project (or that it has none) and the branch it is on; a worktree
- * shows its own mark before the branch it has checked out. One line that fades at its end, so a
- * long state label beside it shortens the branch first.
+ * Where the Session works: its Project (or that it has none) and, when the Session runs in its own
+ * worktree, that worktree's mark and the branch it has checked out. A plain checkout's branch is
+ * left to the composer: it moves with every switch, so it says little about the Session. One line
+ * that fades at its end, so a long state label beside it shortens the worktree first.
  */
-function ProjectAndBranch({ project, branch }: { project?: ProjectView; branch?: BranchView }) {
+function ProjectAndWorktree({ project, branch }: { project?: ProjectView; branch?: BranchView }) {
+  const worktree = branch?.kind === 'worktree' ? branch : undefined
   return (
     <span className="flex min-w-0 flex-1 items-center gap-1.5 text-fade text-xs text-sidebar-secondary-foreground">
       {project ? <ProjectIcon className="size-3.5 shrink-0" /> : null}
       <span className="shrink-0">{project?.name ?? activityLabels.withoutProject}</span>
-      {branch ? (
-        <span title={branchTitle(branch)} className="ml-1.5 flex shrink-0 items-center gap-1.5">
-          {branch.kind === 'worktree' ? (
-            <FolderGit2Icon aria-hidden="true" className="size-3.5 shrink-0" />
-          ) : (
-            <BranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
-          )}
-          <span className="sr-only">{checkoutKind(branch)}</span>
-          {branch.name}
+      {worktree ? (
+        <span title={`Worktree · ${worktree.name}`} className="ml-1.5 flex shrink-0 items-center gap-1.5">
+          <FolderGit2Icon aria-hidden="true" className="size-3.5 shrink-0" />
+          <span className="sr-only">Worktree</span>
+          {worktree.name}
         </span>
       ) : null}
     </span>
   )
-}
-
-/** Named as the composer names a checkout. */
-function checkoutKind(branch: BranchView) {
-  return branch.kind === 'worktree' ? 'Worktree' : branch.detached ? 'Detached HEAD' : 'Branch'
-}
-
-function branchTitle(branch: BranchView) {
-  return `${checkoutKind(branch)} · ${branch.name}`
 }

@@ -42,7 +42,6 @@ export type BranchView = {
   kind: 'branch' | 'worktree'
   /** The branch name, or the short commit of a detached HEAD. */
   name: string
-  detached?: boolean
 }
 
 export type SessionRowView = {

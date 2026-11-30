@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
@@ -98,21 +98,22 @@ export async function prepareM2Parity(app) {
     await writeFile(join(folder, 'paging-approval-command.txt'), 'deploy staging with the rotated certificates')
     app.m2Folders[name] = folder
   }
-  // ledger-api is a Git checkout on a feature branch, so its Activity cards name it; sphyrna stays
-  // outside Git and shows none.
-  const git = (...args) =>
+  // ledger-api is a linked worktree on a feature branch, so its Activity cards name it; sphyrna
+  // stays outside Git and shows nothing. A plain checkout's branch is left to the composer.
+  const git = (cwd, ...args) =>
     execFileSync(
       'git',
       ['-c', 'commit.gpgsign=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args],
-      {
-        cwd: app.m2Folders['ledger-api'],
-        env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
-        stdio: 'ignore'
-      }
+      { cwd, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }, stdio: 'ignore' }
     )
-  git('init', '-q', '--initial-branch=feat/idempotency')
-  git('add', '-A')
-  git('commit', '-qm', 'fixture')
+  const ledger = app.m2Folders['ledger-api']
+  const origin = join(root, 'ledger-origin')
+  await rename(ledger, origin)
+  git(origin, 'init', '-q', '--initial-branch=main')
+  git(origin, 'add', '-A')
+  git(origin, 'commit', '-qm', 'fixture')
+  git(origin, 'worktree', 'add', '-q', '-b', 'feat/idempotency', ledger)
+  await mkdir(join(ledger, '.codex'), { recursive: true })
   app.workspace = app.m2Folders.scratch
 }
 
@@ -509,13 +510,13 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     'switching to Activity keeps the selected Session',
     { selected: attention.selected, open: attention.open }
   )
-  // The branch is read when Activity opens, so it may arrive after the cards.
-  await observe('a card in a Git checkout names its branch beside the Project', async () =>
-    /feat\/idempotency/.test((await sidebar()).text[ids.approval] ?? '')
+  // The worktree is read when Activity opens, so it may arrive after the cards.
+  await observe('a card in a worktree names it beside the Project', async () =>
+    /Worktree\s*feat\/idempotency/.test((await sidebar()).text[ids.approval] ?? '')
   )
   expect(
     !/Branch|Worktree/.test(attention.text[ids.working] ?? ''),
-    'a card whose workspace is outside Git shows no branch',
+    'a card whose workspace is outside Git shows nothing beside its Project',
     attention.text[ids.working]
   )
   expect(
