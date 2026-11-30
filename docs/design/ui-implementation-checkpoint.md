@@ -52,6 +52,13 @@ or waits (as on its row), and the Activity order on the view toggle's
 right-click instead of Settings.
 The revised `sidebar-views` compositions are the working reference, pending
 owner review on GEN-77.
+That round also changes the cards in the pending
+`session-list/activity-view:projectlessCards` and `olderDateGroups`, the sidebar
+settings in `settings/application-settings:sidebarRows` and `sidebarSaveFailed`,
+and the Session rows in the `session-list/session-archive` compositions, so
+review these at `8ed59279` instead of `bb546c12`. The `m2-parity` captures for
+that content are local, in `artifacts/native/2026-11-30T13-47-16.556Z`;
+`olderDateGroups` has a fixture capture only.
 
 **Session archive (2026-11-29).** The connected Session menu, Settings →
 General archive groups and archived reading state have no approved reference.

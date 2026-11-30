@@ -81,9 +81,12 @@ mentions and Session-created files remain separate M3 capabilities.
 
 The [hardening record](plans/structure-revision.md) preserves the sizing,
 release checks and remaining technical gaps. [GEN-245](https://linear.app/gencberke/issue/GEN-245)
-owns the delivered pre-M2 scope and draft follow-up. M2 starts after formal
-[M1 acceptance](https://linear.app/gencberke/issue/GEN-29) on both installed
-providers and an owner assignment.
+owns the delivered pre-M2 scope and
+[GEN-285](https://linear.app/gencberke/issue/GEN-285) its follow-up. M2 starts
+after formal M1 acceptance on both installed providers and an owner assignment.
+The acceptance closed on 2026-11-29
+([GEN-29](https://linear.app/gencberke/issue/GEN-29)); each remaining package
+still needs the owner's assignment.
 
 ## M1 delivery order
 
