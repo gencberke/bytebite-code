@@ -10,7 +10,7 @@ GEN-77 (R3) makes Sessions discoverable by attention or recent activity across P
 
 ## Entities
 
-One saved sidebar view (Projects or Activity) and Activity order (Last activity or Attention) belong to the user. A card has a Session ID, Project when present, the workspace's branch when it is in Git, title, last meaningful activity, latest reply or actionable reason, the latest Turn's model, state and existing unread marker. A card without a Project says "Without a project" where the Project would be. A worktree shows its mark before the branch it has checked out.
+One saved sidebar view (Projects or Activity) and Activity order (Last activity or Attention) belong to the user. A card has a Session ID, Project when present, the workspace's branch when it is in Git, title, last meaningful activity, latest reply or actionable reason, state and existing unread marker. A card without a Project says "Without a project" where the Project would be. A worktree shows its mark before the branch it has checked out.
 
 ## States and transitions
 

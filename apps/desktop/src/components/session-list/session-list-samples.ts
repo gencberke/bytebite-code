@@ -27,7 +27,6 @@ export const sessions = {
     timeLabel: 'now',
     project: projects.sphyrna,
     provider: providers.claude,
-    model: 'Opus 5.5',
     preview:
       'The pill is gone: the card is now quiet rows with project and state, title, the latest status and the meta line.'
   },
@@ -38,7 +37,6 @@ export const sessions = {
     timeLabel: '2m',
     project: projects.sphyrna,
     provider: providers.codex,
-    model: 'GPT-6 Luna',
     preview: 'Wants to run cargo test -p engine protocol::'
   },
   backpressure: {
@@ -50,7 +48,6 @@ export const sessions = {
     project: projects.sphyrna,
     branch: { kind: 'worktree', name: 'engine-spike' },
     provider: providers.codex,
-    model: 'GPT-6 Luna',
     preview: 'The reader now pauses when the buffer passes 64 KiB and resumes below 16 KiB.'
   },
   idempotency: {
@@ -62,7 +59,6 @@ export const sessions = {
     branch: { kind: 'branch', name: 'feat/idempotency' },
     childCount: 1,
     provider: providers.codex,
-    model: 'GPT-6 Luna',
     preview: 'Subtask wants to run cargo sqlx migrate info --source migrations'
   },
   idempotencySubtask: {
@@ -73,7 +69,6 @@ export const sessions = {
     project: projects.ledger,
     branch: { kind: 'branch', name: 'feat/idempotency' },
     provider: providers.claude,
-    model: 'Opus 5.5',
     preview: 'Wants to run cargo sqlx migrate info --source migrations'
   },
   flakyTest: {
@@ -84,7 +79,6 @@ export const sessions = {
     project: projects.ledger,
     branch: { kind: 'branch', name: 'feat/idempotency' },
     provider: providers.claude,
-    model: 'Opus 5.5',
     preview: 'The test depends on wall-clock time; I replaced it with an injected clock.'
   },
   settlementStates: {
@@ -95,7 +89,6 @@ export const sessions = {
     project: projects.ledger,
     branch: { kind: 'branch', name: 'feat/idempotency' },
     provider: providers.claude,
-    model: 'Opus 5.5',
     preview: 'The turn stopped: the provider process exited with code 1.'
   },
   outline: {
@@ -105,7 +98,6 @@ export const sessions = {
     timeLabel: '35m',
     project: projects.thesis,
     provider: providers.claude,
-    model: 'Opus 5.5',
     preview:
       "Claude Code couldn't start. Claude Code isn't signed in on this Mac. Run claude in a terminal to sign in, then retry."
   },
@@ -116,7 +108,6 @@ export const sessions = {
     timeLabel: '50m',
     project: projects.thesis,
     provider: providers.codex,
-    model: 'GPT-6 Luna',
     preview: 'Subtask result saved; Codex may not have received it. Deliver it again from the chat.'
   },
   literature: {
@@ -126,7 +117,6 @@ export const sessions = {
     timeLabel: 'now',
     project: projects.thesis,
     provider: providers.codex,
-    model: 'GPT-6 Luna',
     preview: 'Reading notes/related-work.md'
   },
   question: {
@@ -136,7 +126,6 @@ export const sessions = {
     timeLabel: '4m',
     project: projects.sphyrna,
     provider: providers.claude,
-    model: 'Opus 5.5',
     preview: 'Which library should the usage page use: a small SVG one or a canvas one?'
   }
 } satisfies Record<string, SessionCardView>

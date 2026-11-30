@@ -1209,18 +1209,6 @@
   mask-image: linear-gradient(to right, black calc(100% - 1.5rem), transparent);
 }
 
-/*
- * Two lines that end in an ellipsis: a text broken at words shows its cut that way (the activity
- * card's latest Turn). The height also holds when a float leaves the second line without text.
- */
-@utility text-clamp-2 {
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  max-height: 2lh;
-}
-
 /* Content fades out along its foot instead of being cut: the transcript under the composer, a folded plan. */
 @utility history-fade {
   mask-image: linear-gradient(to top, transparent, black 1.5rem);

@@ -47,8 +47,8 @@ for owner review on [GEN-77](https://linear.app/gencberke/issue/GEN-77):
 and `settings/application-settings:sidebarRows` and `sidebarSaveFailed`.
 The owner's second round (2026-11-30) revises the Session row and card in
 place: one-line Projects rows (harness mark, title, state), cards with the
-branch beside the Project and two lines of the latest Turn cut by the model,
-and the Activity order on the view toggle's right-click instead of Settings.
+branch beside the Project and titles that fade, and the Activity order on the
+view toggle's right-click instead of Settings.
 The revised `sidebar-views` compositions are the working reference, pending
 owner review on GEN-77.
 

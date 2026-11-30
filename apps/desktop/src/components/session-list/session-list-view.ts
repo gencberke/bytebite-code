@@ -53,9 +53,7 @@ export type SessionRowView = {
   branch?: BranchView
   childCount: number
   provider: ProviderView
-  /** The latest Turn's model as the catalog names it ("Opus 5.5"); the activity card shows it. */
-  model?: string
-  /** Why the session needs the user, or its latest reply; the activity card shows its opening. */
+  /** Why the session needs the user, or its latest reply: the start of an activity card's last line. */
   preview?: string
 }
 

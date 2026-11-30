@@ -175,7 +175,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
     onDelete: setDeleting
   })
   const modelLabelFor = useMemo(() => modelLabels(providers, setup), [providers, setup])
-  const sidebarModelLabel = useMemo(() => modelLabelFor(), [modelLabelFor])
   const storagePath = frame.storage?.path
   const savingStopped = frame.storage?.fault === 'writeFailed'
   const notices = useMemo(
@@ -276,7 +275,6 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 void addProject()
               }}
               sessionActions={sessionActions}
-              modelLabel={sidebarModelLabel}
             />
           }
           tabs={<TabsPane controller={controller} tabs={tabs} sessionActions={sessionActions} />}

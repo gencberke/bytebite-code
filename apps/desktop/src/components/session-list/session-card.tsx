@@ -28,8 +28,8 @@ type SessionCardProps = {
 }
 
 /**
- * Session card of the activity view: the Project and its branch or worktree, state and time; the
- * title; then two lines of the latest Turn, cut on the second by the harness mark and the model.
+ * Session card of the activity view, three lines: the Project and its branch or worktree, state
+ * and time; the title; the latest Turn with the harness mark at its end.
  */
 export function SessionCard({
   session,

@@ -36,42 +36,26 @@ export function ChildSessionsToggle({ count, expanded, onToggle }: ChildSessions
 }
 
 type SessionMetaLineProps = {
-  session: Pick<SessionRowView, 'childCount' | 'model' | 'preview' | 'provider'>
+  session: Pick<SessionRowView, 'childCount' | 'preview' | 'provider'>
   childrenExpanded?: boolean
   onToggleChildren?: () => void
 }
 
 /**
- * The activity card's last two lines: the opening of the latest Turn, cut on its second line by
- * what runs it: child sessions, the harness mark and the model. The cluster floats on the second
- * line, so the text takes the whole first line and wraps around it; a short preview leaves the
- * cluster alone at the second line's end.
+ * The last line of an activity card: the latest Turn, shortened from the right by what runs it
+ * (child sessions, the harness mark). The branch or worktree sits beside the Project above.
  */
 export function SessionMetaLine({ session, childrenExpanded, onToggleChildren }: SessionMetaLineProps) {
-  const { childCount, model, preview, provider } = session
-  const cluster = (
-    <span className="flex h-lh items-center gap-2 text-sidebar-secondary-foreground">
-      {childCount > 0 && (
-        <ChildSessionsToggle count={childCount} expanded={childrenExpanded} onToggle={onToggleChildren} />
-      )}
-      <span className="flex shrink-0 items-center gap-1">
-        <ProviderMark provider={provider} />
-        {model ? <span className="whitespace-nowrap">{model}</span> : null}
-      </span>
-    </span>
-  )
-
-  if (!preview) return <div className="flex justify-end text-xs leading-tight">{cluster}</div>
+  const { childCount, preview, provider } = session
   return (
-    // The clamp holds one block with the floats in it, so the cluster shortens the second line
-    // and the clamp's ellipsis lands just before it. A cluster wide enough to leave the second
-    // line no text would let the clamp count a third; the height keeps the card at two lines.
-    <div className="text-clamp-2 text-xs leading-tight">
-      <p>
-        <span aria-hidden="true" className="float-right h-lh w-0" />
-        <span className="float-right clear-right pl-2">{cluster}</span>
-        <span className="text-muted-foreground">{preview}</span>
-      </p>
+    <div className="flex min-w-0 items-center gap-2 text-xs">
+      {preview ? <p className="min-w-0 flex-1 text-fade text-muted-foreground">{preview}</p> : null}
+      <span className="ml-auto flex shrink-0 items-center gap-1.5 text-sidebar-secondary-foreground">
+        {childCount > 0 && (
+          <ChildSessionsToggle count={childCount} expanded={childrenExpanded} onToggle={onToggleChildren} />
+        )}
+        <ProviderMark provider={provider} />
+      </span>
     </div>
   )
 }

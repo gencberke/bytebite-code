@@ -18,7 +18,6 @@ import { PresentationClock } from '@/lib/presentation-clock'
 import { activitySections, localDayStart } from './activity-sections'
 import { sessionRow, sidebarProjects, sidebarSessions } from './session-list-mapping'
 import { branchView } from './session-checkouts'
-import type { ModelLabel } from './model-labels'
 
 type Props = {
   commandId: () => string
@@ -43,8 +42,6 @@ type Props = {
   onActivityOrderChange?: (order: ActivityOrder) => void
   /** Each workspace's checkout, read while Activity shows; a card shows its branch. */
   checkouts?: ReadonlyMap<string, WorkspaceCheckout>
-  /** Names a card's model; without it the card shows the model id. */
-  modelLabel?: ModelLabel
 }
 
 type SidebarSessionItemProps = {
@@ -52,8 +49,8 @@ type SidebarSessionItemProps = {
   hasBackgroundTasks?: boolean
   current: boolean
   underProject: boolean
-  /** In Activity: a card with its Project, branch and model; `showStateLabel` in Needs you. */
-  card?: { project?: Project; showStateLabel: boolean; checkout?: WorkspaceCheckout; model: string }
+  /** In Activity: a three-line card with its Project and branch; `showStateLabel` in Needs you. */
+  card?: { project?: Project; showStateLabel: boolean; checkout?: WorkspaceCheckout }
   renaming: boolean
   onSelect: (id: string) => void
   onRenameDone: () => void
@@ -98,8 +95,7 @@ const SidebarSessionItem = memo(
               session={{
                 ...row,
                 project: card.project && { id: card.project.id, name: card.project.name },
-                branch: branchView(card.checkout),
-                model: card.model
+                branch: branchView(card.checkout)
               }}
               showStateLabel={card.showStateLabel}
               current={current}
@@ -134,7 +130,6 @@ const SidebarSessionItem = memo(
     previous.card?.project === next.card?.project &&
     previous.card?.showStateLabel === next.card?.showStateLabel &&
     previous.card?.checkout === next.card?.checkout &&
-    previous.card?.model === next.card?.model &&
     previous.renaming === next.renaming
 )
 
@@ -166,8 +161,7 @@ export function SessionSidebar({
   activityOrder = 'attention',
   onViewChange,
   onActivityOrderChange,
-  checkouts,
-  modelLabel
+  checkouts
 }: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [renamingProject, setRenamingProject] = useState<string>()
@@ -260,10 +254,7 @@ export function SessionSidebar({
                 renderSession(session, false, {
                   project: session.projectId ? projectsById.get(session.projectId) : undefined,
                   showStateLabel: !!section.showStateLabel,
-                  checkout: checkouts?.get(session.workspace),
-                  model: modelLabel
-                    ? modelLabel(session.latestModelSelection.model, session.providerInstance)
-                    : session.latestModelSelection.model
+                  checkout: checkouts?.get(session.workspace)
                 })
               )}
             </SessionSection>

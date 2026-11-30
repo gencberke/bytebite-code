@@ -65,7 +65,6 @@ type ShownProps = {
   selected?: string
   renaming?: string
   checkouts?: ReadonlyMap<string, WorkspaceCheckout>
-  modelLabel?: (model: string) => string
 }
 
 async function withSidebar(
@@ -153,7 +152,6 @@ async function withSidebar(
                 onViewChange={(view) => viewChanges.push(view)}
                 onActivityOrderChange={(order) => orderChanges.push(order)}
                 checkouts={current.checkouts}
-                modelLabel={current.modelLabel}
                 onRenameDone={noOp}
                 onNew={noOp}
                 onSelect={(id) => selected.push(id)}
@@ -341,7 +339,7 @@ test('selecting or renaming a Session while Activity shows leaves its folded Pro
   })
 })
 
-test("an activity card shows its branch beside its Project and its model; the view button's right-click orders Activity", async () => {
+test("an activity card shows its branch beside its Project; the view button's right-click orders Activity", async () => {
   await withSidebar(async ({ show, container, act, orderChanges, commands, selected }) => {
     const rows = [
       session('in-worktree', { workspace: '/worktrees/feature' }),
@@ -352,9 +350,8 @@ test("an activity card shows its branch beside its Project and its model; the vi
       ['/worktrees/feature', { label: 'feature/cards', isWorktree: true, detached: false }],
       ['/plain', { label: 'main', isWorktree: false, detached: false }]
     ])
-    const modelLabel = (model: string) => (model === 'example-model' ? 'Example 5' : model)
     const text = (id: string) => container.querySelector(`[data-session-row-id="${id}"]`)!.textContent!
-    await show({ view: 'activity', order: 'attention', rows, checkouts, modelLabel })
+    await show({ view: 'activity', order: 'attention', rows, checkouts })
     assert.match(
       text('in-worktree'),
       /^app\s*Worktree on\s*feature\/cards/,
@@ -362,10 +359,9 @@ test("an activity card shows its branch beside its Project and its model; the vi
     )
     assert.match(text('on-main'), /^Without a project\s*Branch\s*main/)
     assert.doesNotMatch(text('outside-git'), /Branch|Worktree/, 'a workspace outside Git shows no branch')
-    assert.match(text('in-worktree'), /Example 5/, 'the card names its model as the catalog does')
 
     await show({ view: 'projects' })
-    assert.doesNotMatch(text('in-worktree'), /feature\/cards|Example 5/, 'a project-view row shows neither')
+    assert.doesNotMatch(text('in-worktree'), /feature\/cards/, 'a project-view row shows no branch')
 
     const toggle = container.querySelector<HTMLButtonElement>('button[aria-label="Activity view"]')!
     await act(() => {
