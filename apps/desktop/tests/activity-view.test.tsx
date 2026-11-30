@@ -232,6 +232,10 @@ test('Attention puts errors, then approvals, then questions in Needs you, runnin
     const needsYou = container.querySelector('[aria-label="Needs you"]')!
     assert.match(needsYou.textContent!, /Needs approval/, 'Needs you says why instead of when')
     assert.match(container.querySelector('[data-session-row-id="loose"]')!.textContent!, /Without a project/)
+    const cardText = (id: string) => container.querySelector(`[data-session-row-id="${id}"]`)!.textContent!
+    assert.doesNotMatch(cardText('run'), /10m/, 'a working card shows its state without an age, as its row does')
+    assert.doesNotMatch(cardText('bg'), /20m/, 'so does a card with background tasks')
+    assert.match(cardText('loose'), /1h/, 'a settled card shows its age')
     assert.equal(card('loose').getAttribute('aria-current'), 'true', 'the selected Session stays selected')
     await show({ rows: sessions.filter((row) => !['err', 'approve', 'approve-old', 'question'].includes(row.id)) })
     assert.deepEqual(
@@ -344,21 +348,24 @@ test("an activity card shows its branch beside its Project; the view button's ri
     const rows = [
       session('in-worktree', { workspace: '/worktrees/feature' }),
       session('on-main', { projectId: null, workspace: '/plain', lastActivityAtMs: now - minute }),
-      session('outside-git', { workspace: '/no-git', lastActivityAtMs: now - 2 * minute })
+      session('outside-git', { workspace: '/no-git', lastActivityAtMs: now - 2 * minute }),
+      session('detached', { workspace: '/bisect', lastActivityAtMs: now - 3 * minute })
     ]
     const checkouts = new Map<string, WorkspaceCheckout>([
       ['/worktrees/feature', { label: 'feature/cards', isWorktree: true, detached: false }],
-      ['/plain', { label: 'main', isWorktree: false, detached: false }]
+      ['/plain', { label: 'main', isWorktree: false, detached: false }],
+      ['/bisect', { label: 'a1b2c3d', isWorktree: false, detached: true }]
     ])
     const text = (id: string) => container.querySelector(`[data-session-row-id="${id}"]`)!.textContent!
     await show({ view: 'activity', order: 'attention', rows, checkouts })
     assert.match(
       text('in-worktree'),
-      /^app\s*Worktree on\s*feature\/cards/,
+      /^app\s*Worktree\s*feature\/cards/,
       'a worktree names its branch beside the Project'
     )
     assert.match(text('on-main'), /^Without a project\s*Branch\s*main/)
     assert.doesNotMatch(text('outside-git'), /Branch|Worktree/, 'a workspace outside Git shows no branch')
+    assert.match(text('detached'), /^app\s*Detached HEAD\s*a1b2c3d/, 'a detached HEAD is not called a branch')
 
     await show({ view: 'projects' })
     assert.doesNotMatch(text('in-worktree'), /feature\/cards/, 'a project-view row shows no branch')

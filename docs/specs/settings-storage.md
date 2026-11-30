@@ -170,7 +170,7 @@ or enforce that restriction on arbitrary values.
   ([Activity view](activity-view.md)). An absent key or a field that does not
   decode uses its default, Projects and Attention. The window reads it; the
   engine does not apply it. The toggle, ⌘1/⌘2 and Settings → General choose the
-  view; the toggle's right-click chooses the order. Each saves the whole value in the order chosen and show the choice at once. A refused or
+  view; the toggle's right-click chooses the order. Each saves the whole value in the order chosen and shows the choice at once. A refused or
   failed save returns the sidebar to the last saved value and says so where the
   user is. No secrets.
 

@@ -30,5 +30,11 @@ export function useSessionCheckouts(
 
 /** A card's branch: a worktree's own mark with the branch it has checked out, or the branch. */
 export function branchView(checkout: WorkspaceCheckout | undefined): BranchView | undefined {
-  return checkout && { kind: checkout.isWorktree ? 'worktree' : 'branch', name: checkout.label }
+  return (
+    checkout && {
+      kind: checkout.isWorktree ? 'worktree' : 'branch',
+      name: checkout.label,
+      detached: checkout.detached || undefined
+    }
+  )
 }

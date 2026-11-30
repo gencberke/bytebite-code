@@ -41,13 +41,14 @@ function harness() {
   }
 }
 
-const sessionChanged = (workspace: string) =>
-  ({ sequence: 1, update: { kind: 'sessionChanged', session: { workspace } as SessionSummary } }) as EngineEvent
+const listed = (...workspaces: string[]) => ({ sessions: workspaces.map((workspace) => ({ workspace }) as SessionSummary) })
+const turn = (status: string) =>
+  ({ sequence: 1, update: { kind: 'turnChanged', sessionId: 'a', turn: { status } } }) as unknown as EngineEvent
 
 test('checkouts are read only while watched, once per trigger, and an unchanged read publishes nothing', async () => {
   const h = harness()
   h.answer([entry('/app', 'main'), entry('/wt', 'feature', true)])
-  h.source.snapshot({ sessions: [{ workspace: '/app' } as SessionSummary] })
+  h.source.snapshot(listed('/app'))
   h.source.event({ sequence: 2, update: { kind: 'checkoutSwitched', sessionIds: ['a'] } } as EngineEvent)
   await settle()
   assert.equal(h.reads(), 0, 'Projects view costs no reads')
@@ -72,18 +73,33 @@ test('checkouts are read only while watched, once per trigger, and an unchanged 
   assert.equal(h.source.read().get('/app')?.label, 'release')
   assert.equal(h.source.read().get('/wt'), first.get('/wt'), 'an unchanged checkout keeps its object')
 
-  h.source.event(sessionChanged('/app'))
+  h.source.snapshot(listed('/app'))
   await settle()
-  assert.equal(h.reads(), 3, 'a known workspace changing reads nothing')
-  h.source.event(sessionChanged('/new'))
+  assert.equal(h.reads(), 3, 'the same listed workspaces read nothing')
+  h.source.snapshot(listed('/app', '/new'))
   await settle()
-  assert.equal(h.reads(), 4, 'a workspace not seen before is read')
+  assert.equal(h.reads(), 4, 'a new workspace is read')
+
+  for (const status of ['working', 'stopping', 'working']) h.source.event(turn(status))
+  await settle()
+  assert.equal(h.reads(), 4, 'a Turn that is still working reads nothing, however often it changes')
+  h.source.event(turn('completed'))
+  await settle()
+  assert.equal(h.reads(), 5, 'a settled Turn reads once: its agent may have switched branches')
+
+  // The last Session of /new is archived, then restored: its workspace is read again.
+  h.source.snapshot(listed('/app'))
+  await settle()
+  assert.equal(h.reads(), 5)
+  h.source.snapshot(listed('/app', '/new'))
+  await settle()
+  assert.equal(h.reads(), 6, 'a workspace that left and came back is read again')
 
   stop()
   assert.equal(h.focus.size, 0)
   h.source.event({ sequence: 4, update: { kind: 'checkoutSwitched', sessionIds: ['a'] } } as EngineEvent)
   await settle()
-  assert.equal(h.reads(), 4, 'nothing is read once no one watches')
+  assert.equal(h.reads(), 6, 'nothing is read once no one watches')
 })
 
 test('requests during a read run as one read after it', async () => {

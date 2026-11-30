@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import type { SessionRowView } from './session-list-view'
-import { useShownState, type SessionActivity } from './session-activity-time'
+import { SessionAge, showsAge, useShownState, type SessionActivity } from './session-activity-time'
 import { ChildSessionsToggle } from './session-meta-line'
 import { ProviderMark } from './provider-mark'
 import { SessionStateIcon } from './session-state-icon'
@@ -28,9 +28,8 @@ type SessionRowProps = {
 }
 
 /**
- * One-line session row of the project view: the harness mark, the title, then the state alone.
- * The age and the latest Turn stay in the activity card, so a project's Sessions read as a
- * compact list of titles; the state mark marks only what runs, needs you or has news.
+ * One-line session row of the project view: the harness mark, the title, then the state and
+ * time. The latest Turn stays in the activity card, so a project's Sessions read as a compact list.
  */
 export function SessionRow({
   session,
@@ -46,8 +45,9 @@ export function SessionRow({
   actions
 }: SessionRowProps) {
   const state = useShownState(session)
-  // With a pointer, the actions take the end of the row instead of narrowing it: the state mark's
-  // place (the button is as wide as the mark and its gap), or the title's faded end.
+  const showAge = showsAge(state)
+  // With a pointer, the actions take the end of the row instead of narrowing it: the age's place,
+  // or the state mark's when no age is shown (the button is as wide as the mark and its gap).
   const hiddenUnderActions =
     actions &&
     'can-hover:group-hover/session:invisible can-hover:group-focus-within/session:invisible can-hover:group-has-[[data-state=open]]/session:invisible'
@@ -72,7 +72,12 @@ export function SessionRow({
         {session.childCount > 0 && (
           <ChildSessionsToggle count={session.childCount} expanded={childrenExpanded} onToggle={onToggleChildren} />
         )}
-        <SessionStateIcon state={state} className={hiddenUnderActions || undefined} />
+        <SessionStateIcon state={state} className={showAge ? undefined : hiddenUnderActions || undefined} />
+        {showAge ? (
+          <span className={cn('shrink-0 text-xs text-sidebar-secondary-foreground tabular-nums', hiddenUnderActions)}>
+            <SessionAge session={session} />
+          </span>
+        ) : null}
         {actions ? (
           <div
             className="flex can-hover:absolute can-hover:inset-y-0 can-hover:right-0 can-hover:items-center can-hover:opacity-0 can-hover:group-hover/session:opacity-100 can-hover:group-focus-within/session:opacity-100 can-hover:group-has-[[data-state=open]]/session:opacity-100"

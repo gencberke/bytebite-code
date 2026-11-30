@@ -40,7 +40,9 @@ export type ProviderView = {
 export type BranchView = {
   /** `worktree` when the session runs in its own worktree. */
   kind: 'branch' | 'worktree'
+  /** The branch name, or the short commit of a detached HEAD. */
   name: string
+  detached?: boolean
 }
 
 export type SessionRowView = {

@@ -281,7 +281,20 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     )
   const choice = (group, label) => browser().$(`[aria-label="${group}"]`).$(`button=${label}`)
   /** Right-clicks the view button, which opens the Activity order menu, and lists its orders. */
+  /**
+   * Right-clicks the view button for the Activity order menu. The embedded web view may not turn a
+   * driver's right-click into a contextmenu event (as ui-focus F4 records); then the event is sent
+   * directly and the observation says so.
+   */
   const openOrderMenu = async () => {
+    await browser().$(toggleSelector).click({ button: 'right' })
+    try {
+      await until(async () => (await orders()).length === 2, 'a real right-click opens the order menu', 2000)
+      observed.activity.orderMenuOpenedBy = 'right-click'
+      return
+    } catch {
+      observed.activity.orderMenuOpenedBy = 'contextmenu event (the driver right-click opened nothing)'
+    }
     await browser().execute((selector) => {
       const button = document.querySelector(selector)
       const box = button.getBoundingClientRect()

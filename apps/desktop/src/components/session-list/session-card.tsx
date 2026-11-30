@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { BranchIcon, FolderGit2Icon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { ProjectIcon } from './project-icon'
-import { SessionAge, useShownState, type SessionActivity } from './session-activity-time'
+import { SessionAge, showsAge, useShownState, type SessionActivity } from './session-activity-time'
 import { sessionStateLabel, type BranchView, type ProjectView, type SessionRowView } from './session-list-view'
 import { activityLabels } from './session-list-wording'
 import { SessionMetaLine } from './session-meta-line'
@@ -66,9 +66,13 @@ export function SessionCard({
           )}
         >
           <SessionStateIcon state={state} />
-          <span className="whitespace-nowrap tabular-nums">
-            {labelled ? sessionStateLabel[state] : <SessionAge session={session} />}
-          </span>
+          {labelled ? (
+            <span className="whitespace-nowrap">{sessionStateLabel[state]}</span>
+          ) : showsAge(state) ? (
+            <span className="whitespace-nowrap tabular-nums">
+              <SessionAge session={session} />
+            </span>
+          ) : null}
         </span>
         {actions ? (
           <div
@@ -111,7 +115,7 @@ function ProjectAndBranch({ project, branch }: { project?: ProjectView; branch?:
           ) : (
             <BranchIcon aria-hidden="true" className="size-3.5 shrink-0" />
           )}
-          <span className="sr-only">{branch.kind === 'worktree' ? 'Worktree on' : 'Branch'}</span>
+          <span className="sr-only">{checkoutKind(branch)}</span>
           {branch.name}
         </span>
       ) : null}
@@ -119,6 +123,11 @@ function ProjectAndBranch({ project, branch }: { project?: ProjectView; branch?:
   )
 }
 
+/** Named as the composer names a checkout. */
+function checkoutKind(branch: BranchView) {
+  return branch.kind === 'worktree' ? 'Worktree' : branch.detached ? 'Detached HEAD' : 'Branch'
+}
+
 function branchTitle(branch: BranchView) {
-  return branch.kind === 'worktree' ? `Worktree on ${branch.name}` : `Branch ${branch.name}`
+  return `${checkoutKind(branch)} · ${branch.name}`
 }
