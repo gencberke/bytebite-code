@@ -247,8 +247,8 @@ SOFTWARE.
 - Source: https://github.com/lobehub/lobe-icons, npm package `@lobehub/icons-static-svg` 1.102.0
 - License: MIT, Copyright (c) 2023 LobeHub
 - Used in:
-  - `apps/desktop/src/assets/provider-marks/claude.svg` and `openai.svg` (from the same names under `icons/`); the `width`, `height` and `style` attributes were removed.
-- The marks themselves are trademarks of Anthropic and OpenAI. They are used only to name each provider in this personal app.
+  - `apps/desktop/src/assets/provider-marks/antigravity.svg`, `claude.svg` and `openai.svg` (from the same names under `icons/`); the `width`, `height` and `style` attributes were removed.
+- The marks themselves are trademarks of Google, Anthropic and OpenAI. They are used only to name each provider in this personal app.
 
 ```
 MIT License

@@ -29,7 +29,7 @@ export type ProjectView = {
   name: string
 }
 
-export type ProviderMarkId = 'claude' | 'codex'
+export type ProviderMarkId = 'claude' | 'codex' | 'antigravity'
 
 export type ProviderView = {
   /** Accessible name, e.g. "Claude Code". */

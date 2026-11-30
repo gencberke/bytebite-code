@@ -64,7 +64,10 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
     provider,
     canCheck: check?.checkRequired ?? false,
     name: profile?.displayName ?? 'Default',
-    command: availability?.executable ?? profile?.executablePath ?? provider.toLowerCase(),
+    command:
+      availability?.executable ??
+      profile?.executablePath ??
+      (provider === 'Antigravity' ? 'agy' : provider.toLowerCase()),
     configDirectory: profile?.configHome ?? '',
     status: check?.checking
       ? 'checking'

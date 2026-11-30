@@ -30,10 +30,7 @@ export function sessionRow(
     lastActivityAtMs: session.lastActivityAtMs,
     preview: session.latestTurnPreview ?? undefined,
     childCount: 0,
-    provider: {
-      name: session.provider,
-      mark: session.provider === 'Codex' ? 'codex' : session.provider === 'Claude' ? 'claude' : undefined
-    }
+    provider: providerMark(session.provider)
   }
 }
 

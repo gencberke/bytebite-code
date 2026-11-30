@@ -12,7 +12,10 @@ export function providerDisplayName(provider: string) {
 }
 
 export function providerMark(name: string): ProviderView {
-  return { name, mark: name === 'Codex' ? 'codex' : name === 'Claude' ? 'claude' : undefined }
+  return {
+    name,
+    mark: name === 'Codex' ? 'codex' : name === 'Claude' ? 'claude' : name === 'Antigravity' ? 'antigravity' : undefined
+  }
 }
 /** Keep the reported version in provider state; strip Codex's CLI label for display only. */
 export function providerVersionLabel(provider: string, version: string | null | undefined) {

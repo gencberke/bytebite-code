@@ -354,3 +354,25 @@ test('a sign-in shows on its instance and its commands target that instance (GEN
   assert.equal((await source.signIn('missing', null, 'unknown')).accepted, false)
   assert.equal(sent.length, 2)
 })
+
+test('Antigravity maps its agy command fallback and provider mark', () => {
+  const source = new RealProviders(async () => partialWire({ accepted: true }))
+  source.update(
+    partialWire({
+      providerProfiles: [],
+      providerChecks: [
+        {
+          ...check,
+          provider: 'Antigravity',
+          providerInstance: 'antigravity',
+          availability: null,
+          error: 'Antigravity is not available in PATH or supported install locations.'
+        }
+      ]
+    })
+  )
+  const [instance] = source.read().instances
+  assert.equal(instance.status, 'missing')
+  assert.equal(instance.command, 'agy')
+  assert.deepEqual(providerEntry(instance, []).mark, { name: 'Antigravity', mark: 'antigravity' })
+})
