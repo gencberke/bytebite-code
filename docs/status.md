@@ -7,9 +7,10 @@ progress, owner reviews and dependencies.
 ## Where things stand
 
 ByteBite Code is the shipping app name ([D-58](decisions.md#d-58-the-app-ships-as-bytebite-code-first-release-010)).
-The repository version is 0.1.13. The consolidated app connects Codex and
-Claude Code Sessions, streaming, tools, permission choices, Stop, queues,
-durable history, restart and resume, Projects and managed workspaces.
+The repository version is 0.1.13. The consolidated app connects Codex,
+Claude Code and Antigravity Sessions, streaming, tools, permission choices,
+Stop, queues, durable history, restart and resume, Projects and managed
+workspaces.
 History pages preserve the reader's place. The workspace Changes panel reads
 real Git state, and Files opens from the right panel and chat links.
 Follow the installed-app acceptance issue for provider-specific observations.
@@ -27,6 +28,11 @@ Use the affected revision and its issue when comparing a changed surface.
 - [GEN-245](https://linear.app/gencberke/issue/GEN-245) is the pre-M2 hardening
   package and [GEN-285](https://linear.app/gencberke/issue/GEN-285) the chat-flow
   hardening that followed. They hold their remaining checks and leftovers.
+- The Antigravity provider's first slice is on `main` and passed its scripted
+  and live acceptance scenarios; it waits for owner review
+  ([GEN-287](https://linear.app/gencberke/issue/GEN-287), D-70). The OpenCode
+  spec is a draft with open questions
+  ([GEN-288](https://linear.app/gencberke/issue/GEN-288)).
 - The first M2 work is on `main`: the Activity view
   ([GEN-77](https://linear.app/gencberke/issue/GEN-77)), Session archive
   ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) and closing the window

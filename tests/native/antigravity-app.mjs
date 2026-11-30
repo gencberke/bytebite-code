@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { chmod, copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -7,6 +8,16 @@ import { inspect } from './durable-history.mjs'
 
 /** The model and thinking level the owner approved for live Antigravity runs (GEN-287, 2026-11-30). */
 export const LIVE_MODEL = { model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', effort: 'low' }
+
+function installedAntigravity() {
+  try {
+    const found = execFileSync('which', ['agy'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    if (found) return found
+  } catch {
+    // Fall back to the default install folder when `agy` is not on PATH.
+  }
+  return join(homedir(), '.local', 'bin', 'agy')
+}
 
 /**
  * The app with Antigravity registered beside the scripted Codex peer. A wire
@@ -20,9 +31,7 @@ export class AntigravityApp extends CodexApp {
       SPHYRNA_CODEX_EXECUTABLE: this.scriptedExecutable,
       SPHYRNA_CODEX_SCENARIO: 'ordinary',
       SPHYRNA_ANTIGRAVITY_EXECUTABLE: join(this.output, 'antigravity-proxy'),
-      SPHYRNA_ANTIGRAVITY_TARGET: live
-        ? join(homedir(), '.local', 'bin', 'agy')
-        : join(dirname(binary), 'sphyrna-scripted-antigravity'),
+      SPHYRNA_ANTIGRAVITY_TARGET: live ? installedAntigravity() : join(dirname(binary), 'sphyrna-scripted-antigravity'),
       SPHYRNA_ANTIGRAVITY_TRACE: join(this.trace, 'antigravity.jsonl'),
       SPHYRNA_ANTIGRAVITY_SCENARIO: scenario,
       SPHYRNA_ANTIGRAVITY_CONTROL_DIR: this.control

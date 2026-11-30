@@ -49,7 +49,10 @@ def copy(source, destination, direction):
         pass
     finally:
         if direction == 'out':
-            destination.close()
+            try:
+                destination.close()
+            except (BrokenPipeError, OSError):
+                pass
 
 
 threading.Thread(target=copy, args=(sys.stdin.buffer, child.stdin, 'out'), daemon=True).start()
