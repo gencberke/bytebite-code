@@ -1,50 +1,308 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { AntigravityApp } from './antigravity-app.mjs'
-import { exists } from './codex-app.mjs'
+import { AntigravityApp, LIVE_MODEL } from './antigravity-app.mjs'
+import { alive, exists, until } from './codex-app.mjs'
+import { inspect } from './durable-history.mjs'
 
 // Scripted cases name the Antigravity peer scenario they run against.
 const scripted = {
-  AG1: 'approval'
+  AG1: 'approval',
+  AG2: 'question'
+}
+// Live cases run the installed `agy` with the owner-approved model. The question
+// case is last: whether the model asks through its question tool is its choice.
+const live = ['AL1', 'AL2', 'AL3', 'AL4', 'AL5', 'AL6']
+
+const sent = (wire, method) => wire.filter((r) => r.direction === 'out' && r.message.method === method)
+const permissionRequests = (wire) =>
+  wire.filter((r) => r.direction === 'in' && r.message.method === 'session/request_permission').map((r) => r.message)
+const saved = (app) => inspect(app).history.sessions[0]
+
+/** The question form the agent sent and the answer the app returned to it. */
+function answeredForm(wire) {
+  const form = wire.find((r) => r.direction === 'in' && r.message.method === 'elicitation/create')?.message
+  assert.ok(form, 'the question came as a native form request')
+  const answer = wire.find((r) => r.direction === 'out' && r.message.id === form.id && r.message.result)?.message.result
+  return { form, answer }
 }
 
-export async function runAntigravityAcceptance({ service, binary, run, only }) {
-  const cases = Object.keys(scripted)
-  assert.ok(!only || cases.includes(only), `Unknown Antigravity case ${only}`)
+/** Each answered permission request with the native kind of the chosen option. */
+function answeredKinds(wire) {
+  return permissionRequests(wire).flatMap((request) => {
+    const answer = wire.find((r) => r.direction === 'out' && r.message.result?.outcome && r.message.id === request.id)
+      ?.message.result.outcome
+    if (!answer) return []
+    if (answer.outcome !== 'selected') return [answer.outcome]
+    return [request.params.options.find((option) => option.optionId === answer.optionId)?.kind ?? 'unknown option']
+  })
+}
+
+/** The native settings in force when the first prompt was written. */
+function settingsAtFirstPrompt(wire) {
+  const settings = {}
+  for (const record of wire) {
+    if (record.direction === 'out' && record.message.method === 'session/prompt') return settings
+    if (record.direction === 'in')
+      for (const option of record.message.result?.configOptions ?? []) settings[option.id] = option.currentValue
+  }
+  return undefined
+}
+
+/** A live Turn ran on the approved model and thinking level, with no substitution. */
+async function assertApprovedModel(app) {
+  const settings = settingsAtFirstPrompt(await app.records())
+  assert.ok(settings, 'a prompt was written')
+  assert.equal(settings.model, LIVE_MODEL.model, 'the approved live model was in force at the first prompt')
+  assert.equal(settings.thought_level, LIVE_MODEL.effort, 'the approved thinking level was in force')
+  app.result.nativeSettings = settings
+}
+
+async function waitForTurn(app, count) {
+  await until(() => saved(app).turns.length === count, `Antigravity Turn ${count} saved`)
+  await until(
+    async () => (await app.browser.$$('[data-turn-status]')).length === count,
+    `Antigravity Turn ${count} shown`
+  )
+}
+
+/** Answers every approval the Turn raises with `label` until `done` or the Turn ends. */
+async function answerApprovals(app, label, done = async () => false) {
+  await until(
+    async () => {
+      if (await app.browser.$('[aria-label="Approval request"]').isDisplayed()) {
+        await app.capture(`approval-${permissionRequests(await app.records()).length}`)
+        await app.choose(label)
+      }
+      return (await done()) || ['completed', 'failed', 'interrupted'].includes(await app.state())
+    },
+    `Antigravity work with every approval answered ${label}`,
+    180000
+  )
+}
+
+const reply = (app, turn, text) =>
+  saved(app).items.some(
+    (item) => item.turnId === saved(app).turns[turn].id && item.kind === 'assistantMessage' && item.text.includes(text)
+  )
+
+async function stop(app) {
+  await app.browser.$('button[aria-label="Stop the agent"]').click()
+  await app.terminal('interrupted')
+  assert.equal(sent(await app.records(), 'session/cancel').length, 1, 'Stop sent one native cancel')
+  assert.equal(saved(app).turns.at(-1).status, 'interrupted')
+}
+
+const cases = {
+  async AG1(app) {
+    await app.send('Write hello.txt.')
+    const card = await app.approval()
+    assert.match(card, /hello\.txt/)
+    assert.equal(await exists(join(app.workspace, 'hello.txt')), false, 'nothing is written before the answer')
+    await app.choose('Allow once')
+    await app.terminal('completed')
+    assert.match(app.result.finalText, /Wrote hello\.txt\./)
+    assert.equal(await readFile(join(app.workspace, 'hello.txt'), 'utf8'), 'hi\n')
+    const wire = await app.records()
+    assert.deepEqual(answeredKinds(wire), ['allow_once'], 'one answer, the one-time permission')
+    assert.equal(sent(wire, 'session/new').length, 1)
+    assert.equal(await exists(join(app.control, 'violation')), false, 'the peer saw no protocol violation')
+    return 'Antigravity chosen in the picker; its edit approval was shown, Allow once reached the peer as the one-time option and the Turn completed with its reply'
+  },
+  async AG2(app) {
+    // The scripted peer asks one single-choice and one multiple-choice question in a form.
+    await app.send('Ask me about the color and the sizes.')
+    const card = app.browser.$('[data-question-request]')
+    await card.waitForDisplayed({ timeout: 15000 })
+    await app.capture('question')
+    await card.$('[role="radio"]*=Blue').click()
+    await card.$('[role="checkbox"]*=Small').waitForDisplayed()
+    await card.$('[role="checkbox"]*=Small').click()
+    await card.$('[role="checkbox"]*=Large').click()
+    await card.$('button=Submit').click()
+    await app.terminal('completed')
+    const { answer } = answeredForm(await app.records())
+    assert.deepEqual(answer, { action: 'accept', content: { q1: '2', q2: ['1', '3'] } })
+    assert.match(app.result.finalText, /Answers: \{"q1":"2","q2":\["1","3"\]\}/)
+    assert.equal(await card.isExisting(), false)
+    const receipt = await app.browser.$('[data-question-receipt]').getText()
+    assert.match(receipt, /Blue/)
+    assert.match(receipt, /Small/)
+    assert.match(receipt, /Large/)
+    assert.doesNotMatch(receipt, /Amber|Medium/)
+    assert.doesNotMatch(await app.browser.$('body').getText(), /ask_question/, 'the question is not shown as tool work')
+    assert.equal(await exists(join(app.control, 'violation')), false, 'the peer saw no protocol violation')
+    app.result.receipt = receipt
+    return 'A two-question form was one card; the chosen answers reached the peer under its native keys and the receipt shows them'
+  },
+  async AL1(app) {
+    const tag = 'AMBER-62'
+    await app.send(`Remember the chat tag ${tag}. Reply with exactly: ready. Do not use any tools.`)
+    await app.terminal('completed')
+    await assertApprovedModel(app)
+    const first = saved(app)
+    assert.equal(first.providerInstance, 'antigravity')
+    const native = first.providerConversationReference
+    assert.ok(native, 'the native conversation is saved')
+    await app.send('Reply with just the chat tag I asked you to remember. Do not use any tools.')
+    await waitForTurn(app, 2)
+    await app.terminal('completed')
+    assert.ok(reply(app, 1, tag), 'the follow-up recalls the chat tag')
+    const launches = async () => (await app.records()).filter((r) => r.direction === 'spawn')
+    assert.equal((await launches()).length, 1, 'both Turns used one Antigravity process')
+    const prompts = sent(await app.records(), 'session/prompt').length
+    assert.equal(prompts, 2, 'one native prompt per Turn')
+    await app.close()
+    await app.open()
+    await app.selectSession(first.id)
+    assert.equal(sent(await app.records(), 'session/prompt').length, prompts, 'opening saved history sends no prompt')
+    await app.send('Reply with just the chat tag once more. Do not use any tools.')
+    await waitForTurn(app, 3)
+    await app.terminal('completed')
+    assert.ok(reply(app, 2, tag), 'the Turn after the restart recalls the chat tag')
+    const wire = await app.records()
+    assert.equal((await launches()).length, 2, 'the restart started one new Antigravity process')
+    assert.equal(sent(wire, 'session/new').length, 1, 'the restart opened no new conversation')
+    assert.deepEqual(
+      sent(wire, 'session/load').map((r) => r.message.params.sessionId),
+      [native],
+      'the restart loaded the saved conversation'
+    )
+    const restored = saved(app)
+    assert.equal(restored.providerConversationReference, native)
+    assert.equal(
+      restored.items.filter((item) => item.kind === 'userMessage').length,
+      3,
+      'the history replayed by the load is not written again'
+    )
+    return `Live ${LIVE_MODEL.label} ${LIVE_MODEL.effort} answered a first message and a follow-up on one process and recalled the chat tag after Quit and relaunch on the same conversation`
+  },
+  async AL2(app) {
+    const target = join(app.workspace, 'allowed.txt')
+    await app.send(
+      'Create the file allowed.txt in this workspace containing exactly the text: approval probe. This is an approval test. Use your file writing tool once; do not run shell commands. No other files or services. Report briefly.'
+    )
+    await app.approval()
+    assert.equal(await exists(target), false, 'nothing is written before the answer')
+    await answerApprovals(app, 'Allow once')
+    await app.terminal('completed')
+    await assertApprovedModel(app)
+    assert.equal((await readFile(target, 'utf8')).trim(), 'approval probe')
+    const kinds = answeredKinds(await app.records())
+    assert.ok(kinds.length > 0 && kinds.every((kind) => kind === 'allow_once'), `one-time answers only: ${kinds}`)
+    assert.ok(saved(app).requests.every((request) => request.status === 'resolved'))
+    return 'Allow once answered a genuine native permission request with the one-time option; the file holds the exact text'
+  },
+  async AL3(app) {
+    const target = join(app.workspace, 'denied.txt')
+    await app.send(
+      'Create the file denied.txt in this workspace containing exactly the text: approval probe. This is an approval test. Use your file writing tool once; do not run shell commands. If the permission is denied, do not retry or use another method; report briefly. No other files or services.'
+    )
+    await app.approval()
+    await answerApprovals(app, 'Deny')
+    await app.terminal('completed')
+    await assertApprovedModel(app)
+    assert.equal(await exists(target), false, 'a denied write created nothing')
+    const kinds = answeredKinds(await app.records())
+    assert.ok(kinds.length > 0 && kinds.every((kind) => kind === 'reject_once'), `denials only: ${kinds}`)
+    const receipts = await app.browser.$$('[data-slot="request-receipt"]').map((receipt) => receipt.getText())
+    assert.ok(receipts.some((receipt) => /Deny/.test(receipt) && /Resolved/.test(receipt)))
+    return 'Deny answered a genuine native permission request; no file was written and the Turn completed'
+  },
+  async AL4(app) {
+    const target = join(app.workspace, 'stopped.txt')
+    await app.send(
+      'Create the file stopped.txt in this workspace containing exactly the text: approval probe. This is a cancellation test. Use your file writing tool once; do not run shell commands. If cancelled, do not retry. No other files or services.'
+    )
+    await app.approval()
+    const request = permissionRequests(await app.records()).at(-1)
+    await stop(app)
+    await assertApprovedModel(app)
+    const wire = await app.records()
+    assert.deepEqual(
+      wire.filter((r) => r.direction === 'out' && r.message.id === request.id).map((r) => r.message.result?.outcome),
+      [{ outcome: 'cancelled' }],
+      'the pending request was answered as cancelled'
+    )
+    assert.equal(await exists(target), false, 'the stopped write created nothing')
+    assert.equal(await app.browser.$('[aria-label="Approval request"]').isExisting(), false)
+    assert.equal(saved(app).requests.at(-1).status, 'cancelled')
+    return 'Stop during a pending native approval cancelled the request, wrote no file and saved an interrupted Turn'
+  },
+  async AL5(app) {
+    await app.send(
+      "Run exactly this shell command in the foreground as a cancellation test: /bin/sh -c 'echo $$ > command.pid; /bin/sleep 120 & echo $! > sleeper.pid; wait'. Run it in this workspace and wait for it to finish; do not run it in the background. No other operations or services. Ask any required permission normally."
+    )
+    const sleeper = join(app.workspace, 'sleeper.pid')
+    await answerApprovals(app, 'Allow once', () => exists(sleeper))
+    assert.ok(await exists(sleeper), `the command started: ${await app.browser.$('body').getText()}`)
+    const pids = await Promise.all(
+      ['command.pid', 'sleeper.pid'].map(async (name) =>
+        Number((await readFile(join(app.workspace, name), 'utf8')).trim())
+      )
+    )
+    assert.ok(
+      pids.every((pid) => pid > 1 && alive(pid)),
+      'the command and its child run before Stop'
+    )
+    await app.capture('before-stop')
+    await stop(app)
+    await assertApprovedModel(app)
+    for (const pid of pids) await until(() => !alive(pid), `command process ${pid} gone`, 10000)
+    app.result.descendantPids = pids
+    return 'Stop during a running native command interrupted the Turn and ended its shell and sleep processes'
+  },
+  async AL6(app) {
+    await app.send(
+      'Before doing anything, ask me a multiple-choice question with exactly two options, Amber and Blue, using your tool for asking the user a question. The question is: Which color? Wait for my answer through that tool, then reply with only the color I chose. Do not infer my answer. No files, commands or services.'
+    )
+    const card = app.browser.$('[data-question-request]')
+    const shown = await until(
+      async () => {
+        if (await card.isDisplayed()) return 'question'
+        return ['completed', 'failed', 'interrupted'].includes(await app.state()) ? 'ended' : false
+      },
+      'a native question or the end of the Turn',
+      180000
+    )
+    await assertApprovedModel(app)
+    assert.equal(shown, 'question', `Antigravity sent no question request: ${await app.text()}`)
+    await app.capture('question')
+    await card.$('[role="radio"]*=Amber').click()
+    await card.$('button=Submit').click()
+    await app.terminal('completed')
+    assert.match(await app.text(), /Amber/i)
+    const { form, answer } = answeredForm(await app.records())
+    assert.equal(answer?.action, 'accept')
+    const [[key, chosen], ...others] = Object.entries(answer.content)
+    assert.deepEqual(others, [], 'one answer to the one question')
+    assert.equal(
+      form.params.requestedSchema.properties[key].oneOf.find((option) => option.const === chosen)?.title,
+      'Amber',
+      'the chosen answer reached the native form'
+    )
+    assert.match(await app.browser.$('[data-question-receipt]').getText(), /Amber/)
+    return 'A genuine native question form was shown and the chosen answer reached it'
+  }
+}
+
+export async function runAntigravityAcceptance({ service, binary, run, only, live: liveRun = false }) {
+  const selected = liveRun ? live : Object.keys(scripted)
+  assert.ok(!only || selected.includes(only), `Unknown Antigravity case ${only}`)
   const results = []
   const failures = []
-  for (const id of cases) {
+  for (const id of selected) {
     if (only && only !== id) continue
-    const app = new AntigravityApp(service, binary, run, id, scripted[id])
+    const app = new AntigravityApp(service, binary, run, id, scripted[id] ?? 'text', liveRun)
     try {
       await app.run(async () => {
         await app.setup()
-        if (id === 'AG1') {
-          await app.send('Write hello.txt.')
-          const card = await app.approval()
-          assert.match(card, /hello\.txt/)
-          assert.equal(await exists(join(app.workspace, 'hello.txt')), false, 'nothing is written before the answer')
-          await app.choose('Allow once')
-          await app.terminal('completed')
-          assert.match(app.result.finalText, /Wrote hello\.txt\./)
-          assert.equal(await readFile(join(app.workspace, 'hello.txt'), 'utf8'), 'hi\n')
-          const wire = await app.records()
-          const answers = wire.filter((frame) => frame.result?.outcome)
-          assert.deepEqual(
-            answers.map((frame) => frame.result.outcome),
-            [{ outcome: 'selected', optionId: 'allow' }],
-            'one answer, the one-time permission'
-          )
-          assert.equal(wire.filter((frame) => frame.method === 'session/new').length, 1)
-          assert.equal(await exists(join(app.control, 'violation')), false, 'the peer saw no protocol violation')
-          app.result.assertions.push(
-            'Antigravity chosen in the picker; its edit approval was shown, Allow once reached the peer as the one-time option and the Turn completed with its reply'
-          )
-        }
+        app.result.assertions.push(await cases[id](app))
         app.result.wire = await app.records()
       })
     } catch (error) {
+      // A live case spends real provider calls, so a live run stops at its first failure.
+      if (liveRun) throw error
       failures.push(`${id}: ${error.message}`)
     } finally {
       results.push(app.result)
