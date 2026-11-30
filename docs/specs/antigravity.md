@@ -1,0 +1,217 @@
+# Antigravity
+
+Status: draft ([GEN-287](https://linear.app/gencberke/issue/GEN-287)). Inventory P10 marks Antigravity as Later, and D-9 adds it after
+Codex and Claude Code are stable. Scheduling is open question 1.
+Source: the installed `agy` 1.5.20 and the live ACP probes recorded in
+[Antigravity protocol findings](../reference/antigravity-protocol-findings.md).
+T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`:
+`docs/user/providers-antigravity.md`,
+`apps/server/src/orchestration-v2/Adapters/AntigravityAdapterV2.ts`,
+`apps/server/src/provider/acp/AntigravityAcpSupport.ts`,
+`AntigravityProtocol.ts`, `AntigravityTurnOutcome.ts`.
+
+## Purpose
+
+The Antigravity adapter lets a Session use the user's installed Antigravity
+CLI (`agy`) as its provider. It gives the guarantees the [Codex](codex.md) and
+[Claude Code](claude-code.md) adapters give: durable Sessions, explicit
+follow-ups, restart and resume, approvals, questions, Stop and owned processes.
+It uses the sign-in the user already made in the CLI. It does not install
+Antigravity, sign in or edit the user's Antigravity settings (D-10). Provider
+updates follow the shared
+[provider version policy](provider-checks.md#version-compatibility).
+
+Provider instances, their settings UI and the registry are covered by
+[provider registry](provider-registry.md) and
+[passive provider checks](provider-checks.md). This spec covers what an
+Antigravity instance does.
+
+## Structure
+
+The work splits into two parts:
+
+- **ACP client.** A provider-neutral Agent Client Protocol client: JSON-RPC 2.0
+  over newline-delimited stdio, `initialize`, `session/new`, `session/load`,
+  `session/prompt`, `session/cancel`, `session/set_config_option`,
+  `session/update` notifications and `session/request_permission` requests.
+  It knows no Antigravity names. OpenCode (D-9) and generic ACP agents
+  (inventory P9) can reuse it later.
+- **Antigravity adapter.** It implements the engine's provider interface on
+  top of the client: executable search, checks, launch flags, modes, question
+  detection, item mapping and Antigravity's non-standard fields.
+
+Neither part depends on the engine, Tauri or UI types.
+
+## Interface
+
+The adapter runs the installed `agy acp` as a child process in the Session's
+workspace. Every launch:
+
+1. sends `initialize` with protocol version 1, no file system or terminal
+   client capabilities, and the app's name and version as `clientInfo`;
+2. verifies protocol version 1 and `loadSession: true` in the reply;
+3. opens the conversation with `session/new {cwd, mcpServers: []}` for a
+   first Turn, or `session/load {sessionId, cwd, mcpServers: []}` for a
+   replacement runtime;
+4. applies the Turn's model, thinking level and mode with
+   `session/set_config_option`, and waits for each reply to report the
+   requested value before the prompt is written.
+
+The user's normal Antigravity setup (skills, MCP servers, settings) is loaded.
+The adapter passes no `--dangerously-skip-permissions` flag.
+
+A ready runtime serves compatible Turns of the same Session under the
+[runtime lifetime rules](provider-runtime-lifetime.md#runtime-and-attachment).
+All Turn settings can be changed on a live runtime, so a follow-up with
+different settings reuses the process.
+
+## Capabilities
+
+| Capability | Value | Basis |
+| --- | --- | --- |
+| Continuation (follow-up, resume after restart) | yes | `session/load` in a fresh process restored context (observed) |
+| Interrupt (Stop) | yes | `session/cancel` during a pending approval and a running command (observed) |
+| Approvals | yes | `session/request_permission` with allow once and deny (observed) |
+| Questions | yes | Permission requests whose tool call id starts with `interaction_` (read from T3; to be observed) |
+| Steering a running Turn | no | ACP has no message for input during a running prompt |
+| Rollback | no | Antigravity cannot rewind its conversation (T3 user doc) |
+| Fork | no | Not offered by the agent |
+| Attachments | yes | `promptCapabilities.image` and `embeddedContext` (observed in `initialize`); mapping follows [message attachments](message-attachments.md) |
+| Title generation | later | `session_info_update` reports a title (observed); the separate title model is decided per [Projects and Sessions](projects-and-sessions.md) |
+
+## Runtime modes
+
+| App mode | Antigravity behavior |
+| --- | --- |
+| Manual (default) | Native mode `default`: asks before edits and commands. |
+| Accept edits | Native mode `accept-edits`. |
+| Full access | Native mode stays `default`. The adapter answers each approval with the `allow_once` option itself, following T3 Code for the `agy` CLI. Questions still wait for the user. |
+| Plan (engine interaction mode only) | Native mode `plan`. The app offers no Plan control (D-60); a Session saved in Plan leaves it when any permission is chosen. |
+
+Antigravity's `auto` mode is not offered (open question 2). The adapter never
+answers with an `allow_always` option, so no permission rule is saved.
+
+## Entities
+
+- **Conversation reference:** the `sessionId` from `session/new`. It becomes the
+  Session's provider conversation reference when the first prompt is accepted.
+- **Request:** an approval or question with its own app id. The adapter keeps
+  the native JSON-RPC request id exactly as received; Antigravity sends string
+  ids. It also keeps the tool call id and the offered options.
+- **Turn model selection:** the base model value and thinking level from
+  `configOptions`, and the mode. The thinking levels offered are those the
+  agent lists after the model is selected.
+
+## Checks
+
+| Check | How |
+| --- | --- |
+| Install | Search `PATH` and `~/.local/bin` for `agy`, or use the instance's configured path. |
+| Version | `agy --version` prints the bare version. 1.5.20 is the floor. |
+| Sign-in and models | `agy models`: a list proves access and gives the catalog. Model ids with a `-low`, `-medium`, `-high` or `-xhigh` suffix group under one base model with those thinking levels. No conversation is created. |
+
+Checks never start a Turn, write a transcript or start a login.
+
+## States and transitions
+
+| State | Trigger | Next state | Side effects |
+| --- | --- | --- | --- |
+| Launching | Process started, `initialize` verified, session opened, settings acknowledged | Ready | Version recorded |
+| Launching | Spawn failure, `initialize` error, unsupported protocol, `session/load` error or refused setting | Failed | Specific message. No prompt written. No replacement conversation |
+| Ready | Prompt written | Running | — |
+| Running | `session/update` | Running | Items created or updated with stable identities |
+| Running | `session/request_permission` | Waiting | Approval or question shown. Stop remains available |
+| Waiting | User answers and the response is written | Running | Response submitted once |
+| Running or Waiting | Stop | Stopping | `session/cancel` sent. Each pending request answered `cancelled` |
+| Stopping | Prompt result `cancelled` | Ready | Turn settles Interrupted |
+| Stopping | Deadline passes | Closing | Settle Interrupted, then end the process tree |
+| Running | Prompt result `end_turn`, `max_tokens`, `max_turn_requests` or `refusal` | Ready | Outcome and usage published |
+| Running | Protocol failure or process exit without a prompt result | Closing | Turn fails with the reason; Requests expire |
+| Closing | Owned process tree gone | Gone | Owned-runtime record removed |
+
+During `session/load`, the agent replays saved history as updates before it
+replies. The adapter drops every update that arrives before the load reply.
+
+## Events
+
+| Antigravity update | Item |
+| --- | --- |
+| `agent_message_chunk` | Assistant text, streamed |
+| `agent_thought_chunk` | Reasoning |
+| `tool_call` / `tool_call_update` with kind `edit` | File change, with the `diff` content as the change |
+| `tool_call` / `tool_call_update` with kind `execute` | Command, with its output from `rawOutput` |
+| Other tool calls | Tool activity, titled from `title` |
+| `plan` | Turn tasks under [Turn progress](turn-progress.md), shown in the composer tray (D-60) |
+| `usage_update {used, size}` | Latest context usage |
+| Prompt result `usage` | Turn usage |
+| `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md) when that lands |
+| `config_option_update`, `session_info_update` | No item |
+
+Tool text is bounded as for the other adapters.
+
+## Invariants
+
+1. No prompt is written before `initialize` was verified, the session was
+   opened and every requested setting was acknowledged.
+2. Every response to an agent request echoes that request's id unchanged and is
+   written at most once. An answer after Stop or Turn end is refused without a
+   write.
+3. Stop never answers a pending approval with allow.
+4. The adapter never selects an `allow_always` option.
+5. Updates replayed by `session/load` never become new history.
+6. A missing conversation on `session/load` fails the Turn, keeps the user's
+   text and creates no new conversation.
+7. Checks create no conversation and start no login.
+8. Saved history is readable without launching Antigravity.
+
+## Failure modes
+
+| Failure | Required behavior |
+| --- | --- |
+| Executable missing or not runnable | The check names the path or folders searched. Sending is refused. |
+| Not signed in | `agy models` or `session/new` fails with an authentication error. Show the cause; never start a login. |
+| Older release | Dismissible warning; work proceeds under the protocol checks. |
+| Malformed or oversized frame | Protocol error; the Turn fails; the process is cleaned up. Frame limit as for Codex. |
+| Process exits without a prompt result | The Turn fails ("ended without a result"); pending Requests expire. |
+| Upstream error ending as `end_turn` | Following T3 Code, the adapter reads the agent's native session log for the error and its reset time, such as a used-up quota. If the log is unreadable, a Turn with no output says so. |
+| App quits mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable through `session/load`. |
+
+## Acceptance scenarios
+
+A scripted ACP peer exercises the production client and adapter through a real
+process. It covers fragmented lines, string and number request ids, approvals
+answered each way, a question, Stop during a pending approval and during a
+command, exit without a result, load replay and a missing conversation on load.
+
+Live acceptance needs the owner's word for the model (D-63 covers only Claude
+and Codex models). It repeats first message, follow-up, restart and resume,
+one approval each way, one question, Stop and process cleanup in a disposable
+workspace with the real CLI.
+
+## Later slices
+
+Usage limits (T3 reads the agent's quota groups), usage history, skills in the
+composer, provider-native subagent batches (see
+[provider subagents](provider-subagents.md)) and title generation follow the
+first slice, each under its own spec.
+
+## Differences from the reference
+
+- T3 Code installs and signs in to its own managed Antigravity runtime (P5,
+  Later). Sphyrna uses the user's installed `agy` and its existing sign-in.
+- T3 Code builds its ACP client from the published ACP schema in TypeScript.
+  Sphyrna writes the client in Rust (D-1).
+
+## Open questions
+
+1. **Scheduling.** Inventory P10 is Later and D-9 waits for stable Codex and
+   Claude Code. M1 installed acceptance (GEN-29) is still open. Recommendation:
+   keep the package in Backlog until GEN-29 is accepted. Moving P10 to Keep is
+   the owner's decision.
+2. **Auto mode.** Antigravity's `auto` approves edits and safe commands and asks
+   before irreversible ones. Claude's Auto is not offered (D-44).
+   Recommendation: leave it out of the first slice, the same as for Claude.
+3. **Protocol.** Recommendation: ACP with a shared client, as the findings
+   explain. D-9 leaves the choice to investigation. The owner's agreement
+   matters here because the shared client is a new crate other providers will
+   rely on.
