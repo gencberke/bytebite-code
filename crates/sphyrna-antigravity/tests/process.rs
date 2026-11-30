@@ -402,7 +402,9 @@ async fn an_allowed_approval_runs_the_edit_and_echoes_the_string_id() {
             .collect::<Vec<_>>(),
         ["allow", "deny"]
     );
-    // The edit is on screen before its approval.
+    // The edit is on screen before its approval, without a duplicate update
+    // when the permission request repeats the same tool call unchanged.
+    assert_eq!(work(&earlier, "tool-1").len(), 1);
     let (kind, pending) = *work(&earlier, "tool-1").last().expect("the edit item");
     assert_eq!(*kind, ItemKind::FileChange);
     assert_eq!(pending.status, WorkStatus::Running);
@@ -766,6 +768,21 @@ async fn stop_during_a_pending_approval_cancels_and_never_allows() {
         serde_json::json!({"outcome":{"outcome":"cancelled"}})
     );
     assert!(!fixture.violated());
+}
+
+#[tokio::test]
+async fn stop_while_agent_exits_on_cancel_still_settles_interrupted() {
+    let fixture = Fixture::new("stop-exit-on-cancel");
+    let (controls, mut events, task) = fixture.start();
+    until(&mut events, |event| {
+        matches!(event, ProviderEvent::Approval { .. })
+    })
+    .await;
+    controls.send(ProviderControl::Interrupt).unwrap();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    assert!(matches!(outcome(&events), Some(Outcome::Interrupted)));
+    assert!(!fixture.workspace().join("hello.txt").exists());
 }
 
 #[tokio::test]

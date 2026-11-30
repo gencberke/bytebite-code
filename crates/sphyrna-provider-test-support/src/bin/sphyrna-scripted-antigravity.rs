@@ -7,8 +7,8 @@
 //!
 //! Set `SPHYRNA_ANTIGRAVITY_SCENARIO` to what a prompt does: `text`,
 //! `fragmented`, `progress`, `approval`, `approval-number-id`, `command`,
-//! `question`, `question-interaction`, `stop-command`, `exit-without-result`,
-//! `malformed`, `oversized`, `prompt-error` or `silent`. `question` asks as
+//! `question`, `question-interaction`, `stop-command`, `stop-exit-on-cancel`,
+//! `exit-without-result`, `malformed`, `oversized`, `prompt-error` or `silent`. `question` asks as
 //! Antigravity 1.5.20 does: a form elicitation when the client offered to
 //! answer forms, else as text in the chat. `question-interaction` asks through
 //! the permission method, as older runtimes are read to do. Launch scenarios: `old-protocol`,
@@ -332,6 +332,24 @@ impl Peer {
                               "status":"failed","rawOutput":"cancelled"}));
                 self.end(id, "cancelled");
             }
+            "stop-exit-on-cancel" => {
+                let path = self.cwd.join("hello.txt");
+                let call = json!({"toolCallId":TOOL,"title":"Write hello.txt","kind":"edit",
+                                  "status":"pending","name":"write_file",
+                                  "locations":[{"path":path}]});
+                send(
+                    json!({"jsonrpc":"2.0","id":"1","method":"session/request_permission",
+                           "params":{"sessionId":SESSION,"toolCall":call,"options":[
+                               {"optionId":"allow","name":"Allow","kind":"allow_once"},
+                               {"optionId":"deny","name":"Deny","kind":"reject_once"}]}}),
+                );
+                loop {
+                    let Some(frame) = self.receive() else { return };
+                    if frame["method"] == "session/cancel" {
+                        exit(0);
+                    }
+                }
+            }
             "exit-without-result" => {
                 notify(text("agent_message_chunk", "Partial"));
                 eprintln!("scripted Antigravity: fatal upstream error");
@@ -452,7 +470,11 @@ impl Peer {
         match response["action"].as_str() {
             Some("accept") => {
                 progress("in_progress");
-                progress("completed");
+                // Partial ACP update omitting `name`: the question stays hidden as work.
+                notify(
+                    json!({"sessionUpdate":"tool_call_update","toolCallId":QUESTION_TOOL,
+                              "status":"completed"}),
+                );
                 notify(text(
                     "agent_message_chunk",
                     &format!("Answers: {}", response["content"]),

@@ -96,6 +96,7 @@ pub(crate) async fn run_turn(
         seen: HashSet::new(),
         submitted: HashMap::new(),
         denied: HashSet::new(),
+        question_tools: HashSet::new(),
         produced: false,
     };
     turn.read(&mut attached.connection, prompt, controls).await
@@ -116,6 +117,8 @@ struct Turn<'a> {
     submitted: HashMap<String, String>,
     /// Tool calls the user denied.
     denied: HashSet<String>,
+    /// Tool calls that asked a question and must not appear as tool work.
+    question_tools: HashSet<String>,
     /// Whether the agent replied or worked at all.
     produced: bool,
 }
@@ -173,12 +176,18 @@ impl Turn<'_> {
                     Some(ProviderControl::Interrupt) => {
                         stopping = true;
                         stop_deadline = Some(Instant::now() + STOP_LIMIT);
-                        connection.cancel(self.session).await?;
+                        if connection.cancel(self.session).await.is_err() {
+                            return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                        }
                         // A cancelled prompt answers its open requests as cancelled, never allowed.
                         for (_, request) in self.pending.drain() {
-                            connection
+                            if connection
                                 .respond(&request.native_id, request.cancelled())
-                                .await?;
+                                .await
+                                .is_err()
+                            {
+                                return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                            }
                         }
                     }
                     Some(ProviderControl::Shutdown) | None => return Ok(None),
@@ -243,15 +252,32 @@ impl Turn<'_> {
                 Event::Frame(Ok(Incoming::Request { id, method, params })) => {
                     match method.as_str() {
                         "session/request_permission" if stopping => {
-                            connection.respond(&id, permission_cancelled()).await?;
+                            if connection
+                                .respond(&id, permission_cancelled())
+                                .await
+                                .is_err()
+                            {
+                                return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                            }
                         }
                         "session/request_permission" => {
                             self.permission(connection, &id, &params).await?;
                         }
                         "elicitation/create" if stopping => {
-                            connection.respond(&id, elicitation_cancelled()).await?;
+                            if connection
+                                .respond(&id, elicitation_cancelled())
+                                .await
+                                .is_err()
+                            {
+                                return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                            }
                         }
                         "elicitation/create" => self.form(connection, &id, &params).await?,
+                        _ if stopping => {
+                            if connection.reject_method(&id).await.is_err() {
+                                return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
+                            }
+                        }
                         _ => connection.reject_method(&id).await?,
                     }
                 }
@@ -299,8 +325,12 @@ impl Turn<'_> {
                     });
                     false
                 });
-                // A question is a Request, not work.
-                if !id.starts_with(QUESTION_PREFIX) && fields["name"] != QUESTION_TOOL {
+                // A question is a Request, not work. Keep its id so later partial
+                // updates that omit `name` stay hidden too.
+                if fields["name"] == QUESTION_TOOL {
+                    self.question_tools.insert(id.into());
+                }
+                if !id.starts_with(QUESTION_PREFIX) && !self.question_tools.contains(id) {
                     self.tool_call(id, fields);
                 }
             }
@@ -345,6 +375,17 @@ impl Turn<'_> {
     fn tool_call(&mut self, id: &str, fields: &Value) {
         self.streams.finish(self.events);
         self.produced = true;
+        let unchanged = self.tools.get(id).is_some_and(|known| {
+            fields.as_object().is_some_and(|incoming| {
+                incoming
+                    .iter()
+                    .filter(|(_, value)| !value.is_null())
+                    .all(|(name, value)| known.field(name) == value)
+            })
+        });
+        if unchanged {
+            return;
+        }
         let call = self.tools.merge(id, fields);
         let (item_kind, text, work) =
             tool_item::item(call.fields(), self.workspace, self.denied.contains(id));

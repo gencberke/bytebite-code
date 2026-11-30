@@ -90,7 +90,7 @@ fn compare<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Line<'a>> {
     );
     let mut lines: Vec<Line> = old[..prefix].iter().copied().map(Line::Same).collect();
     let (rows, columns) = (old_middle.len(), new_middle.len());
-    if rows.saturating_mul(columns) > EXACT_CELLS {
+    if rows == 0 || columns == 0 || rows.saturating_mul(columns) > EXACT_CELLS {
         lines.extend(old_middle.iter().copied().map(Line::Removed));
         lines.extend(new_middle.iter().copied().map(Line::Added));
     } else {
@@ -157,5 +157,14 @@ mod tests {
         assert_eq!(patch("", "x\ny\n"), "@@ -0,0 +1,2 @@\n+x\n+y\n");
         assert_eq!(patch("x\n", ""), "@@ -1,1 +0,0 @@\n-x\n");
         assert_eq!(patch("same\n", "same\n"), "");
+    }
+
+    #[test]
+    fn pure_insertions_and_deletions_skip_the_lcs_table() {
+        let big: String = (0..20_000).map(|n| format!("line {n}\n")).collect();
+        let added = patch("", &big);
+        assert!(added.starts_with("@@ -0,0 +1,20000 @@\n+line 0\n"));
+        let removed = patch(&big, "");
+        assert!(removed.starts_with("@@ -1,20000 +0,0 @@\n-line 0\n"));
     }
 }
