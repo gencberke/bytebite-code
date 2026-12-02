@@ -1,5 +1,6 @@
 import { ArrowRightIcon, ArrowRotateCwIcon, CheckCircleIcon, CircleDashedIcon, ExclamationMarkCircleIcon, XCircleIcon } from '@/components/ui/icons'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
+import { FloatingBackdrop } from '@/components/app-shell/floating-backdrop'
 import { WindowControlsInset } from '@/components/app-shell/window-controls-inset'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { ProviderMark } from '@/components/session-list/provider-mark'
@@ -24,6 +25,13 @@ type OnboardingProps = {
   onBasicsChange: (value: OnboardingBasicsValue) => void
   /** Leaves the first run for the app, on its New session canvas. */
   onFinish: () => void
+  /**
+   * Design (pending proposal, GEN-289): the first run in the floating layout, its steps in one
+   * floating card on the ocean scene, which keeps quiet behind the card.
+   */
+  floating?: boolean
+  /** With `floating`: which of the scene's moments shows; fixtures fix one. */
+  sceneMoment?: number
 }
 
 /**
@@ -37,12 +45,44 @@ export function Onboarding({
   basics,
   onCheckAgain,
   onBasicsChange,
-  onFinish
+  onFinish,
+  floating = false,
+  sceneMoment
 }: OnboardingProps) {
   const [step, setStep] = useState(initialStep)
+  const card = useRef<HTMLElement>(null)
   const index = onboardingSteps.indexOf(step)
   const back = () => setStep(onboardingSteps[index - 1] ?? 'welcome')
   const next = () => setStep(onboardingSteps[index + 1] ?? 'basics')
+  const steps =
+    step === 'welcome' ? (
+      <WelcomeStep onStart={next} />
+    ) : step === 'agents' ? (
+      <AgentsStep agents={agents} onCheckAgain={onCheckAgain} onBack={back} onContinue={next} />
+    ) : (
+      <BasicsStep value={basics} onValueChange={onBasicsChange} onBack={back} onFinish={onFinish} />
+    )
+  if (floating)
+    return (
+      <div
+        data-slot="onboarding"
+        data-frame="floating"
+        className="relative isolate flex h-full min-h-0 flex-col overflow-hidden text-sidebar-foreground"
+      >
+        <FloatingBackdrop moving quiet={card} moment={sceneMoment} />
+        <header data-tauri-drag-region className="relative flex h-bar shrink-0 items-center px-2">
+          <WindowControlsInset />
+        </header>
+        <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 pb-12">
+          <main
+            ref={card}
+            className="flex max-h-full w-full max-w-xl flex-col overflow-y-auto text-foreground surface-float"
+          >
+            {steps}
+          </main>
+        </div>
+      </div>
+    )
   return (
     <div data-slot="onboarding" className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
       <header data-tauri-drag-region className="flex h-bar shrink-0 items-center px-2">
@@ -51,13 +91,7 @@ export function Onboarding({
       <div className="flex min-h-0 flex-1 px-2 pb-2">
         <main className="surface-panel relative isolate flex min-w-0 flex-1 flex-col overflow-y-auto text-foreground">
           <div aria-hidden="true" className="new-session-glow pointer-events-none absolute inset-0 -z-10" />
-          {step === 'welcome' ? (
-            <WelcomeStep onStart={next} />
-          ) : step === 'agents' ? (
-            <AgentsStep agents={agents} onCheckAgain={onCheckAgain} onBack={back} onContinue={next} />
-          ) : (
-            <BasicsStep value={basics} onValueChange={onBasicsChange} onBack={back} onFinish={onFinish} />
-          )}
+          {steps}
         </main>
       </div>
     </div>

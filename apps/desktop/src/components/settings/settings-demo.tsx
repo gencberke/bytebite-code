@@ -2,6 +2,7 @@
 // the gallery.
 import { defaultTimelineDetail, type TimelineDetail } from '@/components/session-timeline/timeline-detail'
 import { useState } from 'react'
+import { FloatingSettingsPage } from './floating-settings-page'
 import { SettingsPage } from './settings-page'
 import { UsagePage } from '@/components/usage/usage-page'
 import { readyPanel, sampleLimits } from '@/components/usage/usage-samples'
@@ -20,10 +21,13 @@ import type { SettingsPageId } from './settings-view'
 
 export function SettingsDemo({
   pageId: initialPage = 'general',
-  checking = false
+  checking = false,
+  floating = false
 }: {
   pageId?: SettingsPageId
   checking?: boolean
+  /** Settings as the floating layout draws it (GEN-289, pending proposal). */
+  floating?: boolean
 }) {
   const [pageId, setPageId] = useState(initialPage)
   const [general, setGeneral] = useState<GeneralSettingsValue>({
@@ -48,8 +52,9 @@ export function SettingsDemo({
     inputNeeded: true
   })
 
+  const Page = floating ? FloatingSettingsPage : SettingsPage
   return (
-    <SettingsPage pageId={pageId} onPageChange={setPageId} onClose={() => undefined}>
+    <Page pageId={pageId} onPageChange={setPageId} onClose={() => undefined}>
       {pageId === 'general' ? <GeneralSettings value={general} onValueChange={setGeneral} /> : null}
       {pageId === 'appearance' ? <AppearanceSettings value={appearance} onValueChange={setAppearance} /> : null}
       {pageId === 'session-view' ? <SessionViewSettings detail={detail} onDetailChange={setDetail} /> : null}
@@ -68,6 +73,6 @@ export function SettingsDemo({
           onRefreshLimits={() => undefined}
         />
       ) : null}
-    </SettingsPage>
+    </Page>
   )
 }

@@ -14,7 +14,7 @@ export type SidebarView = 'projects' | 'activity'
 /** How Activity orders Sessions: Needs you, Working and Recent; or Working, then date groups. */
 export type ActivityOrder = 'attention' | 'last-activity'
 
-const activityOrders: { value: ActivityOrder; label: string }[] = [
+export const activityOrders: { value: ActivityOrder; label: string }[] = [
   { value: 'attention', label: 'By attention' },
   { value: 'last-activity', label: 'By last activity' }
 ]

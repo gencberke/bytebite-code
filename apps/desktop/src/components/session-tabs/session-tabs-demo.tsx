@@ -19,7 +19,8 @@ export function SessionTabsDemo({
   open = ['idempotency', 'engineIpc', 'backpressure'],
   selected: initialSelected = 'idempotency',
   draft = false,
-  openMenuId
+  openMenuId,
+  centered
 }: {
   open?: (SampleId | typeof draftTab)[]
   selected?: SampleId
@@ -27,6 +28,8 @@ export function SessionTabsDemo({
   draft?: boolean
   /** The tab whose "···" menu renders open. */
   openMenuId?: SampleId
+  /** The strip in the middle of the floating layout's window bar (GEN-289, pending). */
+  centered?: boolean
 }) {
   const [selected, setSelected] = useState<string | undefined>(draft ? undefined : initialSelected)
   const tabs = useSessionTabs({
@@ -52,6 +55,7 @@ export function SessionTabsDemo({
         }
       }}
       openMenuId={openMenuId}
+      centered={centered}
     />
   )
 }
