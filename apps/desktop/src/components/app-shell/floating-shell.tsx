@@ -16,6 +16,16 @@ const RAIL = 48
 const CONVERSATION_MIN = 240
 /** The 8px between the cards and from the window's edges (`gap-2`, `px-2`). */
 const GAP = 8
+/** The detail column's cards (`w-68`). */
+const DETAIL = 272
+
+/**
+ * Where the middle of the window bar sits (GEN-289 tab brainstorm). `window`: centered on the
+ * window, between ends of equal width. `leading`: right after the leading controls, running to the
+ * actions. `conversation`: over the conversation's column, from the sidebar card's edge to the
+ * detail column's or side panel's, so it follows the sidebar's width.
+ */
+export type FloatingTitlePlacement = 'window' | 'leading' | 'conversation'
 
 function limit({ min, max }: { min: number; max: number }, available: number) {
   return Math.max(min, Math.min(max, available))
@@ -53,6 +63,8 @@ type FloatingShellProps = {
   quiet?: RefObject<HTMLElement | null>
   /** The list's width to start from (208 to 440); fixtures show the narrowest and widest. */
   initialListWidth?: number
+  /** Where the bar's middle (`title`) sits; centered on the window by default. */
+  titlePlacement?: FloatingTitlePlacement
   className?: string
 }
 
@@ -82,6 +94,7 @@ export function FloatingShell({
   sceneMoment,
   quiet,
   initialListWidth = LIST.initial,
+  titlePlacement = 'window',
   className
 }: FloatingShellProps) {
   const body = useRef<HTMLDivElement>(null)
@@ -109,6 +122,11 @@ export function FloatingShell({
   const panelMax = limit(SIDE_PANEL, space - listWidth)
   const panelWidth = sidePanel ? Math.min(preferredPanelWidth, panelMax) : 0
   const listMax = limit(LIST, space - panelWidth)
+  // Over the conversation, the bar's ends are as wide as the columns beside it (never narrower than
+  // their own controls), so the middle starts and ends with the conversation's column.
+  const overConversation = titlePlacement === 'conversation'
+  const leadingWidth = overConversation ? RAIL + listWidth + GAP : undefined
+  const trailingWidth = overConversation ? (sidePanel ? panelWidth : detail ? DETAIL : 0) + GAP : undefined
 
   return (
     <div
@@ -121,11 +139,23 @@ export function FloatingShell({
       <FloatingBackdrop moving={!covered} quiet={quiet ?? reading} moment={sceneMoment} />
 
       {/*
-        The bar's two ends share the width they leave equally (`flex-1 basis-0`, never narrower
-        than their controls), so the title or the tab strip sits in the middle of the window.
+        Centered on the window, the bar's two ends share the width they leave equally (`flex-1
+        basis-0`, never narrower than their controls). Otherwise the middle takes the room between
+        them: after the leading controls, or between the columns beside the conversation.
       */}
-      <header data-tauri-drag-region className="relative flex h-bar shrink-0 items-center gap-1 px-2">
-        <div data-tauri-drag-region className="flex min-w-max flex-1 basis-0 items-center gap-0.5">
+      <header
+        data-tauri-drag-region
+        data-title-placement={titlePlacement}
+        className="relative flex h-bar shrink-0 items-center px-2"
+      >
+        <div
+          data-tauri-drag-region
+          style={{ width: leadingWidth }}
+          className={cn(
+            'flex min-w-max items-center gap-0.5 pr-1',
+            titlePlacement === 'window' ? 'flex-1 basis-0' : 'shrink-0'
+          )}
+        >
           <WindowControlsInset />
           <IconButton
             label={sidebarCollapsed ? 'Show sidebar' : 'Hide sidebar'}
@@ -148,10 +178,23 @@ export function FloatingShell({
             </IconButton>
           ) : null}
         </div>
-        <div data-tauri-drag-region className="flex h-full min-w-0 shrink items-center justify-center">
+        <div
+          data-tauri-drag-region
+          className={cn(
+            'flex h-full min-w-0 items-center',
+            titlePlacement === 'window' ? 'shrink justify-center' : 'flex-1'
+          )}
+        >
           {title}
         </div>
-        <div data-tauri-drag-region className="flex min-w-max flex-1 basis-0 items-center justify-end gap-0.5">
+        <div
+          data-tauri-drag-region
+          style={{ width: trailingWidth }}
+          className={cn(
+            'flex min-w-max items-center justify-end gap-0.5 pl-1',
+            titlePlacement === 'window' ? 'flex-1 basis-0' : 'shrink-0'
+          )}
+        >
           {titlebarActions}
         </div>
       </header>

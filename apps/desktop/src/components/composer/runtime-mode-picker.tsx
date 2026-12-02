@@ -8,6 +8,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
 import type { RuntimeModeView } from './composer-view'
 
@@ -25,6 +26,12 @@ type RuntimeModePickerProps = {
   /** Plan, saved on the Session, overrides the retained execution choice until a permission is chosen. */
   effectiveLabel?: string
   onModeChange: (id: string) => void
+  /**
+   * Shows only the mode's glyph; its name is the accessible name and the tooltip, and the menu
+   * still lists every mode with its description (the floating layout, GEN-289). Today's
+   * composer shows the label.
+   */
+  iconOnly?: boolean
   /** Fixtures only: render open and stay open when focus moves, so several open states can sit on one page. */
   defaultOpen?: boolean
 }
@@ -36,31 +43,46 @@ export function RuntimeModePicker({
   disabled,
   effectiveLabel,
   onModeChange,
+  iconOnly = false,
   defaultOpen
 }: RuntimeModePickerProps) {
   const current = modes.find((mode) => mode.id === modeId) ?? modes[0]
   if (!current) return null
   const CurrentIcon = modeIcon[effectiveLabel ? 'ask' : current.icon]
+  const label = effectiveLabel ?? current.label
+  const note = effectiveLabel
+    ? `Plan is active. ${current.label} is saved for execution after Plan.`
+    : 'Applies to the next message. Active and queued messages keep their permissions.'
+
+  const trigger = (
+    <DropdownMenuTrigger asChild>
+      <Button
+        disabled={disabled}
+        variant="ghost"
+        size="xs"
+        // The icon-only trigger names the mode in its tooltip instead.
+        title={iconOnly ? undefined : note}
+        aria-label={`Permissions: ${label}`}
+        // Marks a mode that grants more access, for a track that sets its chips' color itself.
+        data-warning={(!effectiveLabel && current.warning) || undefined}
+        className={cn('max-w-40', !effectiveLabel && current.warning && 'text-status-warning')}
+      >
+        <CurrentIcon />
+        {iconOnly ? null : <span className="truncate">{label}</span>}
+      </Button>
+    </DropdownMenuTrigger>
+  )
 
   return (
     <DropdownMenu defaultOpen={defaultOpen} modal={false}>
-      <DropdownMenuTrigger asChild>
-        <Button
-          disabled={disabled}
-          variant="ghost"
-          size="xs"
-          title={
-            effectiveLabel
-              ? `Plan is active. ${current.label} is saved for execution after Plan.`
-              : 'Applies to the next message. Active and queued messages keep their permissions.'
-          }
-          aria-label={`Permissions: ${effectiveLabel ?? current.label}`}
-          className={cn('max-w-40', !effectiveLabel && current.warning && 'text-status-warning')}
-        >
-          <CurrentIcon />
-          <span className="truncate">{effectiveLabel ?? current.label}</span>
-        </Button>
-      </DropdownMenuTrigger>
+      {iconOnly ? (
+        <Tooltip>
+          <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+          <TooltipContent side="top">{label}</TooltipContent>
+        </Tooltip>
+      ) : (
+        trigger
+      )}
       <DropdownMenuContent
         side="top"
         align="start"

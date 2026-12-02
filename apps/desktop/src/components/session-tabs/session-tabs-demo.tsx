@@ -20,7 +20,9 @@ export function SessionTabsDemo({
   selected: initialSelected = 'idempotency',
   draft = false,
   openMenuId,
-  centered
+  fit,
+  pill,
+  crowd
 }: {
   open?: (SampleId | typeof draftTab)[]
   selected?: SampleId
@@ -28,8 +30,12 @@ export function SessionTabsDemo({
   draft?: boolean
   /** The tab whose "···" menu renders open. */
   openMenuId?: SampleId
-  /** The strip in the middle of the floating layout's window bar (GEN-289, pending). */
-  centered?: boolean
+  /** The floating layout's tab brainstorm (GEN-289, pending): how the strip fits its room. */
+  fit?: 'fill' | 'hug'
+  /** Pill tabs inside a floating capsule (GEN-289, pending). */
+  pill?: boolean
+  /** What gives when the tabs outgrow the room (GEN-289, pending). */
+  crowd?: 'scroll' | 'shrink'
 }) {
   const [selected, setSelected] = useState<string | undefined>(draft ? undefined : initialSelected)
   const tabs = useSessionTabs({
@@ -55,7 +61,9 @@ export function SessionTabsDemo({
         }
       }}
       openMenuId={openMenuId}
-      centered={centered}
+      fit={fit}
+      pill={pill}
+      crowd={crowd}
     />
   )
 }

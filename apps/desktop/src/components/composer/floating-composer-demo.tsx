@@ -4,14 +4,9 @@
 import { useState } from 'react'
 import { providers } from '@/components/session-list/session-list-samples'
 import { FloatingDock } from '@/components/session-view/floating-dock'
-import { BranchPicker } from './branch-picker'
-import { branches } from './branch-picker-samples'
-import { branchSwitchBlockedReason, type BranchListView } from './branch-picker-view'
-import { ComposerLocation } from './composer-location'
 import { runtimeModes, sessionOptions, slashMenu } from './composer-samples'
 import type {
   AttachmentView,
-  ComposerCheckoutView,
   ComposerTurnState,
   ContextUsageView,
   QueuedMessageView,
@@ -25,14 +20,6 @@ import { QueuedMessages } from './queued-messages'
 import { RuntimeModePicker } from './runtime-mode-picker'
 import { useDemoHarness } from './use-demo-harness'
 
-/** The Session's place, as the detail card names it (`session-inspector-samples`). */
-const workspace = '~/code/ledger-api'
-const checkout: ComposerCheckoutView = { label: 'feat/idempotency', isWorktree: false, detached: false }
-const branchList: BranchListView = {
-  status: 'ready',
-  branches: [{ name: checkout.label, current: true }, ...branches.map((branch) => ({ ...branch, current: false }))]
-}
-
 export type FloatingComposerDemoProps = {
   turn?: ComposerTurnState
   draft?: string
@@ -42,6 +29,10 @@ export type FloatingComposerDemoProps = {
   skills?: SkillPillView[]
   usage?: ContextUsageView
   codex?: boolean
+  /** The work mode the Session starts in (`runtimeModes`). */
+  modeId?: string
+  /** Opens the work mode's menu, for a fixture that shows it. */
+  open?: 'modes'
 }
 
 export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
@@ -50,8 +41,7 @@ export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
   const [queued, setQueued] = useState(props.queued ?? [])
   const [attachments, setAttachments] = useState(props.attachments ?? [])
   const [skills, setSkills] = useState(props.skills ?? [])
-  const [modeId, setModeId] = useState('ask')
-  const [branchOpen, setBranchOpen] = useState(false)
+  const [modeId, setModeId] = useState(props.modeId ?? 'ask')
   const [options, setOptions] = useState(sessionOptions)
   const choice = useDemoHarness({
     provider: props.codex ? providers.codex : providers.claude,
@@ -103,22 +93,6 @@ export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
           setSkills([])
         }}
         onStop={() => setTurn('stopping')}
-        locationControls={
-          <ComposerLocation
-            workspace={workspace}
-            checkoutControl={
-              <BranchPicker
-                checkout={checkout}
-                list={branchOpen ? branchList : undefined}
-                open={branchOpen}
-                onOpenChange={setBranchOpen}
-                onPick={() => setBranchOpen(false)}
-                disabledReason={working ? branchSwitchBlockedReason : undefined}
-                onConfirm={() => setBranchOpen(false)}
-              />
-            }
-          />
-        }
         model={
           <ModelOptionsPicker
             provider={choice.provider}
@@ -134,7 +108,15 @@ export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
             onOptionChange={changeOption}
           />
         }
-        workMode={<RuntimeModePicker modes={runtimeModes} modeId={modeId} onModeChange={setModeId} />}
+        workMode={
+          <RuntimeModePicker
+            modes={runtimeModes}
+            modeId={modeId}
+            onModeChange={setModeId}
+            iconOnly
+            defaultOpen={props.open === 'modes'}
+          />
+        }
         context={props.usage ? <ContextUsageRing usage={props.usage} showPercentage /> : undefined}
       />
     </div>

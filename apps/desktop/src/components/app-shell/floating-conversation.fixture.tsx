@@ -1,8 +1,9 @@
 // Design (pending proposal, GEN-289; not approved, nothing wired into the app): the conversation,
 // the work dock and the composer of the floating layout, after the owner's reference. The Turns
 // read directly on the art (`PlainFlow`), what waits for the user floats above the composer as
-// one frosted stack (`FloatingDock`), and the composer is one bar with the model inside it
-// (`FloatingComposer`). Today's approved fixtures render as before.
+// one frosted stack (`FloatingDock`), and the composer is one bar (Attach, the draft, Send) with
+// one line under it: the model, the work mode as its glyph and the context ring, from its start
+// (`FloatingComposer`, owner 2026-12-02). Today's approved fixtures render as before.
 import { draftImages, multilineDraft, queuedMessages as queuedSamples } from '@/components/composer/composer-samples'
 import type { FloatingComposerDemoProps } from '@/components/composer/floating-composer-demo'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
@@ -197,7 +198,7 @@ export const queuedMessages = defineFixture({
   )
 })
 
-/** A draft of several lines: the bar grows, Attach, the model and Send stay on its bottom row. */
+/** A draft of several lines: the bar grows, Attach and Send stay on its bottom row. */
 export const longDraft = defineFixture({
   width: 1440,
   render: () => (
@@ -264,6 +265,38 @@ export const narrowWithChanges = defineFixture({
         </>
       }
       composer={atWork}
+    />
+  )
+})
+
+/** Full access: the mode's own glyph in the warning tone, as today's picker marks it. */
+export const fullAccessMode = defineFixture({
+  width: 1440,
+  render: () => (
+    <Screen
+      turns={
+        <>
+          {settledFirst}
+          {settledSecond}
+        </>
+      }
+      composer={{ modeId: 'full' }}
+    />
+  )
+})
+
+/** The work mode's glyph opens today's menu, with every mode's name and description. */
+export const workModeMenu = defineFixture({
+  width: 1440,
+  render: () => (
+    <Screen
+      turns={
+        <>
+          {settledFirst}
+          {settledSecond}
+        </>
+      }
+      composer={{ open: 'modes' }}
     />
   )
 })

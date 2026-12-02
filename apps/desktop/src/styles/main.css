@@ -1467,16 +1467,18 @@
 }
 /*
  * The faint line under the bar sits on the art where the scrim has faded: a soft calm of the
- * backdrop's tone behind it, with no edge, keeps its labels clear of the scene's characters.
- * It hangs off the composer's own box, so the line's chips still measure only their labels.
+ * backdrop's tone behind its start, where its controls are, with no edge, keeps them clear of the
+ * scene's characters; it fades out well before the line's empty end. It hangs off the composer's
+ * own box, so the line's chips still measure only their labels.
  */
 [data-frame='floating'] [data-slot='floating-composer'] {
   position: relative;
   isolation: isolate;
   &::before {
     position: absolute;
-    inset-inline: calc(var(--spacing) * -8);
+    left: calc(var(--spacing) * -8);
     bottom: calc(var(--spacing) * -2);
+    width: calc(min(100%, 28rem) + var(--spacing) * 16);
     height: calc(var(--spacing-control-sm) + var(--spacing) * 4);
     z-index: -1;
     pointer-events: none;
@@ -1484,14 +1486,17 @@
     background-color: color-mix(in srgb, var(--float-backdrop-foot) var(--float-scrim), transparent);
     backdrop-filter: blur(var(--float-well-blur));
     mask-image:
-      linear-gradient(to right, transparent, black 2rem, black calc(100% - 2rem), transparent),
+      linear-gradient(to right, transparent, black 2rem, black calc(100% - 6rem), transparent),
       linear-gradient(to bottom, transparent, black 0.5rem, black calc(100% - 0.5rem), transparent);
     mask-composite: intersect;
   }
 }
-/* The draft keeps room to type; past it the model chip in the bar drops to its mark. */
-[data-frame='floating'] [data-slot='floating-composer'] [data-slot='composer-draft'] {
-  min-width: min(10rem, 35%);
+/*
+ * The work mode shows as its glyph alone, so a mode that grants more access keeps the picker's
+ * warning tone, which the track's own chip color would otherwise cover.
+ */
+[data-frame='floating'] [data-slot='floating-composer'] .composer-track > button[data-warning] {
+  color: var(--status-warning);
 }
 
 /* The user's bubble and the wells of the conversation: a thin frost over the art. */

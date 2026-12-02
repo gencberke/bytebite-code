@@ -55,8 +55,6 @@ type ComposerProps = {
   leadingControls?: ReactNode
   /** Model, effort and context controls. */
   trailingControls?: ReactNode
-  /** Controls inside the message bar, between the draft and Send (the floating layout's model chip). */
-  barControls?: ReactNode
   onSend: (mode: SendMode, modifiedEnter?: boolean) => void
   onStop: () => void
   autoFocus?: boolean
@@ -99,7 +97,6 @@ export function Composer({
   placeholder,
   leadingControls,
   trailingControls,
-  barControls,
   onSend,
   onStop,
   autoFocus,
@@ -285,7 +282,6 @@ export function Composer({
               className="max-h-42 min-h-control-lg min-w-0 resize-none bg-transparent px-1 composer-draft text-chat-foreground-strong outline-none placeholder:truncate placeholder:text-chat-foreground-faint"
             />
           </div>
-          {barControls}
           <SendButton
             turn={turn}
             hasDraft={hasDraft}
