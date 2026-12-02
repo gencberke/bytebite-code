@@ -50,6 +50,12 @@ type ComposerProps = {
   skills?: SkillPillView[]
   onRemoveSkill?: (id: string) => void
   locationControls?: ReactNode
+  /**
+   * Where the location and run controls sit: on their own row under the bar (default); inside the
+   * bar, between the draft and Send (`bar`); or in a foot row inside the bar, after Attach and
+   * before Send, with the draft across the bar's full width above it (`foot`).
+   */
+  controlsPlacement?: 'below' | 'bar' | 'foot'
   placeholder?: string
   /** Runtime and interaction modes, before the model controls. */
   leadingControls?: ReactNode
@@ -94,6 +100,7 @@ export function Composer({
   skills = [],
   onRemoveSkill,
   locationControls,
+  controlsPlacement = 'below',
   placeholder,
   leadingControls,
   trailingControls,
@@ -211,7 +218,130 @@ export function Composer({
   const hasLocation = Boolean(locationControls || startNewSession || restore)
   const hasRunControls = Boolean(leadingControls || trailingControls)
   const controlsRow = useRef<HTMLDivElement>(null)
-  const compact = useCompactRow(controlsRow, `${hasLocation}-${hasRunControls}`)
+  const compact = useCompactRow(controlsRow, `${hasLocation}-${hasRunControls}-${controlsPlacement}`)
+
+  const attach = onAttach ? (
+    <IconButton
+      data-slot="composer-attach"
+      size="lg"
+      side="top"
+      label="Attach file"
+      className="size-control-lg rounded-full bg-accent p-0 hover:bg-accent-pressed"
+      onClick={onAttach}
+    >
+      <PlusIcon className="size-5" />
+    </IconButton>
+  ) : null
+  // Attachments and skills sit in the text's column, so they share its leading edge (GEN-281).
+  const draftColumn = (
+    <div
+      data-slot="composer-draft"
+      // Inside the bar the draft claims room for a few words before the controls keep their labels;
+      // once they are icons, the draft takes what is left.
+      className={controlsPlacement === 'bar' ? 'flex min-w-0 grow basis-48 flex-col' : 'flex min-w-0 flex-1 flex-col'}
+    >
+      <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />
+      {attachmentFeedback}
+      {/* Present while empty, so assistive technology announces the reason when it appears. */}
+      <p role="status" data-slot="composer-reason" className="px-1 py-1 text-xs text-muted-foreground empty:hidden">
+        {shownReason}
+      </p>
+      <SkillPills skills={skills} onRemove={onRemoveSkill} />
+      <textarea
+        ref={textarea}
+        value={draft}
+        rows={1}
+        readOnly={readOnly}
+        autoFocus={autoFocus}
+        aria-label="Message"
+        // A prompt is not prose: macOS autocorrect would rewrite code, paths and other languages.
+        spellCheck={false}
+        autoCorrect="off"
+        autoCapitalize="off"
+        placeholder={
+          readOnly && disabledReason ? disabledReason : (placeholder ?? messageHint(turn, sendMode, slashMenu))
+        }
+        role={slashMenu ? 'combobox' : undefined}
+        aria-autocomplete={slashMenu ? 'list' : undefined}
+        aria-expanded={slashMenu ? menuOpen : undefined}
+        aria-controls={menuOpen ? menuId : undefined}
+        aria-activedescendant={menuOpen && slashItems.length > 0 ? optionId(menuId, active) : undefined}
+        onChange={(event) => {
+          setActiveIndex(0)
+          onDraftChange(event.target.value)
+        }}
+        onKeyDown={handleKeyDown}
+        // ui-check-ignore bare-outline-none: the message bar shows focus (focus-field-within)
+        className="max-h-42 min-h-control-lg min-w-0 resize-none bg-transparent px-1 composer-draft text-chat-foreground-strong outline-none placeholder:truncate placeholder:text-chat-foreground-faint"
+      />
+    </div>
+  )
+  const send = (
+    <SendButton
+      turn={turn}
+      hasDraft={hasDraft}
+      sendMode={sendMode}
+      alternateMode={alternateMode}
+      modifierHeld={modifierHeld}
+      disabledReason={disabledReason}
+      pending={pending}
+      onSend={onSend}
+      onStop={onStop}
+    />
+  )
+  const controls =
+    hasLocation || hasRunControls ? (
+      <div
+        ref={controlsRow}
+        data-slot="composer-controls"
+        data-compact={compact || undefined}
+        className={cn(
+          'flex min-w-0 justify-between gap-2 data-compact:flex-wrap',
+          controlsPlacement === 'below' && 'items-start px-1.5',
+          // In the bar they share Send's row and give way first; in the foot they fill it up to Send.
+          controlsPlacement === 'bar' && 'h-control-lg shrink items-center data-compact:shrink-0',
+          controlsPlacement === 'foot' && 'flex-1 items-center'
+        )}
+      >
+        {hasLocation ? (
+          <div data-slot="composer-location" className="composer-track">
+            {locationControls}
+            {startNewSession ? (
+              <Button variant="ghost" onClick={onStartNewSession}>
+                <ComposeEditSquareIcon />
+                <span>New session</span>
+              </Button>
+            ) : null}
+            {restore ? (
+              <Button variant="ghost" onClick={onRestore}>
+                <ArchiveIcon />
+                <span>Restore</span>
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {hasRunControls ? (
+          // How the agent works (access, Plan) and what runs it (model with its harness, context) are
+          // separate tracks, so the model chip never reads as part of the access choice.
+          <div
+            data-slot="composer-run-controls"
+            className="ml-auto flex shrink-0 items-start gap-1 [[data-compact]_&]:min-w-0 [[data-compact]_&]:shrink [[data-compact]_&]:flex-wrap [[data-compact]_&]:justify-end"
+          >
+            {leadingControls ? (
+              <div data-slot="composer-work-modes" className="composer-track">
+                {leadingControls}
+              </div>
+            ) : null}
+            {trailingControls ? (
+              <div data-slot="composer-model" className="composer-track">
+                {trailingControls}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    ) : null
+
   return (
     <div data-slot="composer" className={cn('flex min-w-0 flex-col gap-1.5', className)}>
       <div
@@ -228,118 +358,25 @@ export function Composer({
             onChoose={chooseSlashItem}
           />
         ) : null}
-        <div className="flex min-w-0 items-end gap-2">
-          {onAttach ? (
-            <IconButton
-              data-slot="composer-attach"
-              size="lg"
-              side="top"
-              label="Attach file"
-              className="size-control-lg rounded-full bg-accent p-0 hover:bg-accent-pressed"
-              onClick={onAttach}
-            >
-              <PlusIcon className="size-5" />
-            </IconButton>
-          ) : null}
-          {/* Attachments and skills sit in the text's column, so they share its leading edge (GEN-281). */}
-          <div data-slot="composer-draft" className="flex min-w-0 flex-1 flex-col">
-            <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />
-            {attachmentFeedback}
-            {/* Present while empty, so assistive technology announces the reason when it appears. */}
-            <p
-              role="status"
-              data-slot="composer-reason"
-              className="px-1 py-1 text-xs text-muted-foreground empty:hidden"
-            >
-              {shownReason}
-            </p>
-            <SkillPills skills={skills} onRemove={onRemoveSkill} />
-            <textarea
-              ref={textarea}
-              value={draft}
-              rows={1}
-              readOnly={readOnly}
-              autoFocus={autoFocus}
-              aria-label="Message"
-              // A prompt is not prose: macOS autocorrect would rewrite code, paths and other languages.
-              spellCheck={false}
-              autoCorrect="off"
-              autoCapitalize="off"
-              placeholder={
-                readOnly && disabledReason ? disabledReason : (placeholder ?? messageHint(turn, sendMode, slashMenu))
-              }
-              role={slashMenu ? 'combobox' : undefined}
-              aria-autocomplete={slashMenu ? 'list' : undefined}
-              aria-expanded={slashMenu ? menuOpen : undefined}
-              aria-controls={menuOpen ? menuId : undefined}
-              aria-activedescendant={menuOpen && slashItems.length > 0 ? optionId(menuId, active) : undefined}
-              onChange={(event) => {
-                setActiveIndex(0)
-                onDraftChange(event.target.value)
-              }}
-              onKeyDown={handleKeyDown}
-              // ui-check-ignore bare-outline-none: the message bar shows focus (focus-field-within)
-              className="max-h-42 min-h-control-lg min-w-0 resize-none bg-transparent px-1 composer-draft text-chat-foreground-strong outline-none placeholder:truncate placeholder:text-chat-foreground-faint"
-            />
+        {controlsPlacement === 'foot' ? (
+          <>
+            {draftColumn}
+            <div data-slot="composer-foot" className="flex min-w-0 items-center gap-2">
+              {attach}
+              {controls}
+              {send}
+            </div>
+          </>
+        ) : (
+          <div className="flex min-w-0 items-end gap-2">
+            {attach}
+            {draftColumn}
+            {controlsPlacement === 'bar' ? controls : null}
+            {send}
           </div>
-          <SendButton
-            turn={turn}
-            hasDraft={hasDraft}
-            sendMode={sendMode}
-            alternateMode={alternateMode}
-            modifierHeld={modifierHeld}
-            disabledReason={disabledReason}
-            pending={pending}
-            onSend={onSend}
-            onStop={onStop}
-          />
-        </div>
+        )}
       </div>
-      {hasLocation || hasRunControls ? (
-        <div
-          ref={controlsRow}
-          data-slot="composer-controls"
-          data-compact={compact || undefined}
-          className="flex min-w-0 items-start justify-between gap-2 px-1.5 data-compact:flex-wrap"
-        >
-          {hasLocation ? (
-            <div data-slot="composer-location" className="composer-track">
-              {locationControls}
-              {startNewSession ? (
-                <Button variant="ghost" onClick={onStartNewSession}>
-                  <ComposeEditSquareIcon />
-                  <span>New session</span>
-                </Button>
-              ) : null}
-              {restore ? (
-                <Button variant="ghost" onClick={onRestore}>
-                  <ArchiveIcon />
-                  <span>Restore</span>
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-          {hasRunControls ? (
-            // How the agent works (access, Plan) and what runs it (model with its harness, context) are
-            // separate tracks, so the model chip never reads as part of the access choice.
-            <div
-              data-slot="composer-run-controls"
-              className="ml-auto flex shrink-0 items-start gap-1 [[data-compact]_&]:min-w-0 [[data-compact]_&]:shrink [[data-compact]_&]:flex-wrap [[data-compact]_&]:justify-end"
-            >
-              {leadingControls ? (
-                <div data-slot="composer-work-modes" className="composer-track">
-                  {leadingControls}
-                </div>
-              ) : null}
-              {trailingControls ? (
-                <div data-slot="composer-model" className="composer-track">
-                  {trailingControls}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      {controlsPlacement === 'below' ? controls : null}
     </div>
   )
 }

@@ -14,7 +14,7 @@ import type {
   SkillPillView
 } from './composer-view'
 import { ContextUsageRing } from './context-usage-ring'
-import { FloatingComposer } from './floating-composer'
+import { FloatingComposer, type FloatingComposerVariant } from './floating-composer'
 import { ModelOptionsPicker } from './model-options-picker'
 import { QueuedMessages } from './queued-messages'
 import { RuntimeModePicker } from './runtime-mode-picker'
@@ -33,6 +33,8 @@ export type FloatingComposerDemoProps = {
   modeId?: string
   /** Opens the work mode's menu, for a fixture that shows it. */
   open?: 'modes'
+  /** How the composer holds its controls (GEN-289 variations); `line` by default. */
+  variant?: FloatingComposerVariant
 }
 
 export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
@@ -68,6 +70,7 @@ export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
         />
       </FloatingDock>
       <FloatingComposer
+        variant={props.variant}
         draft={draft}
         onDraftChange={setDraft}
         turn={turn}
