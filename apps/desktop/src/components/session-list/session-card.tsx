@@ -2,8 +2,8 @@ import type { ReactNode } from 'react'
 import { FolderGit2Icon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { ProjectIcon } from './project-icon'
-import { SessionAge, showsAge, useShownState, type SessionActivity } from './session-activity-time'
-import { sessionStateLabel, type BranchView, type ProjectView, type SessionRowView } from './session-list-view'
+import { useShownState, type SessionActivity } from './session-activity-time'
+import type { BranchView, ProjectView, SessionRowView } from './session-list-view'
 import { activityLabels } from './session-list-wording'
 import { SessionMetaLine } from './session-meta-line'
 import { SessionStateIcon } from './session-state-icon'
@@ -14,8 +14,6 @@ type SessionCardProps = {
   /** A Session without a Project has none; its card says so where the Project would be. */
   session: Omit<SessionRowView, 'project' | 'timeLabel'> & { project?: ProjectView } & SessionActivity
   current?: boolean
-  /** In Needs you, the state label replaces the time so the reason to act reads first. */
-  showStateLabel?: boolean
   childrenExpanded?: boolean
   onSelect?: () => void
   /** The title is being renamed in place. */
@@ -23,18 +21,18 @@ type SessionCardProps = {
   onRenameCommit?: (title: string) => void
   onRenameCancel?: () => void
   onToggleChildren?: () => void
-  /** The card's "···" menu; with a pointer it shows on hover or focus, in the state and time's place. */
+  /** The card's "···" menu; with a pointer it shows on hover or focus, in the state mark's place. */
   actions?: ReactNode
 }
 
 /**
- * Session card of the activity view, three lines: the Project and its branch or worktree, state
- * and time; the title; the latest Turn with the harness mark at its end.
+ * Session card of the activity view, three lines: the Project and its branch or worktree, then the
+ * state as its icon alone (owner, 2026-12-03); the title; the latest Turn with the harness mark at
+ * its end.
  */
 export function SessionCard({
   session,
   current,
-  showStateLabel,
   childrenExpanded,
   onSelect,
   renaming,
@@ -44,7 +42,6 @@ export function SessionCard({
   actions
 }: SessionCardProps) {
   const state = useShownState(session)
-  const labelled = showStateLabel && state !== 'idle'
   // As on the Session row, the actions take the end of the line instead of narrowing it.
   const hiddenUnderActions =
     actions &&
@@ -59,21 +56,7 @@ export function SessionCard({
     >
       <div className="relative flex min-w-0 items-center gap-2">
         <ProjectAndWorktree project={session.project} branch={session.branch} />
-        <span
-          className={cn(
-            'flex shrink-0 items-center gap-2 text-xs text-sidebar-secondary-foreground',
-            hiddenUnderActions
-          )}
-        >
-          <SessionStateIcon state={state} />
-          {labelled ? (
-            <span className="whitespace-nowrap">{sessionStateLabel[state]}</span>
-          ) : showsAge(state) ? (
-            <span className="whitespace-nowrap tabular-nums">
-              <SessionAge session={session} />
-            </span>
-          ) : null}
-        </span>
+        <SessionStateIcon state={state} className={hiddenUnderActions || undefined} />
         {actions ? (
           <div
             className="flex can-hover:absolute can-hover:inset-y-0 can-hover:right-0 can-hover:items-center can-hover:opacity-0 can-hover:group-hover/session:opacity-100 can-hover:group-focus-within/session:opacity-100 can-hover:group-has-[[data-state=open]]/session:opacity-100"
@@ -101,8 +84,8 @@ export function SessionCard({
 /**
  * Where the Session works: its Project (or that it has none) and, when the Session runs in its own
  * worktree, that worktree's mark and the branch it has checked out. A plain checkout's branch is
- * left to the composer: it moves with every switch, so it says little about the Session. One line
- * that fades at its end, so a long state label beside it shortens the worktree first.
+ * left to the Session's details: it moves with every switch, so it says little about the Session.
+ * One line that fades at its end, so a long worktree name ends before the state mark.
  */
 function ProjectAndWorktree({ project, branch }: { project?: ProjectView; branch?: BranchView }) {
   const worktree = branch?.kind === 'worktree' ? branch : undefined

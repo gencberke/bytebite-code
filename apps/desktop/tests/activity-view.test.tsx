@@ -47,7 +47,7 @@ const sessions = [
   session('loose', { projectId: null, lastActivityAtMs: at(11, 29, 9) }),
   session('question', { pendingRequests: 1, pendingQuestions: 1, lastActivityAtMs: now - 2 * minute }),
   session('approve-old', { pendingRequests: 1, lastActivityAtMs: now - 30 * minute }),
-  session('err', { latestTurnStatus: 'failed', lastActivityAtMs: now - 5 * minute }),
+  session('err', { latestTurnStatus: 'failed', unread: true, lastActivityAtMs: now - 5 * minute }),
   session('approve', { pendingRequests: 2, pendingQuestions: 1, lastActivityAtMs: now - minute }),
   session('run', { latestTurnStatus: 'working', lastActivityAtMs: now - 10 * minute }),
   session('bg', { lastActivityAtMs: now - 20 * minute }),
@@ -230,13 +230,17 @@ test('Attention puts errors, then approvals, then questions in Needs you, runnin
     assert.equal(new Set(ids).size, sessions.length, 'every Session, pinned and projectless included, appears once')
     assert.equal(ids.length, sessions.length)
     const needsYou = container.querySelector('[aria-label="Needs you"]')!
-    assert.match(needsYou.textContent!, /Needs approval/, 'Needs you says why instead of when')
+    assert.match(needsYou.textContent!, /Needs approval/, "Needs you says why by each card's mark")
     assert.match(container.querySelector('[data-session-row-id="loose"]')!.textContent!, /Without a project/)
     const cardText = (id: string) => container.querySelector(`[data-session-row-id="${id}"]`)!.textContent!
     assert.doesNotMatch(cardText('run'), /10m/, 'a working card shows its state without an age, as its row does')
     assert.doesNotMatch(cardText('bg'), /20m/, 'so does a card with background tasks')
-    assert.match(cardText('loose'), /1h/, 'a settled card shows its age')
+    assert.doesNotMatch(cardText('loose'), /1h/, 'a settled card shows no age either (GEN-290)')
     assert.equal(card('loose').getAttribute('aria-current'), 'true', 'the selected Session stays selected')
+    // A failure is news until read, as its mark is; a waiting Request stays until answered.
+    await show({ rows: sessions.map((row) => (row.id === 'err' ? { ...row, unread: false } : row)) })
+    assert.deepEqual(sections()[0], ['Needs you', ['approve', 'approve-old', 'question']])
+    assert.ok(sections()[2]![1].includes('err'), 'a read failure moves to Recent')
     await show({ rows: sessions.filter((row) => !['err', 'approve', 'approve-old', 'question'].includes(row.id)) })
     assert.deepEqual(
       sections().map(([label]) => label),
@@ -363,7 +367,11 @@ test("an activity card shows its worktree beside its Project; the view button's 
       /^app\s*Worktree\s*feature\/cards/,
       'a worktree names its branch beside the Project'
     )
-    assert.match(text('on-main'), /^Without a project\s*Done/, 'a plain checkout leaves its branch to the composer')
+    assert.match(
+      text('on-main'),
+      /^Without a project\s*on-main/,
+      "a plain checkout leaves its branch to the Session's details"
+    )
     assert.doesNotMatch(text('outside-git'), /Branch|Worktree/, 'a workspace outside Git shows nothing')
     assert.doesNotMatch(text('detached'), /a1b2c3d|Worktree/, 'a detached plain checkout shows nothing')
 

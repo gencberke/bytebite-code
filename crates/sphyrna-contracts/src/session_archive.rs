@@ -56,7 +56,4 @@ pub struct ArchivedSessionPage {
     pub sessions: Vec<ArchivedSession>,
     /// Present when more archived Sessions follow this page.
     pub next_cursor: Option<String>,
-    /// How many Sessions are archived when the page is read, on every page: the
-    /// sidebar's Archived row counts them without reading them all.
-    pub total: u32,
 }

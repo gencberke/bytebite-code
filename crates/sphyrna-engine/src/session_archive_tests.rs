@@ -545,7 +545,6 @@ async fn archived_list_pages_newest_archived_first_with_its_project() {
         .map(|row| row.session_id.clone())
         .collect();
     assert_eq!(ids, vec![sessions[0].clone(), sessions[2].clone()]);
-    assert_eq!(first.total, 3, "every page counts all archived Sessions");
     assert_eq!(first.sessions[0].title, "one");
     assert_eq!(first.sessions[0].project_name.as_deref(), Some("workspace"));
     assert_eq!(first.sessions[0].project_id, project.project_id);
@@ -563,7 +562,6 @@ async fn archived_list_pages_newest_archived_first_with_its_project() {
         .collect();
     assert_eq!(ids, vec![sessions[1].clone()]);
     assert_eq!(second.next_cursor, None);
-    assert_eq!(second.total, 3);
     assert!(
         engine
             .read_archived_sessions(ArchivedSessionQuery {

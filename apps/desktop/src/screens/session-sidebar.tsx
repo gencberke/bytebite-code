@@ -19,11 +19,13 @@ import { activitySections, localDayStart } from './activity-sections'
 import { sessionRow, sidebarProjects, sidebarSessions } from './session-list-mapping'
 import { worktreeView } from './session-checkouts'
 
-type SessionListProps = {
+type Props = {
   commandId: () => string
   projects: Project[]
   sessions: SessionSummary[]
   backgroundTaskSessions?: ReadonlySet<string>
+  /** When this run saw each Session read; a read Done or Failed keeps its mark for a while after. */
+  readAtMs?: Readonly<Record<string, number>>
   selected?: string
   renaming?: string
   onRenameDone: () => void
@@ -36,24 +38,22 @@ type SessionListProps = {
   /** Projects unless Activity was chosen. */
   view?: SidebarView
   activityOrder?: ActivityOrder
-  /** Each workspace's checkout, read while Activity shows; a card shows its worktree. */
-  checkouts?: ReadonlyMap<string, WorkspaceCheckout>
-}
-
-type Props = SessionListProps & {
   /** Absent while the view cannot be chosen: the toggle holds its place and says so. */
   onViewChange?: (view: SidebarView) => void
   /** The view toggle's right-click; choosing an order also shows Activity. */
   onActivityOrderChange?: (order: ActivityOrder) => void
+  /** Each workspace's checkout, read while Activity shows; a card shows its worktree. */
+  checkouts?: ReadonlyMap<string, WorkspaceCheckout>
 }
 
 type SidebarSessionItemProps = {
   session: SessionSummary
   hasBackgroundTasks?: boolean
+  readAtMs?: number
   current: boolean
   underProject: boolean
-  /** In Activity: a three-line card with its Project and branch; `showStateLabel` in Needs you. */
-  card?: { project?: Project; showStateLabel: boolean; checkout?: WorkspaceCheckout }
+  /** In Activity: a three-line card with its Project and worktree. */
+  card?: { project?: Project; checkout?: WorkspaceCheckout }
   renaming: boolean
   onSelect: (id: string) => void
   onRenameDone: () => void
@@ -67,6 +67,7 @@ const SidebarSessionItem = memo(
   function SidebarSessionItem({
     session,
     hasBackgroundTasks,
+    readAtMs,
     current,
     underProject,
     card,
@@ -77,7 +78,7 @@ const SidebarSessionItem = memo(
     commandId,
     sessionActions
   }: SidebarSessionItemProps) {
-    const row = sessionRow(session, hasBackgroundTasks)
+    const row = { ...sessionRow(session, hasBackgroundTasks), readAtMs }
     const view = { pinned: session.pinned, unread: session.unread }
     const actions = sessionActions(session)
     const menu = <SessionMenuButton title={session.title} view={view} actions={actions} />
@@ -100,7 +101,6 @@ const SidebarSessionItem = memo(
                 project: card.project && { id: card.project.id, name: card.project.name },
                 branch: worktreeView(card.checkout)
               }}
-              showStateLabel={card.showStateLabel}
               current={current}
               onSelect={() => onSelect(session.id)}
               renaming={renaming}
@@ -127,11 +127,11 @@ const SidebarSessionItem = memo(
   (previous, next) =>
     previous.session === next.session &&
     previous.hasBackgroundTasks === next.hasBackgroundTasks &&
+    previous.readAtMs === next.readAtMs &&
     previous.current === next.current &&
     previous.underProject === next.underProject &&
     !previous.card === !next.card &&
     previous.card?.project === next.card?.project &&
-    previous.card?.showStateLabel === next.card?.showStateLabel &&
     previous.card?.checkout === next.card?.checkout &&
     previous.renaming === next.renaming
 )
@@ -144,48 +144,14 @@ function useTodayStart() {
 }
 
 /**
- * Today's sidebar (the classic frame): the app's name with the view toggle and search, New
- * session, then the Session list.
+ * Projects view or Activity view. Collapse is deliberately local view state, kept while Activity
+ * shows, so a round trip returns the Projects the user left.
  */
-export function SessionSidebar(props: Props) {
-  const { view = 'projects', activityOrder = 'attention', onViewChange, onActivityOrderChange, selected, onNew } = props
-  return (
-    <SidebarContent
-      actions={
-        <>
-          <SidebarViewToggle
-            view={view}
-            onViewChange={onViewChange}
-            activityOrder={activityOrder}
-            onActivityOrderChange={onActivityOrderChange}
-          />
-          <SidebarSearchButton />
-        </>
-      }
-      nav={
-        <SidebarNavButton
-          icon={ComposeEditSquareIcon}
-          label={sidebarLabels.newSession}
-          shortcut="new-session"
-          current={!selected}
-          onSelect={() => onNew()}
-        />
-      }
-    >
-      <SessionList {...props} />
-    </SidebarContent>
-  )
-}
-
-/**
- * The Session list in Projects view or Activity view; both frames' sidebars hold it. Collapse is
- * deliberately local view state, kept while Activity shows, so a round trip returns the Projects
- * the user left.
- */
-export function SessionList({
+export function SessionSidebar({
   projects,
   sessions,
   backgroundTaskSessions,
+  readAtMs,
   selected,
   renaming,
   onRenameDone,
@@ -197,8 +163,10 @@ export function SessionList({
   commandId,
   view = 'projects',
   activityOrder = 'attention',
+  onViewChange,
+  onActivityOrderChange,
   checkouts
-}: SessionListProps) {
+}: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [renamingProject, setRenamingProject] = useState<string>()
   const [removing, setRemoving] = useState<Project>()
@@ -248,6 +216,7 @@ export function SessionList({
       key={session.id}
       session={session}
       hasBackgroundTasks={backgroundTaskSessions?.has(session.id)}
+      readAtMs={readAtMs?.[session.id]}
       current={selected === session.id}
       underProject={underProject}
       card={card}
@@ -260,7 +229,28 @@ export function SessionList({
     />
   )
   return (
-    <>
+    <SidebarContent
+      actions={
+        <>
+          <SidebarViewToggle
+            view={view}
+            onViewChange={onViewChange}
+            activityOrder={activityOrder}
+            onActivityOrderChange={onActivityOrderChange}
+          />
+          <SidebarSearchButton />
+        </>
+      }
+      nav={
+        <SidebarNavButton
+          icon={ComposeEditSquareIcon}
+          label={sidebarLabels.newSession}
+          shortcut="new-session"
+          current={!selected}
+          onSelect={() => onNew()}
+        />
+      }
+    >
       {activity ? (
         <SessionFocusKeeper>
           {sections.map((section) => (
@@ -268,7 +258,6 @@ export function SessionList({
               {section.sessions.map((session) =>
                 renderSession(session, false, {
                   project: session.projectId ? projectsById.get(session.projectId) : undefined,
-                  showStateLabel: !!section.showStateLabel,
                   checkout: worktreeOf(checkouts, session.workspace)
                 })
               )}
@@ -361,7 +350,7 @@ export function SessionList({
           if (removing) void onCommand({ kind: 'removeProject', commandId: commandId(), projectId: removing.id })
         }}
       />
-    </>
+    </SidebarContent>
   )
 }
 

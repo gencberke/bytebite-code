@@ -6,8 +6,10 @@ Upstream reference (read-only): T3 Code, `apps/web/src/components/BranchToolbarB
 
 ## Purpose
 
-The branch label under the composer opens a list of the workspace repository's
-local branches. Picking one switches the workspace's checkout to it; typing a
+The branch opens a list of the workspace repository's local branches: in New
+session the branch word of the headline, in an open Session the checkout label
+in the Session details' Workspace row (GEN-290; until then the label sat under
+the composer). Picking one switches the workspace's checkout to it; typing a
 new name creates that branch from the current HEAD and switches to it. In New
 session the choice waits for the first message. This is the only place the app
 changes a branch: [Git capture](git-capture.md), [current Changes](workspace-changes.md)
@@ -92,8 +94,8 @@ root replaced after it was opened lends Git none of its metadata. A linked
 worktree's or submodule's administrative directory lies elsewhere and is
 named by its absolute path; its identity is checked again just before Git
 starts, which leaves a window of one process spawn in which a replaced
-administrative directory could still be used. The composer's checkout label,
-the branch list and the Files reader apply the same rule, so such a copy shows
+administrative directory could still be used. The checkout label, the branch
+list and the Files reader apply the same rule, so such a copy shows
 no label.
 
 All Git I/O runs outside the engine state lock; the engine resolves the
@@ -123,8 +125,10 @@ choice. A workspace that is not a Git repository shows no label and no picker.
 
 ## Picker
 
-A popover from the checkout label in the composer's location row (New session
-and open Session): a search field ("Search branches"), the branch rows (the
+A popover from the branch: New session's headline word, opening below it, or
+the checkout label in an open Session's details, which closes the picker, and
+cancels a switch it asked to confirm, when the details close or show another
+Session. It holds a search field ("Search branches"), the branch rows (the
 current one with a check, one in another worktree dimmed with its folder name),
 and, when the typed name matches no branch exactly, "Create branch <name>".
 Loading, empty ("No branches") and unavailable states say so in the list. A

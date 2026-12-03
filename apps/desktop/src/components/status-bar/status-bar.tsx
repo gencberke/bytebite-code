@@ -1,5 +1,5 @@
 import { SettingsIcon } from '@/components/ui/icons'
-import { createContext, useContext, type ComponentProps, type ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { IconButton } from '@/components/ui/icon-button'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { cn } from '@/lib/class-names'
@@ -34,27 +34,12 @@ export function StatusBar({ onOpenSettings, leading, children }: StatusBarProps)
   )
 }
 
-/**
- * Where the readouts sit: along the status bar, or stacked on the floating sidebar's rail
- * (`RailStatus`), where they take the rail's step and open to its right like its other icons.
- */
-const StatusPlacement = createContext<'bar' | 'rail'>('bar')
-export const StatusPlacementProvider = StatusPlacement.Provider
-
-/** Where a readout's menu opens: above the bar, aligned as given, or to the rail's right. */
-export function useStatusMenuPlacement(barAlign: 'start' | 'end') {
-  return useContext(StatusPlacement) === 'rail'
-    ? ({ side: 'right', align: 'end' } as const)
-    : ({ side: 'top', align: barAlign } as const)
-}
-
 /** An icon in the status bar: the 24 px step, brightening on hover and while its menu is open. */
 export function StatusBarIcon({ className, ...props }: ComponentProps<typeof IconButton>) {
-  const rail = useContext(StatusPlacement) === 'rail'
   return (
     <IconButton
-      size={rail ? 'sm' : 'xs'}
-      side={rail ? 'right' : 'top'}
+      size="xs"
+      side="top"
       className={cn(
         'hover:text-sidebar-foreground data-[state=open]:bg-sidebar-row-hover data-[state=open]:text-sidebar-foreground',
         className

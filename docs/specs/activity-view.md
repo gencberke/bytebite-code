@@ -23,8 +23,8 @@ One saved sidebar view (Projects or Activity) and Activity order (Last activity 
 | Visible card | State changes | Move once to its new section. On completion leave Working and use the completion time. Use Today, Yesterday and descending older local dates. Refresh date labels across local midnight. |
 | Any view | Open card, or switch back with ⌘1 | Open the same Session through existing navigation or restore Projects ordering. Settings and keyboard changes agree. |
 
-- A Session's state is the sidebar row's state. Needs you holds a failed latest Turn and pending approval Requests or questions; Working holds a working or stopping Turn and running background tasks; Recent holds the rest. Last activity has no Needs you: those Sessions sit in their date group.
-- Needs you and Working show their counts. In Needs you a card shows its state label instead of its age. Elsewhere a working card, one with background tasks or one waiting for approval or an answer shows its state mark alone, as its Projects row does (owner, 2026-11-30); the rest show state and age.
+- A Session's state is the sidebar row's state. Needs you holds a failed latest Turn while the Session is unread (a read failure is in Recent, GEN-290) and pending approval Requests or questions; Working holds a working or stopping Turn and running background tasks; Recent holds the rest. Last activity has no Needs you: those Sessions sit in their date group.
+- Needs you and Working show their counts. A card shows its state as an icon alone, with no age or state label, as its Projects row does (owner, 2026-12-03, GEN-290); the icon's name is for assistive technology. Done and Failed keep their mark while unread and for 30 seconds after the Session is read ([surfaces](../design/surfaces.md#shell-and-sidebar)).
 - Date groups are Today, Yesterday, then the local date with its weekday, and the year only when it is not the current year. Activity dated after today counts as today. Labels follow the minute clock, so they change within a minute of local midnight.
 - ⌘↑/⌘↓ step through Sessions in the order the current view lists them.
 

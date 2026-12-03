@@ -41,7 +41,7 @@ const session = (id: string, projectId: string | null, createdAtMs: number, pinn
   pendingQuestions: 0
 })
 
-test('the clock updates only visible age labels and a selected Session opens its group', async () => {
+test('a read Done mark fades on the clock without preparing menus, and a selected Session opens its group', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const { window } = dom
   const globals = {
@@ -135,10 +135,13 @@ test('the clock updates only visible age labels and a selected Session opens its
           now = time
           for (const listener of listeners) listener()
         })
-      await tick(59_999)
-      assert.match(openRow.textContent!, /now/)
-      await tick(60_000)
-      assert.match(openRow.textContent!, /1m/)
+      // A read Done keeps its mark for 30 seconds after it finished; no row shows an age (GEN-290).
+      assert.match(openRow.textContent!, /Done/)
+      assert.doesNotMatch(openRow.textContent!, /\bnow\b/)
+      await tick(29_999)
+      assert.match(openRow.textContent!, /Done/)
+      await tick(30_000)
+      assert.doesNotMatch(openRow.textContent!, /Done/)
       assert.deepEqual(menus, [], 'clock ticks do not prepare Session menus')
       await show('b')
       assert.deepEqual(rowIds(folded()), ['a', 'b'])

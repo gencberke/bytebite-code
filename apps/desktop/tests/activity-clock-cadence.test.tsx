@@ -11,14 +11,13 @@ registerHooks({
   }
 })
 
-test('idle sidebar activity timestamps subscribe at minute cadence instead of waking every second', async (t) => {
+test('an idle row never wakes on the clock, and a read Done listens only until its mark fades', async (t) => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
   const globals = new Map<string, unknown>([
     ['window', window],
     ['document', window.document],
     ['navigator', window.navigator],
-    ['HTMLElement', window.HTMLElement],
     ['IS_REACT_ACT_ENVIRONMENT', true]
   ])
   const previous = new Map<string, PropertyDescriptor | undefined>()
@@ -35,33 +34,35 @@ test('idle sidebar activity timestamps subscribe at minute cadence instead of wa
 
     t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 100_000 })
     const rawClock = createSystemClock()
-    let secondSubscriptions = 0
-    let minuteNotifications = 0
+    let listening = 0
+    let minuteSubscriptions = 0
     const clock = {
       ...rawClock,
       subscribe(listener: () => void) {
-        secondSubscriptions++
-        return rawClock.subscribe(listener)
+        listening++
+        const stop = rawClock.subscribe(listener)
+        return () => {
+          listening--
+          stop()
+        }
       },
       subscribeMinute(listener: () => void) {
-        return rawClock.subscribeMinute!(() => {
-          minuteNotifications++
-          listener()
-        })
+        minuteSubscriptions++
+        return rawClock.subscribeMinute!(listener)
       }
     }
     const container = document.getElementById('root')!
     const root = createRoot(container)
-    try {
-      await React.act(async () =>
+    const row = (state: 'idle' | 'done') =>
+      React.act(async () =>
         root.render(
           <PresentationClock.Provider value={clock}>
             <SessionRow
               session={{
-                title: 'Idle session',
+                title: 'A session',
                 unread: false,
-                state: 'idle',
-                lastActivityAtMs: 100_000,
+                state,
+                lastActivityAtMs: Date.now(),
                 childCount: 0,
                 provider: { name: 'Codex', mark: 'codex' }
               }}
@@ -69,16 +70,19 @@ test('idle sidebar activity timestamps subscribe at minute cadence instead of wa
           </PresentationClock.Provider>
         )
       )
-      assert.equal(secondSubscriptions, 0, 'idle session rows must not subscribe to 1 Hz ticks')
-      assert.match(container.textContent, /now/)
+    try {
+      await row('idle')
+      await React.act(async () => t.mock.timers.tick(60_000))
+      assert.equal(listening, 0, 'an idle row does not subscribe to 1 Hz ticks')
+      assert.equal(minuteSubscriptions, 0, 'nor to minute ticks: it shows no age (GEN-290)')
 
-      await React.act(async () => t.mock.timers.tick(59_000))
-      assert.equal(minuteNotifications, 0, 'no minute notification before 60 seconds elapse')
-      assert.match(container.textContent, /now/)
-
-      await React.act(async () => t.mock.timers.tick(1_000))
-      assert.equal(minuteNotifications, 1, 'minute notification fires once after 60 seconds')
-      assert.match(container.textContent, /1m/)
+      // Finished now and read already: the mark waits on the clock for 30 seconds, then stops listening.
+      await row('done')
+      assert.equal(listening, 1)
+      assert.match(container.textContent!, /Done/)
+      await React.act(async () => t.mock.timers.tick(30_000))
+      assert.doesNotMatch(container.textContent!, /Done/)
+      assert.equal(listening, 0, 'a faded mark no longer wakes on the clock')
     } finally {
       await React.act(async () => root.unmount())
     }

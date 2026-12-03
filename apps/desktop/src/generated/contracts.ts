@@ -329,12 +329,7 @@ export type ArchivedSessionPage = { sessions: Array<ArchivedSession>,
 /**
  * Present when more archived Sessions follow this page.
  */
-nextCursor: string | null, 
-/**
- * How many Sessions are archived when the page is read, on every page: the
- * sidebar's Archived row counts them without reading them all.
- */
-total: number, };
+nextCursor: string | null, };
 
 export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, latestTurnPreview: string | null, latestModelSelection: ModelSelection, pendingRequests: number, pendingQuestions: number, 
 /**

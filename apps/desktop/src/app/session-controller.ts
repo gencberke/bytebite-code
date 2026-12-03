@@ -58,7 +58,16 @@ export type SessionControllerState = {
 const STOP_ACKNOWLEDGE_MS = 5000
 
 /** What the sidebar and the tab strip list. */
-export type SidebarView = { sessions: SessionSummary[]; projects: Project[] }
+export type SidebarView = {
+  sessions: SessionSummary[]
+  projects: Project[]
+  /**
+   * When this run saw each listed Session read: its unread mark cleared, as opening it does. A read
+   * Done or Failed keeps its sidebar mark for a while after (GEN-290). Forgotten when it is unread
+   * again or no longer listed.
+   */
+  readAtMs: Readonly<Record<string, number>>
+}
 
 /** What the app frame reads: the selection, the snapshot-wide state and the draft's target. */
 export type FrameView = {
@@ -141,7 +150,7 @@ export class SessionController {
   readonly composer: ComposerFlow
   /** The composer's branch picker and New session's pending branch. */
   readonly branches: BranchFlow
-  readonly sidebar = new ViewStore<SidebarView>({ sessions: [], projects: [] })
+  readonly sidebar = new ViewStore<SidebarView>({ sessions: [], projects: [], readAtMs: {} })
   readonly frame = new ViewStore<FrameView>({
     selectionPending: true,
     connected: false,
@@ -643,11 +652,30 @@ export class SessionController {
     for (const notify of this.listeners) notify()
     this.publish()
   }
+  /** The listed sessions `readAtMs` was last worked out for, so other updates do not visit them. */
+  private readTimesOf: { sessions: SessionSummary[]; readAtMs: Record<string, number> } = { sessions: [], readAtMs: {} }
+
+  /** `SidebarView.readAtMs` for the sessions about to be published, against the list before them. */
+  private readTimes(sessions: SessionSummary[]): Record<string, number> {
+    const previous = this.readTimesOf
+    if (previous.sessions === sessions) return previous.readAtMs
+    const wasUnread = new Set(previous.sessions.filter((session) => session.unread).map((session) => session.id))
+    const readAtMs: Record<string, number> = {}
+    for (const session of sessions) {
+      if (session.unread) continue
+      const readAt = wasUnread.has(session.id) ? Date.now() : previous.readAtMs[session.id]
+      if (readAt !== undefined) readAtMs[session.id] = readAt
+    }
+    this.readTimesOf = { sessions, readAtMs }
+    return readAtMs
+  }
+
   /** Publishes the narrow views of the current state; each notifies only when its data changed. */
   private publish() {
     if (this.closed) return
     const { snapshot, selected, selectionPending, control, timeline, workControl, conversation } = this.state
-    this.sidebar.publish({ sessions: snapshot?.sessions ?? [], projects: snapshot?.projects ?? [] })
+    const sessions = snapshot?.sessions ?? []
+    this.sidebar.publish({ sessions, projects: snapshot?.projects ?? [], readAtMs: this.readTimes(sessions) })
     this.frame.publish({
       selected,
       selectionPending,

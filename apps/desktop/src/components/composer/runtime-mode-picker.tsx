@@ -28,8 +28,8 @@ type RuntimeModePickerProps = {
   onModeChange: (id: string) => void
   /**
    * Shows only the mode's glyph; its name is the accessible name and the tooltip, and the menu
-   * still lists every mode with its description (the floating layout, GEN-289). Today's
-   * composer shows the label.
+   * still lists every mode with its description, as the card composer shows it (GEN-290). The
+   * earlier composer shows the label.
    */
   iconOnly?: boolean
   /** Fixtures only: render open and stay open when focus moves, so several open states can sit on one page. */

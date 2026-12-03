@@ -54,9 +54,8 @@ and restoring an active one are accepted without a change.
 
 The host read `read_archived_sessions(query)` returns archived Sessions,
 newest archived first, with title, Project id and current name, workspace,
-archive time and reason, and on every page the total number of archived
-Sessions. Pages default to 50 rows (at most 200) and continue from the previous
-page's opaque cursor; an unknown cursor is refused.
+archive time and reason. Pages default to 50 rows (at most 200) and continue
+from the previous page's opaque cursor; an unknown cursor is refused.
 
 Membership changes publish only after the durable commit. A committed archive
 publishes `sessionArchived(sessionId)`; the active Session list, its
@@ -100,13 +99,6 @@ available.
   separate states. The list follows `sessionArchived`, restore and delete
   events while shown; a newly archived Session rereads the rows shown so far.
   A restored row hands focus to the next row's Restore.
-- **The sidebar's Archived row** (floating layout, GEN-290, behind its build
-  switch). While something is archived, the list's foot shows Archived with
-  the total; it reads the total from a one-row page and again after an
-  archive, a deletion, a restore or a stream gap, keeping the last count when a
-  read fails. The row opens the same list in the sidebar's column, with Back,
-  the same rows, actions and states as Settings; Settings and the sidebar may
-  hold the list at once.
 - **Reading an archived Session.** Open closes Settings and selects the
   Session: its history and tab title show, it stays out of the sidebar, and
   the composer is read-only with "This session is archived. Restore it before
@@ -144,10 +136,8 @@ archived Session keeps it selected for reading), the blocker refusals in their
 order (deletion last), including a live background task and an armed
 automatic continuation, the inactivity sweep skipping pinned and busy Sessions, restore resetting the
 anchor, catch-up at startup, archive at the due time, list paging and order,
-and schema 11 migration, and the total on every page. `tests/admission_races.rs`
-covers the Send race and `tests/app/session-archive-source.test.mjs` the renderer
-seam, including the count and the shared list.
-`apps/desktop/tests/floating-frame.test.tsx` covers the sidebar's Archived row.
+and schema 11 migration. `tests/admission_races.rs` covers the Send race and
+`tests/app/session-archive-source.test.mjs` the renderer seam.
 `apps/desktop/tests/session-archive.test.tsx` drives the real Session screen
 over the scripted engine: archive from the menu (dismiss, refusal, selected
 and pinned Session, both sidebar views), the archived list (order, paging,

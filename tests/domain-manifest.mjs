@@ -133,7 +133,6 @@ export const DOMAINS = [
       'apps/desktop/tests/sidebar-view-preferences.test.tsx',
       'apps/desktop/tests/session-archive.test.tsx',
       'apps/desktop/tests/session-tabs.test.tsx',
-      'apps/desktop/tests/floating-frame.test.tsx',
       'apps/desktop/tests/session-working-after-write-failure.test.tsx',
       'apps/desktop/tests/new-session-launch.test.tsx',
       'apps/desktop/tests/ocean-scene-stage.test.tsx',

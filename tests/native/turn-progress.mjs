@@ -20,7 +20,17 @@ async function captureBar(app, capture, name, row) {
   await capture(app, name, { extraRegions: { progressBar: `[data-turn-id="${id}"] [data-slot="turn-line"]` } })
 }
 
-async function liveProgress(app, capture, { provider, tasks, current, contextButton, contextText }) {
+// The latest Turn's context is in the Session details (GEN-290), not on a ring beside the composer.
+async function openDetails(app) {
+  const trigger = app.browser.$('button[aria-label^="Session details"]')
+  await trigger.waitForDisplayed()
+  await trigger.click()
+  const popup = app.browser.$('[data-slot="popover-content"][aria-label="Session details"]')
+  await popup.waitForDisplayed()
+  return popup
+}
+
+async function liveProgress(app, capture, { provider, tasks, current, contextText }) {
   await app.setup()
   await app.gate('hold-progress')
   await app.send('Show the task list and reported usage.')
@@ -31,13 +41,9 @@ async function liveProgress(app, capture, { provider, tasks, current, contextBut
   await dock.$('button').click()
   assert.equal(await dock.$('li:first-child [aria-label="In progress"]').isExisting(), true)
   await capture(app, `${provider}-live-tasks`)
-  const context = app.browser.$(`button[aria-label="${contextButton}"]`)
-  await context.waitForDisplayed()
-  await context.click()
-  const popup = app.browser.$('[data-slot="popover-content"]')
-  await popup.waitForDisplayed()
-  assert.match(await popup.getText(), contextText)
-  if (contextButton === 'Context usage') assert.doesNotMatch(await popup.getText(), /%/)
+  const popup = await openDetails(app)
+  await until(async () => contextText.test(await popup.getText()), `${provider} context in the Session details`)
+  if (provider === 'claude') assert.doesNotMatch(await popup.getText(), /% context used/)
   await capture(app, `${provider}-live-context`, { keepFocus: true })
   await app.browser.keys('Escape')
   assert.equal(await app.browser.$('[data-slot="turn-activity-line"]*=Finalizing changes').isExisting(), false)
@@ -50,8 +56,7 @@ export async function codexTurnProgress(app, capture) {
     provider: 'codex',
     tasks: 'Tasks 0/2',
     current: 'Inspect files',
-    contextButton: 'Context 18% used',
-    contextText: /175 of 1,000 tokens/
+    contextText: /18% context used\s*175 of 1,000/
   })
   const first = await settled(app, 0, '285 tokens')
   assert.equal(await first.$('[data-slot="turn-line"]').getAttribute('aria-expanded'), 'false')
@@ -78,8 +83,7 @@ export async function claudeTurnProgress(app, capture) {
     provider: 'claude',
     tasks: 'Tasks 0/1',
     current: 'Read source',
-    contextButton: 'Context usage',
-    contextText: /24 tokens reported\. Context window size not reported\./
+    contextText: /24 tokens, window size not reported/
   })
   const first = await settled(app, 0, '55 tokens')
   assert.equal(await first.$('[data-slot="task-list"]').getAttribute('aria-label'), 'Tasks 1/1')
@@ -96,10 +100,12 @@ export async function claudeTurnProgress(app, capture) {
   await app.send('Complete a Turn without a usable report.')
   const missing = await settled(app, 2, 'Usage not reported')
   assert.equal(await missing.$('[data-slot="task-list"]').isExisting(), false)
+  const details = await openDetails(app)
   await until(
-    async () => !(await app.browser.$('button[aria-label^="Context"]').isExisting()),
-    'no context indicator for the latest Turn without a report'
+    async () => (await details.getText()).includes('Context not reported yet'),
+    'no context reported for the latest Turn without a report'
   )
+  await app.browser.keys('Escape')
   await captureBar(app, capture, 'claude-unavailable-usage', missing)
   await app.send('Keep the first reported Turn on the older history page.')
   await settled(app, 3, 'Usage not reported')

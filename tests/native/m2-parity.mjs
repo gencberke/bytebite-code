@@ -237,7 +237,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
     await until(
       async () =>
         !(await browser().$('[data-session-id]').isExisting()) &&
-        (await browser().$('button[aria-label="Project"]').getText()).includes(name),
+        (await browser().$('[data-slot="headline-project"]').getText()).includes(name),
       `draft in ${name}`
     )
     await ready()
@@ -245,7 +245,7 @@ export async function m2ParityStates(app, { shot, openMenu, dispatch, frame }) {
   /** The New session draft in the projectless workspace, chosen from Recent folders if a Project is preset. */
   const draftInFolder = async () => {
     await app.newSession()
-    const picker = browser().$('button[aria-label="Project"]')
+    const picker = browser().$('[data-slot="headline-project"]')
     const text = await picker.getText()
     if (text.includes('sphyrna') || text.includes('ledger-api')) {
       await picker.click()

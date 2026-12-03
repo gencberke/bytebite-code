@@ -36,8 +36,6 @@ type ChangesPanelProps = {
   onLoadDiff?: (path: string) => void
   /** The side panel's tab strip supplies the header and its actions. */
   inTab?: boolean
-  /** Workspace files (by id, else path) whose diff starts open; fixtures show one file open. */
-  defaultExpanded?: string[]
 }
 
 /**
@@ -60,13 +58,12 @@ export function ChangesPanel({
   workspace = false,
   refreshing = false,
   onRefresh,
-  inTab = false,
-  defaultExpanded = []
+  inTab = false
 }: ChangesPanelProps) {
   const scope = scopes.find((candidate) => candidate.id === scopeId) ?? scopes[0]
   const files = state.kind === 'ready' ? state.files : []
   const [collapsed, setCollapsed] = useState<string[]>([])
-  const [workspaceExpanded, setWorkspaceExpanded] = useState<string[]>(defaultExpanded)
+  const [workspaceExpanded, setWorkspaceExpanded] = useState<string[]>([])
   const [wrap, setWrap] = useState(true)
   const [confirmingRevert, setConfirmingRevert] = useState(false)
   const identity = (file: (typeof files)[number]) => file.id ?? file.path

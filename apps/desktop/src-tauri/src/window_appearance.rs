@@ -35,21 +35,7 @@ fn apply_theme(window: &WebviewWindow, mode: AppearanceMode) {
     let _ = window.set_theme(theme);
 }
 
-/// Whether this build draws the floating frame (`VITE_SPHYRNA_FRAME=floating`), as the webview
-/// does (`src/app/window-frame.ts`). A temporary switch until the floating frame is the only one
-/// (GEN-290).
-fn floating_frame() -> bool {
-    option_env!("VITE_SPHYRNA_FRAME") == Some("floating")
-}
-
 fn apply_material(window: &WebviewWindow, translucency: Translucency) {
-    // The floating frame paints an opaque backdrop over the whole window and hides Transparency,
-    // so a saved material would cost without ever showing (GEN-290).
-    let translucency = if floating_frame() {
-        Translucency::Off
-    } else {
-        translucency
-    };
     let material = match translucency {
         Translucency::Off => None,
         // The system's sidebar material (NSVisualEffectView): blurs the desktop once in

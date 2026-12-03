@@ -38,7 +38,7 @@ type ModelOptionsPickerProps = {
   defaultOpen?: PickerStep
   /**
    * Which edge of the trigger the menu lines up with: `end` where the model closes the composer's
-   * row, `start` where it leads the floating card's foot row, as the work mode's menu does.
+   * row, `start` where it leads the card composer's foot row, as the work mode's menu does.
    */
   align?: 'start' | 'end'
 }

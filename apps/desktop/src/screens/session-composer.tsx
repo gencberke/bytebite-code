@@ -1,13 +1,12 @@
-import { useCallback, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react'
+import { useCallback, useSyncExternalStore } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { FollowUpBehavior, SettingsSource } from '@/app-source/settings-source'
 import type { WorkModes } from '@/app-source/work-control-source'
 import type { SessionController } from '@/app/session-controller'
-import { useWindowFrame } from '@/app/window-frame'
 import { AttachmentFeedback } from '@/components/attachments/attachment-details'
 import { AttachmentIntake } from '@/components/attachments/attachment-intake'
-import { Composer } from '@/components/composer/composer'
+import { CardComposer } from '@/components/composer/card-composer'
 import {
   archivedChangeReason,
   cannotContinue,
@@ -16,18 +15,13 @@ import {
   composerWaiting,
   restoreBeforeSending
 } from '@/components/composer/composer-availability'
-import { ComposerLocation } from '@/components/composer/composer-location'
 import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
-import { ContextUsageRing } from '@/components/composer/context-usage-ring'
-import { FloatingComposer } from '@/components/composer/floating-composer'
 import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
 import type { DraftState } from '@/generated/contracts'
 import { attachmentChip, attachmentDetail } from './attachment-mapping'
-import { ComposerBranchPicker } from './composer-branch-picker'
 import { ComposerDropOwner } from './composer-drop-owner'
 import { composerBlock, composerTurn } from './composer-mapping'
-import { contextUsageView } from './conversation-mapping'
 import { providerChoice, providerMark } from './provider-mapping'
 import { providerTarget } from './provider-target'
 import { canSteerTurn, planEffectiveLabel, providerWorkModes } from './work-control-mapping'
@@ -73,7 +67,6 @@ export function ComposerPane({
   setup,
   storageError,
   onInspect,
-  locationControls,
   placeholder
 }: {
   controller: SessionController
@@ -81,22 +74,15 @@ export function ComposerPane({
   setup: DraftState | null | undefined
   storageError: string | null | undefined
   onInspect: (target: AttachmentPreviewTarget) => void
-  locationControls?: ReactNode
   placeholder?: string
 }) {
-  const floatingCard = useWindowFrame() === 'floating' && !locationControls
   const view = useSyncExternalStore(controller.composerView.subscribe, controller.composerView.read)
   useSyncExternalStore(controller.composer.subscribe, controller.composer.read)
   const { selected, session, turn, work: control, configuring } = view
-  const projectName = useSyncExternalStore(
-    controller.sidebar.subscribe,
-    () => controller.sidebar.read().projects.find((project) => project.id === session?.projectId)?.name
-  )
   const { configure, openDraft, send, stop, setDraft } = controller
   const composerStatus = controller.composerStatus
   const draft = controller.composer.readDraft() ?? ''
   const { instanceId, instance, provider } = providerTarget(controller, providers, selected, session, setup)
-  const contextUsage = contextUsageView(view.context)
   const workSource = controller.source.workControl
   const controlModes = selected
     ? workSource?.configure
@@ -149,147 +135,123 @@ export function ComposerPane({
   const native = controller.composer.native
   const attachmentTarget = controller.attachmentTarget
   const attachmentReason = controller.attachmentBlockReason
-  // Plan has no control of its own (D-60). A Session saved in Plan shows it here, and choosing
-  // any permission leaves it. The floating composer shows the mode as its glyph alone.
-  const workMode =
-    controlModes?.runtimeMode && controlModes.interactionMode && modeCatalog ? (
-      <RuntimeModePicker
-        disabled={configuring || archived}
-        modes={providerWorkModes(modeCatalog)}
-        effectiveLabel={controlModes.interactionMode === 'plan' ? planEffectiveLabel(modeCatalog) : undefined}
-        modeId={controlModes.runtimeMode}
-        onModeChange={(runtimeMode) => configureModes({ runtimeMode, interactionMode: 'default' })}
-        iconOnly={floatingCard}
-      />
-    ) : undefined
-  const model =
-    selection || harness ? (
-      <ModelOptionsPicker
-        provider={providerMark(provider)}
-        harness={harness}
-        align={floatingCard ? 'start' : 'end'}
-        models={models}
-        modelId={selection?.model ?? ''}
-        effort={
-          selection?.effort
-            ? { valueId: selection.effort, defaultId: selectedModel?.defaultEffort ?? selection.effort }
-            : undefined
-        }
-        options={[]}
-        disabledReason={
-          archived
-            ? archivedChangeReason
-            : selected && (!workSource?.configure || workSource.canConfigureSelection === false)
-              ? sessionOptionsFixedReason
-              : controller.source.providers && instanceId
-                ? controller.source.providers.unavailableReason(instanceId)
-                : undefined
-        }
-        onModelChange={(model) =>
-          control && workSource?.configure && workSource.canConfigureSelection !== false
-            ? controller.configureWork({
-                // No effort: the engine restores the last one used with this model.
-                selection: { ...control.next.selection, model, effort: null }
-              })
-            : configure(model)
-        }
-        onEffortChange={(effort) =>
-          control && workSource?.configure && workSource.canConfigureSelection !== false
-            ? controller.configureWork({ selection: { ...control.next.selection, effort } })
-            : void configure(setup?.selection?.model, effort)
-        }
-        onFastChange={() => {}}
-        onOptionChange={() => {}}
-      />
-    ) : null
-  const composer = {
-    draft,
-    placeholder,
-    attachments: attached.map(attachmentChip),
-    allowPendingAttachments: !!native,
-    onAttach: native && !archived ? () => void controller.composer.pick() : undefined,
-    onRemoveAttachment:
-      attachmentSource && !composerStatus.sending && !archived ? controller.removeAttachment : undefined,
-    onInspectAttachment: native
-      ? (attachmentId: string) => onInspect({ kind: 'draft', target: attachmentTarget, attachmentId })
-      : undefined,
-    attachmentFeedback: attachmentSource ? (
-      <AttachmentFeedback
-        items={attached.map(attachmentDetail)}
-        reason={attachmentReason}
-        onRetry={controller.retryAttachment}
-      />
-    ) : undefined,
-    onDraftChange: setDraft,
-    turn: !storageError && view.stopRequested ? 'stopping' : composerTurn(storageError ? undefined : turn),
-    sendMode,
-    alternateMode,
-    disabledReason: configuring
-      ? composerBlockText({ kind: 'updating-settings' })
-      : block
-        ? composerBlockText(block)
-        : (attachmentReason ?? (queueMode ? control?.selectionReason : undefined)),
-    readOnly: composerReadOnly(block),
-    pending: composerWaiting(block),
-    onStartNewSession: cannotContinue(block)
-      ? () => {
-          void openDraft()
-        }
-      : undefined,
-    onRestore:
-      archived && controller.source.sessionArchive
-        ? () => {
-            void controller.restoreSelected()
-          }
-        : undefined,
-    onSend: (mode, modifiedEnter) => {
-      // A pending Steer can temporarily remove the steer action while the same Turn submits it;
-      // the key that steers under the setting retries it.
-      const steerKey = followUp === 'steer' ? !modifiedEnter : modifiedEnter
-      if (steerKey && turn?.status === 'working' && controller.composer.canRetrySteer(turn.id))
-        return void send('steer', turn.id)
-      // A receipt can be missing even as the accepted command changes the live Send/Queue mode.
-      void send(mode === sendMode ? (controller.composer.retryPrimaryMode() ?? mode) : mode, turn?.id)
-    },
-    onStop: () => void stop(),
-    autoFocus: true
-  } satisfies Omit<ComponentProps<typeof FloatingComposer>, 'model' | 'workMode'>
-  // The floating composer is one card with its controls in a foot row: the work mode and the model.
-  // The Session's folder, branch and context are on its detail cards there, not here. New session
-  // keeps its location controls in today's arrangement until its headline is drawn (GEN-290, step 2).
-  const composerContent = floatingCard ? (
-    <FloatingComposer {...composer} workMode={workMode} model={model} />
-  ) : (
-    <Composer
-      {...composer}
-      locationControls={
-        locationControls ??
-        (session?.workspace ? (
-          <ComposerLocation
-            workspace={session.workspace}
-            projectName={projectName}
-            checkoutControl={
-              view.checkout ? (
-                <ComposerBranchPicker
-                  controller={controller}
-                  target={{ kind: 'session', sessionId: session.id }}
-                  checkout={view.checkout}
-                  working={workingTurn}
-                />
-              ) : undefined
-            }
-          />
-        ) : null)
+  // One card: the work mode's glyph and the model in its foot (owner, 2026-12-03). New session names
+  // its place in the headline; an open Session's folder, branch and context are in its details.
+  const composerContent = (
+    <CardComposer
+      draft={draft}
+      placeholder={placeholder}
+      attachments={attached.map(attachmentChip)}
+      allowPendingAttachments={!!native}
+      onAttach={native && !archived ? () => void controller.composer.pick() : undefined}
+      onRemoveAttachment={
+        attachmentSource && !composerStatus.sending && !archived ? controller.removeAttachment : undefined
       }
-      leadingControls={workMode}
-      trailingControls={
-        model || contextUsage ? (
-          <>
-            {model}
-            {contextUsage ? <ContextUsageRing usage={contextUsage} showPercentage /> : null}
-          </>
+      onInspectAttachment={
+        native ? (attachmentId) => onInspect({ kind: 'draft', target: attachmentTarget, attachmentId }) : undefined
+      }
+      attachmentFeedback={
+        attachmentSource ? (
+          <AttachmentFeedback
+            items={attached.map(attachmentDetail)}
+            reason={attachmentReason}
+            onRetry={controller.retryAttachment}
+          />
         ) : undefined
       }
+      onDraftChange={setDraft}
+      turn={!storageError && view.stopRequested ? 'stopping' : composerTurn(storageError ? undefined : turn)}
+      sendMode={sendMode}
+      alternateMode={alternateMode}
+      disabledReason={
+        configuring
+          ? composerBlockText({ kind: 'updating-settings' })
+          : block
+            ? composerBlockText(block)
+            : (attachmentReason ?? (queueMode ? control?.selectionReason : undefined))
+      }
+      readOnly={composerReadOnly(block)}
+      pending={composerWaiting(block)}
+      onStartNewSession={
+        cannotContinue(block)
+          ? () => {
+              void openDraft()
+            }
+          : undefined
+      }
+      onRestore={
+        archived && controller.source.sessionArchive
+          ? () => {
+              void controller.restoreSelected()
+            }
+          : undefined
+      }
+      workMode={
+        controlModes?.runtimeMode && controlModes.interactionMode && modeCatalog ? (
+          // Plan has no control of its own (D-60). A Session saved in Plan shows it here, and
+          // choosing any permission leaves it.
+          <RuntimeModePicker
+            disabled={configuring || archived}
+            modes={providerWorkModes(modeCatalog)}
+            effectiveLabel={controlModes.interactionMode === 'plan' ? planEffectiveLabel(modeCatalog) : undefined}
+            modeId={controlModes.runtimeMode}
+            onModeChange={(runtimeMode) => configureModes({ runtimeMode, interactionMode: 'default' })}
+            iconOnly
+          />
+        ) : undefined
+      }
+      model={
+        selection || harness ? (
+          <ModelOptionsPicker
+            provider={providerMark(provider)}
+            harness={harness}
+            align="start"
+            models={models}
+            modelId={selection?.model ?? ''}
+            effort={
+              selection?.effort
+                ? { valueId: selection.effort, defaultId: selectedModel?.defaultEffort ?? selection.effort }
+                : undefined
+            }
+            options={[]}
+            disabledReason={
+              archived
+                ? archivedChangeReason
+                : selected && (!workSource?.configure || workSource.canConfigureSelection === false)
+                  ? sessionOptionsFixedReason
+                  : controller.source.providers && instanceId
+                    ? controller.source.providers.unavailableReason(instanceId)
+                    : undefined
+            }
+            onModelChange={(model) =>
+              control && workSource?.configure && workSource.canConfigureSelection !== false
+                ? controller.configureWork({
+                    // No effort: the engine restores the last one used with this model.
+                    selection: { ...control.next.selection, model, effort: null }
+                  })
+                : configure(model)
+            }
+            onEffortChange={(effort) =>
+              control && workSource?.configure && workSource.canConfigureSelection !== false
+                ? controller.configureWork({ selection: { ...control.next.selection, effort } })
+                : void configure(setup?.selection?.model, effort)
+            }
+            onFastChange={() => {}}
+            onOptionChange={() => {}}
+          />
+        ) : undefined
+      }
+      onSend={(mode, modifiedEnter) => {
+        // A pending Steer can temporarily remove the steer action while the same Turn submits it;
+        // the key that steers under the setting retries it.
+        const steerKey = followUp === 'steer' ? !modifiedEnter : modifiedEnter
+        if (steerKey && turn?.status === 'working' && controller.composer.canRetrySteer(turn.id))
+          return void send('steer', turn.id)
+        // A receipt can be missing even as the accepted command changes the live Send/Queue mode.
+        void send(mode === sendMode ? (controller.composer.retryPrimaryMode() ?? mode) : mode, turn?.id)
+      }}
+      onStop={() => void stop()}
+      autoFocus
     />
   )
   const intake = attachmentSource ? (

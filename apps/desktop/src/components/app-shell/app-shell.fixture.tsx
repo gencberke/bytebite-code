@@ -1,13 +1,9 @@
 // The session screen assembled from the composites, with fixed data. It checks how the pieces
 // sit together; wiring to the engine belongs to the screen layer.
 import { createContext, useContext, useState, type ReactNode } from 'react'
-import { BranchPicker } from '@/components/composer/branch-picker'
-import { branches, mainCheckout } from '@/components/composer/branch-picker-samples'
+import { CardComposerDemo } from '@/components/composer/card-composer-demo'
 import { ComposerDemo, type ComposerDemoProps } from '@/components/composer/composer-demo'
-import { ComposerLocation } from '@/components/composer/composer-location'
 import { contextUsage } from '@/components/composer/composer-samples'
-import { ContextUsageRing } from '@/components/composer/context-usage-ring'
-import { FloatingComposerDemo } from '@/components/composer/floating-composer-demo'
 import {
   ActivityByAttentionSample,
   ActivityByLastActivitySample,
@@ -217,44 +213,6 @@ function SessionScreen({
   )
 }
 
-/**
- * Pending (GEN-290): the card composer in today's shell. The work mode's glyph and the model sit in
- * its foot; the open Session's folder and branch picker, and its context ring, on the quiet line
- * under it.
- */
-function CardComposerDemo({ turn, canSteer }: Pick<ComposerDemoProps, 'turn' | 'canSteer'>) {
-  const [open, setOpen] = useState(false)
-  const [branch, setBranch] = useState(mainCheckout.label)
-  return (
-    <FloatingComposerDemo
-      turn={turn}
-      canSteer={canSteer}
-      beneath={{
-        location: (
-          <ComposerLocation
-            workspace="/Users/example/code/ledger-api"
-            projectName="ledger-api"
-            checkoutControl={
-              <BranchPicker
-                checkout={{ ...mainCheckout, label: branch }}
-                list={{ status: 'ready', branches: branches.map((row) => ({ ...row, current: row.name === branch })) }}
-                open={open}
-                onOpenChange={setOpen}
-                onPick={(name) => {
-                  setBranch(name)
-                  setOpen(false)
-                }}
-                onConfirm={() => undefined}
-              />
-            }
-          />
-        ),
-        context: <ContextUsageRing usage={contextUsage} showPercentage />
-      }}
-    />
-  )
-}
-
 /** Fixture wiring: a turn's changes card opens the Changes panel. */
 const OpenTurnChanges = createContext<() => void>(() => undefined)
 
@@ -366,10 +324,10 @@ export const translucent = defineFixture({
   render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent />
 })
 
-// Pending (GEN-290, owner 2026-12-03): today's shell keeps its look, and only the card composer and
-// New session's headline come over from the floating layout (GEN-289). Not wired into the app.
+// The app's composer and New session (GEN-290, owner 2026-12-03): today's shell keeps its look,
+// and only the card composer and New session's headline came over from the GEN-289 drawings.
 
-/** The card composer under two settled Turns: the folder, the branch and the context beneath it. */
+/** The card composer under two settled Turns, with nothing beneath it. */
 export const cardComposerSettled = defineFixture({
   width: 1280,
   render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} card />

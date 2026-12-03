@@ -201,7 +201,6 @@ impl State {
                 .total_cmp(&a.archived_at_ms)
                 .then_with(|| a.session_id.cmp(&b.session_id))
         });
-        let total = u32::try_from(rows.len()).unwrap_or(u32::MAX);
         let start = after.map_or(0, |(at, id)| {
             rows.partition_point(|row| {
                 row.archived_at_ms > at
@@ -216,7 +215,6 @@ impl State {
         Ok(ArchivedSessionPage {
             sessions,
             next_cursor,
-            total,
         })
     }
 }

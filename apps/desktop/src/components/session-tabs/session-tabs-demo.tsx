@@ -19,8 +19,7 @@ export function SessionTabsDemo({
   open = ['idempotency', 'engineIpc', 'backpressure'],
   selected: initialSelected = 'idempotency',
   draft = false,
-  openMenuId,
-  crowd
+  openMenuId
 }: {
   open?: (SampleId | typeof draftTab)[]
   selected?: SampleId
@@ -28,8 +27,6 @@ export function SessionTabsDemo({
   draft?: boolean
   /** The tab whose "···" menu renders open. */
   openMenuId?: SampleId
-  /** What gives when the tabs outgrow the room (GEN-289, pending). */
-  crowd?: 'scroll' | 'shrink'
 }) {
   const [selected, setSelected] = useState<string | undefined>(draft ? undefined : initialSelected)
   const tabs = useSessionTabs({
@@ -55,7 +52,6 @@ export function SessionTabsDemo({
         }
       }}
       openMenuId={openMenuId}
-      crowd={crowd}
     />
   )
 }

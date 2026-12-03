@@ -225,7 +225,7 @@ export class CodexApp {
     assert.equal(receipt.accepted, true, receipt.error)
   }
   async chooseProject(name) {
-    const picker = this.browser.$('button[aria-label="Project"]')
+    const picker = this.browser.$('[data-slot="headline-project"]')
     await picker.click()
     const option = await until(async () => {
       for (const row of await this.browser.$$('[role="option"]:has([data-slot="project-icon"])')) {
@@ -234,7 +234,7 @@ export class CodexApp {
       return false
     }, `Project option ${name}`)
     await option.click()
-    await until(async () => (await picker.$('span.truncate').getText()) === name, `selected Project ${name}`)
+    await until(async () => (await picker.getText()) === name, `selected Project ${name}`)
   }
   async retryProviderSetup(provider = 'Codex') {
     const check = this.browser.$('[data-slot="provider-setup"]').$(`button=Check ${provider}`)

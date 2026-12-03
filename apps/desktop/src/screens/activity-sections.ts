@@ -9,8 +9,6 @@ export type ActivitySection = {
   id: string
   label: string
   count?: number
-  /** Needs you: the card says why instead of when. */
-  showStateLabel?: boolean
   sessions: SessionSummary[]
 }
 
@@ -54,7 +52,8 @@ export function activitySections(
   const rest: SessionSummary[] = []
   for (const session of sessions) {
     const { state } = sessionRow(session, backgroundTaskSessions?.has(session.id))
-    const rank = needsYouRank[state]
+    // A failed Turn is news until read, as its mark is (GEN-290); a waiting Request lasts until answered.
+    const rank = state === 'failed' && !session.unread ? undefined : needsYouRank[state]
     if (workingStates.has(state)) working.push(session)
     else if (order === 'attention' && rank !== undefined) needsYou.push({ session, rank })
     else rest.push(session)
@@ -67,7 +66,6 @@ export function activitySections(
       id: 'needs-you',
       label: activityLabels.needsYou,
       count: needsYou.length,
-      showStateLabel: true,
       sessions: needsYou
         .sort((a, b) => a.rank - b.rank || byActivity(a.session, b.session))
         .map(({ session }) => session)

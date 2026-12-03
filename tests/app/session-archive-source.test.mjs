@@ -210,62 +210,6 @@ test('a restore failure leaves with its row when the Session is restored elsewhe
   }
 })
 
-test('the archived count follows archive, deletion and restore while watched, and Settings and the sidebar share the list', async () => {
-  const engine = new ScriptedEngine({ sessions: [sessionSummary('first'), sessionSummary('second')] })
-  let rows = [archivedRow('first', 2), archivedRow('second', 1)]
-  /** @type {Array<{ cursor: string | null; limit: number | null }>} */
-  const reads = []
-  engine.handlers.set('read_archived_sessions', (args) => {
-    const query = /** @type {{ cursor: string | null; limit: number | null }} */ (
-      /** @type {{ query: unknown }} */ (args).query
-    )
-    reads.push(query)
-    return { sessions: rows.slice(0, query.limit ?? 50), nextCursor: null, total: rows.length }
-  })
-  connectTransport(engine)
-  try {
-    const archive = createRealSessionArchive()
-    assert.equal(archive.readArchivedCount(), undefined, 'nothing is read until the count is watched')
-    const release = archive.watchArchivedCount()
-    await settle()
-    assert.equal(archive.readArchivedCount(), 2)
-    assert.deepEqual(reads.at(-1), { cursor: null, limit: 1 }, 'the count reads one row, not the list')
-
-    rows = [archivedRow('third', 3), ...rows]
-    archive.event({ sequence: 1, update: { kind: 'sessionArchived', sessionId: 'third' } })
-    await settle()
-    assert.equal(archive.readArchivedCount(), 3, 'an archive counts')
-
-    rows = rows.filter((row) => row.sessionId !== 'second')
-    archive.event({ sequence: 2, update: { kind: 'sessionRemoved', sessionId: 'second' } })
-    await settle()
-    assert.equal(archive.readArchivedCount(), 2, 'a deleted archived Session leaves the count')
-
-    // Restored from its own composer, with no list open.
-    rows = rows.filter((row) => row.sessionId !== 'first')
-    await archive.restore('first')
-    await settle()
-    assert.equal(archive.readArchivedCount(), 1, 'a restore leaves the count')
-
-    // The sidebar holds the list; Settings opens and closes it over the sidebar.
-    archive.openArchived()
-    archive.openArchived()
-    await settle()
-    archive.closeArchived()
-    assert.equal(archive.readArchived().status, 'ready', "Settings' close leaves the sidebar's list open")
-    archive.closeArchived()
-    assert.equal(archive.readArchived().status, 'closed')
-
-    release()
-    const before = reads.length
-    archive.event({ sequence: 3, update: { kind: 'sessionArchived', sessionId: 'fourth' } })
-    await settle()
-    assert.equal(reads.length, before, 'no one watches, so nothing is read')
-  } finally {
-    disconnectTransport()
-  }
-})
-
 test('an accepted save of the inactivity period does not undo a newer period another window saved', async () => {
   /** @type {(receipt: import('../../apps/desktop/src/generated/contracts.ts').CommandReceipt) => void} */
   let resolve = () => {}

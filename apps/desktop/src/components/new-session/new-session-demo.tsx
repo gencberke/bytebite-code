@@ -2,9 +2,9 @@
 // gallery. Screens wire it to the engine instead.
 import { useState, type ReactNode, type RefObject } from 'react'
 import { BranchPicker } from '@/components/composer/branch-picker'
+import { CardComposerDemo } from '@/components/composer/card-composer-demo'
 import { ComposerDemo } from '@/components/composer/composer-demo'
 import type { AttachmentView } from '@/components/composer/composer-view'
-import { FloatingComposerDemo } from '@/components/composer/floating-composer-demo'
 import { NewSessionLaunch, newSessionPlaceholder } from './new-session-launch'
 import { instances, projectList } from './new-session-samples'
 import type { GitCheckoutView, LaunchLocationView, WorkspaceChoice } from './new-session-view'
@@ -21,8 +21,9 @@ export type NewSessionDemoProps = {
   draft?: string
   attachments?: AttachmentView[]
   /**
-   * Pending (GEN-290): the headline names the place and the branch and opens their pickers, and
-   * the card composer below holds no location controls.
+   * The app's New session (GEN-290): the headline names the place and the branch and opens their
+   * pickers, and the card composer below holds no location controls. Without it, the composer of
+   * the earlier design holds the place in its capsules.
    */
   headline?: boolean
   /** Without a Project: a separate workspace for the Session, as the managed app offers. */
@@ -70,7 +71,7 @@ export function NewSessionDemo(props: NewSessionDemoProps) {
           ) : undefined
         }
         composer={
-          <FloatingComposerDemo
+          <CardComposerDemo
             draft={props.draft}
             attachments={props.attachments}
             placeholder={newSessionPlaceholder}

@@ -100,6 +100,15 @@ export class BranchFlow {
     )
   }
 
+  /**
+   * The place that shows the picker closed (an open Session's details): the picker closes, and a
+   * confirmation asked from it is dismissed unanswered, as Cancel does.
+   */
+  dismiss = (target: BranchTarget) => {
+    this.setOpen(target, false)
+    if (this.answerTarget === branchTargetKey(target)) this.confirm(false)
+  }
+
   /** An open Session switches now; New session records the choice for its first message. */
   pick = async (target: BranchTarget, branch: string, create: boolean) => {
     if (!this.source || this.closed || this.state.switching) return

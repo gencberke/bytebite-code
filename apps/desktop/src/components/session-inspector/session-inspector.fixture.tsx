@@ -1,6 +1,8 @@
 // Pending GEN-250 composite (D-62): the Session popover, open from the window bar's end. It lists
 // the Session's background tasks; nothing about them sits above the composer.
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { BranchPicker } from '@/components/composer/branch-picker'
+import { branches } from '@/components/composer/branch-picker-samples'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { SessionInspector } from './session-inspector'
@@ -58,3 +60,47 @@ export const contextUnknown = fixture(contextUnknownInspector)
 export const closed = fixture(inspector, false)
 /** Closed with nothing running: the plain trigger. */
 export const closedQuiet = fixture(noTasksInspector, false)
+
+/**
+ * Pending (GEN-290): an open Session's branch picker, which left the line under the composer.
+ * The folder's glyph leads the row and the branch is the checkout label that switches it.
+ */
+function BranchControl({ open: pinned = false }: { open?: boolean }) {
+  const [branch, setBranch] = useState('main')
+  const [open, setOpen] = useState(pinned)
+  return (
+    <BranchPicker
+      checkout={{ label: branch, isWorktree: false, detached: false }}
+      list={{ status: 'ready', branches: branches.map((row) => ({ ...row, current: row.name === branch })) }}
+      open={open}
+      onOpenChange={setOpen}
+      onPick={(name) => {
+        setBranch(name)
+        setOpen(false)
+      }}
+      onConfirm={ignore}
+      pinned={pinned}
+    />
+  )
+}
+
+const branchFixture = (pickerOpen: boolean) =>
+  defineFixture({
+    render: () => (
+      <WindowBarEnd>
+        <SessionInspector
+          view={inspector}
+          onOpenChanges={ignore}
+          onShowTask={ignore}
+          onStopTask={ignore}
+          branchControl={<BranchControl open={pickerOpen} />}
+          defaultOpen
+        />
+        <SessionActions sidePanelOpen={false} onSidePanelOpenChange={ignore} onFork={ignore} />
+      </WindowBarEnd>
+    )
+  })
+
+export const branchControl = branchFixture(false)
+/** The branch's list open from the details, below its label. */
+export const branchControlOpen = branchFixture(true)

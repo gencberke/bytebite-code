@@ -16,7 +16,7 @@ export const projectlessCards = defineFixture({
   render: () => (
     <SidebarFrame>
       <SessionSection label={activityLabels.needsYou} count={1}>
-        <SessionCard session={{ ...sessions.question, project: undefined }} showStateLabel />
+        <SessionCard session={{ ...sessions.question, project: undefined }} />
       </SessionSection>
       <SessionSection label={activityLabels.recent}>
         <SessionCard session={{ ...sessions.flakyTest, project: undefined, timeLabel: '2h' }} />

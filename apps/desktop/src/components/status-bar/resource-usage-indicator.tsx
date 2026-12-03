@@ -2,7 +2,7 @@ import { SpeedometerLatencySpeedIcon } from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RowButton } from '@/components/ui/row-button'
-import { StatusBarIcon, useStatusMenuPlacement } from './status-bar'
+import { StatusBarIcon } from './status-bar'
 import type { ResourceUsageView } from './status-bar-view'
 
 type ResourceUsageIndicatorProps = {
@@ -14,7 +14,6 @@ type ResourceUsageIndicatorProps = {
 
 /** A CPU icon in the status bar; its tooltip reads `CPU · memory`, the popover breaks it down per session. */
 export function ResourceUsageIndicator({ usage, onOpenSession, defaultOpen }: ResourceUsageIndicatorProps) {
-  const menu = useStatusMenuPlacement('end')
   return (
     <Popover defaultOpen={defaultOpen}>
       <PopoverTrigger asChild>
@@ -26,7 +25,8 @@ export function ResourceUsageIndicator({ usage, onOpenSession, defaultOpen }: Re
         </StatusBarIcon>
       </PopoverTrigger>
       <PopoverContent
-        {...menu}
+        side="top"
+        align="end"
         className="w-80 p-0 text-xs"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
       >

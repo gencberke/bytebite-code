@@ -31,12 +31,6 @@ type SessionTabStripProps = {
   menu?: (id: string) => { view: SessionMenuView; actions: SessionMenuActions } | undefined
   /** Fixtures only: the tab whose menu renders open. */
   openMenuId?: string
-  /**
-   * Design (pending, GEN-289): when the tabs outgrow the room. `scroll`, today's: every tab
-   * shrinks to a short title, then the strip scrolls. `shrink`: the current tab keeps its title
-   * and the others shrink to their mark before anything scrolls, so + stays in view.
-   */
-  crowd?: 'scroll' | 'shrink'
 }
 
 /**
@@ -53,15 +47,13 @@ export function SessionTabStrip({
   onClose,
   onNewTab,
   menu,
-  openMenuId,
-  crowd = 'scroll'
+  openMenuId
 }: SessionTabStripProps) {
   const lone = tabs.length === 1 && tabs[0]?.draft
   return (
     <nav
       aria-label="Open sessions"
       data-tauri-drag-region
-      data-slot="session-tab-strip"
       className="flex min-w-0 flex-1 items-center gap-1 self-stretch overflow-x-auto"
     >
       {tabs.map((tab) => {
@@ -75,8 +67,7 @@ export function SessionTabStrip({
             data-tab-id={tab.id}
             data-current={current ? 'true' : undefined}
             className={cn(
-              'group/tab relative flex h-control-sm max-w-56 grow basis-56 items-center rounded-md text-sidebar-secondary-foreground transition-control',
-              crowd === 'scroll' ? 'min-w-24' : current ? 'min-w-40' : 'min-w-9',
+              'group/tab relative flex h-control-sm max-w-56 min-w-24 grow basis-56 items-center rounded-md text-sidebar-secondary-foreground transition-control',
               // The current tab keeps its fill under the pointer; another tab keeps its wash while its menu is open.
               current
                 ? 'bg-sidebar-row-current text-sidebar-foreground'
@@ -145,11 +136,7 @@ export function SessionTabStrip({
           </div>
         )
       })}
-      <IconButton
-        label="New session tab"
-        onClick={onNewTab}
-        className="text-sidebar-secondary-foreground"
-      >
+      <IconButton label="New session tab" onClick={onNewTab} className="text-sidebar-secondary-foreground">
         <PlusIcon />
       </IconButton>
       <div data-tauri-drag-region className="min-w-4 flex-1 self-stretch" />

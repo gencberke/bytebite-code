@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
-import { useArchivedRestoreFocus } from './archived-restore-focus'
 import { SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
 import type { ArchivedSessionsView, AutomaticArchiveView } from './session-archive-view'
 import { automaticArchiveDays, sessionArchiveLabels as labels } from './session-archive-wording'
@@ -116,7 +115,22 @@ export function ArchivedSessionsGroup({
 }) {
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => watch?.(), [watch])
-  const restoreFocus = useArchivedRestoreFocus(list, view.status === 'ready' ? view.rows : undefined)
+  const restoring = useRef<{ id: string; index: number } | undefined>(undefined)
+  const rows = view.status === 'ready' ? view.rows : undefined
+  useLayoutEffect(() => {
+    const pending = restoring.current
+    if (!pending || !rows) return
+    const rowIndex = rows.findIndex((entry) => entry.id === pending.id)
+    if (rows[rowIndex]?.restoring) return
+    restoring.current = undefined
+    const active = document.activeElement
+    if (active && active !== document.body && active.isConnected) return
+    const buttons = [...(list.current?.querySelectorAll<HTMLElement>('[data-archived-restore]') ?? [])]
+    // A failed Restore keeps its row and its button, wherever rows archived meanwhile moved it;
+    // a restored row hands focus to the next.
+    const target = rowIndex !== -1 ? rowIndex : Math.min(pending.index, buttons.length - 1)
+    buttons[target]?.focus()
+  }, [rows])
   return (
     <SettingsGroup title={labels.list} description={labels.listDescription}>
       <div ref={list} data-slot="archived-sessions" aria-busy={view.status === 'loading'} className="contents">
@@ -162,7 +176,7 @@ export function ArchivedSessionsGroup({
                     aria-label={`${labels.restore} ${row.title}`}
                     disabled={row.restoring}
                     onClick={() => {
-                      restoreFocus(row.id, index)
+                      restoring.current = { id: row.id, index }
                       onRestore(row.id)
                     }}
                   >

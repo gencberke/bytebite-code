@@ -4,19 +4,20 @@ import { SidebarFrame } from '@/fixtures/sidebar-frame'
 import { SessionCard } from './session-card'
 import { sessions } from './session-list-samples'
 
-export const needsYouWithStateLabels = defineFixture({
+/** Needs you: each card says why by its mark alone. */
+export const needsYou = defineFixture({
   render: () => (
     <SidebarFrame>
-      <SessionCard session={sessions.idempotency} showStateLabel current />
-      <SessionCard session={sessions.engineIpc} showStateLabel />
-      <SessionCard session={sessions.question} showStateLabel />
-      <SessionCard session={sessions.outline} showStateLabel />
-      <SessionCard session={sessions.relatedWork} showStateLabel />
+      <SessionCard session={sessions.idempotency} current />
+      <SessionCard session={sessions.engineIpc} />
+      <SessionCard session={sessions.question} />
+      <SessionCard session={sessions.outline} />
+      <SessionCard session={sessions.relatedWork} />
     </SidebarFrame>
   )
 })
 
-export const withTime = defineFixture({
+export const recent = defineFixture({
   render: () => (
     <SidebarFrame>
       <SessionCard session={sessions.literature} />

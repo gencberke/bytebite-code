@@ -346,7 +346,28 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   const inspector = () => ui.document.querySelector('[role="dialog"][aria-label="Session details"]')!
   const workspace = inspector().querySelector('[aria-label="Workspace"]')!
   assert.equal(workspace.querySelector('[title="/projects/server"]')?.textContent, 'server')
-  assert.ok(workspace.querySelector('[title="main"]')?.closest('[class~="select-text!"]'))
+  // The branch is the checkout label that switches it, here and not under the card composer (GEN-290).
+  const checkout = workspace.querySelector<HTMLButtonElement>('[data-slot="composer-checkout"]')!
+  assert.equal(checkout.getAttribute('title'), 'Branch · main')
+  assert.equal(ui.container.querySelector('[data-slot="composer"] [data-slot="composer-checkout"]'), null)
+  engine.handlers.set('read_branches', () => ({
+    workspace: '/projects/server',
+    current: 'main',
+    branches: [
+      { name: 'main', current: true, worktree: null },
+      { name: 'feature', current: false, worktree: null }
+    ],
+    unavailable: null
+  }))
+  const branchSearch = () => ui.document.querySelector('input[aria-label="Search branches"]')
+  await click(checkout)
+  assert.ok(branchSearch(), 'the branch list opens from the details')
+  // Closing the details closes the list with them; it does not come back when they reopen.
+  await click(inspectorTrigger())
+  assert.equal(inspector(), null)
+  await click(inspectorTrigger())
+  assert.ok(inspector())
+  assert.equal(branchSearch(), null)
   assert.match(inspector().textContent!, /1 ended/)
   assert.match(inspector().textContent!, /A · High/)
   assert.match(inspector().textContent!, /Context not reported yet/)

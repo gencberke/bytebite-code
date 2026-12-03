@@ -11,8 +11,8 @@ registerHooks({
   }
 })
 
-// GEN-258: the row shows only what needs attention.
-test('a working row has no age, and a read Done drops its tick a few minutes after finishing', async (t) => {
+// GEN-258, GEN-290: the row shows only what needs attention, as its state's icon alone.
+test('a row shows its state as an icon without an age, and a read Done or Failed drops its mark 30 seconds after reading', async (t) => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
   const globals = new Map<string, unknown>([
@@ -34,48 +34,65 @@ test('a working row has no age, and a read Done drops its tick a few minutes aft
     const { PresentationClock } = await import('../src/lib/presentation-clock')
     const { SessionRow } = await import('../src/components/session-list/session-row')
 
-    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1_000_000 })
+    const finishedAt = 1_000_000
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: finishedAt })
     const clock = createSystemClock()
     const base = { childCount: 0, model: 'Codex', provider: { name: 'Codex', mark: 'codex' as const } }
     const container = document.getElementById('root')!
     const root = createRoot(container)
-    const rows = () =>
-      [...container.querySelectorAll('[data-session-title]')].map((row) => ({
-        title: row.getAttribute('data-session-title'),
-        text: row.textContent
-      }))
-    try {
-      await React.act(async () =>
+    const mark = (title: string) =>
+      container.querySelector(`[data-session-title="${title}"] [data-slot="session-state-icon"]`)?.textContent
+    // The failed Session is opened later: its unread mark clears and the controller records when.
+    const render = (opened?: number) =>
+      React.act(async () =>
         root.render(
           <PresentationClock.Provider value={clock}>
             {(
               [
-                ['Working', 'working', false],
-                ['Waiting', 'needs-answer', false],
-                ['Read done', 'done', false],
-                ['Unread done', 'done', true]
+                ['working', 'working', false],
+                ['waiting', 'needs-answer', false],
+                ['read done', 'done', false],
+                ['unread done', 'done', true],
+                ['failed', 'failed', opened === undefined]
               ] as const
             ).map(([title, state, unread]) => (
               <div key={title} data-session-title={title}>
-                <SessionRow session={{ ...base, title, state, unread, lastActivityAtMs: 1_000_000 }} />
+                <SessionRow
+                  session={{
+                    ...base,
+                    title,
+                    state,
+                    unread,
+                    lastActivityAtMs: finishedAt,
+                    ...(title === 'failed' && opened !== undefined ? { readAtMs: opened } : {})
+                  }}
+                />
               </div>
             ))}
           </PresentationClock.Provider>
         )
       )
-      const [working, waiting, read, unread] = rows()
-      assert.doesNotMatch(working!.text!, /now/, 'a working row shows no age')
-      assert.match(working!.text!, /Working/)
-      assert.doesNotMatch(waiting!.text!, /now/, 'a row waiting for an answer shows no age')
-      assert.match(read!.text!, /Done/)
-      assert.match(read!.text!, /now/, 'a finished row shows its age')
+    try {
+      await render()
+      assert.equal(mark('working'), 'Working')
+      assert.equal(mark('waiting'), 'Needs answer')
+      assert.equal(mark('read done'), 'Done', 'a Done read when it finished keeps its mark for a while')
+      assert.equal(mark('failed'), 'Failed')
+      assert.doesNotMatch(container.textContent!, /\bnow\b|\b\d+[mhd]\b/, 'no row shows an age')
 
-      await React.act(async () => t.mock.timers.tick(5 * 60_000))
-      const [, , readLater, unreadLater] = rows()
-      assert.doesNotMatch(readLater!.text!, /Done/, 'a read Done drops its tick after a few minutes')
-      assert.match(readLater!.text!, /5m/, 'its age stays')
-      assert.match(unreadLater!.text!, /Done/, 'an unread Done keeps its tick')
-      assert.equal(unread!.title, 'Unread done')
+      await React.act(async () => t.mock.timers.tick(30_000))
+      assert.equal(mark('read done'), undefined, 'a read Done drops its mark 30 seconds after it finished')
+      assert.equal(mark('unread done'), 'Done', 'an unread Done keeps its mark')
+      assert.equal(mark('failed'), 'Failed', 'an unread Failed keeps its mark')
+
+      // Opened now: the failure stays marked for 30 seconds from the reading, not from its finish.
+      await render(Date.now())
+      await React.act(async () => t.mock.timers.tick(29_000))
+      assert.equal(mark('failed'), 'Failed')
+      await React.act(async () => t.mock.timers.tick(1_000))
+      assert.equal(mark('failed'), undefined, 'a read Failed drops its mark 30 seconds after it was read')
+      assert.equal(mark('waiting'), 'Needs answer', 'a Session still waiting keeps its mark, read or not')
+      assert.equal(mark('working'), 'Working')
     } finally {
       await React.act(async () => root.unmount())
     }

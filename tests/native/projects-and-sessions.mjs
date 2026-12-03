@@ -57,7 +57,7 @@ async function add(app, path) {
   const bundlePath = process.env.SPHYRNA_PICKER_BUNDLE
   if (!requestPath || !responsePath || !bundlePath) throw new Error('Manual picker staging paths are missing')
   await app.browser.$('nav[aria-label="Sidebar"]').$('button*=New session').click()
-  await app.browser.$('button[aria-label="Project"]').click()
+  await app.browser.$('[data-slot="headline-project"]').click()
   await app.browser.$('[role="option"]*=Add project').click()
   const request = { requestId: randomUUID(), case: app.id, folder: path, bundlePath, status: 'pending' }
   const temporary = `${requestPath}.${request.requestId}.tmp`
@@ -80,7 +80,7 @@ async function add(app, path) {
   )
   const project = await until(() => projects(app).find((p) => p.root === path), 'Project persisted after picker', 15000)
   await until(
-    async () => (await app.browser.$('button[aria-label="Project"]').getText()).includes(project.name),
+    async () => (await app.browser.$('[data-slot="headline-project"]').getText()).includes(project.name),
     'chosen Project selected',
     45000
   )
@@ -146,7 +146,7 @@ async function draftProject(app, p) {
   await until(
     async () =>
       !(await app.browser.$('[data-session-id]').isExisting()) &&
-      (await app.browser.$('button[aria-label="Project"]').getText()).includes(p.name),
+      (await app.browser.$('[data-slot="headline-project"]').getText()).includes(p.name),
     'Project draft visible'
   )
 }
@@ -203,7 +203,7 @@ async function managedCapture(app, name, selector, prefix = 'app') {
 
 async function managedLaunch(app) {
   const { browser } = app
-  const project = () => browser.$('button[aria-label="Project"]')
+  const project = () => browser.$('[data-slot="headline-project"]')
   const managed = () => browser.$('[role="option"]*=Without a project')
   const scratch = join(app.dataDir, 'scratch')
   const message = 'First managed workspace'
@@ -215,7 +215,7 @@ async function managedLaunch(app) {
       45000
     )
   await readyToSend()
-  assert.equal(await project().getText(), 'Without a project')
+  assert.equal(await project().getText(), 'without a project')
   await project().click()
   await managed().waitForDisplayed()
   await managedCapture(app, ...managedCaptures[0].slice(0, 2))
@@ -238,7 +238,7 @@ async function managedLaunch(app) {
   await managedCapture(app, ...managedCaptures[1].slice(0, 2))
 
   await app.newSession()
-  assert.equal(await project().getText(), 'Without a project')
+  assert.equal(await project().getText(), 'without a project')
   await readyToSend()
   await project().click()
   await managed().waitForDisplayed()

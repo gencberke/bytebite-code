@@ -1,14 +1,12 @@
-import { Fragment, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
-import { useWindowFrame } from '@/app/window-frame'
 import { heldQueueRestartReason } from '@/components/composer/queued-messages'
 import { QueueTray } from '@/components/composer/work-control-dock'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { QuestionCard } from '@/components/session-requests/question-card'
 import { DockedTaskList } from '@/components/session-timeline/docked-task-list'
 import { HistoryContent } from '@/components/session-timeline/history-content'
-import { FloatingDock } from '@/components/session-view/floating-dock'
 import { providerDisplayName } from './provider-mapping'
 import { turnTaskList } from './conversation-mapping'
 import type { ModelLabel } from './model-labels'
@@ -43,9 +41,8 @@ export function OpenSessionDock({
   const activeTasks = turnTaskList(activeProgress?.tasks)
   const native = controller.composer.native
   const workView = control && selected && !storageError ? workControlView(control, turn, modelLabel) : undefined
-  const Dock = useWindowFrame() === 'floating' ? FloatingDock : Fragment
   return (
-    <Dock>
+    <>
       {view.historyRead ? <HistoryContent view={view.historyRead} onRetry={controller.reloadHistory} /> : null}
       {controller.source.editor && selected && !view.selectionPending ? (
         <SessionEditorNotice source={controller.source.editor} sessionId={selected} onRetry={controller.retryEditor} />
@@ -126,6 +123,6 @@ export function OpenSessionDock({
           }}
         />
       ) : null}
-    </Dock>
+    </>
   )
 }

@@ -30,7 +30,7 @@ type ProjectPickerProps = {
   defaultOpen?: boolean
   managed?: boolean
   /**
-   * `headline`: the place as a word of New session's headline (floating layout, pending GEN-290),
+   * `headline`: the place as a word of New session's headline (GEN-290),
    * its list opening below it. `control` by default: the composer's outline button.
    */
   appearance?: 'control' | 'headline'
@@ -69,7 +69,9 @@ export function ProjectPicker({
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         {appearance === 'headline' ? (
-          <HeadlineLink title={headline.title ?? headline.label}>{headline.label}</HeadlineLink>
+          <HeadlineLink data-slot="headline-project" title={headline.title ?? headline.label}>
+            {headline.label}
+          </HeadlineLink>
         ) : (
           <Button variant="outline" size="sm" className="max-w-56" aria-label="Project">
             <FolderIcon />

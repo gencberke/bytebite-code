@@ -16,7 +16,6 @@ link for who is working, what is next and what waits for acceptance.
 | [Release 0.1.0 as ByteBite Code](release-0.1.0.md) | Cleanup record, rename decisions and contract for the signed package ([GEN-28](https://linear.app/gencberke/issue/GEN-28)). |
 | [One-session work consolidated before M2](pre-m2-chat-runtime-panel.md) | Runtime lifetime, calmer timeline, independent Sessions and tabbed Files panel ([GEN-245](https://linear.app/gencberke/issue/GEN-245), D-62). |
 | [ByteBite's ASCII identity](ascii-character-family.md) | The ocean scene, character family, decorated surfaces and icon ([GEN-271](https://linear.app/gencberke/issue/GEN-271)). |
-| [Moving the app to the floating layout](floating-layout-adoption.md) | Order, owner decisions and open points for wiring the floating layout into the real app ([GEN-290](https://linear.app/gencberke/issue/GEN-290)). |
 
 Archived plans (engine checks, Claude engine, M1 investigations, UI system
 acceptance, session work controls, Orca reference captures) are listed in the

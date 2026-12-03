@@ -60,10 +60,10 @@ export function ActivityByAttentionSample() {
   return (
     <>
       <SessionSection label="Needs you" count={4}>
-        <SessionCard session={sessions.outline} showStateLabel />
-        <SessionCard session={sessions.idempotency} showStateLabel current />
-        <SessionCard session={sessions.engineIpc} showStateLabel />
-        <SessionCard session={sessions.relatedWork} showStateLabel />
+        <SessionCard session={sessions.outline} />
+        <SessionCard session={sessions.idempotency} current />
+        <SessionCard session={sessions.engineIpc} />
+        <SessionCard session={sessions.relatedWork} />
       </SessionSection>
       <SessionSection label="Working" count={1}>
         <SessionCard session={sessions.literature} />

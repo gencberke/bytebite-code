@@ -22,9 +22,9 @@ type NewSessionLaunchProps = {
    */
   backdrop?: (quiet: RefObject<HTMLElement | null>) => ReactNode
   /**
-   * The floating layout's headline (pending proposal, GEN-290): where the Session will work, as the
-   * Project picker's headline word, which the composer then does not repeat. Without it the
-   * headline asks only "What should we work on?" and the composer holds the place.
+   * Where the Session will work, as the Project picker's headline word (GEN-290), which the
+   * composer then does not repeat. Without it the headline asks only "What should we work on?"
+   * and the composer holds the place.
    */
   place?: ReactNode
   /** With `place`, in a Git folder: the branch picker's headline word, quieter, after the place. */
@@ -34,8 +34,8 @@ type NewSessionLaunchProps = {
 export const newSessionPlaceholder = 'Describe a task or ask a question'
 
 /**
- * The New session canvas. The composer owns the launch choices in its capsules, or, in the floating
- * layout, the headline names the place and the branch and opens their pickers.
+ * The New session canvas. The headline names the place and the branch and opens their pickers;
+ * without them, the composer owns the launch choices in its capsules.
  */
 export function NewSessionLaunch({
   location,

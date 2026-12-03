@@ -28,7 +28,7 @@ registerHooks({
   }
 })
 
-test('New session keeps live project and provider actions in the composer without offering unknown Git choices', async () => {
+test('New session names its Project in the headline, keeps provider actions in the card and offers no unknown Git choices', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const window = dom.window
   window.HTMLElement.prototype.scrollTo = function () {}
@@ -131,23 +131,22 @@ test('New session keeps live project and provider actions in the composer withou
     const launch = container.querySelector('[data-slot="new-session"]')!
     const composer = launch.querySelector('[data-slot="composer"]')!
     const message = composer.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message"]')!
-    const projectPicker = composer.querySelector<HTMLButtonElement>(
-      '[data-slot="composer-location"] [aria-label="Project"]'
-    )!
+    // The headline names the place and opens the Project picker; the card holds no location (GEN-290).
+    const heading = launch.querySelector('h1')!
+    const projectPicker = heading.querySelector<HTMLButtonElement>('button')!
+    assert.equal(composer.querySelector('[aria-label="Project"]'), null)
     // The harness is picked in the model picker's rail, not a chip of its own (GEN-192).
     const modelPicker = () =>
-      composer.querySelector<HTMLButtonElement>(
-        '[data-slot="composer-run-controls"] [aria-label^="Model and options"]'
-      )!
+      composer.querySelector<HTMLButtonElement>('[data-slot="card-composer"] [aria-label^="Model and options"]')!
     assert.equal(composer.querySelector('[aria-label="Provider"]'), null)
-    assert.equal(launch.querySelector('h1')?.textContent, 'What should we work on?')
+    assert.equal(heading.textContent, 'What should we work on without a project?')
     // Without WebGL 2 (as in this DOM) the ocean scene gives way to the glow and the Turn sketch.
     assert.ok(launch.querySelector('.new-session-glow'), 'the glow stands in for the scene')
     assert.ok(launch.querySelector('[data-slot="hammerhead-art"]'), 'the Turn sketch comes back')
     assert.match(launch.textContent ?? '', /Welcome back/)
     assert.equal(message.placeholder, 'Describe a task or ask a question')
     assert.equal(window.document.activeElement, message, 'ready launch keeps the input focused')
-    assert.match(projectPicker.textContent ?? '', /Without a project/)
+    assert.equal(projectPicker.textContent, 'without a project')
     assert.equal(modelPicker().getAttribute('aria-label'), 'Model and options, Codex')
     assert.equal(launch.querySelector('[aria-label="Workspace"]'), null)
     assert.doesNotMatch(launch.textContent ?? '', /not a Git repository/)
@@ -166,7 +165,7 @@ test('New session keeps live project and provider actions in the composer withou
           command.kind === 'configure' && command.projectId === project.id && command.workspace === project.root
       )
     )
-    assert.match(projectPicker.textContent ?? '', /Terminal/)
+    assert.equal(heading.textContent, 'What should we work on in Terminal?')
 
     await React.act(async () => projectPicker.click())
     await flush()
@@ -181,7 +180,7 @@ test('New session keeps live project and provider actions in the composer withou
         (command) => command.kind === 'configure' && command.projectId === null && command.workspace === ''
       )
     )
-    assert.match(projectPicker.textContent ?? '', /Without a project/)
+    assert.equal(heading.textContent, 'What should we work on without a project?')
 
     await React.act(async () => modelPicker().click())
     await flush()
@@ -196,7 +195,7 @@ test('New session keeps live project and provider actions in the composer withou
       engine.dispatched.some((command) => command.kind === 'selectProvider' && command.providerInstance === 'claude')
     )
     assert.equal(modelPicker().getAttribute('aria-label'), 'Model and options, Claude')
-    assert.ok(composer.querySelector('[data-slot="composer-run-controls"] [aria-label="Model and options, Claude"]'))
+    assert.ok(composer.querySelector('[data-slot="card-composer"] [aria-label="Model and options, Claude"]'))
 
     // Choosing another harness opens its catalog. Reopening the chip goes straight to its effort.
     assert.ok(window.document.querySelector('[placeholder="Search models"]'))

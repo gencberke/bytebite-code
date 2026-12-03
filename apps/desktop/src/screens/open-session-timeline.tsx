@@ -1,11 +1,9 @@
 import { useMemo, type ReactNode } from 'react'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
-import { useWindowFrame } from '@/app/window-frame'
 import { WorkspaceSessionNotice } from '@/components/session-list/workspace-session-notice'
 import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
 import { questionFallbackTitle } from '@/components/session-requests/request-wording'
 import { ConversationArtifacts } from '@/components/session-timeline/conversation-artifacts'
-import { PlainFlow } from '@/components/session-timeline/plain-flow'
 import { RecoveryNotice } from '@/components/session-timeline/recovery-notice'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { TurnActivityLine } from '@/components/session-timeline/turn-activity-line'
@@ -59,73 +57,70 @@ export function OpenSessionTimeline({
     () => (steerItem ? { itemId: steerItem, reason: steerReason } : undefined),
     [steerItem, steerReason]
   )
-  // In the floating frame the Turns read on the art, 64px apart (`PlainFlow`); notices stay outside it.
-  const floating = useWindowFrame() === 'floating'
-  const turnRows = turns.map((row) => {
-    // Saved status can outlive the runtime after a write fault.
-    const active = (row.status === 'working' || row.status === 'stopping') && !view.workEndedUnsaved
-    const pending = view.workEndedUnsaved
-      ? []
-      : (view.control?.pendingRequests.filter((request) => request.turnId === row.id && !request.question) ?? [])
-    const pendingQuestions = view.workEndedUnsaved
-      ? []
-      : questions.filter((request) => request.turnId === row.id && request.status === 'pending')
-    const artifacts = { tasks: active ? undefined : turnTaskList(row.progress?.tasks) }
-    const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
-    return (
-      <HistoryTurn
-        key={row.id}
-        history={view.timeline!}
-        turn={row}
-        onOpenChanges={onOpenChanges}
-        active={active}
-        continuedTasks={continuedTasks}
-        modelLabel={modelLabel}
-        tokensLabel={turnTokensLabel(row.progress?.usage)}
-        attachments={row.userMessage ? savedMessageAttachments(row.userMessage) : undefined}
-        workFooter={
-          <>
-            {pending.map((request) => (
-              <AwaitingRequestRow key={request.id} kind="approval" title={awaitingTitle(request)} />
-            ))}
-            {pendingQuestions.map((request) => (
-              <AwaitingRequestRow
-                key={request.id}
-                kind="question"
-                title={request.questions[0]?.prompt ?? questionFallbackTitle}
-              />
-            ))}
-            {/* A working Turn says so only in its line above the work (owner, 2026-11-27). */}
-            {active && row.status === 'stopping' && !pending.length && !pendingQuestions.length ? (
-              <TurnActivityLine label={turnStoppingLabel} />
-            ) : null}
-          </>
-        }
-        artifacts={<ConversationArtifacts {...artifacts} />}
-        kept={
-          <>
-            {recovery ? (
-              <RecoveryNotice
-                view={{
-                  ...recovery,
-                  canContinue: recovery.canContinue && !block,
-                  reason: block?.kind === 'engine' ? block.reason : recovery.reason
-                }}
-                onContinue={() => void controller.continueRestart(row.sessionId, row.id)}
-                onCancel={() => void controller.cancelRestart(row.sessionId, row.id)}
-              />
-            ) : null}
-          </>
-        }
-      />
-    )
-  })
   return (
     <SessionBackgroundTasks.Provider value={controller}>
       <LatestSteer.Provider value={latestSteer}>
         {notices}
         {session && managed && !session.projectId ? <WorkspaceSessionNotice workspace={session.workspace} /> : null}
-        {floating && turnRows.length ? <PlainFlow>{turnRows}</PlainFlow> : turnRows}
+        {turns.map((row) => {
+          // Saved status can outlive the runtime after a write fault.
+          const active = (row.status === 'working' || row.status === 'stopping') && !view.workEndedUnsaved
+          const pending = view.workEndedUnsaved
+            ? []
+            : (view.control?.pendingRequests.filter((request) => request.turnId === row.id && !request.question) ?? [])
+          const pendingQuestions = view.workEndedUnsaved
+            ? []
+            : questions.filter((request) => request.turnId === row.id && request.status === 'pending')
+          const artifacts = { tasks: active ? undefined : turnTaskList(row.progress?.tasks) }
+          const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
+          return (
+            <HistoryTurn
+              key={row.id}
+              history={view.timeline!}
+              turn={row}
+              onOpenChanges={onOpenChanges}
+              active={active}
+              continuedTasks={continuedTasks}
+              modelLabel={modelLabel}
+              tokensLabel={turnTokensLabel(row.progress?.usage)}
+              attachments={row.userMessage ? savedMessageAttachments(row.userMessage) : undefined}
+              workFooter={
+                <>
+                  {pending.map((request) => (
+                    <AwaitingRequestRow key={request.id} kind="approval" title={awaitingTitle(request)} />
+                  ))}
+                  {pendingQuestions.map((request) => (
+                    <AwaitingRequestRow
+                      key={request.id}
+                      kind="question"
+                      title={request.questions[0]?.prompt ?? questionFallbackTitle}
+                    />
+                  ))}
+                  {/* A working Turn says so only in its line above the work (owner, 2026-11-27). */}
+                  {active && row.status === 'stopping' && !pending.length && !pendingQuestions.length ? (
+                    <TurnActivityLine label={turnStoppingLabel} />
+                  ) : null}
+                </>
+              }
+              artifacts={<ConversationArtifacts {...artifacts} />}
+              kept={
+                <>
+                  {recovery ? (
+                    <RecoveryNotice
+                      view={{
+                        ...recovery,
+                        canContinue: recovery.canContinue && !block,
+                        reason: block?.kind === 'engine' ? block.reason : recovery.reason
+                      }}
+                      onContinue={() => void controller.continueRestart(row.sessionId, row.id)}
+                      onCancel={() => void controller.cancelRestart(row.sessionId, row.id)}
+                    />
+                  ) : null}
+                </>
+              }
+            />
+          )
+        })}
         {error ? <ActionErrorNotice error={error} /> : null}
       </LatestSteer.Provider>
     </SessionBackgroundTasks.Provider>

@@ -1,10 +1,8 @@
-// Fixture support (pending proposal, GEN-289; not approved, nothing wired into the app): the
-// floating composer wired to local state, as `ComposerDemo` wires today's, so typing, Send and
-// Stop, the pickers and the queue respond in the gallery.
-import { useState, type ComponentProps } from 'react'
+// Fixture support: the card composer wired to local state, so typing, Send and Stop, the pickers
+// and the queue respond in the gallery. Screens wire it to the engine instead.
+import { useState } from 'react'
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import { providers } from '@/components/session-list/session-list-samples'
-import { FloatingDock } from '@/components/session-view/floating-dock'
 import { runtimeModes, sessionOptions, slashMenu } from './composer-samples'
 import type {
   AttachmentView,
@@ -13,13 +11,13 @@ import type {
   SessionOptionView,
   SkillPillView
 } from './composer-view'
-import { FloatingComposer } from './floating-composer'
+import { CardComposer } from './card-composer'
 import { ModelOptionsPicker } from './model-options-picker'
 import { QueuedMessages } from './queued-messages'
 import { RuntimeModePicker } from './runtime-mode-picker'
 import { useDemoHarness } from './use-demo-harness'
 
-export type FloatingComposerDemoProps = {
+export type CardComposerDemoProps = {
   turn?: ComposerTurnState
   draft?: string
   canSteer?: boolean
@@ -35,11 +33,9 @@ export type FloatingComposerDemoProps = {
   placeholder?: string
   /** Opens the work mode's menu or the model picker, for a fixture that shows it. */
   open?: 'modes' | 'models'
-  /** The line under the card in today's shell: the folder and branch, and the context ring. */
-  beneath?: ComponentProps<typeof FloatingComposer>['beneath']
 }
 
-export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
+export function CardComposerDemo(props: CardComposerDemoProps) {
   const [turn, setTurn] = useState(props.turn ?? 'idle')
   const [draft, setDraft] = useState(props.draft ?? '')
   const [queued, setQueued] = useState(props.queued ?? [])
@@ -65,16 +61,13 @@ export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
 
   return (
     <div className="flex flex-col gap-2">
-      <FloatingDock>
         <QueuedMessages
           messages={queued}
           canSteer={props.canSteer ?? false}
           onSteer={(id) => setQueued((current) => current.filter((message) => message.id !== id))}
           onDelete={(id) => setQueued((current) => current.filter((message) => message.id !== id))}
         />
-      </FloatingDock>
-      <FloatingComposer
-        beneath={props.beneath}
+      <CardComposer
         draft={draft}
         onDraftChange={setDraft}
         placeholder={props.placeholder}

@@ -30,21 +30,25 @@ export function ComposerBranchPicker({
   controller,
   target,
   checkout,
-  working = false
+  working = false,
+  appearance
 }: {
   controller: SessionController
   target: BranchTarget
   checkout: WorkspaceCheckout
   /** The Session's own Turn works or stops: its checkout cannot change. */
   working?: boolean
+  /** `headline`: New session's headline word; the label (default) elsewhere. */
+  appearance?: 'label' | 'headline'
 }) {
   const flow = controller.branches
   const state = useSyncExternalStore(flow.subscribe, flow.read)
-  if (!flow.available) return <ComposerCheckout checkout={checkout} />
+  if (!flow.available) return appearance === 'headline' ? checkout.label : <ComposerCheckout checkout={checkout} />
   const open = state.open === branchTargetKey(target)
   const choice = target.kind === 'draft' ? state.draftChoice : undefined
   return (
     <BranchPicker
+      appearance={appearance}
       checkout={choice ? { label: choice.branch, isWorktree: checkout.isWorktree, detached: false } : checkout}
       list={open ? branchListView(state.list) : undefined}
       open={open}

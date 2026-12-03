@@ -75,3 +75,24 @@ test('draft changes leave unrelated saved Session descriptors untouched', async 
     close()
   }
 })
+
+test('the sidebar records when this run saw a Session read and forgets it once the Session is unread again', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 5_000 })
+  const engine = new ScriptedEngine({
+    sessions: [sessionSummary('finished', { unread: true }), sessionSummary('other')]
+  })
+  const { controller, close } = await openRealController(engine)
+  try {
+    assert.deepEqual(controller.sidebar.read().readAtMs, {}, 'a Session read before this run has no time')
+    t.mock.timers.setTime(9_000)
+    engine.emit({ kind: 'sessionChanged', session: sessionSummary('finished', { unread: false }) })
+    assert.deepEqual(controller.sidebar.read().readAtMs, { finished: 9_000 })
+    t.mock.timers.setTime(12_000)
+    engine.emit({ kind: 'sessionChanged', session: sessionSummary('other', { title: 'Renamed' }) })
+    assert.deepEqual(controller.sidebar.read().readAtMs, { finished: 9_000 }, 'a later change keeps the time')
+    engine.emit({ kind: 'sessionChanged', session: sessionSummary('finished', { unread: true }) })
+    assert.deepEqual(controller.sidebar.read().readAtMs, {}, 'unread again forgets it')
+  } finally {
+    close()
+  }
+})

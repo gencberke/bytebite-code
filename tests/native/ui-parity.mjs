@@ -325,7 +325,7 @@ async function projectTarget(app, name) {
   await until(
     async () =>
       !(await app.browser.$('[data-session-id]').isExisting()) &&
-      (await app.browser.$('button[aria-label="Project"]').getText()).includes(name),
+      (await app.browser.$('[data-slot="headline-project"]').getText()).includes(name),
     `draft in ${name}`
   )
   await ready(app)

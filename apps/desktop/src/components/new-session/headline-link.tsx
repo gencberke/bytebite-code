@@ -1,5 +1,4 @@
-// Design (pending proposal, GEN-290 step 2; not approved, not wired into the app): the words of
-// New session's headline that open a picker in the floating layout.
+// The words of New session's headline that open a picker (owner, 2026-12-03, GEN-290).
 import type { ComponentProps } from 'react'
 import { cn } from '@/lib/class-names'
 

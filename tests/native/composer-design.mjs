@@ -18,7 +18,8 @@ export async function composerDesign(app, { shot, viewport }) {
   assert.ok(await browser.$('header button[aria-label="Hide sidebar"]').isDisplayed())
 
   const launch = browser.$('[data-slot="new-session"]')
-  assert.equal(await launch.$('h1').getText(), 'What should we work on?')
+  // The headline names the place (GEN-290); this folder has no Git, so no branch follows it.
+  assert.equal(await launch.$('h1').getText(), 'What should we work on in ledger-api?')
   assert.ok(await launch.$('p=Welcome back').isDisplayed())
   const composer = browser.$('[data-slot="composer"]')
   // The harness is picked in the model picker's rail; the chip under the bar names it (GEN-192).
@@ -29,7 +30,8 @@ export async function composerDesign(app, { shot, viewport }) {
   await browser.$('[role="group"][aria-label="Harness"] button[aria-pressed="true"]').waitForDisplayed()
   await composer.$('textarea').click()
   await browser.$('[role="slider"][aria-label="Effort"]').waitForExist({ reverse: true })
-  assert.match(await composer.$('button[aria-label="Project"]').getText(), /ledger-api/)
+  assert.equal(await launch.$('[data-slot="headline-project"]').getText(), 'ledger-api')
+  assert.equal(await composer.$('[data-slot="composer-checkout"]').isExisting(), false)
   await shot(app, 'design-launch', { keepFocus: true })
   // The approved launch preview fixes its canvas at 960 × 640. Resize the native
   // window around its actual chrome to compare both panels at that same size.
@@ -57,7 +59,6 @@ export async function composerDesign(app, { shot, viewport }) {
   await app.partial()
   assert.ok(await composer.$('button[aria-label="Stop the agent"]').isDisplayed())
   assert.equal(await composer.$('textarea').getAttribute('placeholder'), 'Queue a message')
-  assert.match(await composer.getText(), /ledger-api/)
   await shot(app, 'design-working')
   await viewport(browser, 800, 700)
   await browser.$('button[aria-label="Show side panel"]').click()

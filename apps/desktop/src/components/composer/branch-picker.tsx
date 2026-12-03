@@ -37,8 +37,9 @@ type BranchPickerProps = {
   defaultQuery?: string
   pinned?: boolean
   /**
-   * `headline`: the branch as a word of New session's headline (floating layout, pending GEN-290),
-   * its list opening below it. `label` by default: the checkout label under the composer.
+   * `headline`: the branch as a word of New session's headline (GEN-290), its list opening below
+   * it. `label` by default: the checkout label, in an open Session's details (and under the
+   * earlier composer's fixtures).
    */
   appearance?: 'label' | 'headline'
 }
@@ -52,7 +53,7 @@ function checkoutTitle(checkout: ComposerCheckoutView) {
 }
 
 /**
- * The checkout label under the composer, which opens the workspace repository's local branches:
+ * The checkout label, which opens the workspace repository's local branches:
  * pick one to switch to it, or type a new name to create it from HEAD (branch-switching spec).
  */
 export function BranchPicker({
@@ -79,6 +80,7 @@ export function BranchPicker({
       {headline ? (
         <HeadlineLink
           ref={trigger}
+          data-slot="headline-branch"
           title={disabled ? undefined : checkoutTitle(checkout)}
           aria-disabled={disabled || undefined}
           className={cn('max-w-48', disabled && 'cursor-default no-underline')}

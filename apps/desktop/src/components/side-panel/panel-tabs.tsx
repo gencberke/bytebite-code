@@ -154,9 +154,7 @@ export function PanelTabs({
           <XIcon />
         </IconButton>
       </header>
-      <div data-slot="panel-tab-body" className="flex min-h-0 flex-1 flex-col">
-        {children}
-      </div>
+      {children}
     </div>
   )
 }
