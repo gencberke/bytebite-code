@@ -1,0 +1,339 @@
+# Moving the app to the floating layout
+
+Status: queued
+
+[GEN-290](https://linear.app/gencberke/issue/GEN-290) is the package; it holds who
+is working, what is next and what waits for the owner. This plan holds the order,
+the technical detail and the owner's decisions so far. The design and its pictures
+are on [GEN-289](https://linear.app/gencberke/issue/GEN-289).
+
+## Goal
+
+The real app uses the floating layout: the art behind the whole window, the
+sidebar as one floating card with a rail set into it, the conversation directly
+on the art, the one-card composer, Session detail cards and a floating side
+panel on the right, Settings and First run as floating cards. Behavior does not
+change; arrangement and look do.
+
+## Where things are
+
+- The layout exists only as pending fixtures on the branch
+  `gen-289-floating-frame`, in the worktree `../sphyrna-v2-gen-289` (latest commit
+  `741e1235`, five commits ahead of `main` at `83fd59fb`).
+  `pnpm check --quick` passed there. Nothing is wired into the app.
+- The floating pieces are real components that wrap the live composites, so the
+  work is mostly screen-level wiring:
+
+  | Floating piece (branch, under `apps/desktop/src/components/`) | Live counterpart | What wiring needs |
+  | --- | --- | --- |
+  | `app-shell/floating-shell.tsx` (`FloatingShell`) | `AppShell` | `sidebar` becomes `rail` + `list`; the status readouts move to the rail's foot; `title` beside `tabs`; `detail` is new; `rightPanel` becomes `sidePanel`. |
+  | `app-shell/sidebar-rail.tsx`, `sidebar-list-column.tsx` | `SidebarContent` | The list body (sections, rows, rename, menus, `RemoveProjectDialog`) lives inside `SessionSidebar` together with the `SidebarContent` wrapper and must be split from it. |
+  | `session-timeline/plain-flow.tsx`, `session-view/floating-dock.tsx` | fragments returned by `OpenSessionTimeline` and `OpenSessionDock` | Both need the wrapper element; the floating styles key on `data-slot="plain-flow"` and `data-slot="floating-dock"`. |
+  | `composer/floating-composer.tsx` | `Composer` via `ComposerPane` | `ComposerPane` builds the same pickers but passes the work mode (`iconOnly`) and the model to the foot row, and no folder, branch or context ring. |
+  | `session-inspector/session-detail.tsx` | `SessionInspector` popover | `sessionInspectorView` already satisfies the view. `mode` and `worktree` need mapping. The popover loads context and changes only while open; the detail column must take over that role. |
+  | side panel card | `SidePanelPane` | Drops into the `sidePanel` slot. The focus-return selector on `data-slot="side-panel"` must follow. |
+  | `settings/floating-settings-page.tsx`, `onboarding/onboarding.tsx` (`floating`) | `SettingsPage`, `Onboarding` | Near drop-in. `FloatingSettingsPage` has no `responsive` layout yet. |
+
+- `floating-screen-demo.tsx` and `floating-side-panel-demo.tsx` are fixture
+  assembly, not app code. The composition rules in them have to be re-owned by
+  the screens: the title shows for one open Session and the tab strip from the
+  second; the side panel replaces the detail column while it is open; the
+  New session canvas hands its quiet area up to the shell's one scene.
+
+## Owner decisions (2026-12-03)
+
+1. Adopt the whole direction. The owner approves the design once the missing
+   states are drawn; the decisions it replaces are not an obstacle.
+2. **The art moves only on New session.** Behind an open Session, Settings and
+   First run it is a still picture.
+3. The composer is one card: the draft across the top; Attach, the work mode as
+   an icon and the model picker in a foot row; no folder, branch or context ring.
+   The context stays on the Agent detail card.
+4. The Session details button sits left of the side panel button.
+5. New session: the Project's name is appended to the headline ("What should we
+   work on?"), underlined and clickable. It opens the Project choice, including
+   adding a Project. The branch is settled "somewhere there"; the owner called it
+   minor.
+6. Child sessions and the resource use readout are not wired now. The engine has
+   no data for them; they come later. The resource readout may stay as a filler.
+7. Tests follow the new design; they are rewritten where the design moves a
+   control, not bent to keep old structure.
+
+Followed from the lead's recommendation, which the owner accepted as a whole;
+confirm each when its step starts:
+
+- Session tabs sit over the conversation (`floating-tabs:tabsOverConversation`).
+- No lasting "classic or floating" setting. Two shells would double every
+  approval and every parity pair.
+- Wire on `main` in small steps behind a temporary development switch, then make
+  floating the default and delete the old shell. No long-lived branch
+  ([Git rules](../working-agreement.md#git)).
+
+## Scope
+
+In: the frame, sidebar, window bar, conversation, composer, detail cards, side
+panel, Settings, First run, dialogs, New session, and the tests, fixtures and
+documents that describe them.
+
+Out: engine behavior, new capabilities (child Sessions, resource use, search),
+persisting panel widths, and any change to what a control does.
+
+## Order of work
+
+Each step lands on `main` as commits that leave the app working. Steps 3 and 4
+run behind the switch; today's shell stays the default until step 5.
+
+### 1. Bring the fixtures to `main`
+
+- Merge `gen-289-floating-frame` into `main`. `main` has gained only this plan
+  since the branch point, so the merge has no overlap. Run `pnpm check --quick`
+  on the result, then remove the worktree and the branch. The gitignored
+  pictures under the worktree's `artifacts/gen-289/` go with it; the ones the
+  owner saw are copied in the main checkout's `artifacts/gen-289/`.
+- Keep only the chosen tab placement and remove the other three from
+  `floating-tabs.fixture.tsx` and the `tabsLayout` options.
+- Before starting step 4, the owner should accept or reject what waits In Review
+  against today's shell (GEN-77, GEN-45, GEN-76, GEN-281, GEN-285, GEN-286,
+  GEN-172). Their pictures compare against a shell this work replaces.
+- GEN-246's composer card and window-bar title are superseded by this layout.
+  Move anything of it that still stands onto GEN-290 and close it with that note.
+
+### 2. Finish the design and get it approved
+
+Draw as fixtures, following [UI composite](../workflows/ui-composite.md):
+
+- **New session:** the headline with the Project's name as an underlined link
+  that opens the Project choice; the branch beside it, shown only for a Git
+  folder. Proposal to draw first: "What should we work on in ledger-api?" with a
+  quieter "on main" after it, each opening its own picker. The card composer
+  below it, without location controls.
+- **Branch in an open Session:** the Workspace detail card's branch row opens
+  the same branch picker the composer has today.
+- **The still art:** which frame the scene rests on behind a Session, and the
+  fallback (glow and dot grid, D-68) behind the whole window when WebGL 2 is
+  missing.
+- **States the fixtures skip:** notices and error rows on the art (storage
+  error, recovery, action error, history loading and failure, the version
+  notice, the editor notice), the awaiting-request row, Jump to latest and the
+  history fade against the taller composer, the read-only composer (New session
+  and Restore actions), an archived Session's tab, the tab menu.
+- **Dialogs:** delete Session, remove Project, close window, attachment preview.
+- **Settings:** save status rows, the error notice, every page, and the narrow
+  layout that `FloatingSettingsPage` lacks.
+- **The rail's fillers:** the resource use readout (owner decision 6) and Search,
+  which is not connected in the live app either. Use the pattern Search already
+  has in the live sidebar: the control is visible, disabled, and says it is not
+  available yet. No invented numbers. This is an owner exception to the parity
+  rule against disabled placeholders ([UI parity](../workflows/ui-parity.md));
+  record it with the decision.
+- **A glyph of its own for Plan mode.** It shares the Ask glyph now, and the
+  mode shows as an icon only.
+- **Themes:** capture every state in the color themes, high contrast and reduced
+  motion. The `--float-*` tokens are defined for light and dark only and derive
+  from the base tokens; nobody has looked at them in Warm, Cool, Midnight,
+  Forest or Graphite.
+
+Then:
+
+- Record the decision in [decisions](../decisions.md) with a new number. It
+  amends D-53 (the frame), D-68 (the scene's place: now behind the whole window,
+  moving only on New session), D-66 (see the Transparency open point), and D-57
+  and D-59 (composer, Settings).
+- Rewrite the [style guide](../design/STYLEGUIDE.md) sections it changes:
+  principle 1 (chrome and panel), the surface steps and recipes
+  (`surface-float`, `surface-recess` join or replace `surface-panel`), elevation
+  (`--elevation-float` is a fourth shadow), glass (blur is no longer the
+  composer's alone), lines (`--float-edge`), and the composer.
+- Update [surfaces](../design/surfaces.md) and pin the approved revision in the
+  [checkpoint](../design/ui-implementation-checkpoint.md).
+- A new surface needs an independent design review under the repo rules. The
+  owner's personal default starts reviewers only on request, so ask for it
+  explicitly (open point 3).
+
+### 3. The switch, the root attribute and the first measurement
+
+- One module owns the choice of frame, read once at startup from a build-time
+  variable in the manner of `VITE_SPHYRNA_ACCEPTANCE`. The screens ask that
+  module; nothing else reads the variable. It is temporary and step 6 deletes it.
+- Put `data-frame="floating"` on `<html>` when the floating frame is chosen
+  (`applyAppearance` in `src/app/appearance-root.ts` already owns the root's
+  attributes). Today the attribute sits on the shell's own element, so menus,
+  popovers, tooltips and dialogs, which portal to `body`, do not get the
+  floating tokens. The components keep setting it too, for the fixture gallery.
+- Wire the frame first (step 4a), then measure in the real window before going
+  further: idle, scrolling a long Session, a streaming reply, typing. Compare
+  with today's shell using the existing measurement cases and switches
+  ([native testing](../testing-native.md): `short-reply`,
+  `SPHYRNA_MEASURE_BACKDROP=none`, `SPHYRNA_MEASURE_TRANSLUCENCY`;
+  `scripts/ocean-scene-cost.mjs`). With the art still behind a Session, the
+  cards blur a picture that does not change; what remains to learn is the cost
+  of the composer and docks blurring the conversation as it scrolls, and of the
+  conversation's own blurred wells moving over the art. If it costs more than
+  the owner accepts, the levers in order are: drop the blur on the
+  conversation's wells and the user bubble, lower `--float-blur`, give the cards
+  an opaque tone instead of a blur. Measuring opens windows and needs the
+  owner's word (D-48).
+
+### 4. Wire the app, one slice per commit series
+
+Screens map and compose; they add no markup, layout or copy of their own
+([journey workflow](../workflows/journey.md)). Keep the `data-slot` names and
+labels the tests use wherever the design does not move the control.
+
+**4a. Frame and sidebar** (`screens/session-screen.tsx`, `session-sidebar.tsx`,
+`session-list-panes.tsx`, `app-shell/`)
+
+- `SessionScreen` renders `FloatingShell` when the switch says so.
+- Split `SessionSidebar`'s list body from the `SidebarContent` wrapper, so the
+  same body fills `SidebarListColumn`.
+- The rail: the brand mark, the view switch fed by `useSidebarPreferences` and
+  `chooseSidebar`, Search in its existing not-available state, the provider
+  update and usage readouts, the resource filler, Settings.
+- The window bar: `NavigationButtons` as now; the Session title for one open
+  Session and the tab strip from the second (`tabs.ids.length`, the draft tab
+  counted); Fork, Session details, side panel in that order.
+- The scene: the shell owns the one `FloatingBackdrop`. It moves only while
+  New session shows and nothing covers the window; `NewSessionLaunch` takes the
+  shell's backdrop through its existing `backdrop` prop instead of drawing its
+  own scene.
+- Keep `data-slot="app-shell"`, `app-panel` and `side-panel` on the matching
+  floating elements, or update the native cases that read them
+  (`tests/native/ui-parity.mjs`, `appearance-settings.mjs`,
+  `measurement-appearance.mjs`) in the same commit.
+- The archived row at the sidebar's foot is drawn. `SessionArchiveSource`
+  already serves the archived list to Settings; feed the row and the list from
+  it, or leave the row out of this slice and say so on the issue.
+
+**4b. Conversation and composer** (`screens/open-session-timeline.tsx`,
+`open-session-dock.tsx`, `session-composer.tsx`, `session-launch.tsx`)
+
+- Wrap the Turns in `PlainFlow` and the dock in `FloatingDock`. Decide with the
+  design whether notices sit inside the flow.
+- `ComposerPane` gains the floating arrangement: the same `RuntimeModePicker`
+  with `iconOnly` and the same `ModelOptionsPicker`, in `FloatingComposer`; no
+  `ComposerLocation`, no `ContextUsageRing`.
+- New session: the Project and branch pickers move out of the composer into the
+  headline, as drawn in step 2. `new-session-launch.test.tsx` looks for the
+  Project picker inside the composer and is rewritten to the new place; what it
+  protects (a Project can be chosen and the draft launches there) stays.
+- Check Jump to latest, the history fade and the end gap against the taller
+  card.
+
+**4c. Detail cards and side panel** (`screens/session-inspector-pane.tsx`,
+`session-inspector-mapping.ts`, `side-panel-pane.tsx`)
+
+- Feed `SessionDetail` from `sessionInspectorView`, adding `mode` (from the
+  work-control catalog the composer already reads) and `worktree` (from the
+  checkout). No Child sessions card until the engine has the data.
+- The detail column's open state takes over what `inspectorOpen` does today:
+  loading context and changes, and routing "show task". Decide whether the
+  popover stays for narrow windows or goes.
+- `SidePanelPane` in the `sidePanel` slot; the side panel replaces the detail
+  column while open; update the focus-return selector.
+- The branch row opens the branch picker.
+
+**4d. Settings, First run and dialogs** (`screens/settings-screen.tsx`,
+`onboarding-screen.tsx`, `components/ui/dialog.tsx` users)
+
+- `FloatingSettingsPage` inside the existing `SettingsWindow`, with the narrow
+  layout added in step 2.
+- `Onboarding` with `floating`, on the still art.
+- The dialogs and menus pick up the floating tokens through the root attribute;
+  look at each one.
+
+After each slice: the component tests of the touched screens, `pnpm check
+--quick`, and with the owner's word the few native cases of that flow on a
+floating build.
+
+### 5. Make it the default and accept it
+
+- Floating becomes the default frame.
+- Repoint the `--ui-parity` pairs from the `app-shell/app-shell`,
+  `session-list/sidebar-views` and composer fixtures to the approved floating
+  fixtures, and update the regions they compare.
+- Follow [UI parity](../workflows/ui-parity.md): fixture and app in the same
+  state, viewport and theme, light and dark, and the color themes because color
+  is touched; narrow width, focus, hover, reduced motion.
+- Embed the pairs in GEN-290's result, move it to In Review, and the owner
+  accepts while using the app.
+
+### 6. Remove what it replaced
+
+- `AppShell`, `SidebarContent`'s wrapper, the pill composer arrangement, the
+  inspector popover if step 4c retired it, the fixtures of the old frame, the
+  classic-only styles (`surface-panel` and what only it used), the switch, and
+  `floating-screen-demo.tsx` pieces that only existed to stand in for the app.
+- Rename nothing in this step; a rename away from "floating" can follow once
+  there is only one frame.
+- Archive this plan under
+  [documentation maintenance](../workflows/documentation.md).
+
+## Open points
+
+Each has a default the next session follows unless the owner says otherwise.
+
+1. **The Transparency setting.** The floating backdrop is opaque, so the window
+   material behind it (Off, 40, 60, 80%, D-66) can no longer be seen. Default:
+   hide the setting under the floating frame in step 4d and remove it, with the
+   native material, in step 6. That change touches the Rust contract
+   (`AppearancePreferences`) and the host's `window_appearance.rs`. The other
+   answer is a backdrop that lets the desktop through, which would need drawing
+   and measuring.
+2. **Tab placement.** Default: over the conversation. The owner has not said so
+   in words.
+3. **Independent design review.** Default: one review of the finished design
+   before step 5, started on the owner's word.
+4. **The archived row in the sidebar.** Default: wire it in 4a from the existing
+   archive source, since the owner found the drawn sidebar fine.
+5. **The inspector popover.** Default: retire it; the detail cards replace it.
+6. **Keep awake.** The fixture's rail shows it beside resource use; it is not in
+   the live app either. Default: treat it like the resource filler.
+7. **First run.** Default: still art, as for an open Session. D-68 kept the Turn
+   sketch as First run's mark; the floating First run drops it.
+
+## Path owners and completion
+
+One completion owner for GEN-290, the session the owner starts it in. Slices 4b,
+4c and 4d touch different screens and can run in parallel after 4a, each in its
+own worktree with one writer per path; `styles/main.css` and
+`session-screen.tsx` are shared and belong to the completion owner. The
+completion owner integrates and runs the shared checks on the assembled tree;
+separately passing slices are partial evidence.
+
+## Dependencies
+
+- Step 2's approval before step 5. Steps 3 and 4 may start on the parts the
+  owner already settled (frame, sidebar, composer, detail cards) while the
+  missing states are drawn.
+- The In Review batch against today's shell, before step 4.
+- The owner's word for every native run and for the measurement.
+
+## Acceptance
+
+GEN-290's "Done when" list. In short: the real app matches the approved floating
+fixtures in the affected states in light and dark, the measured cost is one the
+owner accepts, and the old shell is gone.
+
+## Checks by impact
+
+| Change | Checks |
+| --- | --- |
+| Any step | `pnpm check --quick` before each commit |
+| Fixtures and styles | `pnpm check:ui`, captures with `scripts/ui-capture.mjs` in light and dark, plus `--palettes` when color is touched |
+| A wired screen | Its component tests one file at a time (`pnpm --dir apps/desktop test:file tests/<name>.test.tsx`): `session-screen-render`, `new-session-launch`, `session-sidebar`, `session-tabs`, `tabbed-side-panel`, `session-archive`, `composer-*`, `window-close` as they apply |
+| A wired flow in the real window | The few native cases of that flow, on the owner's word |
+| Step 3 | The measurement cases, on the owner's word |
+| Step 5 | The `--ui-parity` pairs of the repointed surfaces, on the owner's word |
+
+Component tests bind to roles, labels and `data-slot` names; native parity binds
+to pictures of today's fixtures and stays on today's shell until step 5.
+
+## Next step
+
+Step 1: merge the branch, trim the tab alternatives, and take GEN-290.
+
+## Implementation review
+
+- **State:** not reviewed
+- **Last review:** none
+- **Open findings:** not assessed
