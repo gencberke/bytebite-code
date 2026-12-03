@@ -17,14 +17,13 @@ change; arrangement and look do.
 
 ## Where things are
 
-- The layout exists only as pending fixtures on the branch
-  `gen-289-floating-frame`, in the worktree `../sphyrna-v2-gen-289` (latest commit
-  `741e1235`, five commits ahead of `main` at `83fd59fb`).
-  `pnpm check --quick` passed there. Nothing is wired into the app.
+- The layout is on `main` as pending fixtures (merge `c02b6889`, 2026-12-03;
+  `pnpm check --quick` passed on it). Nothing is wired into the app. The side
+  branch and its worktree are gone.
 - The floating pieces are real components that wrap the live composites, so the
   work is mostly screen-level wiring:
 
-  | Floating piece (branch, under `apps/desktop/src/components/`) | Live counterpart | What wiring needs |
+  | Floating piece (under `apps/desktop/src/components/`) | Live counterpart | What wiring needs |
   | --- | --- | --- |
   | `app-shell/floating-shell.tsx` (`FloatingShell`) | `AppShell` | `sidebar` becomes `rail` + `list`; the status readouts move to the rail's foot; `title` beside `tabs`; `detail` is new; `rightPanel` becomes `sidePanel`. |
   | `app-shell/sidebar-rail.tsx`, `sidebar-list-column.tsx` | `SidebarContent` | The list body (sections, rows, rename, menus, `RemoveProjectDialog`) lives inside `SessionSidebar` together with the `SidebarContent` wrapper and must be split from it. |
@@ -83,13 +82,11 @@ persisting panel widths, and any change to what a control does.
 Each step lands on `main` as commits that leave the app working. Steps 3 and 4
 run behind the switch; today's shell stays the default until step 5.
 
-### 1. Bring the fixtures to `main`
+### 1. Clear the ground
 
-- Merge `gen-289-floating-frame` into `main`. `main` has gained only this plan
-  since the branch point, so the merge has no overlap. Run `pnpm check --quick`
-  on the result, then remove the worktree and the branch. The gitignored
-  pictures under the worktree's `artifacts/gen-289/` go with it; the ones the
-  owner saw are copied in the main checkout's `artifacts/gen-289/`.
+- Done 2026-12-03: `gen-289-floating-frame` is merged into `main` and the branch
+  and worktree are removed. The pictures the owner saw are in the main
+  checkout's gitignored `artifacts/gen-289/`.
 - Keep only the chosen tab placement and remove the other three from
   `floating-tabs.fixture.tsx` and the `tabsLayout` options.
 - Before starting step 4, the owner should accept or reject what waits In Review
@@ -330,7 +327,8 @@ to pictures of today's fixtures and stays on today's shell until step 5.
 
 ## Next step
 
-Step 1: merge the branch, trim the tab alternatives, and take GEN-290.
+Take GEN-290, trim the tab alternatives (step 1), then start drawing the
+missing states (step 2).
 
 ## Implementation review
 
