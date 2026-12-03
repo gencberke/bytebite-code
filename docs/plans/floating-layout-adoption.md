@@ -1,6 +1,6 @@
 # Moving the app to the floating layout
 
-Status: queued
+Status: active
 
 [GEN-290](https://linear.app/gencberke/issue/GEN-290) is the package; it holds who
 is working, what is next and what waits for the owner. This plan holds the order,
@@ -18,8 +18,10 @@ change; arrangement and look do.
 ## Where things are
 
 - The layout is on `main` as pending fixtures (merge `c02b6889`, 2026-12-03;
-  `pnpm check --quick` passed on it). Nothing is wired into the app. The side
-  branch and its worktree are gone.
+  `pnpm check --quick` passed on it). The side branch and its worktree are
+  gone. Since 2026-12-03 the app draws it behind the build switch
+  `VITE_SPHYRNA_FRAME=floating` (steps 3 and 4 below); the table keeps the
+  mapping it followed.
 - The floating pieces are real components that wrap the live composites, so the
   work is mostly screen-level wiring:
 
@@ -377,8 +379,17 @@ to pictures of today's fixtures and stays on today's shell until step 5.
 
 ## Next step
 
-Take GEN-290, trim the tab alternatives (step 1), then start drawing the
-missing states (step 2).
+Steps 1, 3 (but the measurement) and 4a–4d are on `main` behind the switch
+(`ab45663f`, `5bf3e561`, `1dd8640c`, `e9f61856`, `b6b8fef4`). Next is step 2,
+starting with New session's headline (the Project and the branch move out of
+the composer there), then the branch row on the Workspace card, the states the
+fixtures skip, the rail's fillers and the themes. On the owner's word: a look at
+a floating build (`VITE_SPHYRNA_FRAME=floating pnpm dev`) and the measurement
+of step 3. The native cases and parity pairs read today's shell until step 5,
+so a floating build is checked by the component tests
+(`apps/desktop/tests/floating-frame.test.tsx`) and by eye until then.
+Carried from GEN-246: five Sessions per Project before Show more (drawn in
+`floating-sidebar:projectsFoldedAndShowMore`, not built in either frame).
 
 ## Implementation review
 

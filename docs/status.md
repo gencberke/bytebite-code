@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-11-30. Start here for the current product and checkout.
+Updated: 2026-12-03. Start here for the current product and checkout.
 [Linear](https://linear.app/gencberke/project/sphyrna-e25be85fa014) holds package
 progress, owner reviews and dependencies.
 
@@ -38,6 +38,11 @@ Use the affected revision and its issue when comparing a changed surface.
   ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) and closing the window
   while work continues ([GEN-76](https://linear.app/gencberke/issue/GEN-76)).
   Their issues hold review state and gaps. This covers part of the M2 packages.
+- The app is moving to the floating layout
+  ([GEN-290](https://linear.app/gencberke/issue/GEN-290),
+  [plan](plans/floating-layout-adoption.md)). It is wired behind the build
+  switch `VITE_SPHYRNA_FRAME=floating`; today's shell stays the default until
+  the design is approved.
 - The M2 orchestration specs are drafts in the [spec index](specs/README.md).
   Their Open questions list the proposed owner choices; none is agreed.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
