@@ -1284,6 +1284,236 @@
   mask-image: radial-gradient(ellipse 72% 64% at 78% -2%, black 12%, transparent 96%);
 }
 
+/*
+ * ---------------------------------------------------------------------------------------------
+ * The floating layout (pending proposal, GEN-289; not approved, not wired into the app).
+ *
+ * The art fills the window (`floating-backdrop` under the ocean scene) and the surfaces float on
+ * it as cards (`surface-float`): the sidebar with its rail set in, the Session detail cards, the
+ * side panel and, through the glass path, the composer. The conversation sits on the backdrop
+ * itself, over a soft scrim of the backdrop's tone (`floating-scrim`) that keeps reading text
+ * clear of the scene. Everything that re-skins an existing composite is scoped under
+ * `[data-frame='floating']` (FloatingShell's root), so AppShell and its fixtures are untouched.
+ * Extend this block, not the rules above, while the proposal is pending.
+ */
+:root {
+  /* The window behind everything: a soft vertical tone, lighter at the top like a hazy sky. */
+  --float-backdrop-top: var(--sidebar);
+  --float-backdrop-foot: color-mix(in srgb, var(--sidebar) 93%, var(--foreground));
+  /* A floating card: the tone it is filled with, how much of it covers the art, and its blur. */
+  --float-tone: var(--background);
+  --float-opacity: 74%;
+  --float-blur: 24px;
+  /* Floating surfaces keep a hairline (STYLEGUIDE, Surfaces): translucent, so it reads on any art. */
+  --float-edge: color-mix(in srgb, var(--foreground) 9%, transparent);
+  /* The rail set into the sidebar card: one tone step darker than the list beside it. */
+  --float-recess: color-mix(in srgb, var(--foreground) 4%, transparent);
+  /* How much of the backdrop's tone the scrim behind the reading column lays over the scene. */
+  --float-scrim: 72%;
+  /* The user's message on the backdrop: a translucent wash instead of an opaque bubble. */
+  --float-user-mix: 6%;
+  --elevation-float: 0 1px 2px 0 rgb(0 0 0 / 0.04), 0 12px 32px -14px rgb(0 0 0 / 0.16);
+}
+
+.dark {
+  --float-backdrop-top: var(--chat-canvas);
+  --float-backdrop-foot: var(--background);
+  --float-tone: var(--sidebar);
+  --float-opacity: 66%;
+  --float-edge: color-mix(in srgb, var(--foreground) 8%, transparent);
+  --float-recess: rgb(0 0 0 / 0.32);
+  --float-scrim: 72%;
+  --float-user-mix: 9%;
+  --elevation-float: 0 1px 2px 0 rgb(0 0 0 / 0.35), 0 18px 40px -16px rgb(0 0 0 / 0.65);
+}
+
+/* The window's own backdrop in the floating layout; the ocean scene is drawn over it. */
+@utility floating-backdrop {
+  background-color: var(--float-backdrop-foot);
+  background-image: linear-gradient(to bottom, var(--float-backdrop-top), var(--float-backdrop-foot));
+}
+
+/* The scene fades in below the window bar, so the bar's controls never sit on characters. */
+@utility floating-scene {
+  mask-image: linear-gradient(to bottom, transparent calc(var(--spacing-bar) * 0.5), black calc(var(--spacing-bar) * 2));
+}
+
+/*
+ * Behind the reading column: the backdrop's tone laid over the scene in a soft column a little
+ * wider than the text, fading out at its sides and towards the foot, so the scene stays alive
+ * around the work and under the composer. It places itself in the box that holds the column.
+ */
+@utility floating-scrim {
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  width: min(100%, calc(var(--chat-content-max-width) + 12rem));
+  translate: -50% 0;
+  background-image: linear-gradient(
+    to right,
+    transparent,
+    color-mix(in srgb, var(--float-backdrop-top) var(--float-scrim), transparent) 6rem,
+    color-mix(in srgb, var(--float-backdrop-top) var(--float-scrim), transparent) calc(100% - 6rem),
+    transparent
+  );
+  mask-image: linear-gradient(to bottom, black 70%, transparent);
+}
+
+/*
+ * A card floating on the backdrop: the sidebar, a Session detail card, the side panel. A
+ * translucent fill of its tone over a blur of the art, the 16px surface radius, a hairline and a
+ * soft drop. Rows inside sit 4px or 8px in, so their radii stay concentric.
+ */
+@utility surface-float {
+  border: 1px solid var(--float-edge);
+  border-radius: var(--radius-xl);
+  background-color: color-mix(in srgb, var(--float-tone) var(--float-opacity), transparent);
+  box-shadow: var(--elevation-float);
+  backdrop-filter: blur(var(--float-blur)) saturate(1.4);
+  color: var(--sidebar-foreground);
+}
+
+/* The rail set into the sidebar card's leading side: a recessed strip, no gap, no line. */
+@utility surface-recess {
+  background-color: var(--float-recess);
+}
+
+/*
+ * Inside the floating layout, text that sits on the art or on a translucent card is a step
+ * stronger, as over the window material (D-66), and the user's message is a wash. Tokens resolved
+ * at the root are derived again here.
+ */
+[data-frame='floating'] {
+  --muted-foreground: color-mix(in oklab, var(--foreground) 62%, var(--background));
+  --chat-foreground-faint: color-mix(in srgb, var(--muted-foreground) var(--chat-faint-mix), var(--chat-canvas));
+  --chat-user-surface: color-mix(in srgb, var(--chat-source-foreground) var(--float-user-mix), transparent);
+}
+.dark [data-frame='floating'] {
+  --muted-foreground: color-mix(in oklab, var(--foreground) 76%, var(--background));
+  --chat-foreground-faint: color-mix(in srgb, var(--muted-foreground) var(--chat-faint-mix), var(--chat-canvas));
+}
+/* The side panel holds code: its card covers more of the art. */
+[data-frame='floating'] [data-slot='floating-side-panel'] {
+  --float-opacity: 90%;
+}
+/*
+ * Settings and the first run's card are read at length over a dimmed app or the scene. Inside the
+ * dialog's own blurred overlay their blur sees only the overlay, so they cover nearly all of it.
+ */
+[data-frame='floating'][data-slot='settings-page'] {
+  --float-opacity: 94%;
+}
+[data-slot='onboarding'][data-frame='floating'] main {
+  --float-opacity: 88%;
+}
+
+/* Pause the backdrop's animations while a modal covers the window, as AppShell does. */
+[data-slot='floating-shell'][data-covered],
+[data-slot='floating-shell'][data-covered] * {
+  animation-play-state: paused !important;
+}
+
+/* Floating layout: conversation and composer (slice B) */
+/*
+ * The conversation reads on the art (`PlainFlow`); the composer and what waits above it
+ * (`FloatingComposer`, `FloatingDock`) are one frosted stack at its foot. Frost is the
+ * backdrop's tone over a blur of the art: a scene character behind it melts into soft light, so
+ * text keeps its contrast without an opaque slab. Only fills and blurs change here, never an
+ * edge or a shadow, so the focus and attention recipes keep working.
+ */
+:root {
+  /* How much of the backdrop's tone the composer stack lays over the blurred art. */
+  --float-stack-opacity: 82%;
+  /*
+   * A well in the conversation (code, a command, a Turn's changes) and the user's bubble: the
+   * scrim's own tone made whole, so the inset step reads on it as on today's panel.
+   */
+  --float-well-opacity: 80%;
+  --float-well-blur: 12px;
+}
+.dark {
+  --float-stack-opacity: 80%;
+  --float-well-opacity: 72%;
+}
+
+/* The stack: the message bar, the task and queue trays and a Request card, in one glass. */
+[data-frame='floating']
+  :is(
+    [data-slot='floating-composer'] [data-slot='composer-bar'],
+    [data-slot='floating-dock'] :is([data-slot='docked-task-list'], [data-slot='queued-messages'], [data-slot='request-card'])
+  ) {
+  background-color: color-mix(in srgb, var(--float-tone) var(--float-stack-opacity), transparent);
+  backdrop-filter: blur(var(--float-blur)) saturate(1.4);
+}
+/*
+ * A Request card takes the bar's 23px corner: its 16px padding then holds its 8px buttons
+ * concentric, and the card and the bar under it read as one family.
+ */
+[data-frame='floating'] [data-slot='floating-dock'] [data-slot='request-card'] {
+  border-radius: var(--radius-composer);
+}
+/* Attach is a quiet glyph, so Send stays the bar's one filled circle. */
+[data-frame='floating'] [data-slot='floating-composer'] [data-slot='composer-attach'] {
+  background-color: transparent;
+  color: var(--chat-foreground-faint);
+  &:hover,
+  &[data-state='delayed-open'] {
+    background-color: var(--accent);
+    color: var(--chat-foreground-strong);
+  }
+  &:active {
+    background-color: var(--accent-pressed);
+  }
+}
+/*
+ * The composer is one glass card: the draft runs across its top, its text on the Attach glyph's
+ * edge, and an empty draft keeps two lines' room, so the card has the weight of the cards beside it.
+ */
+[data-frame='floating'] [data-slot='floating-composer'] {
+  & [data-slot='composer-draft'] {
+    padding: var(--spacing) calc(var(--spacing) * 2) 0;
+  }
+  & [data-slot='composer-draft'] textarea {
+    min-height: calc(var(--spacing-control-lg) + var(--text-reading) * 1.4);
+  }
+}
+/*
+ * The work mode shows as its glyph alone, so a mode that grants more access keeps the picker's
+ * warning tone, which the track's own chip color would otherwise cover.
+ */
+[data-frame='floating'] [data-slot='floating-composer'] .composer-track > button[data-warning] {
+  color: var(--status-warning);
+}
+
+/* The user's bubble and the wells of the conversation: a thin frost over the art. */
+[data-frame='floating'] [data-slot='plain-flow'] :is([data-slot='user-message-bubble'], .surface-inset) {
+  background-color: color-mix(in srgb, var(--float-backdrop-top) var(--float-well-opacity), transparent);
+  backdrop-filter: blur(var(--float-well-blur));
+}
+[data-frame='floating'] [data-slot='plain-flow'] [data-slot='user-message-bubble'] {
+  background-image: linear-gradient(var(--chat-user-surface), var(--chat-user-surface));
+  box-shadow: inset 0 0 0 1px var(--float-edge);
+}
+[data-frame='floating'] [data-slot='plain-flow'] .surface-inset {
+  background-image: linear-gradient(var(--inset), var(--inset));
+}
+
+/* Floating layout: detail cards and side panel (slice C) */
+/*
+ * The side panel card holds code. Its tab strip sits on the card's frost; what the current tab
+ * shows (a diff, the tree, a file, the Open page) sits in one well 4px inside the card. The well
+ * is opaque, the editor surface itself: code keeps the contrast its syntax colors were tuned for,
+ * and a sticky row never shows content through. Its 12px corners stay concentric with the card's
+ * 16px. The resize handle stays on the card's outer edge, clear of the well.
+ */
+[data-frame='floating'] [data-slot='floating-side-panel'] [data-slot='panel-tab-body'] {
+  margin: 0 0.25rem 0.25rem;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background-color: var(--editor-surface);
+}
+/* --------------------------------------------------------------------------------------------- */
+
 @layer base {
   *,
   *::before,
