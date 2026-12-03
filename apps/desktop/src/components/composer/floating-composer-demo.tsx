@@ -8,13 +8,11 @@ import { runtimeModes, sessionOptions, slashMenu } from './composer-samples'
 import type {
   AttachmentView,
   ComposerTurnState,
-  ContextUsageView,
   QueuedMessageView,
   SessionOptionView,
   SkillPillView
 } from './composer-view'
-import { ContextUsageRing } from './context-usage-ring'
-import { FloatingComposer, type FloatingComposerVariant } from './floating-composer'
+import { FloatingComposer } from './floating-composer'
 import { ModelOptionsPicker } from './model-options-picker'
 import { QueuedMessages } from './queued-messages'
 import { RuntimeModePicker } from './runtime-mode-picker'
@@ -27,14 +25,12 @@ export type FloatingComposerDemoProps = {
   queued?: QueuedMessageView[]
   attachments?: AttachmentView[]
   skills?: SkillPillView[]
-  usage?: ContextUsageView
   codex?: boolean
   /** The work mode the Session starts in (`runtimeModes`). */
   modeId?: string
   /** Opens the work mode's menu, for a fixture that shows it. */
   open?: 'modes'
   /** How the composer holds its controls (GEN-289 variations); `line` by default. */
-  variant?: FloatingComposerVariant
 }
 
 export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
@@ -70,7 +66,6 @@ export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
         />
       </FloatingDock>
       <FloatingComposer
-        variant={props.variant}
         draft={draft}
         onDraftChange={setDraft}
         turn={turn}
@@ -120,7 +115,6 @@ export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
             defaultOpen={props.open === 'modes'}
           />
         }
-        context={props.usage ? <ContextUsageRing usage={props.usage} showPercentage /> : undefined}
       />
     </div>
   )

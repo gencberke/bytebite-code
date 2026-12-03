@@ -4,7 +4,6 @@
 // passed in here, not a second assembly.
 import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode, type RefObject } from 'react'
 import { FloatingComposerDemo, type FloatingComposerDemoProps } from '@/components/composer/floating-composer-demo'
-import { contextUsage } from '@/components/composer/composer-samples'
 import type { BrandMarkTone } from '@/components/brand/brand-mark'
 import { NewSessionDemo, type NewSessionDemoProps } from '@/components/new-session/new-session-demo'
 import { inspector } from '@/components/session-inspector/session-inspector-samples'
@@ -483,7 +482,7 @@ export function FloatingScreenDemo({
               <SessionView
                 timeline={timeline}
                 dock={dock}
-                composer={composerSlot ?? <FloatingComposerDemo usage={contextUsage} codex {...composer} />}
+                composer={composerSlot ?? <FloatingComposerDemo codex {...composer} />}
               />
             )}
           </OpenTurnChanges.Provider>

@@ -1466,29 +1466,15 @@
   }
 }
 /*
- * The faint line under the bar sits on the art where the scrim has faded: a soft calm of the
- * backdrop's tone behind its start, where its controls are, with no edge, keeps them clear of the
- * scene's characters; it fades out well before the line's empty end. It hangs off the composer's
- * own box, so the line's chips still measure only their labels.
+ * The composer is one glass card: the draft runs across its top, its text on the Attach glyph's
+ * edge, and an empty draft keeps two lines' room, so the card has the weight of the cards beside it.
  */
 [data-frame='floating'] [data-slot='floating-composer'] {
-  position: relative;
-  isolation: isolate;
-  &::before {
-    position: absolute;
-    left: calc(var(--spacing) * -8);
-    bottom: calc(var(--spacing) * -2);
-    width: calc(min(100%, 28rem) + var(--spacing) * 16);
-    height: calc(var(--spacing-control-sm) + var(--spacing) * 4);
-    z-index: -1;
-    pointer-events: none;
-    content: '';
-    background-color: color-mix(in srgb, var(--float-backdrop-foot) var(--float-scrim), transparent);
-    backdrop-filter: blur(var(--float-well-blur));
-    mask-image:
-      linear-gradient(to right, transparent, black 2rem, black calc(100% - 6rem), transparent),
-      linear-gradient(to bottom, transparent, black 0.5rem, black calc(100% - 0.5rem), transparent);
-    mask-composite: intersect;
+  & [data-slot='composer-draft'] {
+    padding: var(--spacing) calc(var(--spacing) * 2) 0;
+  }
+  & [data-slot='composer-draft'] textarea {
+    min-height: calc(var(--spacing-control-lg) + var(--text-reading) * 1.4);
   }
 }
 /*
@@ -1510,128 +1496,6 @@
 }
 [data-frame='floating'] [data-slot='plain-flow'] .surface-inset {
   background-image: linear-gradient(var(--inset), var(--inset));
-}
-/* Floating layout: composer variations (slice B, GEN-289 composer brainstorm) */
-/*
- * Proposals for the owner to compare (`FloatingComposer`'s `variant`, set as `data-variant` on
- * its box); `line`, the composer above, takes nothing from here. Each keeps the bar's glass and
- * its 23px corner concentric with its round buttons; what changes is where the model, the work
- * mode and the context ring sit, and so how the composer separates from the art. None of them
- * leaves a control loose on the scene, so the calm behind the line goes.
- */
-[data-frame='floating'] [data-slot='floating-composer']:not([data-variant='line'])::before {
-  content: none;
-}
-
-/*
- * card: one glass card. The draft runs across its top, its text on the Attach glyph's edge; the
- * foot row inside holds Attach and the controls from its start and Send at its end. An empty
- * draft keeps two lines' room, so the card has the weight of the cards beside it.
- */
-[data-frame='floating'] [data-slot='floating-composer'][data-variant='card'] {
-  & [data-slot='composer-draft'] {
-    padding: var(--spacing) calc(var(--spacing) * 2) 0;
-  }
-  & [data-slot='composer-draft'] textarea {
-    min-height: calc(var(--spacing-control-lg) + var(--text-reading) * 1.4);
-  }
-}
-
-/*
- * footed: the bar and a strip set into its foot, inside one outline, as the rail is set into the
- * sidebar card. The outline, the glass and the focus move from the bar to the composer's box; the
- * bar keeps its sheen and its darker rim, which becomes the seam over the strip. The strip's
- * corners are concentric with its chips (14px + 4px + the 1px edge).
- */
-[data-frame='floating'] [data-slot='floating-composer'][data-variant='footed'] {
-  & [data-slot='composer'] {
-    position: relative;
-    isolation: isolate;
-    gap: 0;
-    border: 1px solid var(--chat-composer-border);
-    border-radius: var(--radius-composer) var(--radius-composer)
-      calc(var(--spacing-control-sm) / 2 + var(--spacing-composer-inset) + 1px)
-      calc(var(--spacing-control-sm) / 2 + var(--spacing-composer-inset) + 1px);
-    background-color: color-mix(in srgb, var(--float-tone) var(--float-stack-opacity), transparent);
-    box-shadow: var(--elevation-glass);
-    backdrop-filter: blur(var(--float-blur)) saturate(1.4);
-    transition-property: border-color, box-shadow;
-    transition-duration: var(--motion-fast);
-    transition-timing-function: var(--motion-ease);
-  }
-  & [data-slot='composer']:has(textarea:focus-visible) {
-    border-color: color-mix(in srgb, var(--ring) 70%, transparent);
-    box-shadow: var(--elevation-lifted);
-  }
-  & [data-slot='composer-bar'],
-  & [data-slot='composer-bar']:has(textarea:focus-visible) {
-    border-width: 0;
-    border-end-start-radius: 0;
-    border-end-end-radius: 0;
-    background-color: transparent;
-    box-shadow: none;
-    backdrop-filter: none;
-  }
-  & [data-slot='composer-controls'] {
-    padding: var(--spacing-composer-inset);
-    border-end-start-radius: calc(var(--spacing-control-sm) / 2 + var(--spacing-composer-inset));
-    border-end-end-radius: calc(var(--spacing-control-sm) / 2 + var(--spacing-composer-inset));
-    background-color: var(--float-recess);
-  }
-}
-
-/*
- * inline: one slim pill after the reference, everything in it: Attach, the draft, the controls,
- * Send. Its round buttons take the 32px step, so the pill is 42px for one line and its corner
- * stays concentric with them (16px + 4px + 1px). The controls sit before Send on its row; when
- * the pill is too narrow for their labels beside a few words of draft, every chip drops to its
- * icon together (the model keeps its mark, the ring loses its percentage), as on today's line.
- */
-[data-frame='floating'] [data-slot='floating-composer'][data-variant='inline'] {
-  & [data-slot='composer-bar'] {
-    border-radius: calc(var(--spacing-control-md) / 2 + var(--spacing-composer-inset) + 1px);
-  }
-  & [data-slot='composer-attach'],
-  & [data-slot='composer-bar'] > div:last-child > :last-child:is(button),
-  & [data-slot='composer-bar'] > div:last-child > :last-child > button {
-    width: var(--spacing-control-md);
-    height: var(--spacing-control-md);
-    & > svg {
-      width: 1rem;
-      height: 1rem;
-    }
-  }
-  & [data-slot='composer-draft'] textarea {
-    min-height: var(--spacing-control-md);
-    padding-block: calc((var(--spacing-control-md) - var(--text-reading) * 1.4) / 2);
-  }
-  & [data-slot='composer-controls'] {
-    height: var(--spacing-control-md);
-  }
-}
-
-/*
- * capsule: the bar as it is, and the controls gathered in their own small glass capsule under its
- * start, on the bar's leading edge: two related pieces on the art, the capsule a step lighter (the
- * bar's glass and edge, a softer drop). Its chips sit 4px in, concentric with its pill.
- */
-[data-frame='floating'] [data-slot='floating-composer'][data-variant='capsule'] {
-  & [data-slot='composer'] {
-    gap: calc(var(--spacing) * 2);
-  }
-  & [data-slot='composer-controls'] {
-    padding-inline: 0;
-  }
-  & [data-slot='composer-location'] {
-    padding: var(--spacing-composer-inset);
-    border: 1px solid var(--chat-composer-border);
-    border-radius: 9999px;
-    background-color: color-mix(in srgb, var(--float-tone) var(--float-stack-opacity), transparent);
-    box-shadow:
-      inset 0 1px 0 0 var(--glass-rim),
-      var(--elevation-float);
-    backdrop-filter: blur(var(--float-blur)) saturate(1.4);
-  }
 }
 
 /* Floating layout: detail cards and side panel (slice C) */

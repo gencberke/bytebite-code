@@ -51,11 +51,11 @@ type ComposerProps = {
   onRemoveSkill?: (id: string) => void
   locationControls?: ReactNode
   /**
-   * Where the location and run controls sit: on their own row under the bar (default); inside the
-   * bar, between the draft and Send (`bar`); or in a foot row inside the bar, after Attach and
-   * before Send, with the draft across the bar's full width above it (`foot`).
+   * Where the location and run controls sit: on their own row under the bar (default), or in a
+   * foot row inside the bar, after Attach and before Send, with the draft across the bar's full
+   * width above it (`foot`).
    */
-  controlsPlacement?: 'below' | 'bar' | 'foot'
+  controlsPlacement?: 'below' | 'foot'
   placeholder?: string
   /** Runtime and interaction modes, before the model controls. */
   leadingControls?: ReactNode
@@ -234,12 +234,7 @@ export function Composer({
   ) : null
   // Attachments and skills sit in the text's column, so they share its leading edge (GEN-281).
   const draftColumn = (
-    <div
-      data-slot="composer-draft"
-      // Inside the bar the draft claims room for a few words before the controls keep their labels;
-      // once they are icons, the draft takes what is left.
-      className={controlsPlacement === 'bar' ? 'flex min-w-0 grow basis-48 flex-col' : 'flex min-w-0 flex-1 flex-col'}
-    >
+    <div data-slot="composer-draft" className="flex min-w-0 flex-1 flex-col">
       <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />
       {attachmentFeedback}
       {/* Present while empty, so assistive technology announces the reason when it appears. */}
@@ -298,8 +293,7 @@ export function Composer({
         className={cn(
           'flex min-w-0 justify-between gap-2 data-compact:flex-wrap',
           controlsPlacement === 'below' && 'items-start px-1.5',
-          // In the bar they share Send's row and give way first; in the foot they fill it up to Send.
-          controlsPlacement === 'bar' && 'h-control-lg shrink items-center data-compact:shrink-0',
+          // In the foot they fill the row up to Send.
           controlsPlacement === 'foot' && 'flex-1 items-center'
         )}
       >
@@ -371,7 +365,6 @@ export function Composer({
           <div className="flex min-w-0 items-end gap-2">
             {attach}
             {draftColumn}
-            {controlsPlacement === 'bar' ? controls : null}
             {send}
           </div>
         )}
