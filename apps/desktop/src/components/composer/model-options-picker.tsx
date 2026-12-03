@@ -36,6 +36,11 @@ type ModelOptionsPickerProps = {
   onOptionChange: (id: string, value: string | boolean) => void
   /** Fixtures only: render open on a step and stay open when focus moves, so several open states can sit on one page. */
   defaultOpen?: PickerStep
+  /**
+   * Which edge of the trigger the menu lines up with: `end` where the model closes the composer's
+   * row, `start` where it leads the floating card's foot row, as the work mode's menu does.
+   */
+  align?: 'start' | 'end'
 }
 
 /**
@@ -55,7 +60,8 @@ export function ModelOptionsPicker({
   onEffortChange,
   onFastChange,
   onOptionChange,
-  defaultOpen
+  defaultOpen,
+  align = 'end'
 }: ModelOptionsPickerProps) {
   const [open, setOpen] = useState(defaultOpen !== undefined)
   const [step, setStep] = useState<PickerStep>(defaultOpen ?? 'models')
@@ -136,7 +142,7 @@ export function ModelOptionsPicker({
       </PopoverTrigger>
       <PopoverContent
         side="top"
-        align="end"
+        align={align}
         className={cn('flex p-0', harness ? 'w-92 overflow-hidden' : 'w-80')}
         onFocusOutside={defaultOpen ? (event) => event.preventDefault() : undefined}
       >

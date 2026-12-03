@@ -21,11 +21,22 @@ type NewSessionLaunchProps = {
    * Defaults to the ocean scene, moving under the Motion setting, or the glow and its dot grid where it cannot be drawn.
    */
   backdrop?: (quiet: RefObject<HTMLElement | null>) => ReactNode
+  /**
+   * The floating layout's headline (pending proposal, GEN-290): where the Session will work, as the
+   * Project picker's headline word, which the composer then does not repeat. Without it the
+   * headline asks only "What should we work on?" and the composer holds the place.
+   */
+  place?: ReactNode
+  /** With `place`, in a Git folder: the branch picker's headline word, quieter, after the place. */
+  checkout?: ReactNode
 }
 
 export const newSessionPlaceholder = 'Describe a task or ask a question'
 
-/** The New session canvas. The composer owns the launch choices in its capsules. */
+/**
+ * The New session canvas. The composer owns the launch choices in its capsules, or, in the floating
+ * layout, the headline names the place and the branch and opens their pickers.
+ */
 export function NewSessionLaunch({
   location,
   composer,
@@ -33,7 +44,9 @@ export function NewSessionLaunch({
   covered = false,
   notice,
   art,
-  backdrop
+  backdrop,
+  place,
+  checkout
 }: NewSessionLaunchProps) {
   const quiet = useRef<HTMLDivElement>(null)
   // Where the scene cannot be drawn, the glow and the Turn sketch it replaced come back (D-68).
@@ -66,12 +79,18 @@ export function NewSessionLaunch({
         <div ref={quiet} className="flex flex-col gap-8">
           <div className="flex flex-col items-center gap-1 text-center">
             <p className="text-sm text-chat-foreground-faint">Welcome back</p>
-            <h1 className="text-title font-medium text-chat-foreground-strong">What should we work on?</h1>
+            <h1 className="text-title font-medium text-balance text-chat-foreground-strong">
+              {place ? (
+                <LaunchQuestion location={location} place={place} checkout={checkout} />
+              ) : (
+                'What should we work on?'
+              )}
+            </h1>
           </div>
           <div className="flex flex-col gap-2">
             {notice}
             {composer}
-            {!gitKnown || location.git ? null : (
+            {!gitKnown || location.git || !hasFolder(location) ? null : (
               <p className="flex items-center gap-1.5 px-4 text-xs text-chat-foreground-faint">
                 <ExclamationMarkCircleIcon className="size-3.5 shrink-0" />
                 This folder is not a Git repository, so turn changes and revert are unavailable.
@@ -81,5 +100,34 @@ export function NewSessionLaunch({
         </div>
       </div>
     </div>
+  )
+}
+
+/** A folder is chosen: a managed workspace's comes on first send, and none may be chosen yet. */
+function hasFolder(location: LaunchLocationView) {
+  return location.kind === 'project' || (!location.managed && location.path !== '')
+}
+
+/**
+ * The headline's question with the place in it: "What should we work on in ledger-api on main?",
+ * the branch part quieter. Without a Project it asks "…without a project?", and before any folder
+ * is chosen the choice follows the question.
+ */
+function LaunchQuestion({
+  location,
+  place,
+  checkout
+}: {
+  location: LaunchLocationView
+  place: ReactNode
+  checkout?: ReactNode
+}) {
+  if (location.kind === 'folder' && !location.managed && !location.path) return <>What should we work on? {place}</>
+  return (
+    <>
+      What should we work on {location.kind === 'folder' && location.managed ? null : 'in '}
+      {place}
+      {checkout ? <span className="font-normal text-chat-foreground-faint"> on {checkout}</span> : null}?
+    </>
   )
 }

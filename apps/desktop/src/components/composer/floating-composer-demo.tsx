@@ -2,6 +2,7 @@
 // floating composer wired to local state, as `ComposerDemo` wires today's, so typing, Send and
 // Stop, the pickers and the queue respond in the gallery.
 import { useState } from 'react'
+import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import { providers } from '@/components/session-list/session-list-samples'
 import { FloatingDock } from '@/components/session-view/floating-dock'
 import { runtimeModes, sessionOptions, slashMenu } from './composer-samples'
@@ -28,9 +29,12 @@ export type FloatingComposerDemoProps = {
   codex?: boolean
   /** The work mode the Session starts in (`runtimeModes`). */
   modeId?: string
-  /** Opens the work mode's menu, for a fixture that shows it. */
-  open?: 'modes'
-  /** How the composer holds its controls (GEN-289 variations); `line` by default. */
+  /** New session: the harnesses the model picker offers. Without them the Session keeps its provider. */
+  instances?: ProviderInstanceView[]
+  instanceId?: string
+  placeholder?: string
+  /** Opens the work mode's menu or the model picker, for a fixture that shows it. */
+  open?: 'modes' | 'models'
 }
 
 export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
@@ -43,7 +47,9 @@ export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
   const [options, setOptions] = useState(sessionOptions)
   const choice = useDemoHarness({
     provider: props.codex ? providers.codex : providers.claude,
-    instanceName: props.codex ? 'Work' : undefined
+    instanceName: props.codex ? 'Work' : undefined,
+    instances: props.instances,
+    instanceId: props.instanceId
   })
   const working = turn !== 'idle'
 
@@ -68,6 +74,7 @@ export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
       <FloatingComposer
         draft={draft}
         onDraftChange={setDraft}
+        placeholder={props.placeholder}
         turn={turn}
         sendMode={working ? 'queue' : 'send'}
         alternateMode={working && props.canSteer ? 'steer' : undefined}
@@ -104,6 +111,8 @@ export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
             onEffortChange={choice.onEffortChange}
             onFastChange={choice.onFastChange}
             onOptionChange={changeOption}
+            defaultOpen={props.open === 'models' ? 'models' : undefined}
+            align="start"
           />
         }
         workMode={

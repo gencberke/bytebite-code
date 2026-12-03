@@ -107,6 +107,17 @@ Draw as fixtures, following [UI composite](../workflows/ui-composite.md):
   folder. Proposal to draw first: "What should we work on in ledger-api?" with a
   quieter "on main" after it, each opening its own picker. The card composer
   below it, without location controls.
+  Drawn 2026-12-03, waiting for the owner: `floating-shell:newSession` and
+  `floating-new-session:*` (both pickers open, a folder without Git, without a
+  Project, no folder yet, long names, the model picker). The question reads
+  "What should we work on in ledger-api on main?", the branch part quieter;
+  without a Project "…without a project?"; before any folder "What should we
+  work on? Choose a folder". A folder shows its own name, its path in the
+  title. The words are underlined in the faint ink of the transcript's file
+  names and end in an ellipsis past 14rem (the branch 12rem). The branch opens
+  the composer's branch picker today has (`BranchPicker`), below the word; the
+  Git note under the composer waits until a folder is chosen. In the floating
+  card the model's menu now opens from its start, as the work mode's does.
 - **Branch in an open Session:** the Workspace detail card's branch row opens
   the same branch picker the composer has today.
 - **The still art:** which frame the scene rests on behind a Session, and the
@@ -415,10 +426,10 @@ to pictures of today's fixtures and stays on today's shell until step 5.
 ## Next step
 
 Steps 1, 3 (but the measurement) and 4a–4d are on `main` behind the switch
-(`ab45663f`, `5bf3e561`, `1dd8640c`, `e9f61856`, `b6b8fef4`). Next is step 2,
-starting with New session's headline (the Project and the branch move out of
-the composer there), then the branch row on the Workspace card, the states the
-fixtures skip, the rail's fillers and the themes. On the owner's word: a look at
+(`ab45663f`, `5bf3e561`, `1dd8640c`, `e9f61856`, `b6b8fef4`). Step 2 is under
+way: New session's headline is drawn and waits for the owner (its wiring, in
+4b, follows the approval). Next are the branch row on the Workspace card, the
+states the fixtures skip, the rail's fillers and the themes. On the owner's word: a look at
 a floating build (`VITE_SPHYRNA_FRAME=floating pnpm dev`) and the measurement
 of step 3. The native cases and parity pairs read today's shell until step 5,
 so a floating build is checked by the component tests

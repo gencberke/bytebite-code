@@ -98,9 +98,11 @@ export function ScreenTurnChangesLine() {
 /**
  * The New session canvas on the shell's backdrop: it draws no scene of its own, and the shell's
  * scene keeps quiet around its greeting and composer, and moves, as the canvas's own scene does today.
+ * The headline names the place and the branch and opens their pickers; the one-card composer
+ * below holds no location controls (pending, GEN-290).
  */
 export function NewSessionOnBackdrop(props: NewSessionDemoProps) {
-  return <NewSessionDemo {...props} backdrop={(quiet) => <ShellSceneQuiet quiet={quiet} />} />
+  return <NewSessionDemo floating {...props} backdrop={(quiet) => <ShellSceneQuiet quiet={quiet} />} />
 }
 
 /** Two settled Turns with the approved AppShell fixtures' content, in the floating layout's plain flow. */

@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/class-names'
+import { HeadlineLink } from './headline-link'
 import type { LaunchLocationView } from './new-session-view'
 
 type ProjectPickerProps = {
@@ -28,6 +29,19 @@ type ProjectPickerProps = {
   /** Fixtures only: render open and stay open when focus moves. */
   defaultOpen?: boolean
   managed?: boolean
+  /**
+   * `headline`: the place as a word of New session's headline (floating layout, pending GEN-290),
+   * its list opening below it. `control` by default: the composer's outline button.
+   */
+  appearance?: 'control' | 'headline'
+}
+
+/** The place as the headline names it: the Project, the folder's own name, or what is still to choose. */
+function headlinePlace(location: LaunchLocationView) {
+  if (location.kind === 'project') return { label: location.project.name }
+  if (location.managed) return { label: 'without a project' }
+  if (!location.path) return { label: 'Choose a folder' }
+  return { label: location.path.split(/[\\/]/).filter(Boolean).at(-1) ?? location.path, title: location.path }
 }
 
 /** Where the new session works: one of the projects, or a plain folder. */
@@ -40,10 +54,12 @@ export function ProjectPicker({
   recentFolders = [],
   onRecentFolder,
   defaultOpen,
-  managed = false
+  managed = false,
+  appearance = 'control'
 }: ProjectPickerProps) {
   const [open, setOpen] = useState(defaultOpen ?? false)
   const selectedId = location.kind === 'project' ? location.project.id : undefined
+  const headline = headlinePlace(location)
   const choose = (action: () => void) => {
     action()
     setOpen(false)
@@ -52,20 +68,24 @@ export function ProjectPicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="max-w-56" aria-label="Project">
-          <FolderIcon />
-          <span className="truncate">
-            {location.kind === 'project'
-              ? location.project.name
-              : location.managed
-                ? 'Without a project'
-                : location.path || 'Choose a folder'}
-          </span>
-          <ChevronDownMdIcon className="text-muted-foreground" />
-        </Button>
+        {appearance === 'headline' ? (
+          <HeadlineLink title={headline.title ?? headline.label}>{headline.label}</HeadlineLink>
+        ) : (
+          <Button variant="outline" size="sm" className="max-w-56" aria-label="Project">
+            <FolderIcon />
+            <span className="truncate">
+              {location.kind === 'project'
+                ? location.project.name
+                : location.managed
+                  ? 'Without a project'
+                  : location.path || 'Choose a folder'}
+            </span>
+            <ChevronDownMdIcon className="text-muted-foreground" />
+          </Button>
+        )}
       </PopoverTrigger>
       <PopoverContent
-        align="start"
+        align={appearance === 'headline' ? 'center' : 'start'}
         className="w-72 p-0"
         onFocusOutside={defaultOpen ? (event) => event.preventDefault() : undefined}
       >

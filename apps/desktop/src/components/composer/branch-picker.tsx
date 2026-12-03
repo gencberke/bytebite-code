@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle
 } from '@/components/ui/dialog'
+import { HeadlineLink } from '@/components/new-session/headline-link'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
@@ -35,6 +36,11 @@ type BranchPickerProps = {
   /** Fixtures only: a typed search, and an open picker that stays open when focus moves. */
   defaultQuery?: string
   pinned?: boolean
+  /**
+   * `headline`: the branch as a word of New session's headline (floating layout, pending GEN-290),
+   * its list opening below it. `label` by default: the checkout label under the composer.
+   */
+  appearance?: 'label' | 'headline'
 }
 
 function checkoutTitle(checkout: ComposerCheckoutView) {
@@ -61,25 +67,38 @@ export function BranchPicker({
   confirmation,
   onConfirm,
   defaultQuery,
-  pinned
+  pinned,
+  appearance = 'label'
 }: BranchPickerProps) {
   const trigger = useRef<HTMLButtonElement>(null)
   const Icon = checkout.isWorktree ? FolderGit2Icon : BranchIcon
   const disabled = disabledReason !== undefined
+  const headline = appearance === 'headline'
   const label = (
     <PopoverTrigger asChild>
-      <Button
-        ref={trigger}
-        variant="ghost"
-        size="xs"
-        data-slot="composer-checkout"
-        title={disabled ? undefined : checkoutTitle(checkout)}
-        aria-disabled={disabled || undefined}
-        className={cn('min-w-0 max-w-44', disabled && 'opacity-50 hover:bg-transparent active:scale-100')}
-      >
-        <Icon />
-        <span className="truncate">{checkout.label}</span>
-      </Button>
+      {headline ? (
+        <HeadlineLink
+          ref={trigger}
+          title={disabled ? undefined : checkoutTitle(checkout)}
+          aria-disabled={disabled || undefined}
+          className={cn('max-w-48', disabled && 'cursor-default no-underline')}
+        >
+          {checkout.label}
+        </HeadlineLink>
+      ) : (
+        <Button
+          ref={trigger}
+          variant="ghost"
+          size="xs"
+          data-slot="composer-checkout"
+          title={disabled ? undefined : checkoutTitle(checkout)}
+          aria-disabled={disabled || undefined}
+          className={cn('min-w-0 max-w-44', disabled && 'opacity-50 hover:bg-transparent active:scale-100')}
+        >
+          <Icon />
+          <span className="truncate">{checkout.label}</span>
+        </Button>
+      )}
     </PopoverTrigger>
   )
   return (
@@ -94,8 +113,8 @@ export function BranchPicker({
           label
         )}
         <PopoverContent
-          side="top"
-          align="start"
+          side={headline ? 'bottom' : 'top'}
+          align={headline ? 'center' : 'start'}
           className="w-72 p-0"
           onFocusOutside={pinned ? (event) => event.preventDefault() : undefined}
         >
@@ -123,7 +142,8 @@ export function BranchPicker({
               <DialogTitle>Switch to {confirmation.branch}?</DialogTitle>
               <DialogDescription>
                 {confirmation.workingSessions.length === 1 ? 'This session is' : 'These sessions are'} working in the
-                same folder. Switching changes the branch under {confirmation.workingSessions.length === 1 ? 'it' : 'them'}.
+                same folder. Switching changes the branch under{' '}
+                {confirmation.workingSessions.length === 1 ? 'it' : 'them'}.
               </DialogDescription>
             </DialogHeader>
             <ul className="surface-inset flex flex-col gap-1 px-3 py-2 text-row">

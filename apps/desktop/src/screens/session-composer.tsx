@@ -167,6 +167,7 @@ export function ComposerPane({
       <ModelOptionsPicker
         provider={providerMark(provider)}
         harness={harness}
+        align={floatingCard ? 'start' : 'end'}
         models={models}
         modelId={selection?.model ?? ''}
         effort={
