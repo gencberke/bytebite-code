@@ -10,7 +10,8 @@ type SampleId = keyof typeof sessions
 const view = (id: string): SessionTabView => {
   if (id === draftTab) return { id, title: 'New session', draft: true }
   const session = sessions[id as SampleId]
-  return { id, title: session.title, provider: session.provider }
+  const { title, provider, state, unread, timeLabel } = session
+  return { id, title, provider, activity: { state, unread, timeLabel } }
 }
 
 const noop = () => {}

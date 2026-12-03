@@ -57,7 +57,7 @@ export function SidebarPane({
   )
 }
 
-/** The window bar's tabs; titles and menus follow the listed Sessions. */
+/** The window bar's tabs; titles, states and menus follow the listed Sessions. */
 export function TabsPane({
   controller,
   tabs,
@@ -67,12 +67,16 @@ export function TabsPane({
   tabs: ReturnType<typeof useSessionTabs>
   sessionActions: (row: SessionSummary) => SessionMenuActions
 }) {
-  const sessions = useSyncExternalStore(controller.sidebar.subscribe, () => controller.sidebar.read().sessions)
+  const { sessions, readAtMs } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
+  const source = controller.source.backgroundTasks
+  const backgroundTaskSessions = useSyncExternalStore(source?.subscribe ?? subscribeToNothing, () =>
+    source?.backgroundTaskSessions()
+  )
   const archived = useSyncExternalStore(controller.selectedSession.subscribe, () => {
     const summary = controller.selectedSession.read().control?.summary
     return summary?.archive ? summary : undefined
   })
-  const { tabs: views, rows } = sessionTabs(tabs.ids, sessions, archived)
+  const { tabs: views, rows } = sessionTabs(tabs.ids, sessions, archived, { backgroundTaskSessions, readAtMs })
   return (
     <SessionTabStrip
       tabs={views}

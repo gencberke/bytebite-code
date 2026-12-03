@@ -89,9 +89,17 @@ export function modelLabeller(setup: DraftState | null | undefined) {
   return (model: string) => models.find((candidate) => candidate.id === model)?.label ?? model
 }
 
-/** The window bar's tabs and their menu rows, without sorting or indexing closed Sessions. */
-/** `archived` is an archived Session open to read: its tab keeps its title but offers no menu. */
-export function sessionTabs(ids: string[], sessions: SessionSummary[], archived?: SessionSummary) {
+/**
+ * The window bar's tabs and their menu rows, without sorting or indexing closed Sessions. A tab
+ * carries its Session's state as the sidebar row works it out. `archived` is an archived Session
+ * open to read: its tab keeps its title but offers no menu.
+ */
+export function sessionTabs(
+  ids: string[],
+  sessions: SessionSummary[],
+  archived?: SessionSummary,
+  sidebar: { backgroundTaskSessions?: ReadonlySet<string>; readAtMs?: Readonly<Record<string, number>> } = {}
+) {
   const remaining = new Set(ids)
   remaining.delete(draftTab)
   const rows = new Map<string, SessionSummary>()
@@ -105,10 +113,13 @@ export function sessionTabs(ids: string[], sessions: SessionSummary[], archived?
   const tabs = ids.map((id): SessionTabView => {
     if (id === draftTab) return { id, title: draftTabTitle, draft: true }
     const session = rows.get(id) ?? (archived?.id === id ? archived : undefined)
+    if (!session) return { id, title: unknownSessionTabTitle }
+    const { state, unread, lastActivityAtMs } = sessionRow(session, sidebar.backgroundTaskSessions?.has(id))
     return {
       id,
-      title: session?.title ?? unknownSessionTabTitle,
-      provider: session ? providerMark(session.provider) : undefined
+      title: session.title,
+      provider: providerMark(session.provider),
+      activity: { state, unread, lastActivityAtMs, readAtMs: sidebar.readAtMs?.[id] }
     }
   })
   return { tabs, rows }

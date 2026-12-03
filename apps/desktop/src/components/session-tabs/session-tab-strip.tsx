@@ -1,11 +1,13 @@
 import { ChatIcon, ComposeEditSquareIcon, DotsHorizontalIcon, PlusIcon, XIcon } from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
-import type { ProviderView } from '@/components/session-list/session-list-view'
+import { useShownState, type SessionActivity } from '@/components/session-list/session-activity-time'
+import type { ProviderView, SessionState } from '@/components/session-list/session-list-view'
 import {
   SessionDropdownMenuItems,
   type SessionMenuActions,
   type SessionMenuView
 } from '@/components/session-list/session-menu'
+import { SessionStateIcon } from '@/components/session-list/session-state-icon'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
@@ -18,6 +20,8 @@ export type SessionTabView = {
   draft?: boolean
   /** The Session's provider, whose mark leads the tab. */
   provider?: ProviderView
+  /** The Session's state, shown at the tab's end as its sidebar row shows it. */
+  activity?: { state: SessionState; unread: boolean } & SessionActivity
 }
 
 type SessionTabStripProps = {
@@ -33,12 +37,28 @@ type SessionTabStripProps = {
   openMenuId?: string
 }
 
+/** Shown with a pointer while the tab is hovered, keyboard-focused or has its menu open. */
+const revealed =
+  'can-hover:group-hover/tab:opacity-100 can-hover:group-has-[:focus-visible]/tab:opacity-100 can-hover:group-has-data-[state=open]/tab:opacity-100'
+
+/** The tab's state at its end, as the sidebar row shows it; the buttons take its place when they show. */
+function TabState({ activity }: { activity: NonNullable<SessionTabView['activity']> }) {
+  const state = useShownState(activity)
+  return (
+    <SessionStateIcon
+      state={state}
+      className="can-hover:group-hover/tab:hidden can-hover:group-has-[:focus-visible]/tab:hidden can-hover:group-has-data-[state=open]/tab:hidden"
+    />
+  )
+}
+
 /**
  * The open Sessions along the window bar, after Capy's window tabs: one strip, on the chrome
- * above the panel. A tab names its Session after its provider's mark; state stays in the sidebar.
- * Its close button appears on hover, on focus and on the current tab; a Session's "···" beside it
- * appears on hover and focus only (owner, 2026-11-20). The last tab, when it is the draft, has
- * nothing to close.
+ * above the panel. A tab names its Session after its provider's mark, its title fading at its end
+ * as a sidebar row's does, and ends with the Session's state as the row's icon. With a pointer,
+ * the close button and a Session's "···" show only while the tab is hovered, keyboard-focused or
+ * its menu is open, in the state's place (owner, 2026-12-03). The last tab, when it is the draft,
+ * has nothing to close.
  */
 export function SessionTabStrip({
   tabs,
@@ -82,16 +102,12 @@ export function SessionTabStrip({
               className={cn(
                 'h-full gap-2 pr-2 pl-2 text-row',
                 // Room for the buttons only where they show: always without a pointer, otherwise
-                // the close button's on the current tab and both on a hovered, focused or open one.
+                // while the tab is hovered, keyboard-focused or has its menu open.
                 !lone &&
                   !actions &&
-                  'pr-8 can-hover:pr-2 can-hover:group-hover/tab:pr-8 can-hover:group-focus-within/tab:pr-8 can-hover:group-data-[current=true]/tab:pr-8',
+                  'pr-8 can-hover:pr-2 can-hover:group-hover/tab:pr-8 can-hover:group-has-[:focus-visible]/tab:pr-8',
                 actions &&
-                  current &&
-                  'pr-12 can-hover:pr-8 can-hover:group-hover/tab:pr-12 can-hover:group-focus-within/tab:pr-12 can-hover:group-has-data-[state=open]/tab:pr-12',
-                actions &&
-                  !current &&
-                  'pr-12 can-hover:pr-2 can-hover:group-hover/tab:pr-12 can-hover:group-focus-within/tab:pr-12 can-hover:group-has-data-[state=open]/tab:pr-12'
+                  'pr-12 can-hover:pr-2 can-hover:group-hover/tab:pr-12 can-hover:group-has-[:focus-visible]/tab:pr-12 can-hover:group-has-data-[state=open]/tab:pr-12'
               )}
             >
               {tab.provider?.mark ? (
@@ -99,7 +115,8 @@ export function SessionTabStrip({
               ) : (
                 <Icon className="size-4 shrink-0" />
               )}
-              <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+              <span className="min-w-0 flex-1 text-fade">{tab.title}</span>
+              {tab.activity ? <TabState activity={tab.activity} /> : null}
             </RowButton>
             {actions ? (
               <DropdownMenu modal={false} defaultOpen={openMenuId === tab.id}>
@@ -108,7 +125,7 @@ export function SessionTabStrip({
                     size="2xs"
                     label={`Session actions: ${tab.title}`}
                     tooltip="Session actions"
-                    className="absolute right-7 can-hover:opacity-0 can-hover:group-hover/tab:opacity-100 can-hover:group-focus-within/tab:opacity-100 data-[state=open]:opacity-100"
+                    className={cn('absolute right-7 can-hover:opacity-0', revealed)}
                   >
                     <DotsHorizontalIcon />
                   </IconButton>
@@ -128,7 +145,7 @@ export function SessionTabStrip({
                 label={`Close ${tab.title}`}
                 tooltip="Close tab"
                 onClick={() => onClose(tab.id)}
-                className="absolute right-1 can-hover:opacity-0 can-hover:group-hover/tab:opacity-100 can-hover:group-focus-within/tab:opacity-100 can-hover:group-data-[current=true]/tab:opacity-100 can-hover:group-has-data-[state=open]/tab:opacity-100"
+                className={cn('absolute right-1 can-hover:opacity-0', revealed)}
               >
                 <XIcon />
               </IconButton>

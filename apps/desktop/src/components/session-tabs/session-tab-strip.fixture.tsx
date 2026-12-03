@@ -10,6 +10,10 @@ function Bar({ children }: { children: ReactNode }) {
   )
 }
 
+/**
+ * Owner (2026-12-03): each tab ends with its Session's state as the sidebar row's icon, and its
+ * title fades at its end. Close and "···" take the state's place on hover and keyboard focus only.
+ */
 export const openSessions = defineFixture({
   width: 900,
   render: () => (
