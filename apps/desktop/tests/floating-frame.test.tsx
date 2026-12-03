@@ -241,3 +241,38 @@ test('the floating frame: the conversation reads on the art and the composer is 
     await screen.close()
   }
 })
+
+test('the floating frame: the detail cards sit beside the conversation and give way to the side panel', async () => {
+  const screen = await mountFloatingScreen((engine) => {
+    engine.addSession('ledger', { summary: { title: 'Ledger retries', workspace: '/work/ledger' } })
+  })
+  const { document, act, button } = screen
+  const detail = () => document.querySelector<HTMLElement>('[data-slot="floating-detail"]')
+  const panel = () => document.querySelector<HTMLElement>('[data-slot="floating-side-panel"]')
+  try {
+    await act(() => document.querySelector<HTMLElement>('[data-session-row-id="ledger"] [role="button"]')!.click())
+    assert.ok(detail()?.querySelector('[data-slot="session-detail"]'), 'the Session details show as cards')
+    assert.match(detail()!.textContent ?? '', /ledger/, 'the Workspace card names the folder')
+    assert.equal(
+      document.querySelector('button[aria-label^="Session details"]'),
+      null,
+      "the window bar's popover gives way to the column's toggle"
+    )
+
+    await act(() => button('Hide session details').click())
+    assert.equal(detail(), null)
+    await act(() => button('Show session details').click())
+    assert.ok(detail(), 'the details come back')
+
+    // The side panel takes the column's place; the details toggle brings them back in its stead.
+    await act(() => button('Show side panel').click())
+    assert.ok(panel(), 'the side panel shows')
+    assert.equal(detail(), null, 'the side panel replaces the detail column')
+    assert.equal(button('Show session details').getAttribute('aria-pressed'), 'false')
+    await act(() => button('Show session details').click())
+    assert.equal(panel(), null, 'the side panel closes')
+    assert.ok(detail(), 'the details show again')
+  } finally {
+    await screen.close()
+  }
+})

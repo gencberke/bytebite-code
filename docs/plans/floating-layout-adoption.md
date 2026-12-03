@@ -249,6 +249,16 @@ and the end gap against the taller card are still to check in the real window.
 **4c. Detail cards and side panel** (`screens/session-inspector-pane.tsx`,
 `session-inspector-mapping.ts`, `side-panel-pane.tsx`)
 
+Done 2026-12-03 behind the switch. `SessionInspectorPane` has a `column` layout
+that draws `SessionDetail` from `sessionDetailView` (the popover's view, the
+work mode and the worktree mark); the column shows while the side panel is
+closed and takes over the popover's role of loading context and changes and of
+routing "show task". The window bar's details button is `DetailToggle`; pressed
+while the side panel shows, it closes the panel. The popover stays in today's
+frame only (open point 5 taken: retired in the floating frame). The branch row
+does not open the branch picker yet: it is drawn as a plain row and waits for
+step 2's drawing.
+
 - Feed `SessionDetail` from `sessionInspectorView`, adding `mode` (from the
   work-control catalog the composer already reads) and `worktree` (from the
   checkout). No Child sessions card until the engine has the data.

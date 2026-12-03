@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { SessionController } from '@/app/session-controller'
 import { useWindowFrame } from '@/app/window-frame'
 import { AppShell } from '@/components/app-shell/app-shell'
-import { FloatingShell } from '@/components/app-shell/floating-shell'
+import { DetailToggle, FloatingShell } from '@/components/app-shell/floating-shell'
 import { NavigationButtons } from '@/components/app-shell/navigation-buttons'
 import { useNavigationHistory } from '@/components/app-shell/navigation-history'
 import { useShortcuts } from '@/lib/use-shortcuts'
@@ -124,7 +124,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
   })
   const [inspectorSession, setInspectorSession] = useState<string>()
   const [taskRequest, setTaskRequest] = useState<TaskNavigation>()
-  const inspectorOpen = !!selected && inspectorSession === selected
+  // The floating frame shows the Session's details as a column of cards beside the conversation
+  // while the side panel is closed; it takes over the popover's role of loading what they show.
+  const floatingFrame = windowFrame === 'floating'
+  const [detailOpen, setDetailOpen] = useState(true)
+  const sidePanelShown = !!selected && sidePanel.open && !!(workspaceChanges || workspaceFiles)
+  const detailShown = floatingFrame && !!selected && detailOpen && !sidePanelShown
+  const inspectorOpen = floatingFrame ? detailShown : !!selected && inspectorSession === selected
   const backgroundTasks = controller.source.backgroundTasks
   useEffect(() => {
     setInspectorSession(undefined)
@@ -293,31 +299,42 @@ export function SessionScreen({ controller }: { controller: SessionController })
         onWatch={controller.source.providers.watchUsageLimits ? controller.watchUsageLimits : undefined}
       />
     ) : null
+  const showTask = (task: TaskNavigation) =>
+    setTaskRequest({
+      ...task,
+      finish(disclosure) {
+        setTaskRequest(undefined)
+        task.finish(disclosure)
+      }
+    })
   const titlebarActions = (
     <SessionActions
       inspector={
-        selected && (
-          <SessionInspectorPane
-            key={selected}
-            controller={controller}
-            selected={selected}
-            modelLabelFor={modelLabelFor}
-            open={inspectorOpen}
+        selected && floatingFrame ? (
+          <DetailToggle
+            open={detailShown}
             onOpenChange={(open) => {
-              setTaskRequest(undefined)
-              setInspectorSession(open ? selected : undefined)
+              // While the side panel has the column's place, the toggle brings the details back.
+              if (open && sidePanelShown) sidePanel.close()
+              setDetailOpen(open)
             }}
-            onShowTask={(task) =>
-              setTaskRequest({
-                ...task,
-                finish(disclosure) {
-                  setTaskRequest(undefined)
-                  task.finish(disclosure)
-                }
-              })
-            }
-            onOpenChanges={onOpenChanges}
           />
+        ) : (
+          selected && (
+            <SessionInspectorPane
+              key={selected}
+              controller={controller}
+              selected={selected}
+              modelLabelFor={modelLabelFor}
+              open={inspectorOpen}
+              onOpenChange={(open) => {
+                setTaskRequest(undefined)
+                setInspectorSession(open ? selected : undefined)
+              }}
+              onShowTask={showTask}
+              onOpenChanges={onOpenChanges}
+            />
+          )
         )
       }
       sidePanelOpen={sidePanel.open}
@@ -442,6 +459,21 @@ export function SessionScreen({ controller }: { controller: SessionController })
             }
             titlePlacement={tabbed ? 'conversation' : 'window'}
             titlebarActions={titlebarActions}
+            detail={
+              detailShown && selected ? (
+                <SessionInspectorPane
+                  key={selected}
+                  layout="column"
+                  controller={controller}
+                  selected={selected}
+                  modelLabelFor={modelLabelFor}
+                  open
+                  onOpenChange={setDetailOpen}
+                  onShowTask={showTask}
+                  onOpenChanges={onOpenChanges}
+                />
+              ) : undefined
+            }
             sidePanel={sidePanelPane}
           >
             {content}
