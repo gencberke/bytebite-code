@@ -220,3 +220,24 @@ test('the floating frame: the sidebar card, the window bar title and tabs follow
     await screen.close()
   }
 })
+
+test('the floating frame: the conversation reads on the art and the composer is one card', async () => {
+  const screen = await mountFloatingScreen((engine) => {
+    engine.addSession('ledger', { summary: { title: 'Ledger retries', workspace: '/work/ledger' } })
+  })
+  const { document, act } = screen
+  try {
+    // New session keeps its Project picker until its headline is drawn (GEN-290, step 2).
+    assert.ok(document.querySelector('button[aria-label="Project"]'), 'New session offers the Project choice')
+    assert.equal(document.querySelector('[data-slot="floating-composer"]'), null)
+
+    await act(() => document.querySelector<HTMLElement>('[data-session-row-id="ledger"] [role="button"]')!.click())
+    const flow = document.querySelector('[data-slot="plain-flow"]')
+    assert.ok(flow?.querySelector('[data-turn-id]'), 'the Turns read in the plain flow')
+    const card = document.querySelector('[data-slot="floating-composer"]')
+    assert.ok(card?.querySelector('textarea[aria-label="Message"]'), 'the draft is in the composer card')
+    assert.equal(card!.querySelector('[data-slot="composer-project"]'), null, 'the card does not repeat the folder')
+  } finally {
+    await screen.close()
+  }
+})

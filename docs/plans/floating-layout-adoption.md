@@ -226,6 +226,14 @@ step 5.
 **4b. Conversation and composer** (`screens/open-session-timeline.tsx`,
 `open-session-dock.tsx`, `session-composer.tsx`, `session-launch.tsx`)
 
+Done 2026-12-03 behind the switch for the open Session: the Turns sit in
+`PlainFlow` (the notices stay outside it, at the timeline's usual gap), the dock
+in `FloatingDock`, and `ComposerPane` draws `FloatingComposer` with the same
+pickers, the work mode as its glyph. New session keeps today's composer with
+its Project and branch pickers until its headline is drawn and approved in step
+2; the floating composer has no place for them. Jump to latest, the history fade
+and the end gap against the taller card are still to check in the real window.
+
 - Wrap the Turns in `PlainFlow` and the dock in `FloatingDock`. Decide with the
   design whether notices sit inside the flow.
 - `ComposerPane` gains the floating arrangement: the same `RuntimeModePicker`
