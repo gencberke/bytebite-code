@@ -1,0 +1,102 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { JSDOM } from 'jsdom'
+
+// ⌘↑ and ⌘↓ (Ctrl off macOS) choose the previous and next Session. While a draft is written they
+// moved the selection in the sidebar instead of the caret to the draft's start or end.
+test('⌘↑ and ⌘↓ move the caret in a written draft and change the Session from an empty one', async () => {
+  const dom = new JSDOM('<!doctype html><div id="composer-root"></div>', { url: 'http://localhost/' })
+  const window = dom.window
+  const globals = new Map<string, unknown>([
+    ['window', window],
+    ['document', window.document],
+    ['navigator', window.navigator],
+    ['HTMLElement', window.HTMLElement],
+    ['CustomEvent', window.CustomEvent],
+    ['getComputedStyle', window.getComputedStyle.bind(window)],
+    ['MutationObserver', window.MutationObserver],
+    ['Element', window.Element],
+    ['Node', window.Node],
+    ['DOMRect', window.DOMRect],
+    ['requestAnimationFrame', () => 0],
+    ['cancelAnimationFrame', () => {}],
+    [
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    ],
+    ['IS_REACT_ACT_ENVIRONMENT', true]
+  ])
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of globals) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+
+  try {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { Composer } = await import('../src/components/composer/composer')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { useShortcuts } = await import('../src/lib/use-shortcuts')
+    const { isMacPlatform } = await import('../src/lib/platform-keys')
+
+    const moves: string[] = []
+    function SessionShortcuts() {
+      useShortcuts({ 'previous-session': () => moves.push('previous'), 'next-session': () => moves.push('next') })
+      return null
+    }
+    const container = document.getElementById('composer-root')!
+    const root = createRoot(container)
+    const render = (draft: string) =>
+      React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <SessionShortcuts />
+            <Composer
+              draft={draft}
+              turn="idle"
+              sendMode="send"
+              onDraftChange={() => {}}
+              onSend={() => {}}
+              onStop={() => {}}
+            />
+          </TooltipProvider>
+        )
+      )
+    const press = (key: 'ArrowUp' | 'ArrowDown') => {
+      const event = new window.KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+        metaKey: isMacPlatform,
+        ctrlKey: !isMacPlatform
+      })
+      container.querySelector('textarea')!.dispatchEvent(event)
+      return event
+    }
+
+    try {
+      await render('First line\nsecond line')
+      const up = press('ArrowUp')
+      const down = press('ArrowDown')
+      assert.deepEqual(moves, [], 'a written draft keeps the keys')
+      assert.equal(up.defaultPrevented || down.defaultPrevented, false, 'the field moves its caret itself')
+
+      await render('')
+      press('ArrowUp')
+      press('ArrowDown')
+      assert.deepEqual(moves, ['previous', 'next'], 'an empty draft leaves them to the Session list')
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  } finally {
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else delete (globalThis as Record<string, unknown>)[name]
+    }
+  }
+})

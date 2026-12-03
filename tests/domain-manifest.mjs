@@ -297,6 +297,7 @@ export const DOMAINS = [
       'apps/desktop/tests/composer-pending-send.test.tsx',
       'apps/desktop/tests/composer-receipts.test.tsx',
       'apps/desktop/tests/composer-working.test.tsx',
+      'apps/desktop/tests/composer-caret-keys.test.tsx',
       'apps/desktop/tests/harness-rail.test.tsx',
       'apps/desktop/tests/activity-clock-cadence.test.tsx'
     ],

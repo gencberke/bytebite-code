@@ -22,6 +22,8 @@ type Chord = {
   glyph: string
   mod?: boolean
   shift?: boolean
+  /** A text field holding text keeps the key for its caret, as ⌘↑ and ⌘↓ move it to the text's start and end. */
+  yieldsToText?: boolean
 }
 
 export const shortcuts: Record<ShortcutId, { title: string; chord: Chord }> = {
@@ -30,8 +32,11 @@ export const shortcuts: Record<ShortcutId, { title: string; chord: Chord }> = {
   'toggle-sidebar': { title: 'Toggle sidebar', chord: { key: 'b', glyph: 'B', mod: true } },
   'open-settings': { title: 'Settings', chord: { key: ',', glyph: ',', mod: true } },
   'toggle-changes': { title: 'Toggle changes', chord: { key: 'd', glyph: 'D', mod: true, shift: true } },
-  'previous-session': { title: 'Previous session', chord: { key: 'ArrowUp', glyph: '↑', mod: true } },
-  'next-session': { title: 'Next session', chord: { key: 'ArrowDown', glyph: '↓', mod: true } },
+  'previous-session': {
+    title: 'Previous session',
+    chord: { key: 'ArrowUp', glyph: '↑', mod: true, yieldsToText: true }
+  },
+  'next-session': { title: 'Next session', chord: { key: 'ArrowDown', glyph: '↓', mod: true, yieldsToText: true } },
   'navigate-back': { title: 'Back', chord: { key: '[', glyph: '[', mod: true } },
   'navigate-forward': { title: 'Forward', chord: { key: ']', glyph: ']', mod: true } },
   'projects-view': { title: 'Projects view', chord: { key: '1', glyph: '1', mod: true } },
@@ -55,10 +60,29 @@ export function shortcutKeys(id: ShortcutId): string[] {
   return [mod && 'Ctrl', shift && 'Shift', name].filter((part): part is string => Boolean(part))
 }
 
-type KeyEventLike = { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean }
+type KeyEventLike = {
+  key: string
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  target?: EventTarget | null
+}
+
+const textInputTypes = new Set(['text', 'search', 'url', 'email', 'tel', 'password'])
+
+/** Whether the key goes to a text field that holds text: the draft being written, a name being edited. */
+function holdsText(target: EventTarget | null | undefined): boolean {
+  const element = target as (HTMLElement & { value?: string; type?: string }) | null | undefined
+  if (!element?.tagName) return false
+  if (element.tagName === 'TEXTAREA') return !!element.value
+  if (element.tagName === 'INPUT') return textInputTypes.has(element.type ?? '') && !!element.value
+  return element.isContentEditable && !!element.textContent
+}
 
 export function matchesShortcut(event: KeyEventLike, id: ShortcutId): boolean {
-  const { key, mod = false, shift = false } = shortcuts[id].chord
+  const { key, mod = false, shift = false, yieldsToText = false } = shortcuts[id].chord
+  if (yieldsToText && holdsText(event.target)) return false
   return (
     event.key.toLowerCase() === key.toLowerCase() &&
     hasModKey(event) === mod &&
