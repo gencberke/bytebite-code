@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useSyncExternalStore, type ReactNode } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { SessionsColumn } from '@/components/app-shell/sidebar-list-column'
 import {
@@ -11,8 +11,10 @@ import {
 import { WindowTitle } from '@/components/app-shell/window-title'
 import { SessionTabStrip } from '@/components/session-tabs/session-tab-strip'
 import type { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
+import { ArchivedSessionList } from '@/components/session-list/archived-session-list'
 import type { SessionMenuActions } from '@/components/session-list/session-menu'
 import type { SessionSummary } from '@/generated/contracts'
+import { archivedSessionsView } from './session-archive-mapping'
 import { SessionList, SessionSidebar } from './session-sidebar'
 import { subscribeToNothing } from './session-background-tasks'
 import { sessionTabs } from './session-list-mapping'
@@ -77,12 +79,42 @@ export function SidebarListPane({ controller, ...props }: SidebarPaneProps) {
   const preferences = useSidebarPreferences(controller)
   const view = preferences?.view ?? 'projects'
   const checkouts = useSessionCheckouts(controller, view === 'activity')
+  const archive = controller.source.sessionArchive
+  const archivedCount = useSyncExternalStore(archive?.subscribeArchived ?? subscribeToNothing, () =>
+    archive?.readArchivedCount()
+  )
+  const archivedList = useSyncExternalStore(archive?.subscribeArchived ?? subscribeToNothing, () =>
+    archive?.readArchived()
+  )
+  // The sidebar holds the archived list while it shows, as Settings does.
+  const holdArchived = useCallback(() => {
+    archive?.openArchived()
+    return () => archive?.closeArchived()
+  }, [archive])
   return (
     <SessionsColumn
       view={view}
       count={sessions.length}
       newSessionCurrent={!props.selected}
       onNewSession={() => props.onNew()}
+      archived={
+        archive && archivedList
+          ? {
+              count: archivedCount,
+              watchCount: archive.watchArchivedCount,
+              list: (
+                <ArchivedSessionList
+                  view={archivedSessionsView(archivedList, Date.now())}
+                  watch={holdArchived}
+                  onOpen={(id) => void controller.openArchived(id)}
+                  onRestore={(id) => void archive.restore(id)}
+                  onRetry={archive.retryArchived}
+                  onShowMore={archive.loadMoreArchived}
+                />
+              )
+            }
+          : undefined
+      }
     >
       <SessionList
         view={view}

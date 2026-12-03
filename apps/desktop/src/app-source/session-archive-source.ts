@@ -24,10 +24,18 @@ export interface SessionArchiveSource {
   /** Restores a Session; the list and the receipt both record the outcome. */
   restore(sessionId: string): Promise<CommandReceipt>
   readArchived(): ArchivedSessionsState
+  /** Tells about changes to the list and to the count. */
   subscribeArchived(listener: () => void): () => void
-  /** Reads the first page and follows membership changes until `closeArchived`. */
+  /**
+   * Reads the first page and follows membership changes until `closeArchived`. Each open needs its
+   * close: Settings and the sidebar may hold the list at once.
+   */
   openArchived(): void
   closeArchived(): void
+  /** How many Sessions are archived; undefined until read, and kept while a reread fails. */
+  readArchivedCount(): number | undefined
+  /** Reads the count and keeps it current while held (archive, restore, delete); returns the release. */
+  watchArchivedCount(): () => void
   loadMoreArchived(): void
   retryArchived(): void
 }

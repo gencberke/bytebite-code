@@ -582,7 +582,8 @@ export class ScriptedEngine implements EngineTransport {
             archivedAtMs: session.archive!.archivedAtMs,
             reason: session.archive!.reason
           })),
-          nextCursor: end < rows.length ? String(end) : null
+          nextCursor: end < rows.length ? String(end) : null,
+          total: rows.length
         }
       }
       default:

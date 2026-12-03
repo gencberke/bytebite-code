@@ -64,6 +64,12 @@ export class RealSessionArchive implements SessionArchiveSource {
   private rereadAgain = false
   /** The read whose failure the list shows, so Retry repeats that read: the first page or a reread, or Show more. */
   private failedRead?: 'reread' | 'loadMore'
+  /** How many hold the list open (Settings and the sidebar may at once). */
+  private openers = 0
+  private count?: number
+  private countWatchers = 0
+  private countReading = false
+  private countAgain = false
   private readonly listeners = new Set<() => void>()
 
   constructor(transport: SessionArchiveTransport, commandId: () => string) {
@@ -92,6 +98,8 @@ export class RealSessionArchive implements SessionArchiveSource {
         error: errorText(error, 'The Session could not be restored.')
       }
     }
+    // A restore from the Session's own composer happens while the list is closed too.
+    if (receipt.accepted) this.rereadCount()
     if (this.list.status !== 'closed') {
       const restoring = new Set(this.list.restoring)
       restoring.delete(sessionId)
@@ -134,12 +142,29 @@ export class RealSessionArchive implements SessionArchiveSource {
   }
 
   openArchived = () => {
+    this.openers++
     if (this.list.status !== 'closed') return
     this.publish({ status: 'loading' })
     this.scheduleReread()
   }
 
   closeArchived = () => {
+    this.openers = Math.max(0, this.openers - 1)
+    if (!this.openers) this.reset()
+  }
+
+  readArchivedCount = () => this.count
+
+  watchArchivedCount = () => {
+    if (this.countWatchers++ === 0) this.rereadCount()
+    let held = true
+    return () => {
+      if (held) this.countWatchers--
+      held = false
+    }
+  }
+
+  private reset() {
     this.generation++
     this.activeReader = null
     this.rereadAgain = false
@@ -185,8 +210,10 @@ export class RealSessionArchive implements SessionArchiveSource {
 
   /** Membership changes: a newly archived Session rereads the list; a restored or deleted one leaves it. */
   event(event: EngineEvent) {
-    if (this.list.status === 'closed') return
     const update = event.update
+    // Restores go through `restore` and recount there; an archive or a deletion may change the count.
+    if (update.kind === 'sessionArchived' || update.kind === 'sessionRemoved') this.rereadCount()
+    if (this.list.status === 'closed') return
     if (update.kind === 'sessionArchived') {
       if (!this.list.sessions.some((session) => session.sessionId === update.sessionId)) this.scheduleReread()
     } else if (update.kind === 'sessionChanged' || update.kind === 'sessionRemoved') {
@@ -201,12 +228,42 @@ export class RealSessionArchive implements SessionArchiveSource {
 
   /** A stream gap may have hidden membership changes. */
   resync() {
+    this.rereadCount()
     if (this.list.status !== 'closed') this.scheduleReread(true)
   }
 
   close() {
-    this.closeArchived()
+    this.openers = 0
+    this.countWatchers = 0
+    this.reset()
     this.listeners.clear()
+  }
+
+  /** One count read at a time, plus at most one trailing read for changes that arrived meanwhile. */
+  private rereadCount() {
+    if (!this.countWatchers) return
+    if (this.countReading) {
+      this.countAgain = true
+      return
+    }
+    this.countReading = true
+    this.transport
+      .readArchived({ cursor: null, limit: 1 })
+      .then(
+        (page) => {
+          if (page.total === this.count) return
+          this.count = page.total
+          for (const listener of this.listeners) listener()
+        },
+        // A failed read keeps the last count; the next change reads again.
+        () => undefined
+      )
+      .finally(() => {
+        this.countReading = false
+        if (!this.countAgain) return
+        this.countAgain = false
+        this.rereadCount()
+      })
   }
 
   /** Coalesces concurrent rereads into one in-flight read plus at most one trailing reread. */

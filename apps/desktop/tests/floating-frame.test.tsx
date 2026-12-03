@@ -14,6 +14,7 @@ type Engine = {
   handlers: Map<string, (args: Record<string, unknown>) => unknown>
   addSession(id: string, options?: { status?: string; summary?: Partial<SessionSummary> }): SessionSummary
   emit(update: { kind: 'settingChanged'; setting: unknown }): void
+  archived: Map<string, SessionSummary>
 }
 type Harness = {
   ScriptedEngine: new () => Engine
@@ -307,6 +308,35 @@ test('the floating frame: the detail toggle counts a running background task whi
     assert.equal(document.querySelector('[data-slot="floating-detail"]'), null)
     // Today's popover trigger carried the count; with the column hidden the toggle is where it shows.
     assert.equal(button('Show session details, 1 background task').textContent?.trim(), '1')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('the floating frame: the Archived row counts the archived Sessions and opens them in the list', async () => {
+  const screen = await mountFloatingScreen((engine) => {
+    engine.addSession('ledger', { summary: { title: 'Ledger retries' } })
+    const old = engine.addSession('old', { summary: { title: 'Old notes' } })
+    engine.snapshot.sessions = engine.snapshot.sessions.filter((session) => session.id !== 'old')
+    engine.archived.set('old', { ...old, archive: { archivedAtMs: Date.now() - 60_000, reason: 'manual' } })
+  })
+  const { document, act, button } = screen
+  const list = () => document.querySelector<HTMLElement>('[data-slot="sidebar-list"]')!
+  const archivedRow = () => list().querySelector<HTMLElement>('[data-slot="sidebar-archived-row"]')
+  try {
+    assert.match(archivedRow()?.textContent ?? '', /Archived\s*1/, "the list's foot counts the archived Session")
+
+    await act(() => archivedRow()!.click())
+    assert.equal(list().getAttribute('aria-label'), 'Archived', 'the archived Sessions take the list column')
+    await act(() => button('Open Old notes', list()).click())
+    assert.equal(screen.app.controller.read().selected, 'old', 'a row opens its Session to read')
+
+    await act(() => button('Restore Old notes', list()).click())
+    assert.equal(button('Back to sessions', list()).isConnected, true)
+    assert.match(list().textContent ?? '', /No archived sessions/, 'the restored Session leaves the list')
+    await act(() => button('Back to sessions', list()).click())
+    assert.equal(archivedRow(), null, 'with nothing archived the row leaves')
+    assert.ok(document.querySelector('[data-session-row-id="old"]'), 'the restored Session is back in the list')
   } finally {
     await screen.close()
   }

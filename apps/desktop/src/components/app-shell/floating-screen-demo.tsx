@@ -17,6 +17,7 @@ import {
 import { ArchivedSessionList } from '@/components/session-list/archived-session-list'
 import { sessions } from '@/components/session-list/session-list-samples'
 import { archivedRows } from '@/components/settings/session-archive-samples'
+import type { ArchivedSessionsView } from '@/components/settings/session-archive-view'
 import { showPanelTool } from '@/components/side-panel/side-panels'
 import { useSidePanel } from '@/components/side-panel/use-side-panel'
 import { SessionTabsDemo } from '@/components/session-tabs/session-tabs-demo'
@@ -51,7 +52,6 @@ import type { KeepAwakeMode } from '@/components/status-bar/status-bar-view'
 import { IconButton } from '@/components/ui/icon-button'
 import {
   BranchIcon,
-  ChevronLeftMdIcon,
   CompareIcon,
   ComposeEditSquareIcon,
   FolderIcon,
@@ -63,7 +63,7 @@ import { FloatingSidePanelDemo, SessionDetailDemo } from './floating-side-panel-
 import { DetailToggle, FloatingShell, ShellSceneQuiet } from './floating-shell'
 import { NavigationButtons } from './navigation-buttons'
 import { RailButton, RailSearchButton, RailStatus, RailViewSwitch, SidebarRail } from './sidebar-rail'
-import { SidebarArchivedRow, SidebarListColumn, SidebarListSearch } from './sidebar-list-column'
+import { ArchivedColumn, SidebarArchivedRow, SidebarListColumn, SidebarListSearch } from './sidebar-list-column'
 import type { ActivityOrder, SidebarView } from './sidebar-view-toggle'
 import { WindowTitle } from './window-title'
 
@@ -207,6 +207,8 @@ export type FloatingScreenDemoProps = {
   list?: ReactNode
   /** The list column shows the archived Sessions, opened from its Archived row. */
   archivedOpen?: boolean
+  /** The archived list's state; the sample rows by default. */
+  archived?: ArchivedSessionsView
   /** Session search is connected: the list's search field opens it instead of holding its place. */
   searchConnected?: boolean
   /** The rail's brand tile: bright (default) or quiet, an open choice for the owner. */
@@ -237,6 +239,7 @@ export function FloatingScreenDemo({
   sceneMoment = 0,
   list: listOverride,
   archivedOpen: initialArchivedOpen = false,
+  archived = { status: 'ready', rows: archivedRows, hasMore: false, loadingMore: false },
   searchConnected = false,
   brandTone,
   railTooltip,
@@ -324,21 +327,9 @@ export function FloatingScreenDemo({
         }
         list={
           archivedOpen ? (
-            <SidebarListColumn
-              title="Archived"
-              count={archivedRows.length}
-              leading={
-                <IconButton
-                  label="Back to sessions"
-                  onClick={() => setArchivedOpen(false)}
-                  className="text-sidebar-secondary-foreground"
-                >
-                  <ChevronLeftMdIcon />
-                </IconButton>
-              }
-            >
-              <ArchivedSessionList rows={archivedRows} onOpen={noop} onRestore={noop} />
-            </SidebarListColumn>
+            <ArchivedColumn count={archivedRows.length} onBack={() => setArchivedOpen(false)}>
+              <ArchivedSessionList view={archived} onOpen={noop} onRestore={noop} onRetry={noop} onShowMore={noop} />
+            </ArchivedColumn>
           ) : (
             <SidebarListColumn
               title={view === 'projects' ? 'Sessions' : 'Activity'}

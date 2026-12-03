@@ -1,8 +1,8 @@
 // Design (pending, GEN-289): the list column of the floating layout's sidebar card.
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
-import { ArchiveIcon, ChevronRightMdIcon, ComposeEditSquareIcon, SearchIcon } from '@/components/ui/icons'
+import { ArchiveIcon, ChevronLeftMdIcon, ChevronRightMdIcon, ComposeEditSquareIcon, SearchIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
@@ -65,8 +65,15 @@ type SessionsColumnProps = {
   onNewSession: () => void
   /** Opens Session search; absent until search is connected. */
   onSearch?: () => void
-  /** The column's foot, such as the Archived row. */
-  foot?: ReactNode
+  /** The archived Sessions: the Archived row at the foot while any are archived, opening them in the column. */
+  archived?: {
+    /** Absent until read. */
+    count?: number
+    /** Keeps the count current while the column shows; returns the release. */
+    watchCount?: () => () => void
+    /** The archived list (`ArchivedSessionList`), in the column once the row opens it. */
+    list: ReactNode
+  }
   /** The Session list (`SessionList`). */
   children: ReactNode
 }
@@ -81,9 +88,18 @@ export function SessionsColumn({
   newSessionCurrent,
   onNewSession,
   onSearch,
-  foot,
+  archived,
   children
 }: SessionsColumnProps) {
+  const [archivedOpen, setArchivedOpen] = useState(false)
+  const watchCount = archived?.watchCount
+  useEffect(() => watchCount?.(), [watchCount])
+  if (archived && archivedOpen)
+    return (
+      <ArchivedColumn count={archived.count} onBack={() => setArchivedOpen(false)}>
+        {archived.list}
+      </ArchivedColumn>
+    )
   return (
     <SidebarListColumn
       title={view === 'projects' ? 'Sessions' : 'Activity'}
@@ -100,7 +116,38 @@ export function SessionsColumn({
         </IconButton>
       }
       search={<SidebarListSearch onOpen={onSearch} />}
-      foot={foot}
+      foot={
+        archived?.count ? <SidebarArchivedRow count={archived.count} onOpen={() => setArchivedOpen(true)} /> : undefined
+      }
+    >
+      {children}
+    </SidebarListColumn>
+  )
+}
+
+/**
+ * The archived Sessions in the list's place, opened from its Archived row: Back to the Sessions,
+ * the title with their count, and the archived list (`ArchivedSessionList`).
+ */
+export function ArchivedColumn({
+  count,
+  onBack,
+  children
+}: {
+  /** Absent until the count is read. */
+  count?: number
+  onBack: () => void
+  children: ReactNode
+}) {
+  return (
+    <SidebarListColumn
+      title="Archived"
+      count={count}
+      leading={
+        <IconButton label="Back to sessions" onClick={onBack} className="text-sidebar-secondary-foreground">
+          <ChevronLeftMdIcon />
+        </IconButton>
+      }
     >
       {children}
     </SidebarListColumn>

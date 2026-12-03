@@ -10,6 +10,8 @@ import { projects, sessions } from '@/components/session-list/session-list-sampl
 import { SessionMenuButton } from '@/components/session-list/session-menu'
 import { SessionRow } from '@/components/session-list/session-row'
 import { ShowMoreRow } from '@/components/session-list/show-more-row'
+import { archivedRows } from '@/components/settings/session-archive-samples'
+import { sessionArchiveLabels } from '@/components/settings/session-archive-wording'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { FloatingScreenDemo, noop, settledTurns } from './floating-screen-demo'
 
@@ -151,6 +153,47 @@ export const rowRenaming = defineFixture({
 export const archivedList = defineFixture({
   width,
   render: () => <FloatingScreenDemo archivedOpen timeline={settledTurns} composer={{}} />
+})
+
+/** The archived list's first read, as Settings words it. */
+export const archivedLoading = defineFixture({
+  width,
+  render: () => (
+    <FloatingScreenDemo archivedOpen archived={{ status: 'loading' }} timeline={settledTurns} composer={{}} />
+  )
+})
+
+/** The first read failed: the reason and Retry. */
+export const archivedReadFailed = defineFixture({
+  width,
+  render: () => (
+    <FloatingScreenDemo
+      archivedOpen
+      archived={{ status: 'error', error: sessionArchiveLabels.readFailed }}
+      timeline={settledTurns}
+      composer={{}}
+    />
+  )
+})
+
+/** More archived Sessions follow the page, and one Restore was refused: its reason takes its second line. */
+export const archivedMoreAndRestoreFailed = defineFixture({
+  width,
+  render: () => (
+    <FloatingScreenDemo
+      archivedOpen
+      archived={{
+        status: 'ready',
+        rows: archivedRows.map((row, index) =>
+          index === 1 ? { ...row, restoreError: 'Settings storage is read-only. The Session stays archived.' } : row
+        ),
+        hasMore: true,
+        loadingMore: false
+      }}
+      timeline={settledTurns}
+      composer={{}}
+    />
+  )
 })
 
 /** The sidebar folded to its rail; Search's tooltip names it and its shortcut. */
