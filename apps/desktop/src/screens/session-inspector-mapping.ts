@@ -58,6 +58,12 @@ export function sessionDetailView(
   return {
     ...inspector,
     worktree: control.checkout?.isWorktree || undefined,
-    mode: mode && (work?.next.interactionMode === 'plan' ? { ...mode, label: planEffectiveLabel(work.catalog) } : mode)
+    // In Plan the agent only plans: the row reads as the composer's picker does, Plan's glyph and no
+    // warning for the access saved for after it.
+    mode:
+      mode &&
+      (work?.next.interactionMode === 'plan'
+        ? { ...mode, icon: 'ask', warning: false, label: planEffectiveLabel(work.catalog) }
+        : mode)
   }
 }

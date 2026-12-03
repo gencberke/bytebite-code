@@ -6,6 +6,7 @@ import { createContext, useContext, useState, type ComponentProps, type ReactNod
 import { FloatingComposerDemo, type FloatingComposerDemoProps } from '@/components/composer/floating-composer-demo'
 import type { BrandMarkTone } from '@/components/brand/brand-mark'
 import { NewSessionDemo, type NewSessionDemoProps } from '@/components/new-session/new-session-demo'
+import { detail as sampleDetail } from '@/components/session-inspector/session-detail-samples'
 import { inspector } from '@/components/session-inspector/session-inspector-samples'
 import type { SessionInspectorView } from '@/components/session-inspector/session-inspector-view'
 import {
@@ -54,7 +55,6 @@ import {
   CompareIcon,
   ComposeEditSquareIcon,
   FolderIcon,
-  SearchIcon,
   SettingsIcon
 } from '@/components/ui/icons'
 import { useShortcuts } from '@/lib/use-shortcuts'
@@ -62,7 +62,7 @@ import { FloatingCard } from './floating-card'
 import { FloatingSidePanelDemo, SessionDetailDemo } from './floating-side-panel-demo'
 import { DetailToggle, FloatingShell, ShellSceneQuiet } from './floating-shell'
 import { NavigationButtons } from './navigation-buttons'
-import { RailButton, RailStatus, RailViewSwitch, SidebarRail } from './sidebar-rail'
+import { RailButton, RailSearchButton, RailStatus, RailViewSwitch, SidebarRail } from './sidebar-rail'
 import { SidebarArchivedRow, SidebarListColumn, SidebarListSearch } from './sidebar-list-column'
 import type { ActivityOrder, SidebarView } from './sidebar-view-toggle'
 import { WindowTitle } from './window-title'
@@ -289,7 +289,7 @@ export function FloatingScreenDemo({
         onSidebarCollapsedChange={setSidebarCollapsed}
         navigation={<NavigationButtons canGoBack canGoForward={false} onBack={noop} onForward={noop} />}
         // With tabs, the strip's own + opens New session; the bar keeps no second one.
-        onNewSession={tabs ? undefined : noop}
+        onNewTab={tabs ? undefined : noop}
         initialListWidth={listWidth}
         titlePlacement={tabs ? 'conversation' : 'window'}
         rail={
@@ -319,14 +319,7 @@ export function FloatingScreenDemo({
               }}
             />
             {/* With the list showing its own search field, the rail's Search is for the folded sidebar. */}
-            <RailButton
-              label="Search sessions"
-              hint={<ShortcutHint id="search-sessions" />}
-              tooltipOpen={tooltip('Search sessions')}
-              onClick={noop}
-            >
-              <SearchIcon />
-            </RailButton>
+            <RailSearchButton onOpen={searchConnected ? noop : undefined} tooltipOpen={tooltip('Search sessions')} />
           </SidebarRail>
         }
         list={
@@ -390,6 +383,7 @@ export function FloatingScreenDemo({
                   // the toggle is not pressed, and pressing it brings them back in the panel's stead.
                   <DetailToggle
                     open={detailOpen && !sidePanelShown}
+                    running={detailOverride === undefined ? sampleDetail.tasks.live.length : 0}
                     onOpenChange={(open) => {
                       if (open && sidePanelShown) panel.close()
                       setDetailOpen(open)

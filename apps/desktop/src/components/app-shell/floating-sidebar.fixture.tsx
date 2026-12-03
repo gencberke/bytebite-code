@@ -156,7 +156,9 @@ export const archivedList = defineFixture({
 /** The sidebar folded to its rail; Search's tooltip names it and its shortcut. */
 export const railOnlyWithTooltip = defineFixture({
   width,
-  render: () => <FloatingScreenDemo collapsed railTooltip="Search sessions" timeline={settledTurns} composer={{}} />
+  render: () => (
+    <FloatingScreenDemo collapsed searchConnected railTooltip="Search sessions" timeline={settledTurns} composer={{}} />
+  )
 })
 
 /** The list at its narrowest, 208px. */

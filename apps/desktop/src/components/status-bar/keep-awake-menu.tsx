@@ -9,7 +9,7 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/class-names'
-import { StatusBarIcon } from './status-bar'
+import { StatusBarIcon, useStatusMenuPlacement } from './status-bar'
 import type { KeepAwakeMode, KeepAwakeView } from './status-bar-view'
 
 const modes: { value: KeepAwakeMode; label: string; description: string }[] = [
@@ -33,6 +33,7 @@ type KeepAwakeMenuProps = {
  * tooltip and the menu name the mode.
  */
 export function KeepAwakeMenu({ keepAwake, onModeChange, defaultOpen }: KeepAwakeMenuProps) {
+  const menu = useStatusMenuPlacement('end')
   const status = `${modeLabel[keepAwake.mode]} · ${keepAwake.active ? 'Active' : 'Inactive'}`
   return (
     <DropdownMenu modal={false} defaultOpen={defaultOpen}>
@@ -54,7 +55,7 @@ export function KeepAwakeMenu({ keepAwake, onModeChange, defaultOpen }: KeepAwak
           </span>
         </StatusBarIcon>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="w-72" onFocusOutside={defaultOpen ? stayOpen : undefined}>
+      <DropdownMenuContent {...menu} className="w-72" onFocusOutside={defaultOpen ? stayOpen : undefined}>
         <DropdownMenuLabel className="flex items-center justify-between gap-3">
           <span className="whitespace-nowrap">Keep computer awake</span>
           <span className="font-normal whitespace-nowrap">{status}</span>

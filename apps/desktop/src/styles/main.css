@@ -1313,6 +1313,8 @@
   --float-scrim: 72%;
   /* The user's message on the backdrop: a translucent wash instead of an opaque bubble. */
   --float-user-mix: 6%;
+  /* Secondary text on the art or a translucent card: a step stronger, as over the window material. */
+  --float-muted-mix: 62%;
   --elevation-float: 0 1px 2px 0 rgb(0 0 0 / 0.04), 0 12px 32px -14px rgb(0 0 0 / 0.16);
 }
 
@@ -1325,7 +1327,14 @@
   --float-recess: rgb(0 0 0 / 0.32);
   --float-scrim: 72%;
   --float-user-mix: 9%;
+  --float-muted-mix: 76%;
   --elevation-float: 0 1px 2px 0 rgb(0 0 0 / 0.35), 0 18px 40px -16px rgb(0 0 0 / 0.65);
+}
+
+/* High contrast (D-59) keeps its stronger secondary text and hairlines on the floating surfaces. */
+:root[data-contrast='high'] {
+  --float-muted-mix: 78%;
+  --float-edge: color-mix(in srgb, var(--foreground) 20%, transparent);
 }
 
 /* The window's own backdrop in the floating layout; the ocean scene is drawn over it. */
@@ -1382,18 +1391,16 @@
 /*
  * Inside the floating layout, text that sits on the art or on a translucent card is a step
  * stronger, as over the window material (D-66), and the user's message is a wash. Tokens resolved
- * at the root are derived again here.
+ * at the root are derived again here. The root carries the frame in the app (appearance-root.ts),
+ * where its selectors match the color themes' weight and come after them, so menus and dialogs
+ * that portal to the body read the same step in every theme; a fixture marks the shell's element.
  */
-[data-frame='floating'] {
-  --muted-foreground: color-mix(in oklab, var(--foreground) 62%, var(--background));
+[data-frame='floating'],
+:root[data-frame='floating']:not(.dark),
+:root.dark[data-frame='floating'] {
+  --muted-foreground: color-mix(in oklab, var(--foreground) var(--float-muted-mix), var(--background));
   --chat-foreground-faint: color-mix(in srgb, var(--muted-foreground) var(--chat-faint-mix), var(--chat-canvas));
   --chat-user-surface: color-mix(in srgb, var(--chat-source-foreground) var(--float-user-mix), transparent);
-}
-/* The root carries the frame in the app (appearance-root.ts); a fixture marks the shell's element. */
-.dark[data-frame='floating'],
-.dark [data-frame='floating'] {
-  --muted-foreground: color-mix(in oklab, var(--foreground) 76%, var(--background));
-  --chat-foreground-faint: color-mix(in srgb, var(--muted-foreground) var(--chat-faint-mix), var(--chat-canvas));
 }
 /* The side panel holds code: its card covers more of the art. */
 [data-frame='floating'] [data-slot='floating-side-panel'] {
@@ -1557,9 +1564,10 @@
  * Keep WebKit's transcript scroller from allocating a single full-height IOSurface backing store
  * that resizes and misses IOSurfacePool on every streamed line. Settled turns hold one static
  * layer each; a live turn promotes only its leaf blocks so growing prose resizes only its active
- * block layer rather than repainting the whole transcript.
+ * block layer rather than repainting the whole transcript. The floating frame's flow wrapping the
+ * Turns (`plain-flow`) takes no layer of its own: it would hold the whole transcript.
  */
-[data-slot='history-scroll'] > div > :not([data-turn-id]),
+[data-slot='history-scroll'] > div > :not([data-turn-id], [data-slot='plain-flow']),
 [data-slot='history-scroll'] [data-turn-id]:not([data-turn-status='working'], [data-turn-status='stopping']),
 [data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='session-turn'] > :not([data-slot='turn-work']),
 [data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='turn-work'] > :not(.contents),

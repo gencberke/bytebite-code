@@ -134,6 +134,6 @@ function Workspace({ view }: { view: SessionInspectorView }) {
   )
 }
 
-const tasksLabel = (n: number) => (n === 1 ? '1 background task' : `${n} background tasks`)
+export const tasksLabel = (n: number) => (n === 1 ? '1 background task' : `${n} background tasks`)
 
 const stayOpen = (event: Event) => event.preventDefault()

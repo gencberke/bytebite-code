@@ -2,6 +2,7 @@
 import type { ComponentProps, ReactNode } from 'react'
 import { BrandMark, type BrandMarkTone } from '@/components/brand/brand-mark'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
+import { StatusPlacementProvider } from '@/components/status-bar/status-bar'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -63,7 +64,7 @@ export function RailButton({ className, ...props }: ComponentProps<typeof IconBu
 
 type RailViewSwitchProps = {
   view: SidebarView
-  /** Absent while the view cannot be chosen: both hold their place and say so, as the toggle does. */
+  /** Absent while the view cannot be chosen: Activity holds its place and says so, as the toggle does. */
   onViewChange?: (view: SidebarView) => void
   activityOrder?: ActivityOrder
   /** Right-click on Activity chooses its order; choosing one also shows Activity in it. */
@@ -84,10 +85,15 @@ export function RailViewSwitch({
   if (!onViewChange)
     return (
       <>
-        <RailButton label="Projects" tooltip="Activity view is not available yet" aria-disabled aria-pressed>
+        <RailButton label="Projects" aria-pressed>
           <FoldersIcon />
         </RailButton>
-        <RailButton label="Activity" tooltip="Activity view is not available yet" aria-disabled aria-pressed={false}>
+        <RailButton
+          label="Activity"
+          tooltip="Activity view is not available yet"
+          aria-disabled
+          className="opacity-50 hover:bg-transparent hover:text-sidebar-secondary-foreground active:scale-100"
+        >
           <FilterIcon />
         </RailButton>
       </>
@@ -136,11 +142,14 @@ export function RailViewSwitch({
   )
 }
 
-/** The status bar's readouts stacked on the rail's foot: provider updates, usage, keep awake. */
+/**
+ * The status bar's readouts stacked on the rail's foot: provider updates, usage, keep awake. They
+ * take the rail's step, and their tooltips and menus open to its right like its other icons.
+ */
 export function RailStatus({ children }: { children: ReactNode }) {
   return (
     <div data-slot="rail-status" className="flex flex-col items-center gap-1 text-sidebar-secondary-foreground">
-      {children}
+      <StatusPlacementProvider value="rail">{children}</StatusPlacementProvider>
     </div>
   )
 }

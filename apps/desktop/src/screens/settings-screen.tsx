@@ -320,7 +320,7 @@ export function SettingsScreen({
   )
   const notice = actionError ? <ActionErrorNotice error={actionError} /> : undefined
   return (
-    <SettingsWindow onClose={onClose}>
+    <SettingsWindow onClose={onClose} card={floating}>
       {floating ? (
         <FloatingSettingsPage
           pageId={shown}

@@ -56,7 +56,8 @@ export function Onboarding({
   const next = () => setStep(onboardingSteps[index + 1] ?? 'basics')
   const steps =
     step === 'welcome' ? (
-      <WelcomeStep onStart={next} />
+      // On the floating frame the scene behind the card is the mark, so the card drops the sketch.
+      <WelcomeStep onStart={next} sketch={!floating} />
     ) : step === 'agents' ? (
       <AgentsStep agents={agents} onCheckAgain={onCheckAgain} onBack={back} onContinue={next} />
     ) : (
@@ -99,10 +100,10 @@ export function Onboarding({
   )
 }
 
-function WelcomeStep({ onStart }: { onStart: () => void }) {
+function WelcomeStep({ onStart, sketch }: { onStart: () => void; sketch: boolean }) {
   return (
     <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center justify-center gap-8 px-6 py-12 text-center">
-      <HammerheadArt size="hero" className="-mb-2 max-w-full overflow-hidden" />
+      {sketch ? <HammerheadArt size="hero" className="-mb-2 max-w-full overflow-hidden" /> : null}
       <div className="flex flex-col items-center gap-2">
         <p className="text-sm text-muted-foreground">Welcome to</p>
         <h1 className="text-title font-medium text-foreground">ByteBite Code</h1>

@@ -5,7 +5,7 @@ import { CopyButton } from '@/components/session-timeline/copy-button'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
-import { StatusBarIcon } from './status-bar'
+import { StatusBarIcon, useStatusMenuPlacement } from './status-bar'
 import { outdatedUpdateLabel } from './provider-update-wording'
 import type { ProviderUpdateEntryView, ProviderUpdateState, ProviderUpdatesView } from './status-bar-view'
 
@@ -47,6 +47,7 @@ export function ProviderUpdateIndicator({
   defaultOpen
 }: ProviderUpdateIndicatorProps) {
   const [open, setOpen] = useState(!!defaultOpen)
+  const menu = useStatusMenuPlacement('start')
   const content = useRef<HTMLDivElement>(null)
   const state = indicatorState(updates.entries)
   // Updated passes on its own once it has been in view, counting only while it shows: the
@@ -92,8 +93,7 @@ export function ProviderUpdateIndicator({
         </StatusBarIcon>
       </PopoverTrigger>
       <PopoverContent
-        side="top"
-        align="start"
+        {...menu}
         className="flex w-80 flex-col gap-3 p-0 pb-3 text-xs"
         aria-label="Provider updates"
         ref={content}
@@ -431,16 +431,20 @@ function useVisibleTimeout(key: string | undefined, ms: number, onDone: (() => v
 
 /**
  * When the indicator leaves the bar while it or its popover holds focus (its last notice was
- * dismissed or passed), focus moves to the bar's first control, Settings, not the page.
+ * dismissed or passed), focus moves to the bar's first control, Settings, not the page; on the
+ * floating sidebar's rail, to the rail's first control.
  */
 function keepFocusInStatusBar(content: { current: HTMLElement | null }) {
   return (node: HTMLButtonElement | null) => {
     if (!node) return
-    const bar = node.closest('[data-slot="status-bar"]')
+    const bar = node.closest('[data-slot="status-bar"], [data-slot="sidebar-rail"]')
     return () => {
       const active = document.activeElement
       if (active && active !== document.body && active !== node && !content.current?.contains(active)) return
       requestAnimationFrame(() => {
+        // StrictMode detaches and attaches the ref once on mount; the indicator has left only if its
+        // button has.
+        if (node.isConnected) return
         if (document.activeElement && document.activeElement !== document.body) return
         bar?.querySelector<HTMLElement>('button')?.focus()
       })

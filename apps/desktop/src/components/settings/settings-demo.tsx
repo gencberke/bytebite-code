@@ -56,7 +56,10 @@ export function SettingsDemo({
   return (
     <Page pageId={pageId} onPageChange={setPageId} onClose={() => undefined}>
       {pageId === 'general' ? <GeneralSettings value={general} onValueChange={setGeneral} /> : null}
-      {pageId === 'appearance' ? <AppearanceSettings value={appearance} onValueChange={setAppearance} /> : null}
+      {pageId === 'appearance' ? (
+        // The floating frame's backdrop is opaque, so it has no Transparency (GEN-290).
+        <AppearanceSettings value={appearance} onValueChange={setAppearance} transparency={!floating} />
+      ) : null}
       {pageId === 'session-view' ? <SessionViewSettings detail={detail} onDetailChange={setDetail} /> : null}
       {pageId === 'notifications' ? (
         <NotificationSettings value={notifications} onValueChange={setNotifications} />

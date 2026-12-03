@@ -2,7 +2,6 @@
 import {
   createContext,
   useContext,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -10,6 +9,8 @@ import {
   type RefObject
 } from 'react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
+import { tasksLabel } from '@/components/session-inspector/session-inspector'
+import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
 import { IconButton } from '@/components/ui/icon-button'
 import { InfoIcon, PlusIcon, SidebarFloatingLeftIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
@@ -52,7 +53,8 @@ const SceneQuiet = createContext<(quiet: Quiet | undefined) => void>(() => undef
  */
 export function ShellSceneQuiet({ quiet }: { quiet: Quiet }) {
   const setQuiet = useContext(SceneQuiet)
-  useEffect(() => {
+  // Before paint, so the scrim and the still scene never show for a frame on New session.
+  useLayoutEffect(() => {
     setQuiet(quiet)
     return () => setQuiet(undefined)
   }, [quiet, setQuiet])
@@ -68,8 +70,8 @@ type FloatingShellProps = {
   onSidebarCollapsedChange: (collapsed: boolean) => void
   /** Back and Forward, after the sidebar toggle (`NavigationButtons`). */
   navigation?: ReactNode
-  /** New session on the window bar, as +. */
-  onNewSession?: () => void
+  /** New session in a tab beside the current one, as + on the window bar (the tab strip's own +). */
+  onNewTab?: () => void
   /** The middle of the window bar: the Session's title (`WindowTitle`) or the tab strip. */
   title?: ReactNode
   /** The window bar's end: the Session's actions and the detail toggle (`DetailToggle`). */
@@ -107,7 +109,7 @@ export function FloatingShell({
   sidebarCollapsed,
   onSidebarCollapsedChange,
   navigation,
-  onNewSession,
+  onNewTab,
   title,
   titlebarActions,
   children,
@@ -140,14 +142,14 @@ export function FloatingShell({
     return () => observer.disconnect()
   }, [])
 
-  // The same available space sizes the cards and bounds their separators, as in AppShell.
+  // The same available space sizes the cards and bounds their separators, as in AppShell. The
+  // detail column has a fixed width, so it is counted as the side panel's narrowest is.
   const space = (bodyWidth ?? Infinity) - CONVERSATION_MIN - RAIL - GAP * 4
-  const listWidth = sidebarCollapsed
-    ? 0
-    : Math.min(preferredListWidth, limit(LIST, space - (sidePanel ? SIDE_PANEL.min : 0)))
+  const trailingMin = sidePanel ? SIDE_PANEL.min : detail ? DETAIL : 0
+  const listWidth = sidebarCollapsed ? 0 : Math.min(preferredListWidth, limit(LIST, space - trailingMin))
   const panelMax = limit(SIDE_PANEL, space - listWidth)
   const panelWidth = sidePanel ? Math.min(preferredPanelWidth, panelMax) : 0
-  const listMax = limit(LIST, space - panelWidth)
+  const listMax = limit(LIST, space - (sidePanel ? panelWidth : trailingMin))
   // Over the conversation, the bar's ends are as wide as the columns beside it (never narrower than
   // their own controls), so the middle starts and ends with the conversation's column.
   const overConversation = titlePlacement === 'conversation'
@@ -193,13 +195,8 @@ export function FloatingShell({
             <SidebarFloatingLeftIcon />
           </IconButton>
           {navigation}
-          {onNewSession ? (
-            <IconButton
-              label="New session"
-              hint={<ShortcutHint id="new-session" />}
-              onClick={onNewSession}
-              className="text-sidebar-secondary-foreground"
-            >
+          {onNewTab ? (
+            <IconButton label="New session tab" onClick={onNewTab} className="text-sidebar-secondary-foreground">
               <PlusIcon />
             </IconButton>
           ) : null}
@@ -298,16 +295,38 @@ export function FloatingShell({
   )
 }
 
-/** Shows or hides the detail column, at the window bar's end. */
-export function DetailToggle({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+/**
+ * Shows or hides the detail column, at the window bar's end. While a background task runs it
+ * carries the ring and the count, as the Session popover's trigger does in today's shell, so the
+ * state shows while the column is hidden or the side panel has its place.
+ */
+export function DetailToggle({
+  open,
+  onOpenChange,
+  running = 0
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** The Session's background tasks that have not ended. */
+  running?: number
+}) {
+  const action = open ? 'Hide session details' : 'Show session details'
   return (
     <IconButton
-      label={open ? 'Hide session details' : 'Show session details'}
+      label={running ? `${action}, ${tasksLabel(running)}` : action}
+      tooltip={action}
       aria-pressed={open}
       onClick={() => onOpenChange(!open)}
-      className="text-muted-foreground"
+      className={cn('text-muted-foreground', running && 'w-auto gap-1.5 px-2 tabular-nums')}
     >
-      <InfoIcon />
+      {running ? (
+        <>
+          <BackgroundTaskMark />
+          <span aria-hidden="true">{running}</span>
+        </>
+      ) : (
+        <InfoIcon />
+      )}
     </IconButton>
   )
 }

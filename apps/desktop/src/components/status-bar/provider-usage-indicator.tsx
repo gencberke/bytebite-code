@@ -4,7 +4,7 @@ import { CRITICAL_LEFT as CRITICAL, percent, UsageLimitProviders } from '@/compo
 import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/class-names'
-import { StatusBarIcon } from './status-bar'
+import { StatusBarIcon, useStatusMenuPlacement } from './status-bar'
 import type { UsageView } from './status-bar-view'
 
 type ProviderUsageIndicatorProps = {
@@ -30,6 +30,7 @@ export function ProviderUsageIndicator({
   defaultOpen
 }: ProviderUsageIndicatorProps) {
   const content = useRef<HTMLDivElement>(null)
+  const menu = useStatusMenuPlacement('end')
   // Opening asks for fresh limits once; reopening within a minute reuses the last read. While open,
   // the engine refreshes them every five minutes (usage-limits spec).
   const [open, setOpen] = useState(defaultOpen ?? false)
@@ -75,8 +76,7 @@ export function ProviderUsageIndicator({
         </StatusBarIcon>
       </PopoverTrigger>
       <PopoverContent
-        side="top"
-        align="end"
+        {...menu}
         className="flex max-h-(--radix-popover-content-available-height) w-96 flex-col p-0 text-xs"
         onFocusOutside={defaultOpen ? stayOpen : undefined}
         ref={content}

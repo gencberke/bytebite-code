@@ -10,17 +10,25 @@ const systemDark = () => window.matchMedia('(prefers-color-scheme: dark)')
  * motion-safe / motion-reduce variants and `motionReduced()` honor it), `data-font` and the two
  * type sizes. In System mode the host
  * leaves the window's theme to the system, so the webview's color-scheme query follows it; System
- * motion likewise leaves it to the system's reduced-motion setting.
+ * motion likewise leaves it to the system's reduced-motion setting. The floating frame is marked
+ * there too (`data-frame`), so menus, popovers and dialogs that portal to the body take its tokens.
  */
-export function applyAppearance(root: HTMLElement, value: AppearancePreferences, prefersDark: boolean) {
+export function applyAppearance(
+  root: HTMLElement,
+  value: AppearancePreferences,
+  prefersDark: boolean,
+  frame: WindowFrame = 'classic'
+) {
+  if (frame === 'floating') root.dataset.frame = 'floating'
   root.classList.toggle('dark', value.mode === 'dark' || (value.mode === 'system' && prefersDark))
   if (value.colorTheme === 'neutral') delete root.dataset.palette
   else root.dataset.palette = value.colorTheme
   if (value.contrast === 'standard') delete root.dataset.contrast
   else root.dataset.contrast = value.contrast
   // Translucent surfaces need an unpainted page behind them (main.css, window material). Every
-  // surface reads it from the root, so Settings follows it as the shell does (D-59).
-  if (value.translucency === 'off') delete root.dataset.windowMaterial
+  // surface reads it from the root, so Settings follows it as the shell does (D-59). The floating
+  // frame's backdrop is opaque and hides Transparency, so it keeps no window material (GEN-290).
+  if (value.translucency === 'off' || frame === 'floating') delete root.dataset.windowMaterial
   else root.dataset.windowMaterial = value.translucency
   if (value.motion === 'system') delete root.dataset.motion
   else root.dataset.motion = value.motion
@@ -31,19 +39,14 @@ export function applyAppearance(root: HTMLElement, value: AppearancePreferences,
   root.style.setProperty('--code-font-size', `${value.codeFontSize}px`)
 }
 
-/**
- * Keeps the root element in step with the source and with the system's light or dark. The window
- * frame is marked once (`data-frame`), so menus, popovers and dialogs that portal to the body take
- * the floating frame's tokens too.
- */
+/** Keeps the root element in step with the source and with the system's light or dark. */
 export function followAppearance(
   source: AppearanceSource,
   root = document.documentElement,
   frame: WindowFrame = 'classic'
 ) {
-  if (frame === 'floating') root.dataset.frame = 'floating'
   const query = systemDark()
-  const apply = () => applyAppearance(root, source.read().draft, query.matches)
+  const apply = () => applyAppearance(root, source.read().draft, query.matches, frame)
   apply()
   const stop = source.subscribe(apply)
   query.addEventListener('change', apply)

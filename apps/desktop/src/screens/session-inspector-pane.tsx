@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { TaskNavigation } from '@/components/session-view/session-view'
 import type { SessionController } from '@/app/session-controller'
+import { DetailToggle } from '@/components/app-shell/floating-shell'
 import { SessionDetail } from '@/components/session-inspector/session-detail'
 import { SessionInspector } from '@/components/session-inspector/session-inspector'
 import type { ModelLabel } from './model-labels'
@@ -84,4 +85,27 @@ export function SessionInspectorPane({
       onStopTask={stopTask}
     />
   )
+}
+
+/**
+ * The floating frame's detail toggle, carrying the count of the Session's background tasks that
+ * have not ended, as the popover's trigger does in today's frame.
+ */
+export function DetailTogglePane({
+  controller,
+  selected,
+  open,
+  onOpenChange
+}: {
+  controller: SessionController
+  selected: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const { backgroundTasks } = controller.source
+  const running = useSyncExternalStore(
+    backgroundTasks?.subscribe ?? subscribeToNothing,
+    () => backgroundTasks?.readSession(selected).tasks.filter((task) => task.state.kind !== 'ended').length ?? 0
+  )
+  return <DetailToggle open={open} onOpenChange={onOpenChange} running={running} />
 }

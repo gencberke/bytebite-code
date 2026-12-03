@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { SessionController } from '@/app/session-controller'
 import { useWindowFrame } from '@/app/window-frame'
 import { AppShell } from '@/components/app-shell/app-shell'
-import { DetailToggle, FloatingShell } from '@/components/app-shell/floating-shell'
+import { FloatingShell } from '@/components/app-shell/floating-shell'
 import { NavigationButtons } from '@/components/app-shell/navigation-buttons'
 import { useNavigationHistory } from '@/components/app-shell/navigation-history'
 import { useShortcuts } from '@/lib/use-shortcuts'
@@ -12,7 +12,7 @@ import { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
 import { DeleteSessionDialog } from '@/components/session-list/delete-session-dialog'
 import { RuntimeRecoveryNotice, StorageErrorNotice } from '@/components/session-timeline/state-notices'
 import type { TaskNavigation } from '@/components/session-view/session-view'
-import { SessionInspectorPane } from './session-inspector-pane'
+import { DetailTogglePane, SessionInspectorPane } from './session-inspector-pane'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { ProviderUpdateIndicator } from '@/components/status-bar/provider-update-indicator'
 import { ProviderUsageIndicator } from '@/components/status-bar/provider-usage-indicator'
@@ -123,7 +123,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
     }
   })
   const [inspectorSession, setInspectorSession] = useState<string>()
-  const [taskRequest, setTaskRequest] = useState<TaskNavigation>()
+  // A task the details asked to show, with the Session they showed it for: the floating frame's
+  // column stays open from one Session to the next, so another Session never receives it.
+  const [taskRequest, setTaskRequest] = useState<{ sessionId: string; task: TaskNavigation }>()
   // The floating frame shows the Session's details as a column of cards beside the conversation
   // while the side panel is closed; it takes over the popover's role of loading what they show.
   const floatingFrame = windowFrame === 'floating'
@@ -134,8 +136,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const backgroundTasks = controller.source.backgroundTasks
   useEffect(() => {
     setInspectorSession(undefined)
+    setTaskRequest(undefined)
     backgroundTasks?.select(selected)
   }, [backgroundTasks, selected])
+  useEffect(() => {
+    if (!inspectorOpen) setTaskRequest(undefined)
+  }, [inspectorOpen])
   const showingChanges = sidePanel.open && sidePanel.activeTabId === 'changes'
   // Opening the panel loads its summary; entering Changes refreshes the current workspace.
   useEffect(() => {
@@ -299,19 +305,26 @@ export function SessionScreen({ controller }: { controller: SessionController })
         onWatch={controller.source.providers.watchUsageLimits ? controller.watchUsageLimits : undefined}
       />
     ) : null
-  const showTask = (task: TaskNavigation) =>
+  const showTask = (task: TaskNavigation) => {
+    if (!selected) return task.finish()
     setTaskRequest({
-      ...task,
-      finish(disclosure) {
-        setTaskRequest(undefined)
-        task.finish(disclosure)
+      sessionId: selected,
+      task: {
+        ...task,
+        finish(disclosure) {
+          setTaskRequest(undefined)
+          task.finish(disclosure)
+        }
       }
     })
+  }
   const titlebarActions = (
     <SessionActions
       inspector={
         selected && floatingFrame ? (
-          <DetailToggle
+          <DetailTogglePane
+            controller={controller}
+            selected={selected}
             open={detailShown}
             onOpenChange={(open) => {
               // While the side panel has the column's place, the toggle brings the details back.
@@ -402,7 +415,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
         <ChatImageContext.Provider value={chatImages}>
           <ReplyCoveredContext.Provider value={settingsCovered}>
             <OpenSession
-              taskRequest={inspectorOpen ? taskRequest : undefined}
+              taskRequest={
+                inspectorOpen && taskRequest && taskRequest.sessionId === selected ? taskRequest.task : undefined
+              }
               controller={controller}
               providers={providers}
               setup={setup}
@@ -434,7 +449,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
             navigation={navigation}
             // The bar's + is the tab strip's + while one tab shows: New session beside the current tab.
             // With tabs, the strip's own + does it and the bar keeps no second one.
-            onNewSession={tabbed ? undefined : tabs.openDraftTab}
+            onNewTab={tabbed ? undefined : tabs.openDraftTab}
             sidebarCollapsed={collapsed}
             onSidebarCollapsedChange={setCollapsed}
             rail={

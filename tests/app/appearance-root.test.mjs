@@ -55,3 +55,10 @@ test('transparency levels reach data-window-material on the root and clear when 
   applyAppearance(element, { ...defaultAppearance, translucency: 'off' }, false)
   assert.equal('windowMaterial' in element.dataset, false, 'Off removes the window material attribute')
 })
+
+test('the floating frame marks the root and keeps no window material behind its opaque backdrop', () => {
+  const element = root()
+  applyAppearance(element, { ...defaultAppearance, translucency: 'max' }, false, 'floating')
+  assert.equal(element.dataset.frame, 'floating', 'menus and dialogs portaled to the body take its tokens')
+  assert.equal('windowMaterial' in element.dataset, false, 'a saved level would thin the composer card')
+})

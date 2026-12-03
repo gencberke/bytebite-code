@@ -126,7 +126,7 @@ function AgentCard({ view }: { view: SessionDetailView }) {
       {view.mode && ModeIcon ? (
         <InspectorRow
           icon={<ModeIcon className={cn(view.mode.warning && 'text-status-warning')} />}
-          className={cn(view.mode.warning && 'text-status-warning')}
+          className={cn(view.mode.warning && 'text-status-warning-text')}
         >
           <span className="min-w-0 truncate">{view.mode.label}</span>
         </InspectorRow>

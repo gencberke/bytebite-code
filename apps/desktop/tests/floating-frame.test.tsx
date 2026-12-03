@@ -4,7 +4,7 @@ import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { JSDOM } from 'jsdom'
 import type { SessionController } from '../src/app/session-controller'
-import type { Command, SessionSummary, Snapshot } from '../src/generated/contracts'
+import type { BackgroundTask, Command, SessionSummary, Snapshot } from '../src/generated/contracts'
 
 // The real source over a scripted engine (tests/app); typed here only as far as this test uses it.
 type Engine = {
@@ -192,15 +192,16 @@ test('the floating frame: the sidebar card, the window bar title and tabs follow
     assert.match(title() ?? '', /Ledger retries$/, "the bar names the Session after its provider's mark")
     assert.equal(button('New session', list()!).dataset.current, undefined)
 
-    // The bar's + opens New session beside it: from the second tab the strip takes the title's place.
-    await act(() => button('New session', bar()).click())
+    // The bar's + opens New session in a tab beside it: from the second tab the strip takes the title's place.
+    await act(() => button('New session tab', bar()).click())
     assert.equal(title(), undefined, 'the title gives way to the tabs')
     assert.deepEqual(tabTitles(), ['Ledger retries', 'New session'])
     assert.equal(
-      [...bar().querySelectorAll('button')].filter((candidate) => candidate.getAttribute('aria-label') === 'New session')
-        .length,
-      0,
-      "with tabs the bar keeps no second +; the strip's own opens a tab"
+      [...bar().querySelectorAll('button')].filter(
+        (candidate) => candidate.getAttribute('aria-label') === 'New session tab'
+      ).length,
+      1,
+      "with tabs the strip's own + is the bar's only one"
     )
 
     // The rail switches the list's view.
@@ -272,6 +273,40 @@ test('the floating frame: the detail cards sit beside the conversation and give 
     await act(() => button('Show session details').click())
     assert.equal(panel(), null, 'the side panel closes')
     assert.ok(detail(), 'the details show again')
+  } finally {
+    await screen.close()
+  }
+})
+
+test('the floating frame: the detail toggle counts a running background task while the details are hidden', async () => {
+  const screen = await mountFloatingScreen((engine) => {
+    engine.addSession('ledger', { summary: { title: 'Ledger retries', workspace: '/work/ledger' } })
+    engine.snapshot.backgroundTaskSessions = ['ledger']
+    const job: BackgroundTask = {
+      id: 'job',
+      turnId: null,
+      itemId: null,
+      kind: 'command',
+      label: 'npm run dev',
+      startedAtMs: Date.now() - 12_000,
+      state: { kind: 'running' },
+      outputRevision: 'running',
+      outputWhileRunning: false
+    }
+    engine.handlers.set('read_background_tasks', ({ sessionId }) => ({
+      epoch: engine.snapshot.epoch,
+      sequence: engine.snapshot.sequence,
+      sessionId,
+      tasks: sessionId === 'ledger' ? [job] : []
+    }))
+  })
+  const { document, act, button } = screen
+  try {
+    await act(() => document.querySelector<HTMLElement>('[data-session-row-id="ledger"] [role="button"]')!.click())
+    await act(() => button('Hide session details, 1 background task').click())
+    assert.equal(document.querySelector('[data-slot="floating-detail"]'), null)
+    // Today's popover trigger carried the count; with the column hidden the toggle is where it shows.
+    assert.equal(button('Show session details, 1 background task').textContent?.trim(), '1')
   } finally {
     await screen.close()
   }
