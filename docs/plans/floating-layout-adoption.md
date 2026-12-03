@@ -111,15 +111,25 @@ Draw as fixtures, following [UI composite](../workflows/ui-composite.md):
   the same branch picker the composer has today.
 - **The still art:** which frame the scene rests on behind a Session, and the
   fallback (glow and dot grid, D-68) behind the whole window when WebGL 2 is
-  missing.
+  missing. On the shell's backdrop New session draws no sketch, so without
+  WebGL 2 it shows neither the scene nor the hammerhead today.
+- **The top of the conversation:** text scrolling under the transparent window
+  bar is cut off sharply (no panel edge, no fade); draw a fade or an edge.
 - **States the fixtures skip:** notices and error rows on the art (storage
   error, recovery, action error, history loading and failure, the version
   notice, the editor notice), the awaiting-request row, Jump to latest and the
   history fade against the taller composer, the read-only composer (New session
-  and Restore actions), an archived Session's tab, the tab menu.
+  and Restore actions), an archived Session's tab, the tab menu. Also: the
+  detail column while its Session's details load or cannot be read (today the
+  empty column keeps its place, so the conversation does not jump), Full access
+  and Plan in the Model card, the rail's readout menus opening to its right, the
+  narrowest window (800px) with the detail column or the side panel, a long
+  Session title, and many tabs (eight at 1440px shrink to three-letter stubs).
 - **Dialogs:** delete Session, remove Project, close window, attachment preview.
-- **Settings:** save status rows, the error notice, every page, and the narrow
-  layout that `FloatingSettingsPage` lacks.
+- **Settings:** save status rows, the error notice and every page. No narrow
+  layout: the window is at least 800px wide (`tauri.conf.json`), above the
+  768px breakpoint, so neither Settings page's narrow layout can show; the
+  stand-in in `FloatingSettingsPage` stays until the minimum changes.
 - **The rail's fillers:** the resource use readout (owner decision 6) and Search,
   which is not connected in the live app either. Use the pattern Search already
   has in the live sidebar: the control is visible, disabled, and says it is not
@@ -130,8 +140,12 @@ Draw as fixtures, following [UI composite](../workflows/ui-composite.md):
   mode shows as an icon only.
 - **Themes:** capture every state in the color themes, high contrast and reduced
   motion. The `--float-*` tokens are defined for light and dark only and derive
-  from the base tokens; nobody has looked at them in Warm, Cool, Midnight,
-  Forest or Graphite.
+  from the base tokens. Warm, Cool, Midnight and Forest read well in both modes
+  (outside review, 2026-12-03); Graphite dark does not: on its black background
+  and sidebar the rail, the search well and the card shadows lose their steps
+  and the Changes well reads lighter than its card. High contrast now
+  strengthens the floating text step and hairline (`--float-muted-mix`,
+  `--float-edge`); nobody has looked at it.
 
 Then:
 
@@ -155,15 +169,21 @@ Then:
 Done 2026-12-03 except the measurement: `src/app/window-frame.ts` reads
 `VITE_SPHYRNA_FRAME=floating` once (`startupFrame`) and hands it to the screens
 through `WindowFrameContext`; tests provide the frame they exercise.
-`followAppearance` marks `<html>` with `data-frame="floating"`, and the dark
-token rule also matches the root itself (`.dark[data-frame='floating']`), which
-it did not while only the shell carried the attribute. Try it with
+`applyAppearance` marks `<html>` with `data-frame="floating"` and keeps no
+`data-window-material` there, since the backdrop is opaque and Transparency is
+hidden; the host leaves the native material off in a floating build too
+(`window_appearance.rs` reads the same build variable), so a saved
+Transparency level costs nothing it cannot show and does not skew the
+measurement. The floating text step is one rule for light, dark, the color
+themes and high contrast (`--float-muted-mix`), and matches the root at the
+themes' weight, so portaled menus read the same step as the shell. Try it with
 `VITE_SPHYRNA_FRAME=floating pnpm dev`. The measurement waits for the owner's
 word.
 
 - One module owns the choice of frame, read once at startup from a build-time
   variable in the manner of `VITE_SPHYRNA_ACCEPTANCE`. The screens ask that
-  module; nothing else reads the variable. It is temporary and step 6 deletes it.
+  module; nothing else reads the variable but the host, which only leaves the
+  window material off. It is temporary and step 6 deletes it.
 - Put `data-frame="floating"` on `<html>` when the floating frame is chosen
   (`applyAppearance` in `src/app/appearance-root.ts` already owns the root's
   attributes). Today the attribute sits on the shell's own element, so menus,
@@ -196,13 +216,18 @@ Done 2026-12-03 behind the switch. What differs from the list below:
 `SessionList` is the list body both sidebars hold; `SessionsColumn`,
 `RailSearchButton` and `RailSettingsButton` own the copy and markup the demo
 assembled. The bar's + is the tab strip's + while one tab shows (New session in
-a tab beside the current one); otherwise a second tab could never be opened. The
+a tab beside the current one, named "New session tab" like the strip's, without
+⌘N's hint: ⌘N replaces the current tab); otherwise a second tab could never be
+opened. The
 shell owns the scene and moves it only while the New session canvas hands it its
 quiet area (`ShellSceneQuiet`). The resource and Keep awake fillers wait for
-step 2's drawing. The Archived row is left out: `SessionArchiveSource` pages the
-list and has no total, so the row's count would need an engine count or an
-always-open read. The native cases still read today's shell, the default until
-step 5.
+step 2's drawing; the status readouts take the rail's step and open to its
+right (`StatusPlacementProvider`). The Archived row is left out:
+`SessionArchiveSource` pages the list and has no total. The engine holds every
+archived Session in memory (`session_archive.rs`), so a total on
+`ArchivedSessionPage` would be cheap, but it is engine behavior, which this
+plan leaves out; the row waits for the owner's choice of an engine total or no
+row. The native cases still read today's shell, the default until step 5.
 
 - `SessionScreen` renders `FloatingShell` when the switch says so.
 - Split `SessionSidebar`'s list body from the `SidebarContent` wrapper, so the
@@ -255,9 +280,13 @@ Done 2026-12-03 behind the switch. `SessionInspectorPane` has a `column` layout
 that draws `SessionDetail` from `sessionDetailView` (the popover's view, the
 work mode and the worktree mark); the column shows while the side panel is
 closed and takes over the popover's role of loading context and changes and of
-routing "show task". The window bar's details button is `DetailToggle`; pressed
-while the side panel shows, it closes the panel. The popover stays in today's
-frame only (open point 5 taken: retired in the floating frame). The branch row
+routing "show task" (a request carries its Session, so another Session never
+receives it). The window bar's details button is `DetailToggle`; pressed while
+the side panel shows, it closes the panel, and while a background task runs it
+carries the count the popover's trigger had. The popover stays in today's frame
+only (open point 5 taken: retired in the floating frame). The detail column
+counts in the shell's width budget. In Plan the Model card shows Plan as the
+picker does, without Full access's warning. The branch row
 does not open the branch picker yet: it is drawn as a plain row and waits for
 step 2's drawing.
 
@@ -275,17 +304,19 @@ step 2's drawing.
 `onboarding-screen.tsx`, `components/ui/dialog.tsx` users)
 
 Done 2026-12-03 behind the switch. `SettingsScreen` draws
-`FloatingSettingsPage` inside the same `SettingsWindow`; the page gained the
-narrow layout `SettingsPage` has (the page list across the top below 768px), as
-a stand-in until step 2 draws it. Appearance hides Transparency in the floating
-frame (open point 1's default; the setting and the native material go in step
-6). First run draws `Onboarding` with `floating`, its art still. The dialogs
+`FloatingSettingsPage` inside the same `SettingsWindow`, which adds no second
+edge, shadow or clip around the card (`card`); the page gained the narrow
+layout `SettingsPage` has (the page list across the top below 768px), which the
+800px minimum window never reaches. Appearance hides Transparency in the
+floating frame, in the app and in the fixture (open point 1's default; the
+setting and the native material go in step 6). First run draws `Onboarding`
+with `floating`, its art still and its welcome card without the sketch (open
+point 7's default; the fixture drew it until now). The dialogs
 keep the dialog primitive's own overlay, which is what the fixtures' overlay
 copies, and take the floating tokens from the root; nobody has looked at them
 in the real window yet.
 
-- `FloatingSettingsPage` inside the existing `SettingsWindow`, with the narrow
-  layout added in step 2.
+- `FloatingSettingsPage` inside the existing `SettingsWindow`.
 - `Onboarding` with `floating`, on the still art.
 - The dialogs and menus pick up the floating tokens through the root attribute;
   look at each one.
@@ -335,6 +366,9 @@ Each has a default the next session follows unless the owner says otherwise.
 4. **The archived row in the sidebar.** Default: wire it in 4a from the existing
    archive source, since the owner found the drawn sidebar fine.
 5. **The inspector popover.** Default: retire it; the detail cards replace it.
+   Taken in 4c. The outside review of 2026-12-03 asked to keep a way to look at
+   the details while Changes or Files is open, since the toggle closes the side
+   panel; the default stands until the owner says otherwise.
 6. **Keep awake.** The fixture's rail shows it beside resource use; it is not in
    the live app either. Default: treat it like the resource filler.
 7. **First run.** Default: still art, as for an open Session. D-68 kept the Turn
@@ -387,12 +421,26 @@ fixtures skip, the rail's fillers and the themes. On the owner's word: a look at
 a floating build (`VITE_SPHYRNA_FRAME=floating pnpm dev`) and the measurement
 of step 3. The native cases and parity pairs read today's shell until step 5,
 so a floating build is checked by the component tests
-(`apps/desktop/tests/floating-frame.test.tsx`) and by eye until then.
+(`apps/desktop/tests/floating-frame.test.tsx`) and by eye until then. The
+outside review's code findings are fixed on `main`; its drawing findings are in
+step 2's list.
 Carried from GEN-246: five Sessions per Project before Show more (drawn in
 `floating-sidebar:projectsFoldedAndShowMore`, not built in either frame).
 
 ## Implementation review
 
-- **State:** not reviewed
-- **Last review:** none
-- **Open findings:** not assessed
+- **State:** reviewed once, code findings fixed
+- **Last review:** 2026-12-03, an outside read-only review (Gemini) of
+  `a4a9aa75..6addbbc4`, checked finding by finding against the code. Fixed: the
+  saved window material leaking into the floating frame (web and host), the
+  plain flow promoted to one transcript-high layer, the detail column missing
+  from the width budget (192px of conversation at the 800px minimum), high
+  contrast and the color themes losing the floating text step, the rail
+  readouts' focus return, size and menu side, Settings' double edge, a "show
+  task" request following the column to another Session, Plan's glyph and
+  warning in the Model card, the bar's + named and hinted as ⌘N, the toggle
+  losing the running-task count, the scene's one-frame flash, the rail view
+  switch's unavailable state, and three fixtures that differed from the app.
+  Not reproduced: the narrow Settings layout (unreachable at the 800px minimum).
+- **Open findings:** drawing items in step 2 (Graphite dark, the conversation's
+  top edge, the states listed there); open points 4 and 5 for the owner.
