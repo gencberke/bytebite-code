@@ -1,5 +1,6 @@
 import type { WorkspaceChangesState } from '@/app-source/workspace-changes-source'
 import type { ComposerView, SelectedSessionView } from '@/app/session-controller'
+import { effortLabel } from '@/components/composer/effort-wording'
 import type { SessionInspectorView } from '@/components/session-inspector/session-inspector-view'
 import type { BackgroundTask } from '@/generated/contracts'
 import { backgroundTaskView } from './background-task-mapping'
@@ -33,7 +34,7 @@ export function sessionInspectorView(
       ended: tasks.filter((task) => task.state.kind === 'ended').length
     },
     provider: providerMark(summary.provider),
-    model: effort ? `${label} · ${effort.charAt(0).toUpperCase()}${effort.slice(1)}` : label,
+    model: effort ? `${label} · ${effortLabel(effort)}` : label,
     context: contextUsageView(context)
   }
 }

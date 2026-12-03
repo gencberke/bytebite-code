@@ -16,6 +16,7 @@ import {
   restoreBeforeSending
 } from '@/components/composer/composer-availability'
 import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
+import { effortLabel } from '@/components/composer/effort-wording'
 import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
 import type { DraftState } from '@/generated/contracts'
@@ -115,7 +116,7 @@ export function ComposerPane({
   const models = catalog.map((model) => ({
     id: model.id,
     label: model.label,
-    effortLevels: model.efforts.map((id) => ({ id, label: id.charAt(0).toUpperCase() + id.slice(1) }))
+    effortLevels: model.efforts.map((id) => ({ id, label: effortLabel(id) }))
   }))
   // The harness is picked beside the models (GEN-192): any on New session, only its own once started (D-6).
   const providerSource = controller.source.providers

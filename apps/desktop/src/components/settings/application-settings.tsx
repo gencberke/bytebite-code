@@ -1,4 +1,5 @@
 import { FileLinkSettings, type FileLinkTarget } from './file-link-settings'
+import { effortLabel } from '@/components/composer/effort-wording'
 import { ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { NativeSelect } from '@/components/ui/native-select'
@@ -137,11 +138,11 @@ export function ApplicationSettings({
                 onChange={(event) => onTitleEffort(event.target.value)}
               >
                 {title.effort && !title.efforts.includes(title.effort) ? (
-                  <option value={title.effort}>{title.effort} (unavailable)</option>
+                  <option value={title.effort}>{effortLabel(title.effort)} (unavailable)</option>
                 ) : null}
                 {title.efforts.map((effort) => (
                   <option key={effort} value={effort}>
-                    {effort.charAt(0).toUpperCase() + effort.slice(1)}
+                    {effortLabel(effort)}
                   </option>
                 ))}
               </NativeSelect>
