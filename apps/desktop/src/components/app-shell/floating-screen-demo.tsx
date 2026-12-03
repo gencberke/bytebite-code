@@ -102,7 +102,7 @@ export function ScreenTurnChangesLine() {
  * below holds no location controls (pending, GEN-290).
  */
 export function NewSessionOnBackdrop(props: NewSessionDemoProps) {
-  return <NewSessionDemo floating {...props} backdrop={(quiet) => <ShellSceneQuiet quiet={quiet} />} />
+  return <NewSessionDemo headline {...props} backdrop={(quiet) => <ShellSceneQuiet quiet={quiet} />} />
 }
 
 /** Two settled Turns with the approved AppShell fixtures' content, in the floating layout's plain flow. */

@@ -20,3 +20,14 @@ export const gitProject: LaunchLocationView = {
 }
 
 export const plainFolder: LaunchLocationView = { kind: 'folder', path: '~/scratch/csv-cleanup' }
+
+/** Long enough that both headline words end in an ellipsis. */
+export const longNamesProject: LaunchLocationView = {
+  kind: 'project',
+  project: { id: 'settlement', name: 'payments-settlement-reconciliation-service' },
+  git: {
+    branch: 'feat/idempotency-keys-for-settlement-retries',
+    branches: ['main', 'feat/idempotency-keys-for-settlement-retries'],
+    worktrees: []
+  }
+}

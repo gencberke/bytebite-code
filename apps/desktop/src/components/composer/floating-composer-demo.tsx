@@ -1,7 +1,7 @@
 // Fixture support (pending proposal, GEN-289; not approved, nothing wired into the app): the
 // floating composer wired to local state, as `ComposerDemo` wires today's, so typing, Send and
 // Stop, the pickers and the queue respond in the gallery.
-import { useState } from 'react'
+import { useState, type ComponentProps } from 'react'
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import { providers } from '@/components/session-list/session-list-samples'
 import { FloatingDock } from '@/components/session-view/floating-dock'
@@ -35,6 +35,8 @@ export type FloatingComposerDemoProps = {
   placeholder?: string
   /** Opens the work mode's menu or the model picker, for a fixture that shows it. */
   open?: 'modes' | 'models'
+  /** The line under the card in today's shell: the folder and branch, and the context ring. */
+  beneath?: ComponentProps<typeof FloatingComposer>['beneath']
 }
 
 export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
@@ -72,6 +74,7 @@ export function FloatingComposerDemo(props: FloatingComposerDemoProps) {
         />
       </FloatingDock>
       <FloatingComposer
+        beneath={props.beneath}
         draft={draft}
         onDraftChange={setDraft}
         placeholder={props.placeholder}

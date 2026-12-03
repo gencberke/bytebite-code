@@ -1,11 +1,31 @@
 # Moving the app to the floating layout
 
-Status: active
+Status: active, rescoped by the owner's decision below
 
 [GEN-290](https://linear.app/gencberke/issue/GEN-290) is the package; it holds who
 is working, what is next and what waits for the owner. This plan holds the order,
 the technical detail and the owner's decisions so far. The design and its pictures
 are on [GEN-289](https://linear.app/gencberke/issue/GEN-289).
+
+## Owner decision, 2026-12-03: keep today's look
+
+After looking at a floating build the owner kept today's shell. Only two pieces
+of the floating layout come over: the one-card composer (the draft across the
+top, Attach, the work mode's glyph and the model in its foot, the round Send)
+and New session's headline with the Project and the branch in the question.
+In an open Session a quiet line under the card keeps the folder, the branch
+picker and the context ring, since today's shell has no detail cards (T3 Code
+also shows the branch under its composer). Everything else of the floating
+layout is removed: the frame and its backdrop, the sidebar card and rail, the
+detail cards column, Settings and First run as cards, the tab placement, the
+sidebar's Archived row with the engine's archived total, the build switch and
+the floating fixtures. Git history keeps them.
+
+Order: the two pieces are drawn on today's shell as pending fixtures
+(`app-shell:cardComposer*`, `new-session:headline*`) and wait for the owner.
+On approval the card and the headline are wired into today's shell and the
+floating code is removed; this plan is then retired with that change. The
+sections below describe the abandoned adoption and stay only until then.
 
 ## Goal
 

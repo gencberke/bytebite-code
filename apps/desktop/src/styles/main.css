@@ -1462,8 +1462,11 @@
 [data-frame='floating'] [data-slot='floating-dock'] [data-slot='request-card'] {
   border-radius: var(--radius-composer);
 }
-/* Attach is a quiet glyph, so Send stays the bar's one filled circle. */
-[data-frame='floating'] [data-slot='floating-composer'] [data-slot='composer-attach'] {
+/*
+ * The card composer's own shape, in either frame (owner, 2026-12-03: the card moves into today's
+ * shell). Attach is a quiet glyph, so Send stays the bar's one filled circle.
+ */
+[data-slot='floating-composer'] [data-slot='composer-attach'] {
   background-color: transparent;
   color: var(--chat-foreground-faint);
   &:hover,
@@ -1479,7 +1482,7 @@
  * The composer is one glass card: the draft runs across its top, its text on the Attach glyph's
  * edge, and an empty draft keeps two lines' room, so the card has the weight of the cards beside it.
  */
-[data-frame='floating'] [data-slot='floating-composer'] {
+[data-slot='floating-composer'] {
   & [data-slot='composer-draft'] {
     padding: var(--spacing) calc(var(--spacing) * 2) 0;
   }
@@ -1491,7 +1494,7 @@
  * The work mode shows as its glyph alone, so a mode that grants more access keeps the picker's
  * warning tone, which the track's own chip color would otherwise cover.
  */
-[data-frame='floating'] [data-slot='floating-composer'] .composer-track > button[data-warning] {
+[data-slot='floating-composer'] .composer-track > button[data-warning] {
   color: var(--status-warning);
 }
 

@@ -21,10 +21,10 @@ export type NewSessionDemoProps = {
   draft?: string
   attachments?: AttachmentView[]
   /**
-   * The floating layout (pending, GEN-290): the headline names the place and the branch and opens
-   * their pickers, and the one-card composer below holds no location controls.
+   * Pending (GEN-290): the headline names the place and the branch and opens their pickers, and
+   * the card composer below holds no location controls.
    */
-  floating?: boolean
+  headline?: boolean
   /** Without a Project: a separate workspace for the Session, as the managed app offers. */
   managed?: boolean
 }
@@ -53,7 +53,7 @@ export function NewSessionDemo(props: NewSessionDemoProps) {
     />
   )
 
-  if (props.floating)
+  if (props.headline)
     return (
       <NewSessionLaunch
         location={location}

@@ -1,8 +1,13 @@
 // The session screen assembled from the composites, with fixed data. It checks how the pieces
 // sit together; wiring to the engine belongs to the screen layer.
 import { createContext, useContext, useState, type ReactNode } from 'react'
+import { BranchPicker } from '@/components/composer/branch-picker'
+import { branches, mainCheckout } from '@/components/composer/branch-picker-samples'
 import { ComposerDemo, type ComposerDemoProps } from '@/components/composer/composer-demo'
+import { ComposerLocation } from '@/components/composer/composer-location'
 import { contextUsage } from '@/components/composer/composer-samples'
+import { ContextUsageRing } from '@/components/composer/context-usage-ring'
+import { FloatingComposerDemo } from '@/components/composer/floating-composer-demo'
 import {
   ActivityByAttentionSample,
   ActivityByLastActivitySample,
@@ -66,6 +71,8 @@ type ScreenProps = {
   shortcuts?: boolean
   /** The window's transparency (D-59). In the browser a blurred desktop picture stands in for the material. */
   translucent?: boolean
+  /** Pending (GEN-290): the card composer, with the folder, the branch and the context under it. */
+  card?: boolean
 } & (
   | { timeline: ReactNode; dock?: ReactNode; composer: ComposerDemoProps; center?: never }
   | { center: ReactNode; timeline?: never; dock?: never; composer?: never }
@@ -82,7 +89,8 @@ function SessionScreen({
   newSessionOpen = false,
   sidePanel: initialPanel,
   shortcuts = false,
-  translucent = false
+  translucent = false,
+  card = false
 }: ScreenProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsed)
   const [view, setView] = useState(initialView)
@@ -194,12 +202,56 @@ function SessionScreen({
             <SessionView
               timeline={timeline}
               dock={dock}
-              composer={<ComposerDemo usage={contextUsage} {...composer} />}
+              composer={
+                card ? (
+                  <CardComposerDemo turn={composer?.turn} canSteer={composer?.canSteer} />
+                ) : (
+                  <ComposerDemo usage={contextUsage} {...composer} />
+                )
+              }
             />
           )}
         </OpenTurnChanges.Provider>
       </AppShell>
     </div>
+  )
+}
+
+/**
+ * Pending (GEN-290): the card composer in today's shell. The work mode's glyph and the model sit in
+ * its foot; the open Session's folder and branch picker, and its context ring, on the quiet line
+ * under it.
+ */
+function CardComposerDemo({ turn, canSteer }: Pick<ComposerDemoProps, 'turn' | 'canSteer'>) {
+  const [open, setOpen] = useState(false)
+  const [branch, setBranch] = useState(mainCheckout.label)
+  return (
+    <FloatingComposerDemo
+      turn={turn}
+      canSteer={canSteer}
+      beneath={{
+        location: (
+          <ComposerLocation
+            workspace="/Users/example/code/ledger-api"
+            projectName="ledger-api"
+            checkoutControl={
+              <BranchPicker
+                checkout={{ ...mainCheckout, label: branch }}
+                list={{ status: 'ready', branches: branches.map((row) => ({ ...row, current: row.name === branch })) }}
+                open={open}
+                onOpenChange={setOpen}
+                onPick={(name) => {
+                  setBranch(name)
+                  setOpen(false)
+                }}
+                onConfirm={() => undefined}
+              />
+            }
+          />
+        ),
+        context: <ContextUsageRing usage={contextUsage} showPercentage />
+      }}
+    />
   )
 }
 
@@ -312,4 +364,58 @@ export const sidePanelTools = defineFixture({
 export const translucent = defineFixture({
   width: 1280,
   render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent />
+})
+
+// Pending (GEN-290, owner 2026-12-03): today's shell keeps its look, and only the card composer and
+// New session's headline come over from the floating layout (GEN-289). Not wired into the app.
+
+/** The card composer under two settled Turns: the folder, the branch and the context beneath it. */
+export const cardComposerSettled = defineFixture({
+  width: 1280,
+  render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} card />
+})
+
+/** A working Turn: the Request card and the task list stack above the card, which shows Stop. */
+export const cardComposerWorking = defineFixture({
+  width: 1280,
+  render: () => (
+    <SessionScreen
+      card
+      sidebar={<ProjectViewSample />}
+      timeline={
+        <>
+          {settledTurns}
+          <SessionTurn
+            user={<UserMessage message={{ ...prompt, text: 'Add a comment to src/a.ts.' }} />}
+            bar={bars.working}
+            work={
+              <>
+                <ToolRun run={liveRun} />
+                <AwaitingRequestRow kind="approval" title="Allow edit? src/a.ts" />
+              </>
+            }
+          />
+        </>
+      }
+      dock={
+        <>
+          <ApprovalCard request={editApproval} onCancel={() => undefined} />
+          <DockedTaskList list={taskList} />
+        </>
+      }
+      composer={{ turn: 'working', canSteer: true }}
+    />
+  )
+})
+
+/** New session: the Project and the branch in the headline, the card composer under it. */
+export const cardComposerNewSession = defineFixture({
+  width: 1280,
+  render: () => (
+    <SessionScreen
+      sidebar={<ProjectViewSample withCurrent={false} />}
+      center={<NewSessionDemo location={gitProject} headline />}
+      newSessionOpen
+    />
+  )
 })

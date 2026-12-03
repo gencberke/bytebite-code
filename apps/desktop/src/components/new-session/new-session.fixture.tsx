@@ -3,7 +3,7 @@ import { defineFixture } from '@/fixtures/define-fixture'
 import { ProjectPicker } from './project-picker'
 import { projectList } from './new-session-samples'
 import { NewSessionDemo } from './new-session-demo'
-import { gitProject, plainFolder } from './new-session-samples'
+import { gitProject, longNamesProject, plainFolder } from './new-session-samples'
 import { imageDraft, mixedDraftAttachments } from '@/components/composer/composer-samples'
 
 /** The session view's size, with room above the composer for the launch menus. */
@@ -102,6 +102,59 @@ export const recentFoldersPicker = defineFixture({
         onAddProject={() => {}}
         defaultOpen
       />
+    </Frame>
+  )
+})
+
+// Pending (GEN-290, owner 2026-12-03): the Project and the branch in the headline, each opening its
+// picker below it, and the card composer under it without location controls. Not wired.
+export const headlineGitProject = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={gitProject} headline />
+    </Frame>
+  )
+})
+
+export const headlineProjectPickerOpen = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={gitProject} headline open="project" />
+    </Frame>
+  )
+})
+
+export const headlineBranchPickerOpen = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={gitProject} headline open="branch" />
+    </Frame>
+  )
+})
+
+/** A folder that is not a Git repository: its own name, no branch, and the Git note under the card. */
+export const headlineFolderWithoutGit = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={plainFolder} headline instanceId="codex-personal" />
+    </Frame>
+  )
+})
+
+/** Without a Project, in a separate workspace for the Session. */
+export const headlineWithoutProject = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={{ kind: 'folder', path: '', managed: true }} managed headline />
+    </Frame>
+  )
+})
+
+/** A long Project name and branch end in an ellipsis; the title holds the whole name. */
+export const headlineLongNames = defineFixture({
+  render: () => (
+    <Frame>
+      <NewSessionDemo location={longNamesProject} headline />
     </Frame>
   )
 })

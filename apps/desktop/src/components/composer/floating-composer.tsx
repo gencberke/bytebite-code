@@ -1,5 +1,6 @@
-// Design (pending proposal, GEN-289; not approved, not wired into the app): the composer of the
-// floating layout. The real composer stays `composer.tsx`; this only arranges it.
+// Design (pending proposal; GEN-289 drew it for the floating layout, and on 2026-12-03 the owner
+// kept it alone, for today's shell, GEN-290): the card composer. The real composer stays
+// `composer.tsx`; this only arranges it.
 import type { ComponentProps, ReactNode } from 'react'
 import { Composer } from './composer'
 
@@ -11,6 +12,12 @@ type FloatingComposerProps = Omit<
   workMode?: ReactNode
   /** What runs the Session, after the work mode (`ModelOptionsPicker`). */
   model: ReactNode
+  /**
+   * A quiet line under the card, in today's shell: an open Session's folder and branch at its
+   * start (`ComposerLocation` with the branch picker) and how full its context is at its end
+   * (`ContextUsageRing`). New session names its place in the headline and has none.
+   */
+  beneath?: { location?: ReactNode; context?: ReactNode }
 }
 
 /**
@@ -23,9 +30,9 @@ type FloatingComposerProps = Omit<
  * labels to their icons when they no longer fit. The floating frame gives it a frosted fill and
  * two lines' room for an empty draft (main.css, slice B).
  */
-export function FloatingComposer({ model, workMode, ...composer }: FloatingComposerProps) {
+export function FloatingComposer({ model, workMode, beneath, ...composer }: FloatingComposerProps) {
   return (
-    <div data-slot="floating-composer" className="flex min-w-0 flex-col">
+    <div data-slot="floating-composer" className="flex min-w-0 flex-col gap-1.5">
       <Composer
         {...composer}
         controlsPlacement="foot"
@@ -37,6 +44,14 @@ export function FloatingComposer({ model, workMode, ...composer }: FloatingCompo
           </>
         }
       />
+      {beneath?.location || beneath?.context ? (
+        <div data-slot="composer-beneath" className="flex min-w-0 items-center justify-between gap-2 px-1.5">
+          <div data-slot="composer-location" className="composer-track min-w-0 shrink">
+            {beneath.location}
+          </div>
+          {beneath.context ? <div className="composer-track">{beneath.context}</div> : null}
+        </div>
+      ) : null}
     </div>
   )
 }
