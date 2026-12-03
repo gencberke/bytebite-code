@@ -1,5 +1,14 @@
 // Design (pending proposal, GEN-289; not approved, not wired into the app): the floating layout.
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject
+} from 'react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
 import { IconButton } from '@/components/ui/icon-button'
 import { InfoIcon, PlusIcon, SidebarFloatingLeftIcon } from '@/components/ui/icons'
@@ -31,6 +40,25 @@ function limit({ min, max }: { min: number; max: number }, available: number) {
   return Math.max(min, Math.min(max, available))
 }
 
+type Quiet = RefObject<HTMLElement | null>
+
+/** Lets the New session canvas hand the shell the area its scene keeps quiet around. */
+const SceneQuiet = createContext<(quiet: Quiet | undefined) => void>(() => undefined)
+
+/**
+ * The New session canvas on the shell's backdrop (`NewSessionLaunch`'s `backdrop`): it draws no
+ * scene of its own, and the shell's scene keeps quiet around its greeting and composer and moves
+ * while it shows (owner, 2026-12-03: the art moves only on New session).
+ */
+export function ShellSceneQuiet({ quiet }: { quiet: Quiet }) {
+  const setQuiet = useContext(SceneQuiet)
+  useEffect(() => {
+    setQuiet(quiet)
+    return () => setQuiet(undefined)
+  }, [quiet, setQuiet])
+  return null
+}
+
 type FloatingShellProps = {
   /** The sidebar's first tier, set into the card's leading side (`SidebarRail`). */
   rail: ReactNode
@@ -56,11 +84,6 @@ type FloatingShellProps = {
   covered?: boolean
   /** Which of the ocean scene's moments the backdrop shows; fixtures fix one. */
   sceneMoment?: number
-  /**
-   * What the scene keeps quiet around instead of the reading column, such as the New session
-   * greeting and its composer; the scrim gives way too, so the art shows around them.
-   */
-  quiet?: RefObject<HTMLElement | null>
   /** The list's width to start from (208 to 440); fixtures show the narrowest and widest. */
   initialListWidth?: number
   /** Where the bar's middle (`title`) sits; centered on the window by default. */
@@ -92,7 +115,6 @@ export function FloatingShell({
   sidePanel,
   covered = false,
   sceneMoment,
-  quiet,
   initialListWidth = LIST.initial,
   titlePlacement = 'window',
   className
@@ -102,6 +124,10 @@ export function FloatingShell({
   const [bodyWidth, setBodyWidth] = useState<number>()
   const [preferredListWidth, setListWidth] = useState(initialListWidth)
   const [preferredPanelWidth, setPanelWidth] = useState(SIDE_PANEL.initial)
+  // While the New session canvas shows, it hands over what the scene keeps quiet around, the scrim
+  // gives way so the art shows around its greeting, and the scene moves. Behind a Session the
+  // scene is a still picture, quiet around the reading column.
+  const [canvasQuiet, setCanvasQuiet] = useState<Quiet>()
 
   useLayoutEffect(() => {
     const element = body.current
@@ -136,7 +162,7 @@ export function FloatingShell({
       data-covered={covered || undefined}
       className={cn('relative isolate flex h-full min-h-0 flex-col overflow-hidden text-sidebar-foreground', className)}
     >
-      <FloatingBackdrop moving={!covered} quiet={quiet ?? reading} moment={sceneMoment} />
+      <FloatingBackdrop moving={!!canvasQuiet && !covered} quiet={canvasQuiet ?? reading} moment={sceneMoment} />
 
       {/*
         Centered on the window, the bar's two ends share the width they leave equally (`flex-1
@@ -223,7 +249,7 @@ export function FloatingShell({
         </div>
 
         <main data-slot="floating-center" className="relative isolate flex min-w-0 flex-1 flex-col text-foreground">
-          {quiet ? null : (
+          {canvasQuiet ? null : (
             <>
               {/* The reading column's quiet: the scene calms behind it and the scrim lays its tone over it. */}
               <div aria-hidden="true" className="pointer-events-none -z-10 floating-scrim" />
@@ -234,7 +260,7 @@ export function FloatingShell({
               />
             </>
           )}
-          {children}
+          <SceneQuiet.Provider value={setCanvasQuiet}>{children}</SceneQuiet.Provider>
         </main>
 
         {sidePanel ? (

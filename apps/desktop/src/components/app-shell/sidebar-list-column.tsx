@@ -1,7 +1,8 @@
 // Design (pending, GEN-289): the list column of the floating layout's sidebar card.
 import type { ReactNode } from 'react'
 import { ShortcutHint } from '@/components/shortcuts/shortcut-hint'
-import { ArchiveIcon, ChevronRightMdIcon, SearchIcon } from '@/components/ui/icons'
+import { IconButton } from '@/components/ui/icon-button'
+import { ArchiveIcon, ChevronRightMdIcon, ComposeEditSquareIcon, SearchIcon } from '@/components/ui/icons'
 import { RowButton } from '@/components/ui/row-button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
@@ -51,6 +52,58 @@ export function SidebarListColumn({ title, count, leading, actions, search, foot
       </div>
       {foot ? <div className="shrink-0 px-2 pt-1 pb-2">{foot}</div> : null}
     </section>
+  )
+}
+
+type SessionsColumnProps = {
+  /** The sidebar's view: Projects lists "Sessions" with their count, Activity lists "Activity". */
+  view: 'projects' | 'activity'
+  /** How many Sessions the Projects view lists. */
+  count: number
+  /** The New session draft is the current place: New session carries the current wash. */
+  newSessionCurrent: boolean
+  onNewSession: () => void
+  /** Opens Session search; absent until search is connected. */
+  onSearch?: () => void
+  /** The column's foot, such as the Archived row. */
+  foot?: ReactNode
+  /** The Session list (`SessionList`). */
+  children: ReactNode
+}
+
+/**
+ * The list column as the Session list fills it: what the view lists, with its count in Projects
+ * view, New session at the header's end, the search field, then the list.
+ */
+export function SessionsColumn({
+  view,
+  count,
+  newSessionCurrent,
+  onNewSession,
+  onSearch,
+  foot,
+  children
+}: SessionsColumnProps) {
+  return (
+    <SidebarListColumn
+      title={view === 'projects' ? 'Sessions' : 'Activity'}
+      count={view === 'projects' ? count : undefined}
+      actions={
+        <IconButton
+          label="New session"
+          hint={<ShortcutHint id="new-session" />}
+          data-current={newSessionCurrent || undefined}
+          onClick={onNewSession}
+          className="text-sidebar-secondary-foreground"
+        >
+          <ComposeEditSquareIcon />
+        </IconButton>
+      }
+      search={<SidebarListSearch onOpen={onSearch} />}
+      foot={foot}
+    >
+      {children}
+    </SidebarListColumn>
   )
 }
 

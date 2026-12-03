@@ -150,6 +150,15 @@ Then:
 
 ### 3. The switch, the root attribute and the first measurement
 
+Done 2026-12-03 except the measurement: `src/app/window-frame.ts` reads
+`VITE_SPHYRNA_FRAME=floating` once (`startupFrame`) and hands it to the screens
+through `WindowFrameContext`; tests provide the frame they exercise.
+`followAppearance` marks `<html>` with `data-frame="floating"`, and the dark
+token rule also matches the root itself (`.dark[data-frame='floating']`), which
+it did not while only the shell carried the attribute. Try it with
+`VITE_SPHYRNA_FRAME=floating pnpm dev`. The measurement waits for the owner's
+word.
+
 - One module owns the choice of frame, read once at startup from a build-time
   variable in the manner of `VITE_SPHYRNA_ACCEPTANCE`. The screens ask that
   module; nothing else reads the variable. It is temporary and step 6 deletes it.
@@ -180,6 +189,18 @@ labels the tests use wherever the design does not move the control.
 
 **4a. Frame and sidebar** (`screens/session-screen.tsx`, `session-sidebar.tsx`,
 `session-list-panes.tsx`, `app-shell/`)
+
+Done 2026-12-03 behind the switch. What differs from the list below:
+`SessionList` is the list body both sidebars hold; `SessionsColumn`,
+`RailSearchButton` and `RailSettingsButton` own the copy and markup the demo
+assembled. The bar's + is the tab strip's + while one tab shows (New session in
+a tab beside the current one); otherwise a second tab could never be opened. The
+shell owns the scene and moves it only while the New session canvas hands it its
+quiet area (`ShellSceneQuiet`). The resource and Keep awake fillers wait for
+step 2's drawing. The Archived row is left out: `SessionArchiveSource` pages the
+list and has no total, so the row's count would need an engine count or an
+always-open read. The native cases still read today's shell, the default until
+step 5.
 
 - `SessionScreen` renders `FloatingShell` when the switch says so.
 - Split `SessionSidebar`'s list body from the `SidebarContent` wrapper, so the

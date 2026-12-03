@@ -11,7 +11,7 @@ import {
   ContextMenuTrigger
 } from '@/components/ui/context-menu'
 import { IconButton } from '@/components/ui/icon-button'
-import { FilterIcon, FoldersIcon } from '@/components/ui/icons'
+import { FilterIcon, FoldersIcon, SearchIcon, SettingsIcon } from '@/components/ui/icons'
 import { cn } from '@/lib/class-names'
 import { activityOrders, type ActivityOrder, type SidebarView } from './sidebar-view-toggle'
 
@@ -63,7 +63,8 @@ export function RailButton({ className, ...props }: ComponentProps<typeof IconBu
 
 type RailViewSwitchProps = {
   view: SidebarView
-  onViewChange: (view: SidebarView) => void
+  /** Absent while the view cannot be chosen: both hold their place and say so, as the toggle does. */
+  onViewChange?: (view: SidebarView) => void
   activityOrder?: ActivityOrder
   /** Right-click on Activity chooses its order; choosing one also shows Activity in it. */
   onActivityOrderChange?: (order: ActivityOrder) => void
@@ -80,6 +81,17 @@ export function RailViewSwitch({
   activityOrder = 'attention',
   onActivityOrderChange
 }: RailViewSwitchProps) {
+  if (!onViewChange)
+    return (
+      <>
+        <RailButton label="Projects" tooltip="Activity view is not available yet" aria-disabled aria-pressed>
+          <FoldersIcon />
+        </RailButton>
+        <RailButton label="Activity" tooltip="Activity view is not available yet" aria-disabled aria-pressed={false}>
+          <FilterIcon />
+        </RailButton>
+      </>
+    )
   const activity = (
     <RailButton
       label="Activity"
@@ -130,5 +142,43 @@ export function RailStatus({ children }: { children: ReactNode }) {
     <div data-slot="rail-status" className="flex flex-col items-center gap-1 text-sidebar-secondary-foreground">
       {children}
     </div>
+  )
+}
+
+/**
+ * Search on the rail, for when the list is folded away. Without `onOpen` (search is not connected
+ * yet) it holds its place and says so, as the list's search field does.
+ */
+export function RailSearchButton({ onOpen, tooltipOpen }: { onOpen?: () => void; tooltipOpen?: boolean }) {
+  if (!onOpen)
+    return (
+      <RailButton
+        label="Search sessions"
+        tooltip="Search is not available yet"
+        tooltipOpen={tooltipOpen}
+        aria-disabled
+        className="opacity-50 hover:bg-transparent hover:text-sidebar-secondary-foreground active:scale-100"
+      >
+        <SearchIcon />
+      </RailButton>
+    )
+  return (
+    <RailButton
+      label="Search sessions"
+      hint={<ShortcutHint id="search-sessions" />}
+      tooltipOpen={tooltipOpen}
+      onClick={onOpen}
+    >
+      <SearchIcon />
+    </RailButton>
+  )
+}
+
+/** Settings, last on the rail's foot. */
+export function RailSettingsButton({ onOpen, tooltipOpen }: { onOpen: () => void; tooltipOpen?: boolean }) {
+  return (
+    <RailButton label="Settings" hint={<ShortcutHint id="open-settings" />} tooltipOpen={tooltipOpen} onClick={onOpen}>
+      <SettingsIcon />
+    </RailButton>
   )
 }

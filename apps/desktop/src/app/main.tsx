@@ -14,9 +14,10 @@ import { WindowCloseConfirmation } from '@/screens/window-close-confirmation'
 import { createSystemClock } from '@/lib/clock'
 import { PresentationClock } from '@/lib/presentation-clock'
 import { followAppearance } from './appearance-root'
+import { startupFrame } from './window-frame'
 
 const source = createRealSessionSource()
-const stopAppearance = followAppearance(source.appearance)
+const stopAppearance = followAppearance(source.appearance, document.documentElement, startupFrame)
 const controller = new SessionController(source, realPlatform)
 const windowClose = new RealWindowClose()
 if (import.meta.env.VITE_SPHYRNA_ACCEPTANCE === '1')

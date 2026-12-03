@@ -19,7 +19,7 @@ import { activitySections, localDayStart } from './activity-sections'
 import { sessionRow, sidebarProjects, sidebarSessions } from './session-list-mapping'
 import { worktreeView } from './session-checkouts'
 
-type Props = {
+type SessionListProps = {
   commandId: () => string
   projects: Project[]
   sessions: SessionSummary[]
@@ -36,12 +36,15 @@ type Props = {
   /** Projects unless Activity was chosen. */
   view?: SidebarView
   activityOrder?: ActivityOrder
+  /** Each workspace's checkout, read while Activity shows; a card shows its worktree. */
+  checkouts?: ReadonlyMap<string, WorkspaceCheckout>
+}
+
+type Props = SessionListProps & {
   /** Absent while the view cannot be chosen: the toggle holds its place and says so. */
   onViewChange?: (view: SidebarView) => void
   /** The view toggle's right-click; choosing an order also shows Activity. */
   onActivityOrderChange?: (order: ActivityOrder) => void
-  /** Each workspace's checkout, read while Activity shows; a card shows its worktree. */
-  checkouts?: ReadonlyMap<string, WorkspaceCheckout>
 }
 
 type SidebarSessionItemProps = {
@@ -141,10 +144,45 @@ function useTodayStart() {
 }
 
 /**
- * Projects view or Activity view. Collapse is deliberately local view state, kept while Activity
- * shows, so a round trip returns the Projects the user left.
+ * Today's sidebar (the classic frame): the app's name with the view toggle and search, New
+ * session, then the Session list.
  */
-export function SessionSidebar({
+export function SessionSidebar(props: Props) {
+  const { view = 'projects', activityOrder = 'attention', onViewChange, onActivityOrderChange, selected, onNew } = props
+  return (
+    <SidebarContent
+      actions={
+        <>
+          <SidebarViewToggle
+            view={view}
+            onViewChange={onViewChange}
+            activityOrder={activityOrder}
+            onActivityOrderChange={onActivityOrderChange}
+          />
+          <SidebarSearchButton />
+        </>
+      }
+      nav={
+        <SidebarNavButton
+          icon={ComposeEditSquareIcon}
+          label={sidebarLabels.newSession}
+          shortcut="new-session"
+          current={!selected}
+          onSelect={() => onNew()}
+        />
+      }
+    >
+      <SessionList {...props} />
+    </SidebarContent>
+  )
+}
+
+/**
+ * The Session list in Projects view or Activity view; both frames' sidebars hold it. Collapse is
+ * deliberately local view state, kept while Activity shows, so a round trip returns the Projects
+ * the user left.
+ */
+export function SessionList({
   projects,
   sessions,
   backgroundTaskSessions,
@@ -159,10 +197,8 @@ export function SessionSidebar({
   commandId,
   view = 'projects',
   activityOrder = 'attention',
-  onViewChange,
-  onActivityOrderChange,
   checkouts
-}: Props) {
+}: SessionListProps) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [renamingProject, setRenamingProject] = useState<string>()
   const [removing, setRemoving] = useState<Project>()
@@ -224,28 +260,7 @@ export function SessionSidebar({
     />
   )
   return (
-    <SidebarContent
-      actions={
-        <>
-          <SidebarViewToggle
-            view={view}
-            onViewChange={onViewChange}
-            activityOrder={activityOrder}
-            onActivityOrderChange={onActivityOrderChange}
-          />
-          <SidebarSearchButton />
-        </>
-      }
-      nav={
-        <SidebarNavButton
-          icon={ComposeEditSquareIcon}
-          label={sidebarLabels.newSession}
-          shortcut="new-session"
-          current={!selected}
-          onSelect={() => onNew()}
-        />
-      }
-    >
+    <>
       {activity ? (
         <SessionFocusKeeper>
           {sections.map((section) => (
@@ -346,7 +361,7 @@ export function SessionSidebar({
           if (removing) void onCommand({ kind: 'removeProject', commandId: commandId(), projectId: removing.id })
         }}
       />
-    </SidebarContent>
+    </>
   )
 }
 

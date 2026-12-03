@@ -1293,7 +1293,8 @@
  * side panel and, through the glass path, the composer. The conversation sits on the backdrop
  * itself, over a soft scrim of the backdrop's tone (`floating-scrim`) that keeps reading text
  * clear of the scene. Everything that re-skins an existing composite is scoped under
- * `[data-frame='floating']` (FloatingShell's root), so AppShell and its fixtures are untouched.
+ * `[data-frame='floating']` (FloatingShell's root, and the document's root when the app runs in
+ * the floating frame, GEN-290), so AppShell and its fixtures are untouched.
  * Extend this block, not the rules above, while the proposal is pending.
  */
 :root {
@@ -1388,6 +1389,8 @@
   --chat-foreground-faint: color-mix(in srgb, var(--muted-foreground) var(--chat-faint-mix), var(--chat-canvas));
   --chat-user-surface: color-mix(in srgb, var(--chat-source-foreground) var(--float-user-mix), transparent);
 }
+/* The root carries the frame in the app (appearance-root.ts); a fixture marks the shell's element. */
+.dark[data-frame='floating'],
 .dark [data-frame='floating'] {
   --muted-foreground: color-mix(in oklab, var(--foreground) 76%, var(--background));
   --chat-foreground-faint: color-mix(in srgb, var(--muted-foreground) var(--chat-faint-mix), var(--chat-canvas));

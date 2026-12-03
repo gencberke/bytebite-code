@@ -1,5 +1,6 @@
 import type { AppearanceSource } from '@/app-source/appearance-source'
 import type { AppearancePreferences } from '@/generated/contracts'
+import type { WindowFrame } from './window-frame'
 
 const systemDark = () => window.matchMedia('(prefers-color-scheme: dark)')
 
@@ -30,8 +31,17 @@ export function applyAppearance(root: HTMLElement, value: AppearancePreferences,
   root.style.setProperty('--code-font-size', `${value.codeFontSize}px`)
 }
 
-/** Keeps the root element in step with the source and with the system's light or dark. */
-export function followAppearance(source: AppearanceSource, root = document.documentElement) {
+/**
+ * Keeps the root element in step with the source and with the system's light or dark. The window
+ * frame is marked once (`data-frame`), so menus, popovers and dialogs that portal to the body take
+ * the floating frame's tokens too.
+ */
+export function followAppearance(
+  source: AppearanceSource,
+  root = document.documentElement,
+  frame: WindowFrame = 'classic'
+) {
+  if (frame === 'floating') root.dataset.frame = 'floating'
   const query = systemDark()
   const apply = () => applyAppearance(root, source.read().draft, query.matches)
   apply()

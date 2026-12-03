@@ -27,7 +27,7 @@ type OnboardingProps = {
   onFinish: () => void
   /**
    * Design (pending proposal, GEN-289): the first run in the floating layout, its steps in one
-   * floating card on the ocean scene, which keeps quiet behind the card.
+   * floating card on the ocean scene, still and quiet behind the card.
    */
   floating?: boolean
   /** With `floating`: which of the scene's moments shows; fixtures fix one. */
@@ -69,7 +69,8 @@ export function Onboarding({
         data-frame="floating"
         className="relative isolate flex h-full min-h-0 flex-col overflow-hidden text-sidebar-foreground"
       >
-        <FloatingBackdrop moving quiet={card} moment={sceneMoment} />
+        {/* Behind First run the art is a still picture (owner, 2026-12-03). */}
+        <FloatingBackdrop moving={false} quiet={card} moment={sceneMoment} />
         <header data-tauri-drag-region className="relative flex h-bar shrink-0 items-center px-2">
           <WindowControlsInset />
         </header>

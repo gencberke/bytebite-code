@@ -2,6 +2,8 @@ import { useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
+import { useWindowFrame } from '@/app/window-frame'
+import { ShellSceneQuiet } from '@/components/app-shell/floating-shell'
 import { LaunchConnectionNotice } from '@/components/new-session/launch-connection'
 import { NewSessionLaunch, newSessionPlaceholder } from '@/components/new-session/new-session-launch'
 import { ProjectPicker } from '@/components/new-session/project-picker'
@@ -36,6 +38,7 @@ export function LaunchPane({
   versionWarnings: VersionWarnings
   onInspect: (target: AttachmentPreviewTarget) => void
 }) {
+  const floating = useWindowFrame() === 'floating'
   const { sessions, projects } = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.read)
   const view = useSyncExternalStore(controller.selectedSession.subscribe, controller.selectedSession.read)
   const { configure, chooseTarget, addProject } = controller
@@ -63,6 +66,8 @@ export function LaunchPane({
       location={location}
       gitKnown={false}
       covered={covered}
+      // In the floating frame the shell's scene is the canvas's backdrop.
+      backdrop={floating ? (quiet) => <ShellSceneQuiet quiet={quiet} /> : undefined}
       composer={
         <ComposerPane
           controller={controller}

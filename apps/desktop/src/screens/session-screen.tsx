@@ -2,7 +2,9 @@ import { ChatImageContext } from '@/components/session-timeline/chat-workspace-i
 import { OpenFileContext, type FileReference } from '@/components/session-timeline/file-reference'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
+import { useWindowFrame } from '@/app/window-frame'
 import { AppShell } from '@/components/app-shell/app-shell'
+import { FloatingShell } from '@/components/app-shell/floating-shell'
 import { NavigationButtons } from '@/components/app-shell/navigation-buttons'
 import { useNavigationHistory } from '@/components/app-shell/navigation-history'
 import { useShortcuts } from '@/lib/use-shortcuts'
@@ -34,7 +36,7 @@ import type { VersionWarnings } from './provider-target'
 import { sessionMenuActions, useSessionShortcuts } from './session-commands'
 import { ComposerPane } from './session-composer'
 import { LaunchPane } from './session-launch'
-import { SidebarPane, TabsPane } from './session-list-panes'
+import { SidebarListPane, SidebarPane, SidebarRailPane, TabsPane, WindowTitlePane } from './session-list-panes'
 
 const unsubscribe = () => () => undefined
 
@@ -44,6 +46,7 @@ const unsubscribe = () => () => undefined
  * so a change re-renders only its readers.
  */
 export function SessionScreen({ controller }: { controller: SessionController }) {
+  const windowFrame = useWindowFrame()
   const frame = useSyncExternalStore(controller.frame.subscribe, controller.frame.read)
   const providers = useProviders(controller.source.providers)
   const appearance = useAppearance(controller.source.appearance)?.draft
@@ -113,7 +116,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const sidePanel = useSidePanel(selected, {
     store: controller.source.sidePanels,
     onHide: () => {
-      if (document.activeElement?.closest('[data-slot="side-panel"], [data-panel-tab-menu]')) {
+      const panel = '[data-slot="side-panel"], [data-slot="floating-side-panel"], [data-panel-tab-menu]'
+      if (document.activeElement?.closest(panel)) {
         requestAnimationFrame(() => panelToggle.current?.focus())
       }
     }
@@ -242,185 +246,227 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const settingsCovered = settingsOpen && !!controller.source.providers
   const modalCovered = settingsCovered || Boolean(native && inspection.target) || Boolean(deleting)
 
+  const navigation = (
+    <NavigationButtons
+      canGoBack={history.canGoBack}
+      canGoForward={history.canGoForward}
+      onBack={history.back}
+      onForward={history.forward}
+    />
+  )
+  const sidebarProps = {
+    controller,
+    selected,
+    renaming,
+    onRenameDone: () => setRenaming(undefined),
+    onSelect: (id: string) => {
+      void select(id)
+    },
+    onNew: (project?: Parameters<SessionController['openDraft']>[0]) => {
+      void openDraft(project)
+    },
+    onAddProject: () => {
+      void addProject()
+    },
+    sessionActions
+  }
+  const onOpenSettings = controller.source.providers ? () => openSettings() : undefined
+  const updateIndicator = providerUpdates ? (
+    <ProviderUpdateIndicator
+      updates={latestUpdates}
+      onUpdate={() => void updateRequests.update(null)}
+      onRetry={retryable ? () => void updateRequests.retry() : undefined}
+      onDismiss={() => void updateRequests.dismiss(['failed', 'outdated'])}
+      onUpdatedSeen={() => void updateRequests.dismiss(['updated'])}
+      updatePending={updateRequests.updatePending()}
+      dismissPending={updateRequests.dismissPending()}
+      onOpenSettings={() => openProviderSettings('[aria-label^="Provider updates,"]')}
+    />
+  ) : undefined
+  const usageIndicator =
+    providers?.usageLimits && controller.source.providers ? (
+      <ProviderUsageIndicator
+        usage={(now) => usageView(providers.usageLimits ?? [], providers.instances, now)}
+        onRefresh={
+          controller.source.providers.refreshUsageLimits ? () => void controller.refreshUsageLimits() : undefined
+        }
+        onWatch={controller.source.providers.watchUsageLimits ? controller.watchUsageLimits : undefined}
+      />
+    ) : null
+  const titlebarActions = (
+    <SessionActions
+      inspector={
+        selected && (
+          <SessionInspectorPane
+            key={selected}
+            controller={controller}
+            selected={selected}
+            modelLabelFor={modelLabelFor}
+            open={inspectorOpen}
+            onOpenChange={(open) => {
+              setTaskRequest(undefined)
+              setInspectorSession(open ? selected : undefined)
+            }}
+            onShowTask={(task) =>
+              setTaskRequest({
+                ...task,
+                finish(disclosure) {
+                  setTaskRequest(undefined)
+                  task.finish(disclosure)
+                }
+              })
+            }
+            onOpenChanges={onOpenChanges}
+          />
+        )
+      }
+      sidePanelOpen={sidePanel.open}
+      sidePanelToggleRef={panelToggle}
+      onSidePanelOpenChange={selected && (workspaceChanges || workspaceFiles) ? sidePanel.toggle : undefined}
+    />
+  )
+  const sidePanelPane =
+    !sidePanel.open || !selected || !(workspaceChanges || workspaceFiles) ? undefined : (
+      <SidePanelPane controller={controller} selected={selected} sidePanel={sidePanel} />
+    )
+  const content = (
+    <>
+      {settingsOpen && controller.source.providers ? (
+        <SettingsScreen
+          controller={controller}
+          page={settingsPage}
+          onPageChange={setSettingsPage}
+          onClose={closeSettings}
+          updateRequests={updateRequests}
+          onOpenArchived={(id) => {
+            closeSettings()
+            void controller.openArchived(id)
+          }}
+        />
+      ) : null}
+      {native && inspection.target ? (
+        <InspectedAttachment
+          controller={controller}
+          target={inspection.target}
+          attachmentKey={inspection.attachmentKey}
+          selected={selected}
+          onClose={inspection.close}
+        />
+      ) : null}
+      <DeleteSessionDialog
+        open={!!deleting}
+        onOpenChange={(open) => {
+          if (!open) setDeleting(undefined)
+        }}
+        title={deleting?.title ?? ''}
+        onConfirm={() => {
+          if (deleting)
+            void action({ kind: 'deleteSession', commandId: controller.commandId(), sessionId: deleting.id })
+        }}
+      />
+      <span
+        data-engine-ready={frame.connected ? 'true' : 'false'}
+        data-selection-pending={String(frame.selectionPending)}
+      />
+      {!selected && setup && !storageError ? (
+        <LaunchPane
+          covered={modalCovered}
+          controller={controller}
+          providers={providers}
+          setup={setup}
+          workspace={workspaceDraft.value}
+          workspaceChecked={workspaceDraft.checked}
+          draftProjectId={frame.draftProjectId}
+          notices={notices}
+          versionWarnings={versionWarnings}
+          onInspect={inspection.inspect}
+        />
+      ) : (
+        <ChatImageContext.Provider value={chatImages}>
+          <ReplyCoveredContext.Provider value={settingsCovered}>
+            <OpenSession
+              taskRequest={inspectorOpen ? taskRequest : undefined}
+              controller={controller}
+              providers={providers}
+              setup={setup}
+              storageError={storageError}
+              managed={managed}
+              notices={notices}
+              modelLabelFor={modelLabelFor}
+              onOpenChanges={onOpenChanges}
+              savedMessageAttachments={inspection.savedMessageAttachments}
+              onInspect={inspection.inspect}
+              versionWarnings={versionWarnings}
+              composer={composer}
+            />
+          </ReplyCoveredContext.Provider>
+        </ChatImageContext.Provider>
+      )}
+    </>
+  )
+  // The window bar names the one open tab; from the second, the tab strip takes its place.
+  const tabbed = tabs.ids.length > 1
+
   return (
     <TimelineDetailSettings source={controller.source.settings}>
       <OpenFileContext.Provider value={openFile}>
-        <AppShell
-          className="h-dvh"
-          translucent={appearance ? appearance.translucency !== 'off' : false}
-          covered={modalCovered}
-          navigation={
-            <NavigationButtons
-              canGoBack={history.canGoBack}
-              canGoForward={history.canGoForward}
-              onBack={history.back}
-              onForward={history.forward}
-            />
-          }
-          sidebarCollapsed={collapsed}
-          onSidebarCollapsedChange={setCollapsed}
-          sidebar={
-            <SidebarPane
-              controller={controller}
-              selected={selected}
-              renaming={renaming}
-              onRenameDone={() => setRenaming(undefined)}
-              onSelect={(id) => {
-                void select(id)
-              }}
-              onNew={(project) => {
-                void openDraft(project)
-              }}
-              onAddProject={() => {
-                void addProject()
-              }}
-              sessionActions={sessionActions}
-            />
-          }
-          tabs={<TabsPane controller={controller} tabs={tabs} sessionActions={sessionActions} />}
-          titlebarActions={
-            <SessionActions
-              inspector={
-                selected && (
-                  <SessionInspectorPane
-                    key={selected}
-                    controller={controller}
-                    selected={selected}
-                    modelLabelFor={modelLabelFor}
-                    open={inspectorOpen}
-                    onOpenChange={(open) => {
-                      setTaskRequest(undefined)
-                      setInspectorSession(open ? selected : undefined)
-                    }}
-                    onShowTask={(task) =>
-                      setTaskRequest({
-                        ...task,
-                        finish(disclosure) {
-                          setTaskRequest(undefined)
-                          task.finish(disclosure)
-                        }
-                      })
-                    }
-                    onOpenChanges={onOpenChanges}
-                  />
-                )
-              }
-              sidePanelOpen={sidePanel.open}
-              sidePanelToggleRef={panelToggle}
-              onSidePanelOpenChange={selected && (workspaceChanges || workspaceFiles) ? sidePanel.toggle : undefined}
-            />
-          }
-          rightPanel={
-            !sidePanel.open || !selected || !(workspaceChanges || workspaceFiles) ? undefined : (
-              <SidePanelPane controller={controller} selected={selected} sidePanel={sidePanel} />
-            )
-          }
-          statusBar={
-            <StatusBar
-              onOpenSettings={controller.source.providers ? () => openSettings() : undefined}
-              leading={
-                providerUpdates ? (
-                  <ProviderUpdateIndicator
-                    updates={latestUpdates}
-                    onUpdate={() => void updateRequests.update(null)}
-                    onRetry={retryable ? () => void updateRequests.retry() : undefined}
-                    onDismiss={() => void updateRequests.dismiss(['failed', 'outdated'])}
-                    onUpdatedSeen={() => void updateRequests.dismiss(['updated'])}
-                    updatePending={updateRequests.updatePending()}
-                    dismissPending={updateRequests.dismissPending()}
-                    onOpenSettings={() => openProviderSettings('[aria-label^="Provider updates,"]')}
-                  />
-                ) : undefined
-              }
-            >
-              {providers?.usageLimits && controller.source.providers ? (
-                <ProviderUsageIndicator
-                  usage={(now) => usageView(providers.usageLimits ?? [], providers.instances, now)}
-                  onRefresh={
-                    controller.source.providers.refreshUsageLimits
-                      ? () => void controller.refreshUsageLimits()
-                      : undefined
-                  }
-                  onWatch={controller.source.providers.watchUsageLimits ? controller.watchUsageLimits : undefined}
-                />
-              ) : null}
-            </StatusBar>
-          }
-        >
-          <>
-            {settingsOpen && controller.source.providers ? (
-              <SettingsScreen
+        {windowFrame === 'floating' ? (
+          <FloatingShell
+            className="h-dvh"
+            covered={modalCovered}
+            navigation={navigation}
+            // The bar's + is the tab strip's + while one tab shows: New session beside the current tab.
+            // With tabs, the strip's own + does it and the bar keeps no second one.
+            onNewSession={tabbed ? undefined : tabs.openDraftTab}
+            sidebarCollapsed={collapsed}
+            onSidebarCollapsedChange={setCollapsed}
+            rail={
+              <SidebarRailPane
                 controller={controller}
-                page={settingsPage}
-                onPageChange={setSettingsPage}
-                onClose={closeSettings}
-                updateRequests={updateRequests}
-                onOpenArchived={(id) => {
-                  closeSettings()
-                  void controller.openArchived(id)
-                }}
+                status={
+                  <>
+                    {updateIndicator}
+                    {usageIndicator}
+                  </>
+                }
+                onOpenSettings={onOpenSettings}
               />
-            ) : null}
-            {native && inspection.target ? (
-              <InspectedAttachment
-                controller={controller}
-                target={inspection.target}
-                attachmentKey={inspection.attachmentKey}
-                selected={selected}
-                onClose={inspection.close}
-              />
-            ) : null}
-            <DeleteSessionDialog
-              open={!!deleting}
-              onOpenChange={(open) => {
-                if (!open) setDeleting(undefined)
-              }}
-              title={deleting?.title ?? ''}
-              onConfirm={() => {
-                if (deleting)
-                  void action({ kind: 'deleteSession', commandId: controller.commandId(), sessionId: deleting.id })
-              }}
-            />
-            <span
-              data-engine-ready={frame.connected ? 'true' : 'false'}
-              data-selection-pending={String(frame.selectionPending)}
-            />
-            {!selected && setup && !storageError ? (
-              <LaunchPane
-                covered={modalCovered}
-                controller={controller}
-                providers={providers}
-                setup={setup}
-                workspace={workspaceDraft.value}
-                workspaceChecked={workspaceDraft.checked}
-                draftProjectId={frame.draftProjectId}
-                notices={notices}
-                versionWarnings={versionWarnings}
-                onInspect={inspection.inspect}
-              />
-            ) : (
-              <ChatImageContext.Provider value={chatImages}>
-                <ReplyCoveredContext.Provider value={settingsCovered}>
-                  <OpenSession
-                    taskRequest={inspectorOpen ? taskRequest : undefined}
-                    controller={controller}
-                    providers={providers}
-                    setup={setup}
-                    storageError={storageError}
-                    managed={managed}
-                    notices={notices}
-                    modelLabelFor={modelLabelFor}
-                    onOpenChanges={onOpenChanges}
-                    savedMessageAttachments={inspection.savedMessageAttachments}
-                    onInspect={inspection.inspect}
-                    versionWarnings={versionWarnings}
-                    composer={composer}
-                  />
-                </ReplyCoveredContext.Provider>
-              </ChatImageContext.Provider>
-            )}
-          </>
-        </AppShell>
+            }
+            list={<SidebarListPane {...sidebarProps} />}
+            title={
+              tabbed ? (
+                <TabsPane controller={controller} tabs={tabs} sessionActions={sessionActions} crowd="shrink" />
+              ) : (
+                <WindowTitlePane controller={controller} tabs={tabs} />
+              )
+            }
+            titlePlacement={tabbed ? 'conversation' : 'window'}
+            titlebarActions={titlebarActions}
+            sidePanel={sidePanelPane}
+          >
+            {content}
+          </FloatingShell>
+        ) : (
+          <AppShell
+            className="h-dvh"
+            translucent={appearance ? appearance.translucency !== 'off' : false}
+            covered={modalCovered}
+            navigation={navigation}
+            sidebarCollapsed={collapsed}
+            onSidebarCollapsedChange={setCollapsed}
+            sidebar={<SidebarPane {...sidebarProps} />}
+            tabs={<TabsPane controller={controller} tabs={tabs} sessionActions={sessionActions} />}
+            titlebarActions={titlebarActions}
+            rightPanel={sidePanelPane}
+            statusBar={
+              <StatusBar onOpenSettings={onOpenSettings} leading={updateIndicator}>
+                {usageIndicator}
+              </StatusBar>
+            }
+          >
+            {content}
+          </AppShell>
+        )}
       </OpenFileContext.Provider>
     </TimelineDetailSettings>
   )

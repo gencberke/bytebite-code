@@ -2,7 +2,7 @@
 // floating layout assembled from the composites with fixed data. Later states (a working Turn
 // with an approval, Settings, First run, Files) are new props or a `center`/`detail`/`sidePanel`
 // passed in here, not a second assembly.
-import { createContext, useContext, useEffect, useState, type ComponentProps, type ReactNode, type RefObject } from 'react'
+import { createContext, useContext, useState, type ComponentProps, type ReactNode } from 'react'
 import { FloatingComposerDemo, type FloatingComposerDemoProps } from '@/components/composer/floating-composer-demo'
 import type { BrandMarkTone } from '@/components/brand/brand-mark'
 import { NewSessionDemo, type NewSessionDemoProps } from '@/components/new-session/new-session-demo'
@@ -60,7 +60,7 @@ import {
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { FloatingCard } from './floating-card'
 import { FloatingSidePanelDemo, SessionDetailDemo } from './floating-side-panel-demo'
-import { DetailToggle, FloatingShell } from './floating-shell'
+import { DetailToggle, FloatingShell, ShellSceneQuiet } from './floating-shell'
 import { NavigationButtons } from './navigation-buttons'
 import { RailButton, RailStatus, RailViewSwitch, SidebarRail } from './sidebar-rail'
 import { SidebarArchivedRow, SidebarListColumn, SidebarListSearch } from './sidebar-list-column'
@@ -94,26 +94,12 @@ export function ScreenTurnChangesLine() {
   )
 }
 
-type Quiet = RefObject<HTMLElement | null>
-
-/** Fixture wiring: the New session canvas hands the shell what the scene keeps quiet around. */
-const BackdropQuiet = createContext<(quiet: Quiet | undefined) => void>(noop)
-
-function QuietBridge({ quiet }: { quiet: Quiet }) {
-  const setQuiet = useContext(BackdropQuiet)
-  useEffect(() => {
-    setQuiet(quiet)
-    return () => setQuiet(undefined)
-  }, [quiet, setQuiet])
-  return null
-}
-
 /**
  * The New session canvas on the shell's backdrop: it draws no scene of its own, and the shell's
- * scene keeps quiet around its greeting and composer, as the canvas's own scene does today.
+ * scene keeps quiet around its greeting and composer, and moves, as the canvas's own scene does today.
  */
 export function NewSessionOnBackdrop(props: NewSessionDemoProps) {
-  return <NewSessionDemo {...props} backdrop={(quiet) => <QuietBridge quiet={quiet} />} />
+  return <NewSessionDemo {...props} backdrop={(quiet) => <ShellSceneQuiet quiet={quiet} />} />
 }
 
 /** Two settled Turns with the approved AppShell fixtures' content, in the floating layout's plain flow. */
@@ -271,7 +257,6 @@ export function FloatingScreenDemo({
   const openChanges = () => panel.showTool('changes')
   // The Session's detail cards by default; a state may pass its own cards or none.
   const detail = detailOverride === undefined ? <SessionDetailDemo onOpenChanges={openChanges} /> : detailOverride
-  const [quiet, setQuiet] = useState<Quiet>()
   useShortcuts(
     {
       'toggle-sidebar': () => setSidebarCollapsed((value) => !value),
@@ -300,7 +285,6 @@ export function FloatingScreenDemo({
       <FloatingShell
         covered={overlay !== undefined}
         sceneMoment={sceneMoment}
-        quiet={quiet}
         sidebarCollapsed={sidebarCollapsed}
         onSidebarCollapsedChange={setSidebarCollapsed}
         navigation={<NavigationButtons canGoBack canGoForward={false} onBack={noop} onForward={noop} />}
@@ -425,8 +409,7 @@ export function FloatingScreenDemo({
           ) : undefined
         }
       >
-        <BackdropQuiet.Provider value={setQuiet}>
-          <OpenTurnChanges.Provider value={openChanges}>
+        <OpenTurnChanges.Provider value={openChanges}>
             {center ?? (
               <SessionView
                 timeline={timeline}
@@ -434,8 +417,7 @@ export function FloatingScreenDemo({
                 composer={composerSlot ?? <FloatingComposerDemo codex {...composer} />}
               />
             )}
-          </OpenTurnChanges.Provider>
-        </BackdropQuiet.Provider>
+        </OpenTurnChanges.Provider>
       </FloatingShell>
       {overlay}
     </div>
