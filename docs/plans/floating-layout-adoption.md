@@ -87,8 +87,9 @@ run behind the switch; today's shell stays the default until step 5.
 - Done 2026-12-03: `gen-289-floating-frame` is merged into `main` and the branch
   and worktree are removed. The pictures the owner saw are in the main
   checkout's gitignored `artifacts/gen-289/`.
-- Keep only the chosen tab placement and remove the other three from
-  `floating-tabs.fixture.tsx` and the `tabsLayout` options.
+- Done 2026-12-03: only the chosen tab placement (over the conversation) is
+  left; the four others, the `tabsLayout` options and the tab strip's `fit` and
+  `pill` options that served only them are removed.
 - Before starting step 4, the owner should accept or reject what waits In Review
   against today's shell (GEN-77, GEN-45, GEN-76, GEN-281, GEN-285, GEN-286,
   GEN-172). Their pictures compare against a shell this work replaces.

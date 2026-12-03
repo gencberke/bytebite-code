@@ -41,11 +41,11 @@ export const changesOpen = defineFixture({
 
 /**
  * Several Sessions open: today's tab strip over the conversation's column, from the sidebar card's
- * edge to the detail column's, its + after the last tab (the recommendation of floating-tabs).
+ * edge to the detail column's, its + after the last tab (the placement chosen in floating-tabs).
  */
 export const severalSessionsOpen = defineFixture({
   width,
-  render: () => <FloatingScreenDemo tabs tabsLayout="conversation" timeline={settledTurns} composer={{}} />
+  render: () => <FloatingScreenDemo tabs timeline={settledTurns} composer={{}} />
 })
 
 /**

@@ -60,7 +60,7 @@ import {
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { FloatingCard } from './floating-card'
 import { FloatingSidePanelDemo, SessionDetailDemo } from './floating-side-panel-demo'
-import { DetailToggle, FloatingShell, type FloatingTitlePlacement } from './floating-shell'
+import { DetailToggle, FloatingShell } from './floating-shell'
 import { NavigationButtons } from './navigation-buttons'
 import { RailButton, RailStatus, RailViewSwitch, SidebarRail } from './sidebar-rail'
 import { SidebarArchivedRow, SidebarListColumn, SidebarListSearch } from './sidebar-list-column'
@@ -191,46 +191,6 @@ function RailStatusDemo() {
   )
 }
 
-/**
- * The tab brainstorm (GEN-289), all in today's tab look. `centered`: the strip as one group in the
- * middle of the window. `leading`: today's strip after the leading controls. `conversation`: the
- * strip over the conversation's column. `conversationCentered`: the same column, the strip as a
- * group in its middle. `capsule`: the strip in one floating capsule in the middle of the window.
- */
-export type FloatingTabsLayout = 'centered' | 'leading' | 'conversation' | 'conversationCentered' | 'capsule'
-
-const tabsPlacement: Record<FloatingTabsLayout, FloatingTitlePlacement> = {
-  centered: 'window',
-  leading: 'leading',
-  conversation: 'conversation',
-  conversationCentered: 'conversation',
-  capsule: 'window'
-}
-
-/** The strip's setting on the bar for each layout: as is, centered in its room, or in a capsule. */
-function FloatingTabs({ layout, children }: { layout: FloatingTabsLayout; children: ReactNode }) {
-  // In the middle of the window the strip stops at 800px, so the bar keeps room to drag on both
-  // sides however many Sessions are open; past that its tabs shrink.
-  if (layout === 'capsule')
-    return (
-      <div
-        data-slot="floating-tabs-capsule"
-        className="flex max-w-200 min-w-0 items-center rounded-full p-0.5 surface-float"
-      >
-        {children}
-      </div>
-    )
-  if (layout === 'centered')
-    return <div className="flex h-full max-w-200 min-w-0 items-center">{children}</div>
-  if (layout === 'conversationCentered')
-    return (
-      <div data-tauri-drag-region className="flex h-full min-w-0 flex-1 items-center justify-center">
-        {children}
-      </div>
-    )
-  return children
-}
-
 export type FloatingScreenDemoProps = {
   /** The sidebar's view; the rail switches between Projects and Activity. */
   view?: SidebarView
@@ -239,10 +199,8 @@ export type FloatingScreenDemoProps = {
   collapsed?: boolean
   /** The New session draft is the current place: the list header's New session carries the wash. */
   newSessionOpen?: boolean
-  /** Several Sessions are open: the tab strip takes the title's place on the window bar. */
+  /** Several Sessions are open: the tab strip takes the title's place, over the conversation's column. */
   tabs?: boolean
-  /** How the tab strip sits on the bar (GEN-289 tab brainstorm; over the conversation by default). */
-  tabsLayout?: FloatingTabsLayout
   /** The open tabs, in order, in place of the three sample Sessions (a draft tab included). */
   openTabs?: ComponentProps<typeof SessionTabsDemo>['open']
   /** The side panel open on Changes, in place of the detail column. */
@@ -283,7 +241,6 @@ export function FloatingScreenDemo({
   collapsed = false,
   newSessionOpen = false,
   tabs = false,
-  tabsLayout = 'conversation',
   openTabs,
   sidePanel: initialPanel,
   sidePanelContent,
@@ -350,7 +307,7 @@ export function FloatingScreenDemo({
         // With tabs, the strip's own + opens New session; the bar keeps no second one.
         onNewSession={tabs ? undefined : noop}
         initialListWidth={listWidth}
-        titlePlacement={tabs ? tabsPlacement[tabsLayout] : 'window'}
+        titlePlacement={tabs ? 'conversation' : 'window'}
         rail={
           <SidebarRail
             brandTone={brandTone}
@@ -429,15 +386,7 @@ export function FloatingScreenDemo({
         }
         title={
           tabs ? (
-            <FloatingTabs layout={tabsLayout}>
-              <SessionTabsDemo
-                open={openTabs}
-                draft={newSessionOpen}
-                fit={tabsLayout === 'leading' || tabsLayout === 'conversation' ? 'fill' : 'hug'}
-                pill={tabsLayout === 'capsule'}
-                crowd="shrink"
-              />
-            </FloatingTabs>
+            <SessionTabsDemo open={openTabs} draft={newSessionOpen} crowd="shrink" />
           ) : newSessionOpen ? (
             <WindowTitle title="New session" />
           ) : (

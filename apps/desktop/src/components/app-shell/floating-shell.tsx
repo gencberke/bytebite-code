@@ -20,12 +20,12 @@ const GAP = 8
 const DETAIL = 272
 
 /**
- * Where the middle of the window bar sits (GEN-289 tab brainstorm). `window`: centered on the
- * window, between ends of equal width. `leading`: right after the leading controls, running to the
- * actions. `conversation`: over the conversation's column, from the sidebar card's edge to the
- * detail column's or side panel's, so it follows the sidebar's width.
+ * Where the middle of the window bar sits. `window`: centered on the window, between ends of equal
+ * width, for the one Session's title. `conversation`: over the conversation's column, from the
+ * sidebar card's edge to the detail column's or side panel's, so it follows the sidebar's width;
+ * the tab strip sits there (GEN-290).
  */
-export type FloatingTitlePlacement = 'window' | 'leading' | 'conversation'
+export type FloatingTitlePlacement = 'window' | 'conversation'
 
 function limit({ min, max }: { min: number; max: number }, available: number) {
   return Math.max(min, Math.min(max, available))
@@ -140,8 +140,8 @@ export function FloatingShell({
 
       {/*
         Centered on the window, the bar's two ends share the width they leave equally (`flex-1
-        basis-0`, never narrower than their controls). Otherwise the middle takes the room between
-        them: after the leading controls, or between the columns beside the conversation.
+        basis-0`, never narrower than their controls). Over the conversation, the middle takes the
+        room between the columns beside it.
       */}
       <header
         data-tauri-drag-region
