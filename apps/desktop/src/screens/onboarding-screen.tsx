@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore, type ReactNode } from 'react'
 import type { SessionController } from '@/app/session-controller'
+import { useWindowFrame } from '@/app/window-frame'
 import type { FirstRunSource } from '@/app-source/first-run-source'
 import { Onboarding, type OnboardingBasicsValue } from '@/components/onboarding/onboarding'
 import { onboardingAgents } from './onboarding-mapping'
@@ -25,6 +26,7 @@ export function FirstRunGate({ controller, children }: { controller: SessionCont
 function OnboardingScreen({ controller }: { controller: SessionController }) {
   const providerSource = controller.source.providers
   const providers = useProviders(providerSource)
+  const floating = useWindowFrame() === 'floating'
   const appearanceSource = controller.source.appearance
   const appearance = useAppearance(appearanceSource)
   const settingsSource = controller.source.settings
@@ -49,6 +51,7 @@ function OnboardingScreen({ controller }: { controller: SessionController }) {
   return (
     <div className="h-dvh">
       <Onboarding
+        floating={floating}
         agents={onboardingAgents(providers)}
         basics={basics}
         onCheckAgain={checkAgain}

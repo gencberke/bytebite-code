@@ -162,10 +162,16 @@ const contrastChoices: ChoiceView<ContrastSetting>[] = [
 /** Theme, color theme, motion and transparency (orca-screens.md, answer 18). */
 export function AppearanceSettings({
   value,
-  onValueChange
+  onValueChange,
+  transparency = true
 }: {
   value: AppearanceSettingsValue
   onValueChange: (value: AppearanceSettingsValue) => void
+  /**
+   * Offer the window's transparency. The floating frame's backdrop covers the window material,
+   * so there it has nothing to show (GEN-290, open point 1).
+   */
+  transparency?: boolean
 }) {
   return (
     <>
@@ -235,19 +241,21 @@ export function AppearanceSettings({
           />
         </SettingsRow>
       </SettingsGroup>
-      <SettingsGroup title="Transparency">
-        <SettingsRow
-          label="Transparency"
-          description="How much of the desktop shows through the sidebar, the conversation, the composer and Settings, blurred. The conversation stays more opaque so text stays easy to read."
-        >
-          <SettingsChoice
+      {transparency ? (
+        <SettingsGroup title="Transparency">
+          <SettingsRow
             label="Transparency"
-            value={value.translucency}
-            choices={translucencyChoices}
-            onValueChange={(translucency) => onValueChange({ ...value, translucency })}
-          />
-        </SettingsRow>
-      </SettingsGroup>
+            description="How much of the desktop shows through the sidebar, the conversation, the composer and Settings, blurred. The conversation stays more opaque so text stays easy to read."
+          >
+            <SettingsChoice
+              label="Transparency"
+              value={value.translucency}
+              choices={translucencyChoices}
+              onValueChange={(translucency) => onValueChange({ ...value, translucency })}
+            />
+          </SettingsRow>
+        </SettingsGroup>
+      ) : null}
     </>
   )
 }

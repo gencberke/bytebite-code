@@ -272,6 +272,16 @@ step 2's drawing.
 **4d. Settings, First run and dialogs** (`screens/settings-screen.tsx`,
 `onboarding-screen.tsx`, `components/ui/dialog.tsx` users)
 
+Done 2026-12-03 behind the switch. `SettingsScreen` draws
+`FloatingSettingsPage` inside the same `SettingsWindow`; the page gained the
+narrow layout `SettingsPage` has (the page list across the top below 768px), as
+a stand-in until step 2 draws it. Appearance hides Transparency in the floating
+frame (open point 1's default; the setting and the native material go in step
+6). First run draws `Onboarding` with `floating`, its art still. The dialogs
+keep the dialog primitive's own overlay, which is what the fixtures' overlay
+copies, and take the floating tokens from the root; nobody has looked at them
+in the real window yet.
+
 - `FloatingSettingsPage` inside the existing `SettingsWindow`, with the narrow
   layout added in step 2.
 - `Onboarding` with `floating`, on the still art.

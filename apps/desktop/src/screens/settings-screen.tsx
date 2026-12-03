@@ -1,5 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
+import { useWindowFrame } from '@/app/window-frame'
+import { FloatingSettingsPage } from '@/components/settings/floating-settings-page'
 import { SettingsPage } from '@/components/settings/settings-page'
 import { SettingsWindow } from '@/components/settings/settings-window'
 import { ProviderManagement } from '@/components/settings/provider-management'
@@ -236,93 +238,115 @@ export function SettingsScreen({
   ]
   const shown = pages.includes(page) ? page : 'providers'
   const savedSettingsPage = shown === 'general' || shown === 'session-view'
+  const floating = useWindowFrame() === 'floating'
+  const content = (
+    <>
+      {settings && view && savedSettingsPage ? (
+        <SettingsSaveStatus view={view.save} onRetry={() => settings.retry()} />
+      ) : null}
+      {appearanceSource && appearance && shown === 'appearance' ? (
+        <>
+          <SettingsSaveStatus
+            view={{ status: appearance.status, error: appearance.error ?? undefined }}
+            onRetry={() => appearanceSource.retry()}
+          />
+          <AppearanceSettings
+            value={appearanceSettingsValue(appearance.draft)}
+            onValueChange={(value) => appearanceSource.update(appearanceFromSettings(value))}
+            transparency={!floating}
+          />
+        </>
+      ) : null}
+      {settings && settingsState && !settingsState.load && view && shown === 'general' ? (
+        <ApplicationSettings
+          view={view}
+          onSidebar={({ sidebarView }) => chooseSidebar(controller, { view: sidebarView })}
+          onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
+          onAutoContinue={(autoContinue) => settings.update({ autoContinue })}
+          onFollowUpBehavior={(followUpBehavior) => settings.update({ followUpBehavior })}
+          onFileLinkTarget={(fileLinkTarget) => settings.update({ fileLinkTarget })}
+          onEditor={(editor) => settings.update({ editor })}
+          onDefaultPermission={(value) => settings.update({ defaultPermission: value === 'provider' ? null : value })}
+          onTitleModel={(id) => {
+            if (!id) {
+              settings.update({ titleModel: null })
+              return
+            }
+            for (const instance of providers?.instances ?? []) {
+              const model = instance.models.find(
+                (entry) => titleChoiceId({ providerInstance: instance.id, model: entry.id }) === id
+              )
+              if (model)
+                settings.update({
+                  titleModel: { providerInstance: instance.id, model: model.id, effort: model.defaultEffort }
+                })
+            }
+          }}
+          onTitleEffort={
+            selectedTitle ? (effort) => settings.update({ titleModel: { ...selectedTitle, effort } }) : undefined
+          }
+        />
+      ) : null}
+      {shown === 'general' && controller.source.inactivityArchive && settingsState && !settingsState.load ? (
+        <SettingsAutomaticArchive controller={controller} source={controller.source.inactivityArchive} />
+      ) : null}
+      {shown === 'general' && controller.source.sessionArchive ? (
+        <SettingsArchivedSessions source={controller.source.sessionArchive} onOpenSession={onOpenArchived} />
+      ) : null}
+      {shown === 'general' && diagnostics ? <SettingsDiagnostics source={diagnostics} /> : null}
+      {settings && settingsState && !settingsState.load && shown === 'session-view' ? (
+        <SessionViewSettings
+          detail={settingsState.draft.detail}
+          onDetailChange={(detail) => settings.update({ detail })}
+        />
+      ) : null}
+      {shown === 'providers' ? (
+        <SettingsProviders
+          controller={controller}
+          providers={providers}
+          updateRequests={updateRequests}
+          onCheck={checkProvider}
+        />
+      ) : null}
+      {shown === 'usage' && controller.source.usageHistory ? (
+        <SettingsUsage
+          source={controller.source.usageHistory}
+          limits={(now) => usageView(providers?.usageLimits ?? [], providers?.instances ?? [], now)}
+          onRefreshLimits={source.refreshUsageLimits ? () => void controller.refreshUsageLimits() : undefined}
+          watchLimits={source.watchUsageLimits ? controller.watchUsageLimits : undefined}
+        />
+      ) : null}
+    </>
+  )
+  const notice = actionError ? <ActionErrorNotice error={actionError} /> : undefined
   return (
     <SettingsWindow onClose={onClose}>
-      <SettingsPage
-        pageId={shown}
-        pages={pages}
-        translucent={appearance ? appearance.draft.translucency !== 'off' : false}
-        onPageChange={onPageChange}
-        onClose={onClose}
-        focusOnMount
-        responsive
-        notice={actionError ? <ActionErrorNotice error={actionError} /> : undefined}
-      >
-        {settings && view && savedSettingsPage ? (
-          <SettingsSaveStatus view={view.save} onRetry={() => settings.retry()} />
-        ) : null}
-        {appearanceSource && appearance && shown === 'appearance' ? (
-          <>
-            <SettingsSaveStatus
-              view={{ status: appearance.status, error: appearance.error ?? undefined }}
-              onRetry={() => appearanceSource.retry()}
-            />
-            <AppearanceSettings
-              value={appearanceSettingsValue(appearance.draft)}
-              onValueChange={(value) => appearanceSource.update(appearanceFromSettings(value))}
-            />
-          </>
-        ) : null}
-        {settings && settingsState && !settingsState.load && view && shown === 'general' ? (
-          <ApplicationSettings
-            view={view}
-            onSidebar={({ sidebarView }) => chooseSidebar(controller, { view: sidebarView })}
-            onKeepRunning={(keepRunning) => settings.update({ keepRunning })}
-            onAutoContinue={(autoContinue) => settings.update({ autoContinue })}
-            onFollowUpBehavior={(followUpBehavior) => settings.update({ followUpBehavior })}
-            onFileLinkTarget={(fileLinkTarget) => settings.update({ fileLinkTarget })}
-            onEditor={(editor) => settings.update({ editor })}
-            onDefaultPermission={(value) => settings.update({ defaultPermission: value === 'provider' ? null : value })}
-            onTitleModel={(id) => {
-              if (!id) {
-                settings.update({ titleModel: null })
-                return
-              }
-              for (const instance of providers?.instances ?? []) {
-                const model = instance.models.find(
-                  (entry) => titleChoiceId({ providerInstance: instance.id, model: entry.id }) === id
-                )
-                if (model)
-                  settings.update({
-                    titleModel: { providerInstance: instance.id, model: model.id, effort: model.defaultEffort }
-                  })
-              }
-            }}
-            onTitleEffort={
-              selectedTitle ? (effort) => settings.update({ titleModel: { ...selectedTitle, effort } }) : undefined
-            }
-          />
-        ) : null}
-        {shown === 'general' && controller.source.inactivityArchive && settingsState && !settingsState.load ? (
-          <SettingsAutomaticArchive controller={controller} source={controller.source.inactivityArchive} />
-        ) : null}
-        {shown === 'general' && controller.source.sessionArchive ? (
-          <SettingsArchivedSessions source={controller.source.sessionArchive} onOpenSession={onOpenArchived} />
-        ) : null}
-        {shown === 'general' && diagnostics ? <SettingsDiagnostics source={diagnostics} /> : null}
-        {settings && settingsState && !settingsState.load && shown === 'session-view' ? (
-          <SessionViewSettings
-            detail={settingsState.draft.detail}
-            onDetailChange={(detail) => settings.update({ detail })}
-          />
-        ) : null}
-        {shown === 'providers' ? (
-          <SettingsProviders
-            controller={controller}
-            providers={providers}
-            updateRequests={updateRequests}
-            onCheck={checkProvider}
-          />
-        ) : null}
-        {shown === 'usage' && controller.source.usageHistory ? (
-          <SettingsUsage
-            source={controller.source.usageHistory}
-            limits={(now) => usageView(providers?.usageLimits ?? [], providers?.instances ?? [], now)}
-            onRefreshLimits={source.refreshUsageLimits ? () => void controller.refreshUsageLimits() : undefined}
-            watchLimits={source.watchUsageLimits ? controller.watchUsageLimits : undefined}
-          />
-        ) : null}
-      </SettingsPage>
+      {floating ? (
+        <FloatingSettingsPage
+          pageId={shown}
+          pages={pages}
+          onPageChange={onPageChange}
+          onClose={onClose}
+          focusOnMount
+          responsive
+          notice={notice}
+        >
+          {content}
+        </FloatingSettingsPage>
+      ) : (
+        <SettingsPage
+          pageId={shown}
+          pages={pages}
+          translucent={appearance ? appearance.draft.translucency !== 'off' : false}
+          onPageChange={onPageChange}
+          onClose={onClose}
+          focusOnMount
+          responsive
+          notice={notice}
+        >
+          {content}
+        </SettingsPage>
+      )}
     </SettingsWindow>
   )
 }

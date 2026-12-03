@@ -276,3 +276,26 @@ test('the floating frame: the detail cards sit beside the conversation and give 
     await screen.close()
   }
 })
+
+test('the floating frame: Settings is a floating card without the window transparency', async () => {
+  const screen = await mountFloatingScreen((engine) => {
+    engine.addSession('ledger', { summary: { title: 'Ledger retries' } })
+  })
+  const { document, act, button } = screen
+  try {
+    await act(() => button('Settings').click())
+    const page = document.querySelector<HTMLElement>('[data-slot="settings-page"]')
+    assert.equal(page?.dataset.frame, 'floating', 'Settings opens as the floating card')
+    await act(() => button('Appearance', page!).click())
+    assert.match(page!.textContent ?? '', /Theme/)
+    assert.doesNotMatch(
+      page!.textContent ?? '',
+      /Transparency/,
+      "the backdrop covers the window material, so its transparency is not offered"
+    )
+    await act(() => button('Close settings').click())
+    assert.equal(document.querySelector('[data-slot="settings-page"]'), null)
+  } finally {
+    await screen.close()
+  }
+})
