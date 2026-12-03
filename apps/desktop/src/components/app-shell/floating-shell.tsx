@@ -298,7 +298,8 @@ export function FloatingShell({
 /**
  * Shows or hides the detail column, at the window bar's end. While a background task runs it
  * carries the ring and the count, as the Session popover's trigger does in today's shell, so the
- * state shows while the column is hidden or the side panel has its place.
+ * state shows while the column is hidden. While the side panel has the column's place, the
+ * Session popover's own trigger stands here instead.
  */
 export function DetailToggle({
   open,

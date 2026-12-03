@@ -7,6 +7,7 @@ import { FloatingComposerDemo, type FloatingComposerDemoProps } from '@/componen
 import type { BrandMarkTone } from '@/components/brand/brand-mark'
 import { NewSessionDemo, type NewSessionDemoProps } from '@/components/new-session/new-session-demo'
 import { detail as sampleDetail } from '@/components/session-inspector/session-detail-samples'
+import { SessionInspector } from '@/components/session-inspector/session-inspector'
 import { inspector } from '@/components/session-inspector/session-inspector-samples'
 import type { SessionInspectorView } from '@/components/session-inspector/session-inspector-view'
 import {
@@ -209,6 +210,8 @@ export type FloatingScreenDemoProps = {
   archivedOpen?: boolean
   /** The archived list's state; the sample rows by default. */
   archived?: ArchivedSessionsView
+  /** With the side panel open, the Session details popover shows open over it. */
+  detailsPopoverOpen?: boolean
   /** Session search is connected: the list's search field opens it instead of holding its place. */
   searchConnected?: boolean
   /** The rail's brand tile: bright (default) or quiet, an open choice for the owner. */
@@ -240,6 +243,7 @@ export function FloatingScreenDemo({
   list: listOverride,
   archivedOpen: initialArchivedOpen = false,
   archived = { status: 'ready', rows: archivedRows, hasMore: false, loadingMore: false },
+  detailsPopoverOpen,
   searchConnected = false,
   brandTone,
   railTooltip,
@@ -369,16 +373,22 @@ export function FloatingScreenDemo({
               onSidePanelOpenChange={(open) => (open ? panel.showTool('changes') : panel.close())}
               onFork={noop}
               inspector={
-                detail === false ? null : (
-                  // While the side panel has the detail column's place, the details are not showing:
-                  // the toggle is not pressed, and pressing it brings them back in the panel's stead.
+                detail === false ? null : sidePanelShown ? (
+                  // While the side panel has the detail column's place, the details open in today's
+                  // popover, so Changes and Files stay open while they are read (owner, 2026-12-03).
+                  <SessionInspector
+                    // The same Session the detail cards show.
+                    view={sampleDetail}
+                    defaultOpen={detailsPopoverOpen}
+                    onOpenChanges={openChanges}
+                    onShowTask={(_id, finish) => finish()}
+                    onStopTask={noop}
+                  />
+                ) : (
                   <DetailToggle
-                    open={detailOpen && !sidePanelShown}
+                    open={detailOpen}
                     running={detailOverride === undefined ? sampleDetail.tasks.live.length : 0}
-                    onOpenChange={(open) => {
-                      if (open && sidePanelShown) panel.close()
-                      setDetailOpen(open)
-                    }}
+                    onOpenChange={setDetailOpen}
                   />
                 )
               }

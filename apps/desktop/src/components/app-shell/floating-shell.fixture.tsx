@@ -40,6 +40,15 @@ export const changesOpen = defineFixture({
 })
 
 /**
+ * Changes open, and the Session details opened over it from the window bar: while the side panel
+ * has the detail column's place, the details open in today's popover (owner, 2026-12-03).
+ */
+export const changesOpenWithDetails = defineFixture({
+  width,
+  render: () => <FloatingScreenDemo sidePanel="changes" detailsPopoverOpen timeline={settledTurns} composer={{}} />
+})
+
+/**
  * Several Sessions open: today's tab strip over the conversation's column, from the sidebar card's
  * edge to the detail column's, its + after the last tab (the placement chosen in floating-tabs).
  */

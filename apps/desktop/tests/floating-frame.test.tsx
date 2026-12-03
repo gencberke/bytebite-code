@@ -266,14 +266,28 @@ test('the floating frame: the detail cards sit beside the conversation and give 
     await act(() => button('Show session details').click())
     assert.ok(detail(), 'the details come back')
 
-    // The side panel takes the column's place; the details toggle brings them back in its stead.
+    // The side panel takes the column's place; the details then open in a popover over it, and
+    // the side panel stays open (owner, 2026-12-03).
     await act(() => button('Show side panel').click())
     assert.ok(panel(), 'the side panel shows')
     assert.equal(detail(), null, 'the side panel replaces the detail column')
-    assert.equal(button('Show session details').getAttribute('aria-pressed'), 'false')
-    await act(() => button('Show session details').click())
-    assert.equal(panel(), null, 'the side panel closes')
-    assert.ok(detail(), 'the details show again')
+    assert.equal(document.querySelector('button[aria-label="Show session details"]'), null)
+    await act(() => button('Session details').click())
+    const popover = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Session details"]')
+    assert.match(popover?.textContent ?? '', /ledger/, 'the details read in the popover')
+    assert.ok(panel(), 'the side panel stays open under the popover')
+
+    // Closing the side panel brings the column back; the popover goes with the panel.
+    await act(() => button('Hide side panel').click())
+    assert.equal(panel(), null)
+    assert.ok(detail(), 'the details show again as cards')
+    assert.equal(document.querySelector('[role="dialog"][aria-label="Session details"]'), null)
+    await act(() => button('Show side panel').click())
+    assert.equal(
+      document.querySelector('[role="dialog"][aria-label="Session details"]'),
+      null,
+      'reopening the side panel does not reopen the popover'
+    )
   } finally {
     await screen.close()
   }

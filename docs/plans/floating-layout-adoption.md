@@ -223,11 +223,10 @@ shell owns the scene and moves it only while the New session canvas hands it its
 quiet area (`ShellSceneQuiet`). The resource and Keep awake fillers wait for
 step 2's drawing; the status readouts take the rail's step and open to its
 right (`StatusPlacementProvider`). The Archived row is left out:
-`SessionArchiveSource` pages the list and has no total. The engine holds every
-archived Session in memory (`session_archive.rs`), so a total on
-`ArchivedSessionPage` would be cheap, but it is engine behavior, which this
-plan leaves out; the row waits for the owner's choice of an engine total or no
-row. The native cases still read today's shell, the default until step 5.
+On the owner's word (open point 4) every archived page carries the total
+(`22e7d62e`); the row shows it while any are archived and opens the archived
+list in the column, with Settings' states. The native cases still read today's
+shell, the default until step 5.
 
 - `SessionScreen` renders `FloatingShell` when the switch says so.
 - Split `SessionSidebar`'s list body from the `SidebarContent` wrapper, so the
@@ -281,10 +280,11 @@ that draws `SessionDetail` from `sessionDetailView` (the popover's view, the
 work mode and the worktree mark); the column shows while the side panel is
 closed and takes over the popover's role of loading context and changes and of
 routing "show task" (a request carries its Session, so another Session never
-receives it). The window bar's details button is `DetailToggle`; pressed while
-the side panel shows, it closes the panel, and while a background task runs it
-carries the count the popover's trigger had. The popover stays in today's frame
-only (open point 5 taken: retired in the floating frame). The detail column
+receives it). The window bar's details button is `DetailToggle`; while a
+background task runs it carries the count the popover's trigger had. While the
+side panel has the column's place, the details open in today's popover over it
+and the panel stays open (open point 5, the owner's answer); the popover goes
+with the panel and does not come back with it. The detail column
 counts in the shell's width budget. In Plan the Model card shows Plan as the
 picker does, without Full access's warning. The branch row
 does not open the branch picker yet: it is drawn as a plain row and waits for
@@ -364,11 +364,12 @@ Each has a default the next session follows unless the owner says otherwise.
 3. **Independent design review.** Default: one review of the finished design
    before step 5, started on the owner's word.
 4. **The archived row in the sidebar.** Default: wire it in 4a from the existing
-   archive source, since the owner found the drawn sidebar fine.
+   archive source, since the owner found the drawn sidebar fine. The source had
+   no total; the owner chose an engine total (2026-12-03). Done.
 5. **The inspector popover.** Default: retire it; the detail cards replace it.
-   Taken in 4c. The outside review of 2026-12-03 asked to keep a way to look at
-   the details while Changes or Files is open, since the toggle closes the side
-   panel; the default stands until the owner says otherwise.
+   The outside review of 2026-12-03 asked to keep a way to look at the details
+   while Changes or Files is open, and the owner agreed: the popover stays for
+   that case only (`floating-shell:changesOpenWithDetails`). Done.
 6. **Keep awake.** The fixture's rail shows it beside resource use; it is not in
    the live app either. Default: treat it like the resource filler.
 7. **First run.** Default: still art, as for an open Session. D-68 kept the Turn
@@ -443,4 +444,5 @@ Carried from GEN-246: five Sessions per Project before Show more (drawn in
   switch's unavailable state, and three fixtures that differed from the app.
   Not reproduced: the narrow Settings layout (unreachable at the 800px minimum).
 - **Open findings:** drawing items in step 2 (Graphite dark, the conversation's
-  top edge, the states listed there); open points 4 and 5 for the owner.
+  top edge, the states listed there). Open points 4 and 5 answered by the owner
+  and done.

@@ -128,11 +128,14 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const [taskRequest, setTaskRequest] = useState<{ sessionId: string; task: TaskNavigation }>()
   // The floating frame shows the Session's details as a column of cards beside the conversation
   // while the side panel is closed; it takes over the popover's role of loading what they show.
+  // While the side panel has the column's place, the details open in today's popover instead
+  // (owner, 2026-12-03), so Changes and Files stay open while they are read.
   const floatingFrame = windowFrame === 'floating'
   const [detailOpen, setDetailOpen] = useState(true)
   const sidePanelShown = !!selected && sidePanel.open && !!(workspaceChanges || workspaceFiles)
   const detailShown = floatingFrame && !!selected && detailOpen && !sidePanelShown
-  const inspectorOpen = floatingFrame ? detailShown : !!selected && inspectorSession === selected
+  const popoverOpen = !!selected && inspectorSession === selected && (!floatingFrame || sidePanelShown)
+  const inspectorOpen = detailShown || popoverOpen
   const backgroundTasks = controller.source.backgroundTasks
   useEffect(() => {
     setInspectorSession(undefined)
@@ -142,6 +145,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
   useEffect(() => {
     if (!inspectorOpen) setTaskRequest(undefined)
   }, [inspectorOpen])
+  // The floating frame's popover goes with the side panel; it does not come back with it.
+  useEffect(() => {
+    if (floatingFrame && !sidePanelShown) setInspectorSession(undefined)
+  }, [floatingFrame, sidePanelShown])
   const showingChanges = sidePanel.open && sidePanel.activeTabId === 'changes'
   // Opening the panel loads its summary; entering Changes refreshes the current workspace.
   useEffect(() => {
@@ -321,16 +328,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const titlebarActions = (
     <SessionActions
       inspector={
-        selected && floatingFrame ? (
+        selected && floatingFrame && !sidePanelShown ? (
           <DetailTogglePane
             controller={controller}
             selected={selected}
             open={detailShown}
-            onOpenChange={(open) => {
-              // While the side panel has the column's place, the toggle brings the details back.
-              if (open && sidePanelShown) sidePanel.close()
-              setDetailOpen(open)
-            }}
+            onOpenChange={setDetailOpen}
           />
         ) : (
           selected && (
@@ -339,7 +342,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
               controller={controller}
               selected={selected}
               modelLabelFor={modelLabelFor}
-              open={inspectorOpen}
+              open={popoverOpen}
               onOpenChange={(open) => {
                 setTaskRequest(undefined)
                 setInspectorSession(open ? selected : undefined)
