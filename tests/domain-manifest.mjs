@@ -247,6 +247,7 @@ export const DOMAINS = [
       'apps/desktop/tests/history-turn-settlement.test.tsx',
       'apps/desktop/tests/paced-text.test.tsx',
       'apps/desktop/tests/reply-paragraph-layout.test.tsx',
+      'apps/desktop/tests/running-command-row.test.tsx',
       'apps/desktop/tests/session-send-returns-latest.test.tsx',
       'apps/desktop/tests/tool-run-summary.test.tsx'
     ],
