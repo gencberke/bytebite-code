@@ -2498,6 +2498,29 @@ impl Engine {
                         },
                     );
                 }
+                Command::EditQueuedMessage {
+                    session_id,
+                    message_id,
+                    text,
+                    attachment_ids,
+                    ..
+                } => match attachments::edited(&state, &session_id, &message_id, &attachment_ids) {
+                    Err(error) => receipt.error = Some(error),
+                    Ok(attachments) => {
+                        effect = self.decide_queue_command(
+                            &state,
+                            &mut receipt,
+                            &mut changes,
+                            session_id,
+                            sphyrna_queue::Command::Edit {
+                                entry_id: message_id,
+                                text,
+                                attachments,
+                                timestamp: now(),
+                            },
+                        );
+                    }
+                },
                 Command::PauseQueue { session_id, .. } => {
                     effect = self.decide_queue_command(
                         &state,
@@ -3110,6 +3133,11 @@ impl Engine {
                     Self::cancel_queued_admissions(&state, session_id, None);
                 }
                 Command::RemoveQueuedMessage {
+                    session_id,
+                    message_id,
+                    ..
+                }
+                | Command::EditQueuedMessage {
                     session_id,
                     message_id,
                     ..

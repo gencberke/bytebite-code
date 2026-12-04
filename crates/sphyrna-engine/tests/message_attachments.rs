@@ -927,3 +927,110 @@ fn an_unreadable_store_keeps_its_own_error_and_refuses_navigation() {
         b"not a sqlite database at all, just bytes"
     );
 }
+
+#[tokio::test]
+async fn editing_a_queued_message_keeps_adds_and_drops_its_attachments_durably() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    let session = first.session_id.as_deref().unwrap();
+    wait(|| {
+        engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    let kept = attach(&engine, Some(session), "kept.txt", b"kept");
+    let dropped = attach(&engine, Some(session), "dropped.txt", b"dropped");
+    let model_selection = engine
+        .read_session_control(session)
+        .unwrap()
+        .summary
+        .latest_model_selection;
+    let queued = engine.dispatch(attached(
+        "queue",
+        AttachedMessageTarget::Queue {
+            session_id: session.into(),
+            model_selection,
+        },
+        &[kept.clone(), dropped.clone()],
+    ));
+    assert!(queued.accepted, "{queued:?}");
+    let entry = engine
+        .read_session_control(session)
+        .unwrap()
+        .summary
+        .queue
+        .entries[0]
+        .id
+        .clone();
+    let added = attach(&engine, Some(session), "added.txt", b"added");
+    let edit = |command: &str, ids: Vec<String>| {
+        engine.dispatch(Command::EditQueuedMessage {
+            command_id: command.into(),
+            session_id: session.into(),
+            message_id: entry.clone(),
+            text: "Use these files".into(),
+            attachment_ids: ids,
+        })
+    };
+    // An attachment of another message or draft cannot be taken over by an edit.
+    let foreign = attach(&engine, None, "foreign.txt", b"foreign");
+    assert!(!edit("foreign", vec![foreign.id.clone()]).accepted);
+    let receipt = edit("edit", vec![added.id.clone(), kept.id.clone()]);
+    assert!(receipt.accepted, "{receipt:?}");
+    let check = |engine: &Engine| {
+        let summary = engine.read_session_control(session).unwrap().summary;
+        assert_eq!(summary.queue.entries[0].text, "Use these files");
+        assert_eq!(
+            summary.queue.entries[0].attachments.as_deref(),
+            Some([added.clone(), kept.clone()].as_slice())
+        );
+        for (attachment, bytes) in [(&added, b"added".as_slice()), (&kept, b"kept".as_slice())] {
+            let saved = engine
+                .read_queued_attachment(session, &entry, &attachment.id)
+                .unwrap();
+            assert_eq!(STANDARD.decode(saved.data_base64).unwrap(), bytes);
+        }
+        assert!(
+            engine
+                .read_queued_attachment(session, &entry, &dropped.id)
+                .is_err()
+        );
+        assert!(
+            engine
+                .read_draft_attachment(Some(session), &added.id)
+                .is_err(),
+            "the added draft attachment now belongs to the queued message"
+        );
+    };
+    check(&engine);
+    engine.shutdown().await;
+    drop(engine);
+    let engine = open(folder.path(), peer.clone());
+    check(&engine);
+    fn saved_file(dir: &Path, id: &str) -> bool {
+        std::fs::read_dir(dir).unwrap().flatten().any(|entry| {
+            let path = entry.path();
+            if path.is_dir() {
+                saved_file(&path, id)
+            } else {
+                entry.file_name().to_string_lossy().starts_with(id)
+            }
+        })
+    }
+    assert!(saved_file(folder.path(), &kept.id));
+    assert!(
+        !saved_file(folder.path(), &dropped.id),
+        "the dropped attachment's file is removed"
+    );
+    engine.shutdown().await;
+}

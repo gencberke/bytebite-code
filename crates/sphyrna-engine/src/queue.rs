@@ -54,7 +54,8 @@ impl Engine {
             receipt.error = Some("The original provider instance is unavailable".into());
             return None;
         }
-        if let sphyrna_queue::Command::Remove { entry_id, .. } = &command
+        if let sphyrna_queue::Command::Remove { entry_id, .. }
+        | sphyrna_queue::Command::Edit { entry_id, .. } = &command
             && steering::pending_queue_message(&session.summary, entry_id)
         {
             receipt.error = Some("Wait for the steering request for this message to settle".into());

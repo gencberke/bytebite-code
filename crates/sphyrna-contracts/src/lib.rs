@@ -951,6 +951,17 @@ pub enum Command {
         session_id: String,
         message_id: String,
     },
+    /// Replace a waiting queued message's text and attachments. Its place in the
+    /// queue and its captured model, effort and work modes stay. `attachment_ids`
+    /// lists the message's attachments after the edit, in order: ones it keeps and
+    /// ones prepared for this Session's draft.
+    EditQueuedMessage {
+        command_id: String,
+        session_id: String,
+        message_id: String,
+        text: String,
+        attachment_ids: Vec<String>,
+    },
     PauseQueue {
         command_id: String,
         session_id: String,
@@ -1041,6 +1052,7 @@ impl Command {
             | Self::AnswerQuestion { command_id, .. }
             | Self::QueueMessage { command_id, .. }
             | Self::RemoveQueuedMessage { command_id, .. }
+            | Self::EditQueuedMessage { command_id, .. }
             | Self::PauseQueue { command_id, .. }
             | Self::ResumeQueue { command_id, .. }
             | Self::ContinueInterruptedTurn { command_id, .. }
@@ -1064,6 +1076,7 @@ impl Command {
             | Self::AnswerQuestion { session_id, .. }
             | Self::QueueMessage { session_id, .. }
             | Self::RemoveQueuedMessage { session_id, .. }
+            | Self::EditQueuedMessage { session_id, .. }
             | Self::PauseQueue { session_id, .. }
             | Self::ResumeQueue { session_id, .. }
             | Self::SendMessage { session_id, .. }

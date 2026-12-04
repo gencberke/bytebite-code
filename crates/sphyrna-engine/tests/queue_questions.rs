@@ -387,6 +387,154 @@ async fn explicit_pause_and_restart_do_not_release_the_queue() {
     restored.shutdown().await;
 }
 
+impl Harness {
+    fn edit(&self, command: &str, session: &str, message: &str, text: &str) -> CommandReceipt {
+        self.engine.dispatch(Command::EditQueuedMessage {
+            command_id: command.into(),
+            session_id: session.into(),
+            message_id: message.into(),
+            text: text.into(),
+            attachment_ids: vec![],
+        })
+    }
+}
+
+#[tokio::test]
+async fn an_edit_keeps_position_and_captured_choices_survives_restart_and_is_refused_once_started()
+{
+    let h = Harness::new("queue");
+    let session = h.start("first").session_id.unwrap();
+    h.wait(|| {
+        h.session(&session)
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    assert!(h.queue("q1", &session, "second", "model-a").accepted);
+    assert!(h.queue("q2", &session, "third", "model-b").accepted);
+    let [first, second] = h.session(&session).queue.entries.try_into().unwrap();
+
+    // A waiting entry takes new text in place; its captured model stays.
+    let edited = h.edit("edit-1", &session, &second.id, "revised");
+    assert!(edited.accepted, "{edited:?}");
+    assert_eq!(h.edit("edit-1", &session, &second.id, "ignored"), edited);
+    let entries = h.session(&session).queue.entries;
+    assert_eq!(
+        entries
+            .iter()
+            .map(|entry| (
+                entry.id.as_str(),
+                entry.text.as_str(),
+                entry.model_selection.model.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (first.id.as_str(), "second", "model-a"),
+            (second.id.as_str(), "revised", "model-b")
+        ]
+    );
+    assert_eq!(entries[1].runtime_mode, second.runtime_mode);
+    assert_eq!(entries[1].work_modes, second.work_modes);
+    let empty = h.edit("edit-empty", &session, &second.id, "  ");
+    assert_eq!(empty.error.as_deref(), Some("Enter a message"));
+
+    // A paused queue's entries can be edited, and the edit is saved with the queue.
+    assert!(
+        h.engine
+            .dispatch(Command::PauseQueue {
+                command_id: "pause".into(),
+                session_id: session.clone()
+            })
+            .accepted
+    );
+    assert!(h.edit("edit-2", &session, &first.id, "amended").accepted);
+    h.release("continue-first");
+    h.wait(|| h.session(&session).turns[0].status == TurnStatus::Completed)
+        .await;
+    h.wait(|| h.journal().iter().any(|entry| entry["stage"] == "finished"))
+        .await;
+    h.engine.shutdown().await;
+    let root = h.root.path().to_path_buf();
+    let provider = h.provider.clone();
+    drop(h.engine);
+    let restored = Engine::open(root.clone(), provider, root.join("store"));
+    let detail = restored.detail(&session).unwrap().session;
+    assert!(detail.queue.paused);
+    assert_eq!(
+        detail
+            .queue
+            .entries
+            .iter()
+            .map(|entry| entry.text.as_str())
+            .collect::<Vec<_>>(),
+        ["amended", "revised"]
+    );
+    // A repeated command id after restart returns its recorded receipt.
+    assert_eq!(
+        restored.dispatch(Command::EditQueuedMessage {
+            command_id: "edit-1".into(),
+            session_id: session.clone(),
+            message_id: second.id.clone(),
+            text: "ignored".into(),
+            attachment_ids: vec![],
+        }),
+        edited
+    );
+    assert!(
+        restored
+            .dispatch(Command::ResumeQueue {
+                command_id: "resume".into(),
+                session_id: session.clone()
+            })
+            .accepted
+    );
+    timeout(Duration::from_secs(5), async {
+        while restored.detail(&session).unwrap().session.turns.len() != 2 {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // The started entry is no longer queued, so editing it is refused.
+    let late = restored.dispatch(Command::EditQueuedMessage {
+        command_id: "edit-late".into(),
+        session_id: session.clone(),
+        message_id: first.id.clone(),
+        text: "too late".into(),
+        attachment_ids: vec![],
+    });
+    assert!(!late.accepted);
+    assert_eq!(
+        late.error.as_deref(),
+        Some("Queued message is no longer queued")
+    );
+    std::fs::write(root.join("continue-amended"), "release").unwrap();
+    timeout(Duration::from_secs(5), async {
+        while restored.detail(&session).unwrap().session.turns.len() != 3 {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    std::fs::write(root.join("continue-revised"), "release").unwrap();
+    timeout(Duration::from_secs(5), async {
+        while restored.detail(&session).unwrap().session.turns[2].status != TurnStatus::Completed {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let items = restored.detail(&session).unwrap().session.items;
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item.text.as_str())
+            .collect::<Vec<_>>(),
+        ["first", "amended", "revised"]
+    );
+    restored.shutdown().await;
+}
+
 #[tokio::test]
 async fn shutdown_of_active_turn_pauses_even_an_unpaused_queue() {
     let h = Harness::new("queue");

@@ -432,6 +432,42 @@ pub(super) fn load(
     Ok(result)
 }
 
+/// The attachments a waiting queued message has after an edit, in `ids` order:
+/// those it keeps and those prepared for its Session's draft.
+pub(super) fn edited(
+    state: &State,
+    session_id: &str,
+    message_id: &str,
+    ids: &[String],
+) -> Result<Option<Vec<MessageAttachment>>, String> {
+    let session = state.sessions.get(session_id).ok_or("Session not found")?;
+    let entry = session
+        .summary
+        .queue
+        .entries
+        .iter()
+        .find(|entry| entry.id == message_id)
+        .ok_or(sphyrna_queue::NO_LONGER_QUEUED)?;
+    if ids.len() > MAX_PER_MESSAGE || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+        return Err("Use at most 100 distinct attachments per message.".into());
+    }
+    let mut result = Vec::with_capacity(ids.len());
+    for id in ids {
+        let kept = entry
+            .attachments
+            .iter()
+            .flatten()
+            .find(|attachment| &attachment.id == id);
+        match kept {
+            Some(attachment) => result.push(attachment.clone()),
+            None => result.extend(
+                load(state, Some(session_id), None, std::slice::from_ref(id), "")?.metadata,
+            ),
+        }
+    }
+    Ok((!result.is_empty()).then_some(result))
+}
+
 pub(super) fn claim(
     tx: &rusqlite::Transaction<'_>,
     updates: &[EntityUpdate],
@@ -467,6 +503,28 @@ pub(super) fn claim(
                         return Err("Could not claim the queued attachment.".into());
                     }
                 }
+                // An edit may drop attachments the entry held; they go with it.
+                let kept = serde_json::to_string(
+                    &entry
+                        .attachments
+                        .iter()
+                        .flatten()
+                        .map(|attachment| &attachment.id)
+                        .collect::<Vec<_>>(),
+                )
+                .map_err(|error| error.to_string())?;
+                removed_files.extend(collect_rows(
+                    tx,
+                    "SELECT id, metadata FROM message_attachments WHERE session_id=?1 AND queued_message_id=?2
+                     AND id NOT IN (SELECT value FROM json_each(?3))",
+                    params![session.id, entry.id, &kept],
+                )?);
+                tx.execute(
+                    "DELETE FROM message_attachments WHERE session_id=?1 AND queued_message_id=?2
+                     AND id NOT IN (SELECT value FROM json_each(?3))",
+                    params![session.id, entry.id, &kept],
+                )
+                .map_err(|error| error.to_string())?;
             }
             let ids_json = serde_json::to_string(
                 &session

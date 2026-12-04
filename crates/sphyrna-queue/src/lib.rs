@@ -29,6 +29,14 @@ pub enum Command {
         entry_id: String,
         timestamp: f64,
     },
+    /// Replace a waiting entry's text and attachments. Its position and captured
+    /// model, effort and work modes stay.
+    Edit {
+        entry_id: String,
+        text: String,
+        attachments: Option<Vec<sphyrna_contracts::MessageAttachment>>,
+        timestamp: f64,
+    },
     Pause,
     Resume,
 }
@@ -90,6 +98,27 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
             last_activity_at_ms = Some(timestamp);
             Some(Effect::Kick)
         }
+        Command::Edit {
+            entry_id,
+            text,
+            attachments,
+            timestamp,
+        } => {
+            let Some(entry) = queue.entries.iter_mut().find(|entry| entry.id == entry_id) else {
+                return Err(NO_LONGER_QUEUED);
+            };
+            if entry.background_task_id.is_some() {
+                return Err("A task follow-up cannot be edited");
+            }
+            if text.trim().is_empty() && attachments.as_ref().is_none_or(Vec::is_empty) {
+                return Err("Enter a message");
+            }
+            entry.text = text;
+            entry.attachments = attachments.filter(|attachments| !attachments.is_empty());
+            last_activity_at_ms = Some(timestamp);
+            // A start already being checked for this entry is cancelled; the kick checks it again.
+            Some(Effect::Kick)
+        }
         Command::Pause => {
             queue.paused = true;
             queue.pause_reason = Some(USER_PAUSE.into());
@@ -145,6 +174,9 @@ pub fn paused(queue: &MessageQueue, reason: String) -> MessageQueue {
     queue.pause_reason = Some(reason);
     queue
 }
+
+/// The refusal of an edit whose entry has started or been removed.
+pub const NO_LONGER_QUEUED: &str = "Queued message is no longer queued";
 
 /// The reason the programmatic `PauseQueue` command records. It is the only
 /// pause that holds work the user has not yet queued.
