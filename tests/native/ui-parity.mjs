@@ -188,7 +188,6 @@ const regions = {
   timeline: '[data-slot="session-view"] > div:first-child',
   composer: '[data-slot="composer"]',
   launchCanvas: '[data-slot="new-session"]',
-  fixtureWorkingComposer: 'section:last-of-type [data-slot="pill-composer"]',
   providerNotice: '[data-slot="provider-version-notice"][data-compatibility="unsupported"]',
   providerRow: '[data-provider-instance="default"]',
   profileDialog: '[role="dialog"]',
@@ -206,7 +205,8 @@ const regions = {
   question: '[aria-label="Question from the agent"]',
   toolRun: '[data-slot="tool-run"]',
   taskDock: '[data-slot="docked-task-list"]',
-  contextPopup: '[data-slot="popover-content"]',
+  // The latest Turn's context, in the Session details' Model section (GEN-290).
+  contextSection: '[data-slot="popover-content"][aria-label="Session details"] section[aria-label="Model"]',
   progressBar: '[data-slot="turn-line"]',
   settledTasks: '[data-slot="task-list"]',
   dock: '[data-slot="session-view"] > div:last-child',
@@ -802,19 +802,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
           const root = document.querySelector('[data-fixture-root] > *')
           return Math.ceil(Math.max(root?.scrollHeight ?? 0, root?.getBoundingClientRect().bottom ?? 0))
         })
-        const workingComposer =
-          selection === 'composer-design' && file === 'composer/pill-composer' && state === 'session'
-        if (workingComposer) {
-          // The approved gallery puts this state last. A screen-limited native window
-          // cannot grow to the whole gallery, so bring the actual comparison into view.
-          const visible = await browser.execute((selector) => {
-            const element = document.querySelector(selector)
-            element.scrollIntoView({ block: 'center' })
-            const rect = element.getBoundingClientRect()
-            return rect.top >= 0 && rect.bottom <= innerHeight
-          }, regions.fixtureWorkingComposer)
-          assert.ok(visible, 'the whole working composer fixture is inside the screenshot')
-        } else if (content > frame.height) await viewport(browser, frame.width, content)
+        if (content > frame.height) await viewport(browser, frame.width, content)
         for (const theme of themes) {
           await browser.execute((theme) => document.documentElement.classList.toggle('dark', theme === 'dark'), theme)
           await settle(browser)
@@ -822,7 +810,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         }
         const rects = await measure(browser, { root: '[data-fixture-root] > *', ...regions })
         if (rects.root) rects.root.height = Math.max(rects.root.height, content - rects.root.y)
-        if (!workingComposer && content > frame.height) await viewport(browser, frame.width, frame.height)
+        if (content > frame.height) await viewport(browser, frame.width, frame.height)
         app.result.captures.push({ name, rects })
         if (selection === 'workspace' && state === 'currentChanges') {
           for (const [variant, selectors] of [
@@ -984,7 +972,7 @@ export async function runUiParityCapture({ service, binary, run, only }) {
         for (const [theme, images] of byTheme) {
           // A pair may name its own labels, such as Target or Pending fixture beside Test app.
           const labels = pair.labels ?? [
-            (comparison && comparison !== composerDesignComparison && !providerUpdateComparisons[selection]) ||
+            (comparison && !providerUpdateComparisons[selection]) ||
             pair.id === 'provider-updates-checks' ||
             // These post-install states await the owner's visual review.
             pair.id === 'provider-updates-outdated' ||
@@ -1442,11 +1430,12 @@ const fixtureStates = [
 
 const shotName = (file, state) => `${file.replaceAll('/', '_')}-${state}`
 
+// New session's headline over the card composer in a Git Project, and the card during a working
+// Turn with nothing queued: pending fixtures (GEN-290). The task tray on the card is compared by
+// codex-progress and claude-progress.
 const composerDesignFixtures = [
-  ['new-session/pill-new-session', 'gitProjectReady'],
-  ['composer/pill-composer', 'session'],
-  // Captured for review in both themes; the live tray is compared by codex-progress and claude-progress.
-  ['composer/pill-composer', 'taskTray']
+  ['new-session/new-session', 'headlineGitProject'],
+  ['composer/card-composer', 'working']
 ]
 
 const composerDesignComparison = {
@@ -1459,7 +1448,7 @@ const composerDesignComparison = {
     },
     {
       id: 'composer-design-working',
-      design: [shotName(...composerDesignFixtures[1]), 'fixtureWorkingComposer'],
+      design: [shotName(...composerDesignFixtures[1]), 'composer'],
       app: ['design-working', 'composer']
     }
   ]
@@ -1468,13 +1457,13 @@ const composerDesignComparison = {
 const progressComparisons = {
   'codex-progress': progressComparison([
     ['codexLiveTasks', 'codex-live-tasks', 'taskDock'],
-    ['codexLiveContext', 'codex-live-context', 'contextPopup'],
+    ['codexLiveContext', 'codex-live-context', 'contextSection'],
     ['codexCompleteUsage', 'codex-complete-usage', 'progressBar'],
     ['codexSettledTasks', 'codex-settled-tasks', 'settledTasks']
   ]),
   'claude-progress': progressComparison([
     ['claudeLiveTasks', 'claude-live-tasks', 'taskDock'],
-    ['claudeLiveContext', 'claude-live-context', 'contextPopup'],
+    ['claudeLiveContext', 'claude-live-context', 'contextSection'],
     ['claudePartialUsage', 'claude-partial-usage', 'progressBar'],
     ['claudeUnavailableUsage', 'claude-unavailable-usage', 'progressBar']
   ])

@@ -81,9 +81,10 @@ with stderr, child cleanup, saved details and the typed local error log.
 ## Reported Turn progress
 
 Run `pnpm test:native --ui-parity --case codex-progress` and the equivalent
-`--case claude-progress` for the two scripted peers. Both check the live task
-dock and context indicator, then verify saved per-Turn usage and task status
-after restarting the app. Codex exercises a known window and preserved Plan
+`--case claude-progress` for the two scripted peers. Both check the task dock
+on the card composer and the context in the Session details, then verify saved
+per-Turn usage and task status after restarting the app. Codex exercises a
+known window and preserved Plan
 Item; Claude exercises a missing window and distinct complete, partial and
 unavailable usage through paged history. Each case writes its real-app and
 pending-fixture pairs in light and dark under `ui-parity/pairs/`.
@@ -197,12 +198,15 @@ run as part of the deterministic suite.
 ## Appearance settings
 
 Use `pnpm test:native --ui-parity --case composer-design` to open the live
-launch controls, select a Project, check a narrow window, send a message and
-stop its Turn with both side panels open at the 800px minimum. There the run
-controls must drop to one row of icons with a one-line empty draft, and the
-window bar over the sidebar must hold its toggle and the Activity view toggle. The case pairs
-the launch canvas and working composer with the approved designs in light and
-dark and captures the launch glow in the Warm and Cool palettes.
+launch controls, select a Git Project whose headline names it and its branch,
+check a narrow window, send a message and stop its Turn with both side panels
+open at the 800px minimum. There the card composer's foot must drop to one row
+of icons over an empty draft with two lines' room, and the window bar over the
+sidebar must hold its toggle and the Activity view toggle. The case pairs the
+New session canvas with `new-session/new-session:headlineGitProject` and the
+working card with `composer/card-composer:working`, both pending fixtures
+(GEN-290), in light and dark and captures the launch glow in the Warm and Cool
+palettes.
 
 `pnpm test:native --ui-parity --case usage-limits` opens the status bar's
 Usage popover over the scripted Codex peer's plan limits and checks its card,

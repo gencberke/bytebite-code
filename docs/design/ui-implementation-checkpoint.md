@@ -97,6 +97,14 @@ less rows have no approved reference. They compare with pending composites,
 for owner review on [GEN-290](https://linear.app/gencberke/issue/GEN-290):
 `session-list/sidebar-views:projectShowMore` and `projectShowLess`.
 
+**Card composer and New session headline (2026-12-05).** The app's composer
+and New session compare with the GEN-290 composites in place of the D-57 pill
+pins below: `new-session/new-session:headlineGitProject` for the launch canvas
+and `composer/card-composer:working` for the working composer. The task tray on
+the card and the latest Turn's context in the Session details compare with
+`session-timeline/reported-progress` at `1a6e6713`. These are pending owner
+review of the native pairs on [GEN-290](https://linear.app/gencberke/issue/GEN-290).
+
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window
 (`app-shell/close-window-dialog:confirmation`), built from the dialog recipe.
