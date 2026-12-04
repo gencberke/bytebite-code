@@ -195,7 +195,8 @@ export function ComposerPane({
               ? composerBlockText(block)
               : edit
                 ? undefined
-                : (attachmentReason ?? (queueMode ? control?.selectionReason : undefined))
+                : // The model catalog matters only to Queue; steering never reads it.
+                  (attachmentReason ?? (sendMode === 'queue' ? control?.selectionReason : undefined))
       }
       readOnly={composerReadOnly(block)}
       pending={edit?.saving || composerWaiting(block)}

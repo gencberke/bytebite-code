@@ -560,3 +560,26 @@ test('a refused save of a message that left the queue puts the edited text in th
     editingEngine({ refuse: true })
   )
 })
+
+test('with Steer chosen, Enter steers while the provider model catalog is being checked', async () => {
+  await withComposer(
+    'working',
+    async ({ enter, draft, accepted }) => {
+      await enter()
+      assert.equal(draft(), '')
+      assert.deepEqual(
+        accepted.map((command) => command.kind),
+        ['steerTurn'],
+        'steering never reads the model catalog'
+      )
+    },
+    0,
+    { 'general.followUpBehavior': 'steer' },
+    (engine) => {
+      engine.snapshot = {
+        ...engine.snapshot,
+        providerChecks: engine.snapshot.providerChecks.map((check) => ({ ...check, checking: true }))
+      }
+    }
+  )
+})

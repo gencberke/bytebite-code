@@ -22,3 +22,6 @@ export function queuedInsteadOfSteerNote(obstacle: SteerObstacle) {
 
 /** The composer while an edited queued message is being saved. */
 export const savingEditReason = 'Saving the queued message…'
+
+/** Delete and Edit wait while this message is being steered into the Turn. */
+export const steeringPendingReason = 'Wait for this message to finish steering.'

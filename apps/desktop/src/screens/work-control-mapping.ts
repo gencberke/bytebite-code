@@ -1,6 +1,12 @@
 import type { FollowUpBehavior } from '@/app-source/settings-source'
 import type { SessionWorkControl, WorkControlOptions } from '@/app-source/work-control-source'
-import { queuedInsteadOfSteerNote, steerObstacleText, type SteerObstacle } from '@/components/composer/queue-wording'
+import { effortLabel } from '@/components/composer/effort-wording'
+import {
+  queuedInsteadOfSteerNote,
+  steerObstacleText,
+  steeringPendingReason,
+  type SteerObstacle
+} from '@/components/composer/queue-wording'
 import type { RuntimeModeView } from '@/components/composer/composer-view'
 import type { WorkControlView } from '@/components/composer/work-control-view'
 import { fallbackRuntimeModes, planModeLabel } from '@/components/composer/work-mode-wording'
@@ -26,7 +32,7 @@ export function workOptionsLabel(
 ) {
   return [
     modelLabel(options.selection.model),
-    options.selection.effort,
+    options.selection.effort ? effortLabel(options.selection.effort) : undefined,
     (options.interactionMode === 'plan' && catalog?.planRuntimeLabel) ||
       providerWorkModes(catalog).find((mode) => mode.id === options.runtimeMode)?.label ||
       options.runtimeMode,
@@ -75,6 +81,10 @@ export function workControlView(
           id: message.id,
           text: message.text,
           ...(message.backgroundTaskId ? { canSteer: false, canEdit: false } : {}),
+          // The engine refuses Delete and Edit until a Steer of this message settles.
+          ...(control.steer?.status === 'submitting' && control.steer.queueMessageId === message.id
+            ? { deleteUnavailable: steeringPendingReason, canEdit: false }
+            : {}),
           // A provider that never steers offers no Steer; the note says why when Steer was chosen.
           ...(obstacle && obstacle.kind !== 'provider' ? { steerUnavailable: steerObstacleText(obstacle) } : {}),
           ...(obstacle && followUp === 'steer' ? { note: queuedInsteadOfSteerNote(obstacle) } : {}),

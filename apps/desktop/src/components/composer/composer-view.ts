@@ -87,6 +87,8 @@ export type QueuedMessageView = {
   canSteer?: boolean
   /** Why Steer cannot act on this message now; the control stays, disabled, and says so. */
   steerUnavailable?: string
+  /** Why Delete cannot act on this message now, such as a Steer of it still being submitted. */
+  deleteUnavailable?: string
   /** False: the message cannot be edited (a task follow-up). */
   canEdit?: boolean
   /** A quiet line under the message, such as why Enter queued it instead of steering. */

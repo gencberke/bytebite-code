@@ -55,6 +55,7 @@ function projectWork(session: SessionSummary, check: ProviderCheck | undefined):
       ? {
           turnId: latestSteer.turnId,
           itemId: latestSteer.itemId,
+          ...(latestSteer.queueMessageId ? { queueMessageId: latestSteer.queueMessageId } : {}),
           text: latestSteer.text,
           status: latestSteer.status,
           reason: latestSteer.reason ?? undefined

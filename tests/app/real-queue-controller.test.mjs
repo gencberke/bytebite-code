@@ -329,3 +329,17 @@ test('an edited queued message that starts meanwhile ends the edit and its text 
     f.close()
   }
 })
+
+test('a second Delete click while the first is pending sends nothing', async () => {
+  const f = await fixture()
+  try {
+    const before = f.commands.length
+    await Promise.all([f.controller.removeQueued('s1', 'q1'), f.controller.removeQueued('s1', 'q1')])
+    assert.deepEqual(
+      f.commands.slice(before).map((command) => command.kind),
+      ['removeQueuedMessage']
+    )
+  } finally {
+    f.close()
+  }
+})

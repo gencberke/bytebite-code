@@ -36,9 +36,45 @@ test('a queued background-task follow-up is not listed on the composer while the
 })
 
 test('a paused queue lists its background-task follow-up so the user can resume or delete it', () => {
-  const view = workControlView(control([entry('task', 'Background task ended: pnpm check', 'job')], true), undefined, (id) => id)
+  const view = workControlView(
+    control([entry('task', 'Background task ended: pnpm check', 'job')], true),
+    undefined,
+    (id) => id
+  )
   assert.deepEqual(
     view.messages.map((message) => [message.text, message.canSteer]),
     [['Background task ended: pnpm check', false]]
+  )
+})
+
+test('a queued row reads its effort as the composer does', () => {
+  const view = workControlView(
+    control([
+      {
+        ...entry('user', 'Then update the docs'),
+        options: { selection: { ...selection, effort: 'xhigh' }, runtimeMode: 'full-access' }
+      }
+    ]),
+    working,
+    (id) => id
+  )
+  assert.equal(view.messages[0]?.settingsLabel, 'gpt · Extra high · Full access')
+})
+
+test('Delete and Edit wait while a queued message is being steered, and say why', () => {
+  const view = workControlView(
+    {
+      ...control([entry('steering', 'Steer this'), entry('other', 'Keep this')]),
+      steer: { turnId: 'turn', queueMessageId: 'steering', text: 'Steer this', status: 'submitting' }
+    },
+    working,
+    (id) => id
+  )
+  assert.deepEqual(
+    view.messages.map((message) => [message.id, message.deleteUnavailable, message.canEdit]),
+    [
+      ['steering', 'Wait for this message to finish steering.', false],
+      ['other', undefined, undefined]
+    ]
   )
 })

@@ -112,11 +112,7 @@ export function OpenSessionDock({
           onResume={() =>
             void controller.workAction(() => controller.source.workControl!.resume(selected, controller.commandId()))
           }
-          onDelete={(id) =>
-            void controller.workAction(() =>
-              controller.source.workControl!.remove(selected, id, controller.commandId())
-            )
-          }
+          onDelete={(id) => void controller.removeQueued(selected, id)}
           onInspectAttachment={
             native
               ? (queuedMessageId, attachmentId) =>

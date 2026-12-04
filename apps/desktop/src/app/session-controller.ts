@@ -974,6 +974,15 @@ export class SessionController {
     )
   }
 
+  /** Delete a queued message; a repeated click while it is pending sends nothing. */
+  removeQueued = (sessionId: string, messageId: string) => {
+    const work = this.source.workControl
+    if (this.closed || !work) return
+    return this.once(`remove:${sessionId}:${messageId}`, () =>
+      this.workAction(() => work.remove(sessionId, messageId, this.commandId()), sessionTarget(sessionId))
+    )
+  }
+
   /** Cancel auto-continue; a repeated click while it is pending sends nothing. */
   cancelRestart = (sessionId: string, turnId: string) => {
     const offer = this.restartContinuation

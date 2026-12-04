@@ -38,6 +38,8 @@ export type SessionWorkControl = {
     turnId?: string
     /** The history Item that shows the guidance in its Turn. */
     itemId?: string
+    /** The queued message this guidance came from. */
+    queueMessageId?: string
     text: string
     status: 'submitting' | 'applied' | 'rejected' | 'uncertain'
     reason?: string

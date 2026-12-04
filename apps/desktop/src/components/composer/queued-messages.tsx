@@ -8,6 +8,7 @@ import {
   StopCircleIcon,
   TrashIcon
 } from '@/components/ui/icons'
+import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Spinner } from '@/components/ui/spinner'
@@ -116,38 +117,34 @@ export function QueuedMessages({
               ) : (
                 <>
                   {canSteer && message.canSteer !== false ? (
-                    message.steerUnavailable ? (
-                      // A control that cannot act says why; the span keeps its tooltip on the disabled button.
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span
-                            className="inline-flex rounded-md focus-ring"
-                            tabIndex={0}
-                            aria-label={`Steer: ${message.steerUnavailable}`}
-                          >
-                            <Button variant="ghost" size="xs" disabled>
-                              <ArrowCurvedRightIcon />
-                              Steer
-                            </Button>
-                          </span>
-                        </TooltipTrigger>
-                        <TooltipContent side="top">{message.steerUnavailable}</TooltipContent>
-                      </Tooltip>
-                    ) : (
-                      <Button variant="ghost" size="xs" onClick={() => onSteer(message.id)}>
+                    <Unavailable reason={message.steerUnavailable} name="Steer">
+                      <Button
+                        variant="ghost"
+                        size="xs"
+                        disabled={!!message.steerUnavailable}
+                        onClick={() => onSteer(message.id)}
+                      >
                         <ArrowCurvedRightIcon />
                         Steer
                       </Button>
-                    )
+                    </Unavailable>
                   ) : null}
                   {onEdit && message.canEdit !== false ? (
                     <IconButton size="xs" side="top" label="Edit in the composer" onClick={() => onEdit(message.id)}>
                       <PencilIcon />
                     </IconButton>
                   ) : null}
-                  <IconButton size="xs" side="top" label="Delete queued message" onClick={() => onDelete(message.id)}>
-                    <TrashIcon />
-                  </IconButton>
+                  {message.deleteUnavailable ? (
+                    <Unavailable reason={message.deleteUnavailable} name="Delete queued message">
+                      <Button variant="ghost" size="icon-xs" aria-label="Delete queued message" disabled>
+                        <TrashIcon />
+                      </Button>
+                    </Unavailable>
+                  ) : (
+                    <IconButton size="xs" side="top" label="Delete queued message" onClick={() => onDelete(message.id)}>
+                      <TrashIcon />
+                    </IconButton>
+                  )}
                 </>
               )}
             </div>
@@ -164,5 +161,23 @@ export function QueuedMessages({
         ))}
       </ul>
     </section>
+  )
+}
+
+/**
+ * A control that cannot act says why: the reason is its tooltip, and the wrapper keeps the
+ * tooltip and a keyboard stop on the disabled button. Without a reason the control shows as is.
+ */
+function Unavailable({ reason, name, children }: { reason?: string; name: string; children: ReactNode }) {
+  if (!reason) return children
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="inline-flex rounded-md focus-ring" tabIndex={0} aria-label={`${name}: ${reason}`}>
+          {children}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top">{reason}</TooltipContent>
+    </Tooltip>
   )
 }
