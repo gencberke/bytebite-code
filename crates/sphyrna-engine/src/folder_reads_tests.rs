@@ -380,3 +380,67 @@ async fn selecting_a_profile_in_a_stalled_folder_answers_without_reading_it() {
     assert_eq!(draft_of(&engine).provider_instance, instance);
     engine.shutdown().await;
 }
+
+/// Dispatches `command` while `path` stalls and returns its receipt, failing
+/// when the command waits for the stalled folder.
+async fn dispatch_without_reading(
+    engine: &Engine,
+    path: &Path,
+    command: Command,
+) -> CommandReceipt {
+    let (release, _reading) = stall(path);
+    let dispatched = tokio::task::spawn_blocking({
+        let engine = engine.clone();
+        move || engine.dispatch(command)
+    });
+    let answered = timeout(Duration::from_secs(2), dispatched).await;
+    unstall(path);
+    drop(release);
+    answered
+        .expect("the command waited for the stalled folder")
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeated_first_message_answers_its_saved_receipt_without_reading_its_folder() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        canonical(&workspace),
+        Arc::new(PlainProvider),
+        store.path().into(),
+    );
+    let first = Command::StartSession {
+        command_id: "first".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    };
+    let accepted = engine.dispatch(first.clone());
+    assert!(accepted.accepted, "{accepted:?}");
+    let repeated = dispatch_without_reading(&engine, &canonical(&workspace), first).await;
+    assert_eq!(repeated, accepted);
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_command_after_shutdown_is_refused_without_reading_its_folder() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        canonical(&workspace),
+        Arc::new(PlainProvider),
+        store.path().into(),
+    );
+    engine.shutdown().await;
+    let receipt = dispatch_without_reading(
+        &engine,
+        &canonical(&folder),
+        Command::AddProject {
+            command_id: "late".into(),
+            folder: canonical(&folder).to_string_lossy().into_owned(),
+        },
+    )
+    .await;
+    assert!(!receipt.accepted, "{receipt:?}");
+}

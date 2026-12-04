@@ -1799,7 +1799,7 @@ impl Engine {
                 return Self::refused(command.id().into(), ENGINE_FAILED);
             };
             let request = self.folder_request(&state, &attachments::message_operation(&command).0);
-            if reads.covers(request.query()) {
+            if reads.covers(request.query()) || Self::answers_without_folders(&state, &command) {
                 return self.dispatch_locked(
                     state,
                     command,
@@ -1816,6 +1816,17 @@ impl Engine {
             reads = folder_reads::FolderReads::read(request, &managed_workspace);
         }
         Self::refused(command.id().into(), folder_reads::FOLDERS_CHANGED)
+    }
+    /// A repeated command answers its saved receipt, and a closing app or a
+    /// failed store refuses, before any folder is read: a stalled folder must
+    /// not hold an answer that does not depend on it.
+    fn answers_without_folders(state: &State, command: &Command) -> bool {
+        state.closing
+            || Self::storage_failed(state)
+            || state
+                .store
+                .as_ref()
+                .is_some_and(|store| !matches!(store.receipt(command.id()), Ok(None)))
     }
     fn dispatch_locked(
         &self,
