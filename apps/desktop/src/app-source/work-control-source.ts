@@ -73,6 +73,14 @@ export interface WorkControlSource {
   queueCommand(sessionId: string, text: string, commandId: string): BuiltCommand
   enqueue(sessionId: string, text: string, commandId: string): Promise<CommandReceipt>
   remove(sessionId: string, messageId: string, commandId: string): Promise<CommandReceipt>
+  /** The edit of a waiting queued message, built without dispatching it. */
+  editCommand?(
+    sessionId: string,
+    messageId: string,
+    text: string,
+    attachmentIds: string[],
+    commandId: string
+  ): BuiltCommand
   resume(sessionId: string, commandId: string): Promise<CommandReceipt>
   /** The steer command for `text`, built without dispatching it. */
   steerCommand?(sessionId: string, text: string, commandId: string, expectedTurnId: string): BuiltCommand

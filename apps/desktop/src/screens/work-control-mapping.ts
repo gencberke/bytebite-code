@@ -74,7 +74,7 @@ export function workControlView(
         return {
           id: message.id,
           text: message.text,
-          ...(message.backgroundTaskId ? { canSteer: false } : {}),
+          ...(message.backgroundTaskId ? { canSteer: false, canEdit: false } : {}),
           // A provider that never steers offers no Steer; the note says why when Steer was chosen.
           ...(obstacle && obstacle.kind !== 'provider' ? { steerUnavailable: steerObstacleText(obstacle) } : {}),
           ...(obstacle && followUp === 'steer' ? { note: queuedInsteadOfSteerNote(obstacle) } : {}),

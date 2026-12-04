@@ -651,6 +651,9 @@ export class SessionController {
     this.state = { ...this.state, ...value }
     for (const notify of this.listeners) notify()
     this.publish()
+    // An edited message that started or was removed meanwhile ends its edit (T3 Code).
+    const sessions = value.workControl?.sessions
+    if (sessions) this.composer.reconcileEdits((id) => sessions[id]?.queue.map((message) => message.id))
   }
   /** The listed sessions `readAtMs` was last worked out for, so other updates do not visit them. */
   private readTimesOf: { sessions: SessionSummary[]; readAtMs: Record<string, number> } = { sessions: [], readAtMs: {} }

@@ -70,7 +70,7 @@ notice keeps it under Details and saved history retains it with its Turn.
 | --- | --- | --- |
 | Turn state | idle, working or stopping, for the send button and Esc. | |
 | Send, queue, steer, stop | Commands. Steering needs the provider's capability; without it Mod+Enter is not offered. | Capabilities, never a driver name. |
-| Queued messages | List with id and text; steer one now, delete one. | Editing and reordering wait ([GEN-19](https://linear.app/gencberke/issue/GEN-19)). |
+| Queued messages | List with id and text; steer one now, edit one, delete one. | Reordering waits ([GEN-19](https://linear.app/gencberke/issue/GEN-19)); editing is GEN-293. |
 | Runtime mode | Provider-native choices, descriptions, warnings and selected next-message mode. | Connected for Codex and Claude, including Full access. Active and queued messages retain accepted modes. |
 | Plan mode | Catalog support and next-message Plan selection. | Engine and adapters only; no control in the app (D-60), and choosing a permission leaves a saved Plan. Claude Plan overrides its effective permission while retaining the execution choice; Codex Plan keeps the selected sandbox. Durable plan cards remain visible in folded history. |
 | Models | Per provider instance: models with labels and effort levels (with the default). | The model and effort picker configures the next message in a new or saved Session. The setup contract carries no model description. |

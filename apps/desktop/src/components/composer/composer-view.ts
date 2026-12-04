@@ -10,8 +10,11 @@ export type ComposerCheckoutView = {
   detached: boolean
 }
 
-/** How a message is sent: right away, queued as the next turn, or steered into the running one. */
-export type SendMode = 'send' | 'queue' | 'steer'
+/**
+ * How a message is sent: right away, queued as the next turn, or steered into the running one;
+ * `save` stores the edit of a queued message.
+ */
+export type SendMode = 'send' | 'queue' | 'steer' | 'save'
 
 export type RuntimeModeView = {
   id: string
@@ -84,6 +87,8 @@ export type QueuedMessageView = {
   canSteer?: boolean
   /** Why Steer cannot act on this message now; the control stays, disabled, and says so. */
   steerUnavailable?: string
+  /** False: the message cannot be edited (a task follow-up). */
+  canEdit?: boolean
   /** A quiet line under the message, such as why Enter queued it instead of steering. */
   note?: string
   id: string

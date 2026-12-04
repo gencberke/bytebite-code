@@ -252,6 +252,13 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
       dispatch(steerCommand(sessionId, commandId, expectedTurnId, { kind: 'steerTurn', text })),
     steerQueued: (sessionId, messageId, commandId, expectedTurnId) =>
       dispatch(steerCommand(sessionId, commandId, expectedTurnId, { kind: 'steerQueuedMessage', messageId })),
+    editCommand(sessionId, messageId, text, attachmentIds, commandId) {
+      const error = unavailable(sessionId, commandId)
+      if (error) return { refused: error }
+      return {
+        command: { kind: 'editQueuedMessage', commandId, sessionId, messageId, text, attachmentIds: [...attachmentIds] }
+      }
+    },
     remove(sessionId, messageId, commandId) {
       const error = unavailable(sessionId, commandId)
       return error ? Promise.resolve(error) : submit({ kind: 'removeQueuedMessage', commandId, sessionId, messageId })

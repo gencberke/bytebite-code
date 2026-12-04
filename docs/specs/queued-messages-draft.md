@@ -2,7 +2,8 @@
 
 Status: implemented. D-39 establishes FIFO advancement after normal completion and
 retention with pause after Stop, failure, or application restart. D-51 settles
-the desktop queue actions. Editing and reordering are outside M1.
+the desktop queue actions. GEN-293 adds editing a waiting message; reordering
+stays out of scope.
 [GEN-19](https://linear.app/gencberke/issue/GEN-19) records the assembled
 queue, next-message selection and steering checks.
 
@@ -21,6 +22,24 @@ captures text, provider/model/effort, and the next-message work modes (or the
 provider's default modes), as described under captured work modes below.
 Removing an entry succeeds only before dispatch. Direct sends cannot pass
 older queued entries. Each accepted command is deduplicated by command ID.
+
+## Editing a queued message
+
+`EditQueuedMessage` replaces a waiting entry's text and attachments in place
+(GEN-293, T3 Code's queued edit). The entry keeps its position and its captured
+provider, model, effort and work modes; only the words and files change. Its
+`attachmentIds` list the message's attachments after the edit, in order: ones it
+already holds and ones prepared for the Session's draft, which the edit claims.
+Attachments the edit drops are deleted with their files when it commits. An
+edit works on a paused queue, needs text or an attachment, is saved with the
+queue and survives restart, and is deduplicated by command ID.
+
+An entry stays editable until dispatch removes it, which is atomic. An edit
+accepted while the head's start is still being checked cancels that check, as
+Remove does, and the queue checks the edited head again. Once the entry started
+a Turn or was removed, the edit is refused with "Queued message is no longer
+queued". While a Steer of the entry is pending, the edit is refused until it
+settles; a background-task follow-up cannot be edited.
 
 The desktop offers explicit Resume for a paused queue with waiting entries and
 has no separate Pause action. Enqueueing never clears a pause that holds
@@ -88,16 +107,34 @@ keeps its draft. The source closes with the Session connection and cannot issue
 later work or detail reads.
 
 The queue is a thin tray on top of the composer, like the task tray: one row
-per entry with its text and captured settings, Steer and Delete; a paused queue
-adds a row with its reason and Resume. Under the task tray it continues that
+per entry with its text and captured settings, Steer, Edit and Delete; a paused
+queue adds a row with its reason and Resume. Under the task tray it continues that
 tray. The dock summarizes each entry's captured settings. Enqueue captures the
 next-message model and effort, work modes and any
 [prepared attachments](message-attachments.md). The dock offers
 [Steer](session-continuation.md#steer-an-active-turn) for text-only entries when
-the active Codex Default Turn accepts guidance. The queue source requires a
+the active Codex Default Turn accepts guidance. While a Turn works, a row that
+cannot steer keeps a disabled Steer whose tooltip says why (attachments, or a
+Turn not yet ready); a provider that never steers, such as Claude Code, offers
+no Steer. With Steer chosen as the follow-up behavior, a row Enter queued
+instead says why under its text, for example "Sends after this turn. Claude
+Code can't steer a turn in progress." (GEN-292). The queue source requires a
 current matching provider catalog to enqueue. A cached display catalog cannot
 supply a current selection. The engine remains the final authority on version,
 workspace, provider identity and queue dispatch.
+
+Edit loads the message into its Session's composer, as in T3 Code. The
+composer names the edit ("Editing a queued message") with Cancel, the row
+says "Editing in the composer" with Cancel, Enter saves and Escape cancels,
+while a working Turn keeps Stop. The Session's own draft waits untouched and
+returns when the edit ends. The edit lasts for the app run, per Session, and
+keeps the message's attachments, which the user can remove; adding new files
+while editing is refused with a reason (an owner choice; the engine command
+accepts them). When the message starts or is removed meanwhile, or a save is
+refused because it did, the edit ends; changed text joins the Session's draft
+(after a blank line when the draft has text) and the composer says
+"Queued message is no longer queued. The edited text is in the draft." T3 Code
+discards the edit when the thread draft is not empty; Sphyrna keeps it.
 
 Historical native checks with the scripted provider covered FIFO, Stop, restart,
 failure and explicit Resume. The [assembled mode integration](../journeys.md#assembled-mode-integration--2026-11-16)

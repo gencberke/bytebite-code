@@ -52,6 +52,8 @@ async function withComposer(
     hasButton(label: string): boolean
     changeTurn(turnId: string): Promise<void>
     editDraft(text: string): Promise<void>
+    type(text: string): Promise<void>
+    key(key: string): Promise<void>
     visible(): string
     draft(): string
     attempted: Command[]
@@ -219,6 +221,18 @@ async function withComposer(
         await settle()
       })
     const editDraft = (text: string) => React.act(async () => app.controller.setDraft(text))
+    // Typing into the box, as the user does, whatever it holds.
+    const type = (text: string) =>
+      React.act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(input(), text)
+        input().dispatchEvent(new window.Event('input', { bubbles: true }))
+        await settle()
+      })
+    const key = (name: string) =>
+      React.act(async () => {
+        input().dispatchEvent(new window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
+        await settle()
+      })
     const button = (label: string) =>
       [...container.querySelectorAll<HTMLButtonElement>('button')].find(
         (button) => (button.getAttribute('aria-label') ?? button.textContent) === label
@@ -247,6 +261,8 @@ async function withComposer(
         hasButton: (label) => Boolean(button(label)),
         changeTurn,
         editDraft,
+        type,
+        key,
         visible: () => container.textContent ?? '',
         draft: () => input().value,
         attempted,
@@ -387,7 +403,9 @@ test('with Steer chosen, Enter in a Claude Code Session queues and the queued ro
       }
       const addSession = engine.addSession.bind(engine)
       engine.addSession = (id, options) =>
-        addSession(id, { ...options, summary: {
+        addSession(id, {
+          ...options,
+          summary: {
             ...options.summary,
             provider: 'Claude',
             latestModelSelection: { provider: 'Claude', model: 'model-a', effort: 'high' },
@@ -421,5 +439,124 @@ test('with Steer chosen, a queued row of a Turn not ready to steer keeps a disab
       engine.addSession = (id, options) =>
         addSession(id, { ...options, summary: { ...options.summary, steerableTurnId: undefined } })
     }
+  )
+})
+
+/**
+ * GEN-293: a queued message is edited in the composer as in T3 Code. The engine of these tests
+ * applies an edit to its queue, or refuses it as the engine does once the message left the queue.
+ */
+function editingEngine(options: { refuse?: boolean } = {}) {
+  return (engine: Engine) => {
+    const invoke = engine.invoke.bind(engine)
+    engine.invoke = async (name, args) => {
+      const command = args?.command
+      if (command?.kind !== 'editQueuedMessage') return invoke(name, args)
+      ;(engine as unknown as { dispatched: Command[] }).dispatched.push(command)
+      const session = engine.snapshot.sessions.find((row) => row.id === command.sessionId)!
+      const queued = session.queue.entries.some((entry) => entry.id === command.messageId)
+      const receipt = {
+        commandId: command.commandId,
+        sessionId: command.sessionId,
+        projectId: null,
+        turnId: null,
+        accepted: queued && !options.refuse,
+        error: queued && !options.refuse ? null : 'Queued message is no longer queued'
+      }
+      if (receipt.accepted) {
+        const changed = {
+          ...session,
+          queue: {
+            ...session.queue,
+            entries: session.queue.entries.map((entry) =>
+              entry.id === command.messageId ? { ...entry, text: command.text } : entry
+            )
+          }
+        }
+        engine.snapshot = { ...engine.snapshot, sessions: [changed] }
+        engine.emit({ kind: 'sessionChanged', session: changed })
+      }
+      return receipt
+    }
+  }
+}
+const editCommands = (engine: { dispatched: Command[] }) =>
+  engine.dispatched.filter((command) => command.kind === 'editQueuedMessage')
+
+test('Edit loads a queued message into the composer, Enter saves it and the draft comes back', async () => {
+  let engine: Engine | undefined
+  await withComposer(
+    'working',
+    async ({ enter, click, type, editDraft, visible, draft }) => {
+      await enter()
+      await editDraft('Unrelated draft')
+      await click('Edit in the composer')
+      assert.equal(draft(), 'Check the failing test')
+      assert.match(visible(), /Editing a queued message/)
+      assert.match(visible(), /Editing in the composer/)
+      assert.equal(document.activeElement?.getAttribute('aria-label'), 'Message', 'the box takes focus')
+      await type('Check the failing test twice')
+      await enter()
+      const [edit] = editCommands(engine as unknown as { dispatched: Command[] })
+      assert.equal(edit?.kind === 'editQueuedMessage' && edit.text, 'Check the failing test twice')
+      assert.deepEqual(edit?.kind === 'editQueuedMessage' && edit.attachmentIds, [])
+      assert.equal(draft(), 'Unrelated draft', "the Session's draft waited untouched")
+      assert.doesNotMatch(visible(), /Editing a queued message/)
+      assert.match(visible(), /Check the failing test twice/)
+    },
+    0,
+    {},
+    (scripted) => {
+      engine = scripted
+      editingEngine()(scripted)
+    }
+  )
+})
+
+test('Escape cancels an edit without stopping the Turn or changing the queued message', async () => {
+  let engine: Engine | undefined
+  await withComposer(
+    'working',
+    async ({ enter, click, type, key, visible, draft }) => {
+      await enter()
+      await click('Edit in the composer')
+      await type('Something else')
+      await key('Escape')
+      assert.equal(draft(), '')
+      assert.doesNotMatch(visible(), /Editing a queued message/)
+      assert.match(visible(), /Check the failing test/)
+      const dispatched = (engine as unknown as { dispatched: Command[] }).dispatched
+      assert.equal(editCommands({ dispatched }).length, 0)
+      assert.equal(
+        dispatched.some((command) => command.kind === 'interrupt'),
+        false,
+        'Escape left the Turn working'
+      )
+    },
+    0,
+    {},
+    (scripted) => {
+      engine = scripted
+      editingEngine()(scripted)
+    }
+  )
+})
+
+test('a refused save of a message that left the queue puts the edited text in the draft', async () => {
+  await withComposer(
+    'working',
+    async ({ enter, click, type, editDraft, visible, draft }) => {
+      await enter()
+      await editDraft('Kept draft')
+      await click('Edit in the composer')
+      await type('Edited before it started')
+      await enter()
+      assert.doesNotMatch(visible(), /Editing a queued message/)
+      assert.equal(draft(), 'Kept draft\n\nEdited before it started')
+      assert.match(visible(), /Queued message is no longer queued\. The edited text is in the draft\./)
+    },
+    0,
+    {},
+    editingEngine({ refuse: true })
   )
 })

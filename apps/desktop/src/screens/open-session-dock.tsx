@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
 import { heldQueueRestartReason } from '@/components/composer/queued-messages'
@@ -42,6 +42,8 @@ export function OpenSessionDock({
   const activeTasks = turnTaskList(activeProgress?.tasks)
   const native = controller.composer.native
   const followUp = useFollowUpBehavior(controller.source.settings)
+  useSyncExternalStore(controller.composer.subscribe, controller.composer.read)
+  const edit = selected ? controller.composer.editing({ kind: 'session', id: selected }) : undefined
   const workView =
     control && selected && !storageError
       ? workControlView(control, turn, modelLabel, {
@@ -124,6 +126,18 @@ export function OpenSessionDock({
                     queuedMessageId,
                     attachmentId
                   })
+              : undefined
+          }
+          onEdit={(id) => {
+            const message = control?.queue.find((entry) => entry.id === id)
+            if (message) controller.composer.beginEdit(selected, message)
+          }}
+          editing={
+            edit
+              ? {
+                  id: edit.messageId,
+                  onCancel: () => controller.composer.cancelEdit({ kind: 'session', id: selected })
+                }
               : undefined
           }
           onSteer={(id) => {

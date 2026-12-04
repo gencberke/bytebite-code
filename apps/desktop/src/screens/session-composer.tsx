@@ -16,11 +16,12 @@ import {
   restoreBeforeSending
 } from '@/components/composer/composer-availability'
 import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
+import { savingEditReason } from '@/components/composer/queue-wording'
 import { effortLabel } from '@/components/composer/effort-wording'
 import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
 import type { DraftState } from '@/generated/contracts'
-import { attachmentChip, attachmentDetail } from './attachment-mapping'
+import { attachmentChip, attachmentDetail, queuedAttachmentChip } from './attachment-mapping'
 import { ComposerDropOwner } from './composer-drop-owner'
 import { composerBlock, composerTurn } from './composer-mapping'
 import { providerChoice, providerMark } from './provider-mapping'
@@ -82,7 +83,9 @@ export function ComposerPane({
   const { selected, session, turn, work: control, configuring } = view
   const { configure, openDraft, send, stop, setDraft } = controller
   const composerStatus = controller.composerStatus
-  const draft = controller.composer.readDraft() ?? ''
+  // A queued message being edited takes the box; the Session's own draft waits untouched.
+  const edit = controller.composer.editing()
+  const draft = edit ? edit.text : (controller.composer.readDraft() ?? '')
   const { instanceId, instance, provider } = providerTarget(controller, providers, selected, session, setup)
   const workSource = controller.source.workControl
   const controlModes = selected
@@ -102,11 +105,9 @@ export function ComposerPane({
   const queueMode = !!control && (workingTurn || control.queue.length > 0)
   const followUp = useFollowUpBehavior(controller.source.settings)
   const attached = controller.draftAttachments
-  const { sendMode, alternateMode } = followUpModes(
-    followUp,
-    queueMode,
-    !attached.length && !!workSource?.steerCommand && canSteerTurn(control, turn)
-  )
+  const { sendMode, alternateMode } = edit
+    ? { sendMode: 'save' as const, alternateMode: undefined }
+    : followUpModes(followUp, queueMode, !attached.length && !!workSource?.steerCommand && canSteerTurn(control, turn))
   const block = shownBlock(view.block, !!control, queueMode)
   // An archived Session is read until restored: nothing can be attached and its mode and model stay as they are.
   const archived = restoreBeforeSending(block)
@@ -142,17 +143,30 @@ export function ComposerPane({
     <CardComposer
       draft={draft}
       placeholder={placeholder}
-      attachments={attached.map(attachmentChip)}
+      attachments={edit ? edit.attachments.map(queuedAttachmentChip) : attached.map(attachmentChip)}
       allowPendingAttachments={!!native}
-      onAttach={native && !archived ? () => void controller.composer.pick() : undefined}
+      onAttach={native && !archived && !edit ? () => void controller.composer.pick() : undefined}
       onRemoveAttachment={
-        attachmentSource && !composerStatus.sending && !archived ? controller.removeAttachment : undefined
+        edit
+          ? edit.saving
+            ? undefined
+            : controller.composer.removeEditAttachment
+          : attachmentSource && !composerStatus.sending && !archived
+            ? controller.removeAttachment
+            : undefined
       }
       onInspectAttachment={
-        native ? (attachmentId) => onInspect({ kind: 'draft', target: attachmentTarget, attachmentId }) : undefined
+        native
+          ? (attachmentId) =>
+              onInspect(
+                edit
+                  ? { kind: 'queue', sessionId: edit.sessionId, queuedMessageId: edit.messageId, attachmentId }
+                  : { kind: 'draft', target: attachmentTarget, attachmentId }
+              )
+          : undefined
       }
       attachmentFeedback={
-        attachmentSource ? (
+        attachmentSource && !edit ? (
           <AttachmentFeedback
             items={attached.map(attachmentDetail)}
             reason={attachmentReason}
@@ -160,19 +174,31 @@ export function ComposerPane({
           />
         ) : undefined
       }
-      onDraftChange={setDraft}
+      onDraftChange={edit ? controller.composer.setEditText : setDraft}
+      editing={
+        edit
+          ? {
+              id: edit.messageId,
+              onCancel: () => controller.composer.cancelEdit({ kind: 'session', id: edit.sessionId })
+            }
+          : undefined
+      }
       turn={!storageError && view.stopRequested ? 'stopping' : composerTurn(storageError ? undefined : turn)}
       sendMode={sendMode}
       alternateMode={alternateMode}
       disabledReason={
-        configuring
-          ? composerBlockText({ kind: 'updating-settings' })
-          : block
-            ? composerBlockText(block)
-            : (attachmentReason ?? (queueMode ? control?.selectionReason : undefined))
+        edit?.saving
+          ? savingEditReason
+          : configuring
+            ? composerBlockText({ kind: 'updating-settings' })
+            : block
+              ? composerBlockText(block)
+              : edit
+                ? undefined
+                : (attachmentReason ?? (queueMode ? control?.selectionReason : undefined))
       }
       readOnly={composerReadOnly(block)}
-      pending={composerWaiting(block)}
+      pending={edit?.saving || composerWaiting(block)}
       onStartNewSession={
         cannotContinue(block)
           ? () => {
@@ -243,6 +269,8 @@ export function ComposerPane({
         ) : undefined
       }
       onSend={(mode, modifiedEnter) => {
+        if (edit) return void controller.composer.saveEdit()
+        if (mode === 'save') return
         // A pending Steer can temporarily remove the steer action while the same Turn submits it;
         // the key that steers under the setting retries it.
         const steerKey = followUp === 'steer' ? !modifiedEnter : modifiedEnter
@@ -269,7 +297,7 @@ export function ComposerPane({
   return native ? (
     <ComposerDropOwner
       listenDrag={controller.composer.listenDrag}
-      accepts={() => !archived && !controller.read().selectionPending}
+      accepts={() => !archived && !controller.read().selectionPending && !controller.composer.editing()}
     >
       {intake}
     </ComposerDropOwner>

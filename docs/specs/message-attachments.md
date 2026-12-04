@@ -63,7 +63,8 @@ the message or queue entry and survive restart.
 Each claim commits in the same transaction as the accepted receipt and message
 or queue item. Repeated command IDs return the recorded receipt without
 claiming or sending a second time. A queued entry keeps its inputs until a Turn
-starts or the user removes the entry. A provider unable to send the captured
+starts, the user removes the entry, or an [edit](queued-messages-draft.md#editing-a-queued-message)
+drops them; an edit can also claim attachments prepared for the Session's draft. A provider unable to send the captured
 attachments holds the queue with a reason. Live Turn steering accepts text
 only. Attempting to steer a queued message with attachments leaves the
 message and its attachments queued. Successful dispatch transfers

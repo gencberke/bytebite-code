@@ -1,4 +1,13 @@
-import { ArrowCurvedRightIcon, ClockIcon, FollowupIcon, PauseSmIcon, PlaySmIcon, StopCircleIcon, TrashIcon } from '@/components/ui/icons'
+import {
+  ArrowCurvedRightIcon,
+  ClockIcon,
+  FollowupIcon,
+  PauseSmIcon,
+  PencilIcon,
+  PlaySmIcon,
+  StopCircleIcon,
+  TrashIcon
+} from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Spinner } from '@/components/ui/spinner'
@@ -18,6 +27,10 @@ type QueuedMessagesProps = {
   canSteer: boolean
   onSteer: (id: string) => void
   onDelete: (id: string) => void
+  /** Loads the message into the composer to edit it; absent where queued messages cannot be edited. */
+  onEdit?: (id: string) => void
+  /** The message being edited in the composer, and how to stop. */
+  editing?: { id: string; onCancel: () => void }
   onInspectAttachment?: (messageId: string, attachmentId: string) => void
   /** The queue holds its messages until Resume; `reason` says why it stopped. */
   held?: HeldQueue
@@ -34,6 +47,8 @@ export function QueuedMessages({
   canSteer,
   onSteer,
   onDelete,
+  onEdit,
+  editing,
   onInspectAttachment,
   paused,
   held
@@ -86,34 +101,57 @@ export function QueuedMessages({
               ) : message.settingsLabel ? (
                 <span className="max-w-2/5 shrink-0 truncate text-chat-foreground-faint">{message.settingsLabel}</span>
               ) : null}
-              {canSteer && message.canSteer !== false ? (
-                message.steerUnavailable ? (
-                  // A control that cannot act says why; the span keeps its tooltip on the disabled button.
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span className="inline-flex rounded-md focus-ring" tabIndex={0} aria-label={`Steer: ${message.steerUnavailable}`}>
-                        <Button variant="ghost" size="xs" disabled>
-                          <ArrowCurvedRightIcon />
-                          Steer
-                        </Button>
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">{message.steerUnavailable}</TooltipContent>
-                  </Tooltip>
-                ) : (
-                  <Button variant="ghost" size="xs" onClick={() => onSteer(message.id)}>
-                    <ArrowCurvedRightIcon />
-                    Steer
+              {editing?.id === message.id ? (
+                <>
+                  <span className="shrink-0 text-chat-foreground-strong">Editing in the composer</span>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    aria-label="Cancel editing the queued message"
+                    onClick={editing.onCancel}
+                  >
+                    Cancel
                   </Button>
-                )
-              ) : null}
-              <IconButton size="xs" side="top" label="Delete queued message" onClick={() => onDelete(message.id)}>
-                <TrashIcon />
-              </IconButton>
+                </>
+              ) : (
+                <>
+                  {canSteer && message.canSteer !== false ? (
+                    message.steerUnavailable ? (
+                      // A control that cannot act says why; the span keeps its tooltip on the disabled button.
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span
+                            className="inline-flex rounded-md focus-ring"
+                            tabIndex={0}
+                            aria-label={`Steer: ${message.steerUnavailable}`}
+                          >
+                            <Button variant="ghost" size="xs" disabled>
+                              <ArrowCurvedRightIcon />
+                              Steer
+                            </Button>
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent side="top">{message.steerUnavailable}</TooltipContent>
+                      </Tooltip>
+                    ) : (
+                      <Button variant="ghost" size="xs" onClick={() => onSteer(message.id)}>
+                        <ArrowCurvedRightIcon />
+                        Steer
+                      </Button>
+                    )
+                  ) : null}
+                  {onEdit && message.canEdit !== false ? (
+                    <IconButton size="xs" side="top" label="Edit in the composer" onClick={() => onEdit(message.id)}>
+                      <PencilIcon />
+                    </IconButton>
+                  ) : null}
+                  <IconButton size="xs" side="top" label="Delete queued message" onClick={() => onDelete(message.id)}>
+                    <TrashIcon />
+                  </IconButton>
+                </>
+              )}
             </div>
-            {message.note ? (
-              <p className="truncate pr-3 pb-1 pl-8 text-chat-foreground-faint">{message.note}</p>
-            ) : null}
+            {message.note ? <p className="truncate pr-3 pb-1 pl-8 text-chat-foreground-faint">{message.note}</p> : null}
             {message.attachments?.length ? (
               <div className="pl-8">
                 <AttachmentChips

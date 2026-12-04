@@ -1,4 +1,4 @@
-import { ArrowCurvedRightIcon, ArrowUpIcon, FollowupIcon, StopIcon } from '@/components/ui/icons'
+import { ArrowCurvedRightIcon, ArrowUpIcon, CheckLgIcon, FollowupIcon, StopIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -24,7 +24,8 @@ type SendButtonProps = {
 const modeLabel = {
   send: { label: 'Send', icon: ArrowUpIcon },
   queue: { label: 'Queue', icon: FollowupIcon },
-  steer: { label: 'Steer', icon: ArrowCurvedRightIcon }
+  steer: { label: 'Steer', icon: ArrowCurvedRightIcon },
+  save: { label: 'Save', icon: CheckLgIcon }
 } as const
 
 /**
@@ -89,7 +90,13 @@ export function SendButton({
       onClick={() => onSend(mode)}
       onMouseDown={(event) => event.preventDefault()}
     >
-      {waiting ? <Spinner /> : alternate ? <Icon className="size-5" /> : <ArrowUpIcon className="size-5" />}
+      {waiting ? (
+        <Spinner />
+      ) : alternate || mode === 'save' ? (
+        <Icon className="size-5" />
+      ) : (
+        <ArrowUpIcon className="size-5" />
+      )}
     </Button>
   )
 

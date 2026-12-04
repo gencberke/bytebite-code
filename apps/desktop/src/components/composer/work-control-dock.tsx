@@ -9,6 +9,8 @@ export function QueueTray({
   onResume,
   onDelete,
   onSteer,
+  onEdit,
+  editing,
   onInspectAttachment
 }: {
   view: WorkControlView
@@ -16,6 +18,8 @@ export function QueueTray({
   onResume(): void
   onDelete(id: string): void
   onSteer(id: string): void
+  onEdit?(id: string): void
+  editing?: { id: string; onCancel(): void }
   onInspectAttachment?(messageId: string, attachmentId: string): void
 }) {
   const [stoppingTasks, setStoppingTasks] = useState(false)
@@ -35,6 +39,8 @@ export function QueueTray({
       canSteer={view.canSteer}
       onDelete={onDelete}
       onSteer={onSteer}
+      onEdit={onEdit}
+      editing={editing}
       onInspectAttachment={onInspectAttachment}
       paused={
         (view.paused ?? !!view.pausedReason)

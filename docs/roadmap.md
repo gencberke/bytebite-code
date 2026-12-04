@@ -115,7 +115,7 @@ delivery state.
 | The color theme (Neutral, Warm or Cool, in light and dark), window transparency and motion are chosen in Settings and applied by the app (D-46, D-47) | [GEN-47](https://linear.app/gencberke/issue/GEN-47) |
 | Provider instances and accounts are managed in Settings; providers are rechecked when their settings change (checks at startup and for a workspace already run) | [GEN-16](https://linear.app/gencberke/issue/GEN-16), [GEN-17](https://linear.app/gencberke/issue/GEN-17) |
 | A Session can start without choosing a folder | [GEN-18](https://linear.app/gencberke/issue/GEN-18) |
-| Steer running work; change model and options (permission changes are already connected, Plan has no control per D-60; queue editing and reordering are outside M1, D-39) | [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
+| Steer running work; change model and options (permission changes are already connected, Plan has no control per D-60; queue editing arrived with GEN-293; reordering stays outside M1, D-39) | [GEN-19](https://linear.app/gencberke/issue/GEN-19) |
 | A supported blocking provider question offers Answer and Stop | [GEN-20](https://linear.app/gencberke/issue/GEN-20), [GEN-21](https://linear.app/gencberke/issue/GEN-21) (Enter bug) |
 | Tasks, token usage and the live plan show in the conversation (saved plan cards already show) | [GEN-22](https://linear.app/gencberke/issue/GEN-22) |
 | Files and images can be attached; file links open the chosen editor | [GEN-23](https://linear.app/gencberke/issue/GEN-23), [GEN-24](https://linear.app/gencberke/issue/GEN-24) |

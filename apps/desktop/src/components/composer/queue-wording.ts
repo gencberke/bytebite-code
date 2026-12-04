@@ -19,3 +19,6 @@ export function steerObstacleText(obstacle: SteerObstacle) {
 export function queuedInsteadOfSteerNote(obstacle: SteerObstacle) {
   return `Sends after this turn. ${steerObstacleText(obstacle)}`
 }
+
+/** The composer while an edited queued message is being saved. */
+export const savingEditReason = 'Saving the queued message…'

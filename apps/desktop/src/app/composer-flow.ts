@@ -9,15 +9,34 @@ import type {
 } from '../app-source/attachment-source'
 import { UnconfirmedCommand, type SessionSource } from '../app-source/session-source.ts'
 import type { SendBlock } from './send-block'
-import type { AttachedMessageTarget, Command, CommandReceipt } from '../generated/contracts'
+import type { AttachedMessageTarget, Command, CommandReceipt, MessageAttachment } from '../generated/contracts'
 import type { LaunchPreparation } from './branch-flow'
 
 export type ComposerSendMode = 'send' | 'queue' | 'steer'
 type PrimarySendMode = Exclude<ComposerSendMode, 'steer'>
 /** Transient composer state of one draft or Session, keyed like its draft. */
 export type ComposerTargetStatus = { sending?: boolean; error?: string; dragging?: boolean }
+/**
+ * A queued message being edited in its Session's composer (T3 Code's queued edit). The Session's
+ * own draft stays as it was; Enter saves the edit, Cancel or Escape ends it.
+ */
+export type QueuedMessageEdit = {
+  sessionId: string
+  messageId: string
+  originalText: string
+  text: string
+  /** The message's attachments that the edit keeps, in order. */
+  attachments: MessageAttachment[]
+  /** Removing a saved attachment changes the message even when the text is unchanged. */
+  removedAttachment?: boolean
+  saving?: boolean
+}
+/** The engine's refusal of an edit whose message started or was removed. */
+export const noLongerQueued = 'Queued message is no longer queued'
 export type ComposerFlowState = {
   drafts: Record<string, { text: string }>
+  /** Queued message edits, keyed like the Session's draft; they last for the app run. */
+  edits: Record<string, QueuedMessageEdit>
   /** Sending, errors and drags belong to the target that started them, never to the composer in view. */
   targets: Record<string, ComposerTargetStatus>
   attachments?: AttachmentState
@@ -80,7 +99,7 @@ export class ComposerFlow {
   constructor(source: ComposerSource, context: () => ComposerContext) {
     this.source = source
     this.context = context
-    this.state = { drafts: this.storage.read(), targets: {}, attachments: source.attachments?.read() }
+    this.state = { drafts: this.storage.read(), edits: {}, targets: {}, attachments: source.attachments?.read() }
     for (const [key, saved] of Object.entries(this.storage.readPending())) {
       const attempts = new Map<ComposerSendMode, UnconfirmedSend>()
       if (Array.isArray(saved))
@@ -153,13 +172,15 @@ export class ComposerFlow {
     this.native?.removeSession(sessionId)
     const key = attachmentTargetKey({ kind: 'session', id: sessionId })
     this.forgetAll(key)
-    if (!(key in this.state.drafts) && !(key in this.state.targets)) return
+    if (!(key in this.state.drafts) && !(key in this.state.targets) && !(key in this.state.edits)) return
     const drafts = { ...this.state.drafts }
     const targets = { ...this.state.targets }
+    const edits = { ...this.state.edits }
     delete drafts[key]
     delete targets[key]
+    delete edits[key]
     this.storage.write(key, '')
-    this.update({ drafts, targets })
+    this.update({ drafts, targets, edits })
   }
 
   private showIntake(target: AttachmentTarget, { reason }: AttachmentIntakeResult) {
@@ -180,12 +201,17 @@ export class ComposerFlow {
 
   files = (origin: 'drop' | 'paste', files: File[]) => {
     const target = this.target
+    if (this.editing(target)) {
+      this.patch(attachmentTargetKey(target), { error: editAttachmentReason })
+      return
+    }
     if (this.native && !this.closed) this.showIntake(target, this.native.files(target, origin, files))
   }
 
   pasteText = (text: string) => {
     if (
       !this.native ||
+      this.editing() ||
       !text ||
       (text.length < PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES &&
         new TextEncoder().encode(text).byteLength < PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES)
@@ -260,6 +286,137 @@ export class ComposerFlow {
     void this.source.attachments?.retry(target, id, isCurrent).catch((error: unknown) => {
       if (isCurrent()) this.patch(attachmentTargetKey(target), { error: String(error) })
     })
+  }
+
+  /** The queued message edit of a Session, the one in view by default. */
+  editing = (target = this.target): QueuedMessageEdit | undefined =>
+    target.kind === 'session' ? this.state.edits[attachmentTargetKey(target)] : undefined
+
+  private setEdit(key: string, edit: QueuedMessageEdit | undefined) {
+    const edits = { ...this.state.edits }
+    if (edit) edits[key] = edit
+    else delete edits[key]
+    this.update({ edits })
+  }
+
+  /** Loads a queued message into its Session's composer; an edit of another message there ends. */
+  beginEdit = (sessionId: string, message: { id: string; text: string; attachments?: MessageAttachment[] }) => {
+    if (this.closed) return
+    const key = attachmentTargetKey({ kind: 'session', id: sessionId })
+    if (this.state.edits[key]?.saving) return
+    this.setEdit(key, {
+      sessionId,
+      messageId: message.id,
+      originalText: message.text,
+      text: message.text,
+      attachments: message.attachments ?? []
+    })
+    this.dismissError({ kind: 'session', id: sessionId })
+  }
+
+  setEditText = (text: string) => {
+    const key = attachmentTargetKey(this.target)
+    const edit = this.state.edits[key]
+    if (!edit || edit.saving || edit.text === text) return
+    this.setEdit(key, { ...edit, text })
+  }
+
+  removeEditAttachment = (id: string) => {
+    const key = attachmentTargetKey(this.target)
+    const edit = this.state.edits[key]
+    if (!edit || edit.saving) return
+    this.setEdit(key, {
+      ...edit,
+      removedAttachment: true,
+      attachments: edit.attachments.filter((attachment) => attachment.id !== id)
+    })
+  }
+
+  /** Ends the edit; the queued message stays as it was. */
+  cancelEdit = (target = this.target) => {
+    const key = attachmentTargetKey(target)
+    if (this.state.edits[key] && !this.state.edits[key].saving) this.setEdit(key, undefined)
+  }
+
+  /** Saves the edit. A refusal because the message left the queue puts the edited text in the draft. */
+  saveEdit = async () => {
+    const target = this.target
+    const key = attachmentTargetKey(target)
+    const edit = this.state.edits[key]
+    const work = this.source.workControl
+    if (this.closed || !edit || edit.saving || (!edit.text.trim() && !edit.attachments.length)) return
+    const saving = { ...edit, saving: true }
+    this.setEdit(key, saving)
+    this.patch(key, { error: undefined })
+    let receipt: CommandReceipt
+    try {
+      const commandId = this.source.commandId()
+      const built = work?.editCommand?.(
+        edit.sessionId,
+        edit.messageId,
+        edit.text,
+        edit.attachments.map((attachment) => attachment.id),
+        commandId
+      ) ?? {
+        refused: {
+          commandId,
+          sessionId: edit.sessionId,
+          projectId: null,
+          turnId: null,
+          accepted: false,
+          error: 'Queued messages cannot be edited here.'
+        }
+      }
+      receipt = 'command' in built ? await this.source.submit(built.command) : built.refused
+    } catch (error) {
+      receipt = {
+        commandId: '',
+        sessionId: edit.sessionId,
+        projectId: null,
+        turnId: null,
+        accepted: false,
+        error: String(error)
+      }
+    }
+    // A Session removed meanwhile keeps no edit.
+    if (this.closed || this.state.edits[key] !== saving) return
+    if (receipt.accepted) this.setEdit(key, undefined)
+    else if (receipt.error === noLongerQueued) this.recoverEdit(key)
+    else {
+      this.setEdit(key, { ...saving, saving: false })
+      this.patch(key, { error: receipt.error ?? 'The queued message was not saved.' })
+    }
+  }
+
+  /**
+   * Ends the edits whose message left the queue, started or removed. `queue` lists a Session's
+   * waiting message ids, or nothing when its queue is not known.
+   */
+  reconcileEdits(queue: (sessionId: string) => string[] | undefined) {
+    for (const [key, edit] of Object.entries(this.state.edits)) {
+      // A save in flight learns the outcome from its receipt.
+      if (edit.saving) continue
+      if (queue(edit.sessionId)?.includes(edit.messageId) === false) this.recoverEdit(key)
+    }
+  }
+
+  /** The message is no longer queued: changed text joins the Session's draft instead of being lost. */
+  private recoverEdit(key: string) {
+    const edit = this.state.edits[key]
+    if (!edit) return
+    this.setEdit(key, undefined)
+    const changed = edit.text !== edit.originalText || edit.removedAttachment
+    if (!changed) return
+    if (!edit.text.trim()) {
+      this.patch(key, { error: `${noLongerQueued}. The edit was not saved.` })
+      return
+    }
+    const current = this.state.drafts[key]?.text ?? ''
+    const text = current.trim() ? `${current}\n\n${edit.text}` : edit.text
+    this.forgetAll(key)
+    this.storage.write(key, text)
+    this.update({ drafts: { ...this.state.drafts, [key]: { text } } })
+    this.patch(key, { error: `${noLongerQueued}. The edited text is in the draft.` })
   }
 
   /** Enter keeps resolving the latest uncertain primary action after the live mode changes. */
@@ -508,6 +665,8 @@ export class ComposerFlow {
     this.listeners.clear()
   }
 }
+
+const editAttachmentReason = 'Attachments cannot be added while editing a queued message.'
 
 function sendErrorText(error: unknown) {
   return error instanceof UnconfirmedCommand

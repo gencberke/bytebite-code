@@ -1,4 +1,4 @@
-import { ArchiveIcon, ComposeEditSquareIcon, PlusIcon } from '@/components/ui/icons'
+import { ArchiveIcon, ComposeEditSquareIcon, PencilIcon, PlusIcon } from '@/components/ui/icons'
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
@@ -63,11 +63,17 @@ type ComposerProps = {
   trailingControls?: ReactNode
   onSend: (mode: SendMode, modifiedEnter?: boolean) => void
   onStop: () => void
+  /**
+   * A queued message is loaded into the box: a line names it with Cancel, Enter saves (`sendMode`
+   * `save`) and Escape cancels. `id` names the message; a new one takes focus.
+   */
+  editing?: { id: string; onCancel: () => void }
   autoFocus?: boolean
   className?: string
 }
 
 function messageHint(turn: ComposerTurnState, mode: SendMode, slashMenu?: SlashMenuView) {
+  if (mode === 'save') return 'Edit the queued message'
   if (mode === 'queue' && turn === 'working') return 'Queue a message'
   if (mode === 'queue' && turn === 'stopping') return 'Queue a message to run after the stop'
   if (mode === 'steer') return 'Steer the current turn'
@@ -106,10 +112,19 @@ export function Composer({
   trailingControls,
   onSend,
   onStop,
+  editing,
   autoFocus,
   className
 }: ComposerProps) {
   const textarea = useRef<HTMLTextAreaElement>(null)
+  // Starting an edit puts the caret at the end of the loaded message.
+  const editingId = editing?.id
+  useLayoutEffect(() => {
+    const element = textarea.current
+    if (!editingId || !element) return
+    element.focus()
+    element.setSelectionRange(element.value.length, element.value.length)
+  }, [editingId])
   const hasDraft =
     draft.trim().length > 0 ||
     skills.length > 0 ||
@@ -207,6 +222,12 @@ export function Composer({
       return
     }
 
+    if (event.key === 'Escape' && editing) {
+      event.preventDefault()
+      editing.onCancel()
+      return
+    }
+
     if (event.key === 'Escape' && turn === 'working') {
       event.preventDefault()
       onStop()
@@ -235,6 +256,21 @@ export function Composer({
   // Attachments and skills sit in the text's column, so they share its leading edge (GEN-281).
   const draftColumn = (
     <div data-slot="composer-draft" className="flex min-w-0 flex-1 flex-col">
+      {editing ? (
+        <div data-slot="composer-editing" className="flex min-w-0 items-center gap-2 pl-1">
+          <PencilIcon aria-hidden="true" className="size-3.5 shrink-0 text-chat-foreground-faint" />
+          <span className="min-w-0 flex-1 truncate text-xs text-chat-foreground-strong">Editing a queued message</span>
+          <Button
+            size="xs"
+            variant="ghost"
+            aria-label="Cancel editing the queued message"
+            onClick={editing.onCancel}
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            Cancel
+          </Button>
+        </div>
+      ) : null}
       <AttachmentChips attachments={attachments} onRemove={onRemoveAttachment} onInspect={onInspectAttachment} />
       {attachmentFeedback}
       {/* Present while empty, so assistive technology announces the reason when it appears. */}

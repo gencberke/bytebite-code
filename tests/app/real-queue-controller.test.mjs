@@ -297,3 +297,35 @@ test('Enter during a working Turn waits for a provider check in flight, then que
     f.close()
   }
 })
+
+test('an edited queued message that starts meanwhile ends the edit and its text joins the draft', async () => {
+  const f = await fixture()
+  try {
+    const initial = f.readSnapshot()
+    const entry = { id: 'q1', text: 'Original', modelSelection: selection, runtimeMode: 'Default', workModes: null }
+    const withQueue = (entries) => ({
+      ...initial,
+      sessions: initial.sessions.map((session) =>
+        session.id === 's1' ? { ...session, queue: { entries, paused: false, pauseReason: null } } : session
+      )
+    })
+    f.emit(withQueue([entry]))
+    // An unchanged edit ends quietly.
+    f.controller.composer.beginEdit('s1', entry)
+    f.emit(withQueue([]))
+    assert.equal(f.controller.composer.editing(), undefined)
+    assert.equal(f.controller.composer.status().error, undefined)
+
+    f.emit(withQueue([entry]))
+    f.controller.setDraft('Mine')
+    f.controller.composer.beginEdit('s1', entry)
+    f.controller.composer.setEditText('Changed')
+    assert.equal(f.controller.composer.readDraft(), 'Mine', 'editing leaves the draft alone')
+    f.emit(withQueue([]))
+    assert.equal(f.controller.composer.editing(), undefined)
+    assert.equal(f.controller.composer.readDraft(), 'Mine\n\nChanged')
+    assert.match(f.controller.composer.status().error, /no longer queued/)
+  } finally {
+    f.close()
+  }
+})
