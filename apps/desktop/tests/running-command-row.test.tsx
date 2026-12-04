@@ -225,8 +225,10 @@ test('a running command steps while its Turn works and leaves no running mark on
     const run = turn.querySelector<HTMLElement>('[data-slot="tool-run"]')!
     assert.match(run.textContent!, /Running a command/)
     assert.match(run.textContent!, /Run the everyday quick check/)
-    // The stepped breathing keeps the live sentence's own text color.
-    assert.ok(run.querySelector('[data-slot="tool-run-summary"]')!.classList.contains('text-chat-foreground'))
+    // The Turn's "Working for" line is its one working sign (GEN-282): the run's sentence stays still.
+    const summary = run.querySelector<HTMLElement>('[data-slot="tool-run-summary"]')!
+    assert.ok(summary.classList.contains('text-chat-foreground'))
+    assert.equal(summary.classList.contains('text-breathe'), false)
     await click(run.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!)
     assert.ok(run.querySelector('[aria-label="Running"]'), 'the opened command still says it is running')
     assert.deepEqual(continuousLoops(turn), [])

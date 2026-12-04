@@ -798,8 +798,8 @@
  * the text repainted every frame and cost a quarter of a core in the transparent window
  * (GEN-193). With reduced motion both stand still.
  *
- * `text-breathe` is the live text of a working Turn ("Working for 12s") and of a running tool
- * run: it dims and returns in four steps over two seconds, about two changes a second.
+ * `text-breathe` is the live text of a working Turn ("Working for 12s"), the Turn's one working
+ * sign (GEN-282): it dims and returns in four steps over two seconds, about two changes a second.
  */
 @utility text-breathe {
   @variant motion-safe {
