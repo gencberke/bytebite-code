@@ -6,11 +6,12 @@ import { TaskRow, taskProgress } from './task-list'
 import type { TaskListView } from './timeline-view'
 
 /**
- * The running Turn's task list as a tray on top of the pill composer, so the model's own
+ * The running Turn's task list as a tray on top of the card composer, so the model's own
  * roadmap (Claude's TodoWrite, Codex's plan updates) stays in view while the timeline scrolls.
- * It shares the composer's surface, is inset by the pill's corner so its sides meet the pill's
- * straight edge, and sits on the pill with no gap: it is the dock's last item and takes back the
- * dock's gap. Folded, it shows progress and the current step; open, it lists every step.
+ * It shares the composer's surface, is inset by the card's corner so its sides meet the card's
+ * straight edge, and sits on the card with no gap: it takes back the dock's gap, and the queue
+ * tray, when one shows, continues it. Folded, it shows progress and the current step; open, it
+ * lists every step.
  */
 export function DockedTaskList({ list, defaultExpanded = false }: { list: TaskListView; defaultExpanded?: boolean }) {
   const [expanded, setExpanded] = useState(defaultExpanded)

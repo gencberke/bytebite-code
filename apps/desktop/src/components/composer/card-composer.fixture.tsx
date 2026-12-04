@@ -47,6 +47,15 @@ export const draftWithAttachments = defineFixture({
   )
 })
 
+/** A working Codex Turn with nothing queued: the card shows Stop, and its draft would queue. */
+export const working = defineFixture({
+  render: () => (
+    <Canvas>
+      <CardComposerDemo turn="working" codex />
+    </Canvas>
+  )
+})
+
 /** A working Turn with queued messages above the card, which shows Stop. */
 export const workingWithQueue = defineFixture({
   render: () => (
