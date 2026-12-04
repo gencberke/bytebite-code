@@ -37,6 +37,8 @@ export type ComposerFlowState = {
   drafts: Record<string, { text: string }>
   /** Queued message edits, keyed like the Session's draft; they last for the app run. */
   edits: Record<string, QueuedMessageEdit>
+  /** The queue above the composer shows only its count and next message; one choice for the app run. */
+  queueCollapsed?: boolean
   /** Sending, errors and drags belong to the target that started them, never to the composer in view. */
   targets: Record<string, ComposerTargetStatus>
   attachments?: AttachmentState
@@ -286,6 +288,10 @@ export class ComposerFlow {
     void this.source.attachments?.retry(target, id, isCurrent).catch((error: unknown) => {
       if (isCurrent()) this.patch(attachmentTargetKey(target), { error: String(error) })
     })
+  }
+
+  setQueueCollapsed = (collapsed: boolean) => {
+    if (!this.closed && !!this.state.queueCollapsed !== collapsed) this.update({ queueCollapsed: collapsed })
   }
 
   /** The queued message edit of a Session, the one in view by default. */

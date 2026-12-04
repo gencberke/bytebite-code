@@ -143,7 +143,23 @@ export function ComposerPane({
     <CardComposer
       draft={draft}
       placeholder={placeholder}
-      attachments={edit ? edit.attachments.map(queuedAttachmentChip) : attached.map(attachmentChip)}
+      attachments={
+        edit
+          ? edit.attachments.map((item) =>
+              queuedAttachmentChip(
+                item,
+                item.kind === 'image'
+                  ? native?.savedThumbnail?.({
+                      kind: 'queue',
+                      sessionId: edit.sessionId,
+                      queuedMessageId: edit.messageId,
+                      attachmentId: item.id
+                    })
+                  : undefined
+              )
+            )
+          : attached.map(attachmentChip)
+      }
       allowPendingAttachments={!!native}
       onAttach={native && !archived && !edit ? () => void controller.composer.pick() : undefined}
       onRemoveAttachment={

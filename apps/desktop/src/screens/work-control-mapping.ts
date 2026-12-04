@@ -63,7 +63,16 @@ export function workControlView(
   control: SessionWorkControl,
   turn: Pick<Turn, 'id' | 'status'> | undefined,
   modelLabel: (id: string) => string,
-  { followUp = 'queue', providerName = '' }: { followUp?: FollowUpBehavior; providerName?: string } = {}
+  {
+    followUp = 'queue',
+    providerName = '',
+    thumbnail
+  }: {
+    followUp?: FollowUpBehavior
+    providerName?: string
+    /** The thumbnail of a queued image, when one has been made. */
+    thumbnail?: (messageId: string, attachmentId: string) => string | undefined
+  } = {}
 ): WorkControlView {
   const active = turn?.status === 'working' || turn?.status === 'stopping'
   const steerable = turn?.status === 'working' && control.providerSteers !== false
@@ -88,7 +97,9 @@ export function workControlView(
           // A provider that never steers offers no Steer; the note says why when Steer was chosen.
           ...(obstacle && obstacle.kind !== 'provider' ? { steerUnavailable: steerObstacleText(obstacle) } : {}),
           ...(obstacle && followUp === 'steer' ? { note: queuedInsteadOfSteerNote(obstacle) } : {}),
-          attachments: message.attachments?.map(queuedAttachmentChip),
+          attachments: message.attachments?.map((item) =>
+            queuedAttachmentChip(item, item.kind === 'image' ? thumbnail?.(message.id, item.id) : undefined)
+          ),
           settingsLabel: workOptionsLabel(message.options, modelLabel, control.catalog)
         }
       }),

@@ -1,0 +1,162 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { JSDOM } from 'jsdom'
+import type { WorkControlView } from '../src/components/composer/work-control-view'
+
+async function withTray(
+  run: (ui: {
+    render(view: WorkControlView, collapsed?: boolean): Promise<void>
+    click(label: string): Promise<void>
+    button(label: string): HTMLButtonElement | undefined
+    text(): string
+    collapsedChanges: boolean[]
+    resumes: number
+    finishResume(accepted: boolean): Promise<void>
+  }) => Promise<void>
+) {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
+  const window = dom.window
+  const globals = new Map<string, unknown>([
+    ['window', window],
+    ['document', window.document],
+    ['navigator', window.navigator],
+    ['HTMLElement', window.HTMLElement],
+    ['CustomEvent', window.CustomEvent],
+    ['getComputedStyle', window.getComputedStyle.bind(window)],
+    ['MutationObserver', window.MutationObserver],
+    ['Element', window.Element],
+    ['Node', window.Node],
+    ['DOMRect', window.DOMRect],
+    ['requestAnimationFrame', () => 0],
+    ['cancelAnimationFrame', () => {}],
+    [
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    ],
+    ['IS_REACT_ACT_ENVIRONMENT', true]
+  ])
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of globals) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  try {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { QueueTray } = await import('../src/components/composer/work-control-dock')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const container = window.document.getElementById('root')!
+    const root = createRoot(container)
+    const collapsedChanges: boolean[] = []
+    let settle: ((accepted: boolean) => void) | undefined
+    const state = { resumes: 0 }
+    const render = (view: WorkControlView, collapsed = false) =>
+      React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <QueueTray
+              view={view}
+              collapsed={collapsed}
+              onCollapsedChange={(value) => collapsedChanges.push(value)}
+              onResume={() => {
+                state.resumes++
+                return new Promise<boolean>((resolve) => (settle = resolve))
+              }}
+              onDelete={() => {}}
+              onSteer={() => {}}
+            />
+          </TooltipProvider>
+        )
+      )
+    const button = (label: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (candidate) => (candidate.getAttribute('aria-label') ?? candidate.textContent) === label
+      )
+    try {
+      await run({
+        render,
+        click: (label) =>
+          React.act(async () => {
+            const target = button(label)
+            assert.ok(target && !target.disabled, label)
+            target.click()
+          }),
+        button,
+        text: () => container.textContent ?? '',
+        collapsedChanges,
+        get resumes() {
+          return state.resumes
+        },
+        finishResume: (accepted) => React.act(async () => settle?.(accepted))
+      })
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  } finally {
+    window.close()
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+}
+
+const messages = [
+  { id: 'q1', text: 'First waiting message', settingsLabel: 'A · High' },
+  { id: 'q2', text: 'Second waiting message', settingsLabel: 'A · High' }
+]
+
+test('a collapsed queue shows its count and next message, and the choice belongs to the caller', async () => {
+  await withTray(async (ui) => {
+    const view = { messages, canSteer: false, active: true }
+    await ui.render(view)
+    assert.match(ui.text(), /Queued2/)
+    assert.match(ui.text(), /Second waiting message/)
+    await ui.click('Hide queued messages')
+    assert.deepEqual(ui.collapsedChanges, [true])
+    // The caller keeps the choice, so a new message or a remounted tray stays folded.
+    await ui.render({ ...view, messages: [...messages, { id: 'q3', text: 'Third' }] }, true)
+    assert.match(ui.text(), /Queued3Next: First waiting message/)
+    const list = document.querySelector('[data-slot="queued-messages"] ul')!
+    assert.equal(list.hasAttribute('hidden'), true)
+    assert.equal(ui.button('Show queued messages')?.getAttribute('aria-expanded'), 'false')
+  })
+})
+
+test('Resume spins until the queue moves and says so when it pauses again right away', async () => {
+  await withTray(async (ui) => {
+    const paused = {
+      messages,
+      canSteer: false,
+      active: false,
+      paused: true,
+      pausedReason: 'Conversation not confirmed'
+    }
+    await ui.render(paused)
+    await ui.click('Resume')
+    assert.equal(ui.resumes, 1)
+    assert.equal(ui.button('Resume')?.disabled, true, 'a second click sends nothing while Resume is pending')
+    await ui.finishResume(true)
+    assert.equal(ui.button('Resume')?.getAttribute('aria-busy'), 'true', 'accepted, it waits for the queue to move')
+    // The queue ran, its head met the same obstacle and paused again.
+    await ui.render({ ...paused, paused: false, pausedReason: undefined })
+    await ui.render(paused)
+    assert.match(ui.text(), /Tried to resume just now\. Conversation not confirmed/)
+    assert.equal(ui.button('Resume')?.disabled, false)
+  })
+})
+
+test('a refused Resume leaves the pause as it was', async () => {
+  await withTray(async (ui) => {
+    const paused = { messages, canSteer: false, active: false, paused: true, pausedReason: 'Stopped' }
+    await ui.render(paused)
+    await ui.click('Resume')
+    await ui.finishResume(false)
+    assert.equal(ui.button('Resume')?.disabled, false)
+    assert.doesNotMatch(ui.text(), /Tried to resume/)
+  })
+})

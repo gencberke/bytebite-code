@@ -32,7 +32,7 @@ export const heldMessage = defineFixture({
               settingsLabel: 'Opus 5.5 · high · Ask'
             }
           ]}
-          held={{ reason: 'Claude Code needs a restart.', onStopTasksAndSend: noop }}
+          held={{ reason: '"pnpm dev" is still running. This sends when it ends.', onStopTasksAndSend: noop }}
           onDelete={noop}
         />
         <ComposerDemo />

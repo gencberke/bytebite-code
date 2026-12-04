@@ -106,9 +106,14 @@ keeps each unsent draft separate, and a refused or transport-uncertain enqueue
 keeps its draft. The source closes with the Session connection and cannot issue
 later work or detail reads.
 
-The queue is a thin tray on top of the composer, like the task tray: one row
-per entry with its text and captured settings, Steer, Edit and Delete; a paused
-queue adds a row with its reason and Resume. Under the task tray it continues that
+The queue is a tray on top of the composer, like the task tray: a header with
+the count that folds it to the count and next message (one choice for the app
+run), then one row per entry with up to two lines of its text, its images as
+thumbnails, its captured settings, Steer, Edit and Delete (GEN-294); a paused
+queue adds a row with its reason and Resume. Resume shows progress until the
+queue moves; when the head meets an obstacle and the queue pauses again, the
+row says Resume was tried just now and gives the new reason. A message held
+for background tasks says which task is still running. Under the task tray it continues that
 tray. The dock summarizes each entry's captured settings. Enqueue captures the
 next-message model and effort, work modes and any
 [prepared attachments](message-attachments.md). The dock offers

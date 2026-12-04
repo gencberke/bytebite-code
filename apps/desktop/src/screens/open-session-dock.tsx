@@ -1,7 +1,7 @@
 import { useSyncExternalStore, type ReactNode } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { SelectedSessionView, SessionController } from '@/app/session-controller'
-import { heldQueueRestartReason } from '@/components/composer/queued-messages'
+import { backgroundTasksHoldReason } from '@/components/composer/queue-wording'
 import { QueueTray } from '@/components/composer/work-control-dock'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { QuestionCard } from '@/components/session-requests/question-card'
@@ -48,7 +48,9 @@ export function OpenSessionDock({
     control && selected && !storageError
       ? workControlView(control, turn, modelLabel, {
           followUp,
-          providerName: providerDisplayName(view.control?.summary.provider ?? '')
+          providerName: providerDisplayName(view.control?.summary.provider ?? ''),
+          thumbnail: (queuedMessageId, attachmentId) =>
+            native?.savedThumbnail?.({ kind: 'queue', sessionId: selected, queuedMessageId, attachmentId })
         })
       : undefined
   return (
@@ -103,15 +105,20 @@ export function OpenSessionDock({
           held={
             backgroundTasks && view.control?.waitingForBackgroundTasks
               ? {
-                  reason: heldQueueRestartReason(providerDisplayName(view.control.summary.provider)),
+                  reason: backgroundTasksHoldReason(
+                    backgroundTasks
+                      .readSession(selected)
+                      .tasks.filter((task) => task.state.kind === 'running')
+                      .map((task) => task.label)
+                  ),
                   onStopTasksAndSend: () =>
                     controller.workAction(() => backgroundTasks.stopAllTasks(selected, controller.commandId()))
                 }
               : undefined
           }
-          onResume={() =>
-            void controller.workAction(() => controller.source.workControl!.resume(selected, controller.commandId()))
-          }
+          onResume={() => controller.resumeQueue(selected)}
+          collapsed={!!controller.composer.read().queueCollapsed}
+          onCollapsedChange={controller.composer.setQueueCollapsed}
           onDelete={(id) => void controller.removeQueued(selected, id)}
           onInspectAttachment={
             native

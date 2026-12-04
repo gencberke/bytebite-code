@@ -50,4 +50,9 @@ export interface NativeAttachmentSource {
   prepareSend(target: AttachmentTarget, clientIds: string[]): Promise<PreparedNativeSend>
   consume(target: AttachmentTarget, clientIds: string[]): void
   preview(source: AttachmentPreviewTarget): Promise<AttachmentSample>
+  /**
+   * The thumbnail of a saved queued or sent image, asked for on first read and published when
+   * made. Absent until then, and when it cannot be made: the icon shows.
+   */
+  savedThumbnail?(source: Exclude<AttachmentPreviewTarget, { kind: 'draft' }>): string | undefined
 }

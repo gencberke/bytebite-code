@@ -1,18 +1,46 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { ComposerDemo } from './composer-demo'
+import { QueuedMessages } from './queued-messages'
 import { QueueTray } from './work-control-dock'
 import type { WorkControlView } from './work-control-view'
-import { pausedQueue } from './work-control-samples'
-const actions = { onResume() {}, onDelete() {}, onSteer() {} }
+import { Composer } from './composer'
+import type { QueuedMessageView } from './composer-view'
+import {
+  pausedQueue,
+  queuedInsteadOfSteer,
+  queuedMany,
+  queuedThree,
+  queuedTurnNotReady,
+  queuedWithAttachments
+} from './work-control-samples'
+const actions = { onResume: async () => true, onDelete() {}, onSteer() {}, onEdit() {} }
 // The queue tray sits on the composer, so it is drawn with one.
-const OnComposer = ({ view, inspect }: { view: WorkControlView; inspect?: boolean }) => (
-  <div className="flex flex-col gap-2">
-    <QueueTray view={view} onInspectAttachment={inspect ? () => {} : undefined} {...actions} />
-    <ComposerDemo turn={view.active ? 'working' : 'idle'} />
-  </div>
-)
+const OnComposer = ({
+  view,
+  inspect,
+  collapsed
+}: {
+  view: WorkControlView
+  inspect?: boolean
+  collapsed?: boolean
+}) => {
+  const [isCollapsed, setCollapsed] = useState(!!collapsed)
+  return (
+    <div className="flex flex-col gap-2">
+      <QueueTray
+        view={view}
+        onInspectAttachment={inspect ? () => {} : undefined}
+        collapsed={isCollapsed}
+        onCollapsedChange={setCollapsed}
+        {...actions}
+      />
+      <ComposerDemo turn={view.active ? 'working' : 'idle'} />
+    </div>
+  )
+}
+const working = (messages: QueuedMessageView[]): WorkControlView => ({ messages, canSteer: true, active: true })
 // Pending M1 designs. Existing queue fixtures are preserved.
 export const paused = defineFixture({
   render: () => (
@@ -74,6 +102,127 @@ export const stopRequested = defineFixture({
   render: () => (
     <ChatFrame>
       <ComposerDemo turn="stopping" draft="Run the slow tests too" />
+    </ChatFrame>
+  )
+})
+
+// GEN-294 pending designs: the queue as rows of their own above the composer, folding to its count
+// and next message. GEN-292 and GEN-293 states sit in the same tray.
+export const queueOne = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <OnComposer view={working(queuedThree.slice(0, 1))} />
+    </ChatFrame>
+  )
+})
+export const queueThree = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <OnComposer view={working(queuedThree)} />
+    </ChatFrame>
+  )
+})
+/** More than fit: the list keeps its height and scrolls. */
+export const queueMany = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <OnComposer view={working(queuedMany)} />
+    </ChatFrame>
+  )
+})
+export const queueCollapsed = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <OnComposer view={working(queuedMany)} collapsed />
+    </ChatFrame>
+  )
+})
+export const queueThumbnails = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <OnComposer inspect view={working(queuedWithAttachments)} />
+    </ChatFrame>
+  )
+})
+/** GEN-292: with Steer chosen, a Claude Code Session queues on Enter and the row says why. */
+export const queueInsteadOfSteer = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <OnComposer view={{ messages: queuedInsteadOfSteer, canSteer: false, active: true }} />
+    </ChatFrame>
+  )
+})
+/** GEN-292: a Codex Turn not ready to take guidance; Steer stays, disabled, and says why. */
+export const queueSteerNotReady = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <OnComposer view={working(queuedTurnNotReady)} />
+    </ChatFrame>
+  )
+})
+/** GEN-293: the second message is loaded into the composer; Enter saves, Escape or Cancel ends. */
+export const queueEditing = defineFixture({
+  render: () => {
+    const Editing = () => {
+      const [draft, setDraft] = useState(queuedThree[1]!.text)
+      const editing = { id: 'q2', onCancel() {} }
+      return (
+        <div className="flex flex-col gap-2">
+          <QueueTray view={working(queuedThree)} editing={editing} {...actions} />
+          <Composer
+            draft={draft}
+            onDraftChange={setDraft}
+            turn="working"
+            sendMode="save"
+            editing={editing}
+            onSend={() => {}}
+            onStop={() => {}}
+          />
+        </div>
+      )
+    }
+    return (
+      <ChatFrame>
+        <Editing />
+      </ChatFrame>
+    )
+  }
+})
+/** Resume was accepted and the head met the same obstacle: the tray says it was tried just now. */
+export const resumeTriedAgain = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <div className="flex flex-col gap-2">
+        <QueuedMessages
+          messages={queuedThree.slice(0, 1)}
+          canSteer={false}
+          onSteer={() => {}}
+          onDelete={() => {}}
+          paused={{
+            reason: 'The provider conversation was not confirmed',
+            pausedAgain: true,
+            onResume: () => {}
+          }}
+        />
+        <ComposerDemo />
+      </div>
+    </ChatFrame>
+  )
+})
+/** Resume was accepted; the queue has not moved yet. */
+export const resuming = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <div className="flex flex-col gap-2">
+        <QueuedMessages
+          messages={queuedThree.slice(0, 1)}
+          canSteer={false}
+          onSteer={() => {}}
+          onDelete={() => {}}
+          paused={{ reason: 'Work was stopped. Accepted messages stay queued.', resuming: true, onResume: () => {} }}
+        />
+        <ComposerDemo />
+      </div>
     </ChatFrame>
   )
 })

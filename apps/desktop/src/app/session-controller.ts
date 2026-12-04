@@ -974,6 +974,21 @@ export class SessionController {
     )
   }
 
+  /** Resume a paused queue; true when the engine accepted it. Its error belongs to that Session. */
+  resumeQueue = async (sessionId: string) => {
+    const work = this.source.workControl
+    if (this.closed || !work) return false
+    const target = sessionTarget(sessionId)
+    try {
+      const receipt = await work.resume(sessionId, this.commandId())
+      this.setActionError(target, receipt.accepted ? undefined : (receipt.error ?? 'Work control rejected'))
+      return receipt.accepted
+    } catch (error) {
+      this.setActionError(target, String(error))
+      return false
+    }
+  }
+
   /** Delete a queued message; a repeated click while it is pending sends nothing. */
   removeQueued = (sessionId: string, messageId: string) => {
     const work = this.source.workControl

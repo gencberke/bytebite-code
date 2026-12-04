@@ -40,11 +40,12 @@ export function durableAttachmentDetail(item: MessageAttachment, kind: 'message'
     saved: kind === 'message'
   }
 }
-export function queuedAttachmentChip(item: MessageAttachment): AttachmentView {
+export function queuedAttachmentChip(item: MessageAttachment, previewUrl?: string): AttachmentView {
   return {
     id: item.id,
     name: item.name,
     kind: item.kind === 'image' ? 'image' : 'file',
-    status: 'ready'
+    status: 'ready',
+    ...(previewUrl ? { previewUrl } : {})
   }
 }

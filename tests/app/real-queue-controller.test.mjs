@@ -343,3 +343,15 @@ test('a second Delete click while the first is pending sends nothing', async () 
     f.close()
   }
 })
+
+test('a folded queue stays folded across a Session switch for the app run', async () => {
+  const f = await fixture()
+  try {
+    f.controller.composer.setQueueCollapsed(true)
+    await f.controller.select('s2')
+    await f.controller.select('s1')
+    assert.equal(f.controller.composer.read().queueCollapsed, true)
+  } finally {
+    f.close()
+  }
+})

@@ -25,3 +25,13 @@ export const savingEditReason = 'Saving the queued message…'
 
 /** Delete and Edit wait while this message is being steered into the Turn. */
 export const steeringPendingReason = 'Wait for this message to finish steering.'
+
+/**
+ * Why a message waits for background tasks: a new runtime must take it and running tasks pin the
+ * old one (provider-runtime-lifetime spec). Names the task when one runs.
+ */
+export function backgroundTasksHoldReason(running: string[]) {
+  if (running.length === 1) return `"${running[0]}" is still running. This sends when it ends.`
+  if (running.length > 1) return `${running.length} background tasks are still running. This sends when they end.`
+  return 'Background tasks are still running. This sends when they end.'
+}

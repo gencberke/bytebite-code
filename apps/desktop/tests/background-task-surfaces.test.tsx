@@ -287,7 +287,9 @@ test('the selected Session shows, opens, stops and follows background tasks thro
   assert.match(activeRow.textContent!, /running\s*\d+s/)
   assert.match(ui.container.querySelector('[data-session-row-id="server"]')!.textContent!, /Background tasks running/)
   assert.match(ui.container.textContent!, /Waiting for background tasks/)
-  assert.match(ui.container.textContent!, /Claude Code needs a restart\./)
+  // The hold names the task that pins the runtime, in plain words (provider-runtime-lifetime spec).
+  assert.match(ui.container.textContent!, /"npm run dev" is still running\. This sends when it ends\./)
+  assert.doesNotMatch(ui.container.textContent!, /needs a restart/)
   const gate = engine.hold('dispatch')
   t.after(() => gate.release())
   const stopAndSend = button('Stop tasks and send')
@@ -598,10 +600,10 @@ test('the held queue preserves attachment inspection, captions, settings and del
         held={{ reason, busy, onStopTasksAndSend: () => actions.push('stop') }}
       />
     )
-  await render(false, 'Codex needs a restart.')
+  await render(false, '2 background tasks are still running. This sends when they end.')
   assert.match(ui.container.textContent!, /Waiting for background tasks/)
-  assert.match(ui.container.textContent!, /Codex needs a restart/)
-  assert.match(ui.container.textContent!, /Please reviewAttachment unavailable/)
+  assert.match(ui.container.textContent!, /2 background tasks are still running/)
+  assert.match(ui.container.textContent!, /Please reviewnotes\.txtAttachment unavailable/)
   assert.match(ui.container.textContent!, /NextA · high/)
   const stop = [...ui.container.querySelectorAll('button')].find(
     (target) => target.textContent === 'Stop tasks and send'

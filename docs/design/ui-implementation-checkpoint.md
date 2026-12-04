@@ -80,6 +80,17 @@ panel's editor card reuses the composer's and has no fixture of its own. These d
 from the accepted baseline and are pending owner review on
 [GEN-296](https://linear.app/gencberke/issue/GEN-296).
 
+**Queue tray (2026-12-05).** The queue above the composer, its edit state and
+the reasons a queued row cannot steer have no approved reference. They compare
+with pending composites, for owner review
+on [GEN-294](https://linear.app/gencberke/issue/GEN-294) (with
+[GEN-292](https://linear.app/gencberke/issue/GEN-292) and
+[GEN-293](https://linear.app/gencberke/issue/GEN-293)):
+`composer/work-control:queueOne`, `queueThree`, `queueMany`, `queueCollapsed`,
+`queueEditing`, `queueInsteadOfSteer`, `queueSteerNotReady`, `queueThumbnails`,
+`resuming` and `resumeTriedAgain`; the existing `paused`, `queuedAttachment` and
+`composer/held-queued-messages:heldMessage` now draw in the same tray.
+
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window
 (`app-shell/close-window-dialog:confirmation`), built from the dialog recipe.

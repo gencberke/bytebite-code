@@ -35,6 +35,7 @@ type Port = {
 }
 
 const fileLimit = 50 * 1024 * 1024
+const savedThumbnailLimit = 200
 const maxAttachments = 100
 const owner = (target: AttachmentTarget) => (target.kind === 'session' ? target.id : null)
 const errorText = (error: unknown) =>
@@ -67,6 +68,8 @@ export class RealAttachments implements NativeAttachmentSource {
   private readonly port: Port
   private readonly commandId: () => string
   private readonly thumbnails: AttachmentThumbnails
+  /** Saved images' thumbnails by attachment id, oldest first; a few kilobytes each. */
+  private readonly saved = new Map<string, { url?: string }>()
   /** Thumbnails are made one at a time, so a large paste decodes one prepared image at once. */
   private thumbnailQueue = Promise.resolve()
 
@@ -283,6 +286,41 @@ export class RealAttachments implements NativeAttachmentSource {
     return attachmentPreview(content)
   }
 
+  savedThumbnail = (source: Exclude<AttachmentPreviewTarget, { kind: 'draft' }>) => {
+    const id = source.attachmentId
+    const known = this.saved.get(id)
+    if (known || this.closed) return known?.url
+    const entry: { url?: string } = {}
+    this.saved.set(id, entry)
+    // The oldest thumbnails go when many saved images have been shown in this run.
+    for (const [oldId, old] of this.saved) {
+      if (this.saved.size <= savedThumbnailLimit) break
+      this.saved.delete(oldId)
+      if (old.url) this.thumbnails.revoke(old.url)
+    }
+    const current = () => !this.closed && this.saved.get(id) === entry
+    this.thumbnailQueue = this.thumbnailQueue
+      .then(async () => {
+        if (!current()) return
+        const content =
+          source.kind === 'queue'
+            ? await this.port.readQueue(source.sessionId, source.queuedMessageId, id)
+            : await this.port.readMessage(source.sessionId, source.itemId, id)
+        const image = attachmentPreview(content).imageDataUrl
+        if (!image || !current()) return
+        const url = await this.thumbnails.create(image)
+        if (!current()) {
+          this.thumbnails.revoke(url)
+          return
+        }
+        entry.url = url
+        this.state = { ...this.state }
+        for (const listener of this.listeners) listener()
+      })
+      .catch(() => undefined)
+    return undefined
+  }
+
   private owned(target: AttachmentTarget, id: string) {
     const record = this.records.get(id)
     return record && attachmentTargetKey(record.target) === attachmentTargetKey(target) ? record : undefined
@@ -303,6 +341,8 @@ export class RealAttachments implements NativeAttachmentSource {
     this.closed = true
     for (const record of this.records.values()) this.release(record)
     this.records.clear()
+    for (const entry of this.saved.values()) if (entry.url) this.thumbnails.revoke(entry.url)
+    this.saved.clear()
     this.listeners.clear()
   }
 }
