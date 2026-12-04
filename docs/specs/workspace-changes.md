@@ -82,19 +82,30 @@ while opening the resolved path.
 
 ## Application and UI
 
-A selected-Session cache is independent of history. Opening the side panel,
-entering Changes from its tool list, Refresh and relevant terminal work trigger
-a read. The tool list requests counts and availability without patch bodies.
+A per-Session cache is independent of history. Opening the side panel,
+entering Changes from its tool list, Refresh (in Changes or Files), relevant
+terminal work and window focus trigger a read. The tool list requests counts and availability without patch bodies.
 The same size, encoding and preview rules determine which counts it can show.
 Opening Changes requests current patch bodies. If a full read is in flight it
 serves both views. If a counts read is in flight and Changes is still open when
 it finishes, its result serves the panel when no file has a patch to show.
 Otherwise the source follows it with one full read. Coalesce
-overlapping refreshes with one trailing read. During a refresh, keep the last
-result for the same Session and workspace visible so open diffs keep their
-position. A failed refresh shows the error. Selection, workspace replacement,
-removal, resync/epoch replacement and disposal clear the result and fence stale
-responses.
+overlapping refreshes with one trailing read per Session. During a refresh, keep
+the last result for the same Session and workspace visible, with Refresh busy,
+so open diffs keep their position. A failed refresh shows the error.
+
+Each Session keeps its last result, up to eight Sessions, and has at most one
+read in flight; at most two reads run at once across Sessions. Switching to a
+Session shows its kept result, revalidated when it is ten seconds old or more,
+known to be out of date, or failed (T3 Code's live-refresh floor). Another
+Session's read never blocks the selected one beyond that shared limit. Its late
+reply is kept for that Session and never replaces the one shown. Settled work or
+a branch switch in a Session that is not shown marks its kept result out of
+date. Workspace replacement, removal, resync/epoch replacement, closing every
+reader and disposal clear the affected results and fence stale responses. A read
+with no reply 17 seconds after it starts, two more than the engine's deadline,
+ends in an error with Retry. A Session outside the active list, such as an
+archived one opened to read, uses the binding in the engine's reply.
 
 The real Changes panel has no Turn scope, checkpoint notice, Initialize Git or
 Revert action. Preserve file disclosure/counts and line wrapping, with real
@@ -110,8 +121,10 @@ unknown counts must not be announced as zero.
 Loading, clean, no Git, unavailable, error/retry and partial/binary/large/conflict
 states use the existing composites and tokens.
 
-External changes are refreshed on request or reopen, rather than continuously
-watched. Configured clean/process filters (including an unused global filter)
+External changes are revalidated on request, on reopen, on a Session switch and
+when the window regains focus while a panel or the inspector reads Changes, at
+most once per ten seconds for focus and switches, rather than continuously
+watched or polled. Configured clean/process filters (including an unused global filter)
 make this first preview unavailable; normal Session work remains usable. Very
 large files/patches are listed without a line body or Copy action. These are
 explicit initial limits, not complete Git UI support.

@@ -451,6 +451,13 @@ test('the Session panel, conversation file links, and workspace images work thro
     assert.equal(folderRetry.closest('[role="treeitem"]'), null)
     await click(folderRetry)
     assert.match(row('nested/note.md').textContent ?? '', /Modified/)
+    const changesReads = engine.callsOf('read_workspace_changes').length
+    await click(button('Refresh files'))
+    assert.equal(
+      engine.callsOf('read_workspace_changes').length,
+      changesReads + 1,
+      'Refresh files also reads Changes for the Git marks'
+    )
     await click(button('Collapse all folders'))
     assert.equal(maybe('[data-row-id="nested/note.md"]'), null)
     await click(row('deleted.txt'))

@@ -103,9 +103,9 @@ is in [Reviewed defaults](#reviewed-defaults).
   invalidates once on settlement, even if its change measurement is republished. Refresh
   the root and expanded folders while Files is on screen and reread the
   currently visible file when its tab is on screen. Hidden tabs become stale
-  and reload when activated. Files has Refresh in the header, and reopening
-  the panel or focusing the window also refreshes a visible file. Watchers
-  are deferred.
+  and reload when activated. Files has Refresh in the header, which also
+  reads Changes again for the tree's Git marks, and reopening the panel or
+  focusing the window also refreshes a visible file. Watchers are deferred.
   Coalesce overlapping triggers and reject stale responses. Preserve the
   position, surviving expansion and selected row by path after a successful
   refresh. Drop confirmed missing rows, and move keyboard focus to the

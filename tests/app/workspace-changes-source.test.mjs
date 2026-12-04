@@ -10,19 +10,37 @@ import { partialWire } from './wire-fixture.ts'
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 function fixture() {
   const requests = []
+  const clock = { now: 0, focus: () => {}, deadlines: [] }
   const source = new RealWorkspaceChanges(
-    (id, countsOnly) => new Promise((resolve, reject) => requests.push({ id, countsOnly, resolve, reject }))
+    (id, countsOnly) => new Promise((resolve, reject) => requests.push({ id, countsOnly, resolve, reject })),
+    {
+      now: () => clock.now,
+      onFocus: (listener) => {
+        clock.focus = listener
+        return () => {
+          clock.focus = () => {}
+        }
+      },
+      delay: (callback, ms) => {
+        const deadline = { callback, ms, cancelled: false }
+        clock.deadlines.push(deadline)
+        return () => {
+          deadline.cancelled = true
+        }
+      }
+    }
   )
   /** @type {(epoch?: string, sessions?: WirePart<SessionSummary>[]) => void} */
   const snapshot = (
     epoch = 'e1',
     sessions = [
       { id: 'a', workspace: '/a' },
-      { id: 'b', workspace: '/b' }
+      { id: 'b', workspace: '/b' },
+      { id: 'c', workspace: '/c' }
     ]
   ) => source.snapshot(partialWire({ epoch, sessions }))
   snapshot()
-  return { source, requests, snapshot }
+  return { source, requests, snapshot, clock }
 }
 /** @type {(id: string, name?: string, epoch?: string, workspace?: string) => WorkspaceChangesSnapshot} */
 const reply = (id, name = 'current', epoch = 'e1', workspace = `/${id}`) =>
@@ -33,21 +51,90 @@ const reply = (id, name = 'current', epoch = 'e1', workspace = `/${id}`) =>
     data: { kind: 'ready', truncated: false, files: [{ path: name, availability: 'ready' }] }
   })
 
-test('A→B→A fences the old result and reads only the latest selected workspace', async () => {
+const shown = (source) => /** @type {ReadyChanges} */ (source.read().snapshot?.data)?.files[0].path
+
+test("a switch starts B's read while A's is pending and keeps each Session's result for a switch back", async () => {
+  const { source, requests, clock } = fixture()
+  source.open('a')
+  await tick()
+  source.open('b')
+  await tick()
+  assert.deepEqual(
+    requests.map(({ id }) => id),
+    ['a', 'b'],
+    "B's read does not wait for A's"
+  )
+  assert.deepEqual(source.read(), { sessionId: 'b', pending: true })
+  requests[1].resolve(reply('b', 'b-first'))
+  await tick()
+  assert.equal(shown(source), 'b-first')
+  requests[0].resolve(reply('a', 'a-first'))
+  await tick()
+  assert.equal(source.read().sessionId, 'b', "A's late reply does not replace the shown Session")
+
+  // Within the floor, switching back shows A's kept result as current, with no read.
+  clock.now = 5_000
+  source.open('a')
+  await tick()
+  assert.equal(requests.length, 2)
+  assert.equal(source.read().pending, false)
+  assert.equal(shown(source), 'a-first')
+
+  // Past it, B's kept result shows while it is revalidated, never a blank Loading.
+  clock.now = 11_000
+  source.open('b')
+  await tick()
+  assert.equal(requests.length, 3)
+  assert.equal(source.read().pending, true)
+  assert.equal(shown(source), 'b-first')
+  requests[2].resolve(reply('b', 'b-second'))
+  await tick()
+  assert.equal(shown(source), 'b-second')
+})
+
+test('reads across Sessions are limited, and a superseded queued Session never starts', async () => {
   const { source, requests } = fixture()
   source.open('a')
   await tick()
   source.open('b')
+  await tick()
+  source.open('c')
+  await tick()
+  assert.equal(requests.length, 2, 'two reads at most run at once')
+  source.open('b')
+  requests[0].resolve(reply('a'))
+  await tick()
+  assert.equal(requests.length, 2, 'C is no longer shown, so its queued read does not start')
+  source.open('c')
+  await tick()
+  assert.deepEqual(
+    requests.map(({ id }) => id),
+    ['a', 'b', 'c']
+  )
+})
+
+test("a Session's binding change discards its own late reply but not another Session's", async () => {
+  const { source, requests, snapshot } = fixture()
   source.open('a')
-  requests[0].resolve(reply('a', 'stale'))
   await tick()
-  assert.equal(requests.length, 2)
-  assert.equal(requests[1].id, 'a')
-  assert.equal(source.read().snapshot, undefined)
-  assert.equal(source.read().pending, true)
-  requests[1].resolve(reply('a', 'latest'))
+  source.open('b')
   await tick()
-  assert.equal(/** @type {ReadyChanges} */ (source.read().snapshot.data).files[0].path, 'latest')
+  snapshot('e1', [
+    { id: 'a', workspace: '/a' },
+    { id: 'b', workspace: '/b-moved' }
+  ])
+  await tick()
+  requests[1].resolve(reply('b', 'old-folder'))
+  await tick()
+  assert.equal(source.read().snapshot, undefined, "B's reply from the old folder is fenced")
+  assert.equal(requests.length, 3)
+  assert.equal(requests[2].id, 'b')
+  requests[0].resolve(reply('a', 'a-result'))
+  requests[2].resolve(reply('b', 'new-folder', 'e1', '/b-moved'))
+  await tick()
+  assert.equal(shown(source), 'new-folder')
+  source.open('a')
+  assert.equal(shown(source), 'a-result')
 })
 
 test('settlement and repeated refresh during a read coalesce without publishing its older result', async () => {
@@ -309,6 +396,7 @@ test('resync epoch, workspace change and deletion invalidate pending results', a
   source.refresh()
   await tick()
   snapshot('e2', [])
+  source.event(partialWire({ update: { kind: 'sessionRemoved', sessionId: 'a' } }))
   requests[3].resolve(reply('a', 'deleted', 'e2', '/moved'))
   await tick()
   assert.equal(source.read().sessionId, undefined)
@@ -335,4 +423,63 @@ test('closing the panel or lifetime discards delayed responses and releases cach
   await tick()
   assert.equal(emissions, disposedCount)
   assert.equal(source.read().snapshot, undefined)
+})
+
+test('window focus revalidates a result older than ten seconds, once', async () => {
+  const { source, requests, clock } = fixture()
+  source.open('a', true)
+  await tick()
+  requests[0].resolve(reply('a'))
+  await tick()
+  clock.now = 9_999
+  clock.focus()
+  await tick()
+  assert.equal(requests.length, 1, 'a read within the floor is current')
+  clock.now = 10_000
+  clock.focus()
+  clock.focus()
+  await tick()
+  assert.equal(requests.length, 2)
+  assert.equal(requests[1].countsOnly, false)
+  assert.equal(source.read().pending, true)
+  assert.equal(shown(source), 'current', 'the result stays visible while it is revalidated')
+  requests[1].resolve(reply('a'))
+  await tick()
+  clock.now = 15_000
+  clock.focus()
+  source.open()
+  clock.now = 60_000
+  clock.focus()
+  await tick()
+  assert.equal(requests.length, 2, 'focus reads nothing within the floor or with no reader')
+})
+
+test('a lost reply ends at the deadline with an error, and Retry reads again', async () => {
+  const { source, requests, clock } = fixture()
+  source.open('a', true)
+  await tick()
+  assert.equal(clock.deadlines[0].ms, 17_000)
+  clock.deadlines[0].callback()
+  await tick()
+  assert.equal(source.read().pending, false)
+  assert.equal(source.read().error, 'Reading Changes took too long.')
+  source.refresh()
+  await tick()
+  assert.equal(requests.length, 2)
+  requests[0].resolve(reply('a', 'late'))
+  requests[1].resolve(reply('a', 'retried'))
+  await tick()
+  assert.equal(shown(source), 'retried')
+  assert.equal(clock.deadlines[1].cancelled, true)
+})
+
+test('a Session outside the active list, such as an archived one, still reads its Changes', async () => {
+  const { source, requests } = fixture()
+  source.open('archived', true)
+  await tick()
+  assert.equal(requests[0]?.id, 'archived')
+  requests[0].resolve(reply('archived', 'archived-change'))
+  await tick()
+  assert.equal(source.read().sessionId, 'archived')
+  assert.equal(shown(source), 'archived-change')
 })

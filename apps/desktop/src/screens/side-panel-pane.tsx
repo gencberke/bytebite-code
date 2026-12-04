@@ -95,7 +95,11 @@ export function SidePanelPane({
           <FilesActions
             refreshing={[...tree.folders.values()].some((folder) => folder.pending)}
             canCollapse={tree.expanded.size > 0}
-            refresh={() => source.refreshFiles(selected)}
+            refresh={() => {
+              // The tree's Git marks come from Changes, so both read the workspace again.
+              source.refreshFiles(selected)
+              workspaceChanges?.refresh()
+            }}
             collapse={() => source.collapseFolders(selected)}
           />
         ) : null
