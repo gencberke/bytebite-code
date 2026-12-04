@@ -266,9 +266,11 @@ state lock, since a stalled mount would hold every other command (GEN-157).
 A command that resolves a chosen folder (draft target, Project, first message,
 provider profile) or checks a profile folder reads it first with the lock
 released; under the lock it names the same folders again and rereads, at most
-three times, if they changed meanwhile. Checks, sign-in, titles, usage limits
-and update probes started by the engine read their folders inside their jobs and
-apply the answer only while their generation still holds. The store, attachments
+three times, if they changed meanwhile. A repeated command id, a closing app
+or a failed store is answered before any folder is read. Checks, sign-in,
+titles, usage limits and update probes started by the engine read their folders
+inside their jobs, which stay registered so updates and shutdown can stop them,
+and apply the answer only while their generation still holds. The store, attachments
 and managed workspaces live in the application data directory with the store.
 
 ## Project organization and selection
