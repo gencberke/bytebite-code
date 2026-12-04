@@ -59,7 +59,7 @@ export function ToolRun({
         >
           <span
             data-slot="tool-run-summary"
-            className={cn('truncate', run.live && 'text-chat-foreground motion-safe:animate-pulse')}
+            className={cn('truncate', run.live && 'text-chat-foreground text-breathe')}
           >
             {run.summary}
           </span>

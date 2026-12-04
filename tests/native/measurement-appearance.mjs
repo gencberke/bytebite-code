@@ -49,11 +49,11 @@ const PAGE_PROBES = {
   nomask: '*, *::before, *::after { mask-image: none !important; -webkit-mask-image: none !important; }',
   reduced: '',
   nobreathe: '.text-breathe { animation: none !important; }',
-  nospin: '.animate-spin { animation: none !important; }',
+  nospin: '[data-slot="spinner"] { animation: none !important; }',
   stepped:
-    '.animate-spin { animation-timing-function: steps(8, end) !important; } .text-breathe { animation-timing-function: steps(4, end) !important; }',
+    '[data-slot="spinner"] { animation-timing-function: steps(8, end) !important; } .text-breathe { animation-timing-function: steps(4, end) !important; }',
   'nospin-still':
-    '*, *::before, *::after { transition: none !important; caret-color: transparent !important; } .animate-spin { animation: none !important; }'
+    '*, *::before, *::after { transition: none !important; caret-color: transparent !important; } [data-slot="spinner"] { animation: none !important; }'
 }
 
 function requested() {

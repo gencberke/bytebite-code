@@ -539,10 +539,11 @@
 }
 
 /*
- * A waiting request's label pulses once when it arrives, then rests: over the window material a
- * pulse that lasts the whole wait keeps the compositor drawing the blurred desktop beneath it.
+ * A waiting request's label pulses once when it arrives, then rests: a wait for the user is not
+ * work in progress, and over the window material a pulse that lasts the whole wait keeps the
+ * compositor drawing the blurred desktop beneath it (GEN-264).
  */
-:root[data-window-material] [data-slot='awaiting-request-label'] {
+[data-slot='awaiting-request-label'] {
   animation-iteration-count: 1;
 }
 
@@ -791,16 +792,18 @@
 }
 
 /*
- * The bar that says a turn is at work ("Working for 12s"): its text breathes, dimming and
- * returning, so the wait reads as alive. One per turn, never beside a spinner or the working
- * line's ring. Only opacity moves, which the compositor draws without repainting the text; a
- * light crossing the text repainted every frame and cost a quarter of a core in the
- * transparent window (GEN-193). With reduced motion it stands still.
+ * Work in progress moves at a low rate, in steps, and nothing moves at rest (GEN-264). A
+ * continuous loop asks WebKit for a new frame 60 times a second for as long as it is drawn;
+ * a stepped one changes only at its steps. Only opacity and transform move: a light crossing
+ * the text repainted every frame and cost a quarter of a core in the transparent window
+ * (GEN-193). With reduced motion both stand still.
+ *
+ * `text-breathe` is the live text of a working Turn ("Working for 12s") and of a running tool
+ * run: it dims and returns in four steps over two seconds, about two changes a second.
  */
 @utility text-breathe {
   @variant motion-safe {
-    animation: text-breathe 2.2s ease-in-out infinite;
-    will-change: opacity;
+    animation: text-breathe 2s step-end infinite;
   }
 }
 
@@ -809,8 +812,25 @@
   100% {
     opacity: 1;
   }
+  25%,
+  75% {
+    opacity: 0.8;
+  }
   50% {
-    opacity: 0.55;
+    opacity: 0.6;
+  }
+}
+
+/* `Spinner` turns in eight steps a second. */
+@utility spin-stepped {
+  @variant motion-safe {
+    animation: spin-stepped 1s steps(8, end) infinite;
+  }
+}
+
+@keyframes spin-stepped {
+  to {
+    transform: rotate(360deg);
   }
 }
 

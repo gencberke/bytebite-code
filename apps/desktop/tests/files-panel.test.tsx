@@ -182,7 +182,7 @@ test('the end of a folder offers Load more, shows more loading, and retries a fa
   assert.equal(loading.rows[1]?.action?.kind, 'loading')
   assert.match(
     treeMarkup(loading),
-    /aria-busy="true"[^>]*>(?:(?!<\/div>).)*animate-spin(?:(?!<\/div>).)*Loading files…/
+    /aria-busy="true"[^>]*>(?:(?!<\/div>).)*data-slot="spinner"(?:(?!<\/div>).)*Loading files…/
   )
 
   const failed = treeOf({ pending: false, error: 'ioError', retryMore: true, page: page(entries, 'next') })

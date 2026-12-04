@@ -4,7 +4,8 @@ import { cn } from '@/lib/class-names'
 
 /**
  * The one loading indicator. It takes the text color around it and the icon size of the
- * control it sits in; with reduced motion it stays still instead of spinning.
+ * control it sits in. It turns in eight steps a second rather than a continuous loop (GEN-264);
+ * with reduced motion it stays still.
  */
 function Spinner({ className, ...props }: ComponentProps<typeof LoaderCircleIcon>) {
   return (
@@ -12,7 +13,7 @@ function Spinner({ className, ...props }: ComponentProps<typeof LoaderCircleIcon
       data-slot="spinner"
       aria-hidden="true"
       // Width and height rather than `size-4`: a button sizes the icons that name no size of their own.
-      className={cn('h-4 w-4 shrink-0 animate-spin motion-safe:will-change-transform motion-reduce:animate-none', className)}
+      className={cn('h-4 w-4 shrink-0 spin-stepped', className)}
       {...props}
     />
   )

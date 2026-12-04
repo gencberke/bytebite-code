@@ -718,7 +718,8 @@ blurs the focused element, `flat` removes `will-change` and transforms,
 conversation panel opaque, `nomask` removes every `mask-image`, and `reduced`
 sets the root's `data-motion` to `reduced` as Settings' Motion would,
 `nobreathe` stops the working bar's breathing text, `nospin` the spinners, and
-`stepped` moves the spinners in 8 steps and the breathing text in 4 per cycle,
+`stepped` moves the spinners in 8 steps and the breathing text in 4 per cycle
+(the app's own motion since GEN-264, so it changes only older builds),
 and `nospin-still` stops the spinners, transitions and the caret but keeps the
 breathing text; the
 `short-reply` record keeps the root's `data-motion` after the stream as
