@@ -561,3 +561,167 @@ async fn an_update_stops_a_startup_check_still_reading_its_draft_folder() {
     assert!(draft_stopped, "the update left the draft waiting");
     assert_eq!(inspections, 1, "a check inspected the provider mid-update");
 }
+
+/// A setup provider whose checks each wait for a permit from the test.
+#[derive(Clone)]
+struct GatedProvider {
+    permits: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for GatedProvider {
+    fn default() -> Self {
+        Self {
+            permits: Arc::new(tokio::sync::Semaphore::new(0)),
+        }
+    }
+}
+
+#[async_trait]
+impl Provider for GatedProvider {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+    fn descriptor(&self) -> sphyrna_provider::ProviderDescriptor {
+        SetupProvider.descriptor()
+    }
+    async fn inspect(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        self.permits.acquire().await.unwrap().forget();
+        SetupProvider.inspect(workspace, registry).await
+    }
+    async fn open_runtime(
+        &self,
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Err("This test provider runs no Turns".into())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_draft_waiting_on_a_check_gets_its_answer_after_moving_to_another_folder() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let gated = GatedProvider::default();
+    let mut registry = ProviderRegistry::new("default", Arc::new(SetupProvider)).unwrap();
+    registry
+        .register("second", Arc::new(gated.clone()))
+        .unwrap();
+    let engine = Engine::open_with_registry(canonical(&workspace), registry, store.path().into());
+    // A check of the other instance runs while the draft is elsewhere; the
+    // draft then switches to that instance and waits for the running check.
+    let recheck = engine.dispatch(Command::RecheckProvider {
+        command_id: "recheck".into(),
+        provider_instance: "second".into(),
+    });
+    assert!(recheck.accepted, "{recheck:?}");
+    let select = engine.dispatch(Command::SelectProvider {
+        command_id: "select".into(),
+        provider_instance: "second".into(),
+    });
+    assert!(select.accepted, "{select:?}");
+    assert!(draft_of(&engine).checking);
+    // The check finishes and reads the draft's folder; meanwhile the draft
+    // moves to another folder.
+    let (release, reading) = stall(&canonical(&workspace));
+    gated.permits.add_permits(1);
+    reading
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the finished check reads the draft's folder");
+    let configure = engine.dispatch(Command::Configure {
+        command_id: "configure".into(),
+        workspace: canonical(&other).to_string_lossy().into_owned(),
+        model: None,
+        effort: None,
+        project_id: None,
+    });
+    assert!(configure.accepted, "{configure:?}");
+    unstall(&canonical(&workspace));
+    drop(release);
+    eventually("the waiting draft got the check's answer", || {
+        let draft = draft_of(&engine);
+        !draft.checking && draft.selection.is_some()
+    })
+    .await;
+    assert_eq!(
+        draft_of(&engine).workspace,
+        canonical(&other).to_string_lossy()
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_draft_waiting_on_a_profile_check_learns_that_its_folder_changed() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let home_path = canonical(&home);
+    let engine = engine_with_profiles(&store, &workspace);
+    let instance = add_profile(&engine, &home_path).await;
+    // The profile's check reads its stalled folder while the draft, still on
+    // the primary instance, switches to the profile and waits for that check.
+    let (release, reading) = stall(&home_path);
+    let recheck = engine.dispatch(Command::RecheckProvider {
+        command_id: "recheck".into(),
+        provider_instance: instance.clone(),
+    });
+    assert!(recheck.accepted, "{recheck:?}");
+    reading
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the check reads the profile folder");
+    let select = engine.dispatch(Command::SelectProvider {
+        command_id: "select".into(),
+        provider_instance: instance.clone(),
+    });
+    assert!(select.accepted, "{select:?}");
+    assert!(draft_of(&engine).checking);
+    std::fs::remove_dir(&home_path).unwrap();
+    unstall(&home_path);
+    drop(release);
+    eventually("the waiting draft learned the check's outcome", || {
+        !draft_of(&engine).checking
+    })
+    .await;
+    let draft = draft_of(&engine);
+    assert_eq!(draft.provider_instance, instance);
+    assert!(
+        draft
+            .error
+            .is_some_and(|error| error.contains("configuration directory")),
+        "the draft does not explain the changed profile folder"
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_draft_returning_to_a_provider_mid_check_gets_that_checks_answer() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let gated = GatedProvider::default();
+    let mut registry = ProviderRegistry::new("default", Arc::new(SetupProvider)).unwrap();
+    registry
+        .register("second", Arc::new(gated.clone()))
+        .unwrap();
+    let engine = Engine::open_with_registry(canonical(&workspace), registry, store.path().into());
+    // Selecting the instance starts its draft check; the draft leaves and
+    // comes back while that check still runs.
+    for instance in ["second", "default", "second"] {
+        let select = engine.dispatch(Command::SelectProvider {
+            command_id: id(),
+            provider_instance: instance.into(),
+        });
+        assert!(select.accepted, "{select:?}");
+    }
+    assert!(draft_of(&engine).checking);
+    gated.permits.add_permits(1);
+    eventually("the returning draft got the running check's answer", || {
+        let draft = draft_of(&engine);
+        !draft.checking && draft.selection.is_some()
+    })
+    .await;
+    engine.shutdown().await;
+}

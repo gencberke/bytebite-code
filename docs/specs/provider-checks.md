@@ -36,6 +36,10 @@ Switching the New session draft between providers or valid workspaces reuses the
 cached instance check instead of spawning a fresh CLI inspection; explicit
 `RecheckProvider`, startup and provider-profile edits refresh the check, while
 turn admission preflight verifies workspace and provider compatibility on send.
+A draft that switches to an instance, or moves to another folder, while that
+instance's check runs waits for that check and takes its answer when it
+settles; its folder is read again off the engine lock first, and a folder that
+no longer exists answers "Choose an existing workspace directory" instead.
 A provider check cannot make an invalid workspace valid. Startup waits for
 owned-runtime recovery before launching checks. A failed store or failed recovery
 is explained instead of silently starting unowned work.

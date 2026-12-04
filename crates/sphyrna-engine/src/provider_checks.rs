@@ -2,7 +2,8 @@ use super::directory_identity;
 use super::folder_reads::FolderReads;
 use super::local_errors::{ErrorProvider, LocalError};
 use super::{
-    Effect, Engine, RuntimeRecovery, State, StoreRuntimeRegistry, draft, id, model_memory,
+    Effect, Engine, FOLDER_READ_ATTEMPTS, RuntimeRecovery, State, StoreRuntimeRegistry, draft, id,
+    model_memory,
 };
 use sphyrna_contracts::{
     CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, ProviderAvailability, ProviderCatalog,
@@ -36,6 +37,14 @@ impl Drop for CheckDirectory {
 struct CheckTarget {
     draft_generation: Option<u64>,
     workspace: Option<PathBuf>,
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+/// A settled check's answer for the draft that waits on it.
+struct CheckAnswer {
+    draft_generation: Option<u64>,
+    result: Result<ProviderAvailability, String>,
     model: Option<String>,
     effort: Option<String>,
 }
@@ -501,112 +510,98 @@ impl Engine {
                 return;
             };
             let engine = Self(inner);
-            // A secondary check fills a waiting draft of this instance only while
-            // the draft's folder still exists: read it before taking the lock.
-            let draft_folder = match draft_generation {
-                Some(_) => None,
-                None => engine.draft_folder_of(&job_instance).await,
+            let current = |state: &State| {
+                !state.closing
+                    && !Self::storage_failed(state)
+                    && state.provider_check_generations.get(&job_instance) == Some(&generation)
             };
-            let Ok(mut state) = engine.0.lock_state() else {
-                return;
-            };
-            if state.closing
-                || Self::storage_failed(&state)
-                || state.provider_check_generations.get(&job_instance) != Some(&generation)
-            {
-                return;
-            }
-            if let Ok(availability) = &result
-                && state
-                    .provider_observed_versions
-                    .get(&job_instance)
-                    .is_some_and(|(observed_generation, observed)| {
-                        *observed_generation == generation && *observed != availability.version
-                    })
-            {
-                result = Err("Provider version changed during the check; retry".into());
-            }
-            if let Ok(availability) = &result {
-                engine.stale_attachments(&mut state, false, |instance, launched| {
-                    instance == job_instance
-                        && launched.is_some_and(|version| version != availability.version)
-                });
-            }
-            let Some(mut check) = state.provider_checks.get(&job_instance).cloned() else {
-                return;
-            };
-            check.checking = false;
-            match &result {
-                Ok(availability) => {
-                    if availability.compatibility.refusal().is_none() {
-                        check.last_successful_catalog = Some(ProviderCatalog {
-                            version: availability.version.clone(),
-                            models: availability.models.clone(),
-                        });
-                        check.catalog_revision = Some(id());
-                    }
-                    check.availability = Some(availability.clone());
+            let (answer, mut folder) = {
+                let Ok(mut state) = engine.0.lock_state() else {
+                    return;
+                };
+                if !current(&state) {
+                    return;
                 }
-                Err(error) => {
-                    engine.record_local_error(LocalError::ProviderCheck(ErrorProvider::from_name(
-                        &check.provider,
-                    )));
-                    check.error = Some(error.clone());
+                if let Ok(availability) = &result
+                    && state
+                        .provider_observed_versions
+                        .get(&job_instance)
+                        .is_some_and(|(observed_generation, observed)| {
+                            *observed_generation == generation && *observed != availability.version
+                        })
+                {
+                    result = Err("Provider version changed during the check; retry".into());
                 }
-            }
-            engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
-            if let Ok(availability) = &result {
-                engine.reconcile_update_notice(&mut state, &job_instance, &availability.version);
-            }
-            engine.probe_installation(&mut state, &job_instance);
-            if result.is_ok() {
-                engine.read_usage_limits(&mut state, &job_instance, true);
-            }
-            let draft_matches = match draft_generation {
-                Some(expected) => state.draft_generation == expected,
-                None => state.draft.as_ref().is_some_and(|draft| {
-                    draft.provider_instance == job_instance
-                        && draft.checking
-                        && (draft.workspace.is_empty()
-                            || draft_folder.as_ref().is_some_and(|(folder, exists)| {
-                                *folder == draft.workspace && *exists
-                            }))
-                }),
-            };
-            if draft_matches
-                && let Some(mut draft) = state
-                    .draft
-                    .clone()
-                    .filter(|draft| draft.provider_instance == job_instance)
-            {
-                draft.checking = false;
-                match result {
+                if let Ok(availability) = &result {
+                    engine.stale_attachments(&mut state, false, |instance, launched| {
+                        instance == job_instance
+                            && launched.is_some_and(|version| version != availability.version)
+                    });
+                }
+                let Some(mut check) = state.provider_checks.get(&job_instance).cloned() else {
+                    return;
+                };
+                check.checking = false;
+                match &result {
                     Ok(availability) => {
-                        let (model, effort) = model_memory::recall(
-                            &state,
-                            &job_instance,
-                            &availability,
-                            model,
-                            effort,
-                        );
-                        match draft::select(&availability, &draft.provider, model, effort) {
-                            Ok(selection) => {
-                                state.draft_model = Some(selection.model.clone());
-                                state.draft_effort = selection.effort.clone();
-                                draft.selection = Some(selection);
-                            }
-                            Err(error) => draft.error = Some(error),
+                        if availability.compatibility.refusal().is_none() {
+                            check.last_successful_catalog = Some(ProviderCatalog {
+                                version: availability.version.clone(),
+                                models: availability.models.clone(),
+                            });
+                            check.catalog_revision = Some(id());
                         }
-                        draft.availability = Some(availability);
+                        check.availability = Some(availability.clone());
                     }
                     Err(error) => {
-                        draft.error = Some(error);
+                        engine.record_local_error(LocalError::ProviderCheck(
+                            ErrorProvider::from_name(&check.provider),
+                        ));
+                        check.error = Some(error.clone());
                     }
                 }
-                engine.publish(
-                    &mut state,
-                    EntityUpdate::DraftChanged { draft: Some(draft) },
-                );
+                engine.publish(&mut state, EntityUpdate::ProviderCheckChanged { check });
+                if let Ok(availability) = &result {
+                    engine.reconcile_update_notice(
+                        &mut state,
+                        &job_instance,
+                        &availability.version,
+                    );
+                }
+                engine.probe_installation(&mut state, &job_instance);
+                if result.is_ok() {
+                    engine.read_usage_limits(&mut state, &job_instance, true);
+                }
+                let answer = CheckAnswer {
+                    draft_generation,
+                    result,
+                    model,
+                    effort,
+                };
+                let folder = engine.answer_draft(&mut state, &job_instance, &answer, None);
+                (answer, folder)
+            };
+            // A waiting draft's folder is read off the lock. Once the check has
+            // settled, only a new check can make a draft wait again, so this
+            // reads at most once more after the draft moves.
+            for _ in 0..FOLDER_READ_ATTEMPTS {
+                let Some(path) = folder.take() else {
+                    return;
+                };
+                let read = PathBuf::from(&path);
+                let exists = tokio::task::spawn_blocking(move || {
+                    directory_identity::existing_directory(&read).is_some()
+                })
+                .await
+                .unwrap_or(false);
+                let Ok(mut state) = engine.0.lock_state() else {
+                    return;
+                };
+                if !current(&state) {
+                    return;
+                }
+                folder =
+                    engine.answer_draft(&mut state, &job_instance, &answer, Some((&path, exists)));
             }
         });
         state.provider_check_jobs.insert(instance, job);
@@ -627,12 +622,12 @@ impl Engine {
             check.error = Some(error.into());
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }
-        if draft_generation.is_some_and(|generation| generation == state.draft_generation)
-            && let Some(mut draft) = state
-                .draft
-                .clone()
-                .filter(|s| s.provider_instance == instance)
-        {
+        // The draft of the check's generation, or one that switched to this
+        // instance while the check ran and waits on it.
+        if let Some(mut draft) = state.draft.clone().filter(|draft| {
+            draft.provider_instance == instance
+                && (draft_generation == Some(state.draft_generation) || draft.checking)
+        }) {
             draft.checking = false;
             draft.availability = None;
             draft.selection = None;
@@ -641,23 +636,62 @@ impl Engine {
         }
     }
 
-    /// The draft's folder, when the draft targets this instance, and whether it
-    /// is an existing directory; read on a blocking thread, off the lock.
-    async fn draft_folder_of(&self, instance: &str) -> Option<(String, bool)> {
-        let folder = self
-            .0
-            .lock_state()
-            .ok()?
+    /// Answers the draft a settled check fills: the draft of the check's
+    /// generation, or a draft of this instance that waits on the check after
+    /// switching to the instance or moving folders while it ran. A waiting
+    /// draft in a folder takes the answer only while that folder exists, so
+    /// this returns the folder to read when `read` does not answer for it.
+    fn answer_draft(
+        &self,
+        state: &mut State,
+        instance: &str,
+        answer: &CheckAnswer,
+        read: Option<(&str, bool)>,
+    ) -> Option<String> {
+        let mut draft = state
             .draft
-            .as_ref()
-            .filter(|draft| draft.provider_instance == instance && !draft.workspace.is_empty())
-            .map(|draft| draft.workspace.clone())?;
-        let path = PathBuf::from(&folder);
-        let exists = tokio::task::spawn_blocking(move || {
-            directory_identity::existing_directory(&path).is_some()
-        })
-        .await
-        .unwrap_or(false);
-        Some((folder, exists))
+            .clone()
+            .filter(|draft| draft.provider_instance == instance)?;
+        if answer.draft_generation != Some(state.draft_generation) {
+            if !draft.checking {
+                return None;
+            }
+            if !draft.workspace.is_empty() {
+                match read {
+                    Some((folder, true)) if folder == draft.workspace => {}
+                    Some((folder, false)) if folder == draft.workspace => {
+                        draft.checking = false;
+                        draft.error = Some("Choose an existing workspace directory".into());
+                        self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
+                        return None;
+                    }
+                    _ => return Some(draft.workspace),
+                }
+            }
+        }
+        draft.checking = false;
+        match &answer.result {
+            Ok(availability) => {
+                let (model, effort) = model_memory::recall(
+                    state,
+                    instance,
+                    availability,
+                    answer.model.clone(),
+                    answer.effort.clone(),
+                );
+                match draft::select(availability, &draft.provider, model, effort) {
+                    Ok(selection) => {
+                        state.draft_model = Some(selection.model.clone());
+                        state.draft_effort = selection.effort.clone();
+                        draft.selection = Some(selection);
+                    }
+                    Err(error) => draft.error = Some(error),
+                }
+                draft.availability = Some(availability.clone());
+            }
+            Err(error) => draft.error = Some(error.clone()),
+        }
+        self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
+        None
     }
 }
