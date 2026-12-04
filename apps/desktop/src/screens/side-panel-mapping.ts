@@ -1,9 +1,6 @@
 import { workspaceChangesCounts } from './workspace-changes-mapping.ts'
-import type { SidePanelSource } from '@/app-source/side-panel-source'
 import type { WorkspaceChangesState } from '@/app-source/workspace-changes-source'
-import type { SidePanels } from '@/components/side-panel/side-panels'
 import type { PanelOpenItemView } from '@/components/side-panel/panel-tabs-view'
-import type { SidePanelStore } from '@/components/side-panel/use-side-panel'
 import {
   changedFilesSummary,
   changesLoadingSummary,
@@ -24,23 +21,5 @@ export function changesOpenItem(state: WorkspaceChangesState | undefined): Panel
     ...item,
     summary: changedFilesSummary(files),
     counts: files && additions !== undefined && deletions !== undefined ? { additions, deletions } : undefined
-  }
-}
-
-/** Saving drops the panels of Sessions that no longer exist. */
-export function sidePanelStore(
-  source: SidePanelSource,
-  exists: (sessionId: string) => boolean
-): SidePanelStore & { prune(): void } {
-  const existing = (panels: SidePanels) => Object.fromEntries(Object.entries(panels).filter(([id]) => exists(id)))
-  return {
-    read: () => source.read(),
-    subscribe: (listener) => source.subscribe(listener),
-    save: (next) => source.save(existing(next)),
-    prune() {
-      const current = source.read()
-      const next = existing(current)
-      if (Object.keys(next).length !== Object.keys(current).length) source.save(next)
-    }
   }
 }

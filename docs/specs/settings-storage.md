@@ -61,8 +61,11 @@ or enforce that restriction on arbitrary values.
   `changes` today), so a restart reopens every Session on the panel it left, as T3 Code
   keeps its right panel per thread. View state: an entry that does not decode is
   dropped, a tool the app no longer offers opens the tool list, a save leaves out
-  Sessions that no longer exist, and a failed save changes nothing on screen. No
-  secrets.
+  Sessions that no longer exist, and a failed save changes nothing on screen. An
+  archived Session keeps its entry for reading and restore. A deletion removes the
+  entry when its event arrives; after connecting, saved ids missing from the active
+  list are looked up in the archived list once, and those found in neither are
+  removed. A failed or incomplete archived read removes nothing. No secrets.
 - `sessionView` ([GEN-25](https://linear.app/gencberke/issue/GEN-25), engine
   [GEN-116](https://linear.app/gencberke/issue/GEN-116)): the typed
   `SessionViewPreferences` value in `sphyrna-contracts`. `reasoning` accepts

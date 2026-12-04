@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { SettingsStore } from '../../apps/desktop/src/real-source/settings-store.ts'
+import { partialWire } from './wire-fixture.ts'
 
 const receipt = (command) => ({
   commandId: command.commandId,
@@ -103,4 +104,64 @@ test('a late echo keeps inactive New in the current window while restart omits i
   )
   await restarted.load()
   assert.deepEqual(restarted.read(), { a: panel(true, 'changes') })
+})
+
+/** A settings store whose side panels know the engine's Sessions; archived rows come in pages of one. */
+async function prunedSource(saved, { active, archived, failArchived = false }) {
+  const saves = []
+  const reads = []
+  const store = new SettingsStore(
+    async (command) => {
+      if (command.kind === 'saveSetting') saves.push(command.setting.value)
+      return receipt(command)
+    },
+    async () => snapshot(1, saved),
+    commandId,
+    async (query) => {
+      reads.push(query)
+      if (failArchived) throw new Error('Archive unavailable')
+      const start = Number(query.cursor ?? 0)
+      const rows = archived.slice(start, start + 1).map((sessionId) => ({ sessionId }))
+      return { sessions: rows, nextCursor: start + 1 < archived.length ? String(start + 1) : null }
+    }
+  )
+  await store.load()
+  store.sidePanels.sessions(partialWire({ sessions: active.map((id) => ({ id })) }))
+  for (let turn = 0; turn < 5; turn++) await new Promise(setImmediate)
+  return { panels: store.sidePanels, saves, reads }
+}
+
+test('a Session deleted while the app was closed loses its panel; an archived one keeps it', async () => {
+  const saved = { work: panel(true, 'changes'), older: panel(false, 'new'), deleted: panel(true, 'changes') }
+  const { panels, saves, reads } = await prunedSource(saved, { active: ['work'], archived: ['other', 'older'] })
+  assert.deepEqual(Object.keys(panels.read()), ['work', 'older'])
+  assert.deepEqual(Object.keys(saves.at(-1)), ['work', 'older'], 'the pruned map is saved')
+  assert.equal(reads.length, 2, 'the archived list is read through its last page')
+
+  // A later save that still carries the deleted Session does not persist it.
+  panels.save({ ...panels.read(), deleted: panel(true, 'new') })
+  assert.deepEqual(Object.keys(saves.at(-1)), ['work', 'older'])
+  assert.equal(panels.read().deleted, undefined)
+})
+
+test('deletion and creation after the snapshot prune and keep without another archived read', async () => {
+  const { panels, saves, reads } = await prunedSource(
+    { work: panel(true, 'changes') },
+    { active: ['work'], archived: [] }
+  )
+  assert.equal(reads.length, 0, 'every saved Session is active')
+  panels.sessions(partialWire({ sessions: [{ id: 'fresh' }] }))
+  panels.sessionEvent({ kind: 'sessionArchived', sessionId: 'work' })
+  panels.save({ ...panels.read(), fresh: panel(true, 'new') })
+  panels.sessionEvent({ kind: 'sessionRemoved', sessionId: 'fresh' })
+  await new Promise(setImmediate)
+  assert.equal(reads.length, 0)
+  assert.deepEqual(Object.keys(saves.at(-1)), ['work'])
+})
+
+test('a failed archived read prunes nothing', async () => {
+  const saved = { work: panel(true, 'changes'), unknown: panel(true, 'new') }
+  const { panels, saves } = await prunedSource(saved, { active: ['work'], archived: [], failArchived: true })
+  assert.deepEqual(Object.keys(panels.read()), ['work', 'unknown'])
+  assert.equal(saves.length, 0)
 })

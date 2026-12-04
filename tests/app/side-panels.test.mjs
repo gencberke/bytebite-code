@@ -15,7 +15,6 @@ import {
   togglePanelTool,
   toggleSidePanel
 } from '../../apps/desktop/src/components/side-panel/side-panels.ts'
-import { sidePanelStore } from '../../apps/desktop/src/screens/side-panel-mapping.ts'
 
 const ids = (panel) => panel.tabs.map((tab) => tab.id)
 
@@ -103,23 +102,4 @@ test('the file tab limit lets an existing path reopen and preserves its last pos
   })
   assert.deepEqual(ids(restored.a), ids(panels.a))
   assert.deepEqual(restored.a.tabs[0], { id: 'file:file-0', kind: 'file', path: 'file-0', line: 5, endLine: 6 })
-})
-
-test('deleting a Session prunes its saved panel even without another tab action', () => {
-  let saved = showPanelTool(showNewPanelTab({}, 'a'), 'b', 'changes')
-  const source = {
-    read: () => saved,
-    save: (next) => {
-      saved = next
-    },
-    subscribe: () => () => {}
-  }
-  const ids = new Set(['a', 'b'])
-  const store = sidePanelStore(source, (id) => ids.has(id))
-  ids.delete('a')
-  store.prune()
-  assert.deepEqual(Object.keys(saved), ['b'])
-  ids.delete('b')
-  store.prune()
-  assert.deepEqual(saved, {})
 })

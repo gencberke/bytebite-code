@@ -98,7 +98,8 @@ export function createRealSessionSource(): SessionSource & {
   const settingsStore = new SettingsStore(
     submit,
     () => invoke('read_settings'),
-    () => crypto.randomUUID()
+    () => crypto.randomUUID(),
+    (query) => invoke('read_archived_sessions', { query })
   )
   const workspaceFiles = new RealWorkspaceFiles(
     (request) => invoke('read_workspace_directory', { request }),
@@ -191,6 +192,7 @@ export function createRealSessionSource(): SessionSource & {
           conversation.snapshot(snapshot)
           workspaceChanges.snapshot(snapshot)
           workspaceFiles.snapshot(snapshot)
+          settingsStore.sidePanels.sessions(snapshot)
           observer.snapshot(snapshot)
           backgroundTasks.snapshot(snapshot)
           sessionCheckouts.snapshot(snapshot)
@@ -203,6 +205,7 @@ export function createRealSessionSource(): SessionSource & {
           if (event.update.kind === 'usageLimitsRemoved')
             providers.updateUsageLimits(event.update.providerInstance, null)
           settingsStore.event(event)
+          settingsStore.sidePanels.sessionEvent(event.update)
           conversation.event(event)
           observer.event(event)
           workspaceChanges.event(event)
@@ -213,6 +216,7 @@ export function createRealSessionSource(): SessionSource & {
         },
         () => {
           synchronizeSettings = true
+          settingsStore.sidePanels.resync()
           conversation.resync()
           workspaceChanges.resync()
           workspaceFiles.resync()

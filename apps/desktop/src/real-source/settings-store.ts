@@ -4,7 +4,7 @@ import { firstRunKey, RealFirstRun } from './first-run-source.ts'
 import { RealInactivityArchive } from './inactivity-archive-setting.ts'
 import { MarkdownModeSetting, markdownModeKey } from './markdown-mode-setting.ts'
 import { RealSettings } from './settings-source.ts'
-import { RealSidePanels, sidePanelsKey } from './side-panel-source.ts'
+import { RealSidePanels, sidePanelsKey, type ReadArchivedSessions } from './side-panel-source.ts'
 import { inactivityArchiveKey } from './session-archive-source.ts'
 import { RealSidebarPreferences, sidebarPreferencesKey } from './sidebar-preferences-source.ts'
 
@@ -28,11 +28,12 @@ export class SettingsStore {
   constructor(
     submit: (command: Command) => Promise<CommandReceipt>,
     readSettings: () => Promise<SettingsSnapshot>,
-    commandId: () => string
+    commandId: () => string,
+    readArchived?: ReadArchivedSessions
   ) {
     this.readSettings = readSettings
     this.appearance = new RealAppearance(submit, commandId)
-    this.sidePanels = new RealSidePanels(submit, commandId)
+    this.sidePanels = new RealSidePanels(submit, commandId, readArchived)
     this.sidebarPreferences = new RealSidebarPreferences(submit, commandId)
     this.markdownMode = new MarkdownModeSetting(submit, commandId)
     this.firstRun = new RealFirstRun(submit, commandId)
