@@ -120,7 +120,31 @@ impl ProviderRegistry {
             .any(|profile| profile.provider_instance == id)
     }
 
+    /// The configuration directory a named profile's folder check reads; none
+    /// for a built-in instance or an unknown one.
+    pub(crate) fn profile_home(&self, id: &str) -> Option<PathBuf> {
+        if self.instances.contains_key(id) {
+            return None;
+        }
+        self.active_profiles
+            .iter()
+            .find(|profile| profile.provider_instance == id)
+            .map(|profile| PathBuf::from(&profile.config_home))
+    }
+
+    /// The instance's adapter when its profile folder is unchanged. This reads
+    /// the disk: never call it under the engine state lock (GEN-157).
     pub(crate) fn get(&self, id: &str) -> Option<Arc<dyn Provider>> {
+        self.checked(id, super::directory_identity::directory_unchanged)
+    }
+
+    /// As `get`, with the profile folder answered by a read already made
+    /// outside the engine state lock.
+    pub(crate) fn checked(
+        &self,
+        id: &str,
+        home_unchanged: impl Fn(&Path) -> bool,
+    ) -> Option<Arc<dyn Provider>> {
         if let Some(provider) = self.instances.get(id) {
             return Some(provider.clone());
         }
@@ -128,8 +152,7 @@ impl ProviderRegistry {
             .active_profiles
             .iter()
             .find(|profile| profile.provider_instance == id)?;
-        let home = Path::new(&profile.config_home);
-        if !super::directory_identity::directory_unchanged(home) {
+        if !home_unchanged(Path::new(&profile.config_home)) {
             return None;
         }
         self.named.get(id).cloned()
@@ -191,5 +214,26 @@ impl ProviderRegistry {
 
     pub(crate) fn primary(&self) -> Arc<dyn Provider> {
         self.instances[&self.primary].clone()
+    }
+}
+
+/// A named profile's folder check, captured under the engine state lock and
+/// made later on a blocking thread, so a stalled mount holds only that work.
+pub(crate) struct ProfileFolder(Option<PathBuf>);
+
+impl ProviderRegistry {
+    pub(crate) fn profile_folder(&self, id: &str) -> ProfileFolder {
+        ProfileFolder(self.profile_home(id))
+    }
+}
+
+impl ProfileFolder {
+    pub(crate) async fn unchanged(self) -> bool {
+        let Some(home) = self.0 else {
+            return true;
+        };
+        tokio::task::spawn_blocking(move || super::directory_identity::directory_unchanged(&home))
+            .await
+            .unwrap_or(false)
     }
 }

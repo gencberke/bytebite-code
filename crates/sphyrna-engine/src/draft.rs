@@ -1,12 +1,15 @@
+use super::folder_reads::FolderReads;
 use super::{Effect, Engine, State, default_runtime_mode, id, model_memory};
 use sphyrna_contracts::{
     CommandReceipt, DraftState, EntityUpdate, ModelSelection, WorkspaceCheckout,
 };
 use std::path::Path;
 
-pub(super) struct DraftTarget {
+pub(super) struct DraftTarget<'a> {
     pub workspace: String,
     pub project_id: Option<String>,
+    /// What the chosen folder resolved to, read before the engine lock.
+    pub reads: &'a FolderReads,
 }
 
 pub(super) fn checkout_for(workspace: &str) -> Option<WorkspaceCheckout> {
@@ -83,6 +86,7 @@ impl Engine {
         receipt: &mut CommandReceipt,
         changes: &mut Vec<EntityUpdate>,
         instance: String,
+        reads: &FolderReads,
     ) -> Option<Effect> {
         let Some(descriptor) = state.providers.descriptor(&instance) else {
             receipt.error = Some("Provider instance not found".into());
@@ -108,10 +112,8 @@ impl Engine {
             .map(|s| s.workspace.clone())
             .unwrap_or_else(|| self.0.fixture_workspace.to_string_lossy().into_owned());
         let project_id = previous.and_then(|s| s.project_id.clone());
-        let path = std::fs::canonicalize(&workspace)
-            .ok()
-            .filter(|path| path.is_dir());
-        let checkout = checkout_for(&workspace);
+        let path = reads.directory(&workspace);
+        let checkout = reads.checkout(&workspace);
         let mut draft = DraftState {
             work_mode_revision: id(),
             work_modes: None,
@@ -151,13 +153,14 @@ impl Engine {
         state: &mut State,
         receipt: &mut CommandReceipt,
         changes: &mut Vec<EntityUpdate>,
-        target: DraftTarget,
+        target: DraftTarget<'_>,
         model: Option<String>,
         effort: Option<String>,
     ) -> Option<Effect> {
         let DraftTarget {
             workspace,
             project_id,
+            reads,
         } = target;
         let Some(current_draft) = &state.draft else {
             receipt.error = Some("This provider does not require setup".into());
@@ -187,9 +190,9 @@ impl Engine {
         let path = if managed {
             None
         } else {
-            match std::fs::canonicalize(&target) {
-                Ok(path) if path.is_dir() => Some(path),
-                _ => {
+            match reads.directory(&target) {
+                Some(path) => Some(path),
+                None => {
                     let error = format!("Choose an existing workspace directory: {target}");
                     self.invalid_target(state, changes, target, project_id, error.clone());
                     receipt.error = Some(error);
@@ -215,7 +218,7 @@ impl Engine {
         }
         draft.project_id = project_id;
         draft.workspace = workspace;
-        draft.checkout = checkout_for(&draft.workspace);
+        draft.checkout = reads.checkout(&draft.workspace);
 
         let cached_availability = draft.availability.clone().or_else(|| {
             state

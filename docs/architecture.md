@@ -261,6 +261,16 @@ A later draft inspection cannot replace its executable. Missing-provider failure
 still settle an accepted Turn as specified. A Turn's late version report cannot
 overwrite a newer setup generation. Opening history alone performs no version probe.
 
+No folder outside the application data directory is read under the engine
+state lock, since a stalled mount would hold every other command (GEN-157).
+A command that resolves a chosen folder (draft target, Project, first message,
+provider profile) or checks a profile folder reads it first with the lock
+released; under the lock it names the same folders again and rereads, at most
+three times, if they changed meanwhile. Checks, sign-in, titles, usage limits
+and update probes started by the engine read their folders inside their jobs and
+apply the answer only while their generation still holds. The store, attachments
+and managed workspaces live in the application data directory with the store.
+
 ## Project organization and selection
 
 Projects are indexed by app identity with a unique canonical root and stored
@@ -394,7 +404,8 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `provider_ingest` | Fencing Turn events by Session, runtime generation and active Turn, then turning them into entity changes | sessions, Session runtimes, providers | Session runtimes (usage, Turn start and settlement) and answer permits, via `transition` otherwise |
 | `attachments`, `attachment_content` | Attachment intake, storage rows and prepared content | sessions, providers, closing | its own rows inside the commit |
 | `managed_workspace` | Engine-created workspace folders for first messages | draft, providers | nothing |
-| `directory_identity` | Whether a saved directory is unchanged | nothing | nothing |
+| `directory_identity` | Whether a saved directory is unchanged and what a chosen folder resolves to; never called under the lock | nothing | nothing |
+| `folder_reads` | Naming a command's folder reads, making them before the lock and checking under it that they still apply | draft, projects, providers | nothing |
 | `live_fragments` | Splitting live text fragments into published pieces | nothing | nothing |
 | `history_store` | The SQLite connection, schema, migrations, commits and receipts | the store | SQLite |
 | `background_task_store` | Durable task records, per-Session and per-Item lookups and recovery of unfinished tasks | the store | SQLite through commit or recovery |

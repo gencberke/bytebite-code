@@ -44,6 +44,7 @@ impl CheckedExecutable {
     }
 }
 
+#[derive(Clone)]
 struct ProbeStamp {
     checked: CheckedExecutable,
     refresh_at: tokio::time::Instant,
@@ -404,21 +405,30 @@ impl Engine {
             return;
         };
         let version = checked.version.clone();
-        let checked = CheckedExecutable::new(
-            state.provider_check_generations.get(instance).copied(),
-            &checked.executable,
-        );
-        let previous = state.maintenance.probes.get(instance);
-        if previous.is_some_and(|stamp| stamp.covers(&checked)) {
-            return;
-        }
-        let fresh = previous.is_some_and(|stamp| stamp.checked != checked);
+        let generation = state.provider_check_generations.get(instance).copied();
+        let executable = checked.executable.clone();
+        let previous = state.maintenance.probes.get(instance).cloned();
         let instance = instance.to_owned();
         let key = instance.clone();
         let weak = Arc::downgrade(&self.0);
         let registry: Arc<dyn RuntimeRegistry> =
             Arc::new(StoreRuntimeRegistry::new(weak.clone(), key.clone()));
         let job = tokio::spawn(async move {
+            // Resolving the executable reads the disk: off the engine lock.
+            let Ok(checked) = tokio::task::spawn_blocking(move || {
+                CheckedExecutable::new(generation, &executable)
+            })
+            .await
+            else {
+                return;
+            };
+            if previous
+                .as_ref()
+                .is_some_and(|stamp| stamp.covers(&checked))
+            {
+                return;
+            }
+            let fresh = previous.is_some_and(|stamp| stamp.checked != checked);
             let installed = match provider.installation(registry.clone()).await {
                 Some(target) => {
                     let latest = target.latest(fresh, registry).await;

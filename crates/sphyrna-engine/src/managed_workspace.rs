@@ -1,3 +1,4 @@
+use super::folder_reads::FolderReads;
 use super::{Engine, State, id};
 use chrono::Utc;
 use std::{
@@ -89,6 +90,10 @@ impl ManagedWorkspace {
         unreachable!("workspace names are generated until a folder is claimed")
     }
 
+    pub(super) fn location(&self) -> PathBuf {
+        self.path.clone()
+    }
+
     fn path(&self) -> Result<String, String> {
         if !super::directory_identity::directory_unchanged(&self.path) {
             return Err(format!(
@@ -126,6 +131,7 @@ impl Engine {
         state: &State,
         text: &str,
         managed: &mut Option<ManagedWorkspace>,
+        reads: &FolderReads,
     ) -> Result<String, String> {
         let draft = state.draft.as_ref();
         let project_id = draft.and_then(|draft| draft.project_id.as_ref());
@@ -136,16 +142,17 @@ impl Engine {
             && workspace.as_os_str().is_empty()
             && let Some(root) = self.0.managed_workspace_root.as_deref()
         {
-            self.validate_launch_setup(state)?;
+            self.validate_launch_setup(state, reads)?;
             if let Some(workspace) = managed.as_ref() {
                 return workspace.path();
             }
+            // The folder is created under the application data directory, beside
+            // the store the lock writes anyway, and only for a send that can start.
             return managed.insert(ManagedWorkspace::claim(root, text)?).path();
         }
 
-        let canonical = fs::canonicalize(workspace)
-            .ok()
-            .filter(|path| path.is_dir())
+        let canonical = reads
+            .directory(workspace)
             .ok_or_else(|| {
                 format!(
                     "Choose an existing workspace directory: {}",
@@ -168,15 +175,19 @@ impl Engine {
         if project_id.is_none() && self.requires_managed_workspace() {
             return Err("Choose a Project or use a managed workspace".into());
         }
-        self.validate_launch_setup(state)?;
+        self.validate_launch_setup(state, reads)?;
         Ok(canonical)
     }
 
-    fn validate_launch_setup(&self, state: &State) -> Result<(), String> {
+    fn validate_launch_setup(&self, state: &State, reads: &FolderReads) -> Result<(), String> {
         let Some(draft) = state.draft.as_ref() else {
             return Ok(());
         };
-        if state.providers.get(&draft.provider_instance).is_none() {
+        if state
+            .providers
+            .checked(&draft.provider_instance, |home| reads.home_unchanged(home))
+            .is_none()
+        {
             return Err("The selected provider instance is unavailable".into());
         }
         if !Self::valid_work_modes(state, &draft.provider_instance, draft.work_modes.as_ref()) {

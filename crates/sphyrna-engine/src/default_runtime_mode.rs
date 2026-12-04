@@ -30,7 +30,7 @@ pub(super) fn start_modes(
     settings: &BTreeMap<String, Setting>,
     instance: &str,
 ) -> Option<WorkModes> {
-    let catalog = providers.get(instance)?.work_mode_catalog()?;
+    let catalog = providers.adapter(instance)?.work_mode_catalog()?;
     let chosen = settings.get(SETTING_KEY).and_then(level).and_then(|level| {
         catalog
             .runtime_modes

@@ -1219,7 +1219,8 @@ async fn named_profile_edit_fences_stale_checks_and_admission_and_rejects_a_subs
         provider_instance: profile.provider_instance.clone(),
     });
     assert!(recheck.accepted, "{recheck:?}");
-    assert!(
+    // The check reads the profile folder in its own job, off the engine lock.
+    wait(|| {
         engine
             .subscribe()
             .snapshot
@@ -1233,7 +1234,8 @@ async fn named_profile_edit_fences_stale_checks_and_admission_and_rejects_a_subs
                         .as_deref()
                         .is_some_and(|error| error.contains("directory"))
             })
-    );
+    })
+    .await;
     assert_eq!(current.runs.lock().unwrap().len(), 1);
     engine.shutdown().await;
 }

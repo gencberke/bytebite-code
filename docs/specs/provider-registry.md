@@ -88,7 +88,10 @@ and rebinding keep the old Session history readable and hold queued messages.
 A Session's saved workspace and profile folders are checked by its admission,
 off the engine lock, so a stalled mount never holds other work: a message
 queued or resumed while those folders no longer match is kept, and the queue
-pauses with the reason.
+pauses with the reason. The draft's and a first message's folders, a Project
+or profile folder being chosen and a sign-in's profile folder are read before
+the command takes the engine lock; a provider check, title, usage read or
+update probe reads its folders in its own job (GEN-157).
 The previous draft needs a new provider choice. A running Turn keeps its
 adapter. Startup can still use a retired binding to reap previously owned work.
 The host never needs the old directory or an authenticated CLI to reap a job.

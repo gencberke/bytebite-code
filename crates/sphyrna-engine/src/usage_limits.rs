@@ -110,7 +110,8 @@ impl State {
                 .availability
                 .as_ref()
                 .is_some_and(|availability| availability.compatibility.refusal().is_none());
-        let provider = self.providers.get(instance)?;
+        // The job checks the profile folder, off the engine lock.
+        let provider = self.providers.adapter(instance)?;
         (ready && provider.reads_usage_limits() && !self.provider_is_updating(instance))
             .then(|| (provider, check.provider.clone()))
     }
@@ -159,6 +160,8 @@ impl Engine {
             .or_default();
         *generation += 1;
         let generation = *generation;
+        let before = known.clone();
+        let folder = state.providers.profile_folder(instance);
         let mut limits = known.unwrap_or(ProviderUsageLimits {
             provider_instance: instance.to_owned(),
             provider: kind.clone(),
@@ -176,7 +179,10 @@ impl Engine {
             Arc::new(StoreRuntimeRegistry::new(weak.clone(), instance.to_owned()));
         let job_instance = instance.to_owned();
         let job = tokio::spawn(async move {
+            // A changed profile folder reads nothing, as before the read began.
+            let folder_unchanged = folder.unchanged().await;
             let result = match CheckDirectory::create() {
+                _ if !folder_unchanged => Err(String::new()),
                 Ok(directory) => {
                     let result = provider
                         .read_usage_limits(directory.0.clone(), Some(registry))
@@ -200,7 +206,18 @@ impl Engine {
             {
                 return;
             }
-            engine.settle_usage_read(&mut state, &job_instance, result);
+            if folder_unchanged {
+                engine.settle_usage_read(&mut state, &job_instance, result);
+            } else if let Some(before) = before {
+                engine.publish_usage_limits(&mut state, before);
+            } else if state.usage.entries.remove(&job_instance).is_some() {
+                engine.publish_projection(
+                    &mut state,
+                    EngineUpdate::UsageLimitsRemoved {
+                        provider_instance: job_instance,
+                    },
+                );
+            }
         });
         state.usage.reads.insert(instance.to_owned(), job);
         self.start_usage_refresh(state);

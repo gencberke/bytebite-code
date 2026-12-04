@@ -1,3 +1,5 @@
+use super::directory_identity;
+use super::folder_reads::FolderReads;
 use super::provider_registry::ProviderRegistry;
 use super::{Effect, Engine, State, id};
 use sphyrna_contracts::{CommandReceipt, EntityUpdate, ProviderProfile, ProviderProfileConfig};
@@ -87,6 +89,7 @@ fn validated_profile(
     active: &[ProviderProfile],
     previous: Option<&ProviderProfile>,
     owned_root: Option<&Path>,
+    reads: &FolderReads,
 ) -> Result<ProviderProfile, String> {
     let name = config.display_name.trim();
     if name.is_empty() {
@@ -101,17 +104,22 @@ fn validated_profile(
     let profile_id = previous
         .map(|profile| profile.id.clone())
         .unwrap_or_else(id);
-    if previous.is_none() && config.config_home.trim().is_empty() {
+    let owned = previous.is_none() && config.config_home.trim().is_empty();
+    if owned {
         config.config_home = owned_home(owned_root, &profile_id)?;
     }
     let home = Path::new(&config.config_home);
     if !home.is_absolute() {
         return Err("Choose an absolute provider configuration directory".into());
     }
-    let canonical = home
-        .canonicalize()
-        .ok()
-        .filter(|path| path.is_dir())
+    // A chosen folder was read before the lock; the app's own folder sits
+    // beside the store, which the lock already writes.
+    let canonical = if owned {
+        directory_identity::existing_directory(home)
+    } else {
+        reads.directory(home)
+    };
+    let canonical = canonical
         .and_then(|path| path.into_os_string().into_string().ok())
         .ok_or("Choose an existing provider configuration directory")?;
     let executable_path = config
@@ -145,8 +153,9 @@ impl Engine {
         receipt: &mut CommandReceipt,
         changes: &mut Vec<EntityUpdate>,
         change: ProfileChange,
+        reads: &FolderReads,
     ) -> Option<Effect> {
-        let proposal = self.propose_provider_profile(state, changes, change);
+        let proposal = self.propose_provider_profile(state, changes, change, reads);
         match proposal {
             Ok((profile_id, effect)) => {
                 receipt.accepted = true;
@@ -165,6 +174,7 @@ impl Engine {
         state: &State,
         changes: &mut Vec<EntityUpdate>,
         change: ProfileChange,
+        reads: &FolderReads,
     ) -> Result<(String, Option<Effect>), String> {
         if !state.providers.supports_named_profiles() {
             return Err("Named provider profiles are unavailable".into());
@@ -203,6 +213,7 @@ impl Engine {
                     &active,
                     previous.as_ref(),
                     self.0.provider_home_root.as_deref(),
+                    reads,
                 )
             })
             .transpose()?;

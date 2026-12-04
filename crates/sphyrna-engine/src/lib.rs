@@ -9,6 +9,7 @@ mod default_runtime_mode;
 mod directory_identity;
 mod draft;
 mod editor;
+mod folder_reads;
 mod history_canonical;
 mod history_index;
 mod history_live;
@@ -449,6 +450,8 @@ pub(crate) const ENGINE_FAILED: &str =
     "An internal error stopped the engine; restart the application to continue.";
 /// A command panicked without holding the engine lock; engine state is intact.
 const COMMAND_FAILED: &str = "An internal error stopped this command; try it again.";
+/// Rereads allowed when a command's folders change while they are read.
+const FOLDER_READ_ATTEMPTS: usize = 3;
 struct Inner {
     workspace_reads: workspace_files::WorkspaceReads,
     turn_checkpoint_store: Option<sphyrna_checkpoint::TurnCheckpointStore>,
@@ -1781,6 +1784,8 @@ impl Engine {
             error: Some(error.into()),
         }
     }
+    /// Reads the command's folders with the lock released, then runs it under the
+    /// lock once the folders it reads there are the ones read (GEN-157).
     fn dispatch_prepared(
         &self,
         command: Command,
@@ -1788,9 +1793,39 @@ impl Engine {
         mut managed_workspace: Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
     ) -> CommandReceipt {
-        let Ok(mut state) = self.0.lock_state() else {
-            return Self::refused(command.id().into(), ENGINE_FAILED);
-        };
+        let mut reads = folder_reads::FolderReads::default();
+        for attempt in 0..=FOLDER_READ_ATTEMPTS {
+            let Ok(state) = self.0.lock_state() else {
+                return Self::refused(command.id().into(), ENGINE_FAILED);
+            };
+            let request = self.folder_request(&state, &attachments::message_operation(&command).0);
+            if reads.covers(request.query()) {
+                return self.dispatch_locked(
+                    state,
+                    command,
+                    prepared,
+                    &mut managed_workspace,
+                    restart_ticket,
+                    &reads,
+                );
+            }
+            drop(state);
+            if attempt == FOLDER_READ_ATTEMPTS {
+                break;
+            }
+            reads = folder_reads::FolderReads::read(request, &managed_workspace);
+        }
+        Self::refused(command.id().into(), folder_reads::FOLDERS_CHANGED)
+    }
+    fn dispatch_locked(
+        &self,
+        mut state: impl std::ops::DerefMut<Target = State>,
+        command: Command,
+        prepared: Option<PreparedVersion>,
+        managed_workspace: &mut Option<ManagedWorkspace>,
+        restart_ticket: Option<String>,
+        reads: &folder_reads::FolderReads,
+    ) -> CommandReceipt {
         #[cfg(test)]
         if self
             .0
@@ -1937,6 +1972,7 @@ impl Engine {
                         &mut receipt,
                         &mut changes,
                         provider_instance,
+                        reads,
                     );
                 }
                 Command::SignInProvider {
@@ -1950,6 +1986,7 @@ impl Engine {
                         &mut changes,
                         provider_instance,
                         email,
+                        reads,
                     );
                 }
                 Command::CancelProviderSignIn {
@@ -1995,6 +2032,7 @@ impl Engine {
                         &mut receipt,
                         &mut changes,
                         provider_profiles::ProfileChange::Add(config),
+                        reads,
                     );
                 }
                 Command::EditProviderProfile {
@@ -2012,6 +2050,7 @@ impl Engine {
                             expected_revision,
                             config,
                         },
+                        reads,
                     );
                 }
                 Command::RemoveProviderProfile {
@@ -2027,6 +2066,7 @@ impl Engine {
                             profile_id,
                             expected_revision,
                         },
+                        reads,
                     );
                 }
                 Command::SaveSetting { setting, .. } => {
@@ -2090,6 +2130,7 @@ impl Engine {
                         &mut receipt,
                         &mut changes,
                         provider_instance,
+                        reads,
                     );
                 }
                 Command::ConfigureSessionModel {
@@ -2188,6 +2229,7 @@ impl Engine {
                             draft::DraftTarget {
                                 workspace,
                                 project_id,
+                                reads,
                             },
                             model,
                             effort,
@@ -2195,10 +2237,10 @@ impl Engine {
                     }
                 }
                 Command::AddProject { folder, .. } => {
-                    self.add_project(&state, &mut receipt, &mut changes, folder, false)
+                    self.add_project(&state, &mut receipt, &mut changes, folder, false, reads)
                 }
                 Command::PromoteFolder { folder, .. } => {
-                    self.add_project(&state, &mut receipt, &mut changes, folder, true)
+                    self.add_project(&state, &mut receipt, &mut changes, folder, true, reads)
                 }
                 Command::RenameProject {
                     project_id, name, ..
@@ -2503,7 +2545,7 @@ impl Engine {
                         receipt.error = Some("Enter a message".into());
                     } else {
                         let workspace = match self
-                            .first_session_workspace(&state, &text, &mut managed_workspace)
+                            .first_session_workspace(&state, &text, managed_workspace, reads)
                             .and_then(|workspace| {
                                 state.admit_during_branch_switch(&workspace)?;
                                 Ok(workspace)
@@ -2526,6 +2568,19 @@ impl Engine {
                                     "Provider instance '{provider_instance}' is unavailable"
                                 ));
                                 return receipt;
+                            };
+                            let provider_config_home = match reads
+                                .configuration_directory(std::path::Path::new(&workspace))
+                            {
+                                Ok(directory) => directory,
+                                // The first pass never commits: it starts the provider
+                                // check, and the pass after it reads beside a managed
+                                // folder claimed here.
+                                Err(_) if prepared.is_none() => None,
+                                Err(error) => {
+                                    receipt.error = Some(error);
+                                    return receipt;
+                                }
                             };
                             let selection = state
                                 .draft
@@ -2584,12 +2639,7 @@ impl Engine {
                                 },
                             );
                             let summary = SessionSummary {
-                                provider_config_home: state
-                                    .providers
-                                    .adapter(&provider_instance)
-                                    .and_then(|p| {
-                                        p.configuration_directory(std::path::Path::new(&workspace))
-                                    }),
+                                provider_config_home,
                                 next_model_selection: None,
                                 steerable_turn_id: None,
                                 latest_steer: None,
@@ -2828,7 +2878,7 @@ impl Engine {
                         fences,
                         result,
                     }),
-                    managed_workspace,
+                    managed_workspace.take(),
                     restart_ticket,
                 );
                 drop(guard);
@@ -3011,7 +3061,7 @@ impl Engine {
             })),
         );
         if receipt.accepted
-            && let Some(workspace) = managed_workspace
+            && let Some(workspace) = managed_workspace.take()
         {
             workspace.keep();
         }
@@ -3542,6 +3592,8 @@ fn recovery(state: &State, notice: &str) -> Result<Vec<EntityUpdate>, String> {
 mod continuation_tests;
 #[cfg(test)]
 mod engine_failure_tests;
+#[cfg(test)]
+mod folder_reads_tests;
 #[cfg(test)]
 mod foundation_cost;
 #[cfg(test)]

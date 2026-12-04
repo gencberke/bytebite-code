@@ -45,10 +45,11 @@ impl Engine {
         changes: &mut Vec<EntityUpdate>,
         folder: String,
         promote: bool,
+        reads: &super::folder_reads::FolderReads,
     ) {
-        let root = match std::fs::canonicalize(&folder) {
-            Ok(path) if path.is_dir() => path,
-            _ => {
+        let root = match reads.directory(&folder) {
+            Some(path) => path,
+            None => {
                 receipt.error = Some(format!("Choose an existing folder: {folder}"));
                 return;
             }

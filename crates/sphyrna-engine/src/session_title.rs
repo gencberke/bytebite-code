@@ -100,9 +100,11 @@ impl Engine {
         let Ok((selection, availability)) = title_choice(state, selection) else {
             return;
         };
-        let Some(provider) = state.providers.get(&binding) else {
+        let Some(provider) = state.providers.adapter(&binding) else {
             return;
         };
+        // The profile folder is checked by the job, off the engine lock.
+        let folder = state.providers.profile_folder(&binding);
         let provider = provider.for_turn();
         let error_provider = ErrorProvider::from_name(&selection.provider);
         let expected_version = availability.version.clone();
@@ -110,7 +112,12 @@ impl Engine {
         let engine = Arc::downgrade(&self.0);
         let target = session_id.clone();
         let job = tokio::spawn(async move {
+            // A changed profile folder skips the title, as it always has.
+            let folder_unchanged = folder.unchanged().await;
             let result = tokio::time::timeout(TIMEOUT, async {
+                if !folder_unchanged {
+                    return Err(String::new());
+                }
                 let workspace = TitleWorkspace::create()?;
                 let runtime_registry = Arc::new(StoreRuntimeRegistry::new(engine.clone(), binding));
                 provider
@@ -137,7 +144,7 @@ impl Engine {
                     return;
                 };
                 state.retain_finished_title_job(job);
-                if state.closing || Self::storage_failed(&state) {
+                if state.closing || Self::storage_failed(&state) || !folder_unchanged {
                     return;
                 }
                 let Ok(Ok(title)) = result else {

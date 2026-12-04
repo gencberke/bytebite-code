@@ -1,10 +1,12 @@
+use super::directory_identity;
+use super::folder_reads::FolderReads;
 use super::local_errors::{ErrorProvider, LocalError};
 use super::{
     Effect, Engine, RuntimeRecovery, State, StoreRuntimeRegistry, draft, id, model_memory,
 };
 use sphyrna_contracts::{
-    CommandReceipt, DraftState, EngineEvent, EngineUpdate, EntityUpdate, ProviderAvailability,
-    ProviderCatalog, SessionSummary,
+    CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, ProviderAvailability, ProviderCatalog,
+    SessionSummary,
 };
 use sphyrna_provider::RuntimeRegistry;
 use std::path::PathBuf;
@@ -30,13 +32,12 @@ impl Drop for CheckDirectory {
     }
 }
 
-fn target(draft: &DraftState) -> Option<PathBuf> {
-    if draft.workspace.is_empty() {
-        return None;
-    }
-    std::fs::canonicalize(&draft.workspace)
-        .ok()
-        .filter(|path| path.is_dir())
+/// Where one provider check runs and which draft it may fill.
+struct CheckTarget {
+    draft_generation: Option<u64>,
+    workspace: Option<PathBuf>,
+    model: Option<String>,
+    effort: Option<String>,
 }
 
 pub(super) fn session_catalog<'a>(
@@ -231,31 +232,94 @@ impl Engine {
             };
             state.draft_generation += 1;
             let generation = state.draft_generation;
-            let workspace = target(&draft);
-            if workspace.is_none() && !draft.workspace.is_empty() {
-                draft.checking = false;
-                draft.availability = None;
-                draft.selection = None;
-                draft.error = Some("Choose an existing workspace directory".into());
-                self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
-                self.inspect_instance(state, instance, None, None, None, None);
-                return;
-            }
             draft.checking = true;
             draft.availability = None;
             draft.selection = None;
             draft.error = None;
+            let folder = draft.workspace.clone();
             self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
-            self.inspect_instance(
-                state,
-                instance,
-                Some(generation),
-                workspace,
-                state.draft_model.clone(),
-                state.draft_effort.clone(),
-            );
+            if folder.is_empty() {
+                self.inspect_instance(
+                    state,
+                    instance,
+                    Some(generation),
+                    None,
+                    state.draft_model.clone(),
+                    state.draft_effort.clone(),
+                );
+                return;
+            }
+            // The draft's folder can sit on a stalled mount: resolve it off the
+            // lock. The check counts as running from now, so an update waiting
+            // for its verification check sees it.
+            let Some(check_generation) = self.begin_instance_check(state, &instance) else {
+                return;
+            };
+            let weak = Arc::downgrade(&self.0);
+            tokio::spawn(async move {
+                let path = PathBuf::from(&folder);
+                let resolved = tokio::task::spawn_blocking(move || {
+                    directory_identity::existing_directory(&path)
+                })
+                .await
+                .ok()
+                .flatten();
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                let engine = Self(inner);
+                let Ok(mut state) = engine.0.lock_state() else {
+                    return;
+                };
+                if state.closing
+                    || Self::storage_failed(&state)
+                    || state.provider_check_generations.get(&instance) != Some(&check_generation)
+                {
+                    return;
+                }
+                let target = engine
+                    .resolved_draft_target(&mut state, &instance, generation, &folder, resolved);
+                engine.run_instance_check(&mut state, instance, check_generation, target);
+            });
         } else {
             self.inspect_instance(state, instance, None, None, None, None);
+        }
+    }
+
+    /// What a startup check whose draft folder has resolved runs against: the
+    /// draft's folder while the draft still waits on it, else a neutral folder.
+    fn resolved_draft_target(
+        &self,
+        state: &mut State,
+        instance: &str,
+        generation: u64,
+        folder: &str,
+        resolved: Option<PathBuf>,
+    ) -> CheckTarget {
+        let neutral = CheckTarget {
+            draft_generation: None,
+            workspace: None,
+            model: None,
+            effort: None,
+        };
+        let Some(mut draft) = state.draft.clone().filter(|draft| {
+            state.draft_generation == generation
+                && draft.provider_instance == instance
+                && draft.workspace == folder
+        }) else {
+            return neutral;
+        };
+        let Some(workspace) = resolved else {
+            draft.checking = false;
+            draft.error = Some("Choose an existing workspace directory".into());
+            self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
+            return neutral;
+        };
+        CheckTarget {
+            draft_generation: Some(generation),
+            workspace: Some(workspace),
+            model: state.draft_model.clone(),
+            effort: state.draft_effort.clone(),
         }
     }
 
@@ -265,6 +329,7 @@ impl Engine {
         receipt: &mut CommandReceipt,
         changes: &mut Vec<EntityUpdate>,
         instance: String,
+        reads: &FolderReads,
     ) -> Option<Effect> {
         if let Err(error) = state.admit_while_updating(&instance) {
             receipt.error = Some(error);
@@ -292,7 +357,7 @@ impl Engine {
                 provider_instance: instance,
             });
         };
-        let workspace = target(&draft);
+        let workspace = reads.directory(&draft.workspace);
         if workspace.is_none() && !draft.workspace.is_empty() {
             return Some(Effect::RecheckSecondary {
                 provider_instance: instance,
@@ -339,53 +404,81 @@ impl Engine {
         model: Option<String>,
         effort: Option<String>,
     ) {
-        if state.defer_provider_inspection(&instance) {
-            return;
+        if let Some(generation) = self.begin_instance_check(state, &instance) {
+            let target = CheckTarget {
+                draft_generation,
+                workspace,
+                model,
+                effort,
+            };
+            self.run_instance_check(state, instance, generation, target);
         }
-        state.cancel_provider_check(&instance);
-        state.provider_check_attempted.insert(instance.clone());
+    }
+
+    /// Marks the instance as checking and fences earlier checks; `None` while an
+    /// update defers it.
+    fn begin_instance_check(&self, state: &mut State, instance: &str) -> Option<u64> {
+        if state.defer_provider_inspection(instance) {
+            return None;
+        }
+        state.cancel_provider_check(instance);
+        state.provider_check_attempted.insert(instance.to_owned());
         let generation = state
             .provider_check_generations
-            .entry(instance.clone())
+            .entry(instance.to_owned())
             .or_default();
         *generation += 1;
         let generation = *generation;
-        state.provider_observed_versions.remove(&instance);
-        let Some(mut check) = state.provider_checks.get(&instance).cloned() else {
-            return;
-        };
+        state.provider_observed_versions.remove(instance);
+        let mut check = state.provider_checks.get(instance).cloned()?;
         check.checking = true;
         check.availability = None;
         check.catalog_revision = None;
         check.error = None;
         self.publish(state, EntityUpdate::ProviderCheckChanged { check });
-        let Some(provider) = state.providers.get(&instance) else {
-            self.stale_attachments(state, true, |id, _| id == instance);
-            let error = "The provider configuration directory no longer exists or has changed";
-            if let Some(mut check) = state.provider_checks.get(&instance).cloned() {
-                check.checking = false;
-                check.error = Some(error.into());
-                self.publish(state, EntityUpdate::ProviderCheckChanged { check });
-            }
-            if draft_generation.is_some_and(|generation| generation == state.draft_generation)
-                && let Some(mut draft) = state
-                    .draft
-                    .clone()
-                    .filter(|s| s.provider_instance == instance)
-            {
-                draft.checking = false;
-                draft.availability = None;
-                draft.selection = None;
-                draft.error = Some(error.into());
-                self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
-            }
+        Some(generation)
+    }
+
+    fn run_instance_check(
+        &self,
+        state: &mut State,
+        instance: String,
+        generation: u64,
+        target: CheckTarget,
+    ) {
+        let CheckTarget {
+            draft_generation,
+            workspace,
+            model,
+            effort,
+        } = target;
+        let Some(provider) = state.providers.adapter(&instance) else {
+            self.fail_changed_profile_folder(state, &instance, draft_generation);
             return;
         };
+        // The profile folder is read by the job, outside the engine lock.
+        let folder = state.providers.profile_folder(&instance);
         let weak = Arc::downgrade(&self.0);
         let registry: Arc<dyn RuntimeRegistry> =
             Arc::new(StoreRuntimeRegistry::new(weak.clone(), instance.clone()));
         let job_instance = instance.clone();
         let job = tokio::spawn(async move {
+            if !folder.unchanged().await {
+                let Some(inner) = weak.upgrade() else {
+                    return;
+                };
+                let engine = Self(inner);
+                let Ok(mut state) = engine.0.lock_state() else {
+                    return;
+                };
+                if !state.closing
+                    && !Self::storage_failed(&state)
+                    && state.provider_check_generations.get(&job_instance) == Some(&generation)
+                {
+                    engine.fail_changed_profile_folder(&mut state, &job_instance, draft_generation);
+                }
+                return;
+            }
             let neutral = if workspace.is_none() {
                 Some(CheckDirectory::create())
             } else {
@@ -405,6 +498,12 @@ impl Engine {
                 return;
             };
             let engine = Self(inner);
+            // A secondary check fills a waiting draft of this instance only while
+            // the draft's folder still exists: read it before taking the lock.
+            let draft_folder = match draft_generation {
+                Some(_) => None,
+                None => engine.draft_folder_of(&job_instance).await,
+            };
             let Ok(mut state) = engine.0.lock_state() else {
                 return;
             };
@@ -465,7 +564,10 @@ impl Engine {
                 None => state.draft.as_ref().is_some_and(|draft| {
                     draft.provider_instance == job_instance
                         && draft.checking
-                        && (draft.workspace.is_empty() || target(draft).is_some())
+                        && (draft.workspace.is_empty()
+                            || draft_folder.as_ref().is_some_and(|(folder, exists)| {
+                                *folder == draft.workspace && *exists
+                            }))
                 }),
             };
             if draft_matches
@@ -505,5 +607,54 @@ impl Engine {
             }
         });
         state.provider_check_jobs.insert(instance, job);
+    }
+}
+
+impl Engine {
+    fn fail_changed_profile_folder(
+        &self,
+        state: &mut State,
+        instance: &str,
+        draft_generation: Option<u64>,
+    ) {
+        self.stale_attachments(state, true, |id, _| id == instance);
+        let error = "The provider configuration directory no longer exists or has changed";
+        if let Some(mut check) = state.provider_checks.get(instance).cloned() {
+            check.checking = false;
+            check.error = Some(error.into());
+            self.publish(state, EntityUpdate::ProviderCheckChanged { check });
+        }
+        if draft_generation.is_some_and(|generation| generation == state.draft_generation)
+            && let Some(mut draft) = state
+                .draft
+                .clone()
+                .filter(|s| s.provider_instance == instance)
+        {
+            draft.checking = false;
+            draft.availability = None;
+            draft.selection = None;
+            draft.error = Some(error.into());
+            self.publish(state, EntityUpdate::DraftChanged { draft: Some(draft) });
+        }
+    }
+
+    /// The draft's folder, when the draft targets this instance, and whether it
+    /// is an existing directory; read on a blocking thread, off the lock.
+    async fn draft_folder_of(&self, instance: &str) -> Option<(String, bool)> {
+        let folder = self
+            .0
+            .lock_state()
+            .ok()?
+            .draft
+            .as_ref()
+            .filter(|draft| draft.provider_instance == instance && !draft.workspace.is_empty())
+            .map(|draft| draft.workspace.clone())?;
+        let path = PathBuf::from(&folder);
+        let exists = tokio::task::spawn_blocking(move || {
+            directory_identity::existing_directory(&path).is_some()
+        })
+        .await
+        .unwrap_or(false);
+        Some((folder, exists))
     }
 }

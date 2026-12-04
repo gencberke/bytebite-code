@@ -21,12 +21,17 @@ impl Engine {
         changes: &mut Vec<EntityUpdate>,
         instance: String,
         email: Option<String>,
+        reads: &super::folder_reads::FolderReads,
     ) -> Option<Effect> {
         let refusal = if let Some(error) = &state.runtime_recovery_error {
             Some(error.to_string())
         } else if !state.provider_checks.contains_key(&instance) {
             Some("Provider instance not found".into())
-        } else if state.providers.get(&instance).is_none() {
+        } else if state
+            .providers
+            .checked(&instance, |home| reads.home_unchanged(home))
+            .is_none()
+        {
             Some("The provider configuration directory no longer exists or has changed".into())
         } else if state.sign_ins.contains_key(&instance) {
             Some("A sign-in is already running for this provider".into())
@@ -67,7 +72,8 @@ impl Engine {
     }
 
     pub(super) fn run_sign_in(&self, state: &mut State, instance: String, email: Option<String>) {
-        let Some(provider) = state.providers.get(&instance) else {
+        // Accepting the sign-in checked the profile folder, read outside the lock.
+        let Some(provider) = state.providers.adapter(&instance) else {
             self.finish_sign_in(
                 state,
                 &instance,

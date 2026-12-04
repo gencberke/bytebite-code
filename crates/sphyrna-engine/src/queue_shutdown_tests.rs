@@ -235,15 +235,15 @@ async fn queueing_on_a_profile_with_a_stalled_folder_leaves_the_engine_free() {
     // Every read of the profile folder now stalls until the test ends.
     let (release, blocked) = std_mpsc::channel::<()>();
     let blocked = Arc::new(Mutex::new(blocked));
-    *directory_identity::FOLDER_READ_HOOK.lock().unwrap() = Some((
-        home_path.clone(),
+    directory_identity::stall_folder(
+        &home_path,
         Arc::new(move || {
             let _ = blocked
                 .lock()
                 .unwrap()
                 .recv_timeout(Duration::from_secs(20));
         }),
-    ));
+    );
     let model_selection = engine.detail(&session).unwrap().session.turns[0]
         .model_selection
         .clone();
@@ -265,7 +265,7 @@ async fn queueing_on_a_profile_with_a_stalled_folder_leaves_the_engine_free() {
         engine.detail(&session).unwrap()
     })
     .await;
-    *directory_identity::FOLDER_READ_HOOK.lock().unwrap() = None;
+    directory_identity::release_folder(&home_path);
     drop(release);
     free.expect("queueing waited on the stalled profile folder under the engine lock");
     engine.shutdown().await;
