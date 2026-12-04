@@ -250,13 +250,14 @@ impl Engine {
                 return;
             }
             // The draft's folder can sit on a stalled mount: resolve it off the
-            // lock. The check counts as running from now, so an update waiting
-            // for its verification check sees it.
+            // lock. The check counts as running from now, and its job is the
+            // instance's check job, so an update, a recheck or shutdown stops it.
             let Some(check_generation) = self.begin_instance_check(state, &instance) else {
                 return;
             };
             let weak = Arc::downgrade(&self.0);
-            tokio::spawn(async move {
+            let job_instance = instance.clone();
+            let job = tokio::spawn(async move {
                 let path = PathBuf::from(&folder);
                 let resolved = tokio::task::spawn_blocking(move || {
                     directory_identity::existing_directory(&path)
@@ -279,8 +280,10 @@ impl Engine {
                 }
                 let target = engine
                     .resolved_draft_target(&mut state, &instance, generation, &folder, resolved);
+                // Replaces this job's own entry with the check it starts.
                 engine.run_instance_check(&mut state, instance, check_generation, target);
             });
+            state.provider_check_jobs.insert(job_instance, job);
         } else {
             self.inspect_instance(state, instance, None, None, None, None);
         }

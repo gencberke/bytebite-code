@@ -444,3 +444,120 @@ async fn a_command_after_shutdown_is_refused_without_reading_its_folder() {
     .await;
     assert!(!receipt.accepted, "{receipt:?}");
 }
+
+/// A provider whose installer offers a newer release and holds the update
+/// until the test lets it finish. Counts its checks.
+#[derive(Clone, Default)]
+struct UpdatablePeer {
+    inspections: Arc<std::sync::atomic::AtomicU32>,
+    update_gate: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl Provider for UpdatablePeer {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+    fn descriptor(&self) -> sphyrna_provider::ProviderDescriptor {
+        SetupProvider.descriptor()
+    }
+    fn prepare_version(&self) -> Result<Option<sphyrna_provider::ProviderVersion>, String> {
+        Ok(Some(sphyrna_provider::ProviderVersion {
+            version: "1.0.1".into(),
+            compatibility: Default::default(),
+        }))
+    }
+    async fn inspect(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        self.inspections
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut availability = SetupProvider.inspect(workspace, registry).await?;
+        availability.version = "1.0.1".into();
+        Ok(availability)
+    }
+    async fn installation(
+        &self,
+        _: Arc<dyn RuntimeRegistry>,
+    ) -> Option<Arc<dyn sphyrna_provider::maintenance::ProviderInstallation>> {
+        Some(Arc::new(self.clone()))
+    }
+    async fn open_runtime(
+        &self,
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Err("This test provider runs no Turns".into())
+    }
+}
+
+#[async_trait]
+impl sphyrna_provider::maintenance::ProviderInstallation for UpdatablePeer {
+    fn identity(&self) -> String {
+        "peer".into()
+    }
+    fn command(&self) -> String {
+        "peer upgrade".into()
+    }
+    fn can_update(&self) -> bool {
+        true
+    }
+    async fn latest(&self, _: bool, _: Arc<dyn RuntimeRegistry>) -> Option<String> {
+        Some("1.0.2".into())
+    }
+    async fn update(
+        &self,
+        _: Arc<dyn RuntimeRegistry>,
+        _: &mut (dyn FnMut(String) + Send),
+    ) -> Result<Option<String>, String> {
+        self.update_gate.notified().await;
+        Ok(None)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_update_stops_a_startup_check_still_reading_its_draft_folder() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let peer = UpdatablePeer::default();
+    let mut registry = ProviderRegistry::new("default", Arc::new(peer.clone())).unwrap();
+    registry.register("second", Arc::new(peer.clone())).unwrap();
+    let engine = Engine::open_with_registry(canonical(&workspace), registry, store.path().into());
+    let (release, reading) = stall(&canonical(&workspace));
+    engine.start_provider_checks();
+    reading
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the startup check reads the stalled draft folder");
+    eventually("the second instance offers its update", || {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_updates
+            .entries
+            .iter()
+            .any(|entry| {
+                entry.provider_instance == "second" && entry.state == ProviderUpdateState::Available
+            })
+    })
+    .await;
+    let update = engine.dispatch(Command::UpdateProviders {
+        command_id: "update".into(),
+        provider_instance: Some("second".into()),
+    });
+    assert!(update.accepted, "{update:?}");
+    let check_stopped = !check_of(&engine, "default").checking;
+    let draft_stopped = !draft_of(&engine).checking;
+    unstall(&canonical(&workspace));
+    drop(release);
+    // Once its folder answers, a stopped check must not inspect the
+    // provider its installer is replacing.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let inspections = peer.inspections.load(std::sync::atomic::Ordering::SeqCst);
+    peer.update_gate.notify_one();
+    engine.shutdown().await;
+    assert!(check_stopped, "the update left the draft's check running");
+    assert!(draft_stopped, "the update left the draft waiting");
+    assert_eq!(inspections, 1, "a check inspected the provider mid-update");
+}
