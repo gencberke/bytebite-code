@@ -158,13 +158,14 @@ export async function verifyRealGitEditShowsInChangesPanel(app, { filePath = 'sr
 
   const refreshButton = browser.$('button[aria-label="Refresh changes"]')
   await refreshButton.waitForDisplayed({ timeout: 15000 })
-  await until(async () => await refreshButton.isEnabled(), 'Refresh changes button enabled')
+  const settled = async () => (await refreshButton.getAttribute('aria-busy')) !== 'true'
+  await until(settled, 'Refresh changes button settled')
   await refreshButton.click()
 
   await until(
     async () =>
       (await browser.$(`[data-slot="changes-panel"] [data-change-path=${JSON.stringify(filePath)}]`).isExisting()) &&
-      (await refreshButton.isEnabled()),
+      (await settled()),
     `Changes panel shows real working-tree edit for ${filePath}`,
     15000
   )

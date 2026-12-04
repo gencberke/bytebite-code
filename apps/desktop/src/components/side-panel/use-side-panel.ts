@@ -4,6 +4,7 @@ import {
   closePanelTab,
   closeSidePanel,
   movePanelTab,
+  openSidePanel,
   selectPanelTab,
   showFileTab,
   showNewPanelTab,
@@ -70,7 +71,9 @@ export function useSidePanel(
       const { sessionId: id, store: currentStore, local: currentLocal } = latest.current
       const tabs = sidePanelOf(currentStore?.read() ?? currentLocal, id ?? '').tabs
       if (!canOpenFileTab(tabs, target.path)) {
+        // The refusal is explained inside the panel, so a closed panel opens to show it.
         setLimitedSession(id)
+        act(openSidePanel)
         return
       }
       setLimitedSession(undefined)

@@ -31,6 +31,13 @@ export function toggleSidePanel(panels: SidePanels, sessionId: string): SidePane
   return set(panels, sessionId, { ...panel, open: !panel.open })
 }
 
+/** Show the panel on its current tab, or on the Open page when it has none. */
+export function openSidePanel(panels: SidePanels, sessionId: string): SidePanels {
+  const panel = sidePanelOf(panels, sessionId)
+  if (panel.open) return panels
+  return panel.tabs.length ? set(panels, sessionId, { ...panel, open: true }) : showNewPanelTab(panels, sessionId)
+}
+
 export function closeSidePanel(panels: SidePanels, sessionId: string): SidePanels {
   const panel = sidePanelOf(panels, sessionId)
   return panel.open ? set(panels, sessionId, { ...panel, open: false }) : panels

@@ -48,7 +48,7 @@ async function loaded(app, count) {
   await until(
     async () =>
       (await panel(app).$$('[data-change-path]')).length === count &&
-      (await app.browser.$('button[aria-label="Refresh changes"]').isEnabled()),
+      (await app.browser.$('button[aria-label="Refresh changes"]').getAttribute('aria-busy')) !== 'true',
     `${count} current workspace entries`
   )
 }

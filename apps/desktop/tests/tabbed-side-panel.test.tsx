@@ -311,7 +311,7 @@ test('the Session panel, conversation file links, and workspace images work thro
     assert.deepEqual(order(), ['changes'])
     assert.equal(tab('changes').getAttribute('aria-label'), 'Changes, 4 files')
     assert.match(find('[data-slot="changes-panel"]').textContent ?? '', /details\.md/)
-    assert.equal(button('Refresh changes').disabled, false)
+    assert.equal(button('Refresh changes').getAttribute('aria-busy'), null)
     assert.equal(button('Refresh changes').closest('[data-slot="changes-panel"]'), null)
     assert.equal(
       engine.calls.filter(({ name }: { name: string }) => name === 'read_workspace_changes').at(-1)?.args.countsOnly,

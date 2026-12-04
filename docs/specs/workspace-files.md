@@ -339,7 +339,8 @@ Confirm the proposed preview budgets in the real viewer before finalizing them.
 3. **How many file tabs can stay open?** No file-tab cap was found in the
    pinned tab store. Recommend starting with 32 file tabs per Session,
    including unavailable in-workspace files. Let existing tabs focus at the
-   limit and tell the user to close a file tab before opening another.
+   limit and tell the user to close a file tab before opening another; a
+   refused open shows a closed panel so the notice is visible.
    Preserve their tabs without automatic eviction. Bound content separately.
 4. **How much tree state should restart restore?**
    Recommend keeping expansion and selection in memory per Session during

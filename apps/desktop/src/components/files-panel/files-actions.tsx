@@ -18,8 +18,9 @@ export function FilesActions({
       <IconButton
         size="sm"
         label="Refresh files"
-        disabled={refreshing}
-        onClick={refresh}
+        // Busy, not disabled, so keyboard focus stays on the control while it reads.
+        aria-busy={refreshing || undefined}
+        onClick={() => !refreshing && refresh()}
         className="text-muted-foreground"
       >
         {refreshing ? <Spinner /> : <ArrowRotateCwIcon />}

@@ -242,9 +242,10 @@ function PanelMessage({ children }: { children: ReactNode }) {
   )
 }
 
+/** A busy refresh keeps its place in the tab order: it says it is busy and ignores another press. */
 export function ChangesRefreshButton({ refreshing, onRefresh }: { refreshing: boolean; onRefresh: () => void }) {
   return (
-    <PanelIconButton size="sm" label="Refresh changes" disabled={refreshing} onClick={onRefresh}>
+    <PanelIconButton size="sm" label="Refresh changes" busy={refreshing} onClick={() => !refreshing && onRefresh()}>
       {refreshing ? <Spinner /> : <ArrowRotateCwIcon />}
     </PanelIconButton>
   )
@@ -257,21 +258,21 @@ function PanelIconButton({
   pressed,
   onClick,
   children,
-  disabled
+  busy
 }: {
   label: string
   size?: 'xs' | 'sm'
   pressed?: boolean
   onClick: () => void
   children: ReactNode
-  disabled?: boolean
+  busy?: boolean
 }) {
   return (
     <IconButton
       size={size}
       label={label}
       aria-pressed={pressed}
-      disabled={disabled}
+      aria-busy={busy || undefined}
       onClick={onClick}
       className="text-muted-foreground"
     >
