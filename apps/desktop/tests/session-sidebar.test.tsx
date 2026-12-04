@@ -173,7 +173,8 @@ test('a group lists its newest five Sessions and the ones waiting past them, the
     const numbered = (prefix: string, count: number, projectId: string | null) =>
       Array.from({ length: count }, (_, index) => session(`${prefix}${index + 1}`, projectId, 1_000 - index))
     const big = numbered('b', 12, 'Big')
-    // Past the first five: a working Turn, an unread failure, a read failure and a pending question.
+    // Past the first five: background tasks, a working Turn, an unread failure, a read failure and a
+    // pending question.
     big[8] = { ...big[8]!, latestTurnStatus: 'working' }
     big[9] = { ...big[9]!, latestTurnStatus: 'failed', unread: true }
     big[10] = { ...big[10]!, latestTurnStatus: 'failed' }
@@ -194,6 +195,7 @@ test('a group lists its newest five Sessions and the ones waiting past them, the
             <SessionSidebar
               projects={[project('Big', 0), project('Huge', 1)]}
               sessions={sessions}
+              backgroundTaskSessions={new Set(['b6'])}
               selected={selected}
               onRenameDone={noOp}
               onNew={noOp}
@@ -219,8 +221,8 @@ test('a group lists its newest five Sessions and the ones waiting past them, the
       })
     try {
       await show()
-      assert.deepEqual(rows('Big'), ['b1', 'b2', 'b3', 'b4', 'b5', 'b9', 'b10', 'b12'])
-      assert.equal(control('Big', 'more')?.textContent, 'Show 4 more')
+      assert.deepEqual(rows('Big'), ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b9', 'b10', 'b12'])
+      assert.equal(control('Big', 'more')?.textContent, 'Show 3 more')
       assert.equal(control('Big', 'less'), null)
       // Pinned Sessions have their own group and no limit; Recents lists the same way as a Project.
       assert.deepEqual(rows('Pinned'), ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'])
@@ -229,8 +231,8 @@ test('a group lists its newest five Sessions and the ones waiting past them, the
 
       // The selected Session stays listed past the limit.
       await show('b7')
-      assert.deepEqual(rows('Big'), ['b1', 'b2', 'b3', 'b4', 'b5', 'b7', 'b9', 'b10', 'b12'])
-      assert.equal(control('Big', 'more')?.textContent, 'Show 3 more')
+      assert.deepEqual(rows('Big'), ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7', 'b9', 'b10', 'b12'])
+      assert.equal(control('Big', 'more')?.textContent, 'Show 2 more')
 
       // Show more lists the rest and hands keyboard focus to Show less; Show less hands it back.
       const more = control('Big', 'more')!
@@ -244,7 +246,7 @@ test('a group lists its newest five Sessions and the ones waiting past them, the
       assert.equal(control('Big', 'more'), null)
       assert.equal(window.document.activeElement, control('Big', 'less'))
       await press(control('Big', 'less'))
-      assert.deepEqual(rows('Big'), ['b1', 'b2', 'b3', 'b4', 'b5', 'b7', 'b9', 'b10', 'b12'])
+      assert.deepEqual(rows('Big'), ['b1', 'b2', 'b3', 'b4', 'b5', 'b6', 'b7', 'b9', 'b10', 'b12'])
       assert.equal(window.document.activeElement, control('Big', 'more'))
 
       // A long group reveals 25 at a time and can fold back before it is shown in full.

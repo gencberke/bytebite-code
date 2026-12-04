@@ -86,12 +86,19 @@ export function sidebarSessions(sessions: SessionSummary[]) {
  */
 export const sessionShelf = { initial: 5, page: 25 } as const
 
-/** States the limit never hides: the Session needs the user or is at work. */
-const waitingStates = new Set<SessionState>(['needs-approval', 'needs-answer', 'working', 'paused', 'error'])
+/** States the limit never hides: the Session needs the user or is at work, background tasks included. */
+const waitingStates = new Set<SessionState>([
+  'needs-approval',
+  'needs-answer',
+  'working',
+  'paused',
+  'error',
+  'background'
+])
 
 /** A Session a group lists past its limit: one that needs the user, is at work, or failed unseen. */
-export function keepsListed(session: SessionSummary) {
-  const state = sessionState(session)
+export function keepsListed(session: SessionSummary, hasBackgroundTasks?: boolean) {
+  const state = sessionState(session, hasBackgroundTasks)
   return waitingStates.has(state) || (state === 'failed' && session.unread)
 }
 

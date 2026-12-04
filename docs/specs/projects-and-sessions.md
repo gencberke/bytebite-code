@@ -144,6 +144,13 @@ Session is saved.
 2. Project groups: pinned Projects, then the rest, each in manual order. A group's header shows the Project, without a count ([D-37](../decisions.md#d-37-project-groups-recents-approval-options-and-launch-connection)). Inside a group, Sessions are ordered by when they were started, newest first; activity never moves a Session.
 3. Sessions without a Project, newest first, in a Recents section below the groups.
 
+A Project group and Recents list their five newest Sessions, then a "Show N more" row that
+reveals the rest 25 at a time and a "Show less" row that folds back to five (GEN-290, after T3
+Code's settled shelf). The limit never hides the selected Session, one being renamed, or one that
+needs the user or is at work: a Request, a working Turn, background tasks, a paused queue, an
+error, or an unread failure. Pinned Sessions are not limited. How many a group shows is view state
+and is not stored.
+
 A group is collapsed or expanded by clicking its header; that is view state and is not stored.
 Ordering, membership and Project colors are derived when the list data changes.
 Elapsed-time labels refresh independently, and folded groups defer their Session rows.

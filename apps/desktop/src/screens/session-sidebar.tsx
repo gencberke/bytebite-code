@@ -240,7 +240,8 @@ export function SessionSidebar({
     />
   )
   // A group lists its newest Sessions; the selected, the renamed and any waiting Session stay listed.
-  const keep = (session: SessionSummary) => session.id === selected || session.id === renaming || keepsListed(session)
+  const keep = (session: SessionSummary) =>
+    session.id === selected || session.id === renaming || keepsListed(session, backgroundTaskSessions?.has(session.id))
   const showShelf = (key: string | null, shown: number) => setShelves((current) => new Map(current).set(key, shown))
   const renderShelf = (key: string | null, members: SessionSummary[], underProject = false) => {
     const shown = shelves.get(key) ?? sessionShelf.initial
