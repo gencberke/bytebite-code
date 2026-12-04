@@ -91,6 +91,12 @@ on [GEN-294](https://linear.app/gencberke/issue/GEN-294) (with
 `resuming` and `resumeTriedAgain`; the existing `paused`, `queuedAttachment` and
 `composer/held-queued-messages:heldMessage` now draw in the same tray.
 
+**Sidebar Show more (2026-12-05).** A Project or Recents that lists only its
+newest five Sessions, the ones waiting past them, and its Show more and Show
+less rows have no approved reference. They compare with pending composites,
+for owner review on [GEN-290](https://linear.app/gencberke/issue/GEN-290):
+`session-list/sidebar-views:projectShowMore` and `projectShowLess`.
+
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window
 (`app-shell/close-window-dialog:confirmation`), built from the dialog recipe.

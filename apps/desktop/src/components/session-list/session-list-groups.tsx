@@ -8,7 +8,7 @@ import {
   TrashIcon,
   UnpinIcon
 } from '@/components/ui/icons'
-import { useEffect, useId, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,9 +18,11 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
+import { cn } from '@/lib/class-names'
 import { SessionTitleEditor } from './session-title-editor'
 import { ProjectIcon } from './project-icon'
 import type { ProjectView } from './session-list-view'
+import { showMoreSessions, sidebarLabels } from './session-list-wording'
 
 /**
  * A top-level section of the sidebar: Pinned and Projects in the project view; Needs you,
@@ -183,5 +185,77 @@ export function ProjectGroup({
         </div>
       ) : null}
     </section>
+  )
+}
+
+/**
+ * The end of a group that lists only its newest Sessions (GEN-290, after T3 Code's settled shelf):
+ * a quiet row that reveals the next page, and once the group shows more than its first Sessions,
+ * a row that folds it back. Each is a sidebar row whose text starts where the rows' marks start.
+ * When the row that held keyboard focus goes (the last page shown, or the group folded back), focus
+ * moves to the row that stays.
+ */
+export function MoreSessions({
+  more,
+  canShowLess,
+  underProject,
+  onShowMore,
+  onShowLess
+}: {
+  /** How many Sessions Show more adds; 0 when every Session is listed. */
+  more: number
+  canShowLess: boolean
+  /** Inside a project group: the text starts where the rows' harness marks start. */
+  underProject?: boolean
+  onShowMore: () => void
+  onShowLess: () => void
+}) {
+  const moreRow = useRef<HTMLButtonElement>(null)
+  const lessRow = useRef<HTMLButtonElement>(null)
+  const handOff = useRef<'more' | 'less'>(undefined)
+  useLayoutEffect(() => {
+    const target = handOff.current
+    handOff.current = undefined
+    if (!target) return
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    ;(target === 'more' ? moreRow : lessRow).current?.focus({ preventScroll: true })
+  })
+  // Only a row that held focus passes it on, so a pointer click moves no focus.
+  const handOffFrom = (event: MouseEvent<HTMLButtonElement>, target: 'more' | 'less') => {
+    if (document.activeElement === event.currentTarget) handOff.current = target
+  }
+  const className = cn('h-control-md pr-2 text-row text-sidebar-secondary-foreground', underProject ? 'pl-8' : 'pl-2')
+  return (
+    <>
+      {more > 0 ? (
+        <RowButton
+          ref={moreRow}
+          variant="sidebar"
+          data-slot="show-more-sessions"
+          className={className}
+          onClick={(event) => {
+            handOffFrom(event, 'less')
+            onShowMore()
+          }}
+        >
+          {showMoreSessions(more)}
+        </RowButton>
+      ) : null}
+      {canShowLess ? (
+        <RowButton
+          ref={lessRow}
+          variant="sidebar"
+          data-slot="show-less-sessions"
+          className={className}
+          onClick={(event) => {
+            handOffFrom(event, 'more')
+            onShowLess()
+          }}
+        >
+          {sidebarLabels.showLess}
+        </RowButton>
+      ) : null}
+    </>
   )
 }

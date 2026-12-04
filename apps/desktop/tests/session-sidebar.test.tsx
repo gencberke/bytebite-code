@@ -41,7 +41,8 @@ const session = (id: string, projectId: string | null, createdAtMs: number, pinn
   pendingQuestions: 0
 })
 
-test('a read Done mark fades on the clock without preparing menus, and a selected Session opens its group', async () => {
+/** Runs `body` with a JSDOM window as the global DOM, then restores the globals. */
+async function inDom(body: (window: JSDOM['window']) => Promise<void>) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
   const { window } = dom
   const globals = {
@@ -60,6 +61,18 @@ test('a read Done mark fades on the clock without preparing menus, and a selecte
   for (const [name, value] of Object.entries(globals))
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   try {
+    await body(window)
+  } finally {
+    window.close()
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+}
+
+test('a read Done mark fades on the clock without preparing menus, and a selected Session opens its group', async () => {
+  await inDom(async (window) => {
     const React = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { TooltipProvider } = await import('../src/components/ui/tooltip')
@@ -148,11 +161,107 @@ test('a read Done mark fades on the clock without preparing menus, and a selecte
     } finally {
       await React.act(async () => root.unmount())
     }
-  } finally {
-    window.close()
-    for (const [name, descriptor] of saved) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
-      else Reflect.deleteProperty(globalThis, name)
+  })
+})
+
+test('a group lists its newest five Sessions and the ones waiting past them, then Show more and Show less', async () => {
+  await inDom(async (window) => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { SessionSidebar } = await import('../src/screens/session-sidebar')
+    const numbered = (prefix: string, count: number, projectId: string | null) =>
+      Array.from({ length: count }, (_, index) => session(`${prefix}${index + 1}`, projectId, 1_000 - index))
+    const big = numbered('b', 12, 'Big')
+    // Past the first five: a working Turn, an unread failure, a read failure and a pending question.
+    big[8] = { ...big[8]!, latestTurnStatus: 'working' }
+    big[9] = { ...big[9]!, latestTurnStatus: 'failed', unread: true }
+    big[10] = { ...big[10]!, latestTurnStatus: 'failed' }
+    big[11] = { ...big[11]!, pendingRequests: 1, pendingQuestions: 1 }
+    const sessions = [
+      ...big,
+      ...numbered('h', 32, 'Huge'),
+      ...numbered('p', 7, 'Big').map((row) => ({ ...row, pinned: true })),
+      ...numbered('r', 7, null)
+    ]
+    const container = window.document.getElementById('root')!
+    const root = createRoot(container)
+    const noOp = () => {}
+    const show = (selected?: string) =>
+      React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <SessionSidebar
+              projects={[project('Big', 0), project('Huge', 1)]}
+              sessions={sessions}
+              selected={selected}
+              onRenameDone={noOp}
+              onNew={noOp}
+              onSelect={noOp}
+              onCommand={async () => true}
+              commandId={() => 'test'}
+              sessionActions={() => ({ onRename: noOp, onTogglePin: noOp, onToggleUnread: noOp, onDelete: noOp })}
+            />
+          </TooltipProvider>
+        )
+      )
+    const group = (label: string) => container.querySelector<HTMLElement>(`section[aria-label="${label}"]`)!
+    const rowIds = (root: ParentNode) =>
+      [...root.querySelectorAll('[data-session-row-id]')].map((node) => node.getAttribute('data-session-row-id'))
+    const rows = (label: string) => rowIds(group(label))
+    const control = (label: string, slot: 'more' | 'less') =>
+      group(label).querySelector<HTMLButtonElement>(`button[data-slot="show-${slot}-sessions"]`)
+    const press = (button: HTMLButtonElement | null) =>
+      React.act(async () => {
+        assert.ok(button, 'the control is listed')
+        button.focus()
+        button.click()
+      })
+    try {
+      await show()
+      assert.deepEqual(rows('Big'), ['b1', 'b2', 'b3', 'b4', 'b5', 'b9', 'b10', 'b12'])
+      assert.equal(control('Big', 'more')?.textContent, 'Show 4 more')
+      assert.equal(control('Big', 'less'), null)
+      // Pinned Sessions have their own group and no limit; Recents lists the same way as a Project.
+      assert.deepEqual(rows('Pinned'), ['p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'])
+      assert.deepEqual(rows('Recents'), ['r1', 'r2', 'r3', 'r4', 'r5'])
+      assert.equal(control('Recents', 'more')?.textContent, 'Show 2 more')
+
+      // The selected Session stays listed past the limit.
+      await show('b7')
+      assert.deepEqual(rows('Big'), ['b1', 'b2', 'b3', 'b4', 'b5', 'b7', 'b9', 'b10', 'b12'])
+      assert.equal(control('Big', 'more')?.textContent, 'Show 3 more')
+
+      // Show more lists the rest and hands keyboard focus to Show less; Show less hands it back.
+      const more = control('Big', 'more')!
+      assert.equal(more.type, 'button')
+      assert.notEqual(more.tabIndex, -1)
+      await press(more)
+      assert.deepEqual(
+        rows('Big'),
+        big.map((row) => row.id)
+      )
+      assert.equal(control('Big', 'more'), null)
+      assert.equal(window.document.activeElement, control('Big', 'less'))
+      await press(control('Big', 'less'))
+      assert.deepEqual(rows('Big'), ['b1', 'b2', 'b3', 'b4', 'b5', 'b7', 'b9', 'b10', 'b12'])
+      assert.equal(window.document.activeElement, control('Big', 'more'))
+
+      // A long group reveals 25 at a time and can fold back before it is shown in full.
+      assert.equal(rows('Huge').length, 5)
+      assert.equal(control('Huge', 'more')?.textContent, 'Show 25 more')
+      await press(control('Huge', 'more'))
+      assert.equal(rows('Huge').length, 30)
+      assert.equal(control('Huge', 'more')?.textContent, 'Show 2 more')
+      assert.ok(control('Huge', 'less'))
+      assert.equal(window.document.activeElement, control('Huge', 'more'), 'focus stays on a row that stays')
+      await press(control('Huge', 'more'))
+      assert.equal(rows('Huge').length, 32)
+      assert.equal(window.document.activeElement, control('Huge', 'less'))
+      // Each group keeps its own count.
+      assert.deepEqual(rows('Recents'), ['r1', 'r2', 'r3', 'r4', 'r5'])
+    } finally {
+      await React.act(async () => root.unmount())
     }
-  }
+  })
 })

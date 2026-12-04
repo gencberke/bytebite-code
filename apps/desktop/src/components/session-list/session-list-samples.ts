@@ -139,3 +139,31 @@ export const sessions = {
     preview: 'Stopped. Two queued messages wait for Resume.'
   }
 } satisfies Record<string, SessionCardView>
+
+/**
+ * Twelve Sessions of one Project, newest first: a group that lists only its newest five and the
+ * ones waiting past them (GEN-290). The ninth waits for an approval.
+ */
+export const manySessions = [
+  { title: 'Trim the release notes', state: 'done', unread: true, provider: providers.claude },
+  { title: 'Rename the queue tray props', state: 'idle', provider: providers.codex },
+  { title: 'Profile the history pager', state: 'idle', provider: providers.claude },
+  { title: 'Draft the archive settings copy', state: 'idle', provider: providers.codex },
+  { title: 'Check the tab strip at narrow widths', state: 'idle', provider: providers.claude },
+  { title: 'Sketch the inspector layout', state: 'idle', provider: providers.codex },
+  { title: 'Read the provider version notes', state: 'idle', provider: providers.claude },
+  { title: 'Fix the focus ring on menu rows', state: 'idle', provider: providers.codex },
+  { title: 'Migrate the settings store', state: 'needs-approval', provider: providers.codex },
+  { title: 'Compare scroll anchoring options', state: 'idle', provider: providers.claude },
+  { title: 'List the unused icons', state: 'idle', provider: providers.codex },
+  { title: 'First pass on the onboarding flow', state: 'idle', provider: providers.claude }
+].map(
+  (session, index) =>
+    ({
+      ...base,
+      unread: false,
+      ...session,
+      timeLabel: `${index + 1}d`,
+      project: projects.sphyrna
+    }) as SessionCardView
+)

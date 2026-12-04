@@ -6,7 +6,7 @@ import { SidebarContent } from '@/components/app-shell/sidebar-content'
 import { SidebarNavButton } from '@/components/app-shell/sidebar-nav-button'
 import { SidebarSearchButton } from '@/components/app-shell/sidebar-search-button'
 import { SidebarViewToggle } from '@/components/app-shell/sidebar-view-toggle'
-import { ProjectGroup, SessionSection } from '@/components/session-list/session-list-groups'
+import { MoreSessions, ProjectGroup, SessionSection } from '@/components/session-list/session-list-groups'
 import { RemoveProjectDialog } from '@/components/session-list/remove-project-dialog'
 import { SessionContextMenu, SessionMenuButton, type SessionMenuActions } from '@/components/session-list/session-menu'
 import { SessionCard } from '@/components/session-list/session-card'
@@ -16,7 +16,14 @@ import { sidebarLabels } from '@/components/session-list/session-list-wording'
 import { IconButton } from '@/components/ui/icon-button'
 import { PresentationClock } from '@/lib/presentation-clock'
 import { activitySections, localDayStart } from './activity-sections'
-import { sessionRow, sidebarProjects, sidebarSessions } from './session-list-mapping'
+import {
+  keepsListed,
+  sessionRow,
+  sessionShelf,
+  shelvedSessions,
+  sidebarProjects,
+  sidebarSessions
+} from './session-list-mapping'
 import { worktreeView } from './session-checkouts'
 
 type Props = {
@@ -143,9 +150,12 @@ function useTodayStart() {
   return useSyncExternalStore(clock.subscribeMinute ?? clock.subscribe, () => localDayStart(now()))
 }
 
+/** Recents' key among the groups' shown counts; Project ids key the rest. */
+const recentsShelf = null
+
 /**
- * Projects view or Activity view. Collapse is deliberately local view state, kept while Activity
- * shows, so a round trip returns the Projects the user left.
+ * Projects view or Activity view. Collapse and how many Sessions each group shows are deliberately
+ * local view state, kept while Activity shows, so a round trip returns the Projects the user left.
  */
 export function SessionSidebar({
   projects,
@@ -168,6 +178,7 @@ export function SessionSidebar({
   checkouts
 }: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const [shelves, setShelves] = useState<ReadonlyMap<string | null, number>>(new Map())
   const [renamingProject, setRenamingProject] = useState<string>()
   const [removing, setRemoving] = useState<Project>()
   const selectedProjectId = useMemo(
@@ -228,6 +239,27 @@ export function SessionSidebar({
       sessionActions={sessionActions}
     />
   )
+  // A group lists its newest Sessions; the selected, the renamed and any waiting Session stay listed.
+  const keep = (session: SessionSummary) => session.id === selected || session.id === renaming || keepsListed(session)
+  const showShelf = (key: string | null, shown: number) => setShelves((current) => new Map(current).set(key, shown))
+  const renderShelf = (key: string | null, members: SessionSummary[], underProject = false) => {
+    const shown = shelves.get(key) ?? sessionShelf.initial
+    const { listed, more, nextShown, canShowLess } = shelvedSessions(members, shown, keep)
+    return (
+      <>
+        {listed.map((session) => renderSession(session, underProject))}
+        {more || canShowLess ? (
+          <MoreSessions
+            more={more}
+            canShowLess={canShowLess}
+            underProject={underProject}
+            onShowMore={() => showShelf(key, nextShown)}
+            onShowLess={() => showShelf(key, sessionShelf.initial)}
+          />
+        ) : null}
+      </>
+    )
+  }
   return (
     <SidebarContent
       actions={
@@ -329,16 +361,14 @@ export function SessionSidebar({
                   onRemove: () => setRemoving(project)
                 }}
               >
-                {expanded ? byProject.get(project.id)?.map((session) => renderSession(session, true)) : null}
+                {expanded ? renderShelf(project.id, byProject.get(project.id) ?? [], true) : null}
               </ProjectGroup>
             )
           })}
         </SessionSection>
       ) : null}
       {!activity && folders.length ? (
-        <SessionSection label={sidebarLabels.recents}>
-          {folders.map((session) => renderSession(session))}
-        </SessionSection>
+        <SessionSection label={sidebarLabels.recents}>{renderShelf(recentsShelf, folders)}</SessionSection>
       ) : null}
       <RemoveProjectDialog
         open={!!removing}

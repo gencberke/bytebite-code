@@ -80,6 +80,44 @@ export function sidebarSessions(sessions: SessionSummary[]) {
   return { pinned, folders, byProject }
 }
 
+/**
+ * A group in Projects view lists its newest Sessions, then reveals the rest a page at a time
+ * (GEN-290; T3 Code's settled shelf pages by 25).
+ */
+export const sessionShelf = { initial: 5, page: 25 } as const
+
+/** States the limit never hides: the Session needs the user or is at work. */
+const waitingStates = new Set<SessionState>(['needs-approval', 'needs-answer', 'working', 'paused', 'error'])
+
+/** A Session a group lists past its limit: one that needs the user, is at work, or failed unseen. */
+export function keepsListed(session: SessionSummary) {
+  const state = sessionState(session)
+  return waitingStates.has(state) || (state === 'failed' && session.unread)
+}
+
+/**
+ * The Sessions a group lists, in its order: the first `shown`, then any later one `keep` holds
+ * (the selected Session, one being renamed, one waiting). Show more reveals the next `more` hidden
+ * Sessions by showing the first `nextShown`; `canShowLess` says whether folding back to the first
+ * Sessions would hide any.
+ */
+export function shelvedSessions(sessions: SessionSummary[], shown: number, keep: (session: SessionSummary) => boolean) {
+  const listedWithin = (limit: number) => sessions.filter((session, index) => index < limit || keep(session))
+  const listed = listedWithin(shown)
+  let more = 0
+  let nextShown = shown
+  while (nextShown < sessions.length && more < sessionShelf.page) {
+    if (!keep(sessions[nextShown]!)) more += 1
+    nextShown += 1
+  }
+  return {
+    listed,
+    more,
+    nextShown,
+    canShowLess: shown > sessionShelf.initial && listedWithin(sessionShelf.initial).length < listed.length
+  }
+}
+
 export function recentFolders(sessions: SessionSummary[]) {
   const folders = sessions.filter((s) => !s.projectId).sort((a, b) => b.lastActivityAtMs - a.lastActivityAtMs)
   return [...new Set(folders.map((s) => s.workspace))]

@@ -5,7 +5,14 @@ export const sidebarLabels = {
   pinned: 'Pinned',
   projects: 'Projects',
   addProject: 'Add project',
-  recents: 'Recents'
+  recents: 'Recents',
+  /** Folds a group's list back to its first Sessions. */
+  showLess: 'Show less'
+}
+
+/** Reveals the next page of a group's Sessions; the count is how many the next page adds (after T3 Code). */
+export function showMoreSessions(count: number) {
+  return `Show ${count} more`
 }
 
 /** The Activity view's sections: by attention, then the Working section and date groups by last activity. */

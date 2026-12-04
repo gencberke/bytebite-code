@@ -1395,6 +1395,8 @@ const fixtureStates = [
   ['session-list/sidebar-views', 'projectView'],
   ['session-list/sidebar-views', 'projectGroupControls'],
   ['session-list/sidebar-views', 'projectGroupFolded'],
+  ['session-list/sidebar-views', 'projectShowMore'],
+  ['session-list/sidebar-views', 'projectShowLess'],
   ['session-list/session-row', 'readUnreadAndStates'],
   ['session-list/session-menu', 'rightClickForMenu'],
   ['session-list/session-menu', 'rowActionsMenuOpen'],
