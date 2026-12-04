@@ -1,6 +1,10 @@
 import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
-import { ProviderUpdatingNotice, ProviderVersionNotice } from '@/components/session-timeline/state-notices'
+import {
+  ProviderStatusNotice,
+  ProviderUpdatingNotice,
+  ProviderVersionNotice
+} from '@/components/session-timeline/state-notices'
 import type { DraftState, SessionSummary } from '@/generated/contracts'
 import type { ProviderUpdateRequests } from '@/app/provider-update-requests'
 
@@ -41,7 +45,22 @@ export function providerTarget(
     instance?.version ?? setup?.availability?.version
   ])
   const provider = instance?.provider ?? session?.provider ?? setup?.provider ?? 'Codex'
-  return { instanceId, instance, providerUpdate, compatibility, compatibilityMessage, warningKey, provider }
+  // An open Session cannot start work on an account that is signed out, missing or failing its check.
+  const status = selected
+    ? (['signed-out', 'missing', 'failed'] as const).find((candidate) => candidate === instance?.status)
+    : undefined
+  const statusKey = status ? JSON.stringify([instanceId, status, instance?.reason]) : undefined
+  return {
+    instanceId,
+    instance,
+    providerUpdate,
+    compatibility,
+    compatibilityMessage,
+    warningKey,
+    provider,
+    status,
+    statusKey
+  }
 }
 
 export function versionNoticeOf(
@@ -70,6 +89,18 @@ export function versionNoticeOf(
           : undefined
       }
       onDismiss={() => warnings.dismiss(warningKey)}
+    />
+  ) : target.status && target.statusKey && target.instance?.reason && !warnings.dismissed.has(target.statusKey) ? (
+    <ProviderStatusNotice
+      provider={provider}
+      status={target.status}
+      message={target.instance.reason}
+      onOpenSettings={
+        controller.source.providers
+          ? () => warnings.openProviderSettings('[data-slot="provider-status-notice"] button:first-child')
+          : undefined
+      }
+      onDismiss={() => warnings.dismiss(target.statusKey!)}
     />
   ) : null
 }

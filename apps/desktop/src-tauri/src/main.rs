@@ -35,6 +35,7 @@ mod acceptance;
 mod attachment_commands;
 mod background_worker;
 mod editor;
+mod external_link;
 #[cfg(feature = "measure")]
 mod measurement;
 mod named_provider;
@@ -547,6 +548,7 @@ fn main() {
             read_local_error_log,
             read_usage_history,
             open_editor,
+            external_link::open_external_link,
             connect,
             window_close::confirm_window_close,
             #[cfg(feature = "acceptance")]

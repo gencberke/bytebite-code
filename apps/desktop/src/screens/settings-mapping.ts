@@ -1,8 +1,9 @@
 import type { SettingsState, TitleModelSelection } from '@/app-source/settings-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { SidebarPreferences } from '@/app-source/sidebar-preferences-source'
-import type { ApplicationSettingsView } from '@/components/settings/application-settings-view'
+import type { ApplicationSettingsView, DefaultPermissionView } from '@/components/settings/application-settings-view'
 import {
+  permissionModesLine,
   titleChoiceLabel,
   titleFallbackNotice,
   unavailableTitleChoiceLabel
@@ -57,6 +58,37 @@ function titleModelView(
   }
 }
 
+const permissionChoices: DefaultPermissionView[] = ['provider', 'approval-required', 'auto-accept-edits', 'full-access']
+const providerOrder = ['Codex', 'Claude', 'Antigravity'] as const
+
+/**
+ * For each default-permissions choice, the mode each provider will start in: the one its catalog
+ * places at that level, or its own default (the engine's `default_runtime_mode`). One line per
+ * provider kind; its named accounts share the catalog.
+ */
+export function permissionModesView(providers?: ProviderState): ApplicationSettingsView['permissionModes'] {
+  const catalogs = new Map<string, NonNullable<ProviderState['instances'][number]['runtimeModes']>>()
+  for (const instance of providers?.instances ?? [])
+    if (instance.runtimeModes && !catalogs.has(instance.provider))
+      catalogs.set(instance.provider, instance.runtimeModes)
+  if (!catalogs.size) return undefined
+  return Object.fromEntries(
+    permissionChoices.map((choice) => [
+      choice,
+      permissionModesLine(
+        providerOrder.flatMap((provider) => {
+          const catalog = catalogs.get(provider)
+          if (!catalog) return []
+          const mode =
+            (choice !== 'provider' && catalog.modes.find((entry) => entry.level === choice)) ||
+            catalog.modes.find((entry) => entry.id === catalog.defaultId)
+          return mode ? [{ provider, mode: mode.label }] : []
+        })
+      )
+    ])
+  )
+}
+
 export function applicationSettingsView(
   settings: SettingsState,
   providers?: ProviderState,
@@ -71,6 +103,7 @@ export function applicationSettingsView(
     editor: draft.editor,
     fileLinkTarget: draft.fileLinkTarget,
     defaultPermission: draft.defaultPermission === undefined ? undefined : (draft.defaultPermission ?? 'provider'),
+    permissionModes: permissionModesView(providers),
     title: draft.titleModel === undefined ? undefined : titleModelView(draft.titleModel, providers),
     save:
       load?.status === 'loading'

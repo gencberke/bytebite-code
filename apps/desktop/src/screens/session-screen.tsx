@@ -59,8 +59,13 @@ export function SessionScreen({ controller }: { controller: SessionController })
   const [deleting, setDeleting] = useState<SessionSummary>()
   const [collapsed, setCollapsed] = useState(false)
   const [dismissedVersionWarnings, setDismissedVersionWarnings] = useState<ReadonlySet<string>>(() => new Set())
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsPage, setSettingsPage] = useState<SettingsPageId>('general')
+  // The first run can end in Settings → Providers, where a signed-out account signs in (GEN-245).
+  const [settingsOpen, setSettingsOpen] = useState(
+    () => controller.source.firstRun?.readEntry() === 'provider-settings'
+  )
+  const [settingsPage, setSettingsPage] = useState<SettingsPageId>(() =>
+    controller.source.firstRun?.readEntry() === 'provider-settings' ? 'providers' : 'general'
+  )
   const focusReturn = useRef('button[aria-label="Settings"]')
   const openSettings = useCallback((fromShortcut = false) => {
     focusReturn.current =

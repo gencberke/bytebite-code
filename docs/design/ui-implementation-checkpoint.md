@@ -118,6 +118,17 @@ whose `providerPickerOpen` state now opens the model picker on its rail) drop th
 harness chip. The session composer fixtures show the rail with only their own
 mark. The drafts' fixture `composer/harness-model-picker` is retired. See [GEN-192](https://linear.app/gencberke/issue/GEN-192) for the result.
 
+**Provider dead ends and Settings tidy (GEN-245), pending owner review:**
+`session-timeline/plans-and-notices:providerStatus` (new),
+`new-session/launch-connection:missingCli` and `signedOut` (Open Settings),
+`onboarding/onboarding:agentsNoneReady` (Open Settings) and `basicsSaveFailed`
+(new), `settings/provider-management:signInRefused` (new) and every
+`settings/provider-management` state (no Providers heading),
+`settings/settings:appearance` (no Appearance or Transparency heading) and
+`settings/application-settings:general` (permission line, Full access caution,
+Preferred editor). Retired: `settings/settings:general`, `providers` and
+`providersChecking`, and `new-session/provider-setup`.
+
 Launch provider checks and setup failures still use `new-session/launch-connection`.
 The old Connection details states retired under
 [GEN-140](https://linear.app/gencberke/issue/GEN-140).

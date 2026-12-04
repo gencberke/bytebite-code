@@ -35,7 +35,7 @@ export function FileLinkSettings({
         />
       </SettingsRow>
       <SettingsRow
-        label="Editor"
+        label="Preferred editor"
         description={
           editor === null
             ? 'The saved editor is unrecognized. Choose an editor.'

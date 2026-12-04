@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRotateCwIcon, CheckCircleIcon, CircleDashedIcon, DotsHorizontalIcon, ExclamationMarkCircleIcon, PlusIcon, UpgradeIcon, WarningIcon } from '@/components/ui/icons'
 import { ProviderMark } from '@/components/session-list/provider-mark'
 import { CopyButton } from '@/components/session-timeline/copy-button'
@@ -100,6 +100,18 @@ export function ProviderManagement({
   // An account just added without paths: its profile, and the email for its sign-in (GEN-223).
   const [added, setAdded] = useState<{ profileId: string; email?: string }>()
   const [removing, setRemoving] = useState<ProviderEntryView>()
+  // A row's Sign in the engine refused, by instance: the reason stays on that row (GEN-245).
+  const [signInRefusals, setSignInRefusals] = useState<Record<string, string>>({})
+  const signInFrom = async (id: string) => {
+    if (!onSignIn) return
+    setSignInRefusals((current) => {
+      const next = { ...current }
+      delete next[id]
+      return next
+    })
+    const refusal = await onSignIn(id)
+    if (refusal) setSignInRefusals((current) => ({ ...current, [id]: refusal }))
+  }
   const checkable = instances.filter((instance) => instance.canCheck !== false)
   const checking = checkable.some((instance) => instance.status === 'checking')
   const updating = instances.some((instance) => instance.update?.state === 'updating')
@@ -107,6 +119,7 @@ export function ProviderManagement({
     <>
       <SettingsGroup
         title="Providers"
+        showTitle={false}
         description="ByteBite Code uses the providers installed and signed in on this computer."
         action={
           <div className="flex items-center gap-1">
@@ -143,6 +156,7 @@ export function ProviderManagement({
             const signIn = instance.signIn
             // Any instance can sign in, including the default one in the provider's own directory.
             const canSignIn = !!onSignIn && !signIn?.running && (instance.status === 'signed-out' || !!signIn?.error)
+            const signInRefusal = signIn?.running ? undefined : signInRefusals[instance.id]
             return (
               <div key={instance.id} data-provider-instance={instance.id} data-provider-status={instance.status}>
                 <SettingsRow
@@ -173,6 +187,7 @@ export function ProviderManagement({
                         {instance.manualUpdateCommand && !instance.update?.manualCommand ? (
                           <UpdateCommand provider={instance.mark.name} command={instance.manualUpdateCommand} />
                         ) : null}
+                        {signInRefusal ? <RowError>{signInRefusal}</RowError> : null}
                         {signIn ? (
                           <SignInStatus
                             signIn={signIn}
@@ -183,7 +198,7 @@ export function ProviderManagement({
                         {updatable || retryCheck || canSignIn ? (
                           <span className="flex flex-wrap gap-2">
                             {canSignIn ? (
-                              <Button variant="outline" size="xs" onClick={() => void onSignIn(instance.id)}>
+                              <Button variant="outline" size="xs" onClick={() => void signInFrom(instance.id)}>
                                 Sign in
                               </Button>
                             ) : null}
@@ -607,6 +622,16 @@ function SignInPageLink({ url }: { url: string | null }) {
   )
 }
 
+/** Why an action on the row did not happen, under the instance's details. */
+function RowError({ children }: { children: ReactNode }) {
+  return (
+    <p role="alert" className="flex items-start gap-1.5 text-xs text-foreground">
+      <ExclamationMarkCircleIcon className="mt-px size-3.5 shrink-0 text-destructive" />
+      {children}
+    </p>
+  )
+}
+
 /** A sign-in started from the app, under the instance's details (GEN-223). */
 function SignInStatus({
   signIn,
@@ -617,13 +642,7 @@ function SignInStatus({
   provider: string
   onCancel?: () => void
 }) {
-  if (!signIn.running)
-    return (
-      <p role="alert" className="flex items-start gap-1.5 text-xs text-foreground">
-        <ExclamationMarkCircleIcon className="mt-px size-3.5 shrink-0 text-destructive" />
-        {signIn.error ?? `${provider} sign-in did not finish.`}
-      </p>
-    )
+  if (!signIn.running) return <RowError>{signIn.error ?? `${provider} sign-in did not finish.`}</RowError>
   return (
     <div className="flex flex-col gap-1.5 text-xs">
       <p className="flex items-center gap-1.5 text-foreground" aria-live="polite">

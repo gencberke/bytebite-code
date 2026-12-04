@@ -7,6 +7,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { modKeyLabel } from '@/lib/platform-keys'
 import { SettingsChoice, SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
+import { fullAccessCaution } from './application-settings-wording'
 import { SidebarSettingsGroup, type SidebarSettingsValue } from './settings-sections'
 import type { ApplicationSettingsView, DefaultPermissionView } from './application-settings-view'
 
@@ -89,7 +90,22 @@ export function ApplicationSettings({
         {defaultPermission !== undefined && onDefaultPermission ? (
           <SettingsRow
             label="Default permissions"
-            description="New sessions start with these permissions, in each provider's matching mode. You can still change them in the composer."
+            description={
+              <>
+                <span className="block">
+                  New sessions start with these permissions, in each provider's matching mode. You can still change
+                  them in the composer.
+                </span>
+                {view.permissionModes?.[defaultPermission] ? (
+                  <span data-slot="permission-modes" className="mt-1 block">
+                    {view.permissionModes[defaultPermission]}
+                  </span>
+                ) : null}
+                {defaultPermission === 'full-access' ? (
+                  <span className="mt-1 block text-status-warning-text">{fullAccessCaution}</span>
+                ) : null}
+              </>
+            }
           >
             <NativeSelect
               aria-label="Default permissions"

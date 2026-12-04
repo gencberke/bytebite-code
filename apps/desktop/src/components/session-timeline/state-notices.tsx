@@ -105,6 +105,55 @@ export function ProviderVersionNotice({
   )
 }
 
+const statusTitles = {
+  'signed-out': (provider: string) => `${provider} is not signed in`,
+  missing: (provider: string) => `${provider} is not installed`,
+  failed: (provider: string) => `${provider} could not be checked`
+}
+
+/**
+ * The open Session's provider cannot start work, so a message would fail as a Turn (GEN-245,
+ * after T3 Code's provider status banner). The version notice's recipe and place, as a warning;
+ * the message is the check's own and Settings is where the account is fixed.
+ */
+export function ProviderStatusNotice({
+  provider,
+  status,
+  message,
+  onOpenSettings,
+  onDismiss
+}: {
+  provider: string
+  status: keyof typeof statusTitles
+  message: string
+  onOpenSettings?: () => void
+  onDismiss?: () => void
+}) {
+  return (
+    <div data-slot="provider-status-notice" data-provider-status={status}>
+      <TonedNotice
+        notice={{ tone: 'warning', title: statusTitles[status](provider), body: message }}
+        actions={
+          onOpenSettings || onDismiss ? (
+            <>
+              {onOpenSettings ? (
+                <Button variant="outline" size="sm" onClick={onOpenSettings}>
+                  Open Settings
+                </Button>
+              ) : null}
+              {onDismiss ? (
+                <Button variant="ghost" size="sm" onClick={onDismiss}>
+                  Dismiss
+                </Button>
+              ) : null}
+            </>
+          ) : undefined
+        }
+      />
+    </div>
+  )
+}
+
 /** While a provider updates, new messages to it wait; running turns go on (GEN-80). Owner approved (GEN-137). */
 export function ProviderUpdatingNotice({ provider, version }: { provider: string; version: string }) {
   return (

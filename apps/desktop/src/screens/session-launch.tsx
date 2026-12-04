@@ -121,6 +121,12 @@ export function LaunchPane({
                   )
                 : void configure()
             }
+            onOpenSettings={
+              // Only a provider's own failure; a folder the draft cannot use is fixed where it is chosen.
+              controller.source.providers && ['signed-out', 'missing', 'failed'].includes(target.instance?.status ?? '')
+                ? () => versionWarnings.openProviderSettings('[data-slot="provider-setup"] button:last-child')
+                : undefined
+            }
           />
           {error ? <ActionErrorNotice error={error} /> : null}
           {versionNotice}

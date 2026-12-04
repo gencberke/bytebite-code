@@ -2,6 +2,7 @@ import type {
   CommandReceipt,
   ModelInfo,
   ModelSelection,
+  PermissionLevel,
   ProviderProfile,
   ProviderUpdates,
   ProviderUsageLimits
@@ -34,8 +35,11 @@ export type ProviderInstance = ProviderInput & {
   titleUnavailableReason?: string
   capabilities: ProviderCapabilities
   signIn?: ProviderSignInState
-  /** The provider's own runtime modes (permissions) and the one it starts in, when it has them. */
-  runtimeModes?: { modes: { id: string; label: string }[]; defaultId: string }
+  /**
+   * The provider's own runtime modes (permissions), each at its level of the shared permission
+   * ladder, and the one it starts in, when it has them.
+   */
+  runtimeModes?: { modes: { id: string; label: string; level: PermissionLevel }[]; defaultId: string }
 }
 export type ProviderState = {
   selectedId: string

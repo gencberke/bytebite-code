@@ -14,6 +14,8 @@ export type ApplicationSettingsView = {
   fileLinkTarget?: FileLinkTarget
   editor?: 'system' | 'vscode' | 'cursor' | null
   defaultPermission?: DefaultPermissionView
+  /** What each provider starts in for each choice, from its own modes: "Codex: Read only · Claude: Manual". */
+  permissionModes?: Partial<Record<DefaultPermissionView, string>>
   title?: { selected: string; choices: TitleChoiceView[]; effort: string | null; efforts: string[]; notice?: string }
   save: { status: 'saved' | 'saving' | 'error' | 'loading' | 'read-error'; error?: string }
 }

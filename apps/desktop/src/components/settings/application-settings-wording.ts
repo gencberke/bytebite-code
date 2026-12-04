@@ -10,6 +10,15 @@ export function unavailableTitleChoiceLabel(instance: string, model: string) {
   return `${instance} · ${model} (unavailable)`
 }
 
+/** The modes each provider uses for one default-permissions choice, in its own words. */
+export function permissionModesLine(modes: { provider: string; mode: string }[]) {
+  return modes.map(({ provider, mode }) => `${provider}: ${mode}`).join(' · ')
+}
+
+/** Under Full access: what it lets an agent do. */
+export const fullAccessCaution =
+  'Agents edit files and run commands without asking first. Use it only for workspaces you trust.'
+
 const fallback = 'New Sessions use their first message as a title.'
 
 /** No title model is chosen, the chosen one is unavailable, or its provider says why not. */

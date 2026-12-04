@@ -5,12 +5,15 @@ export function LaunchConnectionNotice({
   provider,
   checking,
   error,
-  onRefresh
+  onRefresh,
+  onOpenSettings
 }: {
   provider: string
   checking: boolean
   error?: string
   onRefresh: () => void
+  /** Settings → Providers, where an account signs in or its command is set (GEN-245). */
+  onOpenSettings?: () => void
 }) {
   if (!checking && !error) return null
   return (
@@ -20,9 +23,16 @@ export function LaunchConnectionNotice({
         <TonedNotice
           notice={{ tone: 'error', title: `${provider} is unavailable`, body: error }}
           actions={
-            <Button variant="outline" size="sm" onClick={onRefresh} disabled={checking}>
-              Check {provider}
-            </Button>
+            <>
+              <Button variant="outline" size="sm" onClick={onRefresh} disabled={checking}>
+                Check {provider}
+              </Button>
+              {onOpenSettings ? (
+                <Button variant="ghost" size="sm" onClick={onOpenSettings}>
+                  Open Settings
+                </Button>
+              ) : null}
+            </>
           }
         />
       ) : null}

@@ -3,14 +3,19 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { cn } from '@/lib/class-names'
 import type { ChoiceView } from './settings-view'
 
-/** A titled group of settings rows in one inset well. */
+/**
+ * A titled group of settings rows in one inset well. `showTitle={false}` keeps the title as the
+ * group's name but does not repeat it where the page title or the group's one row already says it.
+ */
 export function SettingsGroup({
   title,
+  showTitle = true,
   description,
   action,
   children
 }: {
   title: string
+  showTitle?: boolean
   description?: string
   action?: ReactNode
   children: ReactNode
@@ -18,13 +23,15 @@ export function SettingsGroup({
   return (
     <section aria-label={title} className="flex flex-col gap-3">
       {/* The title starts where the rows' text starts inside the well. */}
-      <header className="flex items-end gap-3 px-4">
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 className="text-row font-medium text-foreground">{title}</h2>
-          {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
-        </div>
-        {action}
-      </header>
+      {showTitle || description || action ? (
+        <header className="flex items-end gap-3 px-4">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            {showTitle ? <h2 className="text-row font-medium text-foreground">{title}</h2> : null}
+            {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
+          </div>
+          {action}
+        </header>
+      ) : null}
       <div className="surface-inset flex flex-col py-1">{children}</div>
     </section>
   )

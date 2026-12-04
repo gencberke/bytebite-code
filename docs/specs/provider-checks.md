@@ -22,7 +22,10 @@ capabilities, whether it is required, checking state, current availability and a
 error. A separate, transient last-successful catalog contains its version and
 models. Both are scoped to that instance; a fresh application run starts with no
 catalog. Availability checks are triggered by startup, settings changes or an
-explicit retry. Provider lists keep instance order as results arrive. Installer
+explicit retry. When the window regains focus, the desktop rechecks each
+checkable instance that cannot start work (not installed, signed out, failed or a
+blocked version), at most once every ten seconds, so an account signed in or
+installed from a terminal turns ready without pressing Check (GEN-245). Provider lists keep instance order as results arrive. Installer
 release lookups use their own schedule and preference.
 
 If no workspace has been selected, a check uses a fresh disposable directory,

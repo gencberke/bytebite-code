@@ -22,7 +22,6 @@ export const formatPaths = [
   'apps/desktop/src/components/composer/{model-options-picker,effort-panel,composer.fixture}.tsx',
   'apps/desktop/src/components/session-requests/request-receipt.tsx',
   'apps/desktop/src/components/status-bar/status-bar.tsx',
-  'apps/desktop/src/components/new-session/provider-setup*.{ts,tsx}',
   'apps/desktop/src/components/session-requests/{approval-card,request-view}.{ts,tsx}',
   'apps/desktop/src/components/session-timeline/{timeline-view,turn-line,session-turn,session-turn.fixture,tool-line,tool-run,tool-run.fixture}.{ts,tsx}'
 ]

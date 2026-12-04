@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { invoke } from '@tauri-apps/api/core'
 import './fonts'
 import '@/styles/app.css'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -14,9 +15,11 @@ import { WindowCloseConfirmation } from '@/screens/window-close-confirmation'
 import { createSystemClock } from '@/lib/clock'
 import { PresentationClock } from '@/lib/presentation-clock'
 import { followAppearance } from './appearance-root'
+import { openWebLinksInBrowser } from '@/real-source/external-links'
 
 const source = createRealSessionSource()
 const stopAppearance = followAppearance(source.appearance)
+const stopWebLinks = openWebLinksInBrowser(document, (url) => invoke('open_external_link', { url }))
 const controller = new SessionController(source, realPlatform)
 const windowClose = new RealWindowClose()
 if (import.meta.env.VITE_SPHYRNA_ACCEPTANCE === '1')
@@ -24,6 +27,7 @@ if (import.meta.env.VITE_SPHYRNA_ACCEPTANCE === '1')
 const clock = createSystemClock()
 import.meta.hot?.dispose(() => {
   stopAppearance()
+  stopWebLinks()
   controller.close()
   windowClose.close()
 })

@@ -5,7 +5,7 @@ import { applicationSettingsView } from '../../apps/desktop/src/screens/settings
 import { RealProviders } from '../../apps/desktop/src/real-source/provider-source.ts'
 import { partialWire } from './wire-fixture.ts'
 /** @import { SettingsValues } from '../../apps/desktop/src/app-source/settings-source.ts' */
-/** @import { ModelInfo, ProviderAvailability, ProviderCheck, ProviderCompatibility, ProviderProfile, ProviderUpdate, DraftState, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
+/** @import { ModelInfo, PermissionLevel, ProviderAvailability, ProviderCheck, ProviderCompatibility, ProviderProfile, ProviderUpdate, DraftState, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
 /** @type {ModelInfo} */
 const model = { id: 'luna', label: 'Luna', efforts: ['medium'], defaultEffort: 'medium', isDefault: true }
@@ -164,6 +164,60 @@ test('a saved title choice shows its provider isolation reason while conversatio
   assert.equal(providers.defaultSelection('default').model, model.id)
 })
 
+test('default permissions name the mode each provider starts in, from its own catalog (GEN-245)', () => {
+  const providers = new RealProviders(() => {
+    throw new Error('Unexpected dispatch')
+  })
+  /** @type {(modes: [string, string, PermissionLevel][], defaultId: string) => ProviderCheck['workModeCatalog']} */
+  const catalog = (modes, defaultId) =>
+    partialWire({
+      defaultModes: { runtimeMode: defaultId, interactionMode: 'default' },
+      runtimeModes: modes.map(([id, label, level]) => partialWire({ id, label, level })),
+      supportsPlan: true
+    })
+  providers.update(
+    partialWire({
+      providerProfiles: [],
+      providerChecks: [
+        {
+          ...check,
+          workModeCatalog: catalog(
+            [
+              ['read-only', 'Read only', 'approval-required'],
+              ['workspace-write', 'Accept edits', 'auto-accept-edits'],
+              ['full-access', 'Full access', 'full-access']
+            ],
+            'workspace-write'
+          )
+        },
+        {
+          ...check,
+          provider: 'Claude',
+          providerInstance: 'claude',
+          workModeCatalog: catalog(
+            [
+              ['manual', 'Manual', 'approval-required'],
+              ['full-access', 'Full access', 'full-access']
+            ],
+            'manual'
+          )
+        }
+      ]
+    })
+  )
+  /** @type {SettingsValues} */
+  const draft = partialWire({ defaultPermission: 'approval-required' })
+  const view = applicationSettingsView(partialWire({ draft, status: 'saved' }), providers.read())
+  assert.equal(view.defaultPermission, 'approval-required')
+  assert.deepEqual(view.permissionModes, {
+    provider: 'Codex: Accept edits · Claude: Manual',
+    'approval-required': 'Codex: Read only · Claude: Manual',
+    // Claude has no mode at this level and starts in its own default, as the engine does.
+    'auto-accept-edits': 'Codex: Accept edits · Claude: Manual',
+    'full-access': 'Codex: Full access · Claude: Full access'
+  })
+})
+
 test('update notices follow the latest engine snapshot without changing the provider selection', () => {
   const source = new RealProviders(() => {
     throw new Error('Unexpected dispatch')
@@ -300,6 +354,113 @@ test('known auth and executable failures retain the stale catalog and retry only
   assert.equal(source.defaultSelection('claude'), undefined)
   await source.recheck('claude', 'retry')
   assert.deepEqual(sent, [{ kind: 'recheckProvider', commandId: 'retry', providerInstance: 'claude' }])
+})
+
+test('a first-run draft on an unusable primary moves to the first ready provider until the user picks (GEN-245)', async () => {
+  const sent = []
+  const make = () =>
+    new RealProviders(
+      async (command) => {
+        sent.push(command)
+        return partialWire({ accepted: true })
+      },
+      { commandId: () => 'fallback' }
+    )
+  const signedOut = {
+    ...check,
+    availability: null,
+    error: 'Codex is not signed in. Sign in from Settings → Providers, then retry setup.'
+  }
+  const claude = { ...check, provider: 'Claude', providerInstance: 'claude' }
+  /** @type {(checks: ProviderCheck[], providerInstance?: string) => Snapshot} */
+  const at = (checks, providerInstance = 'default') =>
+    partialWire({ providerChecks: checks, providerProfiles: [], restartContinuations: [], draft: { providerInstance } })
+
+  // Claude is ready first; the draft waits for Codex's own result, then moves once.
+  let source = make()
+  source.update(at([{ ...check, checking: true, availability: null }, claude]))
+  assert.deepEqual(sent, [])
+  source.update(at([signedOut, claude]))
+  assert.deepEqual(sent, [{ kind: 'selectProvider', commandId: 'fallback', providerInstance: 'claude' }])
+  source.update(at([{ ...signedOut, error: 'Codex is not signed in. Run codex login.' }, claude]))
+  assert.equal(sent.length, 1)
+
+  // A provider the user picked stays, even when its check fails.
+  sent.length = 0
+  source = make()
+  source.update(at([{ ...check, checking: true, availability: null }, claude]))
+  await source.select('default', 'user')
+  source.update(at([signedOut, claude]))
+  assert.deepEqual(sent, [{ kind: 'selectProvider', commandId: 'user', providerInstance: 'default' }])
+
+  // A primary that was ready once keeps the draft when a later check fails.
+  sent.length = 0
+  source = make()
+  source.update(at([check, claude]))
+  source.update(at([signedOut, claude]))
+  assert.deepEqual(sent, [])
+
+  // A folder the draft cannot use is not the provider's failure.
+  source = make()
+  source.update(at([{ ...signedOut, error: 'Choose an existing workspace directory: /gone' }, claude]))
+  assert.deepEqual(sent, [])
+})
+
+test('window focus rechecks only accounts that cannot start work, at most every ten seconds (GEN-245)', () => {
+  const sent = []
+  /** @type {() => void} */
+  let focus = () => undefined
+  let now = 1_000
+  let stopped = false
+  let id = 0
+  const source = new RealProviders(
+    async (command) => {
+      sent.push(command)
+      return partialWire({ accepted: true })
+    },
+    {
+      onFocus: (listener) => {
+        focus = listener
+        return () => {
+          stopped = true
+        }
+      },
+      now: () => now,
+      commandId: () => `focus-${++id}`
+    }
+  )
+  source.update(
+    partialWire({
+      providerProfiles: [],
+      providerChecks: [
+        check,
+        {
+          ...check,
+          provider: 'Claude',
+          providerInstance: 'claude',
+          availability: null,
+          error: 'Claude Code is not signed in; sign in from Settings → Providers and retry'
+        },
+        { ...check, provider: 'Antigravity', providerInstance: 'antigravity', checking: true, availability: null }
+      ]
+    })
+  )
+  focus()
+  focus()
+  assert.deepEqual(sent, [{ kind: 'recheckProvider', commandId: 'focus-1', providerInstance: 'claude' }])
+  now += 9_999
+  focus()
+  assert.equal(sent.length, 1)
+  now += 1
+  focus()
+  assert.equal(sent.length, 2)
+  // Once every account can start work, focus checks nothing.
+  source.update(partialWire({ providerProfiles: [], providerChecks: [check] }))
+  now += 60_000
+  focus()
+  assert.equal(sent.length, 2)
+  source.close()
+  assert.equal(stopped, true)
 })
 
 test('Claude Code missing from its search or its configured path shows as missing', () => {

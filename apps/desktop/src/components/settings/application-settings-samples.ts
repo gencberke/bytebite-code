@@ -5,6 +5,12 @@ export const applicationSettings = {
   followUpBehavior: 'queue',
   editor: 'system',
   defaultPermission: 'full-access',
+  permissionModes: {
+    provider: 'Codex: Accept edits · Claude: Manual',
+    'approval-required': 'Codex: Read only · Claude: Manual',
+    'auto-accept-edits': 'Codex: Accept edits · Claude: Accept edits',
+    'full-access': 'Codex: Full access · Claude: Full access'
+  },
   title: {
     selected: 'default:gpt-6-luna',
     choices: [

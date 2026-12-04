@@ -384,6 +384,7 @@ export const DOMAINS = [
     appTests: ['tests/app/real-provider-source.test.mjs', 'tests/app/provider-update-requests.test.mjs'],
     componentTests: [
       'apps/desktop/tests/provider-account-sign-in.test.tsx',
+      'apps/desktop/tests/provider-guidance.test.tsx',
       'apps/desktop/tests/provider-update-notices.test.tsx'
     ],
     toolingTests: [],

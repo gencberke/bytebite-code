@@ -18,6 +18,15 @@ records the selected instance; a follow-up uses
 the instance recorded with that Session and never silently substitutes another.
 If that instance is absent, history remains readable and the send is refused.
 
+The draft starts on the primary instance. As in T3 Code, until the user picks a
+provider, a draft whose primary check settles unusable (signed out, missing,
+failed or a blocked version) moves to the first ready instance in instance
+order: the desktop's provider source sends `SelectProvider` once, so the engine's
+draft stays the one truth and reuses that instance's cached check. A primary
+that is ready or still checking keeps the draft, a primary that was ready once
+keeps it for the window's life, and a failure caused by the chosen folder never
+moves it (GEN-245). A renderer reload starts this rule again.
+
 Descriptors expose the operations the application adapter implements. Codex
 declares continuation, interrupt, approvals, questions, steering and attachments.
 Steering additionally needs a live Turn in a supported mode. An operation

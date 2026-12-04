@@ -15,7 +15,13 @@ const actions = {
   onUpdate() {}
 }
 const managementActions = { ...actions, onSave: async () => ({}), onSignIn: async () => undefined, onCancelSignIn() {} }
-function page(instances: ProviderEntryView[], checksEnabled?: boolean, retryFailedCheck = false, accounts = false) {
+function page(
+  instances: ProviderEntryView[],
+  checksEnabled?: boolean,
+  retryFailedCheck = false,
+  accounts = false,
+  onSignIn: (id: string) => Promise<string | undefined> = managementActions.onSignIn
+) {
   return (
     <div className="h-150">
       <SettingsPage pageId="providers" pages={['providers']} onPageChange={() => {}} onClose={() => {}}>
@@ -23,7 +29,7 @@ function page(instances: ProviderEntryView[], checksEnabled?: boolean, retryFail
           instances={instances}
           namedProfiles={accounts || undefined}
           {...managementActions}
-          onSignIn={accounts ? managementActions.onSignIn : undefined}
+          onSignIn={accounts ? onSignIn : undefined}
           onRetryCheck={retryFailedCheck ? actions.onCheck : undefined}
           updateChecks={checksEnabled === undefined ? undefined : { enabled: checksEnabled, onChange: () => undefined }}
         />
@@ -135,6 +141,18 @@ export const signingIn = defineFixture({
       undefined,
       false,
       true
+    )
+})
+/** GEN-245: the engine refused the row's Sign in; press Sign in to see its reason. Pending owner review. */
+export const signInRefused = defineFixture({
+  width: 1100,
+  render: () =>
+    page(
+      [providerEntries[0]!, workAccount],
+      undefined,
+      false,
+      true,
+      async () => 'Provider sign-in is unavailable while Claude Code updates.'
     )
 })
 export const signInFailed = defineFixture({

@@ -1,0 +1,329 @@
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import test, { type TestContext } from 'node:test'
+import { JSDOM } from 'jsdom'
+import type { ReactNode } from 'react'
+import type { ProviderEntryView } from '../src/components/settings/provider-management-view'
+import type { ProviderInstance, ProviderState } from '../src/app-source/provider-source'
+import type { OnboardingAgentView } from '../src/components/onboarding/onboarding-view'
+
+// Vite serves the provider marks' SVG files as URLs; here they are empty ones.
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
+})
+
+// GEN-245: every provider dead end leads somewhere. An open Session says its account cannot start
+// work, launch and first-run errors open Settings, a refused row Sign in says why, the first run
+// says when finishing was not saved, and web links leave for the browser. Real components.
+async function withDom(t: TestContext, run: (window: JSDOM['window']) => Promise<void>) {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'http://localhost/',
+    pretendToBeVisual: true
+  })
+  const window = dom.window
+  const names = [
+    'window',
+    'document',
+    'navigator',
+    'Node',
+    'Element',
+    'HTMLElement',
+    'HTMLButtonElement',
+    'SVGElement',
+    'Document',
+    'DocumentFragment',
+    'ShadowRoot',
+    'MutationObserver',
+    'NodeFilter',
+    'KeyboardEvent',
+    'MouseEvent',
+    'PointerEvent',
+    'Event',
+    'CustomEvent',
+    'FocusEvent',
+    'DOMRect',
+    'getComputedStyle',
+    'requestAnimationFrame',
+    'cancelAnimationFrame'
+  ] as const
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  const define = (name: string, value: unknown) => {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  for (const name of names) define(name, (window as unknown as Record<string, unknown>)[name])
+  define(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  )
+  define('IS_REACT_ACT_ENVIRONMENT', true)
+  try {
+    await run(window)
+  } finally {
+    t.mock.timers.reset()
+    window.close()
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+}
+
+const frame = () => new Promise((resolve) => setTimeout(resolve, 30))
+const button = (root: ParentNode, text: string) =>
+  [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === text)
+
+
+
+async function mount(node: ReactNode) {
+  const React = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const root = createRoot(document.body.appendChild(document.createElement('div')))
+  await React.act(async () => root.render(<TooltipProvider>{node}</TooltipProvider>))
+  return {
+    act: React.act,
+    rerender: (next: ReactNode) =>
+      React.act(async () => root.render(<TooltipProvider>{next}</TooltipProvider>)),
+    unmount: () => React.act(async () => root.unmount())
+  }
+}
+
+const claude: ProviderInstance = {
+  id: 'claude',
+  provider: 'Claude',
+  name: 'Default',
+  command: 'claude',
+  configDirectory: '',
+  canCheck: true,
+  status: 'signed-out',
+  version: '2.1.311',
+  models: [],
+  catalogStale: false,
+  reason: 'Claude Code is not signed in; sign in from Settings → Providers and retry',
+  capabilities: { steer: false, questions: true, plan: true }
+}
+
+test('an open Session whose account is signed out says so above the composer and opens Settings', async (t) => {
+  await withDom(t, async () => {
+    const { providerTarget, versionNoticeOf } = await import('../src/screens/provider-target')
+    type Controller = Parameters<typeof providerTarget>[0]
+    type Session = NonNullable<Parameters<typeof providerTarget>[3]>
+    const controller = { source: { providers: {} } } as unknown as Controller
+    const session = { providerInstance: 'claude', provider: 'Claude' } as unknown as Session
+    const opened: string[] = []
+    const dismissed = new Set<string>()
+    const warnings = {
+      dismissed,
+      dismiss: (key: string) => dismissed.add(key),
+      updateRequests: {} as never,
+      openProviderSettings: (returnTo: string) => opened.push(returnTo)
+    }
+    const state = (instance: ProviderInstance): ProviderState => ({ selectedId: 'default', instances: [instance] })
+    const notice = (instance: ProviderInstance, selected?: string) =>
+      versionNoticeOf(controller, providerTarget(controller, state(instance), selected, session, null), warnings)
+
+    const ui = await mount(notice(claude, 's1'))
+    try {
+      const shown = document.querySelector('[data-slot="provider-status-notice"]')!
+      assert.ok(shown, 'the notice shows for the open Session')
+      assert.match(shown.textContent!, /Claude is not signed in/)
+      assert.match(shown.textContent!, /sign in from Settings → Providers/)
+      await ui.act(async () => button(shown, 'Open Settings')!.click())
+      assert.deepEqual(opened, ['[data-slot="provider-status-notice"] button:first-child'])
+      await ui.act(async () => button(shown, 'Dismiss')!.click())
+      await ui.rerender(notice(claude, 's1'))
+      assert.equal(document.querySelector('[data-slot="provider-status-notice"]'), null, 'dismissed')
+      // The same account failing for another reason shows again.
+      await ui.rerender(notice({ ...claude, status: 'missing', reason: 'Claude Code is not available in PATH.' }, 's1'))
+      assert.match(document.body.textContent!, /Claude is not installed/)
+
+      // A ready account, or the New session draft (which has its own setup notice), shows nothing.
+      await ui.rerender(notice({ ...claude, status: 'ready', reason: null }, 's1'))
+      assert.equal(document.querySelector('[data-slot="provider-status-notice"]'), null)
+      await ui.rerender(notice({ ...claude, id: 'default' }))
+      assert.equal(document.querySelector('[data-slot="provider-status-notice"]'), null)
+    } finally {
+      await ui.unmount()
+    }
+  })
+})
+
+test('the launch error opens Settings when it is given the way there', async (t) => {
+  await withDom(t, async () => {
+    // The tests compile JSX to React.createElement.
+    const React = await import('react')
+    const { LaunchConnectionNotice } = await import('../src/components/new-session/launch-connection')
+    const opened: string[] = []
+    const error = 'Codex is not signed in. Sign in from Settings → Providers, then retry setup.'
+    const ui = await mount(
+      <LaunchConnectionNotice
+        provider="Codex"
+        checking={false}
+        error={error}
+        onRefresh={() => undefined}
+        onOpenSettings={() => opened.push('settings')}
+      />
+    )
+    try {
+      await ui.act(async () => button(document, 'Open Settings')!.click())
+      assert.deepEqual(opened, ['settings'])
+      await ui.rerender(<LaunchConnectionNotice provider="Codex" checking={false} error={error} onRefresh={() => undefined} />)
+      assert.equal(button(document, 'Open Settings'), undefined)
+    } finally {
+      await ui.unmount()
+    }
+  })
+})
+
+test('a row Sign in the engine refuses says why on that row', async (t) => {
+  await withDom(t, async () => {
+    // The tests compile JSX to React.createElement.
+    const React = await import('react')
+    const { ProviderManagement } = await import('../src/components/settings/provider-management')
+    const refusal = 'Provider sign-in is unavailable while Claude Code updates.'
+    let answer: string | undefined = refusal
+    const account: ProviderEntryView = {
+      id: 'work',
+      provider: 'Claude',
+      name: 'Work',
+      command: 'claude',
+      configDirectory: '/data/providers/p1',
+      mark: { name: 'Claude', mark: 'claude' },
+      profile: { id: 'p1', revision: '1', executablePath: null },
+      status: 'signed-out',
+      catalog: [],
+      catalogStale: false,
+      identityLocked: false,
+      capabilities: ''
+    }
+    const ui = await mount(
+      <ProviderManagement namedProfiles instances={[account]} onCheck={() => undefined} onSignIn={async () => answer} />
+    )
+    try {
+      const row = () => document.querySelector('[data-provider-instance="work"]')!
+      await ui.act(async () => button(row(), 'Sign in')!.click())
+      await ui.act(frame)
+      assert.equal(row().querySelector('[role="alert"]')?.textContent, refusal)
+      // Trying again clears the old reason; an accepted sign-in leaves none.
+      answer = undefined
+      await ui.act(async () => button(row(), 'Sign in')!.click())
+      await ui.act(frame)
+      assert.equal(row().querySelector('[role="alert"]'), null)
+    } finally {
+      await ui.unmount()
+    }
+  })
+})
+
+test('the first run continues once an agent is ready and says when finishing was not saved', async (t) => {
+  await withDom(t, async () => {
+    // The tests compile JSX to React.createElement.
+    const React = await import('react')
+    const { Onboarding } = await import('../src/components/onboarding/onboarding')
+    const codex = { id: 'codex', provider: { name: 'Codex', mark: 'codex' as const } }
+    const agents: OnboardingAgentView[] = [
+      { ...codex, status: 'ready', version: '0.167.0' },
+      { id: 'claude', provider: { name: 'Claude Code', mark: 'claude' as const }, status: 'checking' }
+    ]
+    const finishes: (string | undefined)[] = []
+    let result: string | undefined = 'History write failed: disk I/O error'
+    const onboarding = (list: OnboardingAgentView[], step: 'agents' | 'basics') => (
+      <Onboarding
+        key={step}
+        initialStep={step}
+        agents={list}
+        basics={{ theme: 'system', palette: 'neutral', editor: 'system' }}
+        onCheckAgain={() => undefined}
+        onBasicsChange={() => undefined}
+        onFinish={async (then) => {
+          finishes.push(then)
+          return result
+        }}
+      />
+    )
+    const ui = await mount(onboarding(agents, 'agents'))
+    try {
+      // Another agent's check still runs; the ready one is enough to continue.
+      assert.equal(button(document, 'Continue')!.disabled, false)
+
+      // A signed-out agent offers Settings, which finishes the first run into Providers.
+      await ui.rerender(
+        onboarding([{ ...codex, status: 'signed-out', reason: 'Codex is not signed in.', command: 'codex login' }], 'agents')
+      )
+      await ui.act(async () => button(document, 'Open Settings')!.click())
+      await ui.act(frame)
+      assert.deepEqual(finishes, ['provider-settings'])
+      assert.match(document.querySelector('[role="alert"]')!.textContent!, /Could not save that setup is finished\. History write failed/)
+
+      await ui.rerender(onboarding(agents, 'basics'))
+      await ui.act(async () => button(document, 'Start using ByteBite Code')!.click())
+      await ui.act(frame)
+      assert.match(document.querySelector('[role="alert"]')!.textContent!, /disk I\/O error/)
+      assert.ok(document.querySelector('[data-slot="onboarding"]'), 'the first run stays')
+      result = undefined
+      await ui.act(async () => button(document, 'Start using ByteBite Code')!.click())
+      await ui.act(frame)
+      assert.deepEqual(finishes, ['provider-settings', undefined, undefined])
+      assert.equal(document.querySelector('[role="alert"]'), null)
+    } finally {
+      await ui.unmount()
+    }
+  })
+})
+
+test('finishing the first run waits for its save and keeps a refusal', async () => {
+  const { RealFirstRun } = await import('../src/real-source/first-run-source')
+  let accepted = false
+  const run = new RealFirstRun(
+    async () => ({
+      commandId: 'c',
+      accepted,
+      sessionId: null,
+      turnId: null,
+      projectId: null,
+      error: accepted ? null : 'Settings storage is read-only.'
+    }),
+    () => 'c'
+  )
+  run.snapshot({ sequence: 1, settings: [] } as never)
+  assert.equal(await run.complete('provider-settings'), 'Settings storage is read-only.')
+  assert.equal(run.read(), false, 'the first run stays')
+  assert.equal(run.readEntry(), undefined)
+  accepted = true
+  assert.equal(await run.complete('provider-settings'), undefined)
+  assert.equal(run.read(), true)
+  assert.equal(run.readEntry(), 'provider-settings')
+})
+
+test('web links that ask for a new window open in the system browser', async (t) => {
+  await withDom(t, async (window) => {
+    const { openWebLinksInBrowser } = await import('../src/real-source/external-links')
+    const opened: string[] = []
+    const stop = openWebLinksInBrowser(document, async (url) => opened.push(url))
+    document.body.innerHTML = `
+      <a id="sign-in" href="https://auth.example.com/oauth?state=1" target="_blank"><span>Open sign-in page</span></a>
+      <a id="same" href="https://example.com/">same window</a>
+      <a id="file" href="file:///etc/hosts" target="_blank">file</a>`
+    const click = (id: string) => {
+      const event = new window.MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+      document.querySelector(`#${id}`)!.firstChild!.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    assert.equal(click('sign-in'), true)
+    assert.deepEqual(opened, ['https://auth.example.com/oauth?state=1'])
+    assert.equal(click('same'), false)
+    assert.equal(click('file'), false)
+    assert.equal(opened.length, 1)
+    stop()
+    click('sign-in')
+    assert.equal(opened.length, 1, 'stopped')
+  })
+})

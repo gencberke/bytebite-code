@@ -5,32 +5,20 @@ import { useState } from 'react'
 import { SettingsPage } from './settings-page'
 import { UsagePage } from '@/components/usage/usage-page'
 import { readyPanel, sampleLimits } from '@/components/usage/usage-samples'
-import { providerInstances } from './settings-samples'
 import {
   AppearanceSettings,
-  GeneralSettings,
   NotificationSettings,
-  ProviderSettings,
-  type GeneralSettingsValue,
   type AppearanceSettingsValue,
   type NotificationSettingsValue,
   SessionViewSettings
 } from './settings-sections'
 import type { SettingsPageId } from './settings-view'
 
-export function SettingsDemo({
-  pageId: initialPage = 'general',
-  checking = false
-}: {
-  pageId?: SettingsPageId
-  checking?: boolean
-}) {
+/** General and Providers have their own fixtures on the connected composites; this demo shows the rest. */
+const demoPages: SettingsPageId[] = ['appearance', 'session-view', 'notifications', 'usage']
+
+export function SettingsDemo({ pageId: initialPage = 'appearance' }: { pageId?: SettingsPageId }) {
   const [pageId, setPageId] = useState(initialPage)
-  const [general, setGeneral] = useState<GeneralSettingsValue>({
-    sidebarView: 'projects',
-    keepRunning: true,
-    autoContinue: false
-  })
   const [appearance, setAppearance] = useState<AppearanceSettingsValue>({
     theme: 'system',
     palette: 'neutral',
@@ -49,15 +37,11 @@ export function SettingsDemo({
   })
 
   return (
-    <SettingsPage pageId={pageId} onPageChange={setPageId} onClose={() => undefined}>
-      {pageId === 'general' ? <GeneralSettings value={general} onValueChange={setGeneral} /> : null}
+    <SettingsPage pageId={pageId} pages={demoPages} onPageChange={setPageId} onClose={() => undefined}>
       {pageId === 'appearance' ? <AppearanceSettings value={appearance} onValueChange={setAppearance} /> : null}
       {pageId === 'session-view' ? <SessionViewSettings detail={detail} onDetailChange={setDetail} /> : null}
       {pageId === 'notifications' ? (
         <NotificationSettings value={notifications} onValueChange={setNotifications} />
-      ) : null}
-      {pageId === 'providers' ? (
-        <ProviderSettings instances={providerInstances} checking={checking} onRefresh={() => undefined} />
       ) : null}
       {pageId === 'usage' ? (
         <UsagePage

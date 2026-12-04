@@ -14,6 +14,7 @@ import {
   RuntimeRecoveryNotice,
   StorageErrorNotice,
   TurnOutcomeNotice,
+  ProviderStatusNotice,
   ProviderVersionNotice
 } from './state-notices'
 import { SessionTurn } from './session-turn'
@@ -133,6 +134,28 @@ export const providerVersionWarning = defineFixture({
         provider="Codex"
         compatibility="unsupported"
         message="Codex 0.166.0 is outside the supported range. Install Codex 0.167.0 or newer."
+        onOpenSettings={() => {}}
+        onDismiss={() => {}}
+      />
+    </ChatFrame>
+  )
+})
+
+/** GEN-245: the open Session's account is signed out or missing; pending owner review. */
+export const providerStatus = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <ProviderStatusNotice
+        provider="Claude"
+        status="signed-out"
+        message="Claude Code is not signed in; sign in from Settings → Providers and retry"
+        onOpenSettings={() => {}}
+        onDismiss={() => {}}
+      />
+      <ProviderStatusNotice
+        provider="Codex"
+        status="missing"
+        message="Codex is not available in PATH. Install Codex and retry setup."
         onOpenSettings={() => {}}
         onDismiss={() => {}}
       />

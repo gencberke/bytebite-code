@@ -53,7 +53,7 @@ function OnboardingScreen({ controller }: { controller: SessionController }) {
         basics={basics}
         onCheckAgain={checkAgain}
         onBasicsChange={changeBasics}
-        onFinish={() => controller.source.firstRun?.complete()}
+        onFinish={(then) => controller.source.firstRun?.complete(then)}
       />
     </div>
   )

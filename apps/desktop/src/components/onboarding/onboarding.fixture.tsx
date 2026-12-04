@@ -16,11 +16,14 @@ import type { OnboardingAgentView, OnboardingStep } from './onboarding-view'
 function OnboardingFixture({
   step: initialStep,
   agents: initialAgents = agentsReady,
-  basics: initialBasics = defaultBasics
+  basics: initialBasics = defaultBasics,
+  saveError
 }: {
   step: OnboardingStep
   agents?: OnboardingAgentView[]
   basics?: OnboardingBasicsValue
+  /** Finishing cannot be saved, with this reason (GEN-245). */
+  saveError?: string
 }) {
   // Finishing starts the walk over, as a fresh first run.
   const [run, setRun] = useState(0)
@@ -38,7 +41,11 @@ function OnboardingFixture({
           setTimeout(() => setAgents(agentsReady), 1200)
         }}
         onBasicsChange={setBasics}
-        onFinish={() => setRun(run + 1)}
+        onFinish={async () => {
+          if (saveError) return saveError
+          setRun(run + 1)
+          return undefined
+        }}
       />
     </div>
   )
@@ -63,3 +70,9 @@ export const agentsNeedsUpdate = defineFixture({
   render: () => <OnboardingFixture step="agents" agents={agentsIncompatible} />
 })
 export const basics = defineFixture({ width: 1100, render: () => <OnboardingFixture step="basics" /> })
+
+/** GEN-245: finishing could not be saved; the first run stays and says why. Pending owner review. */
+export const basicsSaveFailed = defineFixture({
+  width: 1100,
+  render: () => <OnboardingFixture step="basics" saveError="History write failed: disk I/O error" />
+})

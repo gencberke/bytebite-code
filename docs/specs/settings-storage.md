@@ -148,7 +148,9 @@ or enforce that restriction on arbitrary values.
   chosen in the draft stays. Saved Sessions keep their own modes. Settings →
   General → Sessions shows one Default permissions select (Each provider's
   default, Supervised, Accept edits, Full access); Each provider's default
-  clears the key. It autosaves like the other General settings. No secrets.
+  clears the key. Under it one line names the mode each provider kind starts in
+  for the current choice, from its catalog ("Codex: Read only · Claude:
+  Manual"), and Full access adds a short caution (GEN-245). It autosaves like the other General settings. No secrets.
 
 - `general.followUpBehavior`: what Enter does while a Turn works, `"queue"` or
   `"steer"`; Mod+Enter does the other for one message

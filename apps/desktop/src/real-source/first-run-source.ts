@@ -1,4 +1,4 @@
-import type { FirstRunSource } from '../app-source/first-run-source.ts'
+import type { FirstRunEntry, FirstRunSource } from '../app-source/first-run-source.ts'
 import type { Command, CommandReceipt, SettingsSnapshot } from '../generated/contracts'
 
 /** The settings key that records a finished first run. */
@@ -19,6 +19,7 @@ function skippedForAcceptance() {
 /** The first-run flag in the engine's settings store, fed by the settings store. */
 export class RealFirstRun implements FirstRunSource {
   private completed: boolean | undefined
+  private entry: FirstRunEntry | undefined
   private sequence = 0
   private readonly listeners = new Set<() => void>()
   private readonly submit: (command: Command) => Promise<CommandReceipt>
@@ -50,13 +51,27 @@ export class RealFirstRun implements FirstRunSource {
     return () => this.listeners.delete(listener)
   }
 
-  complete() {
-    this.set(true)
-    void this.submit({
-      kind: 'saveSetting',
-      commandId: this.commandId(),
-      setting: { key: firstRunKey, value: true }
-    }).catch(() => undefined)
+  async complete(then?: FirstRunEntry) {
+    let error: string | undefined
+    try {
+      const receipt = await this.submit({
+        kind: 'saveSetting',
+        commandId: this.commandId(),
+        setting: { key: firstRunKey, value: true }
+      })
+      if (!receipt.accepted) error = receipt.error ?? 'The setting was not saved.'
+    } catch (failure) {
+      error = failure instanceof Error ? failure.message : String(failure)
+    }
+    if (error) return error
+    // The app opens on the chosen page only once the finished first run is saved.
+    this.entry = then
+    if (!this.completed) this.set(true)
+    return undefined
+  }
+
+  readEntry() {
+    return this.entry
   }
 
   private set(completed: boolean) {

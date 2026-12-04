@@ -93,11 +93,23 @@ function instance(id: string, check?: ProviderCheck, profile?: ProviderProfile):
     signIn: check?.signIn ?? undefined,
     runtimeModes: check?.workModeCatalog
       ? {
-          modes: check.workModeCatalog.runtimeModes.map(({ id, label }) => ({ id, label })),
+          modes: check.workModeCatalog.runtimeModes.map(({ id, label, level }) => ({ id, label, level })),
           defaultId: check.workModeCatalog.defaultModes.runtimeMode
         }
       : undefined
   }
+}
+
+/** Window focus rechecks accounts that cannot start work at most this often (GEN-245). */
+export const focusRecheckFloorMs = 10_000
+/** A check that ended here may change once the user acts outside the app: signs in, installs, updates. */
+const actionable = new Set<ProviderStatus>(['missing', 'signed-out', 'failed', 'incompatible'])
+
+type Options = {
+  /** Window focus; a headless source has no window to watch. */
+  onFocus?: (listener: () => void) => () => void
+  now?: () => number
+  commandId?: () => string
 }
 
 /** Registered instances and the selected draft come only from engine snapshots. */
@@ -109,9 +121,34 @@ export class RealProviders implements ProviderSource {
   private listeners = new Set<() => void>()
   private closed = false
   private submit: Submit
+  private readonly now: () => number
+  private readonly commandId: () => string
+  private readonly stopFocus?: () => void
+  private focusRecheckAt?: number
+  /**
+   * The first-run draft's instance (the engine's primary) while the draft may still move off it:
+   * cleared once the user picks a provider, the primary is usable, or the move is sent.
+   */
+  private fallbackFrom?: string | null
 
-  constructor(submit: Submit) {
+  constructor(submit: Submit, { onFocus, now = Date.now, commandId = () => crypto.randomUUID() }: Options = {}) {
     this.submit = submit
+    this.now = now
+    this.commandId = commandId
+    this.stopFocus = onFocus?.(() => this.recheckOnFocus())
+  }
+  /**
+   * Someone who signed in or installed from a terminal comes back to the window: check again the
+   * accounts that could not start work, once per burst of focus and at most every ten seconds.
+   */
+  private recheckOnFocus() {
+    if (this.closed) return
+    const now = this.now()
+    if (this.focusRecheckAt !== undefined && now - this.focusRecheckAt < focusRecheckFloorMs) return
+    const stale = this.state.instances.filter((entry) => entry.canCheck && actionable.has(entry.status))
+    if (!stale.length) return
+    this.focusRecheckAt = now
+    for (const entry of stale) void this.recheck(entry.id, this.commandId()).catch(() => undefined)
   }
   read = () => this.state
   subscribe = (listener: () => void) => {
@@ -143,6 +180,33 @@ export class RealProviders implements ProviderSource {
     })
     this.state = { selectedId, instances, updates: snapshot.providerUpdates, usageLimits: snapshot.usageLimits }
     this.publish()
+    if (snapshot.draft) this.fallBackFromUnusablePrimary()
+  }
+  /**
+   * T3 Code's first-run choice (D-50, GEN-245): until the user picks a provider, a draft on the
+   * primary instance moves to the first ready instance once the primary's own check has settled
+   * unusable. A primary that is checking or was ready once keeps the draft. The engine's draft
+   * stays the one truth; this sends the same SelectProvider a user's pick sends, once.
+   */
+  private fallBackFromUnusablePrimary() {
+    if (this.fallbackFrom === undefined) this.fallbackFrom = this.state.selectedId
+    const primary = this.fallbackFrom
+    if (primary === null || this.state.selectedId !== primary) return
+    const current = this.state.instances.find((entry) => entry.id === primary)
+    if (!current || current.status === 'ready' || current.status === 'unsupported') {
+      if (current) this.fallbackFrom = null
+      return
+    }
+    // A folder the draft cannot use is fixed where it is chosen, not by another provider.
+    if (!actionable.has(current.status) || current.reason?.startsWith('Choose an existing workspace directory')) return
+    const ready = this.state.instances.find(
+      (entry) => entry.id !== primary && entry.status === 'ready' && !entry.catalogStale
+    )
+    if (!ready) return
+    this.fallbackFrom = null
+    void this.submit({ kind: 'selectProvider', commandId: this.commandId(), providerInstance: ready.id }).catch(
+      () => undefined
+    )
   }
   updateMaintenance(updates: ProviderUpdates) {
     if (this.closed || updates === this.state.updates) return
@@ -198,6 +262,8 @@ export class RealProviders implements ProviderSource {
   async select(instanceId: string, commandId: string) {
     if (this.closed || !this.state.instances.some((entry) => entry.id === instanceId))
       return this.refused(commandId, 'Provider instance is unavailable.')
+    // The user's own pick is never overridden by the first-run fallback.
+    this.fallbackFrom = null
     return this.submit({ kind: 'selectProvider', commandId, providerInstance: instanceId })
   }
   async create(input: ProviderInput, commandId: string) {
@@ -252,6 +318,7 @@ export class RealProviders implements ProviderSource {
   }
   close() {
     this.closed = true
+    this.stopFocus?.()
     this.listeners.clear()
   }
 }

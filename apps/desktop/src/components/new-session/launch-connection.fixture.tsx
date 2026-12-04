@@ -4,7 +4,13 @@ import { LaunchConnectionNotice } from './launch-connection'
 function SetupFixture({ checking = false, error }: { checking?: boolean; error?: string }) {
   return (
     <div className="bg-chat-canvas p-4">
-      <LaunchConnectionNotice provider="Codex" checking={checking} error={error} onRefresh={() => {}} />
+      <LaunchConnectionNotice
+        provider="Codex"
+        checking={checking}
+        error={error}
+        onRefresh={() => {}}
+        onOpenSettings={() => {}}
+      />
     </div>
   )
 }
@@ -18,7 +24,10 @@ export const missingCli = defineFixture({
   render: () => <SetupFixture error="Codex is not available. Install Codex and retry setup." />
 })
 
-/** Codex is installed but signed out, in the engine's words. Owner approved (2026-11-20, GEN-130). */
+/**
+ * Codex is installed but signed out, in the engine's words. Owner approved (2026-11-20, GEN-130);
+ * Open Settings added with GEN-245, pending owner review.
+ */
 export const signedOut = defineFixture({
   width: 680,
   render: () => <SetupFixture error="Codex is not signed in. Sign in from Settings → Providers, then retry setup." />

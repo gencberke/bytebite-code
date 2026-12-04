@@ -22,8 +22,11 @@ type OnboardingProps = {
   basics: OnboardingBasicsValue
   onCheckAgain: () => void
   onBasicsChange: (value: OnboardingBasicsValue) => void
-  /** Leaves the first run for the app, on its New session canvas. */
-  onFinish: () => void
+  /**
+   * Leaves the first run for the app, on its New session canvas or in Settings → Providers. Resolves
+   * to the reason when finishing could not be saved; the first run stays and says so.
+   */
+  onFinish: (then?: 'provider-settings') => Promise<string | undefined> | void
 }
 
 /**
@@ -40,9 +43,20 @@ export function Onboarding({
   onFinish
 }: OnboardingProps) {
   const [step, setStep] = useState(initialStep)
+  const [finishing, setFinishing] = useState(false)
+  const [finishError, setFinishError] = useState<string>()
   const index = onboardingSteps.indexOf(step)
   const back = () => setStep(onboardingSteps[index - 1] ?? 'welcome')
   const next = () => setStep(onboardingSteps[index + 1] ?? 'basics')
+  const finish = async (then?: 'provider-settings') => {
+    if (finishing) return
+    setFinishing(true)
+    setFinishError(undefined)
+    const error = await onFinish(then)
+    setFinishing(false)
+    if (error) setFinishError(error)
+  }
+  const notice = finishError ? <FinishError error={finishError} /> : undefined
   return (
     <div data-slot="onboarding" className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground">
       <header data-tauri-drag-region className="flex h-bar shrink-0 items-center px-2">
@@ -54,9 +68,23 @@ export function Onboarding({
           {step === 'welcome' ? (
             <WelcomeStep onStart={next} />
           ) : step === 'agents' ? (
-            <AgentsStep agents={agents} onCheckAgain={onCheckAgain} onBack={back} onContinue={next} />
+            <AgentsStep
+              agents={agents}
+              notice={notice}
+              onCheckAgain={onCheckAgain}
+              onBack={back}
+              onContinue={next}
+              onOpenSettings={finishing ? undefined : () => void finish('provider-settings')}
+            />
           ) : (
-            <BasicsStep value={basics} onValueChange={onBasicsChange} onBack={back} onFinish={onFinish} />
+            <BasicsStep
+              value={basics}
+              notice={notice}
+              finishing={finishing}
+              onValueChange={onBasicsChange}
+              onBack={back}
+              onFinish={() => void finish()}
+            />
           )}
         </main>
       </div>
@@ -86,19 +114,32 @@ function WelcomeStep({ onStart }: { onStart: () => void }) {
   )
 }
 
+/** Finishing could not be saved: the reason, in a row error's words and mark (GEN-245). */
+function FinishError({ error }: { error: string }) {
+  return (
+    <p role="alert" className="flex items-start gap-1.5 px-4 text-xs text-foreground">
+      <ExclamationMarkCircleIcon className="mt-px size-3.5 shrink-0 text-destructive" />
+      Could not save that setup is finished. {error}
+    </p>
+  )
+}
+
 /** The page of a step after the welcome: its heading, its content and the way back and on. */
 function StepPage({
   step,
   title,
   description,
   children,
-  actions
+  actions,
+  notice
 }: {
   step: OnboardingStep
   title: string
   description: string
   children: ReactNode
   actions: ReactNode
+  /** Why the last way on failed, above the way back and on. */
+  notice?: ReactNode
 }) {
   return (
     <div className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center gap-6 px-6 py-12">
@@ -107,6 +148,7 @@ function StepPage({
         <p className="text-sm text-muted-foreground">{description}</p>
       </div>
       <div className="flex flex-col gap-6">{children}</div>
+      {notice}
       <footer className="flex items-center gap-2 px-4 pt-2">
         <StepDots step={step} />
         <div className="flex-1" />
@@ -118,20 +160,26 @@ function StepPage({
 
 function AgentsStep({
   agents,
+  notice,
   onCheckAgain,
   onBack,
-  onContinue
+  onContinue,
+  onOpenSettings
 }: {
   agents: OnboardingAgentView[]
+  notice?: ReactNode
   onCheckAgain: () => void
   onBack: () => void
   onContinue: () => void
+  /** Finishes the first run into Settings → Providers, where an account signs in from the app. */
+  onOpenSettings?: () => void
 }) {
   const checking = agents.some((agent) => agent.status === 'checking')
   const ready = agents.some(agentCanStart)
   return (
     <StepPage
       step="agents"
+      notice={notice}
       title="Set up your agents"
       description="ByteBite Code works with the coding agents installed and signed in on this Mac. One is enough to start."
       actions={
@@ -154,7 +202,11 @@ function AgentsStep({
       <section aria-label="Agents" className="flex flex-col gap-3">
         <ul className="surface-inset flex flex-col py-1">
           {agents.map((agent) => (
-            <AgentRow key={agent.id} agent={agent} />
+            <AgentRow
+              key={agent.id}
+              agent={agent}
+              onOpenSettings={agent.status === 'signed-out' ? onOpenSettings : undefined}
+            />
           ))}
         </ul>
         <div className="flex items-center gap-3 px-4">
@@ -183,7 +235,7 @@ const agentStatus = {
   failed: { label: 'Check failed', icon: XCircleIcon, className: 'text-destructive' }
 } as const
 
-function AgentRow({ agent }: { agent: OnboardingAgentView }) {
+function AgentRow({ agent, onOpenSettings }: { agent: OnboardingAgentView; onOpenSettings?: () => void }) {
   const status = agentStatus[agent.status]
   const Icon = status.icon
   const detail =
@@ -211,6 +263,11 @@ function AgentRow({ agent }: { agent: OnboardingAgentView }) {
             <CopyButton text={agent.command} label={`Copy the ${agent.provider.name} command`} />
           </div>
         ) : null}
+        {onOpenSettings ? (
+          <Button variant="outline" size="xs" className="w-fit" onClick={onOpenSettings}>
+            Open Settings
+          </Button>
+        ) : null}
       </div>
     </li>
   )
@@ -235,11 +292,15 @@ const editorChoices: ChoiceView<EditorSetting>[] = [
 
 function BasicsStep({
   value,
+  notice,
+  finishing,
   onValueChange,
   onBack,
   onFinish
 }: {
   value: OnboardingBasicsValue
+  notice?: ReactNode
+  finishing: boolean
   onValueChange: (value: OnboardingBasicsValue) => void
   onBack: () => void
   onFinish: () => void
@@ -247,6 +308,7 @@ function BasicsStep({
   return (
     <StepPage
       step="basics"
+      notice={notice}
       title="Make it yours"
       description="A few basics to start with. Everything here stays in Settings."
       actions={
@@ -254,9 +316,9 @@ function BasicsStep({
           <Button variant="ghost" onClick={onBack}>
             Back
           </Button>
-          <Button onClick={onFinish}>
+          <Button onClick={onFinish} disabled={finishing}>
             Start using ByteBite Code
-            <ArrowRightIcon />
+            {finishing ? <Spinner /> : <ArrowRightIcon />}
           </Button>
         </>
       }
@@ -280,7 +342,7 @@ function BasicsStep({
         </SettingsRow>
       </SettingsGroup>
       <SettingsGroup title="Editor">
-        <SettingsRow label="Editor" description="Used when opening workspace files in an editor.">
+        <SettingsRow label="Preferred editor" description="Used when opening workspace files in an editor.">
           <SettingsChoice
             label="Preferred editor"
             value={value.editor}

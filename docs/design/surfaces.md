@@ -47,7 +47,25 @@ settings store and opens the New session canvas; it never shows again. The
 owner approved the design on 2026-11-21
 ([GEN-82](https://linear.app/gencberke/issue/GEN-82)).
 
+Pending owner review ([GEN-245](https://linear.app/gencberke/issue/GEN-245)):
+Continue stays enabled while other agents are still checking once one is
+ready. A signed-out agent's row adds Open Settings, which finishes the first
+run into Settings → Providers, where the account signs in from the app. The
+window leaves the first run only once finishing is saved; a failed save stays on
+the step with its reason in a row error's line and the same button tries again
+(`onboarding/onboarding:basicsSaveFailed`). The editor row reads Preferred
+editor, as its control does.
+
 ## Conversation and Requests
+
+Pending owner review ([GEN-245](https://linear.app/gencberke/issue/GEN-245)):
+when an open Session's provider account is signed out, missing or failing its
+check, a warning above the composer says so in the provider version notice's
+place and recipe (after T3 Code's provider status banner), with the check's own
+reason, Open Settings (Settings → Providers) and Dismiss
+(`session-timeline/plans-and-notices:providerStatus`). The New session draft's
+setup error adds Open Settings beside Check when the provider itself failed
+(`new-session/launch-connection:signedOut`).
 
 Selecting a background task in Session details loads its Turn when it is outside
 the current history window. The conversation holds that position and focuses
@@ -226,6 +244,18 @@ expand the implementation scope above.
   Folded/Open. Notifications has a master switch plus Work completes/Input is
   needed, disabled while the master is off. Provider rows show each instance's
   mark, command, readiness/version or missing/sign-in hint, and Check again.
+  The compact `settings:providers` and `settings:general` fixtures retired with
+  their unused sections (GEN-245); `settings/provider-management` and
+  `settings/application-settings:sidebarRows` carry those references.
+  Pending owner review (GEN-245): a page or group no longer repeats its own
+  title. Appearance and Providers show no group heading under the page title
+  (Providers keeps its description and actions), Transparency shows its one row
+  without a heading of the same name, and Editor's row reads Preferred editor.
+  Default permissions names, under the select, the mode each provider starts in
+  for the choice, from the provider's own catalog ("Codex: Read only · Claude:
+  Manual"), and Full access adds a caution in the warning text color.
+  A row's Sign in the engine refuses shows its reason on the row, as a failed
+  sign-in does (`settings/provider-management:signInRefused`).
 - Transparency is one choice for the whole window (D-59, amended by D-66): Off,
   40%, 60% or 80%, all drawn over the system's sidebar material
   (`NSVisualEffectView`; Liquid Glass was retired for GPU cost). It applies to

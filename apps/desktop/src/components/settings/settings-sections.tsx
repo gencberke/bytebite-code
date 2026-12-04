@@ -1,30 +1,18 @@
-import { ArrowRotateCwIcon, CheckCircleIcon, CircleDashedIcon, ExclamationMarkCircleIcon } from '@/components/ui/icons'
 import type { DetailLevel, TimelineDetail } from '@/components/session-timeline/timeline-detail'
-import { ProviderMark } from '@/components/session-list/provider-mark'
-import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
-import { cn } from '@/lib/class-names'
 import { shortcutLabel } from '@/lib/shortcuts'
 import { SettingsChoice, SettingsGroup, SettingsRow } from './settings-rows'
-import type { ChoiceView, ProviderStatusView } from './settings-view'
+import type { ChoiceView } from './settings-view'
 
 export type SidebarViewSetting = 'projects' | 'activity'
 
-export type GeneralSettingsValue = {
-  sidebarView: SidebarViewSetting
-  /** D-11. Its default waits on the spec. */
-  keepRunning: boolean
-  /** O10, answer 19: off by default; applies only where the provider can continue. */
-  autoContinue: boolean
-}
 
 const sidebarViewChoices: ChoiceView<SidebarViewSetting>[] = [
   { value: 'projects', label: 'Projects' },
   { value: 'activity', label: 'Activity' }
 ]
 
-export type SidebarSettingsValue = Pick<GeneralSettingsValue, 'sidebarView'>
+export type SidebarSettingsValue = { sidebarView: SidebarViewSetting }
 
 /** The sidebar's view (answer 12, activity-view.md). Activity's order is chosen from the view toggle's right-click. */
 export function SidebarSettingsGroup({
@@ -48,46 +36,6 @@ export function SidebarSettingsGroup({
         />
       </SettingsRow>
     </SettingsGroup>
-  )
-}
-
-/** The sidebar's view (answer 12), the window-close behavior (D-11) and restart continuation (O10). */
-export function GeneralSettings({
-  value,
-  onValueChange
-}: {
-  value: GeneralSettingsValue
-  onValueChange: (value: GeneralSettingsValue) => void
-}) {
-  return (
-    <>
-      <SidebarSettingsGroup
-        value={value}
-        onValueChange={(sidebar) => onValueChange({ ...value, ...sidebar })}
-      />
-      <SettingsGroup title="Sessions">
-        <SettingsRow
-          label="Keep sessions running when the window closes"
-          description="Running turns go on in the background and the sidebar shows their state when you return."
-        >
-          <Switch
-            aria-label="Keep sessions running when the window closes"
-            checked={value.keepRunning}
-            onCheckedChange={(keepRunning) => onValueChange({ ...value, keepRunning })}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Continue interrupted turns automatically"
-          description="After a restart, a turn that was cut off continues after a short countdown, when its provider allows it."
-        >
-          <Switch
-            aria-label="Continue interrupted turns automatically"
-            checked={value.autoContinue}
-            onCheckedChange={(autoContinue) => onValueChange({ ...value, autoContinue })}
-          />
-        </SettingsRow>
-      </SettingsGroup>
-    </>
   )
 }
 
@@ -169,7 +117,7 @@ export function AppearanceSettings({
 }) {
   return (
     <>
-      <SettingsGroup title="Appearance">
+      <SettingsGroup title="Appearance" showTitle={false}>
         <SettingsRow label="Theme">
           <SettingsChoice
             label="Theme"
@@ -235,7 +183,7 @@ export function AppearanceSettings({
           />
         </SettingsRow>
       </SettingsGroup>
-      <SettingsGroup title="Transparency">
+      <SettingsGroup title="Transparency" showTitle={false}>
         <SettingsRow
           label="Transparency"
           description="How much of the desktop shows through the sidebar, the conversation, the composer and Settings, blurred. The conversation stays more opaque so text stays easy to read."
@@ -342,71 +290,6 @@ export function NotificationSettings({
           onCheckedChange={(inputNeeded) => onValueChange({ ...value, inputNeeded })}
         />
       </SettingsRow>
-    </SettingsGroup>
-  )
-}
-
-const providerStatus = {
-  ready: { icon: CheckCircleIcon, className: 'text-status-success', label: 'Ready' },
-  'signed-out': { icon: ExclamationMarkCircleIcon, className: 'text-status-warning', label: 'Not signed in' },
-  'not-found': { icon: CircleDashedIcon, className: 'text-muted-foreground', label: 'Not found' }
-} as const
-
-/** P2 and P4: the provider instances ByteBite Code found and whether each can start a session. */
-export function ProviderSettings({
-  instances,
-  checking,
-  onRefresh
-}: {
-  instances: ProviderStatusView[]
-  checking: boolean
-  onRefresh: () => void
-}) {
-  return (
-    <SettingsGroup
-      title="Providers"
-      description="ByteBite Code uses the providers installed and signed in on this computer."
-      action={
-        <Button variant="ghost" size="sm" onClick={onRefresh} disabled={checking}>
-          {checking ? <Spinner /> : <ArrowRotateCwIcon />}
-          {checking ? 'Checking…' : 'Check again'}
-        </Button>
-      }
-    >
-      {instances.map((instance) => {
-        const status = providerStatus[instance.status]
-        const StatusIcon = status.icon
-        return (
-          <SettingsRow
-            key={instance.id}
-            label={
-              <span className="flex items-center gap-3">
-                <span className="flex size-control-sm shrink-0 items-center justify-center rounded-md bg-muted">
-                  <ProviderMark provider={instance.provider} />
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  <span className="truncate">
-                    {instance.name ? `${instance.provider.name} · ${instance.name}` : instance.provider.name}
-                  </span>
-                  <span className="truncate font-mono text-xs text-muted-foreground">{instance.command}</span>
-                  {instance.hint ? <span className="mt-0.5 text-xs text-muted-foreground">{instance.hint}</span> : null}
-                </span>
-              </span>
-            }
-          >
-            <span
-              className={cn(
-                'flex shrink-0 items-center gap-1.5 text-xs',
-                instance.status === 'not-found' ? 'text-muted-foreground' : 'text-foreground'
-              )}
-            >
-              <StatusIcon className={cn('size-3.5', status.className)} />
-              {status.label}
-              {instance.version ? <span className="text-muted-foreground tabular-nums">{instance.version}</span> : null}
-            </span>
-          </SettingsRow>
-        )
-      })}
     </SettingsGroup>
   )
 }
