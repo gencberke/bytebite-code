@@ -177,6 +177,28 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
       assert.equal(container.querySelector<HTMLButtonElement>('button[aria-label="Stopping…"]')?.disabled, true)
       await enter()
       assert.deepEqual(events, ['queue', 'steer', 'queue', 'stop', 'queue'])
+
+      // GEN-285: an idle Session that cannot send says why on Enter too, beside the draft.
+      await render({
+        turn: 'idle',
+        sendMode: 'send',
+        alternateMode: undefined,
+        disabledReason: 'Choose a folder first.'
+      })
+      assert.equal(reason()?.textContent, '')
+      await enter()
+      assert.equal(reason()?.textContent, 'Choose a folder first.')
+      assert.deepEqual(events, ['queue', 'steer', 'queue', 'stop', 'queue'], 'nothing was sent')
+      // A short wait shows its progress in the send slot instead.
+      await render({
+        turn: 'idle',
+        sendMode: 'send',
+        alternateMode: undefined,
+        disabledReason: 'Sending…',
+        pending: true
+      })
+      await enter()
+      assert.equal(reason()?.textContent, '')
     } finally {
       await React.act(async () => root.unmount())
     }

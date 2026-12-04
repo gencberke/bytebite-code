@@ -212,9 +212,10 @@ export function Composer({
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       if (!canSend) {
-        // While a Turn works, Stop holds the send slot, so the reason is said beside the draft.
-        // A read-only box already shows it in place of the placeholder.
-        if (hasDraft && turn !== 'idle' && !readOnly) setHeldReason(disabledReason)
+        // The reason is said beside the draft: Stop holds the send slot while a Turn works, and an
+        // idle Send names it only on hover (GEN-285). A read-only box already shows it in place of
+        // the placeholder, and a short wait shows its progress in the send slot.
+        if (hasDraft && !readOnly && !pending) setHeldReason(disabledReason)
         return
       }
       const modified = hasModKey(event)

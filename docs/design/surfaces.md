@@ -118,6 +118,8 @@ unavailable for Queue), Enter keeps the draft and says why in a status line in
 the draft's column, and Stop's tooltip names the same reason
 ([GEN-172](https://linear.app/gencberke/issue/GEN-172); fixture
 `composer/work-control:queueUnavailable`).
+An idle Session that cannot send says why the same way on Enter (GEN-285),
+except for a short wait, whose progress shows in the send slot.
 Stop shows the Stopping spinner from the click, before the engine's update
 arrives (fixture `composer/work-control:stopRequested`).
 The draft reads at message prose's size on a proportional line, and its

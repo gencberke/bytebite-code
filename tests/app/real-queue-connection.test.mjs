@@ -16,6 +16,11 @@ const { createRealSessionSource, SessionController } = await importRealSource(as
 }))
 /** @import { ModelSelection, SessionSummary, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
+/** The receipt of a command the source refused locally, which dispatched nothing. */
+const refusal = (
+  /** @type {import('../../apps/desktop/src/app-source/work-control-source.ts').BuiltCommand} */ built
+) => ('refused' in built ? built.refused : undefined)
+
 test('connection publishes each queue with its corresponding Session snapshot and fences close', async () => {
   /** @type {ModelSelection} */
   const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
@@ -95,7 +100,7 @@ test('connection publishes each queue with its corresponding Session snapshot an
     controller.close()
     transport.channel({ kind: 'update', event: { sequence: 4, update: { kind: 'sessionChanged', session: queued } } })
     assert.equal(observed.length, count)
-    assert.equal((await source.workControl.enqueue('s1', 'After close', 'after')).accepted, false)
+    assert.equal(refusal(source.workControl.queueCommand('s1', 'After close', 'after'))?.accepted, false)
     assert.equal(
       (await source.submit({ kind: 'sendMessage', commandId: 'late', sessionId: 's1', text: 'After close' })).accepted,
       false

@@ -73,7 +73,6 @@ export interface WorkControlSource {
   configure?(sessionId: string, patch: Partial<WorkOptions>, commandId: string): Promise<CommandReceipt>
   /** The queue command for `text` under the next model, built without dispatching it. */
   queueCommand(sessionId: string, text: string, commandId: string): BuiltCommand
-  enqueue(sessionId: string, text: string, commandId: string): Promise<CommandReceipt>
   remove(sessionId: string, messageId: string, commandId: string): Promise<CommandReceipt>
   /** The edit of a waiting queued message, built without dispatching it. */
   editCommand?(
@@ -86,6 +85,5 @@ export interface WorkControlSource {
   resume(sessionId: string, commandId: string): Promise<CommandReceipt>
   /** The steer command for `text`, built without dispatching it. */
   steerCommand?(sessionId: string, text: string, commandId: string, expectedTurnId: string): BuiltCommand
-  steer?(sessionId: string, text: string, commandId: string, expectedTurnId: string): Promise<CommandReceipt>
   steerQueued?(sessionId: string, messageId: string, commandId: string, expectedTurnId: string): Promise<CommandReceipt>
 }

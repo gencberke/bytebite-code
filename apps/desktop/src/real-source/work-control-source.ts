@@ -246,11 +246,8 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
       )
     },
     queueCommand,
-    enqueue: (sessionId, text, commandId) => dispatch(queueCommand(sessionId, text, commandId)),
     steerCommand: (sessionId, text, commandId, expectedTurnId) =>
       steerCommand(sessionId, commandId, expectedTurnId, { kind: 'steerTurn', text }),
-    steer: (sessionId, text, commandId, expectedTurnId) =>
-      dispatch(steerCommand(sessionId, commandId, expectedTurnId, { kind: 'steerTurn', text })),
     steerQueued: (sessionId, messageId, commandId, expectedTurnId) =>
       dispatch(steerCommand(sessionId, commandId, expectedTurnId, { kind: 'steerQueuedMessage', messageId })),
     editCommand(sessionId, messageId, text, attachmentIds, commandId) {

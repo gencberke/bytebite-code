@@ -5,6 +5,11 @@ import { createRealWorkControlSource } from '../../apps/desktop/src/real-source/
 import { partialWire } from './wire-fixture.ts'
 /** @import { CommandReceipt, MessageQueue, ModelSelection, Snapshot, SteerReceipt, WorkModeCatalog } from '../../apps/desktop/src/generated/contracts.ts' */
 
+/** The receipt of a command the source refused locally, which dispatched nothing. */
+const refusal = (
+  /** @type {import('../../apps/desktop/src/app-source/work-control-source.ts').BuiltCommand} */ built
+) => ('refused' in built ? built.refused : undefined)
+
 /** @type {ModelSelection} */
 const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
 /** @type {MessageQueue} */
@@ -82,7 +87,9 @@ test('engine snapshots own queued settings and pause while receipts do not mutat
   assert.equal(first.canSteer, false)
   assert.equal(source.canConfigureSelection, true)
 
-  assert.equal((await source.enqueue('s2', 'Next', 'c1')).accepted, true)
+  const queued = source.queueCommand('s2', 'Next', 'c1')
+  assert.ok('command' in queued)
+  commands.push(queued.command)
   assert.equal((await source.remove('s1', 'q1', 'c2')).accepted, false)
   assert.equal((await source.resume('s1', 'c3')).accepted, true)
   assert.deepEqual(commands, [
@@ -120,23 +127,23 @@ test('enqueue requires the bound provider and a current catalog with the actual 
   const data = snapshot()
   data.providerChecks[0].checking = true
   source.update(data)
-  assert.match((await source.enqueue('s1', 'Next', 'checking')).error, /catalog/i)
+  assert.match(refusal(source.queueCommand('s1', 'Next', 'checking'))?.error, /catalog/i)
   data.providerChecks[0].checking = false
   data.providerChecks[0].availability = null
   source.update(data)
-  assert.match((await source.enqueue('s1', 'Next', 'stale')).error, /catalog/i)
+  assert.match(refusal(source.queueCommand('s1', 'Next', 'stale'))?.error, /catalog/i)
   data.providerChecks[0].availability = partialWire({ models: [{ id: 'model-a', efforts: ['low'] }] })
   source.update(data)
-  assert.match((await source.enqueue('s1', 'Next', 'effort')).error, /effort/i)
+  assert.match(refusal(source.queueCommand('s1', 'Next', 'effort'))?.error, /effort/i)
   data.providerChecks[0].availability.models[0].efforts = ['high']
   data.providerChecks[0].provider = 'Other'
   source.update(data)
-  assert.match((await source.enqueue('s1', 'Next', 'provider')).error, /catalog/i)
+  assert.match(refusal(source.queueCommand('s1', 'Next', 'provider'))?.error, /catalog/i)
   data.providerChecks[0].provider = 'Codex'
   data.sessions[0] = { ...data.sessions[0], latestModelSelection: { ...selection, provider: 'Other' } }
   source.update(data)
-  assert.match((await source.enqueue('s1', 'Next', 'selection')).error, /provider/i)
-  assert.match((await source.enqueue('missing', 'Next', 'missing')).error, /not found/i)
+  assert.match(refusal(source.queueCommand('s1', 'Next', 'selection'))?.error, /provider/i)
+  assert.match(refusal(source.queueCommand('missing', 'Next', 'missing'))?.error, /not found/i)
   assert.deepEqual(commands, [])
 })
 
@@ -193,8 +200,9 @@ test('saved selection uses the bound catalog revision and queue admission uses p
   data.sessions[0].nextModelSelection = nextSelection
   source.update(data)
   assert.deepEqual(source.read().sessions.s1.next.selection, nextSelection)
-  assert.equal((await source.enqueue('s1', 'Later with the next model', 'queue')).accepted, true)
-  assert.deepEqual(commands.at(-1).modelSelection, nextSelection)
+  const later = source.queueCommand('s1', 'Later with the next model', 'queue')
+  assert.ok('command' in later)
+  assert.deepEqual(later.command.kind === 'queueMessage' && later.command.modelSelection, nextSelection)
   assert.deepEqual(source.read().sessions.s1.queue[0].options.selection, queue.entries[0].modelSelection)
 
   rejectModes = true
@@ -219,7 +227,9 @@ test('steering is fenced to the offered Turn and admission never removes a queue
   data.sessions[0].steerableTurnId = 't1'
   source.update(data)
   assert.equal(source.read().sessions.s1.canSteer, true)
-  assert.equal((await source.steer('s1', 'Follow the active plan', 'guide', 't1')).accepted, true)
+  const guide = source.steerCommand('s1', 'Follow the active plan', 'guide', 't1')
+  assert.ok('command' in guide)
+  commands.push(guide.command)
   assert.equal((await source.steerQueued('s1', 'q1', 'promote', 't1')).accepted, true)
   assert.deepEqual(commands, [
     {
@@ -250,14 +260,14 @@ test('steering is fenced to the offered Turn and admission never removes a queue
   data.sessions[0].latestTurnStatus = 'stopping'
   source.update(data)
   assert.equal(source.read().sessions.s1.steer.reason, 'Delivery unconfirmed.')
-  assert.equal((await source.steer('s1', 'Stop race', 'stopping', 't1')).accepted, false)
+  assert.equal(refusal(source.steerCommand('s1', 'Stop race', 'stopping', 't1'))?.accepted, false)
   data.sessions[0].steerableTurnId = 't2'
   data.sessions[0].latestTurnStatus = 'working'
   source.update(data)
-  assert.equal((await source.steer('s1', 'Different Turn', 'stale', 't1')).accepted, false)
+  assert.equal(refusal(source.steerCommand('s1', 'Different Turn', 'stale', 't1'))?.accepted, false)
   data.providerChecks[0].capabilities = partialWire({ steering: false })
   source.update(data)
-  assert.equal((await source.steer('s1', 'Unsupported', 'unsupported', 't2')).accepted, false)
+  assert.equal(refusal(source.steerCommand('s1', 'Unsupported', 'unsupported', 't2'))?.accepted, false)
   assert.equal(commands.length, 2, 'no stale, stopping or unsupported steer reached the engine')
 })
 
@@ -277,7 +287,7 @@ test('close fences later snapshots, notifications, subscriptions and queue dispa
   source.publish()
   assert.equal(source.read(), before)
   assert.equal(updates, 1)
-  assert.match((await source.enqueue('s1', 'Next', 'enqueue')).error, /closed/i)
+  assert.match(refusal(source.queueCommand('s1', 'Next', 'enqueue'))?.error, /closed/i)
   assert.match((await source.remove('s1', 'q1', 'remove')).error, /closed/i)
   assert.match((await source.resume('s1', 'resume')).error, /closed/i)
   assert.deepEqual(commands, [])
