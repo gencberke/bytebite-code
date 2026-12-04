@@ -141,6 +141,65 @@ fn canonical(directory: &tempfile::TempDir) -> PathBuf {
     directory.path().canonicalize().unwrap()
 }
 
+/// Waits up to five seconds for `done` to hold.
+async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
+    timeout(Duration::from_secs(5), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("{what}"));
+}
+
+fn check_of(engine: &Engine, instance: &str) -> ProviderCheck {
+    engine
+        .subscribe()
+        .snapshot
+        .provider_checks
+        .into_iter()
+        .find(|check| check.provider_instance == instance)
+        .unwrap()
+}
+
+fn draft_of(engine: &Engine) -> DraftState {
+    engine.subscribe().snapshot.draft.unwrap()
+}
+
+/// An engine whose primary instance and named profiles need setup.
+fn engine_with_profiles(store: &tempfile::TempDir, workspace: &tempfile::TempDir) -> Engine {
+    let registry = ProviderRegistry::new("default", Arc::new(SetupProvider))
+        .unwrap()
+        .with_named_provider_factory(|_| Arc::new(SetupProvider));
+    Engine::open_with_registry(canonical(workspace), registry, store.path().into())
+}
+
+/// Adds a named profile in `home` and waits for its first check to finish, so
+/// a later stall of `home` holds only the work a test starts.
+async fn add_profile(engine: &Engine, home: &Path) -> String {
+    let add = engine.dispatch(Command::AddProviderProfile {
+        command_id: id(),
+        config: ProviderProfileConfig {
+            driver: ProviderDriver::Codex,
+            display_name: "Named".into(),
+            config_home: home.to_string_lossy().into_owned(),
+            executable_path: None,
+        },
+    });
+    assert!(add.accepted, "{add:?}");
+    let instance = engine
+        .subscribe()
+        .snapshot
+        .provider_profiles
+        .remove(0)
+        .provider_instance;
+    eventually("the profile's first check finished", || {
+        !check_of(engine, &instance).checking
+    })
+    .await;
+    instance
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn adding_a_project_in_a_stalled_folder_holds_only_that_command() {
     let store = tempfile::tempdir().unwrap();
@@ -273,35 +332,8 @@ async fn checking_a_profile_in_a_stalled_folder_holds_only_that_check() {
     let store = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
-    let registry = ProviderRegistry::new("default", Arc::new(SetupProvider))
-        .unwrap()
-        .with_named_provider_factory(|_| Arc::new(SetupProvider));
-    let engine = Engine::open_with_registry(canonical(&workspace), registry, store.path().into());
-    let add = engine.dispatch(Command::AddProviderProfile {
-        command_id: "add-profile".into(),
-        config: ProviderProfileConfig {
-            driver: ProviderDriver::Codex,
-            display_name: "Named".into(),
-            config_home: canonical(&home).to_string_lossy().into_owned(),
-            executable_path: None,
-        },
-    });
-    assert!(add.accepted, "{add:?}");
-    let instance = engine
-        .subscribe()
-        .snapshot
-        .provider_profiles
-        .remove(0)
-        .provider_instance;
-    let checked = |engine: &Engine| {
-        engine
-            .subscribe()
-            .snapshot
-            .provider_checks
-            .into_iter()
-            .find(|check| check.provider_instance == instance)
-            .is_some_and(|check| !check.checking)
-    };
+    let engine = engine_with_profiles(&store, &workspace);
+    let instance = add_profile(&engine, &canonical(&home)).await;
     let receipt = command_while_stalled(
         &engine,
         &canonical(&home),
@@ -312,12 +344,39 @@ async fn checking_a_profile_in_a_stalled_folder_holds_only_that_check() {
     )
     .await;
     assert!(receipt.accepted, "{receipt:?}");
-    timeout(Duration::from_secs(5), async {
-        while !checked(&engine) {
-            tokio::time::sleep(Duration::from_millis(5)).await;
+    eventually(
+        "the profile check finished after the folder answered",
+        || !check_of(&engine, &instance).checking,
+    )
+    .await;
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn selecting_a_profile_in_a_stalled_folder_answers_without_reading_it() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let engine = engine_with_profiles(&store, &workspace);
+    let instance = add_profile(&engine, &canonical(&home)).await;
+    let (release, _reading) = stall(&canonical(&home));
+    let select = tokio::task::spawn_blocking({
+        let engine = engine.clone();
+        let instance = instance.clone();
+        move || {
+            engine.dispatch(Command::SelectProvider {
+                command_id: "select-profile".into(),
+                provider_instance: instance,
+            })
         }
-    })
-    .await
-    .expect("the profile check finished after the folder answered");
+    });
+    let answered = timeout(Duration::from_secs(2), select).await;
+    unstall(&canonical(&home));
+    drop(release);
+    let receipt = answered
+        .expect("selecting the profile waited for its stalled folder")
+        .unwrap();
+    assert!(receipt.accepted, "{receipt:?}");
+    assert_eq!(draft_of(&engine).provider_instance, instance);
     engine.shutdown().await;
 }

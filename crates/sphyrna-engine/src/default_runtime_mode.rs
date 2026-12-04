@@ -55,8 +55,9 @@ pub(super) fn start(
 ) {
     let instance = draft.provider_instance.clone();
     let modes = start_modes(providers, settings, &instance);
+    // Runs under the engine lock: the adapter, never the folder-checking `get` (GEN-157).
     if let Some(label) = providers
-        .get(&instance)
+        .adapter(&instance)
         .and_then(|provider| provider.work_mode_catalog())
         .zip(modes.as_ref())
         .and_then(|(catalog, modes)| catalog.label(modes))
