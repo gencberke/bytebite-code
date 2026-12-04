@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { hostPid, requestTeardown } from './app-quit.mjs'
 import { captureComposerWait, compareComposerWait } from './composer-wait-parity.mjs'
+import { reloadDocument } from './codex-app.mjs'
 import { restoreVisibility } from './window-visibility.mjs'
 
 // These cases run on the test-support fake provider, not a product adapter: their results are
@@ -279,7 +280,7 @@ export async function runAcceptance({ service, binary, run, workspaceRoot, only 
     await test.begin()
     const before = await test.identity()
     const pids = (await journal(test.control)).filter((entry) => entry.stage === 'started').map((entry) => entry.pid)
-    await test.browser.refresh()
+    await reloadDocument(test.browser)
     await test.browser.$('[data-session-row-id] [role="button"]').waitForExist()
     await test.browser.$('[data-session-row-id] [role="button"]').click()
     await test.browser.$('[data-turn-status]').waitForExist()

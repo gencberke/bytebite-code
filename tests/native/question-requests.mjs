@@ -70,8 +70,7 @@ export async function questionAnswers(app) {
   await captureStore(app, 'question-submitting-store')
 
   // Reload loses local drafts, but the accepted answer is authoritative saved data.
-  await app.browser.refresh()
-  await app.browser.$('[data-engine-ready="true"]').waitForExist()
+  await app.reload()
   await app.selectSession(id)
   await card(app).$('button=Color').click()
   assert.equal(await card(app).$('[role="radio"]*=Amber').getAttribute('aria-checked'), 'true')

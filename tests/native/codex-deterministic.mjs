@@ -233,7 +233,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
         'Approval request'
       )
       if (type === 'command') await app.appearance('approval')
-      await app.browser.refresh()
+      await app.reload()
       await app.selectSession()
       await app.approval()
       assert.deepEqual(await app.identity(), identity)
@@ -253,7 +253,7 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       } else assert.equal(record.value.decision, 'accept')
       assert.equal(await exists(join(app.workspace, 'approved.txt')), false)
       await app.capture('response-submitted')
-      await app.browser.refresh()
+      await app.reload()
       await app.selectSession()
       await until(
         async () => await app.browser.$('[data-response-submitted="true"]').isExisting(),

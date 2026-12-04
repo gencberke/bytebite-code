@@ -137,7 +137,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
             async () => (await wake.getAttribute('data-turn-status')) === 'completed',
             'Claude continuation completed'
           )
-          await app.browser.refresh()
+          await app.reload()
           await app.selectSession(session, { expand: false })
           await until(async () => (await wake.getAttribute('data-turn-id')) === turn, 'same provider Turn restored')
           assert.equal((await app.browser.$$('[data-turn-origin="provider"]')).length, 1)

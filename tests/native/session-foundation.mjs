@@ -226,7 +226,7 @@ export async function runFoundationAcceptance({ service, binary, run, only }) {
           'needs-approval',
         'unselected row needs approval'
       )
-      await app.browser.refresh()
+      await app.reload()
       await app.selectSession(active)
       await app.approval()
       const before = await app.identity()

@@ -21,6 +21,19 @@ export async function until(check, description, timeout = 15000) {
   }
   throw new Error(`Timed out: ${description}${last ? ` (${last})` : ''}`)
 }
+/** Reloads the page and waits until the new document, not the replaced one, is connected. */
+export async function reloadDocument(browser) {
+  await browser.execute(() => {
+    window.__sphyrnaReplacedDocument = true
+  })
+  await browser.refresh()
+  await until(
+    async () =>
+      (await browser.execute(() => window.__sphyrnaReplacedDocument !== true)) &&
+      (await browser.$('[data-engine-ready="true"]').isExisting()),
+    'reloaded document connected'
+  )
+}
 // Hidden WebKit can pause an open picker at zero opacity until its window is shown.
 export async function waitForPopoverControl(browser, control) {
   await control.waitForExist()
@@ -200,6 +213,11 @@ export class CodexApp {
         ? { restored: false, page: await pageWindow(this.browser) }
         : await restoreVisibility(this.browser, this.control)
     )
+  }
+  // The embedded WebKit driver answers refresh before the new document loads, so a lookup
+  // right after it can find, and click, the page being replaced (GEN-285 CS10).
+  async reload() {
+    await reloadDocument(this.browser)
   }
   async selectSession(id, { expand = true } = {}) {
     const row = this.browser.$(

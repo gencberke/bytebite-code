@@ -270,7 +270,7 @@ export async function runHistoryAcceptance({ service, binary, run, only, live = 
     assert.equal(await app.state(), 'completed')
     await noNewProvider(app, records)
     await noReplay()
-    await app.browser.refresh()
+    await app.reload()
     await app.selectSession()
     await app.browser.$('[data-turn-status="completed"]').waitForExist()
     assert.deepEqual(await app.identity(), identity)
