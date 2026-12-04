@@ -6,6 +6,7 @@ export type SessionState =
   | 'background'
   | 'needs-approval'
   | 'needs-answer'
+  | 'paused'
   | 'done'
   | 'failed'
   | 'error'
@@ -17,6 +18,7 @@ export const sessionStateLabel: Record<SessionState, string> = {
   background: 'Background tasks running',
   'needs-approval': 'Needs approval',
   'needs-answer': 'Needs answer',
+  paused: 'Queue paused',
   done: 'Done',
   failed: 'Failed',
   error: 'Error',

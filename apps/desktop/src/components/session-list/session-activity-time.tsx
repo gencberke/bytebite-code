@@ -20,7 +20,8 @@ function useTickValue<T>(read: (now: number) => T, active: boolean): T {
 
 /**
  * The states that are news once: a Turn that finished or failed. The others last while they are
- * true (a Turn at work, background tasks, a Request waiting on the user, an error), read or not.
+ * true (a Turn at work, background tasks, a Request waiting on the user, a held queue, an error),
+ * read or not.
  */
 const newsStates = new Set<SessionState>(['done', 'failed'])
 

@@ -17,6 +17,16 @@ export const needsYou = defineFixture({
   )
 })
 
+/** A held queue (GEN-245): its messages wait for Resume, so the card keeps its mark, read or not. */
+export const queuePaused = defineFixture({
+  render: () => (
+    <SidebarFrame>
+      <SessionCard session={sessions.heldQueue} />
+      <SessionCard session={{ ...sessions.heldQueue, unread: true }} />
+    </SidebarFrame>
+  )
+})
+
 export const recent = defineFixture({
   render: () => (
     <SidebarFrame>

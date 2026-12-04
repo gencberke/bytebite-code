@@ -1,28 +1,30 @@
 import type { Project, SessionSummary, DraftState } from '@/generated/contracts'
-import type { ProjectView, SessionRowView } from '@/components/session-list/session-list-view'
+import type { ProjectView, SessionRowView, SessionState } from '@/components/session-list/session-list-view'
 import { draftTab } from '@/components/session-tabs/session-tabs'
 import type { SessionTabView } from '@/components/session-tabs/session-tab-strip'
 import { draftTabTitle, unknownSessionTabTitle } from '@/components/session-tabs/session-tab-wording'
 import { providerMark } from './provider-mapping'
 
+/**
+ * The state a Session's row, card and tab show, most pressing first: a Request waiting on the
+ * user, a Turn at work, a held queue whose messages wait for Resume (after Stop, a failure or a
+ * restart, D-51), a failed Turn, background tasks, a finished Turn.
+ */
+function sessionState(session: SessionSummary, hasBackgroundTasks?: boolean): SessionState {
+  if (session.pendingRequests > 0)
+    return session.pendingRequests > session.pendingQuestions ? 'needs-approval' : 'needs-answer'
+  if (session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping') return 'working'
+  if (session.queue.paused && session.queue.entries.length > 0) return 'paused'
+  if (session.latestTurnStatus === 'failed') return 'failed'
+  if (hasBackgroundTasks) return 'background'
+  return session.latestTurnStatus === 'completed' ? 'done' : 'idle'
+}
+
 export function sessionRow(
   session: SessionSummary,
   hasBackgroundTasks?: boolean
 ): Omit<SessionRowView, 'project' | 'timeLabel'> & { lastActivityAtMs: number } {
-  const pending = session.pendingRequests > 0
-  const state = pending
-    ? session.pendingRequests > session.pendingQuestions
-      ? 'needs-approval'
-      : 'needs-answer'
-    : session.latestTurnStatus === 'working' || session.latestTurnStatus === 'stopping'
-      ? 'working'
-      : session.latestTurnStatus === 'failed'
-        ? 'failed'
-        : hasBackgroundTasks
-          ? 'background'
-          : session.latestTurnStatus === 'completed'
-            ? 'done'
-            : 'idle'
+  const state = sessionState(session, hasBackgroundTasks)
   return {
     title: session.title,
     unread: session.unread,

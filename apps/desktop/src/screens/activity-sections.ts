@@ -14,13 +14,15 @@ export type ActivitySection = {
 
 /**
  * How urgently a state needs the user, lowest first (activity-view.md, open question: proposed and
- * built as the default). Errors come before approval Requests, and those before unanswered questions.
+ * built as the default). Errors come before approval Requests, and those before unanswered questions;
+ * a held queue, whose messages wait for the user's Resume, comes last (GEN-245).
  */
 const needsYouRank: Partial<Record<SessionState, number>> = {
   error: 0,
   failed: 0,
   'needs-approval': 1,
-  'needs-answer': 2
+  'needs-answer': 2,
+  paused: 3
 }
 /** Running work, including background tasks that outlive their Turn. */
 const workingStates = new Set<SessionState>(['working', 'background'])

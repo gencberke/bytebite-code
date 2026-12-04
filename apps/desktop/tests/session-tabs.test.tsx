@@ -56,9 +56,11 @@ test('a deleted Session loses its tab, and its place takes the next selection', 
 })
 
 test('the strip keeps tab order and uses the latest rows only for available Session actions', () => {
-  const pinned = { id: 'pinned', title: 'Renamed', provider: 'Claude', pinned: true, unread: true } as SessionSummary
-  const open = { id: 'open', title: 'Other', provider: 'Codex', pinned: false, unread: false } as SessionSummary
-  const unopened = { id: 'unopened', title: 'Unopened', provider: 'Codex' } as SessionSummary
+  const queue = { entries: [], paused: false, pauseReason: null }
+  const row = (patch: Partial<SessionSummary>) => ({ queue, ...patch }) as SessionSummary
+  const pinned = row({ id: 'pinned', title: 'Renamed', provider: 'Claude', pinned: true, unread: true })
+  const open = row({ id: 'open', title: 'Other', provider: 'Codex', pinned: false, unread: false })
+  const unopened = row({ id: 'unopened', title: 'Unopened', provider: 'Codex' })
   const { tabs, rows } = sessionTabs([open.id, draftTab, 'missing', pinned.id], [pinned, unopened, open])
   assert.deepEqual(
     tabs.map(({ id, title, draft, provider }) => [id, title, draft, provider?.mark]),

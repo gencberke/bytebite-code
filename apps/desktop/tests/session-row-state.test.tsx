@@ -198,3 +198,122 @@ test('a tab shows its Session state as the sidebar row does, and a read Done dro
     }
   }
 })
+
+// GEN-245: a held queue (after Stop, a failure or a restart, D-51) waits for the user's Resume, so
+// its Session must not read as idle or done on its row or its tab.
+test('a held queue with messages shows Queue paused on the row and the tab, read or not, until Resume', async (t) => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
+  const window = dom.window
+  const globals = new Map<string, unknown>([
+    ['window', window],
+    ['document', window.document],
+    ['navigator', window.navigator],
+    ['HTMLElement', window.HTMLElement],
+    ['CustomEvent', window.CustomEvent],
+    ['getComputedStyle', window.getComputedStyle.bind(window)],
+    ['MutationObserver', window.MutationObserver],
+    ['Element', window.Element],
+    ['Node', window.Node],
+    ['DOMRect', window.DOMRect],
+    ['IS_REACT_ACT_ENVIRONMENT', true]
+  ])
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of globals) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+
+  try {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { PresentationClock } = await import('../src/lib/presentation-clock')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const { SessionRow } = await import('../src/components/session-list/session-row')
+    const { SessionTabStrip } = await import('../src/components/session-tabs/session-tab-strip')
+    const { sessionRow, sessionTabs } = await import('../src/screens/session-list-mapping')
+    const { sessionSummary } = (await import(
+      new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
+    )) as { sessionSummary(id: string, patch?: Partial<SessionSummary>): SessionSummary }
+
+    const finishedAt = 1_000_000
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: finishedAt })
+    const clock = createSystemClock()
+    const entry = (id: string) => ({
+      id,
+      text: `queued ${id}`,
+      modelSelection: { provider: 'Codex', model: 'example-model', effort: null },
+      runtimeMode: 'default',
+      workModes: null
+    })
+    const held = { entries: [entry('a'), entry('b')], paused: true, pauseReason: 'Stopped by you.' }
+    const resumed = { ...held, paused: false }
+    // Read when it settled: a Done or Failed mark would fade 30 seconds later; a held queue's does not.
+    const summaries = (queue: SessionSummary['queue']) => [
+      sessionSummary('stopped', { queue, lastActivityAtMs: finishedAt }),
+      sessionSummary('failed', { queue, latestTurnStatus: 'failed', lastActivityAtMs: finishedAt }),
+      sessionSummary('tasks', { queue, lastActivityAtMs: finishedAt }),
+      sessionSummary('interrupted', { queue, latestTurnStatus: 'interrupted', lastActivityAtMs: finishedAt }),
+      sessionSummary('working', { queue, latestTurnStatus: 'stopping', lastActivityAtMs: finishedAt }),
+      sessionSummary('asking', { queue, pendingRequests: 1, lastActivityAtMs: finishedAt }),
+      sessionSummary('emptied', {
+        queue: { entries: [], paused: true, pauseReason: null },
+        lastActivityAtMs: finishedAt
+      })
+    ]
+    const background = new Set(['tasks'])
+    const container = document.getElementById('root')!
+    const root = createRoot(container)
+    const render = (queue: SessionSummary['queue']) => {
+      const sessions = summaries(queue)
+      const { tabs } = sessionTabs(
+        sessions.map((session) => session.id),
+        sessions,
+        undefined,
+        { backgroundTaskSessions: background }
+      )
+      return React.act(async () =>
+        root.render(
+          <PresentationClock.Provider value={clock}>
+            <TooltipProvider>
+              {sessions.map((session) => (
+                <div key={session.id} data-row={session.id}>
+                  <SessionRow session={sessionRow(session, background.has(session.id))} />
+                </div>
+              ))}
+              <SessionTabStrip tabs={tabs} onSelect={() => {}} onClose={() => {}} onNewTab={() => {}} />
+            </TooltipProvider>
+          </PresentationClock.Provider>
+        )
+      )
+    }
+    const mark = (selector: string) =>
+      container.querySelector(`${selector} [data-slot="session-state-icon"]`)?.textContent
+    const marks = (id: string) => [mark(`[data-row="${id}"]`), mark(`[data-tab-id="${id}"]`)]
+    try {
+      await render(held)
+      for (const id of ['stopped', 'failed', 'tasks', 'interrupted'])
+        assert.deepEqual(marks(id), ['Queue paused', 'Queue paused'], `${id}: its held messages wait for Resume`)
+      assert.deepEqual(marks('working'), ['Working', 'Working'], 'a Turn still at work ranks above the held queue')
+      assert.deepEqual(marks('asking'), ['Needs approval', 'Needs approval'], 'a waiting Request ranks above it too')
+      assert.deepEqual(marks('emptied'), ['Done', 'Done'], 'a pause with nothing queued holds nothing')
+
+      await React.act(async () => t.mock.timers.tick(60_000))
+      assert.deepEqual(marks('stopped'), ['Queue paused', 'Queue paused'], 'the mark lasts, read or not')
+
+      // Resume: the queue no longer holds, and each Session shows its own state again.
+      await render(resumed)
+      assert.deepEqual(marks('failed'), [undefined, undefined], 'a read failure has faded by now')
+      assert.deepEqual(marks('tasks'), ['Background tasks running', 'Background tasks running'])
+      assert.deepEqual(marks('stopped'), [undefined, undefined])
+      assert.deepEqual(marks('interrupted'), [undefined, undefined])
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  } finally {
+    window.close()
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  }
+})

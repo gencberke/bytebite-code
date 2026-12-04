@@ -127,5 +127,15 @@ export const sessions = {
     project: projects.sphyrna,
     provider: providers.claude,
     preview: 'Which library should the usage page use: a small SVG one or a canvas one?'
+  },
+  heldQueue: {
+    ...base,
+    title: 'Retry worker backoff',
+    state: 'paused',
+    timeLabel: '12m',
+    project: projects.ledger,
+    branch: { kind: 'branch', name: 'feat/idempotency' },
+    provider: providers.codex,
+    preview: 'Stopped. Two queued messages wait for Resume.'
   }
 } satisfies Record<string, SessionCardView>

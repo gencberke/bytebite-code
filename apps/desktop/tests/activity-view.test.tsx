@@ -237,6 +237,24 @@ test('Attention puts errors, then approvals, then questions in Needs you, runnin
     assert.doesNotMatch(cardText('bg'), /20m/, 'so does a card with background tasks')
     assert.doesNotMatch(cardText('loose'), /1h/, 'a settled card shows no age either (GEN-290)')
     assert.equal(card('loose').getAttribute('aria-current'), 'true', 'the selected Session stays selected')
+    // GEN-245: a held queue waits for the user's Resume, so it needs them, after every Request.
+    const entry = {
+      id: 'q1',
+      text: 'queued',
+      modelSelection: { provider: 'Codex', model: 'example-model', effort: null },
+      runtimeMode: 'default',
+      workModes: null
+    }
+    const held = session('held', {
+      queue: { entries: [entry], paused: true, pauseReason: null },
+      lastActivityAtMs: now
+    })
+    await show({ rows: [...sessions, held] })
+    assert.deepEqual(sections()[0], ['Needs you', ['err', 'approve', 'approve-old', 'question', 'held']])
+    assert.match(cardText('held'), /Queue paused/, 'its card says why by its mark')
+    await show({ rows: [...sessions, { ...held, queue: { ...held.queue, paused: false } }] })
+    assert.deepEqual(sections()[0], ['Needs you', ['err', 'approve', 'approve-old', 'question']])
+    assert.ok(sections()[2]![1].includes('held'), 'after Resume it is recent work again')
     // A failure is news until read, as its mark is; a waiting Request stays until answered.
     await show({ rows: sessions.map((row) => (row.id === 'err' ? { ...row, unread: false } : row)) })
     assert.deepEqual(sections()[0], ['Needs you', ['approve', 'approve-old', 'question']])

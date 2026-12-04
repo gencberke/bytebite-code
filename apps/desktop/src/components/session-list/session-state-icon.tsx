@@ -1,4 +1,11 @@
-import { CheckCircleIcon, CircleDashedIcon, QuestionMarkCircleIcon, ShieldKeyIcon, XCircleIcon } from '@/components/ui/icons'
+import {
+  CheckCircleIcon,
+  CircleDashedIcon,
+  PauseSmIcon,
+  QuestionMarkCircleIcon,
+  ShieldKeyIcon,
+  XCircleIcon
+} from '@/components/ui/icons'
 import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
 import { WorkingRing } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
@@ -16,6 +23,10 @@ function StateGlyph({ state }: { state: Exclude<SessionState, 'idle'> }) {
       return <ShieldKeyIcon className={cn(iconClass, 'text-agent-question')} />
     case 'needs-answer':
       return <QuestionMarkCircleIcon className={cn(iconClass, 'text-agent-question')} />
+    case 'paused':
+      // The composer's paused-queue glyph, quiet like background tasks. Its bars sit inside the
+      // glyph's box, so it takes the whole mark slot to read beside the circled marks.
+      return <PauseSmIcon className="size-4 text-sidebar-secondary-foreground" />
     case 'done':
       return <CheckCircleIcon className={cn(iconClass, 'text-status-success')} />
     case 'failed':

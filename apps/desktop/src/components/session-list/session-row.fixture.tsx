@@ -15,6 +15,7 @@ export const readUnreadAndStates = defineFixture({
       <SessionRow session={sessions.settlementStates} />
       <SessionRow session={sessions.outline} />
       <SessionRow session={sessions.relatedWork} />
+      <SessionRow session={sessions.heldQueue} />
     </SidebarFrame>
   )
 })
