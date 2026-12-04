@@ -17,7 +17,7 @@ import { ProviderUsageIndicator } from '@/components/status-bar/provider-usage-i
 import { StatusBar } from '@/components/status-bar/status-bar'
 import { useSidePanel } from '@/components/side-panel/use-side-panel'
 import type { SessionSummary } from '@/generated/contracts'
-import { SettingsScreen } from './settings-screen'
+import { deferredScreen } from './deferred-screen'
 import { useAppearance } from './use-appearance'
 import { useProviders } from './use-providers'
 import type { SettingsPageId } from '@/components/settings/settings-view'
@@ -38,6 +38,11 @@ import { SidebarPane, TabsPane } from './session-list-panes'
 
 const unsubscribe = () => () => undefined
 
+// Settings (with Usage) waits in its own chunk; the app loads it once it has painted.
+const { Deferred: SettingsScreen, preload: preloadSettings } = deferredScreen(() =>
+  import('./settings-screen').then((module) => module.SettingsScreen)
+)
+
 /**
  * The Session screen. The frame subscribes only to the selection and snapshot-wide state; the
  * sidebar, tab strip, open Session, composer and side panel each subscribe to the view they read,
@@ -54,6 +59,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
     [controller]
   )
   useSyncExternalStore(updateRequests.subscribe, updateRequests.read)
+  useEffect(() => {
+    void preloadSettings().catch(() => undefined)
+  }, [])
   const { select, action, openDraft, addProject } = controller
   const [renaming, setRenaming] = useState<string>()
   const [deleting, setDeleting] = useState<SessionSummary>()
