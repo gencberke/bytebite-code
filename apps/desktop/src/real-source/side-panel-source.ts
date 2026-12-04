@@ -33,7 +33,7 @@ export class RealSidePanels implements SidePanelSource {
   private readonly submit: (command: Command) => Promise<CommandReceipt>
   private readonly commandId: () => string
   private readonly readArchived?: ReadArchivedSessions
-  /** Sessions in the engine's active list, from its snapshot and later events; unknown before the first snapshot. */
+  /** Sessions in the engine's active list, as of its latest snapshot; unknown before the first one on a connection. */
   private active?: Set<string>
   private readonly archived = new Set<string>()
   /** Sessions known to be deleted; their panels are never saved again. */

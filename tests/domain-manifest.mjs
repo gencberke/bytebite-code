@@ -583,7 +583,8 @@ export const DOMAINS = [
     componentTests: [
       'apps/desktop/tests/files-panel.test.tsx',
       'apps/desktop/tests/file-reference.test.tsx',
-      'apps/desktop/tests/tabbed-side-panel.test.tsx'
+      'apps/desktop/tests/tabbed-side-panel.test.tsx',
+      'apps/desktop/tests/side-panel-controls.test.tsx'
     ],
     toolingTests: [],
     engineSuites: ['sphyrna-engine::workspace_files'],
@@ -616,6 +617,7 @@ export const DOMAINS = [
     componentTests: [
       'apps/desktop/tests/changed-file-counts.test.tsx',
       'apps/desktop/tests/changed-file-diff.test.tsx',
+      'apps/desktop/tests/changes-diff-mount.test.tsx',
       'apps/desktop/tests/turn-changes-line.test.tsx',
       'apps/desktop/tests/branch-picker.test.tsx',
       'apps/desktop/tests/branch-flow.test.tsx'
