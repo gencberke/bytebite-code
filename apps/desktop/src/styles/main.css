@@ -541,10 +541,18 @@
 /*
  * A waiting request's label pulses once when it arrives, then rests: a wait for the user is not
  * work in progress, and over the window material a pulse that lasts the whole wait keeps the
- * compositor drawing the blurred desktop beneath it (GEN-264).
+ * compositor drawing the blurred desktop beneath it (GEN-264). With reduced motion it stays still.
  */
-[data-slot='awaiting-request-label'] {
-  animation-iteration-count: 1;
+@utility pulse-once {
+  @variant motion-safe {
+    animation: pulse-once 2s cubic-bezier(0.4, 0, 0.6, 1) 1;
+  }
+}
+
+@keyframes pulse-once {
+  50% {
+    opacity: 0.5;
+  }
 }
 
 /*

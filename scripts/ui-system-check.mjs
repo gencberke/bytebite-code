@@ -178,6 +178,11 @@ const lineRules = [
     id: 'spinner',
     why: 'Loading is `Spinner` (or `WorkingRing` for an agent at work) from components/ui/spinner.',
     test: (line, file) => !isPrimitive(file) && /animate-spin/.test(line)
+  },
+  {
+    id: 'looping-animation',
+    why: 'Nothing loops at 60 Hz (GEN-264): work in progress uses `Spinner` or `text-breathe`, an arrival uses `pulse-once`.',
+    test: (line) => /\banimate-(pulse|ping|bounce)\b/.test(line)
   }
 ]
 

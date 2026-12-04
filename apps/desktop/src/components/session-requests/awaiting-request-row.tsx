@@ -17,7 +17,7 @@ export function AwaitingRequestRow({ kind, title }: AwaitingRequestRowProps) {
         <Icon aria-hidden="true" className="size-3.5 text-agent-question" />
       </span>
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span data-slot="awaiting-request-label" className="shrink-0 text-chat-foreground motion-safe:animate-pulse">
+        <span data-slot="awaiting-request-label" className="shrink-0 text-chat-foreground pulse-once">
           {kind === 'approval' ? 'Awaiting approval:' : 'Awaiting answer:'}
         </span>
         <span className="truncate">{title}</span>
