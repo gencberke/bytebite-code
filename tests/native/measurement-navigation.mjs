@@ -1,5 +1,5 @@
 /**
- * GEN-62 repeated Session navigation on the base generated store: alternate two
+ * GEN-62 repeated Session navigation on a generated store (base unless named): alternate two
  * Sessions, then visit every Session once. Each selection is timed from the
  * click to the selected Session's history with no content still loading; the
  * history reads, the retained history cache and host/WebContent RSS are kept,
@@ -23,8 +23,8 @@ const selected = (id) =>
   !!document.querySelector('[data-turn-status]') &&
   !document.querySelector('[data-slot="history-content"]')
 
-export async function navigation({ service, binary, root, fixtures, index }) {
-  const store = await fixtures.store('base')
+export async function navigation({ service, binary, root, fixtures, index }, storeName = 'base') {
+  const store = await fixtures.store(storeName)
   const workspace = await fixtures.workspace()
   const app = new MeasuredApp({
     service,

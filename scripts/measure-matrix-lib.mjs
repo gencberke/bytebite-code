@@ -136,6 +136,79 @@ export const MATRIX_CASES = [
     enabled: true
   },
 
+  // Streaming ablations over the 40% window (pre-M2 final pass): what the composer's blur,
+  // the scroller's fade mask and the translucent conversation panel each cost while a Turn
+  // works and streams. Compare each with motion-translucent-full and motion-off-full.
+  {
+    id: 'motion-translucent-nobackdrop',
+    group: 'translucency',
+    tags: ['motion', 'streaming', 'gpu', 'translucency', 'ablation'],
+    workload: 'short-reply',
+    env: {
+      SPHYRNA_MEASURE_TRANSLUCENCY: 'medium',
+      SPHYRNA_MEASURE_MOTION: 'full',
+      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
+      SPHYRNA_MEASURE_FRAMES: 'none',
+      SPHYRNA_MEASURE_BACKDROP: 'none'
+    },
+    description: '40% translucent while working and streaming, CSS backdrop-filter stripped (composer blur cost)',
+    enabled: true
+  },
+  {
+    id: 'motion-translucent-nomask',
+    group: 'translucency',
+    tags: ['motion', 'streaming', 'gpu', 'translucency', 'ablation'],
+    workload: 'short-reply',
+    env: {
+      SPHYRNA_MEASURE_TRANSLUCENCY: 'medium',
+      SPHYRNA_MEASURE_MOTION: 'full',
+      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
+      SPHYRNA_MEASURE_FRAMES: 'none',
+      SPHYRNA_MEASURE_PAGE: 'nomask'
+    },
+    description: '40% translucent while working and streaming, every mask-image removed (scroller fade cost)',
+    enabled: true
+  },
+  {
+    id: 'motion-translucent-contentopaque',
+    group: 'translucency',
+    tags: ['motion', 'streaming', 'gpu', 'translucency', 'ablation'],
+    workload: 'short-reply',
+    env: {
+      SPHYRNA_MEASURE_TRANSLUCENCY: 'medium',
+      SPHYRNA_MEASURE_MOTION: 'full',
+      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
+      SPHYRNA_MEASURE_FRAMES: 'none',
+      SPHYRNA_MEASURE_PAGE: 'content-opaque'
+    },
+    description: '40% translucent while working and streaming, conversation panel painted opaque',
+    enabled: true
+  },
+  {
+    id: 'motion-translucent-80-full',
+    group: 'translucency',
+    tags: ['motion', 'streaming', 'gpu', 'translucency'],
+    workload: 'short-reply',
+    env: {
+      SPHYRNA_MEASURE_TRANSLUCENCY: 'max',
+      SPHYRNA_MEASURE_MOTION: 'full',
+      SPHYRNA_MEASURE_WORKING_SECONDS: '8',
+      SPHYRNA_MEASURE_FRAMES: 'none'
+    },
+    description: '80% translucent while working and streaming with Full motion (the most see-through setting)',
+    enabled: true
+  },
+  {
+    id: 'idle-translucent-40-reduced',
+    group: 'translucency',
+    tags: ['idle', 'gpu', 'translucency', 'ocean'],
+    workload: 'idle-window',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'reduced' },
+    description:
+      '40% translucent at rest with Reduced motion (the ocean scene stills; compare idle-translucent-40-full)',
+    enabled: true
+  },
+
   // ── Core App Health (Streaming, Navigation, Memory) ───────────────────────
   {
     id: 'short-reply-off',
@@ -163,6 +236,34 @@ export const MATRIX_CASES = [
     env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'off', SPHYRNA_MEASURE_MOTION: 'full' },
     description: '5 MiB command output open/close 5x and 60 s memory return',
     enabled: true
+  },
+  // Long-Session health (pre-M2 final pass): the 40% window over real-sized history.
+  {
+    id: 'settings-over-reply-40',
+    group: 'core',
+    tags: ['streaming', 'cpu', 'translucency'],
+    workload: 'covered-reply',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: 'Short reply streaming under open Settings at 40% (blurred dialog over a moving transcript)',
+    enabled: true
+  },
+  {
+    id: 'navigation-long-40',
+    group: 'core',
+    tags: ['navigation', 'memory', 'translucency'],
+    workload: 'navigation-long',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: 'Session switching on the 10x-history store at 40%: click to history, reads, cache and RSS',
+    enabled: true
+  },
+  {
+    id: 'scroll-back-40',
+    group: 'core',
+    tags: ['timeline', 'memory', 'translucency'],
+    workload: 'scroll-back',
+    env: { SPHYRNA_MEASURE_TRANSLUCENCY: 'medium', SPHYRNA_MEASURE_MOTION: 'full' },
+    description: 'Scroll a 2,000-item Session to its first Turn and back at 40%: frames, page reads, resident history',
+    enabled: true
   }
 ]
 
@@ -170,7 +271,7 @@ export const MATRIX_GROUPS = [...new Set(MATRIX_CASES.map((entry) => entry.group
 export const MATRIX_TAGS = [...new Set(MATRIX_CASES.flatMap((entry) => entry.tags))]
 
 export const MATRIX_USAGE = [
-  'Usage: pnpm native:matrix [--group <all|appearance|markdown|motion|core>] [--tag <tag>] [--case <id1,id2>]',
+  'Usage: pnpm native:matrix [--group <all|appearance|markdown|motion|translucency|core>] [--tag <tag>] [--case <id1,id2>]',
   '                          [--runs <1-10>] [--idle-seconds <n>] [--bracket-seconds <n>] [--build]',
   '       pnpm native:matrix --list',
   '       pnpm native:matrix --dry-run [selection options]',

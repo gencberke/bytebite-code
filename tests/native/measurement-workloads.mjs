@@ -10,6 +10,7 @@ import { largeDiff } from './measurement-diff.mjs'
 import { sidePanelMarkdown } from './measurement-markdown-panel.mjs'
 import { memory } from './measurement-memory.mjs'
 import { navigation } from './measurement-navigation.mjs'
+import { scrollBack } from './measurement-scroll-back.mjs'
 import { shortReply } from './measurement-short-reply.mjs'
 import { send } from './measurement-send.mjs'
 import { startup } from './measurement-startup.mjs'
@@ -48,6 +49,20 @@ export const WORKLOADS = {
       'Alternate two Sessions ten times, then visit all 20 of the base store: click to loaded history, reads per selection, retained cache and RSS',
     stores: ['base'],
     parts: [/^navigation\.(alternate|visit)MedianMs$/]
+  },
+  'navigation-long': {
+    run: (options) => navigation(options, 'history10x'),
+    measures:
+      'The same navigation on the 10x-history store (100 Turns per Session): a day of real work, not the tiny base store',
+    stores: ['history10x'],
+    parts: [/^navigation\.(alternate|visit)MedianMs$/]
+  },
+  'scroll-back': {
+    run: scrollBack,
+    measures:
+      'Scroll the 2,000-item Session from its end to its first Turn and back: frame times, older-page reads, resident history and WebContent memory',
+    stores: ['stream2000'],
+    parts: [/^scrollBack\.(up|down)\.ms$/]
   },
   'idle-window': {
     run: idleWindow,
