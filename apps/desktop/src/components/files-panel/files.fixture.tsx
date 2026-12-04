@@ -1,7 +1,7 @@
 // GEN-250 composites, accepted for now at `7c427ac` (D-62): the Files tab's tree, and a file
 // opened in its own tab. A file opens from the tree, a file link in the conversation or Changes;
 // the tree keeps its tab. `treeListing*`, `fileHighlighted*` and `fileBeyondScanLimit` were added
-// later (GEN-253, GEN-85) and await the owner's review.
+// later (GEN-253, GEN-85) and await the owner's review, as does `fileNoLongerInWorkspace` (GEN-296).
 import { defineFixture } from '@/fixtures/define-fixture'
 import { PanelFrame } from '@/fixtures/panel-frame'
 import { PanelTabsDemo } from '@/components/side-panel/panel-tabs-demo'
@@ -11,6 +11,7 @@ import {
   binaryFile,
   deepRows,
   deletedFile,
+  absentFile,
   failedFile,
   highlightedFile,
   imageFile,
@@ -78,6 +79,8 @@ export const fileLarge = defineFixture({ render: () => <File file={largeFile} />
 export const fileBeyondScanLimit = defineFixture({ render: () => <File file={beyondScanLimitFile} /> })
 export const fileLoading = defineFixture({ render: () => <File file={loadingFile} /> })
 export const fileDeleted = defineFixture({ render: () => <File file={deletedFile} /> })
+/** Pending (GEN-296): a file read before is gone without a Git deletion, so it is not called deleted. */
+export const fileNoLongerInWorkspace = defineFixture({ render: () => <File file={absentFile} /> })
 export const fileBinary = defineFixture({ render: () => <File file={binaryFile} /> })
 export const fileOutsideWorkspace = defineFixture({ render: () => <File file={outsideFile} /> })
 export const fileReadFailed = defineFixture({ render: () => <File file={failedFile} /> })

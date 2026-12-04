@@ -37,3 +37,19 @@ test('late editor results stay in their Session and Retry uses the exact newest 
   editors.close()
   assert.equal(editors.read('b'), undefined)
 })
+
+test('a request from the side panel keeps reporting there through Retry', async () => {
+  const calls = []
+  const editors = new EditorAttempts(
+    (request) => new Promise((resolve, reject) => calls.push({ request, resolve, reject }))
+  )
+  editors.open('a', { path: 'notes.md', line: 3 }, 'panel')
+  calls[0].reject('Editor unavailable')
+  await setImmediate()
+  assert.deepEqual([editors.read('a').status, editors.read('a').origin], ['error', 'panel'])
+  editors.retry('a')
+  assert.deepEqual([editors.read('a').status, editors.read('a').origin], ['pending', 'panel'])
+  editors.open('a', { path: 'notes.md' })
+  assert.equal(editors.read('a').origin, undefined, 'a conversation request reports beside the composer')
+  editors.close()
+})

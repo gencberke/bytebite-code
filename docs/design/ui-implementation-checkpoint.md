@@ -72,8 +72,13 @@ They compare with pending composites at `bb546c12`, for owner review on
 **Right panel clarity (2026-12-05).** The Changes list groups its files under
 one heading per Git layer instead of a layer label on every row, in
 `changes-panel/workspace-changes:currentChanges` and `trackedTypeChange`
-(GEN-296). This departs from the accepted baseline and is pending owner review
-on [GEN-296](https://linear.app/gencberke/issue/GEN-296).
+(GEN-296). The file viewer's Open in editor now reports in the side panel,
+above the file, with the existing `EditorAttemptNotice` card instead of beside
+the composer, and a file read before and now missing says it is no longer in
+the workspace with Retry (`files-panel/files:fileNoLongerInWorkspace`); the
+panel's editor card reuses the composer's and has no fixture of its own. These depart
+from the accepted baseline and are pending owner review on
+[GEN-296](https://linear.app/gencberke/issue/GEN-296).
 
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window

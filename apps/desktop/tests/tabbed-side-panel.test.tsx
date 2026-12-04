@@ -514,6 +514,9 @@ test('the Session panel, conversation file links, and workspace images work thro
       column: 5
     })
     assert.ok(engine.callsOf('read_workspace_file').every(({ args }: FileReadCall) => !('column' in args.request)))
+    const attempts = document.querySelectorAll('[data-slot="editor-attempt"]')
+    assert.equal(attempts.length, 1)
+    assert.ok(attempts[0]?.closest('[data-slot="side-panel"]'), 'the viewer reports its editor request in the panel')
 
     await click(button('Open missing.txt in the side panel'))
     const viewer = find('[data-slot="file-viewer"]')

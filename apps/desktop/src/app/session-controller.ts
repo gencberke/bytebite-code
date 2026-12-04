@@ -25,7 +25,7 @@ import { isConfiguring } from '../app-source/work-control-source.ts'
 import type { SessionWorkControl, WorkControlState, WorkOptions } from '../app-source/work-control-source'
 import { ViewStore } from './view-store.ts'
 import type { CommandReceipt } from '../generated/contracts'
-import type { EditorTarget } from '../app-source/editor-source'
+import type { EditorOrigin, EditorTarget } from '../app-source/editor-source'
 import type { AttachmentTarget } from '../app-source/attachment-source'
 
 export type QuestionDraft = { step: number; answers: QuestionAnswer[] }
@@ -828,9 +828,9 @@ export class SessionController {
   }
   removeAttachment = (id: string) => this.composer.removeAttachment(id)
   retryAttachment = (id: string) => this.composer.retryAttachment(id)
-  openEditor = (target: EditorTarget) => {
+  openEditor = (target: EditorTarget, origin?: EditorOrigin) => {
     const { selected, selectionPending } = this.state
-    if (!this.closed && !selectionPending && selected) this.source.editor?.open(selected, target)
+    if (!this.closed && !selectionPending && selected) this.source.editor?.open(selected, target, origin)
   }
   retryEditor = () => {
     const { selected, selectionPending } = this.state

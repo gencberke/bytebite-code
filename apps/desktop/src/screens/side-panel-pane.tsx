@@ -15,6 +15,7 @@ import type { PanelTabView } from '@/components/side-panel/panel-tabs-view'
 import type { useSidePanel } from '@/components/side-panel/use-side-panel'
 import { newTabTitle } from '@/components/side-panel/panel-tool-wording'
 import { changesOpenItem } from './side-panel-mapping'
+import { SessionEditorNotice } from './session-editor-notice'
 import { workspaceChangesCounts, workspaceChangesView } from './workspace-changes-mapping'
 
 const unsubscribe = () => () => undefined
@@ -106,6 +107,17 @@ export function SidePanelPane({
       }
     >
       {sidePanel.fileLimitReached ? <FileTabNotice message={fileTabLimitNotice} /> : null}
+      {active?.kind === 'file' && controller.source.editor ? (
+        <div className="px-2 pt-2 empty:hidden">
+          <SessionEditorNotice
+            source={controller.source.editor}
+            sessionId={selected}
+            origin="panel"
+            filePath={active.path}
+            onRetry={controller.retryEditor}
+          />
+        </div>
+      ) : null}
       {showingChanges && workspaceChanges ? (
         <ChangesPanel
           key={selected}
@@ -149,7 +161,7 @@ export function SidePanelPane({
           onRetry={() => source.refreshFile(selected, active.path)}
           onOpenInEditor={
             controller.source.editor
-              ? () => controller.openEditor({ path: active.path, line: active.line, column: active.column })
+              ? () => controller.openEditor({ path: active.path, line: active.line, column: active.column }, 'panel')
               : undefined
           }
         />

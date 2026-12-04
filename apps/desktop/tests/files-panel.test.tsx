@@ -62,6 +62,18 @@ test('the file viewer labels boundaries and distinguishes missing from a confirm
     assert.equal(html.includes('aria-label="Open in Cursor"'), content.kind !== 'missing')
   }
   assert.match(markup({ kind: 'missing' }, true), /Deleted from the workspace/)
+  const absent = renderToStaticMarkup(
+    <TooltipProvider>
+      <FileViewer
+        view={workspaceFileView({ path }, { ...preview({ kind: 'missing' }), absent: true }, 'cursor')}
+        onRetry={() => {}}
+        onOpenInEditor={() => {}}
+      />
+    </TooltipProvider>
+  )
+  assert.match(absent, /no longer in the workspace/)
+  assert.doesNotMatch(absent, /Deleted/)
+  assert.ok(absent.includes('>Retry</button>'))
   const outside = markup({ kind: 'outsideWorkspace' })
   assert.match(outside, /title="\/elsewhere\/a.png"/)
   assert.doesNotMatch(outside, /42 KB/)

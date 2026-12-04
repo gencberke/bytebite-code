@@ -15,6 +15,7 @@ export const unavailableEntry = 'Unavailable entry'
 
 export const fileMessages = {
   missing: 'This file could not be found.',
+  absent: 'This file is no longer in the workspace.',
   unsupportedEncoding: 'This file is not supported UTF-8 text.',
   symlink: 'Symbolic links are unavailable for preview.',
   isDirectory: 'This path is a folder.',

@@ -74,7 +74,8 @@ function fileState(
     case 'binary':
       return size ? { kind: 'binary', detail: size } : { kind: 'message', message: fileMessages.ioError }
     case 'missing':
-      return file.deleted ? { kind: 'deleted' } : { kind: 'message', message: fileMessages.missing, retry: true }
+      if (file.deleted) return { kind: 'deleted' }
+      return { kind: 'message', message: file.absent ? fileMessages.absent : fileMessages.missing, retry: true }
     case 'outsideWorkspace':
       return { kind: 'outside' }
     case 'unsupportedImage':

@@ -506,7 +506,7 @@ test('a chat image read that saw the image missing before an invalidation is rea
   close()
 })
 
-test('inactive bodies are evicted and a confirmed deletion releases bytes', async () => {
+test('inactive bodies are evicted, and a file gone from the workspace releases its bytes without claiming a deletion', async () => {
   const body = 'a'.repeat(1024 * 1024)
   let missing = false
   const { source, open, close } = harness(dir, async (request) =>
@@ -521,10 +521,20 @@ test('inactive bodies are evicted and a confirmed deletion releases bytes', asyn
   missing = true
   source.refreshFile('s', 'file-6')
   await tick()
-  assert.equal(source.file('s', 'file-6').deleted, true)
+  assert.equal(source.file('s', 'file-6').result.content.kind, 'missing')
+  assert.equal(source.file('s', 'file-6').absent, true, 'a file read before is no longer in the workspace')
+  assert.equal(
+    source.file('s', 'file-6').deleted,
+    false,
+    'a branch switch can remove it too, so it is not called deleted'
+  )
   open({ path: 'no-such-file' })
   await tick()
   assert.equal(Boolean(source.file('s', 'no-such-file').deleted), false)
+  assert.equal(Boolean(source.file('s', 'no-such-file').absent), false)
+  open({ path: 'removed-in-git', deleted: true })
+  await tick()
+  assert.equal(source.file('s', 'removed-in-git').deleted, true, 'a Git deletion keeps the deleted state')
   close()
 })
 

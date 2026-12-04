@@ -60,10 +60,13 @@ its start, and a positioned reference forwards its column when present.
   position and include any explanation. The editor can still decide how to
   display the file. The saved choice is preserved after success or failure.
 
-The notice beside the composer belongs to the Session whose link was activated.
-It shows the request while the editor is opening and explains a launcher
-failure or position limitation when the host returns one. Retry opens the same
-path and position for that Session using the current committed editor.
+The notice belongs to the Session whose link was activated and appears where
+the request was made: beside the composer for a conversation link, and above
+the file in the side panel for the viewer's **Open in editor** while that file's
+tab is shown. It shows the request while the editor is opening and explains a
+launcher failure or position limitation when the host returns one. Retry opens
+the same path and position for that Session using the current committed editor,
+and reports in the same place.
 
 ## Evidence
 

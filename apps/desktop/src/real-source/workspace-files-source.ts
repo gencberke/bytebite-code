@@ -602,7 +602,9 @@ export class RealWorkspaceFiles implements WorkspaceFilesSource {
         file.result = result
         file.positionedReveal = target.line === undefined ? undefined : (target.reveal ?? 0)
         const kind = result.content.kind
-        file.deleted = kind === 'missing' && (target.deleted || file.loaded || file.deleted)
+        const missing = kind === 'missing'
+        file.deleted = missing && !!(target.deleted || file.deleted)
+        file.absent = missing && !file.deleted && !!(file.loaded || file.absent)
         file.loaded ||= [
           'textComplete',
           'textWindow',

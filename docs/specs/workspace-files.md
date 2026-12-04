@@ -152,9 +152,11 @@ is in [Reviewed defaults](#reviewed-defaults).
   with a consistent new read, keeping the reading anchor where it still
   exists. Background refresh does not replay a handled reveal. If the old
   anchor disappears, move to the nearest known line and explain that the file
-  changed. A confirmed deletion leaves the tab open in the deleted state and
-  removes its old bytes. An initially missing link is reported as missing,
-  since it may never have existed. Refresh or Retry can recover a file that
+  changed. A Git deletion leaves the tab open in the deleted state and
+  removes its old bytes. A file read before and missing now, with no Git
+  deletion, says it is no longer in the workspace and offers Retry, since a
+  branch switch can remove it as well. An initially missing link is reported
+  as missing, since it may never have existed. Refresh or Retry can recover a file that
   reappears at the same path.
 
 ### File links in the conversation

@@ -1,4 +1,4 @@
-import type { EditorAttempt, EditorSource, EditorTarget } from '../app-source/editor-source'
+import type { EditorAttempt, EditorOrigin, EditorSource, EditorTarget } from '../app-source/editor-source'
 import type { EditorOpenRequest, EditorOpenResult } from '../generated/contracts'
 
 /** Keep only the latest attempt for each Session, including its original request for Retry. */
@@ -21,10 +21,15 @@ export class EditorAttempts implements EditorSource {
     return () => this.listeners.delete(listener)
   }
 
-  open = (sessionId: string, target: EditorTarget) => {
+  open = (sessionId: string, target: EditorTarget, origin?: EditorOrigin) => {
     if (this.closed) return
     const request = { path: target.path, line: target.line, column: target.column, sessionId }
-    const pending: EditorAttempt = { ...this.describe?.(request), target: request, status: 'pending' }
+    const pending: EditorAttempt = {
+      ...this.describe?.(request),
+      target: request,
+      ...(origin ? { origin } : {}),
+      status: 'pending'
+    }
     this.set(sessionId, pending)
     void this.complete(pending)
   }
@@ -44,7 +49,7 @@ export class EditorAttempts implements EditorSource {
 
   retry = (sessionId: string) => {
     const attempt = this.attempts.get(sessionId)
-    if (attempt?.status === 'error') this.open(sessionId, attempt.target)
+    if (attempt?.status === 'error') this.open(sessionId, attempt.target, attempt.origin)
   }
 
   remove(sessionId: string) {

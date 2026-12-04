@@ -1,6 +1,7 @@
 // Fixed data for the Files tab fixtures (GEN-250, accepted at `7c427ac`).
 import type { FileLineView, FileTreeRowView, FileViewerView } from './files-view'
 import {
+  fileMessages,
   folderLimit,
   loadingFiles,
   loadMore,
@@ -221,6 +222,12 @@ export const largeFile: FileViewerView = {
 
 export const loadingFile: FileViewerView = { ...textFile, state: { kind: 'loading' } }
 export const deletedFile: FileViewerView = { ...textFile, path: 'old-notes.md', state: { kind: 'deleted' } }
+/** Read before, missing now and not deleted in Git: after a branch switch, for one. */
+export const absentFile: FileViewerView = {
+  ...textFile,
+  canOpen: false,
+  state: { kind: 'message', message: fileMessages.absent, retry: true }
+}
 export const binaryFile: FileViewerView = {
   ...textFile,
   path: 'apps/desktop/src-tauri/icons/icon.icns',

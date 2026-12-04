@@ -15,7 +15,10 @@ export type ReadingAnchor = { line: number; offset: number; left: number }
 export type FileRead = {
   result?: WorkspaceFileRead
   pending: boolean
+  /** A Git deletion: the tab shows the deleted state. */
   deleted?: boolean
+  /** Read before and missing now, with no Git deletion to say why (a branch switch can remove it). */
+  absent?: boolean
   failed?: boolean
   wrap: boolean
   mode: MarkdownMode
