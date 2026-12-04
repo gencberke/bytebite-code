@@ -160,7 +160,7 @@ impl Engine {
             .or_default();
         *generation += 1;
         let generation = *generation;
-        let before = known.clone();
+        let first = known.is_none();
         let folder = state.providers.profile_folder(instance);
         let mut limits = known.unwrap_or(ProviderUsageLimits {
             provider_instance: instance.to_owned(),
@@ -173,25 +173,28 @@ impl Engine {
         });
         limits.provider = kind;
         limits.reading = true;
+        let placeholder = first.then(|| limits.clone());
         self.publish_usage_limits(state, limits);
         let weak = Arc::downgrade(&self.0);
         let registry: Arc<dyn RuntimeRegistry> =
             Arc::new(StoreRuntimeRegistry::new(weak.clone(), instance.to_owned()));
         let job_instance = instance.to_owned();
         let job = tokio::spawn(async move {
-            // A changed profile folder reads nothing, as before the read began.
-            let folder_unchanged = folder.unchanged().await;
-            let result = match CheckDirectory::create() {
-                _ if !folder_unchanged => Err(String::new()),
-                Ok(directory) => {
-                    let result = provider
-                        .read_usage_limits(directory.0.clone(), Some(registry))
-                        .await;
-                    // Removed only after the read has released its runtime.
-                    drop(directory);
-                    result
-                }
-                Err(error) => Err(error),
+            // A changed profile folder reads nothing.
+            let result = if folder.unchanged().await {
+                Some(match CheckDirectory::create() {
+                    Ok(directory) => {
+                        let result = provider
+                            .read_usage_limits(directory.0.clone(), Some(registry))
+                            .await;
+                        // Removed only after the read has released its runtime.
+                        drop(directory);
+                        result
+                    }
+                    Err(error) => Err(error),
+                })
+            } else {
+                None
             };
             let Some(inner) = weak.upgrade() else {
                 return;
@@ -206,17 +209,9 @@ impl Engine {
             {
                 return;
             }
-            if folder_unchanged {
-                engine.settle_usage_read(&mut state, &job_instance, result);
-            } else if let Some(before) = before {
-                engine.publish_usage_limits(&mut state, before);
-            } else if state.usage.entries.remove(&job_instance).is_some() {
-                engine.publish_projection(
-                    &mut state,
-                    EngineUpdate::UsageLimitsRemoved {
-                        provider_instance: job_instance,
-                    },
-                );
+            match result {
+                Some(result) => engine.settle_usage_read(&mut state, &job_instance, result),
+                None => engine.skip_usage_read(&mut state, &job_instance, placeholder),
             }
         });
         state.usage.reads.insert(instance.to_owned(), job);
@@ -247,6 +242,31 @@ impl Engine {
             }
             Err(_) => {}
         }
+        self.publish_usage_limits(state, limits);
+    }
+
+    /// A read that read nothing stops reading and keeps what a running Turn
+    /// reported meanwhile; an entry it only added for itself goes again.
+    fn skip_usage_read(
+        &self,
+        state: &mut State,
+        instance: &str,
+        placeholder: Option<ProviderUsageLimits>,
+    ) {
+        let Some(mut limits) = state.usage.entries.get(instance).cloned() else {
+            return;
+        };
+        if placeholder.as_ref() == Some(&limits) {
+            state.usage.entries.remove(instance);
+            self.publish_projection(
+                state,
+                EngineUpdate::UsageLimitsRemoved {
+                    provider_instance: instance.to_owned(),
+                },
+            );
+            return;
+        }
+        limits.reading = false;
         self.publish_usage_limits(state, limits);
     }
 

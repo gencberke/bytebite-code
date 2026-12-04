@@ -725,3 +725,119 @@ async fn a_draft_returning_to_a_provider_mid_check_gets_that_checks_answer() {
     .await;
     engine.shutdown().await;
 }
+
+/// A setup provider that reads plan usage limits: one session window.
+#[derive(Clone)]
+struct UsageProvider;
+
+fn usage_window(id: &str, used_percent: f64) -> UsageWindow {
+    UsageWindow {
+        id: id.into(),
+        kind: if id == "weekly" {
+            UsageWindowKind::Weekly
+        } else {
+            UsageWindowKind::Session
+        },
+        scope: None,
+        used_percent,
+        resets_at_ms: None,
+        window_duration_mins: None,
+    }
+}
+
+#[async_trait]
+impl Provider for UsageProvider {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+    fn descriptor(&self) -> sphyrna_provider::ProviderDescriptor {
+        SetupProvider.descriptor()
+    }
+    async fn inspect(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        SetupProvider.inspect(workspace, registry).await
+    }
+    fn reads_usage_limits(&self) -> bool {
+        true
+    }
+    async fn read_usage_limits(
+        &self,
+        _: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<UsageLimitsReport, String> {
+        Ok(UsageLimitsReport {
+            plan: None,
+            windows: vec![usage_window("primary", 10.0)],
+            unavailable: None,
+        })
+    }
+    async fn open_runtime(
+        &self,
+        _: sphyrna_provider::RuntimeLaunch,
+        _: &tokio::sync::mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        Err("This test provider runs no Turns".into())
+    }
+}
+
+fn usage_of(engine: &Engine, instance: &str) -> Option<ProviderUsageLimits> {
+    engine
+        .subscribe()
+        .snapshot
+        .usage_limits
+        .into_iter()
+        .find(|limits| limits.provider_instance == instance)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_usage_read_skipped_for_a_changed_profile_folder_keeps_live_usage() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let home_path = canonical(&home);
+    let registry = ProviderRegistry::new("default", Arc::new(SetupProvider))
+        .unwrap()
+        .with_named_provider_factory(|_| Arc::new(UsageProvider));
+    let engine = Engine::open_with_registry(canonical(&workspace), registry, store.path().into());
+    let instance = add_profile(&engine, &home_path).await;
+    eventually("the first usage read finished", || {
+        usage_of(&engine, &instance).is_some_and(|limits| !limits.reading)
+    })
+    .await;
+    // A refresh reads the stalled profile folder while a running Turn
+    // reports fresh usage; then the folder turns out to have changed.
+    let (release, reading) = stall(&home_path);
+    let refresh = engine.dispatch(Command::RefreshUsageLimits {
+        command_id: "refresh".into(),
+        provider_instance: Some(instance.clone()),
+    });
+    assert!(refresh.accepted, "{refresh:?}");
+    reading
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the usage read checks the profile folder");
+    {
+        let mut state = engine.0.lock_state().unwrap();
+        engine.apply_usage_update(
+            &mut state,
+            &instance,
+            None,
+            vec![usage_window("weekly", 40.0)],
+        );
+    }
+    std::fs::remove_dir(&home_path).unwrap();
+    unstall(&home_path);
+    drop(release);
+    eventually("the skipped usage read settled", || {
+        usage_of(&engine, &instance).is_none_or(|limits| !limits.reading)
+    })
+    .await;
+    let limits = usage_of(&engine, &instance).expect("the live usage was removed");
+    assert!(
+        limits.windows.iter().any(|window| window.id == "weekly"),
+        "the live usage was replaced by the earlier read: {limits:?}"
+    );
+    engine.shutdown().await;
+}
