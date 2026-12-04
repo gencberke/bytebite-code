@@ -12,6 +12,17 @@ pub(super) fn notice(task: &BackgroundTask) -> String {
     format!("Background task ended: {}", task.label)
 }
 
+/// Why waiting messages hold after a Turn that did not complete. The user's Stop
+/// reads as such whenever it settles, also for work that arrives after it; a
+/// failure or an interruption the user did not ask for asks for a look (GEN-285).
+pub(super) fn hold_reason(status: TurnStatus, stopped_by_user: bool) -> &'static str {
+    if stopped_by_user && matches!(status, TurnStatus::Stopping | TurnStatus::Interrupted) {
+        "Stopped by the user"
+    } else {
+        "The previous Turn did not complete normally"
+    }
+}
+
 pub(super) fn enqueue(
     state: &State,
     session_id: &str,
@@ -37,9 +48,12 @@ pub(super) fn enqueue(
         latest.status,
         TurnStatus::Stopping | TurnStatus::Interrupted | TurnStatus::Failed
     ) {
+        // An interruption the engine records itself (restart, lost runtime) carries an error.
+        let stopped_by_user = latest.status == TurnStatus::Stopping
+            || (latest.status == TurnStatus::Interrupted && latest.error.is_none());
         summary.queue = sphyrna_queue::hold_waiting(
             &summary.queue,
-            "The previous Turn did not complete normally",
+            hold_reason(latest.status, stopped_by_user),
         );
     }
     Some(EntityUpdate::SessionChanged { session: summary })

@@ -347,5 +347,14 @@ recovery.
 
 ## Open questions
 
-None. The owner decided the scope of Stop, Claude-initiated continuation and
+The owner decided the scope of Stop, Claude-initiated continuation and
 concurrent Sessions in a shared Project folder on 2026-11-24 ([D-64](../decisions.md#d-64-a-provider-runtime-outlives-its-turn)).
+One question remains (GEN-285, 2026-12-05):
+
+- **Claude's own continuation after a Stop.** When a background task outlives
+  a Turn the user stopped, Codex's continuation waits in the paused queue as
+  "Stopped by the user", while Claude begins a provider-origin Turn by itself
+  when the task ends, as in T3 Code. Holding Claude's wake would mean refusing
+  work its CLI has already begun, which ends the runtime and every other task
+  it runs. Proposed: keep T3 Code's behavior and let the Session show the new
+  Turn; the owner decides whether a Stop should also hold Claude's wake.

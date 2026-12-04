@@ -1352,6 +1352,47 @@ async fn a_foreground_pty_command_does_not_create_a_task_or_a_followup() {
     h.engine.shutdown().await;
 }
 
+/// GEN-285: a Stop with nothing queued still names itself when a background task
+/// later queues its continuation, rather than reading as a failed Turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_task_continuation_after_a_stop_holds_as_stopped_by_the_user() {
+    let h = Harness::new("background-continuation");
+    h.start().await;
+    let session_id = h.engine.snapshot().sessions[0].id.clone();
+    h.wait(|_| {
+        h.engine
+            .read_background_tasks(&session_id)
+            .unwrap()
+            .tasks
+            .len()
+            == 1
+    })
+    .await;
+    h.stop();
+    h.wait(|s| s.sessions[0].turns[0].status == TurnStatus::Interrupted)
+        .await;
+    h.gate("finish-background");
+    h.wait(|_| {
+        !h.engine
+            .read_session_control(&session_id)
+            .unwrap()
+            .summary
+            .queue
+            .entries
+            .is_empty()
+    })
+    .await;
+    let queue = h
+        .engine
+        .read_session_control(&session_id)
+        .unwrap()
+        .summary
+        .queue;
+    assert!(queue.paused);
+    assert_eq!(queue.pause_reason.as_deref(), Some("Stopped by the user"));
+    h.engine.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_task_completion_queues_once_after_stop_and_survives_relaunch_in_fifo_order() {
     use sphyrna_contracts::{HistoryWindow, ItemKind, TurnOrigin};

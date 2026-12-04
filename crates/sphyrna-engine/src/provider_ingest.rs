@@ -597,6 +597,7 @@ impl Engine {
             }
             ProviderEvent::LeadingContinuation { .. } => unreachable!("handled before history ingestion"),
             ProviderEvent::Terminal { outcome } => {
+                let stopped_by_user = turn.status == TurnStatus::Stopping;
                 let mut turn = turn.clone();
                 turn.status = match outcome {
                     Outcome::Completed => TurnStatus::Completed,
@@ -637,7 +638,7 @@ impl Engine {
                 if turn.status != TurnStatus::Completed {
                     summary.queue = sphyrna_queue::hold_waiting(
                         &summary.queue,
-                        "The previous Turn did not complete normally",
+                        super::provider_continuation::hold_reason(turn.status, stopped_by_user),
                     );
                 }
                 summary.latest_turn_status = turn.status;

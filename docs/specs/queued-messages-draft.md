@@ -30,7 +30,11 @@ active Turn. A Stop accepted while a Turn is working, or after its terminal
 event while that Turn is still the latest and entries remain queued, pauses the
 queue even if completion wins the terminal race. Stop, failure and restart
 recovery pause only waiting entries: with none waiting they pause nothing, and a
-pause already in place keeps its reason. An automatic pause left on an empty
+pause already in place keeps its reason. A pause that follows the user's Stop
+reads "Stopped by the user" however the Stop settles, also when a background
+task's continuation is queued after it; a failure, or an interruption the
+engine records itself, reads "The previous Turn did not complete normally"
+(GEN-285). An automatic pause left on an empty
 queue (by older saved Sessions, or after its entries were removed) holds
 nothing, so the next accepted direct send or enqueue clears it (GEN-243). The desktop enables Resume
 once the current Turn has ended, and the engine refuses Resume during Stopping.
