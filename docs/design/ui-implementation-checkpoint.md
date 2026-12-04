@@ -69,6 +69,12 @@ They compare with pending composites at `bb546c12`, for owner review on
 `archiveOn`, `archiveDaysInvalid`, `archiveSaveFailed`, `listLoading`,
 `listEmpty`, `listReadFailed`, `listMore` and `restoreStates`.
 
+**Right panel clarity (2026-12-05).** The Changes list groups its files under
+one heading per Git layer instead of a layer label on every row, in
+`changes-panel/workspace-changes:currentChanges` and `trackedTypeChange`
+(GEN-296). This departs from the accepted baseline and is pending owner review
+on [GEN-296](https://linear.app/gencberke/issue/GEN-296).
+
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window
 (`app-shell/close-window-dialog:confirmation`), built from the dialog recipe.

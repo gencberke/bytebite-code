@@ -1,5 +1,16 @@
-import { ArrowRotateCcwIcon, ArrowRotateCwIcon, BranchIcon, ChevronDownMdIcon, ChevronDownUpIcon, ChevronLeftMdIcon, ChevronUpDownIcon, ExclamationMarkCircleIcon, TextWrapIcon, XIcon } from '@/components/ui/icons'
-import { useState, type ReactNode } from 'react'
+import {
+  ArrowRotateCcwIcon,
+  ArrowRotateCwIcon,
+  BranchIcon,
+  ChevronDownMdIcon,
+  ChevronDownUpIcon,
+  ChevronLeftMdIcon,
+  ChevronUpDownIcon,
+  ExclamationMarkCircleIcon,
+  TextWrapIcon,
+  XIcon
+} from '@/components/ui/icons'
+import { Fragment, useState, type ReactNode } from 'react'
 import { ChangeCounts } from '@/components/session-timeline/change-counts'
 import { Button } from '@/components/ui/button'
 import {
@@ -13,7 +24,9 @@ import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
 import { Spinner } from '@/components/ui/spinner'
 import { ChangedFileSection } from './changed-file-section'
-import type { ChangeScopeView, ChangesState } from './changes-view'
+import type { ChangedFileView, ChangeScopeView, ChangesState } from './changes-view'
+import { changeLayerHeadings } from './changes-wording'
+import { ScrollViewContext } from './near-scroll-view'
 import { RevertDialog } from './revert-dialog'
 
 type ChangesPanelProps = {
@@ -66,6 +79,7 @@ export function ChangesPanel({
   const [workspaceExpanded, setWorkspaceExpanded] = useState<string[]>([])
   const [wrap, setWrap] = useState(true)
   const [confirmingRevert, setConfirmingRevert] = useState(false)
+  const [scrollView, setScrollView] = useState<HTMLDivElement | null>(null)
   const identity = (file: (typeof files)[number]) => file.id ?? file.path
   const allCollapsed =
     files.length > 0 &&
@@ -164,62 +178,75 @@ export function ChangesPanel({
         </div>
       ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto bg-editor-surface text-foreground">
-        {state.kind === 'loading' ? (
-          <PanelMessage>
-            <Spinner />
-            Loading changes
-          </PanelMessage>
-        ) : state.kind === 'error' || state.kind === 'unavailable' ? (
-          <PanelMessage>
-            <ExclamationMarkCircleIcon className="size-4 text-destructive" />
-            <span>{state.message}</span>
-            {onRetry ? (
-              <Button variant="ghost" size="sm" onClick={onRetry}>
-                Retry
-              </Button>
-            ) : null}
-          </PanelMessage>
-        ) : state.kind === 'no-git' ? (
-          <div className="flex flex-col items-start gap-3 px-3 py-4 text-xs text-muted-foreground">
-            {workspace ? (
-              <p>This folder is not a Git repository.</p>
-            ) : (
-              <p>
-                Changes per turn need Git. This folder is not a Git repository, so no checkpoints were taken and turns
-                cannot be reverted.
-              </p>
-            )}
-            {onInitializeGit ? (
-              <Button variant="outline" size="sm" onClick={onInitializeGit}>
-                <BranchIcon />
-                Initialize Git
-              </Button>
-            ) : null}
-          </div>
-        ) : files.length === 0 ? (
-          <PanelMessage>No changes to display</PanelMessage>
-        ) : (
-          files.map((file) => (
-            <ChangedFileSection
-              key={identity(file)}
-              file={file}
-              wrap={wrap}
-              expanded={workspace ? workspaceExpanded.includes(identity(file)) : !collapsed.includes(identity(file))}
-              onExpandedChange={(expanded) =>
-                workspace
-                  ? setWorkspaceExpanded((current) =>
-                      expanded ? [...current, identity(file)] : current.filter((id) => id !== identity(file))
-                    )
-                  : setCollapsed((current) =>
-                      expanded ? current.filter((id) => id !== identity(file)) : [...current, identity(file)]
-                    )
-              }
-              onOpenFile={onOpenFile ? () => onOpenFile(file.path, file.change === 'deleted') : undefined}
-              onLoadDiff={onLoadDiff ? () => onLoadDiff(file.path) : undefined}
-            />
-          ))
-        )}
+      <div ref={setScrollView} className="min-h-0 flex-1 overflow-y-auto bg-editor-surface text-foreground">
+        <ScrollViewContext.Provider value={scrollView}>
+          {state.kind === 'loading' ? (
+            <PanelMessage>
+              <Spinner />
+              Loading changes
+            </PanelMessage>
+          ) : state.kind === 'error' || state.kind === 'unavailable' ? (
+            <PanelMessage>
+              <ExclamationMarkCircleIcon className="size-4 text-destructive" />
+              <span>{state.message}</span>
+              {onRetry ? (
+                <Button variant="ghost" size="sm" onClick={onRetry}>
+                  Retry
+                </Button>
+              ) : null}
+            </PanelMessage>
+          ) : state.kind === 'no-git' ? (
+            <div className="flex flex-col items-start gap-3 px-3 py-4 text-xs text-muted-foreground">
+              {workspace ? (
+                <p>This folder is not a Git repository.</p>
+              ) : (
+                <p>
+                  Changes per turn need Git. This folder is not a Git repository, so no checkpoints were taken and turns
+                  cannot be reverted.
+                </p>
+              )}
+              {onInitializeGit ? (
+                <Button variant="outline" size="sm" onClick={onInitializeGit}>
+                  <BranchIcon />
+                  Initialize Git
+                </Button>
+              ) : null}
+            </div>
+          ) : files.length === 0 ? (
+            <PanelMessage>No changes to display</PanelMessage>
+          ) : (
+            layerGroups(files).map(({ layer, files: group }) => (
+              <Fragment key={layer ?? ''}>
+                {layer ? (
+                  <h3 className="flex h-control-xs items-center px-3 pt-2 text-xs font-medium text-muted-foreground">
+                    {changeLayerHeadings[layer] ?? layer}
+                  </h3>
+                ) : null}
+                {group.map((file) => (
+                  <ChangedFileSection
+                    key={identity(file)}
+                    file={file}
+                    wrap={wrap}
+                    expanded={
+                      workspace ? workspaceExpanded.includes(identity(file)) : !collapsed.includes(identity(file))
+                    }
+                    onExpandedChange={(expanded) =>
+                      workspace
+                        ? setWorkspaceExpanded((current) =>
+                            expanded ? [...current, identity(file)] : current.filter((id) => id !== identity(file))
+                          )
+                        : setCollapsed((current) =>
+                            expanded ? current.filter((id) => id !== identity(file)) : [...current, identity(file)]
+                          )
+                    }
+                    onOpenFile={onOpenFile ? () => onOpenFile(file.path, file.change === 'deleted') : undefined}
+                    onLoadDiff={onLoadDiff ? () => onLoadDiff(file.path) : undefined}
+                  />
+                ))}
+              </Fragment>
+            ))
+          )}
+        </ScrollViewContext.Provider>
       </div>
 
       {scope?.revertible && onRevert ? (
@@ -232,6 +259,25 @@ export function ChangesPanel({
       ) : null}
     </div>
   )
+}
+
+const layerOrder = Object.keys(changeLayerHeadings)
+
+/** Files by Git layer in the headings' order, unknown layers last; files without a layer form one unheaded group. */
+function layerGroups(files: ChangedFileView[]) {
+  const groups = new Map<string | undefined, ChangedFileView[]>()
+  for (const file of files) {
+    const group = groups.get(file.layer)
+    if (group) group.push(file)
+    else groups.set(file.layer, [file])
+  }
+  const rank = (layer: string | undefined) => {
+    const index = layer === undefined ? -1 : layerOrder.indexOf(layer)
+    return layer !== undefined && index < 0 ? layerOrder.length : index
+  }
+  return [...groups]
+    .sort(([left], [right]) => rank(left) - rank(right))
+    .map(([layer, files]) => ({ layer, files }))
 }
 
 function PanelMessage({ children }: { children: ReactNode }) {

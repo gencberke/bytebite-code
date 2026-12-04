@@ -8,7 +8,9 @@ import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { ChangedFileView } from './changes-view'
+import { useNearScrollView } from './near-scroll-view'
 
 const status = {
   added: { letter: 'A', label: 'Added', tone: 'text-git-decoration-added' },
@@ -42,9 +44,12 @@ export function ChangedFileSection({
 }: ChangedFileSectionProps) {
   const { name, directory } = splitPath(file.path)
   const mark = status[file.change]
+  const section = useRef<HTMLElement>(null)
+  const near = useNearScrollView(section, expanded && !!file.patch)
 
   return (
     <section
+      ref={section}
       aria-label={file.layerLabel ? `${file.path} (${file.layerLabel})` : file.path}
       data-change-id={file.id}
       data-change-path={file.path}
@@ -73,7 +78,6 @@ export function ChangedFileSection({
             <span className="truncate text-muted-foreground line-through">{splitPath(file.previousPath).name}</span>
           ) : null}
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{directory}</span>
-          {file.layerLabel ? <span className="shrink-0 text-muted-foreground">{file.layerLabel}</span> : null}
           {!file.availability ? <ChangeCounts additions={file.additions} deletions={file.deletions} /> : null}
         </RowButton>
         {onOpenFile ? (
@@ -114,7 +118,9 @@ export function ChangedFileSection({
             ) : null}
           </div>
         ) : file.patch ? (
-          <DeferredFileChangeDiff patch={file.patch} wrap={wrap} surface="editor" />
+          <DiffSlot patch={file.patch} mounted={near}>
+            <DeferredFileChangeDiff patch={file.patch} wrap={wrap} surface="editor" />
+          </DiffSlot>
         ) : file.hunks.length > 0 ? (
           <DiffLines hunks={file.hunks} wrap={wrap} className="rounded-none border-0 bg-editor-surface" />
         ) : (
@@ -123,4 +129,31 @@ export function ChangedFileSection({
       ) : null}
     </section>
   )
+}
+
+/** A placeholder's height before its diff has been measured: a row per patch line, up to the diff's scroll box. */
+const lineEstimate = 18
+const visibleLines = 16
+
+/**
+ * Holds a diff's place while it is far from view, so a long expanded list mounts only the diffs
+ * near the reader and the scroll height stays steady as they mount and unmount.
+ */
+function DiffSlot({ patch, mounted, children }: { patch: string; mounted: boolean; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [height, setHeight] = useState<number>()
+  useLayoutEffect(() => {
+    const element = box.current
+    if (!mounted || !element || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      if (element.offsetHeight) setHeight(element.offsetHeight)
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [mounted])
+  if (mounted) return <div ref={box}>{children}</div>
+  let lines = 1
+  for (let at = patch.indexOf('\n'); at >= 0 && lines < visibleLines; at = patch.indexOf('\n', at + 1)) lines++
+  const estimate = lines * lineEstimate
+  return <div aria-hidden data-diff-placeholder style={{ height: height ?? estimate }} />
 }
