@@ -80,7 +80,12 @@ export type AttachmentView = {
 }
 
 export type QueuedMessageView = {
+  /** False: this message offers no Steer (a task follow-up starts its own Turn). */
   canSteer?: boolean
+  /** Why Steer cannot act on this message now; the control stays, disabled, and says so. */
+  steerUnavailable?: string
+  /** A quiet line under the message, such as why Enter queued it instead of steering. */
+  note?: string
   id: string
   text: string
   attachments?: AttachmentView[]

@@ -33,6 +33,7 @@ export const queuedAttachment = defineFixture({
               id: 'queued-image',
               text: 'Follow up with the queued image',
               settingsLabel: 'GPT-6 Luna · medium · Workspace write',
+              steerUnavailable: "Messages with attachments can't steer.",
               attachments: [{ id: 'image', name: 'queued.png', kind: 'image', status: 'ready' }]
             }
           ],

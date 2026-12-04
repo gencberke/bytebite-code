@@ -270,3 +270,30 @@ test('a closed controller cannot dispatch work actions', async () => {
   })
   assert.equal(f.commands.length, before)
 })
+
+test('Enter during a working Turn waits for a provider check in flight, then queues under the chosen model', async () => {
+  const f = await fixture()
+  try {
+    f.controller.setDraft('After the check')
+    const initial = f.readSnapshot()
+    const before = f.commands.length
+    // GEN-172: the composer shows the source's reason on Enter; the command is refused locally.
+    f.emit({ ...initial, providerChecks: initial.providerChecks.map((check) => ({ ...check, checking: true })) })
+    assert.equal(f.controller.composerView.read().work?.selectionReason, 'Provider model catalog is unavailable.')
+    await f.controller.send('queue')
+    assert.equal(f.commands.length, before, 'nothing is queued while the check runs')
+    assert.match(f.controller.composer.status().error, /catalog is unavailable/)
+    assert.equal(f.controller.composer.readDraft({ kind: 'session', id: 's1' }), 'After the check')
+
+    f.emit(initial)
+    assert.equal(f.controller.composerView.read().work?.selectionReason, undefined)
+    await f.controller.send('queue')
+    const queued = f.commands.at(-1)
+    assert.equal(queued.kind, 'queueMessage')
+    assert.deepEqual(queued.modelSelection, selection, 'the chosen model and effort are captured')
+    assert.equal(queued.text, 'After the check')
+    assert.equal(f.controller.composer.readDraft({ kind: 'session', id: 's1' }), '')
+  } finally {
+    f.close()
+  }
+})

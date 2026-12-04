@@ -38,7 +38,7 @@ export function shownBlock(sendBlock: Parameters<typeof composerBlock>[0], hasWo
 }
 
 /** The saved follow-up behavior; a window without settings queues. */
-function useFollowUpBehavior(settings: SettingsSource | undefined): FollowUpBehavior {
+export function useFollowUpBehavior(settings: SettingsSource | undefined): FollowUpBehavior {
   const subscribe = useCallback(
     (listener: () => void) => (settings ? settings.subscribe(listener) : () => {}),
     [settings]

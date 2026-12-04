@@ -13,6 +13,7 @@ import type { ModelLabel } from './model-labels'
 import type { SessionQuestions } from './open-session-timeline'
 import { approvalView } from './request-mapping'
 import { SessionEditorNotice } from './session-editor-notice'
+import { useFollowUpBehavior } from './session-composer'
 import { workControlView } from './work-control-mapping'
 
 /** The open Session's dock: history reads, work control, approvals, questions and its task list. */
@@ -40,7 +41,14 @@ export function OpenSessionDock({
   const activeProgress = turn ? conversation?.progress[turn.id] : undefined
   const activeTasks = turnTaskList(activeProgress?.tasks)
   const native = controller.composer.native
-  const workView = control && selected && !storageError ? workControlView(control, turn, modelLabel) : undefined
+  const followUp = useFollowUpBehavior(controller.source.settings)
+  const workView =
+    control && selected && !storageError
+      ? workControlView(control, turn, modelLabel, {
+          followUp,
+          providerName: providerDisplayName(view.control?.summary.provider ?? '')
+        })
+      : undefined
   return (
     <>
       {view.historyRead ? <HistoryContent view={view.historyRead} onRetry={controller.reloadHistory} /> : null}

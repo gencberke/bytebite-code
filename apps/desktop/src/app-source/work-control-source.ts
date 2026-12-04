@@ -44,6 +44,8 @@ export type SessionWorkControl = {
   }
   steerableTurnId?: string
   canSteer: boolean
+  /** The provider can take guidance during a Turn; absent while its check is unknown. */
+  providerSteers?: boolean
 }
 export type WorkControlState = {
   /** Targets with a work settings change in flight, keyed by `workTargetKey`. */

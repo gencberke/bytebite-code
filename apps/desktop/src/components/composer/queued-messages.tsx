@@ -2,6 +2,7 @@ import { ArrowCurvedRightIcon, ClockIcon, FollowupIcon, PauseSmIcon, PlaySmIcon,
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Spinner } from '@/components/ui/spinner'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AttachmentChips } from './attachment-chips'
 import type { QueuedMessageView } from './composer-view'
 
@@ -85,16 +86,34 @@ export function QueuedMessages({
               ) : message.settingsLabel ? (
                 <span className="max-w-2/5 shrink-0 truncate text-chat-foreground-faint">{message.settingsLabel}</span>
               ) : null}
-              {canSteer && message.canSteer !== false && !message.attachments?.length ? (
-                <Button variant="ghost" size="xs" onClick={() => onSteer(message.id)}>
-                  <ArrowCurvedRightIcon />
-                  Steer
-                </Button>
+              {canSteer && message.canSteer !== false ? (
+                message.steerUnavailable ? (
+                  // A control that cannot act says why; the span keeps its tooltip on the disabled button.
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="inline-flex rounded-md focus-ring" tabIndex={0} aria-label={`Steer: ${message.steerUnavailable}`}>
+                        <Button variant="ghost" size="xs" disabled>
+                          <ArrowCurvedRightIcon />
+                          Steer
+                        </Button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent side="top">{message.steerUnavailable}</TooltipContent>
+                  </Tooltip>
+                ) : (
+                  <Button variant="ghost" size="xs" onClick={() => onSteer(message.id)}>
+                    <ArrowCurvedRightIcon />
+                    Steer
+                  </Button>
+                )
               ) : null}
               <IconButton size="xs" side="top" label="Delete queued message" onClick={() => onDelete(message.id)}>
                 <TrashIcon />
               </IconButton>
             </div>
+            {message.note ? (
+              <p className="truncate pr-3 pb-1 pl-8 text-chat-foreground-faint">{message.note}</p>
+            ) : null}
             {message.attachments?.length ? (
               <div className="pl-8">
                 <AttachmentChips

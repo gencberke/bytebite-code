@@ -49,6 +49,7 @@ function projectWork(session: SessionSummary, check: ProviderCheck | undefined):
     selectionReason,
     appliedGuidance: [],
     steerableTurnId,
+    ...(check ? { providerSteers: check.capabilities.steering } : {}),
     canSteer: !!steerableTurnId && !(latestSteer?.turnId === steerableTurnId && latestSteer?.status === 'submitting'),
     steer: latestSteer
       ? {

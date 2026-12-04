@@ -58,7 +58,8 @@ async function withComposer(
     accepted: Command[]
   }) => Promise<void>,
   lostReplies = 1,
-  settings: Record<string, unknown> = {}
+  settings: Record<string, unknown> = {},
+  prepare?: (engine: Engine) => void
 ) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
@@ -117,6 +118,7 @@ async function withComposer(
     const accepted: Command[] = []
     const receipts = new Map<string, CommandReceipt>()
     const engine = new ScriptedEngine()
+    prepare?.(engine)
     const id = 'open'
     let session = engine.addSession(id, { turns: 1, status, summary: { steerableTurnId: 'open-t1' } })
     engine.controls.set(id, { runtimePresent: status === 'working' })
@@ -142,6 +144,27 @@ async function withComposer(
       const result = (await invoke(name, args)) as CommandReceipt
       const receipt = command.kind === 'steerTurn' ? { ...result, turnId: command.expectedTurnId } : result
       if (command.kind === 'sendMessage' && receipt.turnId) setSteerableTurn(receipt.turnId)
+      // As the engine does, an accepted message waits in the Session's queue.
+      if (command.kind === 'queueMessage' && receipt.accepted) {
+        session = {
+          ...session,
+          queue: {
+            ...session.queue,
+            entries: [
+              ...session.queue.entries,
+              {
+                id: `queued-${command.commandId}`,
+                text: command.text,
+                modelSelection: command.modelSelection,
+                runtimeMode: 'Default',
+                workModes: null
+              }
+            ]
+          }
+        }
+        engine.snapshot = { ...engine.snapshot, sessions: [session] }
+        engine.emit({ kind: 'sessionChanged', session })
+      }
       if (command.kind === 'steerTurn' && receipt.accepted) {
         session = {
           ...session,
@@ -338,5 +361,65 @@ test('with Steer chosen in Settings, Enter steers the working Turn and Mod+Enter
     },
     0,
     { 'general.followUpBehavior': 'steer' }
+  )
+})
+
+test('with Steer chosen, Enter in a Claude Code Session queues and the queued row says why it did not steer', async () => {
+  await withComposer(
+    'working',
+    async ({ enter, visible, draft, accepted, hasButton }) => {
+      await enter()
+      assert.equal(draft(), '')
+      assert.deepEqual(
+        accepted.map((command) => command.kind),
+        ['queueMessage']
+      )
+      assert.match(visible(), /Sends after this turn\. Claude Code can't steer a turn in progress\./)
+      assert.equal(hasButton('Steer'), false, 'a provider that never steers offers no Steer')
+    },
+    0,
+    { 'general.followUpBehavior': 'steer' },
+    (engine) => {
+      const [check] = engine.snapshot.providerChecks
+      engine.snapshot = {
+        ...engine.snapshot,
+        providerChecks: [{ ...check!, provider: 'Claude', capabilities: { ...check!.capabilities, steering: false } }]
+      }
+      const addSession = engine.addSession.bind(engine)
+      engine.addSession = (id, options) =>
+        addSession(id, { ...options, summary: {
+            ...options.summary,
+            provider: 'Claude',
+            latestModelSelection: { provider: 'Claude', model: 'model-a', effort: 'high' },
+            steerableTurnId: undefined
+          }
+        })
+    }
+  )
+})
+
+test('with Steer chosen, a queued row of a Turn not ready to steer keeps a disabled Steer that says why', async () => {
+  await withComposer(
+    'working',
+    async ({ enter, visible, accepted }) => {
+      await enter()
+      assert.deepEqual(
+        accepted.map((command) => command.kind),
+        ['queueMessage']
+      )
+      assert.match(visible(), /Sends after this turn\. This turn isn't ready to steer yet\./)
+      const steer = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === 'Steer'
+      )
+      assert.equal(steer?.disabled, true)
+      assert.equal(steer?.parentElement?.getAttribute('aria-label'), "Steer: This turn isn't ready to steer yet.")
+    },
+    0,
+    { 'general.followUpBehavior': 'steer' },
+    (engine) => {
+      const addSession = engine.addSession.bind(engine)
+      engine.addSession = (id, options) =>
+        addSession(id, { ...options, summary: { ...options.summary, steerableTurnId: undefined } })
+    }
   )
 })

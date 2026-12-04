@@ -1,0 +1,21 @@
+// The words the queue uses for why a waiting message cannot steer the working Turn (GEN-292).
+
+/** Why a queued message cannot steer now. */
+export type SteerObstacle = { kind: 'provider'; providerName: string } | { kind: 'attachments' } | { kind: 'turn' }
+
+/** One sentence naming the obstacle: the disabled Steer's tooltip. */
+export function steerObstacleText(obstacle: SteerObstacle) {
+  switch (obstacle.kind) {
+    case 'provider':
+      return `${obstacle.providerName} can't steer a turn in progress.`
+    case 'attachments':
+      return "Messages with attachments can't steer."
+    case 'turn':
+      return "This turn isn't ready to steer yet."
+  }
+}
+
+/** The quiet line under a message Enter queued although Steer is the chosen follow-up. */
+export function queuedInsteadOfSteerNote(obstacle: SteerObstacle) {
+  return `Sends after this turn. ${steerObstacleText(obstacle)}`
+}

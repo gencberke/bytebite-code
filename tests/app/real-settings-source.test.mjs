@@ -332,6 +332,36 @@ test('follow-up behavior reads Steer only when saved as such and saves the choic
   )
 })
 
+test('a saved follow-up behavior is read back after a reload', async () => {
+  const key = 'general.followUpBehavior'
+  /** @type {Record<string, unknown>} */
+  let saved = {}
+  let sequence = 1
+  // One engine store behind two windows' lifetimes: the second load is the reload.
+  const options = {
+    read: async () => snapshot(sequence, saved),
+    submit: async (command) => {
+      sequence++
+      saved = command.kind === 'saveSetting' ? { [key]: command.setting.value } : {}
+      return receipt(true)
+    }
+  }
+  const before = source(options)
+  await before.load()
+  before.update({ followUpBehavior: 'steer' })
+  await setImmediate()
+  assert.equal(before.read().status, 'saved')
+
+  const after = source(options)
+  await after.load()
+  assert.equal(after.read().committed.followUpBehavior, 'steer')
+  after.update({ followUpBehavior: 'queue' })
+  await setImmediate()
+  const again = source(options)
+  await again.load()
+  assert.equal(again.read().committed.followUpBehavior, 'queue')
+})
+
 test('file link destination defaults independently of the editor and uses only a committed save', async () => {
   const key = 'general.fileLinkTarget'
   let refuse = true
