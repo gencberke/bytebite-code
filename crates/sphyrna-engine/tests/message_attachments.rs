@@ -1034,3 +1034,116 @@ async fn editing_a_queued_message_keeps_adds_and_drops_its_attachments_durably()
     );
     engine.shutdown().await;
 }
+
+/// A 1x1 PNG carrying `size` bytes in total, padded with a private ancillary chunk, so it is
+/// kept as sent (at most 10 MiB and 2000 px) and counts its full size toward the image limit.
+fn padded_png(size: usize) -> Vec<u8> {
+    let mut table = [0u32; 256];
+    for (n, entry) in table.iter_mut().enumerate() {
+        *entry = (0..8).fold(n as u32, |c, _| {
+            if c & 1 == 1 {
+                0xedb8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            }
+        });
+    }
+    let base = png();
+    let (head, end) = base.split_at(base.len() - 12);
+    let data = vec![0u8; size - base.len() - 12];
+    let mut chunk = b"ruSt".to_vec();
+    chunk.extend_from_slice(&data);
+    let crc = !chunk.iter().fold(!0u32, |c, &byte| {
+        table[((c ^ u32::from(byte)) & 0xff) as usize] ^ (c >> 8)
+    });
+    let mut bytes = head.to_vec();
+    bytes.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    bytes.extend_from_slice(&chunk);
+    bytes.extend_from_slice(&crc.to_be_bytes());
+    bytes.extend_from_slice(end);
+    bytes
+}
+
+#[tokio::test]
+async fn an_edit_that_would_carry_more_than_80_mib_of_images_is_refused_up_front() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let first = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first".into(),
+        expected_draft_revision: None,
+    });
+    let session = first.session_id.as_deref().unwrap();
+    wait(|| {
+        engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .provider_conversation_reference
+            .is_some()
+    })
+    .await;
+    // Nine of these come to 85.5 MiB; each one alone, or eight together, is within the limits.
+    let image = padded_png(9 * 1024 * 1024 + 512 * 1024);
+    let kept = attach(&engine, Some(session), "kept.png", &image);
+    assert_eq!(kept.size_bytes as usize, image.len());
+    let model_selection = engine
+        .read_session_control(session)
+        .unwrap()
+        .summary
+        .latest_model_selection;
+    let queued = engine.dispatch(attached(
+        "queue",
+        AttachedMessageTarget::Queue {
+            session_id: session.into(),
+            model_selection,
+        },
+        std::slice::from_ref(&kept),
+    ));
+    assert!(queued.accepted, "{queued:?}");
+    let entry = engine
+        .read_session_control(session)
+        .unwrap()
+        .summary
+        .queue
+        .entries[0]
+        .id
+        .clone();
+    let added: Vec<_> = (0..8)
+        .map(|n| attach(&engine, Some(session), &format!("added-{n}.png"), &image))
+        .collect();
+    let edit = |command: &str, added: &[MessageAttachment]| {
+        engine.dispatch(Command::EditQueuedMessage {
+            command_id: command.into(),
+            session_id: session.into(),
+            message_id: entry.clone(),
+            text: "Look at these".into(),
+            attachment_ids: std::iter::once(&kept)
+                .chain(added)
+                .map(|attachment| attachment.id.clone())
+                .collect(),
+        })
+    };
+    let refused = edit("too-many", &added);
+    assert!(!refused.accepted);
+    assert_eq!(
+        refused.error.as_deref(),
+        Some("Attachments exceed the message limit of 80 MiB of images.")
+    );
+    let summary = engine.read_session_control(session).unwrap().summary;
+    assert_eq!(
+        summary.queue.entries[0].attachments.as_deref(),
+        Some(std::slice::from_ref(&kept)),
+        "the refused edit changed nothing"
+    );
+    assert!(
+        engine
+            .read_draft_attachment(Some(session), &added[0].id)
+            .is_ok(),
+        "the refused edit claimed none of the draft's images"
+    );
+    let accepted = edit("within", &added[..7]);
+    assert!(accepted.accepted, "{accepted:?}");
+    engine.shutdown().await;
+}

@@ -14,6 +14,7 @@ use std::{borrow::Cow, fs, fs::File, io::Read};
 const MAX_DRAFTS: u32 = 256;
 const MAX_PER_MESSAGE: usize = 100;
 const MAX_TOTAL_IMAGE_BYTES: usize = 80 * 1024 * 1024;
+const IMAGES_OVER_LIMIT: &str = "Attachments exceed the message limit of 80 MiB of images.";
 const INLINE_PREVIEW_BASE64_LIMIT: usize = 2 * 1024 * 1024;
 
 pub(super) const SCHEMA: &str = "
@@ -351,6 +352,15 @@ fn encode(attachment: &MessageAttachment) -> Result<String, String> {
     serde_json::to_string(attachment).map_err(|error| error.to_string())
 }
 
+/// An attachment the provider receives as an image; these count toward a message's image limit.
+fn sends_as_image(attachment: &MessageAttachment) -> bool {
+    attachment.kind == MessageAttachmentKind::Image
+        && matches!(
+            attachment.mime_type.as_str(),
+            "image/gif" | "image/jpeg" | "image/png" | "image/webp"
+        )
+}
+
 fn check_metadata(raw: &str, id: &str, size: usize) -> Result<MessageAttachment, String> {
     let attachment: MessageAttachment =
         serde_json::from_str(raw).map_err(|error| error.to_string())?;
@@ -397,35 +407,23 @@ pub(super) fn load(
             serde_json::from_str(&raw).map_err(|error| error.to_string())?;
         let (path, bytes) = read_or_materialize_bytes(attachments_dir, &parsed, &legacy_blob)?;
         let attachment = check_metadata(&raw, id, bytes.len())?;
-        match attachment.kind {
-            MessageAttachmentKind::Image
-                if matches!(
-                    attachment.mime_type.as_str(),
-                    "image/gif" | "image/jpeg" | "image/png" | "image/webp"
-                ) =>
-            {
-                image_bytes += bytes.len();
-                if image_bytes > MAX_TOTAL_IMAGE_BYTES {
-                    return Err("Attachments exceed the message limit of 80 MiB of images.".into());
-                }
-                result.input.push(PreparedAttachment::Image {
-                    name: attachment.name.clone(),
-                    path,
-                    mime_type: attachment.mime_type.clone(),
-                    bytes,
-                });
+        if sends_as_image(&attachment) {
+            image_bytes += bytes.len();
+            if image_bytes > MAX_TOTAL_IMAGE_BYTES {
+                return Err(IMAGES_OVER_LIMIT.into());
             }
-            MessageAttachmentKind::Text
-            | MessageAttachmentKind::Pdf
-            | MessageAttachmentKind::Docx
-            | MessageAttachmentKind::File
-            | MessageAttachmentKind::Image => {
-                result.input.push(PreparedAttachment::File {
-                    name: attachment.name.clone(),
-                    path,
-                    mime_type: attachment.mime_type.clone(),
-                });
-            }
+            result.input.push(PreparedAttachment::Image {
+                name: attachment.name.clone(),
+                path,
+                mime_type: attachment.mime_type.clone(),
+                bytes,
+            });
+        } else {
+            result.input.push(PreparedAttachment::File {
+                name: attachment.name.clone(),
+                path,
+                mime_type: attachment.mime_type.clone(),
+            });
         }
         result.metadata.push(attachment);
     }
@@ -464,6 +462,16 @@ pub(super) fn edited(
                 load(state, Some(session_id), None, std::slice::from_ref(id), "")?.metadata,
             ),
         }
+    }
+    // The edited message must still start: dispatch loads all of its images together, so the
+    // limit a send applies across a message applies to the kept and the added ones here.
+    let image_bytes: usize = result
+        .iter()
+        .filter(|attachment| sends_as_image(attachment))
+        .map(|attachment| attachment.size_bytes as usize)
+        .sum();
+    if image_bytes > MAX_TOTAL_IMAGE_BYTES {
+        return Err(IMAGES_OVER_LIMIT.into());
     }
     Ok((!result.is_empty()).then_some(result))
 }
