@@ -117,13 +117,19 @@ export function Composer({
   className
 }: ComposerProps) {
   const textarea = useRef<HTMLTextAreaElement>(null)
-  // Starting an edit puts the caret at the end of the loaded message.
+  // Starting an edit puts the caret at the end of the loaded message. Ending it from a Cancel,
+  // here or on the queued row, removes the focused button; focus then returns to the box.
   const editingId = editing?.id
+  const editedId = useRef(editingId)
   useLayoutEffect(() => {
     const element = textarea.current
-    if (!editingId || !element) return
-    element.focus()
-    element.setSelectionRange(element.value.length, element.value.length)
+    const ended = editedId.current !== undefined && editingId === undefined
+    editedId.current = editingId
+    if (!element) return
+    if (editingId) {
+      element.focus()
+      element.setSelectionRange(element.value.length, element.value.length)
+    } else if (ended && (!document.activeElement || document.activeElement === document.body)) element.focus()
   }, [editingId])
   const hasDraft =
     draft.trim().length > 0 ||

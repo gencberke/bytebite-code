@@ -49,6 +49,8 @@ async function withComposer(
   run: (view: {
     enter(modified?: boolean): Promise<void>
     click(label: string): Promise<void>
+    /** Focuses the control and activates it, as Tab then Enter does. */
+    activate(control: HTMLButtonElement): Promise<void>
     hasButton(label: string): boolean
     changeTurn(turnId: string): Promise<void>
     editDraft(text: string): Promise<void>
@@ -258,6 +260,12 @@ async function withComposer(
       await run({
         enter,
         click,
+        activate: (control) =>
+          React.act(async () => {
+            control.focus()
+            control.click()
+            await settle()
+          }),
         hasButton: (label) => Boolean(button(label)),
         changeTurn,
         editDraft,
@@ -539,6 +547,28 @@ test('Escape cancels an edit without stopping the Turn or changing the queued me
       engine = scripted
       editingEngine()(scripted)
     }
+  )
+})
+
+test('cancelling an edit from either Cancel returns focus to the message box', async () => {
+  await withComposer(
+    'working',
+    async ({ enter, click, activate, visible }) => {
+      await enter()
+      const cancel = (where: string) =>
+        [...document.querySelectorAll<HTMLButtonElement>(`${where} button`)].find(
+          (button) => button.getAttribute('aria-label') === 'Cancel editing the queued message'
+        )!
+      for (const where of ['[data-slot="queued-messages"]', '[data-slot="composer-editing"]']) {
+        await click('Edit in the composer')
+        await activate(cancel(where))
+        assert.doesNotMatch(visible(), /Editing a queued message/)
+        assert.equal(document.activeElement?.getAttribute('aria-label'), 'Message', `${where} gave focus back`)
+      }
+    },
+    0,
+    {},
+    editingEngine()
   )
 })
 
