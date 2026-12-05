@@ -135,8 +135,8 @@ while a working Turn keeps Stop. The Session's own draft waits untouched and
 returns when the edit ends. The edit lasts for the app run, per Session, and
 keeps the message's attachments, which the user can remove; adding new files
 while editing is refused with a reason (an owner choice; the engine command
-accepts them). When the message starts or is removed meanwhile, or a save is
-refused because it did, the edit ends; changed text joins the Session's draft
+accepts them). When the message starts, is steered or is removed meanwhile,
+also while a save of it awaits its receipt whatever that receipt says, the edit ends; changed text joins the Session's draft
 (after a blank line when the draft has text) and the composer says
 "Queued message is no longer queued. The edited text is in the draft." T3 Code
 discards the edit when the thread draft is not empty; Sphyrna keeps it.

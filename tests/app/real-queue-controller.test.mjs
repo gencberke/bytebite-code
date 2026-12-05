@@ -28,9 +28,12 @@ async function fixture() {
   const commands = []
   let id = 0
   let queue = async (command) => receipt(command)
+  let edit = async (command) => receipt(command)
   const submit = (command) => {
     commands.push(command)
-    return command.kind === 'queueMessage' ? queue(command) : Promise.resolve(receipt(command))
+    if (command.kind === 'queueMessage') return queue(command)
+    if (command.kind === 'editQueuedMessage') return edit(command)
+    return Promise.resolve(receipt(command))
   }
   const providers = new RealProviders(submit)
   const workControl = createRealWorkControlSource(submit)
@@ -130,6 +133,7 @@ async function fixture() {
     emit,
     readSnapshot: () => snapshot,
     setQueue: (fn) => (queue = fn),
+    setEdit: (fn) => (edit = fn),
     close: () => controller.close()
   }
 }
@@ -325,6 +329,58 @@ test('an edited queued message that starts meanwhile ends the edit and its text 
     assert.equal(f.controller.composer.editing(), undefined)
     assert.equal(f.controller.composer.readDraft(), 'Mine\n\nChanged')
     assert.match(f.controller.composer.status().error, /no longer queued/)
+  } finally {
+    f.close()
+  }
+})
+
+test('a save refused for another reason after the message left the queue still puts the text in the draft', async () => {
+  const f = await fixture()
+  try {
+    const initial = f.readSnapshot()
+    const entry = { id: 'q1', text: 'Original', modelSelection: selection, runtimeMode: 'Default', workModes: null }
+    const withQueue = (entries) => ({
+      ...initial,
+      sessions: initial.sessions.map((session) =>
+        session.id === 's1' ? { ...session, queue: { entries, paused: false, pauseReason: null } } : session
+      )
+    })
+    // A Steer of the message settles while its save is in flight: the engine refused the save
+    // for the pending Steer, or its reply was lost, and the message is gone from the queue.
+    for (const outcome of [
+      (command) => receipt(command, false, 'Wait for the steering request for this message to settle'),
+      () => {
+        throw new Error('The reply was lost')
+      }
+    ]) {
+      f.emit(withQueue([entry]))
+      f.controller.setDraft('')
+      f.controller.composer.beginEdit('s1', entry)
+      f.controller.composer.setEditText('Revised')
+      /** @type {() => void} */
+      let reply = () => {}
+      f.setEdit(
+        (command) =>
+          new Promise((resolve, reject) => {
+            reply = () => {
+              try {
+                resolve(outcome(command))
+              } catch (error) {
+                reject(error)
+              }
+            }
+          })
+      )
+      const saving = f.controller.composer.saveEdit()
+      await setImmediate()
+      f.emit(withQueue([]))
+      assert.ok(f.controller.composer.editing()?.saving, 'the edit waits for its receipt')
+      reply()
+      await saving
+      assert.equal(f.controller.composer.editing(), undefined)
+      assert.equal(f.controller.composer.readDraft(), 'Revised')
+      assert.match(f.controller.composer.status().error, /no longer queued\. The edited text is in the draft/)
+    }
   } finally {
     f.close()
   }

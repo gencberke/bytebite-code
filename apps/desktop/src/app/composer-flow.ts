@@ -387,7 +387,9 @@ export class ComposerFlow {
     // A Session removed meanwhile keeps no edit.
     if (this.closed || this.state.edits[key] !== saving) return
     if (receipt.accepted) this.setEdit(key, undefined)
-    else if (receipt.error === noLongerQueued) this.recoverEdit(key)
+    // Reconciling skipped this edit while it saved; a message that left the queue meanwhile
+    // (steered, started or removed) is gone whatever the refusal or transport error said.
+    else if (receipt.error === noLongerQueued || this.leftQueue(saving)) this.recoverEdit(key)
     else {
       this.setEdit(key, { ...saving, saving: false })
       this.patch(key, { error: receipt.error ?? 'The queued message was not saved.' })
@@ -404,6 +406,12 @@ export class ComposerFlow {
       if (edit.saving) continue
       if (queue(edit.sessionId)?.includes(edit.messageId) === false) this.recoverEdit(key)
     }
+  }
+
+  /** The edited message is missing from its Session's known queue. */
+  private leftQueue(edit: QueuedMessageEdit) {
+    const queue = this.source.workControl?.read().sessions[edit.sessionId]?.queue
+    return !!queue && !queue.some((message) => message.id === edit.messageId)
   }
 
   /** The message is no longer queued: changed text joins the Session's draft instead of being lost. */
