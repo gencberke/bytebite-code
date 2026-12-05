@@ -110,6 +110,7 @@ export function workControlView(
     canSteer: steerable,
     paused: control.paused,
     pausedReason: control.pausedReason,
+    unpaused: control.unpaused,
     active
   }
 }

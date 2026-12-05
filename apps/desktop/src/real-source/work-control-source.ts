@@ -16,7 +16,11 @@ import type {
 
 type SessionWork = WorkControlState['sessions'][string]
 
-function projectWork(session: SessionSummary, check: ProviderCheck | undefined): SessionWork {
+function projectWork(
+  session: SessionSummary,
+  check: ProviderCheck | undefined,
+  previous: SessionWork | undefined
+): SessionWork {
   const selection = session.nextModelSelection ?? session.latestModelSelection
   const model = check?.availability?.models.find((item) => item.id === selection.model)
   let selectionReason: string | undefined
@@ -46,6 +50,7 @@ function projectWork(session: SessionSummary, check: ProviderCheck | undefined):
     })),
     paused: session.queue.paused,
     pausedReason: session.queue.pauseReason ?? undefined,
+    unpaused: (previous?.unpaused ?? 0) + (previous?.paused && !session.queue.paused ? 1 : 0),
     selectionReason,
     appliedGuidance: [],
     steerableTurnId,
@@ -89,7 +94,8 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
       sessions = {}
       for (const session of snapshot.sessions) {
         const existing = reuse && session.id !== changedSession ? state.sessions[session.id] : undefined
-        sessions[session.id] = existing ?? projectWork(session, checks.get(session.providerInstance))
+        sessions[session.id] =
+          existing ?? projectWork(session, checks.get(session.providerInstance), state.sessions[session.id])
       }
     }
     const draftCatalog =

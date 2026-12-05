@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import type { WorkControlView } from '../src/components/composer/work-control-view'
+import type { Snapshot } from '../src/generated/contracts'
 
 async function withTray(
   run: (ui: {
@@ -159,4 +160,48 @@ test('a refused Resume leaves the pause as it was', async () => {
     assert.equal(ui.button('Resume')?.disabled, false)
     assert.doesNotMatch(ui.text(), /Tried to resume/)
   })
+})
+
+test('Resume says it was tried just now when the run and the new pause arrive in one render', async () => {
+  const { createRealWorkControlSource } = await import('../src/real-source/work-control-source')
+  const { workControlView } = await import('../src/screens/work-control-mapping')
+  const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
+  const entry = { id: 'q1', text: 'First waiting message', modelSelection: selection, runtimeMode: 'Default' }
+  // The engine's Session summaries through the real projection, one event at a time as the
+  // connection delivers them; the tray renders only the latest.
+  const snapshot = (sequence: number, paused: boolean) =>
+    ({
+      sequence,
+      providerChecks: [],
+      sessions: [
+        {
+          id: 's1',
+          provider: 'Codex',
+          providerInstance: 'codex',
+          latestTurnStatus: 'completed',
+          latestModelSelection: selection,
+          nextWorkModes: null,
+          queue: { entries: [entry], paused, pauseReason: paused ? 'Conversation not confirmed' : null }
+        }
+      ]
+    }) as unknown as Snapshot
+  for (const receiptFirst of [false, true]) {
+    await withTray(async (ui) => {
+      const source = createRealWorkControlSource(async () => {
+        throw new Error('The tray sends nothing itself')
+      })
+      const view = () => workControlView(source.read().sessions.s1!, undefined, (id) => id)
+      source.update(snapshot(1, true))
+      await ui.render(view())
+      await ui.click('Resume')
+      if (receiptFirst) await ui.finishResume(true)
+      // Resume unpaused the queue, its head met the obstacle and the queue paused again.
+      source.update(snapshot(2, false), true, { kind: 'sessionChanged', session: snapshot(2, false).sessions[0]! })
+      source.update(snapshot(3, true), true, { kind: 'sessionChanged', session: snapshot(3, true).sessions[0]! })
+      await ui.render(view())
+      if (!receiptFirst) await ui.finishResume(true)
+      assert.match(ui.text(), /Tried to resume just now\. Conversation not confirmed/, `receipt first: ${receiptFirst}`)
+      assert.equal(ui.button('Resume')?.disabled, false)
+    })
+  }
 })

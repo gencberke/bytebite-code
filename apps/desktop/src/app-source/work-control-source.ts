@@ -33,6 +33,11 @@ export type SessionWorkControl = {
   appliedGuidance: string[]
   paused: boolean
   pausedReason?: string
+  /**
+   * How often this connection saw the queue leave a pause. Resume compares it to tell that the
+   * queue ran even when the next pause arrived before the tray rendered the running queue.
+   */
+  unpaused?: number
   selectionReason?: string
   steer?: {
     turnId?: string

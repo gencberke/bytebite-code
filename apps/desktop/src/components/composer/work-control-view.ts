@@ -4,5 +4,7 @@ export type WorkControlView = {
   canSteer: boolean
   paused?: boolean
   pausedReason?: string
+  /** Rises each time the queue leaves a pause, so Resume knows the queue ran (`SessionWorkControl`). */
+  unpaused?: number
   active: boolean
 }
