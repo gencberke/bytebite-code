@@ -18,8 +18,14 @@ const WALK_LIMIT_MS = 90000
 /** The edge counts as reached once nothing older is loading for this long. */
 const SETTLE_MS = 1500
 
-/** Scrolls the transcript one step per frame until the requested edge holds still. */
-function walk(direction, step, limitMs, settleMs, done) {
+/**
+ * Scrolls the transcript one step per frame until the requested edge holds still. It runs in the
+ * page and leaves its result on `window.__scrollBackWalk`: a WebDriver request is bounded far
+ * below the walk, so the runner polls instead of waiting on one script.
+ */
+function walk(direction, step, limitMs, settleMs) {
+  window.__scrollBackWalk = undefined
+  const done = (result) => (window.__scrollBackWalk = result)
   const scroller = document.querySelector('[data-slot="history-scroll"]')
   const startedAt = performance.now()
   let stillSince = null
@@ -57,7 +63,12 @@ export async function scrollBack({ service, binary, root, fixtures, index }) {
       await startFrames(app.browser)
       for (const direction of ['up', 'down']) {
         const readsBefore = (await app.browser.execute(() => window.__measure.reads.length)) ?? 0
-        const result = await app.browser.executeAsync(walk, direction, SCROLL_STEP_PX, WALK_LIMIT_MS, SETTLE_MS)
+        await app.browser.execute(walk, direction, SCROLL_STEP_PX, WALK_LIMIT_MS, SETTLE_MS)
+        const result = await until(
+          () => app.browser.execute(() => window.__scrollBackWalk),
+          `the ${direction} walk settles`,
+          WALK_LIMIT_MS + 15000
+        )
         const reads = await app.browser.execute((from) => window.__measure.reads.slice(from), readsBefore)
         legs[direction] = {
           ...result,

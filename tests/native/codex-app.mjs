@@ -34,6 +34,18 @@ export async function reloadDocument(browser) {
     'reloaded document connected'
   )
 }
+/**
+ * Projects and Recents list five Sessions before Show more (GEN-290). A case that needs every
+ * saved Session as a sidebar row reveals each group first; Show more adds up to 25 rows per press.
+ */
+export async function revealSessions(browser) {
+  for (let pass = 0; pass < 40; pass++) {
+    const more = await browser.$$('button[data-slot="show-more-sessions"]')
+    if (!more.length) return
+    for (const button of more) await button.click()
+  }
+  throw new Error('Show more kept offering rows after 40 passes')
+}
 // Hidden WebKit can pause an open picker at zero opacity until its window is shown.
 export async function waitForPopoverControl(browser, control) {
   await control.waitForExist()

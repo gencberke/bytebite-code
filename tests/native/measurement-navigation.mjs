@@ -5,7 +5,7 @@
  * history reads, the retained history cache and host/WebContent RSS are kept,
  * and RSS is then watched for up to a minute for its return within 10% of the start.
  */
-import { until } from './codex-app.mjs'
+import { revealSessions, until } from './codex-app.mjs'
 import { applyMeasuredAppearance } from './measurement-appearance.mjs'
 import { macCounters } from './measurement-macos.mjs'
 import { measureRendererPhase } from './measurement-renderer-phase.mjs'
@@ -43,6 +43,7 @@ export async function navigation({ service, binary, root, fixtures, index }, sto
   await app.measure(async () => {
     if (sampler) appearance = await applyMeasuredAppearance(app)
     const ids = await until(async () => {
+      await revealSessions(app.browser)
       const rows = await app.browser.$$('[data-session-row-id]').map((row) => row.getAttribute('data-session-row-id'))
       return rows.length >= store.summary.sessions ? rows : false
     }, 'every generated Session listed')

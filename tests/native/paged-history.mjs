@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { until } from './codex-app.mjs'
+import { revealSessions, until } from './codex-app.mjs'
 import { copyFileDiff } from './file-diff.mjs'
 import { crash, inspect, passiveStartup, currentHistorySchema } from './durable-history.mjs'
 import { gateRead, releaseRead, clearRead } from './history-read-retry.mjs'
@@ -418,10 +418,10 @@ export async function prepareLargeHistory(app) {
 
 /** PH1/PH2/PH3: real 41-Session startup and nested bounded traversal. */
 export async function historyTraversal(app) {
-  await until(
-    async () => (await app.browser.$$('[data-session-row-id]')).length === 41,
-    '41 real saved Session summaries'
-  )
+  await until(async () => {
+    await revealSessions(app.browser)
+    return (await app.browser.$$('[data-session-row-id]')).length === 41
+  }, '41 real saved Session summaries')
   await passiveStartup(app, [])
   const baseline = await traffic(app)
   await transport(app)
