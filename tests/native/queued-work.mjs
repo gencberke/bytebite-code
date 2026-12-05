@@ -87,7 +87,7 @@ export async function nextModel(app) {
   const accepted = stored(app, id).queue.entries[0]
   assert.equal(accepted.modelSelection.model, 'alternate')
   assert.equal(accepted.modelSelection.effort, 'low')
-  assert.match(await queue(app).getText(), /Alternate · low/)
+  assert.match(await queue(app).getText(), /Alternate · Low/)
 
   await chooseModel(app, 'Scripted Codex model')
   await until(() => selected('scripted-model', 'low'), 'future sends return to the original model')
@@ -227,7 +227,10 @@ export async function queuedWork(app) {
   await until(async () => (await queue(app).$$('li')).length === 2, 'deleted middle queued entry')
   const expected = [before.queue.entries[0], before.queue.entries[2]]
   assert.deepEqual(stored(app, id).queue.entries, expected)
-  assert.ok((await queue(app).getText()).includes(`Scripted Codex model · ${before.turns[0].modelSelection.effort}`))
+  // Queued rows name the effort as a word, as the composer does (GEN-293).
+  const effort = before.turns[0].modelSelection.effort
+  const effortWord = effort === 'xhigh' ? 'Extra high' : effort.charAt(0).toUpperCase() + effort.slice(1)
+  assert.ok((await queue(app).getText()).includes(`Scripted Codex model · ${effortWord}`))
   assert.ok((await queue(app).getText()).includes(before.turns[0].runtimeMode))
   await until(() => queue(app).$('button=Steer').isDisplayed(), 'Codex is ready to steer the active Turn')
   const guidance = 'Limit the work to the current file'

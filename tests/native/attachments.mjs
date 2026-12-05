@@ -221,7 +221,8 @@ export async function codexAttachments(app, capture) {
     firstQueue.attachments.map(({ name }) => name),
     [queuedImage]
   )
-  assert.equal(await queued(app, queuedImage).$('button=Steer').isExisting(), false)
+  // A message with an attachment cannot steer: its Steer stays, disabled, and says why (GEN-292).
+  assert.equal(await queued(app, queuedImage).$('button=Steer').isEnabled(), false)
   await capture('attachments-queued')
   await browserFiles(app, 'paste', [plainFile(discardedName, 'This attachment must be removed.')])
   await enqueue(app, discardedName, 'Remove this queued attachment')

@@ -68,7 +68,8 @@ export async function showModelList(browser) {
   // The picker may still be opening; wait for whichever view it opens on before choosing.
   await until(async () => (await search.isExisting()) || (await change.isExisting()), 'model picker opened')
   if (!(await search.isExisting())) await change.click()
-  await search.waitForDisplayed()
+  // A hidden window does not run the popover's opening motion; finish it before judging display.
+  await waitForPopoverControl(browser, search)
   return search
 }
 
