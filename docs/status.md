@@ -32,11 +32,11 @@ Use the affected revision and its issue when comparing a changed surface.
   Show more in the sidebar (GEN-290). The owner accepted its visible parts the
   same day; its leftovers are filed or listed on
   [GEN-285](https://linear.app/gencberke/issue/GEN-285). M2 is next.
-- The Antigravity provider's first slice is on `main` and passed its scripted
-  and live acceptance scenarios; it waits for owner review
+- The Antigravity provider's first slice is on `main`, passed its scripted and
+  live acceptance scenarios and was accepted on 2026-12-05
   ([GEN-287](https://linear.app/gencberke/issue/GEN-287), D-70). The OpenCode
-  spec is a draft with open questions
-  ([GEN-288](https://linear.app/gencberke/issue/GEN-288)).
+  spec is a draft whose open questions wait until the owner schedules the
+  adapter ([GEN-288](https://linear.app/gencberke/issue/GEN-288)).
 - The first M2 work is on `main`: the Activity view
   ([GEN-77](https://linear.app/gencberke/issue/GEN-77)), Session archive
   ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) and closing the window
