@@ -114,6 +114,8 @@ that preview. Request previews still take priority while a Request is pending.
   `HistoryTextValue` fields. They are raw stored values; UI label formatting stays
   in the mapping. The actual continuation uses engine metadata, never previews.
 - `resolvedModel`: the provider-reported resolved model id, or null.
+- `workModes`: the runtime and interaction modes the Turn started with, when
+  stored. A Turn in Plan never opens steering, so the queue offers it no Steer.
 - `userMessage`: its `HistoryItem` header; `finalAssistantMessage`: its header or
   null. The final reply is the last completed assistant Item of a terminal Turn under the
   current rule; while working it is null. These are bounded headers, not bodies.
