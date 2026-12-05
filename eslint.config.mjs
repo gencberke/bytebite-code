@@ -84,7 +84,9 @@ const screenStateAllowed = [
   // An expanded task row holds its output watch; a provider-origin turn loads its task header.
   `${screens}/session-background-tasks.tsx`,
   // A mounted nested history collection holds its cache entry for its lifetime.
-  `${screens}/use-history-child.ts`
+  `${screens}/use-history-child.ts`,
+  // A deferred screen chooses once per mount whether its code has arrived, so arriving never remounts it.
+  `${screens}/deferred-screen.tsx`
 ]
 export default tseslint.config(
   { ignores: ['**/node_modules/**', '**/dist/**', '**/target/**', '**/gen/**', '**/generated/**', 'artifacts/**'] },

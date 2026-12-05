@@ -212,8 +212,32 @@ test('a row Sign in the engine refuses says why on that row', async (t) => {
       await ui.act(async () => button(row(), 'Sign in')!.click())
       await ui.act(frame)
       assert.equal(row().querySelector('[role="alert"]')?.textContent, refusal)
+      // Signed in from a terminal meanwhile: a Ready row keeps no refusal (Gemini review, 2026-12-05).
+      await ui.rerender(
+        <ProviderManagement
+          namedProfiles
+          instances={[{ ...account, status: 'ready' }]}
+          onCheck={() => undefined}
+          onSignIn={async () => answer}
+        />
+      )
+      assert.equal(row().querySelector('[role="alert"]'), null, 'a Ready row shows no refusal')
+      // A refusal after a failed sign-in replaces its error instead of stacking under it.
+      const failed = { ...account, signIn: { running: false, error: 'The sign-in page closed.' } } as ProviderEntryView
+      await ui.rerender(
+        <ProviderManagement namedProfiles instances={[failed]} onCheck={() => undefined} onSignIn={async () => answer} />
+      )
+      await ui.act(async () => button(row(), 'Sign in')!.click())
+      await ui.act(frame)
+      assert.deepEqual(
+        [...row().querySelectorAll('[role="alert"]')].map((alert) => alert.textContent),
+        [refusal]
+      )
       // Trying again clears the old reason; an accepted sign-in leaves none.
       answer = undefined
+      await ui.rerender(
+        <ProviderManagement namedProfiles instances={[account]} onCheck={() => undefined} onSignIn={async () => answer} />
+      )
       await ui.act(async () => button(row(), 'Sign in')!.click())
       await ui.act(frame)
       assert.equal(row().querySelector('[role="alert"]'), null)
@@ -262,6 +286,10 @@ test('the first run continues once an agent is ready and says when finishing was
       await ui.act(frame)
       assert.deepEqual(finishes, ['provider-settings'])
       assert.match(document.querySelector('[role="alert"]')!.textContent!, /Could not save that setup is finished\. History write failed/)
+      // Another step starts without the error of the step that tried (Gemini review, 2026-12-05).
+      await ui.act(async () => button(document, 'Back')!.click())
+      await ui.act(async () => button(document, 'Get started')!.click())
+      assert.equal(document.querySelector('[role="alert"]'), null)
 
       await ui.rerender(onboarding(agents, 'basics'))
       await ui.act(async () => button(document, 'Start using ByteBite Code')!.click())
@@ -301,6 +329,52 @@ test('finishing the first run waits for its save and keeps a refusal', async () 
   assert.equal(await run.complete('provider-settings'), undefined)
   assert.equal(run.read(), true)
   assert.equal(run.readEntry(), 'provider-settings')
+})
+
+test('a first run finished into Settings opens Settings even when the saved event beats the receipt', async () => {
+  // Gemini review (2026-12-05): the host sends the setting's event before the receipt, the app
+  // mounted on the event and read no chosen page, so Settings → Providers never opened.
+  const { RealFirstRun } = await import('../src/real-source/first-run-source')
+  let run: InstanceType<typeof RealFirstRun>
+  run = new RealFirstRun(async () => {
+    run.setting(2, true)
+    return { commandId: 'c', accepted: true, sessionId: null, turnId: null, projectId: null, error: null }
+  }, () => 'c')
+  run.snapshot({ sequence: 1, settings: [] } as never)
+  const seen: (string | undefined)[] = []
+  run.subscribe(() => seen.push(run.readEntry()))
+  assert.equal(await run.complete('provider-settings'), undefined)
+  assert.deepEqual(seen, ['provider-settings'], 'the app opens knowing the chosen page')
+})
+
+test('a deferred screen keeps its state when its code arrives after it opened', async (t) => {
+  await withDom(t, async () => {
+    // The tests compile JSX to React.createElement.
+    const React = await import('react')
+    const { deferredScreen } = await import('../src/screens/deferred-screen')
+    let arrive: (component: React.ComponentType<{ label: string }>) => void = () => undefined
+    function Counter({ label }: { label: string }) {
+      const [count, setCount] = React.useState(0)
+      return (
+        <button type="button" onClick={() => setCount(count + 1)}>
+          {label} {count}
+        </button>
+      )
+    }
+    const { Deferred } = deferredScreen(() => new Promise<React.ComponentType<{ label: string }>>((resolve) => (arrive = resolve)))
+    const ui = await mount(<Deferred label="Clicks" />)
+    try {
+      await ui.act(async () => arrive(Counter))
+      await ui.act(frame)
+      await ui.act(async () => document.querySelector('button')!.click())
+      assert.equal(document.querySelector('button')!.textContent, 'Clicks 1')
+      // A parent render after the code arrived must not swap the screen for a fresh copy.
+      await ui.rerender(<Deferred label="Clicks" />)
+      assert.equal(document.querySelector('button')!.textContent, 'Clicks 1')
+    } finally {
+      await ui.unmount()
+    }
+  })
 })
 
 test('web links that ask for a new window open in the system browser', async (t) => {

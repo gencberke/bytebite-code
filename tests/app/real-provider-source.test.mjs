@@ -454,6 +454,26 @@ test('window focus rechecks only accounts that cannot start work, at most every 
   now += 1
   focus()
   assert.equal(sent.length, 2)
+  // An account signing in waits for its sign-in; a check would race the login (Gemini review).
+  source.update(
+    partialWire({
+      providerProfiles: [],
+      providerChecks: [
+        check,
+        {
+          ...check,
+          provider: 'Claude',
+          providerInstance: 'claude',
+          availability: null,
+          error: 'Claude Code is not signed in; sign in from Settings → Providers and retry',
+          signIn: { running: true }
+        }
+      ]
+    })
+  )
+  now += 60_000
+  focus()
+  assert.equal(sent.length, 2)
   // Once every account can start work, focus checks nothing.
   source.update(partialWire({ providerProfiles: [], providerChecks: [check] }))
   now += 60_000

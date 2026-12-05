@@ -53,6 +53,9 @@ export class RealFirstRun implements FirstRunSource {
 
   async complete(then?: FirstRunEntry) {
     let error: string | undefined
+    // The saved setting's event can arrive before the receipt and open the app at once, so the
+    // chosen page is known first; a refusal takes it back.
+    this.entry = then
     try {
       const receipt = await this.submit({
         kind: 'saveSetting',
@@ -63,9 +66,10 @@ export class RealFirstRun implements FirstRunSource {
     } catch (failure) {
       error = failure instanceof Error ? failure.message : String(failure)
     }
-    if (error) return error
-    // The app opens on the chosen page only once the finished first run is saved.
-    this.entry = then
+    if (error) {
+      this.entry = undefined
+      return error
+    }
     if (!this.completed) this.set(true)
     return undefined
   }

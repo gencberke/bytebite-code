@@ -156,7 +156,9 @@ export function ProviderManagement({
             const signIn = instance.signIn
             // Any instance can sign in, including the default one in the provider's own directory.
             const canSignIn = !!onSignIn && !signIn?.running && (instance.status === 'signed-out' || !!signIn?.error)
-            const signInRefusal = signIn?.running ? undefined : signInRefusals[instance.id]
+            // A refusal is the latest word until the row signs in, a new sign-in runs or the account is ready.
+            const signInRefusal =
+              signIn?.running || instance.status === 'ready' ? undefined : signInRefusals[instance.id]
             return (
               <div key={instance.id} data-provider-instance={instance.id} data-provider-status={instance.status}>
                 <SettingsRow
@@ -188,7 +190,7 @@ export function ProviderManagement({
                           <UpdateCommand provider={instance.mark.name} command={instance.manualUpdateCommand} />
                         ) : null}
                         {signInRefusal ? <RowError>{signInRefusal}</RowError> : null}
-                        {signIn ? (
+                        {signIn && !(signInRefusal && !signIn.running) ? (
                           <SignInStatus
                             signIn={signIn}
                             provider={instance.mark.name}

@@ -145,7 +145,10 @@ export class RealProviders implements ProviderSource {
     if (this.closed) return
     const now = this.now()
     if (this.focusRecheckAt !== undefined && now - this.focusRecheckAt < focusRecheckFloorMs) return
-    const stale = this.state.instances.filter((entry) => entry.canCheck && actionable.has(entry.status))
+    // An account signing in waits for its sign-in; a check now would race the login.
+    const stale = this.state.instances.filter(
+      (entry) => entry.canCheck && actionable.has(entry.status) && !entry.signIn?.running
+    )
     if (!stale.length) return
     this.focusRecheckAt = now
     for (const entry of stale) void this.recheck(entry.id, this.commandId()).catch(() => undefined)

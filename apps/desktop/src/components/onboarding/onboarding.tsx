@@ -46,8 +46,15 @@ export function Onboarding({
   const [finishing, setFinishing] = useState(false)
   const [finishError, setFinishError] = useState<string>()
   const index = onboardingSteps.indexOf(step)
-  const back = () => setStep(onboardingSteps[index - 1] ?? 'welcome')
-  const next = () => setStep(onboardingSteps[index + 1] ?? 'basics')
+  // A finishing error belongs to the step that tried; another step starts without it.
+  const back = () => {
+    setFinishError(undefined)
+    setStep(onboardingSteps[index - 1] ?? 'welcome')
+  }
+  const next = () => {
+    setFinishError(undefined)
+    setStep(onboardingSteps[index + 1] ?? 'basics')
+  }
   const finish = async (then?: 'provider-settings') => {
     if (finishing) return
     setFinishing(true)
@@ -74,7 +81,8 @@ export function Onboarding({
               onCheckAgain={onCheckAgain}
               onBack={back}
               onContinue={next}
-              onOpenSettings={finishing ? undefined : () => void finish('provider-settings')}
+              finishing={finishing}
+              onOpenSettings={() => void finish('provider-settings')}
             />
           ) : (
             <BasicsStep
@@ -164,6 +172,7 @@ function AgentsStep({
   onCheckAgain,
   onBack,
   onContinue,
+  finishing,
   onOpenSettings
 }: {
   agents: OnboardingAgentView[]
@@ -171,6 +180,7 @@ function AgentsStep({
   onCheckAgain: () => void
   onBack: () => void
   onContinue: () => void
+  finishing?: boolean
   /** Finishes the first run into Settings → Providers, where an account signs in from the app. */
   onOpenSettings?: () => void
 }) {
@@ -205,6 +215,7 @@ function AgentsStep({
             <AgentRow
               key={agent.id}
               agent={agent}
+              finishing={finishing}
               onOpenSettings={agent.status === 'signed-out' ? onOpenSettings : undefined}
             />
           ))}
@@ -217,7 +228,7 @@ function AgentsStep({
           <p className="text-xs text-muted-foreground">
             {ready
               ? 'You can add accounts and profiles later in Settings.'
-              : 'Install or sign in from a terminal, then check again.'}
+              : 'Install or sign in from a terminal or in Settings, then check again.'}
           </p>
         </div>
       </section>
@@ -235,7 +246,16 @@ const agentStatus = {
   failed: { label: 'Check failed', icon: XCircleIcon, className: 'text-destructive' }
 } as const
 
-function AgentRow({ agent, onOpenSettings }: { agent: OnboardingAgentView; onOpenSettings?: () => void }) {
+function AgentRow({
+  agent,
+  finishing,
+  onOpenSettings
+}: {
+  agent: OnboardingAgentView
+  /** Open Settings is saving the finished first run; the button stays, busy. */
+  finishing?: boolean
+  onOpenSettings?: () => void
+}) {
   const status = agentStatus[agent.status]
   const Icon = status.icon
   const detail =
@@ -264,7 +284,8 @@ function AgentRow({ agent, onOpenSettings }: { agent: OnboardingAgentView; onOpe
           </div>
         ) : null}
         {onOpenSettings ? (
-          <Button variant="outline" size="xs" className="w-fit" onClick={onOpenSettings}>
+          <Button variant="outline" size="xs" className="w-fit" disabled={finishing} onClick={onOpenSettings}>
+            {finishing ? <Spinner /> : null}
             Open Settings
           </Button>
         ) : null}
