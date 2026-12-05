@@ -93,7 +93,7 @@ are part of the baseline the owner accepted on 2026-11-20; no body-part navigato
 
 The Session title lives in its sidebar row and its tab, its status in both. The panel has no header: the side panel and fork icons sit at the right end of the window bar. A Session's actions are behind the "···" on its tab, shown on hover and focus, and its sidebar row's menus repeat them; Quit is ⌘Q and the app menu (D-55). Only supported actions appear. The user's message is a borderless bubble. A Turn is headed by one quiet left-aligned line without rules ("Worked for 22s · GPT-6.2 · 18k tokens", D-62); settled, it shows duration and, when supplied, model and token count, and its chevron folds the work. A Markdown table in a reply sits on the canvas with header and row rules and scrolls sideways when wider than the column; a folded tool run reads "Read 4 files, ran 2 commands"; a model switch is a one-line notice. The expired Request receipt says “No longer answerable”. The composer stays below a pending Request; planned queue/steer availability follows provider capabilities and the Request takes focus when it appears. See `components/session-timeline/` and `components/session-requests/` fixtures.
 
-The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The active tab uses text tone. New tab opens the Open page, which offers Changes with its file and line counts when known and Files with the workspace folder name. ⌘⇧D opens or activates Changes, or hides the panel when Changes is already active. Files lists the workspace in pages, and a file opened from the tree or Changes has its own read-only tab. The viewer uses the editor surface and starts unwrapped. Conversation links are the next slice of [workspace files](../specs/workspace-files.md#implementation-slices-and-checks). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
+The side panel starts closed and remembers each Session's visibility, ordered tabs and active tab across restarts. A single header holds the scrollable tab strip, New tab, tab actions and Close side panel. The active tab uses text tone. New tab opens the Open page, which offers Changes with its file and line counts when known and Files with the workspace folder name. ⌘⇧D opens or activates Changes, or hides the panel when Changes is already active. Files lists the workspace in pages, and a file opened from the tree or Changes has its own read-only tab. The viewer uses the editor surface and starts unwrapped. A conversation file link opens its file here by default, or in the preferred editor ([workspace files](../specs/workspace-files.md#implementation-slices-and-checks), slice 4). The approved comparison is `side-panel/panel-tabs` at `7c427ac`; the Open page's roomier tiles and the viewer's syntax colors (2026-11-25, owner request) await the owner's look.
 
 ## New Session and composer
 
@@ -109,10 +109,10 @@ working Turn says so only in its line above the work. D-55 also keeps Stop in th
 (no separate Stop above it) and drops the launch's Connection details row
 ([GEN-140](https://linear.app/gencberke/issue/GEN-140)).
 
-On New session, the still Turn hammerhead sits above “Welcome back” and
-“What should we work on?” on a canvas with a soft glow and dot texture.
-Sending the first message starts the Session. The pill-shaped message bar
-holds round Attach and Send controls. Stop takes Send's place during work.
+On New session, “Welcome back” and the headline question sit over the ocean
+scene (D-68); where it cannot be drawn, the still Turn hammerhead, a soft glow
+and a dot texture stand in. Sending the first message starts the Session. The
+composer holds Attach and a round Send control. Stop takes Send's place during work.
 When the working Turn cannot take the draft (for example the model catalog is
 unavailable for Queue), Enter keeps the draft and says why in a status line in
 the draft's column, and Stop's tooltip names the same reason
@@ -165,7 +165,7 @@ At the minimum window width, opening the side panel reserves 240px for the
 conversation so the text field, Attach and Stop stay within reach. Each panel
 returns to its chosen width when space permits.
 
-The composer floats over the transcript: the transcript runs on beneath it and fades out along the panel's foot, its end stopping clear of the composer. The composer is a pane with a light rim and sheen along its top, opaque by default; the Glass composer setting (Appearance › Transparency, owner choice 2026-11-20) turns it into liquid glass at the transparency amount. The running Turn's task list sits on the pill as a slim tray: inset by the pill's corner so its sides meet the straight edge, top corners rounded, the same surface, no gap. Folded, it shows progress (“2 of 5”) and the current step; open, it lists every step and scrolls when long. Its fold control announces its expanded state. It shows the model's own roadmap, Claude's TodoWrite or Codex's plan updates (D-60). Other docked items keep their card. The model-maker mark appears in the model pill and each picker model; an instance name is a group heading only when multiple instances of that provider exist. There is no Plan control (D-60). Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
+The composer floats over the transcript: the transcript runs on beneath it and fades out along the panel's foot, its end stopping clear of the composer. The composer is a pane with a light rim and sheen along its top, opaque by default; the Glass composer setting (Appearance › Transparency, owner choice 2026-11-20) turns it into liquid glass at the transparency amount. The running Turn's task list sits on the card as a slim tray: inset by the card's corner so its sides meet the straight edge, top corners rounded, the same surface, no gap. Folded, it shows progress (“2 of 5”) and the current step; open, it lists every step and scrolls when long. Its fold control announces its expanded state. It shows the model's own roadmap, Claude's TodoWrite or Codex's plan updates (D-60). Other docked items keep their card. The model-maker mark appears in the model chip and each picker model; an instance name is a group heading only when multiple instances of that provider exist. There is no Plan control (D-60). Typing `/` at the draft start opens provider Skills and Sphyrna commands; a selected skill becomes a pill. The exact Sphyrna commands remain undecided. See `components/new-session/` and `components/composer/` fixtures.
 
 The queue sits on the composer as a tray of the same glass, above the task tray's place (GEN-294, pending review on [GEN-294](https://linear.app/gencberke/issue/GEN-294)). A header names it, "Queued" with its count, and folds it; folded, it shows the count and the next message, and the choice holds for the app run, across new messages and Session switches. Each message is its own inset well with up to two lines of its text, its images as 32px thumbnails (files by name) and its model · effort · access on a quiet line; the list keeps its height and scrolls. A row offers Steer while a Turn works, Edit and Delete. A control that cannot act stays, disabled, with its reason in the tooltip; with Steer chosen as the follow-up, a message Enter queued instead says why on its quiet line ([GEN-292](https://linear.app/gencberke/issue/GEN-292)). Edit loads the message into the composer, which names the edit with Cancel while the row says "Editing in the composer" ([GEN-293](https://linear.app/gencberke/issue/GEN-293)). Resume spins until the queue moves; a queue that pauses again at once says it was tried just now and why. A message held for background tasks names the running task. Fixtures: `composer/work-control` (`queueOne`, `queueThree`, `queueMany`, `queueCollapsed`, `queueEditing`, `queueInsteadOfSteer`, `queueSteerNotReady`, `queueThumbnails`, `resuming`, `resumeTriedAgain`) and `composer/held-queued-messages`.
 
@@ -236,9 +236,9 @@ expand the implementation scope above.
   overlay to dismiss it, with focus kept inside while it is open.
   For M1 the owner chose (2026-11-20, [GEN-130](https://linear.app/gencberke/issue/GEN-130))
   `settings/application-settings` as the General reference and the compact
-  `settings:providers` list as the Providers reference; `settings:general` stays the
-  later design of the sidebar rows. The real Providers page keeps the compact row and
-  adds what M1 needs to it: Add instance beside Check again, Edit and Remove in the
+  `settings:providers` list as the Providers reference and `settings:general` as the
+  later design of the sidebar rows; both fixtures have since retired (below).
+  The real Providers page keeps the compact row and adds what M1 needs to it: Add instance beside Check again, Edit and Remove in the
   row's menu, an instance's name only when a provider has more than one, and the
   version and update states, with the composer refusing to send on a known broken
   version, warning on an unsupported one and holding new messages while the provider
@@ -340,7 +340,8 @@ The parity pass records named exports, reference version and owner approval.
 
 - [Session row](../../apps/desktop/src/components/session-list/session-row.fixture.tsx)
   and [Session card](../../apps/desktop/src/components/session-list/session-card.fixture.tsx)
-- [Composer](../../apps/desktop/src/components/composer/composer.fixture.tsx)
+- [Card composer](../../apps/desktop/src/components/composer/card-composer.fixture.tsx)
+  and its [states](../../apps/desktop/src/components/composer/composer.fixture.tsx)
 - [Turn flow](../../apps/desktop/src/components/session-timeline/session-turn.fixture.tsx)
   and [grouped work](../../apps/desktop/src/components/session-timeline/tool-run.fixture.tsx)
 - [Approval](../../apps/desktop/src/components/session-requests/approval-card.fixture.tsx)

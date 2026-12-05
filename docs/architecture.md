@@ -2,7 +2,7 @@
 
 Status: current implementation boundaries and target architecture. Exact behavior is settled per domain in [specs](specs/README.md); terms are defined in [glossary](glossary.md). Prior acceptance evidence is recorded in [testing](testing.md); this documentation update is not a fresh run.
 
-Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented and accepted under [durable-history.md](specs/durable-history.md) (D-24/D-25). Session foundation and native Codex continuation are implemented; Project management is implemented and accepted in Group 2; checkpoints remain a target. Acceptance state is recorded in their briefs. Workspace file changes persist independently of app history.
+Step 3 and the first Codex Turn are accepted under their specs (D-17 to D-23). The first bounded durable-history subset is implemented and accepted under [durable-history.md](specs/durable-history.md) (D-24/D-25). Session foundation and native Codex continuation are implemented; Project management is implemented and accepted in Group 2. Turn checkpoints measure each Turn's changed files ([changed files per Turn](specs/turn-changes.md)); Revert from a checkpoint remains a target. Acceptance state is recorded in their briefs. Workspace file changes persist independently of app history.
 
 ## Desktop application
 
@@ -19,10 +19,20 @@ The source has `SessionController`, `SessionControlState` and
 `SessionHistoryState` under `src/app`, a `SessionSource` under `src/app-source`,
 and the real composition root. `SessionScreen` composes shared composites including `AppShell`;
 `real-source` owns Tauri connection and platform calls. Reuse the real
-connection, shared composites and tokens. Real development and acceptance use
-the native UI, host, engine and SQLite, with only the external provider scripted
-when deterministic behavior is needed. Fixture previews establish presentation,
-not connected behavior.
+connection, shared composites and tokens.
+
+Under `apps/desktop/src`, `app/` holds the controller, the feature flows and
+their view stores; `app-source/` the source ports they call; `real-source/` the
+Tauri implementation of those ports; `screens/` the mapping from contracts to
+view types and the composition of panes; `components/` the composites with their
+fixtures, and `components/ui/` the primitives; `lib/` small product-free code
+(class names, clock, motion preference, shortcuts, deferred chunks);
+`generated/` the Rust-generated contracts. Settings, Usage and the first run load
+in their own chunks so the window's first paint does not wait for them.
+
+Real development and acceptance use the native UI, host, engine and SQLite, with
+only the external provider scripted when deterministic behavior is needed.
+Fixture previews establish presentation, not connected behavior.
 
 `index.html` and `fixtures.html` are separate Vite entries. The mock world is
 retired (D-56): the browser mock entry, its native suite, `src/mock` and the
@@ -119,8 +129,8 @@ continues when the next feature needs it; unneeded restructuring does not gate M
 ### Queue decision boundary
 
 GEN-60 extracts enqueue, remove, pause, resume and queued-head preparation into
-`sphyrna-queue`. It receives queue/Turn/catalog values and caller-generated IDs
-and time, returning queue-only changes, a Result receipt outcome and a Kick
+`sphyrna-queue`; editing a waiting entry (GEN-293) decides there too. It
+receives queue/Turn/catalog values and caller-generated IDs and time, returning queue-only changes, a Result receipt outcome and a Kick
 intention. It receives neither a Session state object nor the engine/store/provider.
 The crate depends only on contracts; its own `no_std` + `alloc` code cannot
 import std I/O. Contracts still use std, so this is not a no_std dependency graph.
@@ -156,11 +166,12 @@ Track new structure work with the delivery package that needs it.
 | Queue rules decide from explicit inputs (pilot) | Done. Queue commands and queued-head preparation produce owned proposals in `sphyrna-queue`; the engine retains admission, commit and execution | [GEN-60](https://linear.app/gencberke/issue/GEN-60) | Steer and queue editing |
 | Run one engine test; map changes to checks | Done for the runner: it selects a Cargo suite or one exact test, rejects ambiguous/empty selections and preserves staging/cleanup. Nothing maps a change to its checks automatically; the [testing policy](testing.md#select-checks-by-change-impact) selects them | [GEN-61](https://linear.app/gencberke/issue/GEN-61) | Any time |
 | Measure before optimizing | The release baseline and paired streaming measurements are recorded. Use the [measurement guide](testing-native.md#measurement-runs) for the build and workload details. The issue tracks remaining measurement and budget decisions | [GEN-62](https://linear.app/gencberke/issue/GEN-62) | After the first hardening fixes and before performance changes |
-| Narrow UI stores and a smaller Session screen | Done in code; the frame-dependent native Session cases and UI parity are pending. One settings store feeds appearance, side panels and settings; the controller stays the one owner of selection, configure and history ordering and publishes narrow views (`sidebar`, `frame`, `selectedSession`, `composerView` over `app/view-store.ts`) that the Session screen's sidebar, tab strip, open Session, composer and side panel each subscribe to. `screens/session-screen.tsx` holds the frame's state and composes panes from their own screen modules: the open Session with its timeline and dock, the composer, the launch draft, the sidebar and tabs, the Changes panel, attachment inspection and the Session commands. User-visible copy lives in the wording modules of the components that render it (`*-wording.ts`, `composer-availability.ts`); screens pass the facts. Lint rejects copy, state and effects in `screens/` apart from an allow-list of nine screen files with their reasons in `eslint.config.mjs`, and `app/` importing `components/` | [GEN-175](https://linear.app/gencberke/issue/GEN-175) | M2 orchestration work that adds per-Session UI |
+| Narrow UI stores and a smaller Session screen | Done in code; the frame-dependent native Session cases and UI parity are pending. One settings store feeds appearance, side panels and settings; the controller stays the one owner of selection, configure and history ordering and publishes narrow views (`sidebar`, `frame`, `selectedSession`, `composerView` over `app/view-store.ts`) that the Session screen's sidebar, tab strip, open Session, composer and side panel each subscribe to. `screens/session-screen.tsx` holds the frame's state and composes panes from their own screen modules: the open Session with its timeline and dock, the composer, the launch draft, the sidebar and tabs, the Changes panel, attachment inspection and the Session commands. User-visible copy lives in the wording modules of the components that render it (`*-wording.ts`, `composer-availability.ts`); screens pass the facts. Lint rejects copy, state and effects in `screens/` apart from an allow-list of ten screen files with their reasons in `eslint.config.mjs`, and `app/` importing `components/` | [GEN-175](https://linear.app/gencberke/issue/GEN-175) | M2 orchestration work that adds per-Session UI |
 
 The [original proposal](archive/architecture-transition-proposal-2026-11-14.md)
-preserves the reasoning, risks and measurement workloads. Connecting checkpoint
-capture to Turns belongs to [exact Revert](https://linear.app/gencberke/issue/GEN-42).
+preserves the reasoning, risks and measurement workloads. Turn checkpoints feed
+the changed-files line ([GEN-251](https://linear.app/gencberke/issue/GEN-251));
+restoring from them belongs to [exact Revert](https://linear.app/gencberke/issue/GEN-42).
 
 [GEN-66](https://linear.app/gencberke/issue/GEN-66) records earlier sizing
 against the reviewed M1 source. Acceptance of the installed app is tracked in
@@ -177,7 +188,7 @@ The paging engine and the shared history interface are assembled in this
 checkout. Schema v8 made normalized Turn/Item headers and text parts canonical
 and removed duplicate legacy payload tables transactionally. Schema v9 added
 stored message attachments. Schema v10 adds Session-owned background tasks,
-their lifecycle and bounded output. Schema v11 records the Turn origin and keeps older Turns user-origin. Sessions, original Requests, command receipts, settings,
+their lifecycle and bounded output. Schema v11 records the Turn origin and keeps older Turns user-origin. Schema v12 adds the Session archive state; older Sessions read as unarchived. Sessions, original Requests, command receipts, settings,
 Projects and owned-runtime records remain durable. The owning
 [paging specification](specs/paged-history.md) describes the accepted baseline
 and its verification limits. Selected first-flow evidence is on the
@@ -266,8 +277,8 @@ state lock, since a stalled mount would hold every other command (GEN-157).
 A command that resolves a chosen folder (draft target, Project, first message,
 provider profile) or checks a profile folder reads it first with the lock
 released; under the lock it names the same folders again and rereads, at most
-three times, if they changed meanwhile. A repeated command id, a closing app
-or a failed store is answered before any folder is read. Checks, sign-in,
+three times, if they changed meanwhile, then refuses the command. A repeated
+command id, a closing app or a failed store is answered before any folder is read. Checks, sign-in,
 titles, usage limits and update probes started by the engine read their folders
 inside their jobs, which stay registered so updates and shutdown can stop them,
 and apply the answer only while their generation still holds. The store, attachments
@@ -341,7 +352,7 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `sphyrna-provider-test-support` | Scripted/fake provider and protocol fixtures for tests and acceptance builds. | contracts, provider |
 | `sphyrna-engine`    | Session state, entity transactions, provider effects, recovery, SQLite and Session-authorized workspace reads; checkpoint settlement is later work. | contracts, queue, provider, checkpoint |
 | `sphyrna-queue` | Input-only queue command and queued-head proposals; no engine, SQL or provider access. | contracts |
-| `sphyrna-checkpoint` | Standalone Git capture foundation and a separate bounded read-only current-workspace query. | contracts |
+| `sphyrna-checkpoint` | Git capture: the standalone capture foundation, per-Turn checkpoints and their comparison, branch list, switch and create, checkout inspection, and bounded read-only current-workspace and workspace-tree reads. | contracts |
 | `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | provider |
 | `sphyrna-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates, permission requests and form elicitations. It names no agent. | provider, runtime |
 | adapter crates | `sphyrna-codex`, `sphyrna-claude` and `sphyrna-antigravity`: provider protocol and policy translation. The Antigravity adapter also uses `sphyrna-acp`. | contracts, provider, runtime |
@@ -390,7 +401,10 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `restart_continuation` | Restart offers, their countdown and automatic continuation | sessions, settings, providers, closing | Session restart offers, restart readiness |
 | `session_title` | Generated Session titles and their jobs | sessions, settings, providers | Session title jobs, finishing title jobs |
 | `organization` | Projects, Session order, pin and deletion after attachment cleanup | sessions, projects, runtimes, recovery state | deletion reservations |
+| `session_archive` | Archive and restore, and the inactivity sweep that archives quiet Sessions (GEN-45) | sessions, settings, order, selection, closing, store | the archive sweep |
 | `draft` | The draft target, model choice and draft inspection | draft, projects, providers, provider checks | draft generation, draft model/effort |
+| `model_memory` | The model and effort last chosen per provider instance and model, recalled for a new draft or follow-up | settings | nothing; proposes the saved setting |
+| `branches` | Branch list, switch and create for an open Session's or the draft's workspace (D-65): Git runs outside the lock and the binding is checked again; a switching worktree root is claimed so no Turn starts under it | sessions, draft, epoch | branch switches |
 | `default_runtime_mode` | The runtime mode a new draft starts in, from the per-provider setting, and moving an untouched draft when it changes | draft, providers, settings | nothing; proposes changes |
 | `provider_checks` | Provider checks, startup checks, version observation | providers, checks, draft, fences, recovery state | check jobs, check fences, startup waiter |
 | `provider_maintenance` | Provider update notices, probes, installs and the updating gate | providers, checks, maintenance, settings | maintenance, check jobs and fences |
@@ -405,16 +419,20 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | `background_tasks` | Session-scoped task reads and Stop decisions, provider task updates, bounded output and attachment pins | Session attachment generation, stored tasks | attachment task controls, final-output and queue holds |
 | `provider_ingest` | Fencing Turn events by Session, runtime generation and active Turn, then turning them into entity changes | sessions, Session runtimes, providers | Session runtimes (usage, Turn start and settlement) and answer permits, via `transition` otherwise |
 | `attachments`, `attachment_content` | Attachment intake, storage rows and prepared content | sessions, providers, closing | its own rows inside the commit |
+| `turn_changes` | Per-Turn checkpoint windows, ordered under the lock, with capture and comparison on bounded workers | sessions, runtimes, deletion reservations, closing, store | its own windows |
 | `managed_workspace` | Engine-created workspace folders for first messages | draft, providers | nothing |
 | `directory_identity` | Whether a saved directory is unchanged and what a chosen folder resolves to; never called under the lock | nothing | nothing |
 | `folder_reads` | Naming a command's folder reads, making them before the lock and checking under it that they still apply | draft, projects, providers | nothing |
+| `live_work` | Whether stopping the engine now would interrupt live work, asked before a window close that would quit | admissions, sessions and their tasks | nothing |
 | `live_fragments` | Splitting live text fragments into published pieces | nothing | nothing |
+| `live_output` | A running command's bounded output tail, kept in a UTF-8-aligned ring | nothing | nothing |
 | `history_store` | The SQLite connection, schema, migrations, commits and receipts | the store | SQLite |
 | `background_task_store` | Durable task records, per-Session and per-Item lookups and recovery of unfinished tasks | the store | SQLite through commit or recovery |
 | `history_index`, `history_canonical`, `history_recovery` | Indexed paged-history rows, legacy conversion, startup recovery | the store | SQLite inside a commit or at startup |
 | `history_projection` | The event batch prepared inside a commit | sessions, sequence, epoch | sessions (applies changes) |
 | `history_read`, `history_live` | Bounded history pages, merged with unsaved live work | store, sessions, runtimes, sequence, epoch | nothing |
 | `session_preview`, `workspace_changes`, `editor` | Session preview text, workspace change reads, opening an editor | sessions, settings, store | nothing |
+| `workspace_files` | Bounded read-only workspace tree and file reads for the side panel, outside the lock, with each Session's first folder identity | sessions, epoch | nothing; its own read permits and identities |
 | `local_errors` | The classified local error log | nothing | its own log file |
 | `measurement`, `measurement_store` | Measurement builds only (`measure` feature) | lock timing | its own output |
 | `bin/sphyrna-measure-store` | Builds generated stores for the measurement workloads | measurement store generator | generated store files |
@@ -431,11 +449,15 @@ its public entry and the modules listed after it.
 | `lib.rs` | Ids, entities, commands, events, snapshots, the stored `Session` record and `SessionSummary`, `DraftState`; `typescript()` |
 | `appearance`, `session_view`, `editor` | Saved preference values and their settings keys |
 | `attachments` | Message attachment kinds, inputs and prepared content |
+| `background_task` | Background task records, their header and output reads |
+| `branches` | The branch picker's list and switch requests and outcomes |
+| `session_archive` | A Session's archive state, its reason and the inactivity period |
 | `history` | Bounded read-only projections of saved Session history |
 | `turn_progress` | Turn tasks and provider-reported usage |
 | `usage_limits` | Provider plan usage windows and their snapshot entry |
 | `usage_history` | The usage history query and its token, cost and source totals |
 | `workspace_changes` | The workspace Changes snapshot and file changes |
+| `workspace_files` | Workspace folder pages and file reads for the side panel |
 | `local_errors` | The local error log snapshot |
 | `bin/generate-contracts` | Writes or checks `apps/desktop/src/generated/contracts.ts` |
 
@@ -446,6 +468,8 @@ its public entry and the modules listed after it.
 | `lib.rs` | The `Provider` and `RuntimeRegistry` traits, controls and the usage-limits read |
 | `execution` | Runtime and attachment generations, shared-host contract, Turn execution, idle loss and independent close |
 | `protocol` | `ProviderEvent` and the outcomes a provider reports |
+| `background_task` | Background task controls (Stop, output reads), their channel and the events adapters report |
+| `sign_in` | Running a provider's own sign-in in an instance's configuration directory |
 | `compatibility` | Version policy: compatibility floor and known-broken ranges |
 | `maintenance` | An adapter-proven install target and the installer interface |
 | `title` | The shared title request, prompt, schema and limits |
@@ -463,6 +487,7 @@ its public entry and the modules listed after it.
 | `jsonl_transport` | Reading and writing bounded JSON lines, including stdout draining for live runtimes with no Turn |
 | `stderr_tail` | A bounded tail of a process's stderr |
 | `provider_installation` | Which installer owns a provider's executable |
+| `sign_in` | Running a sign-in command as an owned job until it exits, is canceled or times out |
 | `bin/bytebite-code-launcher` | The launcher binary for owned jobs |
 
 **`sphyrna-codex`** (the Codex adapter, `CodexProvider`)
@@ -477,14 +502,17 @@ its public entry and the modules listed after it.
 | `approval`, `mcp_approval`, `question` | Turning native approval, MCP elicitation and question requests into Requests and answers |
 | `steering` | Sending steers and settling their responses |
 | `tool_activity` | MCP and web tool work items |
+| `command_action`, `command_output_tail` | What a shell command did (read, list, search) and its retained output tail |
+| `background_task` | Codex background terminals, their controls and polling |
 | `turn_progress` | Task progress and Turn usage |
 | `title`, `title_configuration` | Generated titles and whether Codex's config allows isolated titles |
+| `model_name` | A model's display name from a catalog slug |
 | `compatibility` | Codex's version policy |
 | `usage_limits` | Reading plan usage limits and the account update notification |
 | `usage_history` | Token use from Codex rollouts under `sessions` |
 | `attached_input` | Codex's content for attachments |
 | `measurement` | Measurement builds only: the app-server start line |
-| `bin/sphyrna-scripted-codex` | A scripted Codex peer for tests |
+| `bin/sphyrna-scripted-codex` (with `bin/scripted_codex`) | A scripted Codex peer for tests |
 
 **`sphyrna-claude`** (the Claude Code adapter, `ClaudeProvider`)
 
@@ -493,6 +521,11 @@ its public entry and the modules listed after it.
 | `lib.rs` | `ClaudeProvider` and its Turn handling |
 | `runtime` | The Claude CLI process |
 | `stream` | Correlating streamed assistant messages and snapshots |
+| `prompt_result` | Which `result` frame settles this Turn |
+| `turn_settings` | Resolving the selected model and applying live settings before a prompt |
+| `tool_action` | A tool use's Item title and action |
+| `background_task` | Claude background tasks, their controls and notifications |
+| `model_name` | A model's display name with its resolved version |
 | `request`, `mcp_approval` | Pending approvals, MCP elicitations and questions, and their answers |
 | `turn_progress` | Task progress and Turn usage |
 | `title` | Generated titles |
@@ -536,7 +569,7 @@ its public entry and the modules listed after it.
 | `bin/sphyrna-scripted-claude` | A scripted Claude peer for tests |
 | `bin/sphyrna-scripted-antigravity` | A scripted Antigravity peer for tests: `--version`, `models` and the ACP server |
 
-**`sphyrna-checkpoint`** (Git snapshots and workspace Changes reads; not connected to Turns)
+**`sphyrna-checkpoint`** (Git snapshots, Turn checkpoints, branches and workspace reads)
 
 | Module | Owns |
 | --- | --- |
@@ -549,6 +582,10 @@ its public entry and the modules listed after it.
 | `working_changes` | Current Git state for workspace Changes |
 | `git_read`, `read_context` | Bounded read-only Git subprocesses with a private configuration |
 | `working_file` | Reading untracked entries without following symlinks |
+| `turn_checkpoint`, `turn_capture`, `turn_budget` | Per-Turn checkpoints in app-owned scratch storage, their capture from a private index and their shared deadline |
+| `branches` | Local branch list, switch and create; never stashes, forces or touches remotes |
+| `checkout` | Fast checkout inspection (branch, detached HEAD, linked worktree) from `.git` metadata without a subprocess |
+| `workspace_tree` | Descriptor-relative access to a saved workspace for the Files tree and viewer |
 
 **`sphyrna-queue`** has one module, `lib.rs`: queue proposals from explicit
 values; the engine owns observation, commit and execution.
@@ -561,8 +598,11 @@ values; the engine owns observation, commit and execution.
 | `named_provider` | Creating a Codex or Claude provider from a provider profile |
 | `background_worker` | Running blocking command work; a failed worker returns the command's fixed text, never panic or cancellation text |
 | `attachment_commands` | Picking, dropping and preparing attachment files |
+| `external_link` | Opening a web link in the system browser (`open_external_link`); anything but http or https is refused |
 | `editor` | Finding and launching the chosen editor |
 | `window_appearance` | Native light or dark and the window material |
+| `window_close` | Closing the last window, reopening and explicit Quit by the saved close preference, asking first when the close would stop live work |
+| `renderer_events` | Forwarding engine events to the WebView, batching consecutive appends into one message |
 | `measurement` | Measurement builds only: aggregates for the WebView |
 | `acceptance` | Acceptance builds only (no-ops otherwise): scripted providers, the isolated data directory, control files, the renderer pause, the Quit command, WebDriver, hidden windows and WebContent attribution |
 
@@ -577,7 +617,7 @@ and technical path boundaries in its active plan when applicable (D-36).
 - **One mapping per feature.** When a screen is wired to the engine, one module per feature maps contracts to view types. Composites never import contract types or engine stores; screens hold the wiring ([STYLEGUIDE.md](design/STYLEGUIDE.md), "Layers").
 - **States must agree.** A state a view type shows, such as an expired Request or a failed send, comes from the glossary or spec. Fixture placeholders remain provisional while the spec settles them. Keep the view aligned in the same change and put residual work where the [issue policy](workflows/linear.md) directs it.
 - **Samples are not contracts.** Fixture samples show what the UI can display. They are not evidence of engine behavior.
-- **Current workspace reads are independent.** `read_workspace_changes` resolves the folder from Session identity, performs bounded Git I/O outside the engine lock and verifies the binding again. The real feature cache fences stale selections/epochs and refreshes on open, manual request and terminal Turn updates; it has no per-Turn capture. See [workspace Changes](specs/workspace-changes.md).
+- **Current workspace reads are independent.** `read_workspace_changes` resolves the folder from Session identity, performs bounded Git I/O outside the engine lock and verifies the binding again. The real feature cache keeps each Session's last list, fences stale selections/epochs and refreshes on open, manual request, a Session switch, window focus and terminal Turn updates. Per-Turn counts come from Turn checkpoints ([changed files per Turn](specs/turn-changes.md)), not from this read. See [workspace Changes](specs/workspace-changes.md).
 - **Background task reads are independent.** The background tasks source subscribes to Session task updates and owns the roster, historical header lookups and watched output. Session control carries the checkout and queue wait flags. See [background task reads](specs/provider-runtime-lifetime.md#slice-5-engine-and-host).
 - **What the UI needs** from the engine, surface by surface, is listed in [engine-needs.md](design/engine-needs.md). Check a spec or contract against it.
 

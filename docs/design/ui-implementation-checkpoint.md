@@ -97,6 +97,13 @@ less rows have no approved reference. They compare with pending composites,
 for owner review on [GEN-290](https://linear.app/gencberke/issue/GEN-290):
 `session-list/sidebar-views:projectShowMore` and `projectShowLess`.
 
+**Queue paused (2026-12-05).** A Session whose held queue waits for Resume
+shows Queue paused on its row, card and tab. It has no approved reference and
+compares with pending composites at `28f09ffe`, for owner review on
+[GEN-245](https://linear.app/gencberke/issue/GEN-245):
+`session-list/session-card:queuePaused` and the held-queue row in
+`session-list/session-row:readUnreadAndStates`.
+
 **Card composer and New session headline (2026-12-05).** The app's composer
 and New session compare with the GEN-290 composites in place of the D-57 pill
 pins below: `new-session/new-session:headlineGitProject` for the launch canvas
@@ -158,9 +165,9 @@ Launch provider checks and setup failures still use `new-session/launch-connecti
 The old Connection details states retired under
 [GEN-140](https://linear.app/gencberke/issue/GEN-140).
 
-**States built with the M1 connections:** `new-session/new-session:managedPickerOpen`,
-`new-session/launch-connection:managedDetailsOpen` and
-`session-list/workspace-session:managed` ([GEN-18](https://linear.app/gencberke/issue/GEN-18));
+**States built with the M1 connections:** `new-session/new-session:managedPickerOpen`
+and `session-list/workspace-session:managed` ([GEN-18](https://linear.app/gencberke/issue/GEN-18);
+its `launch-connection:managedDetailsOpen` retired with Connection details);
 `session-requests/approval-card:mcpConnector` ([GEN-131](https://linear.app/gencberke/issue/GEN-131));
 `session-requests/approval-card:claudeMcpConnector` is provisional ([GEN-138](https://linear.app/gencberke/issue/GEN-138));
 `session-timeline/plans-and-notices:providerProcessFailure` ([GEN-133](https://linear.app/gencberke/issue/GEN-133));

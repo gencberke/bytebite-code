@@ -21,8 +21,11 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Attempt        | One execution of a turn by a provider. A turn gets a new attempt when it is retried or restarted.         | T3 Code: RunAttempt.                                                                  |
 | Item           | One entry in a session's timeline: user message, assistant message, reasoning, tool call, command, file change, approval request, checkpoint, notice, error. | T3 Code: TurnItem.                              |
 | Session tab    | A tab on the window bar showing an open Session, or the New session draft. It is view state of the window, not a stored record. | T3 Code has no tabs; Sphyrna takes Capy's window tabs (one strip). |
-| Side panel     | The panel on the right of the inset panel beside a Session. It lists its tools (Changes today) or shows one; each Session remembers its own, across restarts. | T3 Code's right panel, per thread; Sphyrna lists only the tools it has. |
+| Side panel     | The panel on the right of the inset panel beside a Session. Its tabs hold Changes, Files and each opened file; each Session remembers its own, across restarts. | T3 Code's right panel, per thread; Sphyrna lists only the tools it has. |
 | Work dock | The area above the composer for active work controls and feedback, including the queue, tasks and pending Requests. | See [surfaces](design/surfaces.md). |
+| Queued message | A message sent while a Turn works, kept in the Session's durable queue with its captured model, effort and work modes, and started as the next Turn in order. It can be edited or deleted until it starts. The queue tray above the composer shows the queue. | [Queued messages](specs/queued-messages-draft.md). T3 Code: queued runs. |
+| Paused queue | A queue holding its waiting messages after Stop, a failure or a restart until the user chooses Resume; the Session shows Queue paused. Also called a held queue. | [D-51](decisions.md#d-51-queued-work-pauses-on-stop-and-recovery). |
+| Steer | Send guidance into the working Turn instead of waiting for it to settle, where the provider supports it. | [Steer an active Turn](specs/session-continuation.md#steer-an-active-turn). |
 | Request        | Something the agent is waiting on from the user: an approval or a question. It is pending, resolved, expired or cancelled. | T3 Code: RuntimeRequest.                                             |
 
 ## Shell

@@ -110,6 +110,7 @@ The session view is the product's main surface and has its own token family (`ch
 - State on the canvas: `text-chat-warning`, `text-chat-diff-added`, `text-chat-diff-removed`, `text-chat-unread`. Never raw palette colors (`text-yellow-500`).
 - A line of the transcript (a disclosure row, the Turn line) answers the pointer with its text and chevron only, so the conversation stays calm (`RowButton variant="quiet"`). Controls, and rows inside a card or panel, wash with `hover:bg-accent`.
 - Prose column is capped at `--chat-content-max-width`.
+- A notice the user must read or act on is a `TonedNotice`: a warning in a `surface-inset` well, an error with an attention edge; a title, its body in the faint step, then `sm` actions (outline, with a ghost Dismiss), and raw provider output behind Details. The provider version, provider status, storage and interrupted-Turn notices all use it; the provider status notice takes the version notice's place above the composer. A passing note between Items, such as a model switch, is a one-line faint `PlainNotice`.
 - The queue tray (`QueuedMessages`): a header row with the count and a fold control, then one `surface-inset` well per message: its text at `text-sm` clamped to two lines, images as `size-8` thumbnails, and the captured settings and any reason on one `text-chat-foreground-faint` line. The list is bounded (`max-h-72`) and scrolls.
 - A Turn is headed by one quiet line at the reply's left edge, "Worked for 22s · GPT-6.2 · 18k tokens" with its disclosure chevron, in `text-chat-foreground-faint` (failed: `text-destructive`); no rules frame it (`TurnLine`, D-62). Model and tokens join once the Turn settles.
 - A Markdown table in a reply sits on the canvas, not in a well: a rule under the header and one between rows, the first column on the reply's edge, values that never break inside a cell. A table wider than the column scrolls sideways; its scroll area then takes keyboard focus as a named region and fades the edge that hides columns (`CanvasTable`).
@@ -154,24 +155,29 @@ One family, few sizes, two weights: hierarchy comes from the text color steps an
 - Three elevation levels: (1) tone, the default: a surface sits one step off the one beneath it ([Surfaces](#surfaces)); (2) `shadow-xs` with an edge for controls (outline buttons, fields) and raised cards; (3) `shadow-floating` for popovers, menus and dialogs. One card may come forward while it is in use, between (2) and (3): the composer holding the draft (`--elevation-lifted`, through `focus-field-within`). A dialog dims and softly blurs the app behind it (`bg-scrim backdrop-blur-xs`). Nothing else adds a shadow.
 - Two layers: `z-10` inside a surface, `z-50` for floating surfaces.
 
-The rounded message bar has a 23px radius and 4px padding inside its 1px
-border, so its corners are concentric with the 36px circles inside (18 + 4 + 1)
-at any height. A single-line draft gives it a 46px height at every text size; the placeholder stays on
-that one line and is cut at the bar's edge. Attachments and skill pills sit above
-the draft in its column, so they share the text's leading edge. Attach and Send or Stop have 36px
-circular targets (`size-control-lg`). Below the bar the controls sit as plain
-icon and text with no frame (`composer-track`, D-59): 28px chips in the faint
-text step that wash and brighten on hover or while their menu is open. When
-their labels no longer fit, every chip drops to its leading icon (the label
-stays its accessible name), and the labels return as soon as they fit again;
-only at the narrowest do the icons wrap.
-The same geometry applies on the launch canvas and in a Session.
+The composer is one card (`CardComposer`, [GEN-290](https://linear.app/gencberke/issue/GEN-290)) with a 23px radius
+(`rounded-composer`) and 4px padding inside its 1px border, so its corners are
+concentric with the 36px circles inside (18 + 4 + 1) at any height. The draft
+runs across its top and an empty draft keeps two lines' room; the placeholder
+stays on one line and is cut at the card's edge. Attachments and skill pills sit
+above the draft in its column, so they share the text's leading edge. A foot row
+inside the card holds Attach, the work mode as its glyph and the model chip from
+its start, and Send or Stop at its end. Attach and Send or Stop have 36px
+circular targets (`size-control-lg`); Attach is a quiet glyph, so Send is the
+card's one filled circle. The foot's controls are plain icon and text with no
+frame (`composer-track`, D-59): 28px chips in the faint text step that wash and
+brighten on hover or while their menu is open. When their labels no longer fit,
+every chip drops to its leading icon (the label stays its accessible name), and
+the labels return as soon as they fit again; only at the narrowest do the icons
+wrap. The same card serves the launch canvas and a Session. The earlier pill
+composer (D-57), whose controls sat below the bar, remains only as the
+`composer/pill-composer` fixture.
 
 ## Controls
 
 Buttons, fields, toggles and one-line rows follow the five control heights
-(`--spacing-control-*`). The command palette's 48px search field and the
-composer's 40px round actions are the targets specified for those surfaces.
+(`--spacing-control-*`). The command palette's 48px search field is the one
+target outside them.
 
 | Step          | Height | Role                                                                                                                                                         | `Button` size |
 | ------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |

@@ -2,7 +2,7 @@
 
 Status: agreed (D-50); engine and adapters implemented under
 [GEN-202](https://linear.app/gencberke/issue/GEN-202). The status bar's Usage
-popover that shows them waits for its design
+popover that shows them is built
 ([GEN-113](https://linear.app/gencberke/issue/GEN-113)).
 
 Sources: the owner's request for the Usage popover
