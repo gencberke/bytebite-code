@@ -41,6 +41,8 @@ export class RealSidePanels implements SidePanelSource {
   /** Saved ids already looked up in the archived list on this connection. */
   private readonly checked = new Set<string>()
   private checking = false
+  /** Counts connections, so an archived read begun before a reconnect prunes nothing. */
+  private connection = 0
   private loaded = false
 
   constructor(
@@ -71,6 +73,7 @@ export class RealSidePanels implements SidePanelSource {
   resync() {
     this.active = undefined
     this.checked.clear()
+    this.connection++
   }
 
   /** Adopts a settings read unless an event carried a newer value or a save is in flight. */
@@ -149,10 +152,12 @@ export class RealSidePanels implements SidePanelSource {
    * ones not found there were deleted. A failed or incomplete read prunes nothing.
    */
   private verify() {
-    const active = this.active
     const readArchived = this.readArchived
-    if (!active || !readArchived || !this.loaded || this.checking) return
-    const unknown = (id: string) => !active.has(id) && !this.archived.has(id) && !this.gone.has(id)
+    if (!this.active || !readArchived || !this.loaded || this.checking) return
+    const connection = this.connection
+    // Read live: a Session can be created or restored while the archived list is read.
+    const unknown = (id: string) =>
+      !!this.active && !this.active.has(id) && !this.archived.has(id) && !this.gone.has(id)
     const candidates = Object.keys(this.panels).filter((id) => unknown(id) && !this.checked.has(id))
     if (!candidates.length) return
     for (const id of candidates) this.checked.add(id)
@@ -169,6 +174,8 @@ export class RealSidePanels implements SidePanelSource {
     })().then(
       (archived) => {
         this.checking = false
+        // A reconnect during the read makes it stale: check again against the new connection.
+        if (connection !== this.connection) return this.verify()
         if (!archived) return
         for (const id of archived) this.archived.add(id)
         // Membership can change while the list is read; only a Session still unknown was deleted.

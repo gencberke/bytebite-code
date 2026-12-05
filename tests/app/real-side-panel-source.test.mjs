@@ -165,3 +165,51 @@ test('a failed archived read prunes nothing', async () => {
   assert.deepEqual(Object.keys(panels.read()), ['work', 'unknown'])
   assert.equal(saves.length, 0)
 })
+
+test('a Session restored while the archived list is read keeps its panel', async () => {
+  // Gemini review (2026-12-05): the read compared against the Session list taken before it began.
+  const saves = []
+  let finishRead
+  const store = new SettingsStore(
+    async (command) => {
+      if (command.kind === 'saveSetting') saves.push(command.setting.value)
+      return receipt(command)
+    },
+    async () => snapshot(1, { work: panel(true, 'changes'), restored: panel(true, 'changes') }),
+    commandId,
+    () => new Promise((resolve) => (finishRead = resolve))
+  )
+  await store.load()
+  store.sidePanels.sessions(partialWire({ sessions: [{ id: 'work' }] }))
+  await new Promise(setImmediate)
+  // Restored from the archive while the list was being read: it is active again and not archived.
+  store.sidePanels.sessions(partialWire({ sessions: [{ id: 'work' }, { id: 'restored' }] }))
+  finishRead({ sessions: [], nextCursor: null })
+  for (let turn = 0; turn < 5; turn++) await new Promise(setImmediate)
+  assert.deepEqual(Object.keys(store.sidePanels.read()), ['work', 'restored'])
+  assert.equal(saves.length, 0, 'nothing is pruned')
+})
+
+test('an archived read begun before a reconnect prunes nothing', async () => {
+  const saves = []
+  const reads = []
+  const store = new SettingsStore(
+    async (command) => {
+      if (command.kind === 'saveSetting') saves.push(command.setting.value)
+      return receipt(command)
+    },
+    async () => snapshot(1, { work: panel(true, 'changes'), elsewhere: panel(true, 'new') }),
+    commandId,
+    () => new Promise((resolve) => reads.push(resolve))
+  )
+  await store.load()
+  store.sidePanels.sessions(partialWire({ sessions: [{ id: 'work' }] }))
+  await new Promise(setImmediate)
+  store.sidePanels.resync()
+  // The new connection lists the Session the stale read would have called deleted.
+  store.sidePanels.sessions(partialWire({ sessions: [{ id: 'work' }, { id: 'elsewhere' }] }))
+  reads[0]({ sessions: [], nextCursor: null })
+  for (let turn = 0; turn < 5; turn++) await new Promise(setImmediate)
+  assert.deepEqual(Object.keys(store.sidePanels.read()), ['work', 'elsewhere'])
+  assert.equal(saves.length, 0)
+})

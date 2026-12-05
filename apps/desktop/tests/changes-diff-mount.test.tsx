@@ -67,7 +67,7 @@ test('expanding every file mounts only the diffs near the reader, grouped under 
     const { TooltipProvider } = await import('../src/components/ui/tooltip')
 
     const layers = ['untracked', 'staged', 'unstaged'] as const
-    const labels = { staged: 'Staged', unstaged: 'Unstaged', untracked: 'New file' }
+    const labels = { staged: 'Staged', unstaged: 'Unstaged', untracked: 'Untracked' }
     const files: ChangedFileView[] = Array.from({ length: 200 }, (_, index) => {
       const layer = layers[index % layers.length]!
       const path = `src/file-${index}.ts`
@@ -96,7 +96,7 @@ test('expanding every file mounts only the diffs near the reader, grouped under 
     const headings = [...container.querySelectorAll('h3')].map((heading) => heading.textContent)
     assert.deepEqual(headings, ['Staged', 'Unstaged', 'Untracked'], 'each layer is named once, above its files')
     const firstRow = container.querySelector('section button[aria-expanded]')!
-    assert.doesNotMatch(firstRow.textContent ?? '', /Staged|Unstaged|New file/, 'rows no longer repeat their layer')
+    assert.doesNotMatch(firstRow.textContent ?? '', /Staged|Unstaged|Untracked/, 'rows no longer repeat their layer')
     assert.equal(container.querySelector('section')?.getAttribute('aria-label'), 'src/file-1.ts (Staged)')
 
     const expandAll = container.querySelector<HTMLButtonElement>('button[aria-label="Expand all"]')!

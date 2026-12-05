@@ -483,3 +483,33 @@ test('a Session outside the active list, such as an archived one, still reads it
   assert.equal(source.read().sessionId, 'archived')
   assert.equal(shown(source), 'archived-change')
 })
+
+test('after a reconnect or a workspace move, the new read starts without waiting for the old one', async () => {
+  // Gemini review (2026-12-05): the superseded read kept the Session marked as reading, so the
+  // replacement waited for it, up to the 17-second deadline, behind "Loading changes".
+  const { source, requests, snapshot } = fixture()
+  source.open('a')
+  await tick()
+  source.resync()
+  snapshot('e2')
+  await tick()
+  assert.equal(requests.length, 2, 'the new connection reads at once')
+  requests[1].resolve(reply('a', 'new-epoch', 'e2'))
+  await tick()
+  assert.equal(shown(source), 'new-epoch')
+  requests[0].resolve(reply('a', 'old-epoch'))
+  await tick()
+  assert.equal(shown(source), 'new-epoch', 'the late old reply changes nothing')
+
+  source.refresh()
+  await tick()
+  snapshot('e2', [{ id: 'a', workspace: '/moved' }])
+  await tick()
+  assert.equal(requests.length, 4, 'a moved workspace reads at once too')
+  requests[3].resolve(reply('a', 'moved', 'e2', '/moved'))
+  await tick()
+  assert.equal(shown(source), 'moved')
+  requests[2].resolve(reply('a', 'before-move', 'e2'))
+  await tick()
+  assert.equal(shown(source), 'moved')
+})

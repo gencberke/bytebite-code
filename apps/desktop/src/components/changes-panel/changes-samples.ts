@@ -29,7 +29,7 @@ export const workspaceFiles: ChangedFileView[] = [
   {
     path: 'binary.bin',
     layer: 'untracked',
-    layerLabel: 'New file',
+    layerLabel: 'Untracked',
     change: 'added',
     hunks: [],
     additions: 0,
@@ -49,7 +49,7 @@ export const workspaceFiles: ChangedFileView[] = [
   {
     path: 'large.txt',
     layer: 'untracked',
-    layerLabel: 'New file',
+    layerLabel: 'Untracked',
     change: 'added',
     hunks: [],
     additions: 0,
@@ -60,7 +60,7 @@ export const workspaceFiles: ChangedFileView[] = [
   {
     path: 'new.txt',
     layer: 'untracked',
-    layerLabel: 'New file',
+    layerLabel: 'Untracked',
     change: 'added',
     hunks: [],
     additions: 1,

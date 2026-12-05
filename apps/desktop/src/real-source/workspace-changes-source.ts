@@ -26,12 +26,19 @@ const timeout = (callback: () => void, ms: number) => {
   return () => clearTimeout(timer)
 }
 
+/**
+ * Whether a read for the Session's current binding is under way. A read begun before a reconnect
+ * or a workspace change is discarded when it ends and does not hold back the read that replaces it.
+ */
+const reading = (entry: Entry) => entry.running?.generation === entry.generation
+
 /** One Session's last result, its read and its trailing refresh. */
 type Entry = {
   state: WorkspaceChangesState
   /** Bumped when the Session's binding changes, so a read started before it is discarded. */
   generation: number
-  running?: { countsOnly: boolean }
+  /** The read under way and the generation it reads for; an older generation's read blocks nothing. */
+  running?: { countsOnly: boolean; generation: number }
   queued: boolean
   /** When the shown result's read started; none when it is known to be out of date. */
   readAt?: number
@@ -193,9 +200,10 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
     else entry = { state: { sessionId, pending: true }, generation: 0, queued: true }
     this.entries.set(sessionId, entry)
     this.evict()
-    const { readAt, running, queued, state } = entry
+    const { readAt, queued, state } = entry
     const fresh = readAt !== undefined && this.now() - readAt < revalidateFloorMs && !state.error
-    if (!running && (queued || state.pending || !fresh || (showingChanges && state.countsOnly))) this.queue(entry)
+    if (!reading(entry) && (queued || state.pending || !fresh || (showingChanges && state.countsOnly)))
+      this.queue(entry)
     this.publish()
     this.pump()
   }
@@ -208,7 +216,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
   /** T3 Code's live refresh: focusing the window revalidates a result older than the floor. */
   private focus() {
     const entry = this.selected ? this.entries.get(this.selected) : undefined
-    if (this.closed || !entry || entry.running || entry.queued) return
+    if (this.closed || !entry || reading(entry) || entry.queued) return
     if (entry.readAt !== undefined && this.now() - entry.readAt < revalidateFloorMs) return
     this.refresh()
   }
@@ -222,7 +230,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
     const id = this.selected
     const entry = id ? this.entries.get(id) : undefined
     const context = this.context
-    if (this.closed || !id || !entry || !entry.queued || entry.running || !context || this.reads >= maxReads) return
+    if (this.closed || !id || !entry || !entry.queued || reading(entry) || !context || this.reads >= maxReads) return
     entry.queued = false
     // A Session outside the active list, such as an archived one opened to read, is bound by the engine's reply.
     const workspace = context.sessions.find((session) => session.id === id)?.workspace
@@ -230,7 +238,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
     const token = entry.generation
     const current = () => !this.closed && this.entries.get(id) === entry && entry.generation === token
     const countsOnly = !this.showingChanges
-    entry.running = { countsOnly }
+    entry.running = { countsOnly, generation: token }
     entry.readAt = this.now()
     this.reads++
     let cancelDeadline = () => {}
@@ -260,7 +268,7 @@ export class RealWorkspaceChanges implements WorkspaceChangesSource {
       .then((result) => {
         cancelDeadline()
         this.reads--
-        entry.running = undefined
+        if (entry.running?.generation === token) entry.running = undefined
         if (current()) this.settle(id, entry, result)
         this.pump()
       })
