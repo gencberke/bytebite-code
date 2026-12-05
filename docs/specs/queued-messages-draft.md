@@ -119,8 +119,10 @@ next-message model and effort, work modes and any
 [prepared attachments](message-attachments.md). The dock offers
 [Steer](session-continuation.md#steer-an-active-turn) for text-only entries when
 the active Codex Default Turn accepts guidance. While a Turn works, a row that
-cannot steer keeps a disabled Steer whose tooltip says why (attachments, or a
-Turn not yet ready); a provider that never steers, such as Claude Code, offers
+cannot steer keeps a disabled Steer whose tooltip says why (attachments,
+another message still steering the Turn, or a Turn not yet ready); the row
+being steered waits with Steer and Delete disabled until its Steer settles,
+and has no Edit; a provider that never steers, such as Claude Code, offers
 no Steer. With Steer chosen as the follow-up behavior, a row Enter queued
 instead says why under its text, for example "Sends after this turn. Claude
 Code can't steer a turn in progress." (GEN-292). The queue source requires a

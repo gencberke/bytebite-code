@@ -57,6 +57,8 @@ export function steerObstacle(
   if (turn?.status !== 'working') return undefined
   if (control.providerSteers === false) return { kind: 'provider', providerName }
   if (hasAttachments) return { kind: 'attachments' }
+  // The engine takes one Steer of a Turn at a time; the Turn is ready, a Steer is under way.
+  if (control.steer?.status === 'submitting' && control.steer.turnId === turn.id) return { kind: 'steering' }
   return canSteerTurn(control, turn) ? undefined : { kind: 'turn' }
 }
 export function workControlView(
@@ -83,16 +85,18 @@ export function workControlView(
     messages: control.queue
       .filter((message) => !message.backgroundTaskId || control.paused)
       .map((message) => {
-        const obstacle = message.backgroundTaskId
-          ? undefined
-          : steerObstacle(control, turn, providerName, !!message.attachments?.length)
+        const steering = control.steer?.status === 'submitting' && control.steer.queueMessageId === message.id
+        const obstacle =
+          message.backgroundTaskId || steering
+            ? undefined
+            : steerObstacle(control, turn, providerName, !!message.attachments?.length)
         return {
           id: message.id,
           text: message.text,
           ...(message.backgroundTaskId ? { canSteer: false, canEdit: false } : {}),
-          // The engine refuses Delete and Edit until a Steer of this message settles.
-          ...(control.steer?.status === 'submitting' && control.steer.queueMessageId === message.id
-            ? { deleteUnavailable: steeringPendingReason, canEdit: false }
+          // This message is steering the Turn: the engine refuses Delete and Edit until it settles.
+          ...(steering
+            ? { steerUnavailable: steeringPendingReason, deleteUnavailable: steeringPendingReason, canEdit: false }
             : {}),
           // A provider that never steers offers no Steer; the note says why when Steer was chosen.
           ...(obstacle && obstacle.kind !== 'provider' ? { steerUnavailable: steerObstacleText(obstacle) } : {}),

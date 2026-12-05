@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { QueuedWork, SessionWorkControl } from '../src/app-source/work-control-source'
+import type { Snapshot } from '../src/generated/contracts'
+import { createRealWorkControlSource } from '../src/real-source/work-control-source'
 import { workControlView } from '../src/screens/work-control-mapping'
 
 // The owner asked that background tasks never appear above the composer (2026-11-24, again on
@@ -61,20 +63,74 @@ test('a queued row reads its effort as the composer does', () => {
   assert.equal(view.messages[0]?.settingsLabel, 'gpt · Extra high · Full access')
 })
 
-test('Delete and Edit wait while a queued message is being steered, and say why', () => {
-  const view = workControlView(
-    {
-      ...control([entry('steering', 'Steer this'), entry('other', 'Keep this')]),
-      steer: { turnId: 'turn', queueMessageId: 'steering', text: 'Steer this', status: 'submitting' }
-    },
-    working,
-    (id) => id
-  )
+test('while a queued message steers the Turn, its row waits and the others say another message is steering', () => {
+  // The engine's own Session summary, through the real projection: the Turn is ready to steer and
+  // the Steer of `steering` has not settled.
+  const source = createRealWorkControlSource(async () => {
+    throw new Error('No commands in this test')
+  })
+  source.update({
+    sequence: 1,
+    providerChecks: [{ providerInstance: 'codex', provider: 'Codex', capabilities: { steering: true } }],
+    sessions: [
+      {
+        id: 's1',
+        provider: 'Codex',
+        providerInstance: 'codex',
+        latestTurnStatus: 'working',
+        steerableTurnId: 'turn',
+        latestModelSelection: selection,
+        nextWorkModes: null,
+        queue: {
+          entries: [
+            {
+              id: 'steering',
+              text: 'Steer this',
+              modelSelection: selection,
+              runtimeMode: 'full-access',
+              workModes: null
+            },
+            { id: 'other', text: 'Keep this', modelSelection: selection, runtimeMode: 'full-access', workModes: null }
+          ],
+          paused: false,
+          pauseReason: null
+        },
+        latestSteer: {
+          commandId: 'steer',
+          turnId: 'turn',
+          itemId: 'steer-item',
+          queueMessageId: 'steering',
+          text: 'Steer this',
+          status: 'submitting',
+          reason: null
+        }
+      }
+    ]
+  } as unknown as Snapshot)
+  const view = workControlView(source.read().sessions.s1!, working, (id) => id, { followUp: 'steer' })
   assert.deepEqual(
-    view.messages.map((message) => [message.id, message.deleteUnavailable, message.canEdit]),
+    view.messages.map((message) => [
+      message.id,
+      message.steerUnavailable,
+      message.deleteUnavailable,
+      message.canEdit,
+      message.note
+    ]),
     [
-      ['steering', 'Wait for this message to finish steering.', false],
-      ['other', undefined, undefined]
+      [
+        'steering',
+        'Wait for this message to finish steering.',
+        'Wait for this message to finish steering.',
+        false,
+        undefined
+      ],
+      [
+        'other',
+        'Another message is still steering this turn.',
+        undefined,
+        undefined,
+        'Sends after this turn. Another message is still steering this turn.'
+      ]
     ]
   )
 })
