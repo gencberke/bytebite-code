@@ -77,13 +77,13 @@ above the file, with the existing `EditorAttemptNotice` card instead of beside
 the composer, and a file read before and now missing says it is no longer in
 the workspace with Retry (`files-panel/files:fileNoLongerInWorkspace`); the
 panel's editor card reuses the composer's and has no fixture of its own. These depart
-from the accepted baseline and are pending owner review on
-[GEN-296](https://linear.app/gencberke/issue/GEN-296).
+from the accepted baseline; the owner accepted them on 2026-12-05
+([GEN-296](https://linear.app/gencberke/issue/GEN-296)).
 
 **Queue tray (2026-12-05).** The queue above the composer, its edit state and
 the reasons a queued row cannot steer have no approved reference. They compare
-with pending composites, for owner review
-on [GEN-294](https://linear.app/gencberke/issue/GEN-294) (with
+with composites the owner accepted on 2026-12-05
+in [GEN-294](https://linear.app/gencberke/issue/GEN-294) (with
 [GEN-292](https://linear.app/gencberke/issue/GEN-292) and
 [GEN-293](https://linear.app/gencberke/issue/GEN-293)):
 `composer/work-control:queueOne`, `queueThree`, `queueMany`, `queueCollapsed`,
@@ -93,13 +93,13 @@ on [GEN-294](https://linear.app/gencberke/issue/GEN-294) (with
 
 **Sidebar Show more (2026-12-05).** A Project or Recents that lists only its
 newest five Sessions, the ones waiting past them, and its Show more and Show
-less rows have no approved reference. They compare with pending composites,
-for owner review on [GEN-290](https://linear.app/gencberke/issue/GEN-290):
+less rows have no approved reference. They compare with composites the owner accepted on 2026-12-05,
+in [GEN-290](https://linear.app/gencberke/issue/GEN-290):
 `session-list/sidebar-views:projectShowMore` and `projectShowLess`.
 
 **Queue paused (2026-12-05).** A Session whose held queue waits for Resume
 shows Queue paused on its row, card and tab. It has no approved reference and
-compares with pending composites at `28f09ffe`, for owner review on
+compares with composites at `28f09ffe`, accepted by the owner on 2026-12-05 in
 [GEN-245](https://linear.app/gencberke/issue/GEN-245):
 `session-list/session-card:queuePaused` and the held-queue row in
 `session-list/session-row:readUnreadAndStates`.
@@ -109,8 +109,8 @@ and New session compare with the GEN-290 composites in place of the D-57 pill
 pins below: `new-session/new-session:headlineGitProject` for the launch canvas
 and `composer/card-composer:working` for the working composer. The task tray on
 the card and the latest Turn's context in the Session details compare with
-`session-timeline/reported-progress` at `1a6e6713`. These are pending owner
-review of the native pairs on [GEN-290](https://linear.app/gencberke/issue/GEN-290).
+`session-timeline/reported-progress` at `1a6e6713`. The owner accepted these
+native pairs on 2026-12-05 ([GEN-290](https://linear.app/gencberke/issue/GEN-290)).
 
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window
@@ -150,7 +150,7 @@ whose `providerPickerOpen` state now opens the model picker on its rail) drop th
 harness chip. The session composer fixtures show the rail with only their own
 mark. The drafts' fixture `composer/harness-model-picker` is retired. See [GEN-192](https://linear.app/gencberke/issue/GEN-192) for the result.
 
-**Provider dead ends and Settings tidy (GEN-245), pending owner review:**
+**Provider dead ends and Settings tidy (GEN-245), accepted by the owner on 2026-12-05:**
 `session-timeline/plans-and-notices:providerStatus` (new),
 `new-session/launch-connection:missingCli` and `signedOut` (Open Settings),
 `onboarding/onboarding:agentsNoneReady` (Open Settings) and `basicsSaveFailed`

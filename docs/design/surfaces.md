@@ -47,7 +47,7 @@ settings store and opens the New session canvas; it never shows again. The
 owner approved the design on 2026-11-21
 ([GEN-82](https://linear.app/gencberke/issue/GEN-82)).
 
-Pending owner review ([GEN-245](https://linear.app/gencberke/issue/GEN-245)):
+Accepted by the owner on 2026-12-05 ([GEN-245](https://linear.app/gencberke/issue/GEN-245)):
 Continue stays enabled while other agents are still checking once one is
 ready. A signed-out agent's row adds Open Settings, which finishes the first
 run into Settings → Providers, where the account signs in from the app. The
@@ -58,7 +58,7 @@ editor, as its control does.
 
 ## Conversation and Requests
 
-Pending owner review ([GEN-245](https://linear.app/gencberke/issue/GEN-245)):
+Accepted by the owner on 2026-12-05 ([GEN-245](https://linear.app/gencberke/issue/GEN-245)):
 when an open Session's provider account is signed out, missing or failing its
 check, a warning above the composer says so in the provider version notice's
 place and recipe (after T3 Code's provider status banner), with the check's own
@@ -251,7 +251,7 @@ expand the implementation scope above.
   The compact `settings:providers` and `settings:general` fixtures retired with
   their unused sections (GEN-245); `settings/provider-management` and
   `settings/application-settings:sidebarRows` carry those references.
-  Pending owner review (GEN-245): a page or group no longer repeats its own
+  Accepted by the owner on 2026-12-05 (GEN-245): a page or group no longer repeats its own
   title. Appearance and Providers show no group heading under the page title
   (Providers keeps its description and actions), Transparency shows its one row
   without a heading of the same name, and Editor's row reads Preferred editor.

@@ -29,8 +29,8 @@ Use the affected revision and its issue when comparing a changed surface.
   [GEN-245](https://linear.app/gencberke/issue/GEN-245): queue, steer and Stop
   (GEN-292/293/294), the right panel (GEN-296), Settings and provider dead ends,
   low-rate motion (GEN-264/291), engine folder reads off the lock (GEN-157) and
-  Show more in the sidebar (GEN-290). Its visible parts wait In Review for the
-  owner; its leftovers are filed or listed on GEN-245 and
+  Show more in the sidebar (GEN-290). The owner accepted its visible parts the
+  same day; its leftovers are filed or listed on
   [GEN-285](https://linear.app/gencberke/issue/GEN-285). M2 is next.
 - The Antigravity provider's first slice is on `main` and passed its scripted
   and live acceptance scenarios; it waits for owner review
