@@ -291,8 +291,10 @@ test('a held queue with messages shows Queue paused on the row and the tab, read
     const marks = (id: string) => [mark(`[data-row="${id}"]`), mark(`[data-tab-id="${id}"]`)]
     try {
       await render(held)
-      for (const id of ['stopped', 'failed', 'tasks', 'interrupted'])
+      for (const id of ['stopped', 'tasks', 'interrupted'])
         assert.deepEqual(marks(id), ['Queue paused', 'Queue paused'], `${id}: its held messages wait for Resume`)
+      // A failure holds its queue too, but the failure is the news (Gemini review, 2026-12-05).
+      assert.deepEqual(marks('failed'), ['Failed', 'Failed'], 'a failed Turn ranks above its held queue')
       assert.deepEqual(marks('working'), ['Working', 'Working'], 'a Turn still at work ranks above the held queue')
       assert.deepEqual(marks('asking'), ['Needs approval', 'Needs approval'], 'a waiting Request ranks above it too')
       assert.deepEqual(marks('emptied'), ['Done', 'Done'], 'a pause with nothing queued holds nothing')
