@@ -1,13 +1,13 @@
 # Status
 
-Updated: 2026-12-03. Start here for the current product and checkout.
+Updated: 2026-12-05. Start here for the current product and checkout.
 [Linear](https://linear.app/gencberke/project/sphyrna-e25be85fa014) holds package
 progress, owner reviews and dependencies.
 
 ## Where things stand
 
 ByteBite Code is the shipping app name ([D-58](decisions.md#d-58-the-app-ships-as-bytebite-code-first-release-010)).
-The repository version is 0.1.15. The consolidated app connects Codex,
+The repository version is 0.1.16. The consolidated app connects Codex,
 Claude Code and Antigravity Sessions, streaming, tools, permission choices,
 Stop, queues, durable history, restart and resume, Projects and managed
 workspaces.
@@ -25,9 +25,13 @@ Use the affected revision and its issue when comparing a changed surface.
 - M1 installed-app acceptance across both providers closed on 2026-11-29
   ([GEN-29](https://linear.app/gencberke/issue/GEN-29)). The
   [M1 plan](plans/m1-closeout.md) owns the technical order and check routes.
-- [GEN-245](https://linear.app/gencberke/issue/GEN-245) is the pre-M2 hardening
-  package and [GEN-285](https://linear.app/gencberke/issue/GEN-285) the chat-flow
-  hardening that followed. They hold their remaining checks and leftovers.
+- The last pre-M2 pass closed on 2026-12-05 under
+  [GEN-245](https://linear.app/gencberke/issue/GEN-245): queue, steer and Stop
+  (GEN-292/293/294), the right panel (GEN-296), Settings and provider dead ends,
+  low-rate motion (GEN-264/291), engine folder reads off the lock (GEN-157) and
+  Show more in the sidebar (GEN-290). Its visible parts wait In Review for the
+  owner; its leftovers are filed or listed on GEN-245 and
+  [GEN-285](https://linear.app/gencberke/issue/GEN-285). M2 is next.
 - The Antigravity provider's first slice is on `main` and passed its scripted
   and live acceptance scenarios; it waits for owner review
   ([GEN-287](https://linear.app/gencberke/issue/GEN-287), D-70). The OpenCode
@@ -38,11 +42,10 @@ Use the affected revision and its issue when comparing a changed surface.
   ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) and closing the window
   while work continues ([GEN-76](https://linear.app/gencberke/issue/GEN-76)).
   Their issues hold review state and gaps. This covers part of the M2 packages.
-- The floating layout was dropped; the app keeps its shell with the card
-  composer, New session's headline, the branch picker in the Session details
-  and icon-only sidebar states
-  ([GEN-290](https://linear.app/gencberke/issue/GEN-290), waiting for the
-  owner's review).
+- The app keeps its shell with the card composer, New session's headline, the
+  branch picker in the Session details and icon-only sidebar states; a group
+  lists five Sessions before Show more
+  ([GEN-290](https://linear.app/gencberke/issue/GEN-290)).
 - The M2 orchestration specs are drafts in the [spec index](specs/README.md).
   Their Open questions list the proposed owner choices; none is agreed.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
