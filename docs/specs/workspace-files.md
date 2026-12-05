@@ -29,8 +29,9 @@ opens at its position in the side panel by default, and the user can send the
 file to their chosen external editor. File editing, workspace search, composer
 file mentions, watching and the Background tasks tab are outside this scope.
 
-Slice 1 wires Changes and the Open page into the tabbed side panel. A
-conversation file link still calls the editor directly. The settings reader
+Slice 1 wired Changes and the Open page into the tabbed side panel; later
+slices route a conversation file link to the side panel unless the File links
+setting chooses the editor. The settings reader
 migrates saved visibility and tool selection into per-Session tabs.
 [Panel tab state](../../apps/desktop/src/components/side-panel/side-panels.ts),
 [saved panel state](../../apps/desktop/src/real-source/side-panel-source.ts),
