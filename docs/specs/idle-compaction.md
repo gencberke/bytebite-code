@@ -41,3 +41,5 @@ T3's scheduled path is Claude-specific. Codex 0.172.0 exposes `thread/compact/st
 ## Open questions
 
 The owner decided on 2026-12-06 (D-71) that idle compaction is tried on Codex, Claude Code and Antigravity, not on Claude Code alone. Open for the research in [GEN-73](https://linear.app/gencberke/issue/GEN-73): which idle trigger Codex gets, since `thread/compact/start` exists but no cache-expiry rule does, and whether Antigravity can compact over ACP at all, which is not yet examined.
+
+From the [research](../reference/m2-compaction-and-fork-findings.md) of 2026-12-06: Claude Code 2.1.330 contains its own idle compaction setting, reported as on by default. Should the app run its own rule for Claude Code at all? Recommend first probing whether Claude's runs in the print mode the adapter uses; if it does, show its result and add no second rule. Antigravity lists `/compact`, but whether it compacts over ACP is unprobed, and T3 Code switches compaction off for it.

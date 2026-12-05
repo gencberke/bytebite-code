@@ -53,3 +53,5 @@ D-6 fixes the provider. O12 defers summary-based fork. T3's fallback for missing
 ## Open questions
 
 None for behavior. Provider verification gates the points offered. In particular, demonstrate that the Claude CLI branch excludes B and preserves the source before advertising an earlier boundary.
+
+Research of 2026-12-06: [compaction and native fork](../reference/m2-compaction-and-fork-findings.md). Codex forks through an earlier Turn natively; Antigravity advertises fork, at the latest point as far as is known; the Claude check above is still unrun. No provider event records a per-Turn native boundary yet.

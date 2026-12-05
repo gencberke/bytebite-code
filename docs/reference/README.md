@@ -33,6 +33,11 @@ are recorded in the [Capy appearance study](../design/capy-appearance-study.md).
 - [Antigravity protocol findings](antigravity-protocol-findings.md): `agy` 1.5.20 interfaces and live ACP probes (approval, Stop, resume) behind the [Antigravity spec](../specs/antigravity.md); not acceptance.
 - [OpenCode protocol findings](opencode-protocol-findings.md): OpenCode 2.4.2 interfaces, processes and live ACP probes (permission rules, approval, question, Stop, load) behind the [OpenCode spec](../specs/opencode.md); not acceptance.
 - [Engine reuse findings](engine-reuse-findings.md): pinned external engines/SDKs and Harness Bridge; not a dispatched provider implementation.
+- M2 research of 2026-12-06, each line marked verified or reported; observations, not acceptance:
+  [how an agent can reach the app](m2-agent-interface-findings.md) (ways in per provider, measured context cost, why a command-line tool fails on Codex),
+  [provider commands and Skills](m2-provider-commands-findings.md),
+  [provider subagents and child work](m2-provider-subagents-findings.md) and
+  [compaction and native fork](m2-compaction-and-fork-findings.md).
 - [Runtime lifetime, background work and right panel findings](runtime-lifetime-and-right-panel-findings.md): installed Codex and Claude behavior for a runtime that outlives its Turn, how T3 Code does the same, an audit of the client history layer, and file tree and viewer candidates; observations, not acceptance.
 
 The inventory is the deliberate exception to external-reference-only content:

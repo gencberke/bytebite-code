@@ -56,7 +56,7 @@ Session creation, permission requests, queues, instance selection, durable histo
 
 ## Open questions
 
-- Which local transport should ship? The draft recommends authenticated loopback MCP scoped to one runtime and Session, revoked on release, as T3 Code does. The owner dislikes MCP as an inefficient kind of tool (2026-12-06), so the choice waits for the measurements in [GEN-300](https://linear.app/gencberke/issue/GEN-300): the token cost of the tool definitions, long waits, and a command-line tool as the alternative.
+- Which local transport should ship? The draft recommends authenticated loopback MCP scoped to one runtime and Session, revoked on release, as T3 Code does. The owner dislikes MCP as an inefficient kind of tool (2026-12-06), so the choice waits for the owner. The [measurements](../reference/m2-agent-interface-findings.md) of 2026-12-06: five tools cost at most 725 tokens against a baseline of about 18,000 to 23,000; Claude Code accepts them over the stdio channel the adapter already holds and Codex as dynamic tools on its existing channel, both without a server, a port or a credential; Antigravity launches a stdio server passed at session start; a command-line tool cannot reach the app from Codex's sandbox. Long waits are not yet probed ([GEN-300](https://linear.app/gencberke/issue/GEN-300)).
 
 Decided on 2026-12-06 (D-71), to be worked into the sections above when [GEN-69](https://linear.app/gencberke/issue/GEN-69) and [GEN-301](https://linear.app/gencberke/issue/GEN-301) start:
 
