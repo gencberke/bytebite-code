@@ -40,6 +40,6 @@ T3 supports rich inline references and approximates earlier Claude Skills when s
 
 ## Open questions
 
-Which app commands ship? Recommend Model and Plan using existing composer controls, with Plan gated by provider support. Both avoid a new app action.
+The owner decided on 2026-12-06 (D-71): the menu offers the provider's own commands, not only Skills, listed from the running provider so they stay current; the app adds no commands of its own for now, and there is no Plan command (D-60). The sections above still describe the earlier scope of Skills plus app commands and say that ordinary CLI commands are not offered. They are rewritten from the research in [GEN-75](https://linear.app/gencberke/issue/GEN-75): which commands each provider reports, which work without a terminal, and how Antigravity's `available_commands_update` maps.
 
 How should Claude handle a second Skill? Recommend one selected Skill per Claude message and explain the limit on a second selection. Native expansion then matches what the composer promises.

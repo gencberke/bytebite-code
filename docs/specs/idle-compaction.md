@@ -40,4 +40,4 @@ T3's scheduled path is Claude-specific. Codex 0.172.0 exposes `thread/compact/st
 
 ## Open questions
 
-Should Codex get a different idle trigger? Recommend shipping the Claude cache-window rule first and leaving Codex automatic compaction unavailable until a token/time policy is chosen.
+The owner decided on 2026-12-06 (D-71) that idle compaction is tried on Codex, Claude Code and Antigravity, not on Claude Code alone. Open for the research in [GEN-73](https://linear.app/gencberke/issue/GEN-73): which idle trigger Codex gets, since `thread/compact/start` exists but no cache-expiry rule does, and whether Antigravity can compact over ACP at all, which is not yet examined.

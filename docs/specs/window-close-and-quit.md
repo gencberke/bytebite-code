@@ -62,4 +62,4 @@ Hiding the last window applies only on macOS, where the Dock and menu bar can re
 
 ## Open questions
 
-Which default and interruption prompt should ship? Continuation on by default, with a confirmation only before a disabled-policy close would interrupt live work, is proposed, built as the default. It protects long Turns and leaves explicit Quit as the existing direct exit.
+None. The owner accepted the built default on 2026-12-05 ([GEN-76](https://linear.app/gencberke/issue/GEN-76)): continuation on, with a confirmation only before a disabled-policy close would interrupt live work. On 2026-12-06 the owner accepted that a macOS logout or restart is cancelled once while the app shuts down (D-71). AppKit's delayed-terminate reply might remove that; whether Tauri allows it is not examined.

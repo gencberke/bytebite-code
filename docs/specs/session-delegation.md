@@ -56,5 +56,9 @@ Session creation, permission requests, queues, instance selection, durable histo
 
 ## Open questions
 
-- Which local transport should ship? Recommend authenticated loopback MCP scoped to one runtime and Session, revoked on release. Both providers can consume it and the contract can be exercised through actual provider tools.
-- Which independent Sessions may an agent address? T3 permits environment-wide communication subject to mode checks. Recommend bilateral creator/created peer access initially, plus the delegated parent/child relationship. This satisfies R1 without exposing unrelated conversations. The user retains access to all Sessions.
+- Which local transport should ship? The draft recommends authenticated loopback MCP scoped to one runtime and Session, revoked on release, as T3 Code does. The owner dislikes MCP as an inefficient kind of tool (2026-12-06), so the choice waits for the measurements in [GEN-300](https://linear.app/gencberke/issue/GEN-300): the token cost of the tool definitions, long waits, and a command-line tool as the alternative.
+
+Decided on 2026-12-06 (D-71), to be worked into the sections above when [GEN-69](https://linear.app/gencberke/issue/GEN-69) and [GEN-301](https://linear.app/gencberke/issue/GEN-301) start:
+
+- An agent may address any Session, as in T3 Code. A Session it starts cannot have a wider permission level than its own (D-50).
+- A delegated child on another provider shows in the parent's conversation and is at least as efficient and reliable as the provider's own subagents. Antigravity is a caller and a target like Codex and Claude Code.

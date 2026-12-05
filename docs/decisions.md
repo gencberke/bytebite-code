@@ -1554,7 +1554,7 @@ apply to package delivery.
 
 ## D-70: Antigravity starts before the remaining M2 packages
 
-Status: accepted
+Status: accepted; OpenCode's unscheduled state superseded by D-71 on 2026-12-06
 
 Owner, 2026-11-30. M1 acceptance closed on 2026-11-29, so D-9's condition for
 adding Antigravity is met. The Antigravity provider
@@ -1565,3 +1565,47 @@ installed OpenCode 2.4.2 also offers `opencode acp`, not yet probed.
 Antigravity's own `auto` mode is not offered in the first slice, as with
 Claude's Auto (D-44). OpenCode stays unscheduled until the owner asks for it.
 The [Antigravity spec](specs/antigravity.md) owns the behavior.
+
+## D-71: M2 scope and choices settled at its start
+
+Status: accepted
+
+Owner, 2026-12-06, while planning M2 with the agent. The
+[roadmap](roadmap.md#m2-delivery-order) holds the resulting order.
+
+1. **Child work on another provider shows in the same chat.** An agent can
+   hand work to a child running on any supported provider and model, and the
+   user follows that child in the parent's conversation. It must be at least as
+   efficient and as reliable as the provider's own subagents. The agent
+   proposed, and the owner did not object to, four measures: only the brief
+   leaves the parent's context and only the result enters it; several children
+   run at once; a child's approval shows in the parent's chat; no result is
+   lost or delivered twice across a restart, and Stop reaches the children.
+   This sharpens delegation (O14); it adds no new inventory row.
+2. **An agent may address any Session.** No creator-only limit, as in T3 Code.
+   A Session an agent starts cannot have a wider permission level than the
+   agent's own; that is T3 Code's rule (D-50), not an owner choice.
+3. **The app does not restrict which worktree a user removes with a Session.**
+   Removal stays the user's explicit choice when deleting the Session. The
+   agent's reading, stated to the owner the same day: the app says when
+   uncommitted changes would be lost instead of refusing.
+4. **Keep awake starts Off.**
+5. **Idle compaction is tried on Codex, Claude Code and Antigravity**, not on
+   Claude Code alone.
+6. **The slash menu offers the provider's own commands, not only Skills.** The
+   list comes from the running provider so it stays current. The app adds no
+   commands of its own for now, which moves R8 out of M2, and there is no Plan
+   command (D-60 stands).
+7. **Antigravity is in scope for every M2 capability.** OpenCode joins M2 if it
+   adds little complexity; D-70's "unscheduled" no longer holds
+   ([GEN-302](https://linear.app/gencberke/issue/GEN-302)).
+8. **The macOS logout trade-off is accepted.** While the app shuts down after
+   a Quit, a macOS logout or restart is cancelled once
+   ([window close](specs/window-close-and-quit.md)).
+9. **Antigravity usage limits may be shown.** The owner considers it fine for a
+   personal app; it belongs to the later usage and Settings revision
+   ([GEN-299](https://linear.app/gencberke/issue/GEN-299)).
+
+Still open: how an agent reaches the app. The owner dislikes MCP as an
+inefficient kind of tool, so the interface is chosen after its cost is measured
+([GEN-300](https://linear.app/gencberke/issue/GEN-300)).

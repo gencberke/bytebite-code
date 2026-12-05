@@ -40,4 +40,4 @@ T3 supplies diagnostic collection on demand. Sphyrna uses the status bar, resour
 
 ## Open questions
 
-Which initial Keep awake mode? Recommend Off so installation alone leaves power behavior unchanged.
+None. Keep awake starts Off (owner, 2026-12-06, D-71), so installation alone leaves power behavior unchanged.

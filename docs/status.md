@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-05. Start here for the current product and checkout.
+Updated: 2026-12-06. Start here for the current product and checkout.
 [Linear](https://linear.app/gencberke/project/sphyrna-e25be85fa014) holds package
 progress, owner reviews and dependencies.
 
@@ -35,8 +35,8 @@ Use the affected revision and its issue when comparing a changed surface.
 - The Antigravity provider's first slice is on `main`, passed its scripted and
   live acceptance scenarios and was accepted on 2026-12-05
   ([GEN-287](https://linear.app/gencberke/issue/GEN-287), D-70). The OpenCode
-  spec is a draft whose open questions wait until the owner schedules the
-  adapter ([GEN-288](https://linear.app/gencberke/issue/GEN-288)).
+  adapter is in M2 ([GEN-302](https://linear.app/gencberke/issue/GEN-302)); its
+  spec is a draft with three questions for the owner.
 - The first M2 work is on `main`: the Activity view
   ([GEN-77](https://linear.app/gencberke/issue/GEN-77)), Session archive
   ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) and closing the window
@@ -46,8 +46,12 @@ Use the affected revision and its issue when comparing a changed surface.
   branch picker in the Session details and icon-only sidebar states; a group
   lists five Sessions before Show more
   ([GEN-290](https://linear.app/gencberke/issue/GEN-290)).
-- The M2 orchestration specs are drafts in the [spec index](specs/README.md).
-  Their Open questions list the proposed owner choices; none is agreed.
+- M2 planning started on 2026-12-06.
+  [D-71](decisions.md#d-71-m2-scope-and-choices-settled-at-its-start) holds the
+  owner's choices and the [roadmap](roadmap.md#m2-delivery-order) the proposed
+  order, which begins with research. The M2 specs are still drafts in the
+  [spec index](specs/README.md); their Open questions say what D-71 settled and
+  what the research has to answer. No M2 issue has been started since.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.
   [GEN-55](https://linear.app/gencberke/issue/GEN-55) indexes earlier structural work.

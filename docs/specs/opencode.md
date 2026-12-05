@@ -1,7 +1,9 @@
 # OpenCode
 
-Status: draft. Nothing is built. The protocol choice and three questions below
-wait for the owner ([GEN-288](https://linear.app/gencberke/issue/GEN-288)).
+Status: draft. Nothing is built. The adapter is in M2 (D-71,
+[GEN-302](https://linear.app/gencberke/issue/GEN-302)); the protocol choice and
+three questions below wait for the owner. The probe was
+[GEN-288](https://linear.app/gencberke/issue/GEN-288).
 Source: the installed `opencode` 2.4.2 and the live ACP probes recorded in
 [OpenCode protocol findings](../reference/opencode-protocol-findings.md).
 T3 Code drives OpenCode over the HTTP API of `opencode serve` (inventory row

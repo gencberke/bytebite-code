@@ -52,4 +52,6 @@ T3 also infers some Claude workflow progress from local transcripts. Sphyrna's c
 
 ## Open questions
 
+Antigravity is in scope beside Codex and Claude Code (D-71); what `agy acp` reports about its subagents is not yet examined ([GEN-68](https://linear.app/gencberke/issue/GEN-68)).
+
 Should progress include transcript-derived Claude details when stream events omit them? Recommend stream-reported details for M2. They preserve attribution without a second reader following private transcript files.

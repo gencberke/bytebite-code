@@ -48,4 +48,4 @@ T3 exposes setup scripts, branch synchronization and force-removal paths. G2 kee
 
 ## Open questions
 
-- Which checkouts may the app remove? Recommend opt-in removal only for an app-created, clean, unlocked linked worktree after its last binding and runtime release. Preserve reused external checkouts, branches and all dirty or ignored files. This avoids granting deletion authority merely by opening a Session there.
+None. The owner decided on 2026-12-06 (D-71) that the app does not restrict which worktree the user removes with a Session: an app-created or reused checkout, clean or not. Removal stays an explicit choice when deleting the Session, and the app says when uncommitted changes would be lost instead of refusing. The dirty-cleanup refusal named above no longer applies; the rest of this draft still describes the earlier, narrower proposal and is revised when [GEN-74](https://linear.app/gencberke/issue/GEN-74) starts.

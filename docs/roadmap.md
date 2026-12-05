@@ -45,15 +45,17 @@ D-16. Ids refer to [t3code-inventory.md](reference/t3code-inventory.md); for a P
 | Milestone | Goal | Rows |
 | --- | --- | --- |
 | M1: daily use | One session with Codex or Claude Code, from first message through file work and restart; Session-to-Project move and exact Revert are deferred (D-41). | Engine and sessions: O1–O10, O11, O18, O21, O24. Providers: P1–P4, P6 (update, D-54), P7, P8, P15, X19. Storage: S1–S4. Changes: C2 current uncommitted workspace diff and the required read-only G1 subset (D-43), without per-Turn/checkpoint-comparison UI. App: CL2, CL11, X13, X15, X21, X20 (display detail level; color themes, transparency and motion, D-46, D-47), R3 (project view). |
-| M2: orchestration | Several sessions working together, and the features that keep several sessions manageable. | O12–O14, O16–O17, O20, X1, R1, G2, P18, O22 (Skills), CL7, X20 (window close), R3 (Activity view), R6, X16, R7, R8. |
+| M2: orchestration | Several sessions working together, and the features that keep several sessions manageable. | O12–O14, O16–O17, O20, X1, R1, G2, P18 (provider commands and Skills, D-71), O22 (Skills), CL7, X20 (window close), R3 (Activity view), R6, X16, R7, P12 (OpenCode, D-71). |
 | M3: visibility and polish | Capabilities that stand on their own and can be added in any order. | O19, O22 (file mentions, D-45), O23, P16, C2 (line comments), X8, R5. |
 
 The owner-approved [mock coverage](archive/mock-first-m1-run.md#m1-journey-coverage)
 preserves the completed ten-journey mock and its design gaps. D-41 defers
 Session-to-Project adoption and the exact Revert journey beyond M1; managed projectless
 launch remains required. D-39 retains the separate global title model, attachment
-targets and queue policy. X16 moves from M3 to M2; Keep awake (R7) and Sphyrna
-slash commands (R8) are also M2. C1/C2 remain M1 independently of the deferred C3. These
+targets and queue policy. X16 moves from M3 to M2; Keep awake (R7) is also M2.
+App commands in the slash menu (R8) left M2 on 2026-12-06 and are unscheduled:
+the menu offers the provider's own commands first (D-71). C1/C2 remain M1
+independently of the deferred C3. These
 are future requirements, not changes already delivered by the packages below.
 
 ### Later milestone work in Linear
@@ -64,7 +66,8 @@ follows D-50 and visible work follows approved composites.
 
 - [M2 packages](https://linear.app/gencberke/document/m2-orchestration-0be2626c13ba)
   cover work across Sessions, lifecycle and interruption, attention and archive,
-  and Skills and app commands.
+  provider commands in the composer, and the OpenCode provider. Their order is
+  under [M2 delivery order](#m2-delivery-order).
 - [M3 packages](https://linear.app/gencberke/document/m3-visibility-and-polish-798983430b30)
   cover search and import, Session context and outputs, and provider diagnostics.
   Exact Revert and Session-to-Project move remain unscheduled under D-41.
@@ -87,6 +90,32 @@ after formal M1 acceptance on both installed providers and an owner assignment.
 The acceptance closed on 2026-11-29
 ([GEN-29](https://linear.app/gencberke/issue/GEN-29)); each remaining package
 still needs the owner's assignment.
+
+## M2 delivery order
+
+[D-71](decisions.md#d-71-m2-scope-and-choices-settled-at-its-start) settled the
+scope and the owner's choices on 2026-12-06. The order below is the agent's
+proposal from the same day. The owner starts each issue; state and blockers
+are in Linear. Every capability covers Codex, Claude Code and Antigravity, and
+says so where a provider cannot do it.
+
+| Step | Result | Issues |
+| --- | --- | --- |
+| 1 | Research with no app change, each ending in an agreed spec: how each provider accepts a tool the app provides and what that costs; what each provider reports about its own subagents; which provider commands work without a terminal; compaction and fork per provider. | [GEN-300](https://linear.app/gencberke/issue/GEN-300), [GEN-68](https://linear.app/gencberke/issue/GEN-68), [GEN-75](https://linear.app/gencberke/issue/GEN-75), [GEN-73](https://linear.app/gencberke/issue/GEN-73), [GEN-67](https://linear.app/gencberke/issue/GEN-67) |
+| 2 | Several Sessions stay apart and call for the user: a Session in its own Git worktree, macOS notifications, and resume after a usage limit. | [GEN-74](https://linear.app/gencberke/issue/GEN-74), [GEN-41](https://linear.app/gencberke/issue/GEN-41), [GEN-72](https://linear.app/gencberke/issue/GEN-72) |
+| 3 | The provider's own commands and Skills run from the slash menu. | [GEN-75](https://linear.app/gencberke/issue/GEN-75) |
+| 4 | A provider's own subagents show in the parent chat. This sets the presentation that delegated children reuse. | [GEN-68](https://linear.app/gencberke/issue/GEN-68) |
+| 5 | An agent reaches the app, hands work to a child on any provider that shows in the same chat, and messages independent Sessions. | [GEN-300](https://linear.app/gencberke/issue/GEN-300), [GEN-69](https://linear.app/gencberke/issue/GEN-69), [GEN-301](https://linear.app/gencberke/issue/GEN-301) |
+| 6 | OpenCode is a provider, on the path the earlier steps opened for Antigravity. | [GEN-302](https://linear.app/gencberke/issue/GEN-302) |
+| 7 | Fork a Session, compact an idle one, and show resource use with Keep awake. | [GEN-67](https://linear.app/gencberke/issue/GEN-67), [GEN-73](https://linear.app/gencberke/issue/GEN-73), [GEN-44](https://linear.app/gencberke/issue/GEN-44) |
+| 8 | M2 acceptance: the assembled journeys in the installed app on every provider. | Package checklists: [GEN-70](https://linear.app/gencberke/issue/GEN-70), [GEN-76](https://linear.app/gencberke/issue/GEN-76), [GEN-77](https://linear.app/gencberke/issue/GEN-77), [GEN-75](https://linear.app/gencberke/issue/GEN-75) |
+
+Steps 2 to 4 need no new foundation and help as soon as several Sessions run.
+Step 5 carries the largest technical risk, the interface between an agent and
+the app, so its research starts in step 1 and the owner chooses the interface
+before anything is built. Steps 3 and 7 depend on nothing else and can move.
+The Activity view, Session archive and window close were delivered before this
+order was written.
 
 ## M1 delivery order
 
