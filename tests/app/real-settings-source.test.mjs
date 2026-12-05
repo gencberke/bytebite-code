@@ -293,7 +293,8 @@ test('default permissions are one level for every provider: saved as a string, c
     read: async () => snapshot(writes.length + 1, saved),
     submit: async (command) => {
       writes.push(command)
-      saved = command.kind === 'saveSetting' ? { [key]: command.setting.value } : {}
+      // The store keeps what the command names, so a save under the wrong key is not read back.
+      saved = command.kind === 'saveSetting' ? { [command.setting.key]: command.setting.value } : {}
       return receipt(true)
     }
   })
@@ -333,7 +334,6 @@ test('follow-up behavior reads Steer only when saved as such and saves the choic
 })
 
 test('a saved follow-up behavior is read back after a reload', async () => {
-  const key = 'general.followUpBehavior'
   /** @type {Record<string, unknown>} */
   let saved = {}
   let sequence = 1
@@ -342,7 +342,8 @@ test('a saved follow-up behavior is read back after a reload', async () => {
     read: async () => snapshot(sequence, saved),
     submit: async (command) => {
       sequence++
-      saved = command.kind === 'saveSetting' ? { [key]: command.setting.value } : {}
+      // The store keeps what the command names, so a save under the wrong key is not read back.
+      saved = command.kind === 'saveSetting' ? { [command.setting.key]: command.setting.value } : {}
       return receipt(true)
     }
   }
