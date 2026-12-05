@@ -147,6 +147,10 @@ pub struct TurnOverview {
     #[ts(optional = nullable)]
     pub resolved_model: Option<String>,
     pub runtime_mode: HistoryTextValue,
+    /// The work modes the Turn started with; a Turn in Plan never opens steering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub work_modes: Option<super::WorkModes>,
     pub error: Option<HistoryTextValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

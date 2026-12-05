@@ -1018,6 +1018,7 @@ impl HistoryStore {
             resolved_model: turn.resolved_model,
             progress: turn.progress,
             runtime_mode: turn.runtime_mode,
+            work_modes: turn.work_modes,
             error: turn.error,
             failure_detail: turn.failure_detail,
             user_message,

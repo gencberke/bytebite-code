@@ -48,14 +48,18 @@ export function canSteerTurn(control: SessionWorkControl | undefined, turn?: Pic
  * Why a queued message cannot steer the working Turn, or nothing when it can or no Turn works.
  * Only Codex takes guidance during a Turn; Claude Code does not (claude-code spec).
  */
+type WorkingTurn = Pick<Turn, 'id' | 'status'> & { workModes?: Turn['workModes'] }
+/** A provider that never steers, or a Turn in Plan, offers no Steer at all. */
+const neverSteers = (obstacle: SteerObstacle) => obstacle.kind === 'provider' || obstacle.kind === 'plan'
 export function steerObstacle(
   control: SessionWorkControl,
-  turn: Pick<Turn, 'id' | 'status'> | undefined,
+  turn: WorkingTurn | undefined,
   providerName: string,
   hasAttachments: boolean
 ): SteerObstacle | undefined {
   if (turn?.status !== 'working') return undefined
   if (control.providerSteers === false) return { kind: 'provider', providerName }
+  if (turn.workModes?.interactionMode === 'plan') return { kind: 'plan' }
   if (hasAttachments) return { kind: 'attachments' }
   // The engine takes one Steer of a Turn at a time; the Turn is ready, a Steer is under way.
   if (control.steer?.status === 'submitting' && control.steer.turnId === turn.id) return { kind: 'steering' }
@@ -63,7 +67,7 @@ export function steerObstacle(
 }
 export function workControlView(
   control: SessionWorkControl,
-  turn: Pick<Turn, 'id' | 'status'> | undefined,
+  turn: WorkingTurn | undefined,
   modelLabel: (id: string) => string,
   {
     followUp = 'queue',
@@ -77,7 +81,8 @@ export function workControlView(
   } = {}
 ): WorkControlView {
   const active = turn?.status === 'working' || turn?.status === 'stopping'
-  const steerable = turn?.status === 'working' && control.providerSteers !== false
+  const steerable =
+    turn?.status === 'working' && control.providerSteers !== false && turn.workModes?.interactionMode !== 'plan'
   return {
     // The follow-up for an ended background task starts by itself once the Turn ends, so the
     // composer does not list it (owner, 2026-11-27). A paused queue lists it: Resume or Delete
@@ -98,8 +103,8 @@ export function workControlView(
           ...(steering
             ? { steerUnavailable: steeringPendingReason, deleteUnavailable: steeringPendingReason, canEdit: false }
             : {}),
-          // A provider that never steers offers no Steer; the note says why when Steer was chosen.
-          ...(obstacle && obstacle.kind !== 'provider' ? { steerUnavailable: steerObstacleText(obstacle) } : {}),
+          // A provider or Turn that never steers offers no Steer; the note says why when Steer was chosen.
+          ...(obstacle && !neverSteers(obstacle) ? { steerUnavailable: steerObstacleText(obstacle) } : {}),
           ...(obstacle && followUp === 'steer' ? { note: queuedInsteadOfSteerNote(obstacle) } : {}),
           attachments: message.attachments?.map((item) =>
             queuedAttachmentChip(item, item.kind === 'image' ? thumbnail?.(message.id, item.id) : undefined)

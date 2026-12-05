@@ -3,6 +3,8 @@
 /** Why a queued message cannot steer now. */
 export type SteerObstacle =
   | { kind: 'provider'; providerName: string }
+  /** A Turn saved in Plan takes no guidance; it never becomes steerable (D-60). */
+  | { kind: 'plan' }
   | { kind: 'attachments' }
   /** Another message's Steer of this Turn has not settled yet. */
   | { kind: 'steering' }
@@ -13,6 +15,8 @@ export function steerObstacleText(obstacle: SteerObstacle) {
   switch (obstacle.kind) {
     case 'provider':
       return `${obstacle.providerName} can't steer a turn in progress.`
+    case 'plan':
+      return "A turn in Plan can't be steered."
     case 'attachments':
       return "Messages with attachments can't steer."
     case 'steering':

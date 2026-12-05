@@ -122,8 +122,8 @@ the active Codex Default Turn accepts guidance. While a Turn works, a row that
 cannot steer keeps a disabled Steer whose tooltip says why (attachments,
 another message still steering the Turn, or a Turn not yet ready); the row
 being steered waits with Steer and Delete disabled until its Steer settles,
-and has no Edit; a provider that never steers, such as Claude Code, offers
-no Steer. With Steer chosen as the follow-up behavior, a row Enter queued
+and has no Edit; a provider that never steers, such as Claude Code, and a
+Turn in Plan, which never opens steering (D-60), offer no Steer. With Steer chosen as the follow-up behavior, a row Enter queued
 instead says why under its text, for example "Sends after this turn. Claude
 Code can't steer a turn in progress." (GEN-292). The queue source requires a
 current matching provider catalog to enqueue. A cached display catalog cannot

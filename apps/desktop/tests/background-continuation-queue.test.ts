@@ -134,3 +134,20 @@ test('while a queued message steers the Turn, its row waits and the others say a
     ]
   )
 })
+
+test('a Turn in Plan offers no Steer on queued rows and says why when Steer is the follow-up', () => {
+  // Codex never opens steering on a Plan Turn (D-60), so a disabled "not ready yet" Steer would
+  // wait forever. Plan reads like a provider that never steers.
+  const plan = { ...working, workModes: { runtimeMode: 'full-access', interactionMode: 'plan' as const } }
+  const view = workControlView(
+    { ...control([entry('user', 'Queue this while Plan works')]), providerSteers: true },
+    plan,
+    (id) => id,
+    { followUp: 'steer' }
+  )
+  assert.equal(view.canSteer, false)
+  assert.deepEqual(
+    view.messages.map((message) => [message.steerUnavailable, message.note]),
+    [[undefined, "Sends after this turn. A turn in Plan can't be steered."]]
+  )
+})
