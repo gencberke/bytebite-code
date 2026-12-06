@@ -36,6 +36,17 @@ The client needs one addition: OpenCode withdraws an open request with a
 `$/cancel_request` notification, which the client must accept without treating
 it as a protocol error.
 
+(Correction from the GEN-302 build plan, 2026-12-06, [plan](../plans/opencode-adapter.md).) Reading the client shows three additions, not one.
+The client already decodes `$/cancel_request` as an ordinary notification; it
+needs a reader for the withdrawn request id. `session/set_config_option` must
+also accept the requested value from the `config_option_update` that follows
+its reply, as the Interface section requires (today it accepts only the
+reply). And the launch must carry an environment value: the client and the
+runtime pass only a configuration directory today, not a string such as
+`OPENCODE_CONFIG_CONTENT`. The Turn loop, Request bookkeeping and question form
+mapping are in the Antigravity crate, not in the client, so the plan decides
+whether they are shared or adapted.
+
 ## Interface
 
 The adapter runs the installed `opencode acp` as a child process in the
@@ -52,7 +63,9 @@ Session's workspace. Every launch:
    `session/set_config_option`. The effort option exists only after the model
    is set. Each setting counts as applied when the reply or the following
    `config_option_update` reports the requested value; no prompt is written
-   before that.
+   before that. (Correction from the GEN-302 build plan, 2026-12-06, [plan](../plans/opencode-adapter.md).) A Turn without an effort, for a model that
+   offers one, applies `default`, so an effort restored by `session/load` never
+   carries over unasked.
 
 `opencode acp` runs its own private server as a child, and a Turn's commands
 run below it (observed). The adapter never calls a command that starts
@@ -112,8 +125,8 @@ so no permission rule is saved. An approval offers Allow once and Deny.
 | Check | How |
 | --- | --- |
 | Install | Search `PATH` and `~/.opencode/bin` for `opencode`, or use the instance's configured path. |
-| Version | `opencode --version` prints the bare version. 2.4.2 is the floor. |
-| Models | `opencode models` lists the `provider/model` ids (D-74); whether it proves a sign-in is not known. It gives no effort values: a model offers effort only after a first Session has reported its values in an ACP session. |
+| Version | `opencode --version` prints `opencode v2.4.2`; the version is the part after `v` (observed 2026-12-06; corrected from "the bare version"). 2.4.2 is the floor. |
+| Models | `opencode --standalone models` lists the `provider/model` ids (D-74); whether it proves a sign-in is not known. It gives no effort values: a model offers effort only after a first Session has reported its values in an ACP session. Plain `opencode models` starts OpenCode's detached background service and leaves it running; with `--standalone` it lists the same ids and leaves no process (observed 2026-12-06; correction from the GEN-302 plan). |
 
 Checks never start a Turn, write a transcript or start a login.
 
@@ -145,7 +158,7 @@ them, so the acknowledged values are always the Turn's.
 | Other tool calls | Tool activity, titled from `title` |
 | `usage_update {used, size, cost}` | Latest context usage. The cost is not shown |
 | Prompt result `usage` | Turn usage |
-| `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md) when that lands |
+| `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md). `session/new` sends one without a prompt, and `session/close` then `session/delete` remove the conversation from OpenCode's list (observed 2026-12-06), so the menu's read leaves nothing behind |
 | `config_option_update` | No item |
 
 Tool text is bounded as for the other adapters.
@@ -175,6 +188,7 @@ Tool text is bounded as for the other adapters.
 | Older release | Dismissible warning; work proceeds under the protocol checks. |
 | Malformed or oversized frame | Protocol error; the Turn fails; the process is cleaned up. |
 | Process exits without a prompt result | The Turn fails ("ended without a result"); pending Requests expire. |
+| Conversation missing on `session/load` | OpenCode answers `-32602` "Invalid params: session not found: <id>" with `data.sessionId` (observed 2026-12-06). The Turn fails as invariant 6 says. |
 | App quits mid-Turn | On relaunch, the owned runtime is reaped before any send; the Turn is interrupted; the Session stays continuable through `session/load`. |
 
 ## Acceptance scenarios
@@ -196,7 +210,12 @@ Settled by the owner on 2026-12-06 (D-74), each as recommended:
    rules for the launched process through `OPENCODE_CONFIG_CONTENT`, writing
    nothing to the user's settings (see [Runtime modes](#runtime-modes)). How
    those rules rank against the user's own rules is still to be observed when
-   it is built.
+   it is built. (Correction from the GEN-302 build plan, 2026-12-06, [plan](../plans/opencode-adapter.md).) OpenCode's permissions documentation says rules
+   from every source are appended in precedence order and the last match wins.
+   If the launch value ranks above the user's files, its `ask` rules override
+   the user's `deny` rules, and Full access would then allow what the user
+   denied. The plan's probe P1 settles the ranking without a prompt; if it
+   confirms the risk, the plan asks the owner how to keep the user's denials.
 3. **Model list and effort.** The ids come from `opencode models`; effort is
    offered for a model only after a first Session has reported it. The
    provider check opens no throwaway session.
