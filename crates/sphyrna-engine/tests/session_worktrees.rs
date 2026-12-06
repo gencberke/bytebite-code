@@ -832,23 +832,29 @@ impl GitGate {
         }
     }
 
-    /// Restores the config, then answers every Git still waiting on the pipe
-    /// with an empty file for a while.
+    /// Restores the config and puts an empty file where the pipe was, so no
+    /// Git can start waiting from now on, then answers every Git already
+    /// waiting on the pipe until none is left. Nothing is timed.
     fn open(self) {
+        use std::os::unix::fs::OpenOptionsExt;
         fs::write(&self.config, &self.original).unwrap();
-        let fifo = self.fifo;
-        std::thread::spawn(move || {
-            use std::os::unix::fs::OpenOptionsExt;
-            let until = std::time::Instant::now() + Duration::from_secs(3);
-            while std::time::Instant::now() < until {
-                // Fails while no Git is reading; each success ends one read.
-                let _ = fs::OpenOptions::new()
-                    .write(true)
-                    .custom_flags(libc::O_NONBLOCK)
-                    .open(&fifo);
-                std::thread::sleep(Duration::from_millis(5));
+        let held = self.fifo.with_extension("held");
+        fs::hard_link(&self.fifo, &held).unwrap();
+        let empty = self.fifo.with_extension("empty");
+        fs::write(&empty, "").unwrap();
+        fs::rename(&empty, &self.fifo).unwrap();
+        loop {
+            // Each open ends the reads waiting on it; none waiting refuses it.
+            match fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NONBLOCK)
+                .open(&held)
+            {
+                Ok(_) => std::thread::sleep(Duration::from_millis(1)),
+                Err(error) if error.raw_os_error() == Some(libc::ENXIO) => break,
+                Err(error) => panic!("answering the Git gate: {error}"),
             }
-        });
+        }
     }
 }
 
@@ -857,7 +863,9 @@ async fn a_message_during_startup_cleanup_waits_for_it_then_makes_the_worktree_a
     let fixture = Fixture::new();
     let started = stop_app_while_creating(&fixture, "Cleanup apart").await;
     fixture.quick_checkout();
-    // Startup cleanup's Git waits at the gate until the message was sent.
+    // Startup cleanup's first Git waits at the gate, within its 5 s limit,
+    // until the commands were refused. Nothing between closing and opening
+    // the gate awaits, so no other task of this runtime runs in between.
     let gate = GitGate::close(&fixture);
     let engine = fixture.engine();
     let refused = engine.dispatch(Command::SendMessage {
@@ -873,9 +881,11 @@ async fn a_message_during_startup_cleanup_waits_for_it_then_makes_the_worktree_a
     // Nothing that could drop cleanup's word on what it left, or race its
     // Git, runs meanwhile.
     let cleaning = "This Session is still cleaning up its worktree. Try again in a moment.";
-    let deleted = engine
-        .dispatch_delete("delete during cleanup".into(), started.id.clone(), true)
-        .await;
+    let deleted = engine.dispatch(Command::DeleteSession {
+        command_id: "delete during cleanup".into(),
+        session_id: started.id.clone(),
+        remove_worktree: true,
+    });
     assert_eq!(deleted.error.as_deref(), Some(cleaning), "{deleted:?}");
     let archived = engine.dispatch(Command::ArchiveSession {
         command_id: "archive during cleanup".into(),
