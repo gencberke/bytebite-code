@@ -26,8 +26,9 @@ pub(crate) struct Subagents {
     /// `task_id` to launching call id.
     tasks: HashMap<String, String>,
     terminal: HashSet<String>,
-    /// A background child's open tool calls between Turns: title and action for the result.
-    idle_tools: HashMap<String, (String, Option<ToolAction>)>,
+    /// A background child's open tool calls between Turns: input, title and action for the
+    /// result, which carries none of them.
+    idle_tools: HashMap<String, (String, String, Option<ToolAction>)>,
 }
 
 fn text_of(content: &Value) -> String {
@@ -208,6 +209,18 @@ impl Subagents {
                             text: block["text"].as_str().unwrap_or("").into(),
                             work: None,
                         }),
+                        Some("thinking") => {
+                            let text = block["thinking"].as_str().unwrap_or("");
+                            if !text.is_empty() {
+                                events.push(ProviderEvent::ItemUpdated {
+                                    completed: true,
+                                    reference: format!("{id}:{position}"),
+                                    item_kind: ItemKind::Reasoning,
+                                    text: text.into(),
+                                    work: None,
+                                });
+                            }
+                        }
                         Some("tool_use") => {
                             let Some(tool_id) = block["id"].as_str() else {
                                 continue;
@@ -222,13 +235,16 @@ impl Subagents {
                             }
                             let (title, action) =
                                 super::tool_action::describe(name, input, workspace);
+                            let text = input.to_string();
                             if self.idle_tools.len() < IDLE_TOOLS {
-                                self.idle_tools
-                                    .insert(tool_id.into(), (title.clone(), action.clone()));
+                                self.idle_tools.insert(
+                                    tool_id.into(),
+                                    (text.clone(), title.clone(), action.clone()),
+                                );
                             }
                             events.push(tool_event(
                                 tool_id,
-                                input.to_string(),
+                                text,
                                 (title, action),
                                 WorkStatus::Running,
                                 "",
@@ -256,18 +272,12 @@ impl Subagents {
                     } else {
                         WorkStatus::Succeeded
                     };
-                    let described = self
+                    let (text, title, action) = self
                         .idle_tools
                         .remove(tool_id)
-                        .unwrap_or_else(|| ("Tool".into(), None));
+                        .unwrap_or_else(|| (String::new(), "Tool".into(), None));
                     let output = text_of(&block["content"]);
-                    events.push(tool_event(
-                        tool_id,
-                        String::new(),
-                        described,
-                        status,
-                        &output,
-                    ));
+                    events.push(tool_event(tool_id, text, (title, action), status, &output));
                 }
             }
             _ => {}
@@ -302,5 +312,60 @@ fn tool_event(
             action,
             changes: vec![],
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Gemini round 1 #14: a background child's tool between Turns keeps its input when its
+    /// result arrives, and its thinking is its activity, as during a Turn.
+    #[test]
+    fn a_background_childs_work_between_turns_keeps_its_input_and_thinking() {
+        let mut subagents = Subagents::default();
+        subagents.launch(
+            "agent-b",
+            "Agent",
+            &json!({"description":"Pong","run_in_background":true}),
+            None,
+        );
+        let workspace = Path::new("/workspace");
+        let mut events = subagents.idle_frame(
+            &json!({"type":"assistant","parent_tool_use_id":"agent-b","message":{"id":"m","content":[
+                {"type":"thinking","thinking":"Check the flaky ones."},
+                {"type":"tool_use","id":"grep-1","name":"Grep","input":{"pattern":"flaky"}}]}}),
+            workspace,
+        );
+        events.extend(subagents.idle_frame(
+            &json!({"type":"user","parent_tool_use_id":"agent-b","message":{"content":[
+                {"type":"tool_result","tool_use_id":"grep-1","content":"pause.rs:12"}]}}),
+            workspace,
+        ));
+        let updates: Vec<(ItemKind, String, bool)> = events
+            .into_iter()
+            .filter_map(|event| match event {
+                ProviderEvent::Child { event, .. } => match *event {
+                    ProviderEvent::ItemUpdated {
+                        item_kind,
+                        text,
+                        completed,
+                        ..
+                    } => Some((item_kind, text, completed)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let input = json!({"pattern":"flaky"}).to_string();
+        assert_eq!(
+            updates,
+            [
+                (ItemKind::Reasoning, "Check the flaky ones.".into(), true),
+                (ItemKind::Tool, input.clone(), false),
+                (ItemKind::Tool, input, true),
+            ]
+        );
     }
 }
