@@ -43,6 +43,7 @@ Blockers, in the order they are checked, with the refusal the user reads:
 | Queued messages, paused or not | This Session has queued messages. Send or remove them, then archive. |
 | Automatic continuation counting down or being prepared | This Session is about to continue its interrupted Turn. Cancel the continuation, then archive. |
 | Deletion in progress | This Session is being deleted. |
+| Startup cleanup of a worktree launch cut off by restart ([session worktrees](session-worktrees.md)) | This Session is still cleaning up its worktree. Try again in a moment. |
 
 ## Commands and events
 
