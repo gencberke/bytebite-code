@@ -594,13 +594,33 @@ afterwards, and `ps` showed no OpenCode process left.
 
 ## Next step
 
-Slice 1 was built and committed on this branch (`2685ae90`) before the
-owner's hold reached this session; it is unreviewed and unmerged. The rest of
-the build waits until GEN-68 merges and GEN-300 slice 1 is reviewed (owner,
-2026-12-06). Open questions A and B go to the owner.
+GEN-68 and GEN-300 slice 1 are on `main` (2026-12-06), so the build can
+resume. Slice 1 is built on branch `gen-302-opencode` (`2685ae90`, worktree
+`../sphyrna-gen-302`) and is not on `main`: its review asked for changes
+(below). First fix those findings on the branch, rebase it onto `main` (the
+two docs commits there are already on `main` and drop out), run the slice's
+suites and one `pnpm check --quick`, and merge. Then slices 2 and 3. Open
+questions A and B wait for the owner.
 
 ## Implementation review
 
-- **State:** not reviewed (slice 1 built; self-checks only).
-- **Last review:** none.
-- **Open findings:** not assessed.
+- **State:** slice 1 reviewed, changes requested; not on `main`.
+- **Last review:** Gemini 4 Neon High, 2026-12-06, on `2685ae90`; report in
+  `artifacts/m2-night/gemini/gemini-gen302-slice1.md` (local). Antigravity's
+  path was found unchanged.
+- **Open findings:**
+  - High: `SettingWait` buffers a `config_option_update` that arrives before
+    the reply; one left over from an earlier call can override a later reply
+    that disagrees and return stale options. Accept only an update that
+    arrives after this call's reply.
+  - Medium: a repeated reply resets the post-reply limit, and the loop's
+    per-iteration `timeout_at` plus the untimed refusal of a request can pass
+    both limits. Guard the reply arm with `replied.is_none()` and use one
+    pinned deadline around the whole loop.
+  - Medium: `Connection::set_config_option_with_update` has no end-to-end
+    test (only `SettingWait` alone); add one through a scripted peer.
+  - Medium: the launch-environment test does not cover replacing an
+    inherited variable, and its second test exercises no new code.
+  - Low: a malformed `$/cancel_request` is indistinguishable from an
+    unrelated notification; launch value keys and values are not validated
+    before launch, and a value can replace the checked home variable.
