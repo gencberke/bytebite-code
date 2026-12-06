@@ -13,8 +13,9 @@ use sphyrna_contracts::{
 };
 use sphyrna_contracts::{
     BranchList, BranchSwitchOutcome, BranchTarget, ListWorkspaceDirectoryRequest,
-    ReadWorkspaceFileRequest, SwitchBranchRequest, WorkspaceChangesSnapshot,
-    WorkspaceCheckoutEntry, WorkspaceDirectoryPage, WorkspaceFileRead,
+    ReadWorkspaceFileRequest, SessionDeletionPreview, SwitchBranchRequest,
+    WorkspaceChangesSnapshot, WorkspaceCheckoutEntry, WorkspaceDirectoryPage, WorkspaceFileRead,
+    WorktreeList,
 };
 use sphyrna_engine::{Engine, ErrorLog, LocalError, ProviderRegistry};
 use sphyrna_provider::Provider;
@@ -70,7 +71,10 @@ async fn dispatch(
         Command::DeleteSession {
             command_id,
             session_id,
-        } => Ok(engine.dispatch_delete(command_id, session_id).await),
+            remove_worktree,
+        } => Ok(engine
+            .dispatch_delete(command_id, session_id, remove_worktree)
+            .await),
         command => {
             background_worker::run("Command worker failed", move || engine.dispatch(command)).await
         }
@@ -169,6 +173,26 @@ async fn read_session_checkouts(
     let engine = engine.inner().clone();
     background_worker::run("Checkout reader failed", move || {
         engine.read_session_checkouts()
+    })
+    .await?
+}
+
+/// The draft repository's linked worktrees for the workspace picker (GEN-74).
+#[tauri::command]
+async fn read_worktrees(engine: State<'_, Engine>) -> Result<WorktreeList, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Worktree reader failed", move || engine.read_worktrees()).await?
+}
+
+/// What deleting a Session would affect beyond its history (GEN-74).
+#[tauri::command]
+async fn preview_session_deletion(
+    engine: State<'_, Engine>,
+    session_id: String,
+) -> Result<SessionDeletionPreview, String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Deletion preview failed", move || {
+        engine.preview_session_deletion(session_id)
     })
     .await?
 }
@@ -534,6 +558,8 @@ fn main() {
             dispatch,
             read_branches,
             read_session_checkouts,
+            read_worktrees,
+            preview_session_deletion,
             switch_branch,
             read_workspace_changes,
             read_workspace_directory,

@@ -186,6 +186,7 @@ async fn all_organization_commands_are_idempotent_and_delete_receipt_survives_re
     let delete = Command::DeleteSession {
         command_id: "delete".into(),
         session_id: session.clone(),
+        remove_worktree: false,
     };
     {
         let mut state = engine.0.state.lock().unwrap();
@@ -195,7 +196,8 @@ async fn all_organization_commands_are_idempotent_and_delete_receipt_survives_re
         !engine
             .dispatch(Command::DeleteSession {
                 command_id: "delete-during-recovery".into(),
-                session_id: session.clone()
+                session_id: session.clone(),
+                remove_worktree: false,
             })
             .accepted
     );

@@ -416,6 +416,7 @@ async fn queue_waits_for_cleanup_and_a_settled_turn_releases_its_workspace() {
     let delete = engine.dispatch(Command::DeleteSession {
         command_id: "delete-early".into(),
         session_id: session.clone(),
+        remove_worktree: false,
     });
     let other = engine.dispatch(Command::StartSession {
         command_id: "same-workspace".into(),

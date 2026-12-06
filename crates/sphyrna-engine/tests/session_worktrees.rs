@@ -1,0 +1,827 @@
+//! Session worktrees on a real store with real Git and the scripted peer
+//! (`docs/specs/session-worktrees.md`, GEN-74).
+#![cfg(unix)]
+use async_trait::async_trait;
+use serde_json::Value;
+use sphyrna_contracts::{
+    Command, CommandReceipt, EngineUpdate, ModelInfo, ProviderAvailability, SessionSummary,
+    SessionWorktreeState, TurnStatus, WorkspaceChoice, WorktreeProvenance,
+};
+use sphyrna_engine::{Engine, ProviderRegistry};
+use sphyrna_provider::{Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry};
+use sphyrna_provider_test_support::ProcessProvider;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command as Process,
+    sync::Arc,
+};
+use tempfile::TempDir;
+use tokio::time::{Duration, sleep, timeout};
+
+struct Fixture {
+    _temp: TempDir,
+    root: PathBuf,
+    repo: PathBuf,
+    store: PathBuf,
+    control: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let repo = root.join("ledger");
+        let control = root.join("control");
+        fs::create_dir_all(repo.join("apps")).unwrap();
+        fs::create_dir(&control).unwrap();
+        git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+        fs::write(repo.join("apps/file.txt"), "base\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "--quiet", "-m", "base"]);
+        Self {
+            store: root.join("store"),
+            _temp: temp,
+            root,
+            repo,
+            control,
+        }
+    }
+
+    fn engine(&self) -> Engine {
+        let executable = std::env::var_os("SPHYRNA_FAKE_PROVIDER")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/debug/sphyrna-fake-provider")
+            });
+        let mut peer = ProcessProvider::new(executable);
+        peer.scenario = "queue".into();
+        peer.control_dir = Some(self.control.clone());
+        let engine = Engine::open_with_managed_workspaces(
+            PathBuf::new(),
+            ProviderRegistry::new("default", Arc::new(SetupPeer { process: peer })).unwrap(),
+            self.store.clone(),
+        );
+        engine.start_provider_checks();
+        engine
+    }
+
+    fn worktrees(&self) -> PathBuf {
+        self.store.join("worktrees")
+    }
+
+    /// Lines of `git worktree list --porcelain` naming a worktree.
+    fn registered(&self) -> Vec<String> {
+        git(&self.repo, &["worktree", "list", "--porcelain"])
+            .lines()
+            .filter_map(|line| line.strip_prefix("worktree ").map(str::to_owned))
+            .collect()
+    }
+
+    fn inputs(&self) -> Vec<Value> {
+        fs::read_to_string(self.control.join("peer.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|entry| entry["stage"] == "input")
+            .collect()
+    }
+
+    fn input_cwd(&self, text: &str) -> Option<PathBuf> {
+        self.inputs()
+            .into_iter()
+            .find(|entry| entry["text"] == text)
+            .map(|entry| PathBuf::from(entry["cwd"].as_str().unwrap()))
+    }
+}
+
+/// The scripted peer behind a provider check, so New session has a draft.
+#[derive(Clone)]
+struct SetupPeer {
+    process: ProcessProvider,
+}
+
+#[async_trait]
+impl Provider for SetupPeer {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            requires_setup: true,
+            ..self.process.descriptor()
+        }
+    }
+
+    async fn inspect(
+        &self,
+        _: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        Ok(ProviderAvailability {
+            executable: "scripted peer".into(),
+            title_unavailable_reason: None,
+            version: "1".into(),
+            compatibility: Default::default(),
+            models: vec![ModelInfo {
+                id: "default".into(),
+                label: "default".into(),
+                efforts: vec!["medium".into()],
+                default_effort: "medium".into(),
+                is_default: true,
+            }],
+        })
+    }
+
+    async fn prepare_version_owned(
+        self: Arc<Self>,
+        workspace: PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Option<ProviderVersion>, String> {
+        assert!(
+            workspace.is_dir(),
+            "the provider check runs in an existing folder"
+        );
+        Ok(None)
+    }
+
+    async fn open_runtime(
+        &self,
+        launch: sphyrna_provider::RuntimeLaunch,
+        events: &tokio::sync::mpsc::UnboundedSender<sphyrna_provider::protocol::ProviderEvent>,
+    ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
+        self.process.open_runtime(launch, events).await
+    }
+}
+
+fn git(directory: &Path, args: &[&str]) -> String {
+    let output = Process::new("git")
+        .current_dir(directory)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+async fn wait(mut ready: impl FnMut() -> bool) {
+    timeout(Duration::from_secs(10), async {
+        while !ready() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for engine state");
+}
+
+fn accepted(receipt: &CommandReceipt) -> String {
+    assert!(receipt.accepted, "{receipt:?}");
+    receipt.session_id.clone().unwrap()
+}
+
+fn summary_of(engine: &Engine, session_id: &str) -> SessionSummary {
+    engine.read_session_control(session_id).unwrap().summary
+}
+
+fn revision(engine: &Engine) -> String {
+    engine
+        .subscribe()
+        .snapshot
+        .draft
+        .unwrap()
+        .work_mode_revision
+}
+
+/// Adds the repository as a Project and points the draft at it.
+fn open_project(engine: &Engine, folder: &Path) {
+    let project = engine.dispatch(Command::AddProject {
+        command_id: format!("add {}", folder.display()),
+        folder: folder.to_string_lossy().into(),
+    });
+    assert!(project.accepted, "{project:?}");
+    let configured = engine.dispatch(Command::Configure {
+        command_id: format!("configure {}", folder.display()),
+        workspace: String::new(),
+        project_id: project.project_id,
+        model: None,
+        effort: None,
+    });
+    assert!(configured.accepted, "{configured:?}");
+}
+
+async fn ready(engine: &Engine) {
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .draft
+            .is_some_and(|draft| draft.selection.is_some() && !draft.checking)
+    })
+    .await;
+}
+
+fn choose(engine: &Engine, id: &str, choice: WorkspaceChoice) -> CommandReceipt {
+    engine.dispatch(Command::ChooseDraftWorkspace {
+        command_id: id.into(),
+        choice,
+        expected_draft_revision: revision(engine),
+    })
+}
+
+fn first(engine: &Engine, id: &str, text: &str) -> CommandReceipt {
+    engine.dispatch(Command::StartSession {
+        command_id: id.into(),
+        text: text.into(),
+        expected_draft_revision: Some(revision(engine)),
+    })
+}
+
+fn new_worktree() -> WorkspaceChoice {
+    WorkspaceChoice::NewWorktree {
+        base: "main".into(),
+    }
+}
+
+async fn complete(fixture: &Fixture, engine: &Engine, session_id: &str, text: &str) {
+    fs::write(fixture.control.join(format!("continue-{text}")), "").unwrap();
+    wait(|| {
+        let control = engine.read_session_control(session_id).unwrap();
+        control.summary.latest_turn_status == TurnStatus::Completed && !control.runtime_present
+    })
+    .await;
+}
+
+fn branch_of(summary: &SessionSummary) -> String {
+    match &summary.worktree.as_ref().unwrap().provenance {
+        WorktreeProvenance::Created { branch, .. } => branch.clone(),
+        WorktreeProvenance::Reused => panic!("not created"),
+    }
+}
+
+#[tokio::test]
+async fn a_new_worktree_is_made_before_the_provider_starts_and_survives_restart() {
+    let fixture = Fixture::new();
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    fs::write(fixture.repo.join("apps/file.txt"), "uncommitted\n").unwrap();
+    assert!(choose(&engine, "choose", new_worktree()).accepted);
+    let text = "Work apart";
+    let receipt = first(&engine, "first", text);
+    let session_id = accepted(&receipt);
+    // A repeated command answers its receipt and makes nothing more.
+    assert_eq!(
+        engine.dispatch(Command::StartSession {
+            command_id: "first".into(),
+            text: text.into(),
+            expected_draft_revision: None,
+        }),
+        receipt
+    );
+    wait(|| fixture.input_cwd(text).is_some()).await;
+    let summary = summary_of(&engine, &session_id);
+    let binding = summary.worktree.clone().unwrap();
+    assert_eq!(binding.state, SessionWorktreeState::Ready);
+    let branch = branch_of(&summary);
+    assert!(branch.starts_with("bytebite/"), "{branch}");
+    let worktree = PathBuf::from(&binding.path);
+    assert!(worktree.starts_with(fixture.worktrees().join("ledger")));
+    assert_eq!(summary.workspace, binding.path);
+    assert_eq!(fixture.input_cwd(text).unwrap(), worktree);
+    assert_eq!(fixture.registered().len(), 2);
+    // The worktree starts at the committed base; the checkout keeps its branch and edits.
+    assert_eq!(
+        fs::read_to_string(worktree.join("apps/file.txt")).unwrap(),
+        "base\n"
+    );
+    assert_eq!(
+        git(&fixture.repo, &["branch", "--show-current"]).trim(),
+        "main"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.repo.join("apps/file.txt")).unwrap(),
+        "uncommitted\n"
+    );
+    assert_eq!(git(&worktree, &["branch", "--show-current"]).trim(), branch);
+    complete(&fixture, &engine, &session_id, text).await;
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = fixture.engine();
+    assert_eq!(
+        summary_of(&engine, &session_id).worktree.unwrap().state,
+        SessionWorktreeState::Ready
+    );
+    let follow = "Again apart";
+    assert!(
+        engine
+            .dispatch(Command::SendMessage {
+                command_id: "follow".into(),
+                session_id: session_id.clone(),
+                text: follow.into(),
+            })
+            .accepted
+    );
+    wait(|| fixture.input_cwd(follow).is_some()).await;
+    assert_eq!(fixture.input_cwd(follow).unwrap(), worktree);
+    complete(&fixture, &engine, &session_id, follow).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn two_launches_at_once_get_their_own_branch_and_folder() {
+    let fixture = Fixture::new();
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    assert!(choose(&engine, "choose", new_worktree()).accepted);
+    let one = accepted(&first(&engine, "one", "First apart"));
+    let two = accepted(&first(&engine, "two", "Second apart"));
+    wait(|| {
+        fixture.input_cwd("First apart").is_some() && fixture.input_cwd("Second apart").is_some()
+    })
+    .await;
+    let (one, two) = (summary_of(&engine, &one), summary_of(&engine, &two));
+    assert_ne!(branch_of(&one), branch_of(&two));
+    assert_ne!(one.workspace, two.workspace);
+    assert_eq!(
+        fixture.input_cwd("First apart").unwrap(),
+        PathBuf::from(&one.workspace)
+    );
+    assert_eq!(
+        fixture.input_cwd("Second apart").unwrap(),
+        PathBuf::from(&two.workspace)
+    );
+    assert_eq!(fixture.registered().len(), 3);
+    complete(&fixture, &engine, &one.id, "First apart").await;
+    complete(&fixture, &engine, &two.id, "Second apart").await;
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_project_in_a_subfolder_works_in_the_same_subfolder_of_the_worktree() {
+    let fixture = Fixture::new();
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo.join("apps"));
+    ready(&engine).await;
+    assert!(choose(&engine, "choose", new_worktree()).accepted);
+    let session_id = accepted(&first(&engine, "first", "In apps"));
+    wait(|| fixture.input_cwd("In apps").is_some()).await;
+    let summary = summary_of(&engine, &session_id);
+    let binding = summary.worktree.clone().unwrap();
+    assert_eq!(binding.subfolder, "apps");
+    assert_eq!(
+        fixture.input_cwd("In apps").unwrap(),
+        PathBuf::from(&binding.path).join("apps")
+    );
+    complete(&fixture, &engine, &session_id, "In apps").await;
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_failed_creation_fails_the_turn_and_the_next_send_makes_it_again() {
+    let fixture = Fixture::new();
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    assert!(choose(&engine, "choose", new_worktree()).accepted);
+    // A file where the worktrees folder belongs: Git cannot create the worktree.
+    fs::create_dir_all(&fixture.store).unwrap();
+    fs::write(fixture.worktrees(), "in the way").unwrap();
+    let text = "Blocked apart";
+    let session_id = accepted(&first(&engine, "first", text));
+    wait(|| summary_of(&engine, &session_id).latest_turn_status == TurnStatus::Failed).await;
+    let failed = summary_of(&engine, &session_id);
+    assert_eq!(
+        failed.worktree.as_ref().unwrap().state,
+        SessionWorktreeState::NotCreated
+    );
+    let branch = branch_of(&failed);
+    assert!(fixture.inputs().is_empty(), "no provider Turn starts");
+    assert_eq!(fixture.registered().len(), 1);
+    assert!(
+        git(&fixture.repo, &["branch", "--list", &branch])
+            .trim()
+            .is_empty()
+    );
+
+    fs::remove_file(fixture.worktrees()).unwrap();
+    let retry = "Retry apart";
+    let retried = engine.dispatch(Command::SendMessage {
+        command_id: "retry".into(),
+        session_id: session_id.clone(),
+        text: retry.into(),
+    });
+    assert!(retried.accepted, "{retried:?}");
+    wait(|| fixture.input_cwd(retry).is_some()).await;
+    let ready = summary_of(&engine, &session_id);
+    let binding = ready.worktree.clone().unwrap();
+    assert_eq!(binding.state, SessionWorktreeState::Ready);
+    assert_ne!(branch_of(&ready), branch, "the retry uses new names");
+    assert_eq!(
+        fixture.input_cwd(retry).unwrap(),
+        PathBuf::from(&binding.path)
+    );
+    assert_ne!(fixture.input_cwd(retry).unwrap(), fixture.repo);
+    complete(&fixture, &engine, &session_id, retry).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn stop_while_git_creates_the_worktree_starts_no_provider_and_leaves_nothing() {
+    let fixture = Fixture::new();
+    // A slow smudge filter holds `git worktree add` in its checkout.
+    fs::write(fixture.repo.join(".gitattributes"), "*.slow filter=slow\n").unwrap();
+    fs::write(fixture.repo.join("apps/big.slow"), "slow\n").unwrap();
+    git(
+        &fixture.repo,
+        &["config", "filter.slow.smudge", "sleep 20; cat"],
+    );
+    git(&fixture.repo, &["config", "filter.slow.clean", "cat"]);
+    git(&fixture.repo, &["add", "-A"]);
+    git(&fixture.repo, &["commit", "--quiet", "-m", "slow"]);
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    assert!(choose(&engine, "choose", new_worktree()).accepted);
+    let receipt = first(&engine, "first", "Stop apart");
+    let session_id = accepted(&receipt);
+    let started = summary_of(&engine, &session_id);
+    assert_eq!(
+        started.worktree.as_ref().unwrap().state,
+        SessionWorktreeState::Provisioning
+    );
+    assert_eq!(started.latest_turn_status, TurnStatus::Working);
+    let branch = branch_of(&started);
+    sleep(Duration::from_millis(300)).await;
+    assert!(
+        engine
+            .dispatch(Command::Interrupt {
+                command_id: "stop".into(),
+                session_id: session_id.clone(),
+                turn_id: receipt.turn_id.clone().unwrap(),
+            })
+            .accepted
+    );
+    wait(|| summary_of(&engine, &session_id).latest_turn_status == TurnStatus::Interrupted).await;
+    let stopped = summary_of(&engine, &session_id);
+    assert_eq!(
+        stopped.worktree.unwrap().state,
+        SessionWorktreeState::NotCreated
+    );
+    assert!(fixture.inputs().is_empty(), "no provider Turn starts");
+    assert_eq!(fixture.registered().len(), 1);
+    assert!(
+        git(&fixture.repo, &["branch", "--list", &branch])
+            .trim()
+            .is_empty()
+    );
+    assert!(!Path::new(&started.workspace).exists());
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_launch_cut_off_by_restart_is_cleaned_only_where_it_matches() {
+    let fixture = Fixture::new();
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    assert!(choose(&engine, "choose", new_worktree()).accepted);
+    let session_id = accepted(&first(&engine, "first", "Cut apart"));
+    wait(|| fixture.input_cwd("Cut apart").is_some()).await;
+    let made = summary_of(&engine, &session_id);
+    let branch = branch_of(&made);
+    complete(&fixture, &engine, &session_id, "Cut apart").await;
+    engine.shutdown().await;
+    drop(engine);
+    // As if the app had stopped before the binding was saved ready.
+    let store = rusqlite::Connection::open(fixture.store.join("history.sqlite3")).unwrap();
+    store
+        .execute(
+            "UPDATE sessions SET payload=json_set(payload,'$.worktree.state','provisioning') WHERE id=?1",
+            [&session_id],
+        )
+        .unwrap();
+    drop(store);
+    let engine = fixture.engine();
+    wait(|| {
+        summary_of(&engine, &session_id).worktree.unwrap().state == SessionWorktreeState::NotCreated
+    })
+    .await;
+    assert_eq!(
+        fixture.registered().len(),
+        1,
+        "the matching worktree is removed"
+    );
+    assert!(
+        git(&fixture.repo, &["branch", "--list", &branch])
+            .trim()
+            .is_empty()
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_restart_leaves_a_worktree_with_new_commits_and_names_it() {
+    let fixture = Fixture::new();
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    assert!(choose(&engine, "choose", new_worktree()).accepted);
+    let session_id = accepted(&first(&engine, "first", "Keep apart"));
+    wait(|| fixture.input_cwd("Keep apart").is_some()).await;
+    let made = summary_of(&engine, &session_id);
+    complete(&fixture, &engine, &session_id, "Keep apart").await;
+    engine.shutdown().await;
+    drop(engine);
+    let worktree = PathBuf::from(&made.workspace);
+    fs::write(worktree.join("apps/work.txt"), "work").unwrap();
+    git(&worktree, &["add", "-A"]);
+    git(&worktree, &["commit", "--quiet", "-m", "work"]);
+    let store = rusqlite::Connection::open(fixture.store.join("history.sqlite3")).unwrap();
+    store
+        .execute(
+            "UPDATE sessions SET payload=json_set(payload,'$.worktree.state','provisioning') WHERE id=?1",
+            [&session_id],
+        )
+        .unwrap();
+    drop(store);
+    let engine = fixture.engine();
+    wait(|| {
+        summary_of(&engine, &session_id).worktree.unwrap().state == SessionWorktreeState::NotCreated
+    })
+    .await;
+    assert!(worktree.join("apps/work.txt").exists());
+    assert_eq!(fixture.registered().len(), 2);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_missing_worktree_refuses_work_and_never_moves_to_the_project() {
+    let fixture = Fixture::new();
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    assert!(choose(&engine, "choose", new_worktree()).accepted);
+    let session_id = accepted(&first(&engine, "first", "Gone apart"));
+    wait(|| fixture.input_cwd("Gone apart").is_some()).await;
+    complete(&fixture, &engine, &session_id, "Gone apart").await;
+    let workspace = summary_of(&engine, &session_id).workspace;
+    engine.shutdown().await;
+    drop(engine);
+    fs::remove_dir_all(&workspace).unwrap();
+    let engine = fixture.engine();
+    let refused = engine.dispatch(Command::SendMessage {
+        command_id: "follow".into(),
+        session_id: session_id.clone(),
+        text: "Where now".into(),
+    });
+    assert!(!refused.accepted);
+    assert!(refused.error.unwrap().contains(&workspace));
+    assert!(fixture.input_cwd("Where now").is_none());
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_existing_worktree_is_listed_used_and_left_as_it_is() {
+    let fixture = Fixture::new();
+    let linked = fixture.root.join("ledger-review");
+    git(
+        &fixture.repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "review",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let gone = fixture.root.join("ledger-gone");
+    git(
+        &fixture.repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "gone",
+            gone.to_str().unwrap(),
+        ],
+    );
+    fs::remove_dir_all(&gone).unwrap();
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    let listed = engine.read_worktrees().unwrap();
+    assert_eq!(
+        listed.worktrees.len(),
+        1,
+        "not the main checkout or a missing one"
+    );
+    assert_eq!(listed.worktrees[0].path, linked.to_string_lossy());
+    assert_eq!(listed.worktrees[0].branch.as_deref(), Some("review"));
+    let before = fixture.registered();
+    let choice = WorkspaceChoice::ExistingWorktree {
+        path: linked.to_string_lossy().into(),
+    };
+    assert!(choose(&engine, "choose", choice).accepted);
+    let draft = engine.subscribe().snapshot.draft.unwrap();
+    assert_eq!(draft.checkout.unwrap().label, "review");
+    let session_id = accepted(&first(&engine, "first", "Review here"));
+    wait(|| fixture.input_cwd("Review here").is_some()).await;
+    assert_eq!(fixture.input_cwd("Review here").unwrap(), linked);
+    let summary = summary_of(&engine, &session_id);
+    let binding = summary.worktree.unwrap();
+    assert_eq!(binding.provenance, WorktreeProvenance::Reused);
+    assert_eq!(binding.state, SessionWorktreeState::Ready);
+    assert_eq!(fixture.registered(), before);
+    complete(&fixture, &engine, &session_id, "Review here").await;
+    // A worktree that is not this repository's is refused.
+    let stranger = fixture.root.join("stranger");
+    fs::create_dir(&stranger).unwrap();
+    let refused = choose(
+        &engine,
+        "stranger",
+        WorkspaceChoice::ExistingWorktree {
+            path: stranger.to_string_lossy().into(),
+        },
+    );
+    assert!(!refused.accepted);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn deletion_previews_and_removes_only_when_chosen_and_unshared() {
+    let fixture = Fixture::new();
+    let engine = fixture.engine();
+    let mut events = engine.subscribe().events;
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    assert!(choose(&engine, "choose", new_worktree()).accepted);
+    let kept = accepted(&first(&engine, "kept", "Kept apart"));
+    let removed = accepted(&first(&engine, "removed", "Removed apart"));
+    wait(|| {
+        fixture.input_cwd("Kept apart").is_some() && fixture.input_cwd("Removed apart").is_some()
+    })
+    .await;
+    complete(&fixture, &engine, &kept, "Kept apart").await;
+    complete(&fixture, &engine, &removed, "Removed apart").await;
+    let kept_path = PathBuf::from(summary_of(&engine, &kept).workspace);
+    let removed_summary = summary_of(&engine, &removed);
+    let removed_path = PathBuf::from(&removed_summary.workspace);
+    let removed_branch = branch_of(&removed_summary);
+
+    // Without removal the folder and branch stay.
+    assert!(
+        engine
+            .dispatch_delete("delete kept".into(), kept.clone(), false)
+            .await
+            .accepted
+    );
+    assert!(kept_path.join("apps/file.txt").exists());
+
+    // Uncommitted and untracked files are counted before removal.
+    fs::write(removed_path.join("apps/file.txt"), "changed\n").unwrap();
+    fs::write(removed_path.join("notes.txt"), "notes").unwrap();
+    let preview = engine.preview_session_deletion(removed.clone()).unwrap();
+    let worktree = preview.worktree.unwrap();
+    assert!(worktree.shared_with.is_empty());
+    assert_eq!((worktree.changed, worktree.untracked), (1, 1));
+    assert_eq!(worktree.branch.as_deref(), Some(removed_branch.as_str()));
+    assert!(
+        engine
+            .dispatch_delete("delete removed".into(), removed.clone(), true)
+            .await
+            .accepted
+    );
+    let outcome = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(event) = events.recv().await
+                && let EngineUpdate::WorktreeRemoval { outcome } = event.update
+            {
+                return outcome;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(outcome.removed, "{outcome:?}");
+    assert!(!removed_path.exists());
+    assert!(
+        !git(&fixture.repo, &["branch", "--list", &removed_branch])
+            .trim()
+            .is_empty()
+    );
+    assert!(kept_path.exists());
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_shared_worktree_offers_no_removal_and_is_kept() {
+    let fixture = Fixture::new();
+    let linked = fixture.root.join("ledger-shared");
+    git(
+        &fixture.repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "shared",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let engine = fixture.engine();
+    let mut events = engine.subscribe().events;
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    let choice = WorkspaceChoice::ExistingWorktree {
+        path: linked.to_string_lossy().into(),
+    };
+    assert!(choose(&engine, "choose", choice.clone()).accepted);
+    let one = accepted(&first(&engine, "one", "Shared one"));
+    let two = accepted(&first(&engine, "two", "Shared two"));
+    wait(|| fixture.input_cwd("Shared one").is_some() && fixture.input_cwd("Shared two").is_some())
+        .await;
+    complete(&fixture, &engine, &one, "Shared one").await;
+    complete(&fixture, &engine, &two, "Shared two").await;
+    let preview = engine.preview_session_deletion(one.clone()).unwrap();
+    let shared = preview.worktree.unwrap().shared_with;
+    assert_eq!(shared, vec![summary_of(&engine, &two).title]);
+    assert!(
+        engine
+            .dispatch_delete("delete one".into(), one.clone(), true)
+            .await
+            .accepted
+    );
+    let outcome = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(event) = events.recv().await
+                && let EngineUpdate::WorktreeRemoval { outcome } = event.update
+            {
+                return outcome;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!outcome.removed);
+    assert!(linked.join("apps/file.txt").exists());
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_base_that_vanished_before_send_keeps_the_draft() {
+    let fixture = Fixture::new();
+    git(&fixture.repo, &["branch", "feature"]);
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    assert!(
+        choose(
+            &engine,
+            "choose",
+            WorkspaceChoice::NewWorktree {
+                base: "feature".into()
+            }
+        )
+        .accepted
+    );
+    git(&fixture.repo, &["branch", "-D", "feature"]);
+    let refused = first(&engine, "first", "No base");
+    assert!(!refused.accepted);
+    assert_eq!(
+        refused.error.as_deref(),
+        Some("Branch feature no longer exists. Pick another base.")
+    );
+    assert!(
+        engine
+            .subscribe()
+            .snapshot
+            .draft
+            .unwrap()
+            .workspace_choice
+            .is_some()
+    );
+    assert_eq!(fixture.registered().len(), 1);
+    engine.shutdown().await;
+}

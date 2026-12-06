@@ -199,7 +199,11 @@ sinceMs: number, untilMs: number, bucketSize: UsageBucketSize, scannedAtMs: numb
  */
 models: Array<UsageModelHistory>, };
 
-export type DraftState = { workModeRevision: string, workModes: WorkModes | null, checkout?: WorkspaceCheckout, providerInstance: string, projectId: string | null, workspace: string, provider: string, checking: boolean, availability: ProviderAvailability | null, selection: ModelSelection | null, error: string | null, runtimeMode: string, };
+export type DraftState = { workModeRevision: string, workModes: WorkModes | null, checkout?: WorkspaceCheckout, 
+/**
+ * Where the first message works in a Git project; absent means the checkout.
+ */
+workspaceChoice?: WorkspaceChoice, providerInstance: string, projectId: string | null, workspace: string, provider: string, checking: boolean, availability: ProviderAvailability | null, selection: ModelSelection | null, error: string | null, runtimeMode: string, };
 
 export type FileChange = { path: string, change: string, diff: string, };
 
@@ -309,7 +313,11 @@ export type EngineEvent = { sequence: number, update: EngineUpdate, };
 
 export type ConnectionEvent = { "kind": "update", "event": EngineEvent } | { "kind": "appendBatch", "event": Array<EngineEvent> } | { "kind": "resyncRequired" };
 
-export type Command = { "kind": "configureSessionModel", commandId: string, sessionId: string, expectedProviderInstance: string, expectedCatalogRevision: string, modelSelection: ModelSelection, } | { "kind": "addProviderProfile", commandId: string, config: ProviderProfileConfig, } | { "kind": "editProviderProfile", commandId: string, profileId: string, expectedRevision: string, config: ProviderProfileConfig, } | { "kind": "removeProviderProfile", commandId: string, profileId: string, expectedRevision: string, } | { "kind": "steerTurn", commandId: string, sessionId: string, expectedTurnId: string, expectedProviderInstance: string, text: string, } | { "kind": "steerQueuedMessage", commandId: string, sessionId: string, expectedTurnId: string, expectedProviderInstance: string, messageId: string, } | { "kind": "configureWorkModes", commandId: string, expectedProviderInstance: string, expectedDraftRevision: string | null, sessionId: string | null, modes: WorkModes, } | { "kind": "recheckProvider", commandId: string, providerInstance: string, } | { "kind": "signInProvider", commandId: string, providerInstance: string, email: string | null, } | { "kind": "cancelProviderSignIn", commandId: string, providerInstance: string, } | { "kind": "refreshUsageLimits", commandId: string, providerInstance: string | null, } | { "kind": "watchUsageLimits", commandId: string, watching: boolean, } | { "kind": "updateProviders", commandId: string, providerInstance: string | null, } | { "kind": "dismissProviderUpdate", commandId: string, providerInstance: string, } | { "kind": "setProviderUpdateChecks", commandId: string, enabled: boolean, } | { "kind": "saveSetting", commandId: string, setting: Setting, } | { "kind": "clearSetting", commandId: string, key: string, } | { "kind": "selectProvider", commandId: string, providerInstance: string, } | { "kind": "configure", commandId: string, workspace: string, model: string | null, effort: string | null, projectId: string | null, } | { "kind": "addProject", commandId: string, folder: string, } | { "kind": "renameProject", commandId: string, projectId: string, name: string, } | { "kind": "pinProject", commandId: string, projectId: string, pinned: boolean, } | { "kind": "moveProject", commandId: string, projectId: string, position: number, } | { "kind": "removeProject", commandId: string, projectId: string, } | { "kind": "renameSession", commandId: string, sessionId: string, title: string, } | { "kind": "pinSession", commandId: string, sessionId: string, pinned: boolean, } | { "kind": "markSession", commandId: string, sessionId: string, unread: boolean, } | { "kind": "deleteSession", commandId: string, sessionId: string, } | { "kind": "archiveSession", commandId: string, sessionId: string, } | { "kind": "restoreSession", commandId: string, sessionId: string, } | { "kind": "setInactivityArchive", commandId: string, days: number | null, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "answerQuestion", commandId: string, sessionId: string, requestId: string, answers: Array<QuestionAnswer>, } | { "kind": "queueMessage", commandId: string, sessionId: string, text: string, modelSelection: ModelSelection, } | { "kind": "removeQueuedMessage", commandId: string, sessionId: string, messageId: string, } | { "kind": "editQueuedMessage", commandId: string, sessionId: string, messageId: string, text: string, attachmentIds: Array<string>, } | { "kind": "pauseQueue", commandId: string, sessionId: string, } | { "kind": "resumeQueue", commandId: string, sessionId: string, } | { "kind": "continueInterruptedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "cancelRestartContinuation", commandId: string, sessionId: string, turnId: string, } | { "kind": "resumeLimitedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "setLimitAutoResume", commandId: string, sessionId: string, turnId: string, enabled: boolean, } | { "kind": "submitAttachedMessage", commandId: string, target: AttachedMessageTarget, text: string, attachmentIds: Array<string>, } | { "kind": "sendMessage", commandId: string, sessionId: string, text: string, } | { "kind": "startSession", commandId: string, text: string, expectedDraftRevision: string | null, } | { "kind": "stopBackgroundTask", commandId: string, sessionId: string, taskId: string, } | { "kind": "stopAllBackgroundTasks", commandId: string, sessionId: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
+export type Command = { "kind": "configureSessionModel", commandId: string, sessionId: string, expectedProviderInstance: string, expectedCatalogRevision: string, modelSelection: ModelSelection, } | { "kind": "addProviderProfile", commandId: string, config: ProviderProfileConfig, } | { "kind": "editProviderProfile", commandId: string, profileId: string, expectedRevision: string, config: ProviderProfileConfig, } | { "kind": "removeProviderProfile", commandId: string, profileId: string, expectedRevision: string, } | { "kind": "steerTurn", commandId: string, sessionId: string, expectedTurnId: string, expectedProviderInstance: string, text: string, } | { "kind": "steerQueuedMessage", commandId: string, sessionId: string, expectedTurnId: string, expectedProviderInstance: string, messageId: string, } | { "kind": "configureWorkModes", commandId: string, expectedProviderInstance: string, expectedDraftRevision: string | null, sessionId: string | null, modes: WorkModes, } | { "kind": "recheckProvider", commandId: string, providerInstance: string, } | { "kind": "signInProvider", commandId: string, providerInstance: string, email: string | null, } | { "kind": "cancelProviderSignIn", commandId: string, providerInstance: string, } | { "kind": "refreshUsageLimits", commandId: string, providerInstance: string | null, } | { "kind": "watchUsageLimits", commandId: string, watching: boolean, } | { "kind": "updateProviders", commandId: string, providerInstance: string | null, } | { "kind": "dismissProviderUpdate", commandId: string, providerInstance: string, } | { "kind": "setProviderUpdateChecks", commandId: string, enabled: boolean, } | { "kind": "saveSetting", commandId: string, setting: Setting, } | { "kind": "clearSetting", commandId: string, key: string, } | { "kind": "selectProvider", commandId: string, providerInstance: string, } | { "kind": "configure", commandId: string, workspace: string, model: string | null, effort: string | null, projectId: string | null, } | { "kind": "addProject", commandId: string, folder: string, } | { "kind": "renameProject", commandId: string, projectId: string, name: string, } | { "kind": "pinProject", commandId: string, projectId: string, pinned: boolean, } | { "kind": "moveProject", commandId: string, projectId: string, position: number, } | { "kind": "removeProject", commandId: string, projectId: string, } | { "kind": "renameSession", commandId: string, sessionId: string, title: string, } | { "kind": "pinSession", commandId: string, sessionId: string, pinned: boolean, } | { "kind": "markSession", commandId: string, sessionId: string, unread: boolean, } | { "kind": "deleteSession", commandId: string, sessionId: string, 
+/**
+ * Also remove the Session's linked worktree, when no other Session uses it.
+ */
+removeWorktree: boolean, } | { "kind": "chooseDraftWorkspace", commandId: string, choice: WorkspaceChoice, expectedDraftRevision: string, } | { "kind": "archiveSession", commandId: string, sessionId: string, } | { "kind": "restoreSession", commandId: string, sessionId: string, } | { "kind": "setInactivityArchive", commandId: string, days: number | null, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "answerQuestion", commandId: string, sessionId: string, requestId: string, answers: Array<QuestionAnswer>, } | { "kind": "queueMessage", commandId: string, sessionId: string, text: string, modelSelection: ModelSelection, } | { "kind": "removeQueuedMessage", commandId: string, sessionId: string, messageId: string, } | { "kind": "editQueuedMessage", commandId: string, sessionId: string, messageId: string, text: string, attachmentIds: Array<string>, } | { "kind": "pauseQueue", commandId: string, sessionId: string, } | { "kind": "resumeQueue", commandId: string, sessionId: string, } | { "kind": "continueInterruptedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "cancelRestartContinuation", commandId: string, sessionId: string, turnId: string, } | { "kind": "resumeLimitedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "setLimitAutoResume", commandId: string, sessionId: string, turnId: string, enabled: boolean, } | { "kind": "submitAttachedMessage", commandId: string, target: AttachedMessageTarget, text: string, attachmentIds: Array<string>, } | { "kind": "sendMessage", commandId: string, sessionId: string, text: string, } | { "kind": "startSession", commandId: string, text: string, expectedDraftRevision: string | null, } | { "kind": "stopBackgroundTask", commandId: string, sessionId: string, taskId: string, } | { "kind": "stopAllBackgroundTasks", commandId: string, sessionId: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
 
 export type CommandReceipt = { providerProfileId?: string, projectId: string | null, commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null, };
 
@@ -365,9 +373,13 @@ restoredAtMs?: number,
 /**
  * GEN-72: present while the latest Turn has a limit failure.
  */
-limit?: SessionLimit, };
+limit?: SessionLimit, 
+/**
+ * Present when the Session works in a linked worktree (GEN-74).
+ */
+worktree?: SessionWorktree, };
 
-export type EngineUpdate = { "kind": "providerUpdatesChanged", updates: ProviderUpdates, } | { "kind": "usageLimitsChanged", limits: ProviderUsageLimits, } | { "kind": "usageLimitsRemoved", providerInstance: string, } | { "kind": "providerProfilesChanged", profiles: Array<ProviderProfile>, } | { "kind": "providerCheckRemoved", providerInstance: string, } | { "kind": "providerCheckChanged", check: ProviderCheck, } | { "kind": "settingChanged", setting: Setting, } | { "kind": "settingRemoved", key: string, } | { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "sessionArchived", sessionId: string, } | { "kind": "turnChanged", sessionId: string, turn: TurnOverview, } | { "kind": "itemChanged", sessionId: string, item: HistoryItem, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest | null, history: HistoryRequest, } | { "kind": "backgroundTaskChanged", sessionId: string, task: BackgroundTask, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, previousRevision: string, value: HistoryTextValue, fragment: string, trimStartBytes: number, outputDroppedBytes: number | null, } | { "kind": "restartContinuationChanged", sessionId: string, continuation: RestartContinuation | null, } | { "kind": "sessionControlChanged", sessionId: string, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, } | { "kind": "draftChanged", draft: DraftState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, } | { "kind": "checkoutSwitched", sessionIds: Array<string>, };
+export type EngineUpdate = { "kind": "providerUpdatesChanged", updates: ProviderUpdates, } | { "kind": "usageLimitsChanged", limits: ProviderUsageLimits, } | { "kind": "usageLimitsRemoved", providerInstance: string, } | { "kind": "providerProfilesChanged", profiles: Array<ProviderProfile>, } | { "kind": "providerCheckRemoved", providerInstance: string, } | { "kind": "providerCheckChanged", check: ProviderCheck, } | { "kind": "settingChanged", setting: Setting, } | { "kind": "settingRemoved", key: string, } | { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "sessionArchived", sessionId: string, } | { "kind": "turnChanged", sessionId: string, turn: TurnOverview, } | { "kind": "itemChanged", sessionId: string, item: HistoryItem, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest | null, history: HistoryRequest, } | { "kind": "backgroundTaskChanged", sessionId: string, task: BackgroundTask, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, previousRevision: string, value: HistoryTextValue, fragment: string, trimStartBytes: number, outputDroppedBytes: number | null, } | { "kind": "restartContinuationChanged", sessionId: string, continuation: RestartContinuation | null, } | { "kind": "sessionControlChanged", sessionId: string, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, } | { "kind": "draftChanged", draft: DraftState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, } | { "kind": "checkoutSwitched", sessionIds: Array<string>, } | { "kind": "worktreeRemoval", outcome: WorktreeRemovalOutcome, };
 
 export type ContentField = "text" | "output";
 
@@ -471,6 +483,94 @@ confirmed: boolean,
 expectedDraftRevision: string | null, };
 
 export type BranchSwitchOutcome = { "kind": "switched", checkout: WorkspaceCheckout, } | { "kind": "needsConfirmation", workingSessions: Array<string>, } | { "kind": "refused", message: string, } | { "kind": "interrupted", message: string, };
+
+export type WorkspaceChoice = { "kind": "checkout" } | { "kind": "newWorktree", base: string, } | { "kind": "existingWorktree", path: string, };
+
+export type WorktreeEntry = { 
+/**
+ * The worktree's top folder, canonical.
+ */
+path: string, 
+/**
+ * The folder's name.
+ */
+name: string, 
+/**
+ * The checked-out branch; absent when HEAD is detached.
+ */
+branch: string | null, 
+/**
+ * The checked-out commit, short.
+ */
+commit: string, locked: boolean, };
+
+export type WorktreeList = { worktrees: Array<WorktreeEntry>, unavailable: string | null, };
+
+export type SessionWorktreeState = "provisioning" | "ready" | "notCreated";
+
+export type WorktreeProvenance = { "kind": "created", base: string, baseCommit: string, branch: string, } | { "kind": "reused" };
+
+export type SessionWorktree = { 
+/**
+ * The worktree's top folder, canonical.
+ */
+path: string, 
+/**
+ * The folder's name.
+ */
+name: string, 
+/**
+ * The repository's common Git directory.
+ */
+commonDir: string, 
+/**
+ * The Project's subfolder inside the checkout; empty at the top.
+ */
+subfolder: string, 
+/**
+ * The folder in the original checkout the Session was started from;
+ * a new worktree that was not created is made again from it.
+ */
+checkoutFolder: string, provenance: WorktreeProvenance, state: SessionWorktreeState, };
+
+export type SessionDeletionPreview = { sessionId: string, 
+/**
+ * Present when the Session works in a linked worktree.
+ */
+worktree: WorktreeDeletionPreview | null, };
+
+export type WorktreeDeletionPreview = { path: string, name: string, 
+/**
+ * The branch checked out there, which removal keeps.
+ */
+branch: string | null, 
+/**
+ * Titles of other Sessions, archived ones included, that use this worktree.
+ * While there are any, removal is not offered.
+ */
+sharedWith: Array<string>, 
+/**
+ * Changed tracked files removal would delete.
+ */
+changed: number, 
+/**
+ * Untracked files removal would delete.
+ */
+untracked: number, locked: boolean, 
+/**
+ * The folder is already gone; removal only drops Git's registration.
+ */
+missing: boolean, 
+/**
+ * Why the counts could not be read; removal still may be chosen.
+ */
+unreadable: string | null, };
+
+export type WorktreeRemovalOutcome = { sessionId: string, name: string, path: string, removed: boolean, 
+/**
+ * Why the worktree stayed.
+ */
+message: string | null, };
 
 export type ListWorkspaceDirectoryRequest = { sessionId: string, path: string, cursor: string | null, };
 

@@ -183,6 +183,7 @@ async fn managed_sessions_keep_distinct_paths_and_resume_the_same_workspace_afte
         engine
             .dispatch(Command::DeleteSession {
                 session_id: session_id.into(),
+                remove_worktree: false,
                 command_id: "delete".into(),
             })
             .accepted

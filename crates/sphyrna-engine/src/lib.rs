@@ -44,6 +44,7 @@ mod session_live;
 mod session_preview;
 mod session_state;
 mod session_title;
+mod session_worktrees;
 mod shared_runtime;
 mod steering;
 mod turn_changes;
@@ -199,6 +200,8 @@ struct State {
     deleting_sessions: HashSet<String>,
     /// Worktree roots whose checkout a branch switch is changing now.
     branch_switches: Vec<PathBuf>,
+    /// New worktrees being made for a Session's Turn, by Session (GEN-74).
+    worktree_launches: HashMap<String, session_worktrees::WorktreeLaunch>,
     finishing_title_jobs: Vec<JoinHandle<()>>,
     admissions: HashMap<String, Admission>,
     queue_kicks: Vec<watch::Receiver<bool>>,
@@ -477,6 +480,8 @@ struct Inner {
     recovery_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     fixture_workspace: PathBuf,
     managed_workspace_root: Option<PathBuf>,
+    /// Where new Session worktrees are made, beside managed workspaces (GEN-74).
+    worktree_root: Option<PathBuf>,
     /// Where profiles added without a configuration directory get one: beside the store.
     provider_home_root: Option<PathBuf>,
     error_log: Option<ErrorLog>,
@@ -838,6 +843,7 @@ impl Engine {
                 .work_mode_catalog()
                 .map(|c| c.default_modes),
             checkout: draft::checkout_for(&workspace_text),
+            workspace_choice: None,
             provider_instance: providers.primary_id().to_string(),
             project_id: None,
             workspace: workspace_text,
@@ -897,6 +903,7 @@ impl Engine {
             finishing_runtimes: vec![],
             deleting_sessions: HashSet::new(),
             branch_switches: Vec::new(),
+            worktree_launches: HashMap::new(),
             closing: false,
             draft_generation: 0,
             runtime_recovery_error: None,
@@ -978,10 +985,15 @@ impl Engine {
             updates,
             recovery_worker: Mutex::new(None),
             fixture_workspace: workspace,
+            worktree_root: managed_workspace_root
+                .as_deref()
+                .and_then(Path::parent)
+                .map(|directory| directory.join("worktrees")),
             managed_workspace_root,
             provider_home_root,
             error_log,
         }));
+        engine.reconcile_worktree_launches();
         if let Some(providers) = recover_runtimes {
             // Keep the single-store lock until the recovery worker has finished.
             let inner = engine.0.clone();
@@ -1955,6 +1967,9 @@ impl Engine {
         let mut changes = vec![];
         let mut effect = None;
         let mut next_selection = None;
+        // A new worktree a first message or a retry waits for (GEN-74).
+        let mut provision: Option<session_worktrees::ProvisionPlan> = None;
+        let mut removal: Option<(String, sphyrna_contracts::SessionWorktree)> = None;
         let was_auto_continue = state.auto_continue();
         let were_update_checks_enabled = state.update_checks_enabled();
         let prepared_attachments = if state.closing {
@@ -2237,6 +2252,18 @@ impl Engine {
                         receipt.error = Some("Unsupported work mode".into());
                     }
                 }
+                Command::ChooseDraftWorkspace {
+                    choice,
+                    expected_draft_revision,
+                    ..
+                } => self.choose_draft_workspace(
+                    &state,
+                    &mut receipt,
+                    &mut changes,
+                    reads,
+                    choice,
+                    &expected_draft_revision,
+                ),
                 Command::Configure {
                     workspace,
                     model,
@@ -2341,7 +2368,16 @@ impl Engine {
                     session_id,
                     organization::SessionChange::Unread(unread),
                 ),
-                Command::DeleteSession { session_id, .. } => {
+                Command::DeleteSession {
+                    session_id,
+                    remove_worktree,
+                    ..
+                } => {
+                    if remove_worktree {
+                        removal = state.sessions.get(&session_id).and_then(|session| {
+                            Some((session_id.clone(), *session.summary.worktree.clone()?))
+                        });
+                    }
                     self.delete_session(&state, &mut receipt, &mut changes, session_id)
                 }
                 Command::ArchiveSession { session_id, .. } => self.archive_session(
@@ -2477,6 +2513,33 @@ impl Engine {
                         text,
                         prepared_attachments.as_ref(),
                     );
+                    if let Some(Effect::Start { launch, .. }) = effect.as_mut()
+                        && let Some(summary) =
+                            state.sessions.get(&session_id).map(|s| s.summary.clone())
+                    {
+                        match self.retry_target(&state, reads, &summary) {
+                            Ok(None) => {}
+                            Ok(Some(target)) => {
+                                launch.workspace = PathBuf::from(&target.admission_workspace);
+                                for change in &mut changes {
+                                    if let EntityUpdate::SessionChanged { session } = change
+                                        && session.id == session_id
+                                    {
+                                        session.workspace = target.session_workspace.clone();
+                                        session.worktree = target.binding.clone().map(Box::new);
+                                    }
+                                }
+                                provision = target.provision;
+                            }
+                            Err(error) => {
+                                changes.clear();
+                                effect = None;
+                                receipt.accepted = false;
+                                receipt.turn_id = None;
+                                receipt.error = Some(error);
+                            }
+                        }
+                    }
                     if effect.is_some() && prepared.is_none() {
                         self.disarm_restart(&mut state, &session_id);
                     }
@@ -2669,6 +2732,16 @@ impl Engine {
                                 .as_ref()
                                 .map(|workspace| workspace.session_id.clone())
                                 .unwrap_or_else(id);
+                            let target =
+                                match self.launch_target(&state, reads, &workspace, &session_id) {
+                                    Ok(target) => target,
+                                    Err(error) => {
+                                        receipt.error = Some(error);
+                                        return receipt;
+                                    }
+                                };
+                            let workspace = target.session_workspace;
+                            provision = target.provision;
                             let timestamp = now();
                             let title = if text.trim().is_empty() {
                                 prepared_attachments
@@ -2700,7 +2773,7 @@ impl Engine {
                                         fallback: descriptor.runtime_mode,
                                     },
                                     provider_instance: provider_instance.clone(),
-                                    workspace: PathBuf::from(&workspace),
+                                    workspace: PathBuf::from(&target.admission_workspace),
                                     text,
                                     attachment_summaries: prepared_attachments
                                         .as_ref()
@@ -2743,6 +2816,7 @@ impl Engine {
                                 archive: None,
                                 restored_at_ms: None,
                                 limit: None,
+                                worktree: target.binding.map(Box::new),
                             };
                             let turn_id = turn.id.clone();
                             changes.extend([
@@ -3208,8 +3282,20 @@ impl Engine {
                 _ => {}
             }
         }
-        if let Some(effect) = effect {
-            self.execute(&mut state, effect, prepared);
+        if receipt.accepted
+            && let Some((session_id, binding)) = removal
+        {
+            self.remove_deleted_worktree(&mut state, &session_id, binding);
+        }
+        match (effect, provision.filter(|_| receipt.accepted)) {
+            (Some(effect @ Effect::Start { .. }), Some(plan)) => {
+                self.begin_worktree_launch(&mut state, plan, effect, prepared)
+            }
+            (Some(effect), _) => self.execute(&mut state, effect, prepared),
+            // Accepted without a provider start (a failed admission): the
+            // worktree is not made, and the next Send makes it.
+            (None, Some(plan)) => self.abandon_worktree_launch(&mut state, plan),
+            (None, None) => {}
         }
         if let Some((instance, generation, version)) = observed_version {
             self.observe_provider_version(&mut state, &instance, generation, &version);
@@ -3288,6 +3374,7 @@ impl Engine {
                 self.send_background_stops(state, session_id, tasks, all);
             }
             Effect::Interrupt { session_id } => {
+                Self::stop_worktree_launch(state, &session_id);
                 revoke(state, &session_id);
                 self.stop_steer(state, &session_id);
                 if let Some(turn) = state.runtime_turn(&session_id) {

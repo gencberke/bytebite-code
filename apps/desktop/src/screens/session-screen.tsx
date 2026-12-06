@@ -407,7 +407,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
               title={deleting?.title ?? ''}
               onConfirm={() => {
                 if (deleting)
-                  void action({ kind: 'deleteSession', commandId: controller.commandId(), sessionId: deleting.id })
+                  void action({
+                    kind: 'deleteSession',
+                    commandId: controller.commandId(),
+                    sessionId: deleting.id,
+                    removeWorktree: false
+                  })
               }}
             />
             <span

@@ -1,0 +1,902 @@
+//! Where a new Session works in a Git project (GEN-74,
+//! `docs/specs/session-worktrees.md`): the draft's workspace choice, a new
+//! worktree made on first Send before the provider starts, restart cleanup of
+//! a launch Git did not finish, and the worktree removal choice on deletion.
+//!
+//! Git runs outside the engine lock. A new worktree's Session, Turn and
+//! message are saved first with the binding `provisioning`; the Turn's provider
+//! start waits here, parked with its admission, until Git has made the
+//! worktree and the binding is saved `ready`.
+use super::{Effect, Engine, PreparedVersion, State, folder_reads::FolderReads, id, now};
+use sphyrna_checkpoint::worktrees::{
+    self, Discard, LinkedWorktree, NewWorktree, RepositoryLocation,
+};
+use sphyrna_contracts::{
+    CommandReceipt, EngineUpdate, EntityUpdate, SessionDeletionPreview, SessionSummary,
+    SessionWorktree, SessionWorktreeState, TurnStatus, WorkspaceChoice, WorktreeDeletionPreview,
+    WorktreeEntry, WorktreeList, WorktreeProvenance, WorktreeRemovalOutcome,
+};
+use sphyrna_provider::{RuntimeLaunch, TurnRequest};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+const UNAVAILABLE: &str = "Worktrees need a Git project and the app's data folder.";
+const SHARED: &str = "Another Session uses this worktree, so it was kept.";
+
+/// What the draft's choice resolved to, read before the engine lock.
+#[derive(Clone, Debug)]
+pub(super) enum LaunchCheckout {
+    Existing {
+        worktree: LinkedWorktree,
+        repository: RepositoryLocation,
+        session_workspace: PathBuf,
+    },
+    New {
+        repository: RepositoryLocation,
+        base: String,
+        base_commit: String,
+        prefix_is_branch: bool,
+    },
+}
+
+/// Resolves a workspace choice made in `folder`. Blocking: never under the lock.
+pub(super) fn resolve_launch(
+    folder: &Path,
+    choice: &WorkspaceChoice,
+) -> Result<Option<LaunchCheckout>, String> {
+    match choice {
+        WorkspaceChoice::Checkout => Ok(None),
+        WorkspaceChoice::ExistingWorktree { path } => {
+            let listing = worktrees::list_worktrees(folder)?;
+            let worktree = listing
+                .worktrees
+                .into_iter()
+                .find(|worktree| worktree.path == Path::new(path) && !worktree.missing)
+                .ok_or_else(|| format!("Worktree folder is unavailable: {path}"))?;
+            let session_workspace = worktree.path.join(&listing.repository.subfolder);
+            if !session_workspace.is_dir() {
+                return Err(format!(
+                    "Worktree folder is unavailable: {}",
+                    session_workspace.display()
+                ));
+            }
+            Ok(Some(LaunchCheckout::Existing {
+                worktree,
+                repository: listing.repository,
+                session_workspace,
+            }))
+        }
+        WorkspaceChoice::NewWorktree { base } => {
+            let repository = worktrees::locate(folder)?;
+            let base_commit = worktrees::resolve_base(&repository, base)?;
+            let prefix_is_branch = worktrees::branch_exists(
+                &repository.common_dir,
+                worktrees::WORKTREE_BRANCH_PREFIX,
+            )?;
+            Ok(Some(LaunchCheckout::New {
+                repository,
+                base: base.clone(),
+                base_commit,
+                prefix_is_branch,
+            }))
+        }
+    }
+}
+
+/// A new worktree a launch is making, and the provider start that waits for it.
+pub(super) struct WorktreeLaunch {
+    turn_id: String,
+    stop: Arc<AtomicBool>,
+    repository: RepositoryLocation,
+    plan: NewWorktree,
+    parked: Option<ParkedStart>,
+}
+
+struct ParkedStart {
+    launch: Box<RuntimeLaunch>,
+    request: TurnRequest,
+    prepared: PreparedVersion,
+}
+
+/// A reserved new worktree, decided under the lock with the command.
+pub(super) struct ProvisionPlan {
+    session_id: String,
+    repository: RepositoryLocation,
+    plan: NewWorktree,
+}
+
+/// Where a first message or a retry works.
+pub(super) struct LaunchTarget {
+    /// The Session's workspace: the project folder, or inside the worktree.
+    pub session_workspace: String,
+    /// Where the provider check runs before the worktree exists.
+    pub admission_workspace: String,
+    pub binding: Option<SessionWorktree>,
+    pub provision: Option<ProvisionPlan>,
+}
+
+fn folder_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string_lossy().into_owned())
+}
+
+/// Other Sessions working in this worktree: bound to it or with a folder in it.
+fn sharing(state: &State, own: &str, path: &str) -> Vec<String> {
+    state
+        .order
+        .iter()
+        .filter(|id| id.as_str() != own)
+        .filter_map(|id| state.sessions.get(id))
+        .filter(|session| {
+            session
+                .summary
+                .worktree
+                .as_ref()
+                .is_some_and(|worktree| worktree.path == path)
+                || Path::new(&session.summary.workspace).starts_with(path)
+        })
+        .map(|session| session.summary.title.clone())
+        .collect()
+}
+
+impl Engine {
+    /// Where the draft's first message works. `folder` is the draft's folder,
+    /// already validated; `session_id` names the Session to be.
+    pub(super) fn launch_target(
+        &self,
+        state: &State,
+        reads: &FolderReads,
+        folder: &str,
+        session_id: &str,
+    ) -> Result<LaunchTarget, String> {
+        let choice = state
+            .draft
+            .as_ref()
+            .and_then(|draft| draft.workspace_choice.clone())
+            .unwrap_or(WorkspaceChoice::Checkout);
+        let plain = LaunchTarget {
+            session_workspace: folder.into(),
+            admission_workspace: folder.into(),
+            binding: None,
+            provision: None,
+        };
+        if choice == WorkspaceChoice::Checkout {
+            return Ok(plain);
+        }
+        let draft_folder = state
+            .draft
+            .as_ref()
+            .map(|draft| PathBuf::from(&draft.workspace))
+            .unwrap_or_default();
+        match reads.launch_checkout(&draft_folder, &choice)? {
+            None => Ok(plain),
+            Some(LaunchCheckout::Existing {
+                worktree,
+                repository,
+                session_workspace,
+            }) => {
+                let workspace = session_workspace.to_string_lossy().into_owned();
+                state.admit_during_branch_switch(&workspace)?;
+                Ok(LaunchTarget {
+                    admission_workspace: workspace.clone(),
+                    session_workspace: workspace,
+                    binding: Some(SessionWorktree {
+                        name: folder_name(&worktree.path),
+                        path: worktree.path.to_string_lossy().into_owned(),
+                        common_dir: repository.common_dir.to_string_lossy().into_owned(),
+                        subfolder: repository.subfolder.to_string_lossy().into_owned(),
+                        checkout_folder: folder.into(),
+                        provenance: WorktreeProvenance::Reused,
+                        state: SessionWorktreeState::Ready,
+                    }),
+                    provision: None,
+                })
+            }
+            Some(LaunchCheckout::New {
+                repository,
+                base,
+                base_commit,
+                prefix_is_branch,
+            }) => {
+                let (binding, provision) = self.reserve(
+                    state,
+                    session_id,
+                    folder,
+                    repository,
+                    base,
+                    base_commit,
+                    prefix_is_branch,
+                )?;
+                Ok(LaunchTarget {
+                    session_workspace: Self::bound_workspace(&binding),
+                    admission_workspace: folder.into(),
+                    binding: Some(binding),
+                    provision: Some(provision),
+                })
+            }
+        }
+    }
+
+    /// A new worktree that was not created is made again on the next Send
+    /// (owner review pending, open question 2), with new names.
+    pub(super) fn retry_target(
+        &self,
+        state: &State,
+        reads: &FolderReads,
+        summary: &SessionSummary,
+    ) -> Result<Option<LaunchTarget>, String> {
+        let Some((binding, base)) = Self::not_created(summary) else {
+            return Ok(None);
+        };
+        let choice = WorkspaceChoice::NewWorktree { base };
+        let Some(LaunchCheckout::New {
+            repository,
+            base,
+            base_commit,
+            prefix_is_branch,
+        }) = reads.launch_checkout(Path::new(&binding.checkout_folder), &choice)?
+        else {
+            return Err(UNAVAILABLE.into());
+        };
+        let (binding, provision) = self.reserve(
+            state,
+            &summary.id,
+            &binding.checkout_folder,
+            repository,
+            base,
+            base_commit,
+            prefix_is_branch,
+        )?;
+        Ok(Some(LaunchTarget {
+            session_workspace: Self::bound_workspace(&binding),
+            admission_workspace: summary
+                .worktree
+                .as_ref()
+                .map(|worktree| worktree.checkout_folder.clone())
+                .unwrap_or_default(),
+            binding: Some(binding),
+            provision: Some(provision),
+        }))
+    }
+
+    /// The binding and base of a Session whose new worktree was not created.
+    pub(super) fn not_created(summary: &SessionSummary) -> Option<(&SessionWorktree, String)> {
+        let binding = summary.worktree.as_ref()?;
+        match (&binding.state, &binding.provenance) {
+            (SessionWorktreeState::NotCreated, WorktreeProvenance::Created { base, .. }) => {
+                Some((binding, base.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    fn bound_workspace(binding: &SessionWorktree) -> String {
+        let path = Path::new(&binding.path);
+        if binding.subfolder.is_empty() {
+            binding.path.clone()
+        } else {
+            path.join(&binding.subfolder).to_string_lossy().into_owned()
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn reserve(
+        &self,
+        state: &State,
+        session_id: &str,
+        checkout_folder: &str,
+        repository: RepositoryLocation,
+        base: String,
+        base_commit: String,
+        prefix_is_branch: bool,
+    ) -> Result<(SessionWorktree, ProvisionPlan), String> {
+        let root = self.0.worktree_root.as_deref().ok_or(UNAVAILABLE)?;
+        let taken = |branch: &str, folder: &Path| {
+            state
+                .worktree_launches
+                .values()
+                .any(|launch| launch.plan.branch == branch || launch.plan.folder == folder)
+                || state.sessions.values().any(|session| {
+                    session.summary.worktree.as_ref().is_some_and(|worktree| {
+                        Path::new(&worktree.path) == folder
+                            || matches!(&worktree.provenance,
+                            WorktreeProvenance::Created { branch: used, .. } if used == branch)
+                    })
+                })
+        };
+        let (branch, folder) = loop {
+            let token: String = id().replace('-', "").chars().take(8).collect();
+            let branch = worktrees::worktree_branch_name(&token, prefix_is_branch);
+            let folder = worktrees::worktree_folder(root, &repository, &branch);
+            if !taken(&branch, &folder) {
+                break (branch, folder);
+            }
+        };
+        let binding = SessionWorktree {
+            name: folder_name(&folder),
+            path: folder.to_string_lossy().into_owned(),
+            common_dir: repository.common_dir.to_string_lossy().into_owned(),
+            subfolder: repository.subfolder.to_string_lossy().into_owned(),
+            checkout_folder: checkout_folder.into(),
+            provenance: WorktreeProvenance::Created {
+                base,
+                base_commit: base_commit.clone(),
+                branch: branch.clone(),
+            },
+            state: SessionWorktreeState::Provisioning,
+        };
+        let plan = ProvisionPlan {
+            session_id: session_id.into(),
+            repository,
+            plan: NewWorktree {
+                branch,
+                folder,
+                base_commit,
+            },
+        };
+        Ok((binding, plan))
+    }
+
+    /// After the command committed: make the worktree, then start the parked
+    /// Turn. Without an admission to park, the binding cannot become ready.
+    pub(super) fn begin_worktree_launch(
+        &self,
+        state: &mut State,
+        plan: ProvisionPlan,
+        effect: Effect,
+        prepared: Option<PreparedVersion>,
+    ) {
+        let (
+            Effect::Start {
+                session_id,
+                turn_id,
+                launch,
+                request,
+            },
+            Some(prepared),
+        ) = (effect, prepared)
+        else {
+            self.worktree_not_created(state, &plan.session_id, None, None);
+            return;
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        state.worktree_launches.insert(
+            session_id.clone(),
+            WorktreeLaunch {
+                turn_id: turn_id.clone(),
+                stop: stop.clone(),
+                repository: plan.repository.clone(),
+                plan: plan.plan.clone(),
+                parked: Some(ParkedStart {
+                    launch,
+                    request,
+                    prepared,
+                }),
+            },
+        );
+        let engine = Arc::downgrade(&self.0);
+        // The provider start after Git runs on the engine's async runtime.
+        let runtime = tokio::runtime::Handle::try_current().ok();
+        let spawned = std::thread::Builder::new()
+            .name("worktree-launch".into())
+            .spawn(move || {
+                let result = worktrees::create_worktree(&plan.repository, &plan.plan, &stop);
+                let _runtime = runtime.as_ref().map(tokio::runtime::Handle::enter);
+                if let Some(inner) = engine.upgrade() {
+                    Engine(inner).finish_worktree_launch(&session_id, &turn_id, result);
+                }
+            });
+        if let Err(error) = spawned {
+            let launch = state.worktree_launches.remove(&plan.session_id);
+            drop(launch);
+            self.worktree_not_created(
+                state,
+                &plan.session_id,
+                Some(format!("Could not start Git: {error}")),
+                None,
+            );
+        }
+    }
+
+    /// A launch accepted without a provider start: the worktree is not made.
+    pub(super) fn abandon_worktree_launch(&self, state: &mut State, plan: ProvisionPlan) {
+        self.worktree_not_created(state, &plan.session_id, None, None);
+    }
+
+    /// Stop asks a running `git worktree add` to stop; the Turn settles once Git exits.
+    pub(super) fn stop_worktree_launch(state: &State, session_id: &str) {
+        if let Some(launch) = state.worktree_launches.get(session_id) {
+            launch.stop.store(true, Ordering::Release);
+        }
+    }
+
+    fn finish_worktree_launch(&self, session_id: &str, turn_id: &str, result: Result<(), String>) {
+        let Ok(mut state) = self.0.lock_state() else {
+            return;
+        };
+        let Some(mut launch) = state
+            .worktree_launches
+            .remove(session_id)
+            .filter(|launch| launch.turn_id == turn_id)
+        else {
+            return;
+        };
+        let working = !state.closing
+            && state
+                .sessions
+                .get(session_id)
+                .and_then(|session| session.detail.turns.last())
+                .is_some_and(|turn| turn.id == turn_id && turn.status == TurnStatus::Working);
+        if result.is_ok()
+            && working
+            && let Some(session) = state.sessions.get(session_id)
+        {
+            let mut summary = session.summary.clone();
+            if let Some(binding) = summary.worktree.as_mut() {
+                binding.state = SessionWorktreeState::Ready;
+            }
+            let workspace = PathBuf::from(&summary.workspace);
+            if !self.transition(
+                &mut state,
+                vec![EntityUpdate::SessionChanged { session: summary }],
+                None,
+                true,
+            ) {
+                return;
+            }
+            let ParkedStart {
+                mut launch,
+                request,
+                prepared,
+            } = launch.parked.take().expect("a launch parks its start");
+            launch.workspace = workspace;
+            self.admit_runtime_turn(
+                &mut state,
+                session_id.into(),
+                turn_id.into(),
+                launch,
+                request,
+                prepared,
+            );
+            return;
+        }
+        drop(state);
+        // Whatever Git got to, only what this launch reserved is removed.
+        let left = match worktrees::discard_created_worktree(&launch.repository, &launch.plan) {
+            Discard::Cleaned => None,
+            Discard::Left(reason) => Some(reason),
+        };
+        let Ok(mut state) = self.0.lock_state() else {
+            return;
+        };
+        if state.closing {
+            return;
+        }
+        self.worktree_not_created(&mut state, session_id, result.err(), left);
+    }
+
+    /// Settles a launch whose worktree was not made: a stopped Turn as
+    /// interrupted, otherwise as failed with Git's reason. The binding becomes
+    /// `notCreated`, so the next Send makes it again.
+    fn worktree_not_created(
+        &self,
+        state: &mut State,
+        session_id: &str,
+        error: Option<String>,
+        left: Option<String>,
+    ) {
+        let Some(session) = state.sessions.get(session_id) else {
+            return;
+        };
+        let mut summary = session.summary.clone();
+        if let Some(binding) = summary.worktree.as_mut() {
+            binding.state = SessionWorktreeState::NotCreated;
+        }
+        let mut changes = Vec::new();
+        if let Some(mut turn) = session
+            .detail
+            .turns
+            .last()
+            .filter(|turn| turn.status.is_active())
+            .cloned()
+        {
+            let timestamp = now();
+            let stopped = turn.status == TurnStatus::Stopping;
+            turn.status = if stopped {
+                TurnStatus::Interrupted
+            } else {
+                TurnStatus::Failed
+            };
+            let reason = if stopped {
+                None
+            } else {
+                Some(format!(
+                    "The worktree could not be created: {}",
+                    error.unwrap_or_else(|| "Git did not finish.".into())
+                ))
+            };
+            turn.error = match (reason, left) {
+                (Some(reason), Some(left)) => Some(format!("{reason} {left}")),
+                (reason, left) => reason.or(left),
+            };
+            turn.settled_at_ms = Some(timestamp);
+            summary.latest_turn_status = turn.status;
+            summary.last_activity_at_ms = timestamp;
+            summary.queue = sphyrna_queue::hold_waiting(
+                &summary.queue,
+                "The previous Turn did not complete normally",
+            );
+            if state.selected_session.as_deref() != Some(session_id) {
+                summary.unread = true;
+            }
+            changes.push(EntityUpdate::TurnChanged {
+                session_id: session_id.into(),
+                turn,
+            });
+        }
+        changes.insert(0, EntityUpdate::SessionChanged { session: summary });
+        self.transition(state, changes, None, true);
+        self.publish_control(state, session_id.into(), false);
+    }
+
+    /// Startup: a launch the app stopped during is treated as stopped (open
+    /// question 4). Its worktree and branch go only when they are exactly what
+    /// it reserved; anything else is left and named in the interrupted Turn.
+    pub(super) fn reconcile_worktree_launches(&self) {
+        let pending: Vec<(String, SessionWorktree)> = {
+            let Ok(state) = self.0.lock_state() else {
+                return;
+            };
+            state
+                .sessions
+                .values()
+                .filter_map(|session| {
+                    let binding = session.summary.worktree.as_ref()?;
+                    (binding.state == SessionWorktreeState::Provisioning)
+                        .then(|| (session.summary.id.clone(), (**binding).clone()))
+                })
+                .collect()
+        };
+        if pending.is_empty() {
+            return;
+        }
+        let engine = Arc::downgrade(&self.0);
+        let _ = std::thread::Builder::new()
+            .name("worktree-recovery".into())
+            .spawn(move || {
+                for (session_id, binding) in pending {
+                    let left = match Self::discard_binding(&binding) {
+                        Some(Discard::Left(reason)) => Some(reason),
+                        _ => None,
+                    };
+                    let Some(inner) = engine.upgrade() else {
+                        return;
+                    };
+                    let engine = Engine(inner);
+                    let Ok(mut state) = engine.0.lock_state() else {
+                        return;
+                    };
+                    if state.closing {
+                        return;
+                    }
+                    let Some(session) = state.sessions.get(&session_id) else {
+                        continue;
+                    };
+                    let mut summary = session.summary.clone();
+                    if let Some(worktree) = summary.worktree.as_mut() {
+                        worktree.state = SessionWorktreeState::NotCreated;
+                    }
+                    let mut changes = vec![EntityUpdate::SessionChanged { session: summary }];
+                    if let Some(left) = left
+                        && let Some(mut turn) = session.detail.turns.last().cloned()
+                    {
+                        turn.error = Some(match turn.error.take() {
+                            Some(error) => format!("{error} {left}"),
+                            None => left,
+                        });
+                        changes.push(EntityUpdate::TurnChanged {
+                            session_id: session_id.clone(),
+                            turn,
+                        });
+                    }
+                    engine.transition(&mut state, changes, None, true);
+                }
+            });
+    }
+
+    fn discard_binding(binding: &SessionWorktree) -> Option<Discard> {
+        let WorktreeProvenance::Created {
+            branch,
+            base_commit,
+            ..
+        } = &binding.provenance
+        else {
+            return None;
+        };
+        let repository = worktrees::locate(Path::new(&binding.checkout_folder)).ok()?;
+        if repository.common_dir != Path::new(&binding.common_dir) {
+            return Some(Discard::Left(format!(
+                "{} was left as it is: its repository moved.",
+                binding.path
+            )));
+        }
+        Some(worktrees::discard_created_worktree(
+            &repository,
+            &NewWorktree {
+                branch: branch.clone(),
+                folder: PathBuf::from(&binding.path),
+                base_commit: base_commit.clone(),
+            },
+        ))
+    }
+
+    /// The draft repository's linked worktrees for the workspace picker.
+    pub fn read_worktrees(&self) -> Result<WorktreeList, String> {
+        let folder = {
+            let state = self.0.lock_state()?;
+            state
+                .draft
+                .as_ref()
+                .map(|draft| draft.workspace.clone())
+                .unwrap_or_default()
+        };
+        if folder.is_empty() {
+            return Ok(WorktreeList {
+                worktrees: Vec::new(),
+                unavailable: Some("There is no workspace folder.".into()),
+            });
+        }
+        let list = match worktrees::list_worktrees(Path::new(&folder)) {
+            Ok(listing) => WorktreeList {
+                worktrees: listing
+                    .worktrees
+                    .into_iter()
+                    .filter(|worktree| !worktree.missing)
+                    .map(|worktree| WorktreeEntry {
+                        name: folder_name(&worktree.path),
+                        path: worktree.path.to_string_lossy().into_owned(),
+                        branch: worktree.branch,
+                        commit: worktree.head.chars().take(7).collect(),
+                        locked: worktree.locked,
+                    })
+                    .collect(),
+                unavailable: None,
+            },
+            Err(reason) => WorktreeList {
+                worktrees: Vec::new(),
+                unavailable: Some(reason),
+            },
+        };
+        let state = self.0.lock_state()?;
+        if state.draft.as_ref().map(|draft| draft.workspace.as_str()) != Some(folder.as_str()) {
+            return Err("New session changed while its worktrees were read. Try again.".into());
+        }
+        Ok(list)
+    }
+
+    /// Records the draft's workspace choice; an existing worktree must be one
+    /// of this repository's (read before the lock).
+    pub(super) fn choose_draft_workspace(
+        &self,
+        state: &State,
+        receipt: &mut CommandReceipt,
+        changes: &mut Vec<EntityUpdate>,
+        reads: &FolderReads,
+        choice: WorkspaceChoice,
+        expected_draft_revision: &str,
+    ) {
+        let Some(mut draft) = state.draft.clone() else {
+            receipt.error = Some("New session has no draft".into());
+            return;
+        };
+        if draft.work_mode_revision != expected_draft_revision {
+            receipt.error = Some(
+                "New session changed before the workspace was chosen. Choose it again.".into(),
+            );
+            return;
+        }
+        let project_checkout = || reads.checkout(&draft.workspace);
+        match &choice {
+            WorkspaceChoice::Checkout => {
+                draft.workspace_choice = None;
+                draft.checkout = project_checkout().or(draft.checkout.take());
+            }
+            WorkspaceChoice::NewWorktree { base } => {
+                if draft.checkout.is_none() || base.is_empty() {
+                    receipt.error = Some(UNAVAILABLE.into());
+                    return;
+                }
+                if self.0.worktree_root.is_none() {
+                    receipt.error = Some(UNAVAILABLE.into());
+                    return;
+                }
+                draft.workspace_choice = Some(choice.clone());
+            }
+            WorkspaceChoice::ExistingWorktree { path } => {
+                match reads.launch_checkout(Path::new(&draft.workspace), &choice) {
+                    Ok(Some(LaunchCheckout::Existing { .. })) => {}
+                    Ok(_) => {
+                        receipt.error = Some(UNAVAILABLE.into());
+                        return;
+                    }
+                    Err(error) => {
+                        receipt.error = Some(error);
+                        return;
+                    }
+                }
+                draft.checkout = reads.checkout(path);
+                draft.workspace_choice = Some(choice.clone());
+            }
+        }
+        draft.work_mode_revision = id();
+        receipt.accepted = true;
+        changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
+    }
+
+    /// What deleting a Session would affect beyond its history.
+    pub fn preview_session_deletion(
+        &self,
+        session_id: String,
+    ) -> Result<SessionDeletionPreview, String> {
+        let (binding, shared_with) = {
+            let state = self.0.lock_state()?;
+            let session = state.sessions.get(&session_id).ok_or("Session not found")?;
+            let binding = session.summary.worktree.as_deref().cloned();
+            let shared = binding
+                .as_ref()
+                .map(|binding| sharing(&state, &session_id, &binding.path))
+                .unwrap_or_default();
+            (binding, shared)
+        };
+        let Some(binding) = binding.filter(|binding| {
+            binding.state == SessionWorktreeState::Ready
+                || matches!(binding.provenance, WorktreeProvenance::Reused)
+        }) else {
+            return Ok(SessionDeletionPreview {
+                session_id,
+                worktree: None,
+            });
+        };
+        let path = PathBuf::from(&binding.path);
+        let mut preview = WorktreeDeletionPreview {
+            path: binding.path.clone(),
+            name: binding.name.clone(),
+            branch: None,
+            shared_with,
+            changed: 0,
+            untracked: 0,
+            locked: false,
+            missing: false,
+            unreadable: None,
+        };
+        let common_dir = Path::new(&binding.common_dir);
+        match worktrees::verify_worktree(common_dir, &path) {
+            Ok(worktree) => {
+                preview.branch = worktree.branch;
+                preview.locked = worktree.locked;
+                if preview.shared_with.is_empty() {
+                    match worktrees::worktree_dirt(&path) {
+                        Ok(dirt) => {
+                            preview.changed = dirt.changed;
+                            preview.untracked = dirt.untracked;
+                        }
+                        Err(reason) => preview.unreadable = Some(reason),
+                    }
+                }
+            }
+            Err(reason) => {
+                let missing = std::fs::symlink_metadata(&path).is_err();
+                let registered = worktrees::list_worktrees(Path::new(&binding.checkout_folder))
+                    .map(|listing| listing.worktrees.iter().any(|w| w.path == path))
+                    .unwrap_or(false);
+                if missing && registered {
+                    preview.missing = true;
+                } else {
+                    // Neither present nor registered: there is nothing to remove.
+                    return Ok(SessionDeletionPreview {
+                        session_id,
+                        worktree: if missing {
+                            None
+                        } else {
+                            preview.unreadable = Some(reason);
+                            Some(preview)
+                        },
+                    });
+                }
+            }
+        }
+        Ok(SessionDeletionPreview {
+            session_id,
+            worktree: Some(preview),
+        })
+    }
+
+    /// After a deletion committed with removal chosen: remove the worktree
+    /// unless another Session or a branch switch uses it now.
+    pub(super) fn remove_deleted_worktree(
+        &self,
+        state: &mut State,
+        session_id: &str,
+        binding: SessionWorktree,
+    ) {
+        let outcome = |removed: bool, message: Option<String>| WorktreeRemovalOutcome {
+            session_id: session_id.into(),
+            name: binding.name.clone(),
+            path: binding.path.clone(),
+            removed,
+            message,
+        };
+        if binding.state == SessionWorktreeState::Provisioning
+            || (binding.state == SessionWorktreeState::NotCreated
+                && matches!(binding.provenance, WorktreeProvenance::Created { .. }))
+        {
+            return;
+        }
+        if !sharing(state, session_id, &binding.path).is_empty() {
+            self.publish_projection(
+                state,
+                EngineUpdate::WorktreeRemoval {
+                    outcome: outcome(false, Some(SHARED.into())),
+                },
+            );
+            return;
+        }
+        if state.branch_switches.iter().any(|root| {
+            Path::new(&binding.path).starts_with(root) || root.starts_with(&binding.path)
+        }) {
+            self.publish_projection(
+                state,
+                EngineUpdate::WorktreeRemoval {
+                    outcome: outcome(
+                        false,
+                        Some("A branch switch is changing this worktree, so it was kept.".into()),
+                    ),
+                },
+            );
+            return;
+        }
+        let engine = Arc::downgrade(&self.0);
+        let session_id = session_id.to_string();
+        let _ = std::thread::Builder::new()
+            .name("worktree-removal".into())
+            .spawn(move || {
+                let result = worktrees::remove_worktree(
+                    Path::new(&binding.common_dir),
+                    Path::new(&binding.path),
+                );
+                let Some(inner) = engine.upgrade() else {
+                    return;
+                };
+                let engine = Engine(inner);
+                let Ok(mut state) = engine.0.lock_state() else {
+                    return;
+                };
+                let outcome = WorktreeRemovalOutcome {
+                    session_id,
+                    name: binding.name.clone(),
+                    path: binding.path.clone(),
+                    removed: result.is_ok(),
+                    message: result.err(),
+                };
+                engine.publish_projection(&mut state, EngineUpdate::WorktreeRemoval { outcome });
+            });
+    }
+}
+
+impl State {
+    /// The folder whose checkout the draft's branch label and picker act on:
+    /// a chosen existing worktree, else the draft's folder.
+    pub(super) fn draft_checkout_folder(&self) -> Option<String> {
+        let draft = self.draft.as_ref()?;
+        Some(match &draft.workspace_choice {
+            Some(WorkspaceChoice::ExistingWorktree { path }) => path.clone(),
+            _ => draft.workspace.clone(),
+        })
+    }
+}

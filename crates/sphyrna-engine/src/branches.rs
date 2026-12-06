@@ -41,9 +41,7 @@ fn workspace_of(state: &State, target: &BranchTarget) -> Result<String, String> 
             .map(|session| session.summary.workspace.clone())
             .ok_or_else(|| "Session not found".into()),
         BranchTarget::Draft => state
-            .draft
-            .as_ref()
-            .map(|draft| draft.workspace.clone())
+            .draft_checkout_folder()
             .ok_or_else(|| "New session has no draft".into()),
     }
 }
@@ -379,7 +377,7 @@ impl Engine {
         // far as it got.
         let draft_folder = {
             let state = self.0.lock_state()?;
-            state.draft.as_ref().map(|draft| draft.workspace.clone())
+            state.draft_checkout_folder()
         };
         let switched = match &outcome {
             BranchSwitchOutcome::Switched { checkout } => Some(Some(checkout)),
@@ -458,7 +456,7 @@ impl Engine {
     ) {
         if let Some((folder, fresh)) = draft_checkout
             && let Some(mut current) = state.draft.clone()
-            && current.workspace == folder
+            && state.draft_checkout_folder().as_deref() == Some(folder.as_str())
             && current.checkout != fresh
         {
             current.checkout = fresh;
@@ -689,6 +687,7 @@ mod tests {
             work_mode_revision: "revision".into(),
             work_modes: None,
             checkout: draft::checkout_for(&workspace),
+            workspace_choice: None,
             provider_instance: "default".into(),
             project_id: None,
             workspace,
@@ -1000,6 +999,7 @@ mod tests {
                 work_mode_revision: "revision".into(),
                 work_modes: None,
                 checkout: draft::checkout_for(&workspace),
+                workspace_choice: None,
                 provider_instance: "default".into(),
                 project_id: None,
                 workspace,

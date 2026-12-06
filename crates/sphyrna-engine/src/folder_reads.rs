@@ -6,8 +6,12 @@
 //! read, from a short look at the state; they are read with the lock released;
 //! then, under the lock, the command names them again and uses the answers only
 //! when nothing it reads changed meanwhile. Otherwise it reads again.
-use super::{Engine, State, directory_identity, draft, managed_workspace::ManagedWorkspace};
-use sphyrna_contracts::{Command, WorkspaceCheckout};
+use super::{
+    Engine, State, directory_identity, draft,
+    managed_workspace::ManagedWorkspace,
+    session_worktrees::{self, LaunchCheckout},
+};
+use sphyrna_contracts::{Command, WorkspaceCheckout, WorkspaceChoice};
 use sphyrna_provider::Provider;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -24,6 +28,9 @@ pub(super) struct FolderQuery {
     profile_homes: BTreeSet<PathBuf>,
     /// The provider configuration directory a first message records.
     configuration: Option<ConfigurationQuery>,
+    /// A worktree choice made in a folder: an existing worktree to verify or
+    /// a base to resolve for a new one (GEN-74).
+    worktree: Option<(PathBuf, WorkspaceChoice)>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -66,6 +73,7 @@ pub(super) struct FolderReads {
     checkouts: HashMap<PathBuf, Option<WorkspaceCheckout>>,
     homes: HashMap<PathBuf, bool>,
     configuration: Option<(PathBuf, Option<PathBuf>)>,
+    launch: Option<Result<Option<LaunchCheckout>, String>>,
 }
 
 /// The refusal when a command's folders kept changing while they were read.
@@ -106,6 +114,9 @@ impl FolderReads {
                 (workspace, directory)
             });
         }
+        if let Some((folder, choice)) = &query.worktree {
+            reads.launch = Some(session_worktrees::resolve_launch(folder, choice));
+        }
         reads.query = Some(query);
         reads
     }
@@ -130,6 +141,23 @@ impl FolderReads {
     /// Whether a named profile folder was unchanged when it was read.
     pub(super) fn home_unchanged(&self, home: &Path) -> bool {
         self.homes.get(home).copied().unwrap_or(false)
+    }
+
+    /// What a worktree choice made in `folder` resolved to.
+    pub(super) fn launch_checkout(
+        &self,
+        folder: &Path,
+        choice: &WorkspaceChoice,
+    ) -> Result<Option<LaunchCheckout>, String> {
+        let asked = self
+            .query
+            .as_ref()
+            .and_then(|query| query.worktree.as_ref())
+            .is_some_and(|(read, read_choice)| read == folder && read_choice == choice);
+        match &self.launch {
+            Some(result) if asked => result.clone(),
+            _ => Err(FOLDERS_CHANGED.into()),
+        }
     }
 
     /// The configuration directory read for a first message in this workspace.
@@ -217,6 +245,12 @@ impl Engine {
                 let managed = self.0.managed_workspace_root.is_some()
                     && draft.is_none_or(|draft| draft.project_id.is_none())
                     && workspace.as_os_str().is_empty();
+                if let Some(choice) = draft
+                    .and_then(|draft| draft.workspace_choice.clone())
+                    .filter(|choice| !managed && *choice != WorkspaceChoice::Checkout)
+                {
+                    query.worktree = Some((workspace.clone(), choice));
+                }
                 let target = if managed {
                     FirstTarget::Managed
                 } else {
@@ -232,6 +266,28 @@ impl Engine {
                     instance,
                     target,
                 });
+            }
+            Command::ChooseDraftWorkspace {
+                choice: choice @ WorkspaceChoice::ExistingWorktree { path },
+                ..
+            } => {
+                query.directories.insert(path.into());
+                query.worktree = Some((draft_workspace(), choice.clone()));
+            }
+            Command::ChooseDraftWorkspace { .. } => {
+                query.directories.insert(draft_workspace());
+            }
+            Command::SendMessage { session_id, .. } => {
+                if let Some((binding, base)) = state
+                    .sessions
+                    .get(session_id)
+                    .and_then(|session| Self::not_created(&session.summary))
+                {
+                    query.worktree = Some((
+                        binding.checkout_folder.clone().into(),
+                        WorkspaceChoice::NewWorktree { base },
+                    ));
+                }
             }
             _ => {}
         }

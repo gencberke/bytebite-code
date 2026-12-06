@@ -894,7 +894,7 @@ fn current_v6_fixture_migrates_atomically_and_preserves_original_records() {
                 .connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 12);
+            assert_eq!(version, 13);
             for (id, payload) in payloads {
                 let original: Item = serde_json::from_str(&payload).unwrap();
                 assert_eq!(
@@ -1472,7 +1472,7 @@ fn genuine_runtime_v6_fixtures_preserve_records_and_question_receipts() {
                 .connection
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(actual_version, 12);
+            assert_eq!(actual_version, 13);
             let stored_summary: SessionSummary = serde_json::from_str(
                 &store
                     .connection
@@ -1913,7 +1913,7 @@ fn v8_canonical_migration_preserves_genuine_v6_records_and_request_foreign_key()
             .connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 12);
+        assert_eq!(version, 13);
         for table in ["turns", "items"] {
             let exists: bool = store
                 .connection
@@ -2309,6 +2309,7 @@ fn deletion_receipt_is_exact_after_restart_without_receipt_preload() {
     let first = engine.dispatch(Command::DeleteSession {
         command_id: "delete-again".into(),
         session_id: session.clone(),
+        remove_worktree: false,
     });
     assert!(first.accepted);
     drop(engine);
@@ -2316,6 +2317,7 @@ fn deletion_receipt_is_exact_after_restart_without_receipt_preload() {
     let repeated = reopened.dispatch(Command::DeleteSession {
         command_id: "delete-again".into(),
         session_id: session,
+        remove_worktree: false,
     });
     assert_eq!(repeated, first);
 }
@@ -2633,7 +2635,7 @@ fn r5_j06_r3_existing_v8_recovery_refuses_corrupt_active_headers_atomically() {
             .connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 12);
+        assert_eq!(version, 13);
         let command: String = store
             .connection
             .query_row(
@@ -6558,7 +6560,7 @@ fn v10_history_migrates_with_implicit_user_origin_and_preserves_missing_message_
         .connection
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 12);
+    assert_eq!(version, 13);
     let migrated: String = store
         .connection
         .query_row(

@@ -1043,7 +1043,7 @@ async fn background_task_stops_and_output_are_scoped_across_sessions_sharing_a_f
     }));
     let deletion = h
         .engine
-        .dispatch_delete("delete-first".into(), first.clone())
+        .dispatch_delete("delete-first".into(), first.clone(), false)
         .await;
     assert!(deletion.accepted, "{deletion:?}");
     assert!(process_alive(process));

@@ -1429,7 +1429,7 @@ async fn global_title_binding_is_independent_and_same_text_manual_rename_wins() 
     })
     .await;
     let removed = engine
-        .dispatch_delete("delete".into(), deleted.clone())
+        .dispatch_delete("delete".into(), deleted.clone(), false)
         .await;
     assert!(removed.accepted, "{removed:?}");
     fs::remove_file(fixture.other_control.join("hold-title")).unwrap();

@@ -1874,7 +1874,7 @@ async fn losing_a_quiet_process_creates_no_turn_and_delete_and_quit_reap_quiet_r
     assert_ne!(lost, resumed);
     assert_eq!(peer_requests(&control, "thread/resume").len(), 1);
     let deleted = engine
-        .dispatch_delete("delete".into(), session.clone())
+        .dispatch_delete("delete".into(), session.clone(), false)
         .await;
     assert!(deleted.accepted, "{deleted:?}");
     assert!(!alive(resumed));

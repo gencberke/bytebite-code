@@ -83,7 +83,7 @@ impl From<String> for CommitError {
     }
 }
 
-const CURRENT_SCHEMA: u32 = 12;
+const CURRENT_SCHEMA: u32 = 13;
 
 const SCHEMA: &str = "
 CREATE TABLE metadata (id INTEGER PRIMARY KEY CHECK(id=1), sequence INTEGER NOT NULL);
@@ -117,6 +117,15 @@ fn migrate_session_archive(tx: &Transaction<'_>) -> Result<(), String> {
     // Saved Sessions without archive state are unarchived. Publishing schema 12
     // prevents an older reader from listing an archived Session as active and
     // accepting work for it.
+    tx.pragma_update(None, "user_version", 12)
+        .map_err(|error| error.to_string())?;
+    migrate_session_worktrees(tx)
+}
+
+fn migrate_session_worktrees(tx: &Transaction<'_>) -> Result<(), String> {
+    // GEN-74: saved Sessions without a worktree binding work in their folder
+    // as before. Publishing schema 13 prevents an older reader from starting
+    // work in a Session whose worktree it does not know is still being made.
     tx.pragma_update(None, "user_version", CURRENT_SCHEMA)
         .map_err(|error| error.to_string())
 }
@@ -364,6 +373,10 @@ impl HistoryStore {
         } else if version == 11 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             migrate_session_archive(&tx)?;
+            tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 12 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            migrate_session_worktrees(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         }
         // Existing stores have no changes field. Index only pending measurements

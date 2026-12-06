@@ -385,7 +385,12 @@ test('a sidebar action on another Session reports where the user acted', async (
   f.engine.refuse = (command) => (command.kind === 'deleteSession' ? 'Delete refused.' : undefined)
   try {
     await f.select('a')
-    const deleting = f.controller.action({ kind: 'deleteSession', commandId: f.controller.commandId(), sessionId: 'b' })
+    const deleting = f.controller.action({
+      kind: 'deleteSession',
+      commandId: f.controller.commandId(),
+      sessionId: 'b',
+      removeWorktree: false
+    })
     assert.equal(await deleting, false)
     assert.equal(shownError(f.controller), 'Delete refused.', 'the refusal shows in the Session in view')
     await f.select('b')

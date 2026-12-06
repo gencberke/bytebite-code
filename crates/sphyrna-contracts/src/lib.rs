@@ -18,6 +18,7 @@ mod usage_history;
 mod usage_limits;
 mod workspace_changes;
 mod workspace_files;
+mod worktrees;
 pub use appearance::*;
 pub use branches::*;
 pub use editor::*;
@@ -31,6 +32,7 @@ pub use usage_history::*;
 pub use usage_limits::*;
 pub use workspace_changes::*;
 pub use workspace_files::*;
+pub use worktrees::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -393,6 +395,10 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub limit: Option<Box<SessionLimit>>,
+    /// Present when the Session works in a linked worktree (GEN-74).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub worktree: Option<Box<SessionWorktree>>,
 }
 
 impl ModelSelection {
@@ -444,6 +450,7 @@ impl Session {
                         obstacle: None,
                     })
                 }),
+            worktree: None,
             latest_turn_status: turn.status,
             latest_turn_preview: None,
             latest_model_selection: turn.model_selection.clone(),
@@ -764,6 +771,10 @@ pub enum EngineUpdate {
     CheckoutSwitched {
         session_ids: Vec<String>,
     },
+    /// A deleted Session's worktree was removed, or why it stayed (GEN-74).
+    WorktreeRemoval {
+        outcome: WorktreeRemovalOutcome,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -929,6 +940,15 @@ pub enum Command {
     DeleteSession {
         command_id: String,
         session_id: String,
+        /// Also remove the Session's linked worktree, when no other Session uses it.
+        #[serde(default)]
+        remove_worktree: bool,
+    },
+    /// Choose where the draft's first message works in a Git project (GEN-74).
+    ChooseDraftWorkspace {
+        command_id: String,
+        choice: WorkspaceChoice,
+        expected_draft_revision: String,
     },
     /// Hide a quiet Session from active lists; refused with the blocker while it has work.
     ArchiveSession {
@@ -1081,6 +1101,7 @@ impl Command {
             | Self::PinSession { command_id, .. }
             | Self::MarkSession { command_id, .. }
             | Self::DeleteSession { command_id, .. }
+            | Self::ChooseDraftWorkspace { command_id, .. }
             | Self::ArchiveSession { command_id, .. }
             | Self::RestoreSession { command_id, .. }
             | Self::SetInactivityArchive { command_id, .. }
@@ -1158,6 +1179,7 @@ impl Command {
             | Self::RemoveProject { .. }
             | Self::PromoteFolder { .. }
             | Self::SubmitAttachedMessage { .. }
+            | Self::ChooseDraftWorkspace { .. }
             | Self::StartSession { .. } => None,
         }
     }
@@ -1334,6 +1356,10 @@ pub struct DraftState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub checkout: Option<WorkspaceCheckout>,
+    /// Where the first message works in a Git project; absent means the checkout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub workspace_choice: Option<WorkspaceChoice>,
     pub provider_instance: String,
     pub project_id: Option<String>,
     pub workspace: String,
@@ -1663,6 +1689,15 @@ pub fn typescript() -> String {
         BranchList::decl(&config),
         SwitchBranchRequest::decl(&config),
         BranchSwitchOutcome::decl(&config),
+        WorkspaceChoice::decl(&config),
+        WorktreeEntry::decl(&config),
+        WorktreeList::decl(&config),
+        SessionWorktreeState::decl(&config),
+        WorktreeProvenance::decl(&config),
+        SessionWorktree::decl(&config),
+        SessionDeletionPreview::decl(&config),
+        WorktreeDeletionPreview::decl(&config),
+        WorktreeRemovalOutcome::decl(&config),
         ListWorkspaceDirectoryRequest::decl(&config),
         WorkspaceDirectoryPage::decl(&config),
         WorkspaceDirectoryOutcome::decl(&config),

@@ -117,9 +117,15 @@ impl Engine {
                 Some("Resume or remove queued messages before sending another message".into());
             return None;
         }
-        let Some(reference) = &session.detail.provider_conversation_reference else {
-            receipt.error = Some("This Session cannot be continued because its provider conversation was not confirmed. Start a new session.".into());
-            return None;
+        // A new worktree that was not created never reached the provider: its
+        // retry opens the provider conversation afresh (GEN-74).
+        let reference = match &session.detail.provider_conversation_reference {
+            Some(reference) => Some(reference.clone()),
+            None if Self::not_created(&session.summary).is_some() => None,
+            None => {
+                receipt.error = Some("This Session cannot be continued because its provider conversation was not confirmed. Start a new session.".into());
+                return None;
+            }
         };
         if state
             .providers
@@ -193,7 +199,7 @@ impl Engine {
                 attachment_input: attachments
                     .map(|attachments| attachments.input.clone())
                     .unwrap_or_default(),
-                conversation_reference: Some(reference.clone()),
+                conversation_reference: reference,
                 timestamp,
             },
         );

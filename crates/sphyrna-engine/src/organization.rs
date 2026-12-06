@@ -207,10 +207,16 @@ impl Engine {
 
     /// Close an idle attachment before committing the deletion and its receipt.
     /// The host uses this async route so cleanup can finish on the engine executor.
-    pub async fn dispatch_delete(&self, command_id: String, session_id: String) -> CommandReceipt {
+    pub async fn dispatch_delete(
+        &self,
+        command_id: String,
+        session_id: String,
+        remove_worktree: bool,
+    ) -> CommandReceipt {
         let command = Command::DeleteSession {
             command_id: command_id.clone(),
             session_id: session_id.clone(),
+            remove_worktree,
         };
         let wait = {
             let Ok(mut state) = self.0.lock_state() else {

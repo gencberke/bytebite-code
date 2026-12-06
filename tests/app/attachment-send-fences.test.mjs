@@ -28,7 +28,12 @@ test('deleting a Session fences a delayed attachment send and cannot restore its
     await settle()
     assert.equal(messages(engine).length, 1)
     assert.equal(
-      await f.controller.action({ kind: 'deleteSession', commandId: f.controller.commandId(), sessionId: 's1' }),
+      await f.controller.action({
+        kind: 'deleteSession',
+        commandId: f.controller.commandId(),
+        sessionId: 's1',
+        removeWorktree: false
+      }),
       true
     )
     receipt.release()
