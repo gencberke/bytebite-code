@@ -15,7 +15,7 @@ repeated).
 | --- | --- | --- | --- |
 | Claude Code | The `initialize` control response has `commands`, each `{name, description, argumentHint, builtin?, aliases?}`, with no prompt sent. The `system/init` frame of every Turn repeats the names as `slash_commands` and `skills`, and adds `terminal_slash_commands`. | A user message that starts with `/name args`. | Ask again; the list differs between processes. |
 | Codex | `skills/list {cwds, forceReload}` for Skills. There is no list of commands. | A Skill is the input item `{type: "skill", name, path}`. An operation is its own request. | The `skills/changed` notification says to list again. |
-| Antigravity | `available_commands_update` right after `session/new`, each `{name, description, input?}`. | Reported: the prompt text `/name args`. | The agent sends the update again. |
+| Antigravity | `available_commands_update` right after `session/new`, each `{name, description, input?}`. | The prompt text `/name args` (verified live for `/compact`). | The agent sends the update again. |
 | OpenCode | Reported: `available_commands_update`, as above. | Reported: the prompt text `/name args`. | Reported: the update is sent on change. |
 
 Verified details:
@@ -26,7 +26,9 @@ Verified details:
   cost and returned their text in the `result` frame. `terminal_slash_commands`
   held `doctor`, `color`, `focus` and `reload-plugins`. A name that is not a
   command went to the model as an ordinary message. The adapter keeps only the
-  model list from `initialize` today.
+  model list from `initialize` today. `/compact` ran in a live Turn as a
+  command: zero model turns in the `result` frame, a cost, and the frames
+  listed in the [compaction findings](m2-compaction-and-fork-findings.md).
 - **Codex.** The generated schema has 110 requests and none lists commands or
   custom prompts. Operations with their own request include
   `thread/compact/start`, `review/start`, `thread/goal/set|get|clear`,
@@ -38,7 +40,9 @@ Verified details:
   `boost`, and seven of the user's own Skills such as `obsidian-cli` and
   `find-skills`. So Skills arrive in the same list as commands. The ACP client
   maps the update to an ignored kind today
-  (`crates/sphyrna-acp/src/session_update.rs`).
+  (`crates/sphyrna-acp/src/session_update.rs`). The prompt `/compact` was
+  handled as a command in a live Turn on Gemini 4 Hydrogen: it returned no
+  text and the history was replaced.
 
 Reported, not verified:
 
@@ -89,9 +93,9 @@ entry comes from.
 
 ## Still to probe
 
-- Claude Code: a Skill and `/compact` in a real Turn; whether a slash in a
-  later text block is expanded. Blocked on 2026-12-06 by an expired CLI sign-in.
+- Claude Code: a Skill in a real Turn; whether a slash in a later text block
+  is expanded.
 - Codex: a `skill` input item against `$name` text in a real Turn.
-- Antigravity: whether `/compact` and `/goal` are handled as commands over ACP
-  or reach the model as text.
+- Antigravity: a prompt-like entry such as `/goal` or a user Skill in a real
+  Turn.
 - OpenCode: the list from a real session.

@@ -153,9 +153,8 @@ the endpoint.
   the user: Claude Code through the permission channel the adapter already
   handles, Antigravity through the permission request it sends.
 - Codex: whether the per-thread server must be passed again on
-  `thread/resume`. In an earlier probe, `turn/completed` on a persisted thread
-  arrived about 30 s after the final message once and not within 150 s twice,
-  while ephemeral threads completed in 3 to 4 s. Unexplained.
+  `thread/resume`. A fork does not keep the source thread's model (verified
+  live), so assume nothing carries over until it is checked.
 - OpenCode: a real call in a Turn.
 - Whether a wait inside Codex's code mode blocks the model, the case T3 Code
   worked around.

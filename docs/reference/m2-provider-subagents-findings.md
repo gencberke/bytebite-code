@@ -8,29 +8,84 @@ not acceptance. Installed versions: codex-cli 0.172.0, Claude Code 2.1.330, agy
 
 Each statement is marked **verified** (the lead session read the primary source
 or ran the probe itself) or **reported** (from a read-only subagent, not
-repeated). No provider Turn with a subagent was run, so what each provider
-really emits is unconfirmed throughout.
+repeated). **Verified live** means a real Turn with a subagent on Codex (GPT-6
+Luna at medium), Claude Code (Haiku 5.5 at medium) or Antigravity (Gemini 4
+Hydrogen at medium, D-73). OpenCode was not run.
 
 ## What each provider can report
 
 | Provider | Surface | Identity | Status |
 | --- | --- | --- | --- |
-| Codex | Thread items `collabAgentToolCall` (`tool` is one of `spawnAgent`, `sendInput`, `resumeAgent`, `wait`, `closeAgent`, `sendMessage`, `followupTask`, `interruptAgent`, `listAgents`; with `senderThreadId`, `receiverThreadIds`, `prompt`, `model`, `agentsStates`) and `subAgentActivity` (`kind`, `agentThreadId`, `agentPath`, `model`). | A child is a thread of its own: `Thread` has `parentThreadId`, `agentNickname` and `forkedFromId`. | verified in the generated schema |
-| Claude Code | The `Agent` tool call, child frames with `parent_tool_use_id`, and system frames `task_started`, `task_progress`, `task_updated`, `task_notification`. `--forward-subagent-text` is off by default. | `task_id` and `tool_use_id`. | flag verified in `--help`; the rest reported |
-| Antigravity | `initialize` advertises nothing about subagents. | None over ACP. | verified |
+| Codex | Thread items `collabAgentToolCall` (`tool` is one of `spawnAgent`, `sendInput`, `resumeAgent`, `wait`, `closeAgent`, `sendMessage`, `followupTask`, `interruptAgent`, `listAgents`; with `senderThreadId`, `receiverThreadIds`, `prompt`, `model`, `agentsStates`) and `subAgentActivity` (`kind`, `agentThreadId`, `agentPath`, `model`). | A child is a thread of its own, and its events carry its thread id. | verified live |
+| Claude Code | The `Agent` tool call, child frames with `parent_tool_use_id`, and system frames `task_started`, `task_progress`, `task_updated`, `task_notification`. | `task_id`, with the `tool_use_id` of the launching call. | verified live |
+| Antigravity | An ordinary tool call named `invoke_subagent`. `initialize` advertises nothing about subagents. | Only a prefix: the child's tool calls have a `toolCallId` of the form `<child id>:<call id>`. | verified live |
 | OpenCode | `initialize` advertises `_meta["opencode/child-session-updates"]`. | Reported: `_meta["opencode/child-session"] {id, parentID, depth, title}`. | capability verified |
+
+## Observed in live Turns
+
+Each run asked the agent to start one subagent, wait for it and repeat what it
+returned. A second run gave the child a shell command that needs approval.
+
+**Codex**
+
+- Both item families arrived in one Turn on GPT-6 Luna: `subAgentActivity` with
+  `kind: "started"` and later `"completed"`, carrying `agentThreadId` and an
+  `agentPath` such as `/root/ping`, and `collabAgentToolCall` with
+  `tool: "wait"` and empty `receiverThreadIds`. No `spawnAgent` Item appeared.
+- The child's events arrive on the same connection under the child's thread
+  id: `thread/status/changed`, `turn/started`, its command and message Items,
+  and `turn/completed`. No `thread/started` came for the child. The child's
+  Turn has its own id and a `rootTurnId` equal to the parent's Turn id.
+- The child completed before the parent Turn in both runs, because the parent
+  waited for it.
+- **A child's approval** is the server request
+  `item/commandExecution/requestApproval` carrying the child's `threadId` and
+  `turnId`, while the child's status shows the flag `waitingOnApproval`.
+  Accepting it let the child continue.
+
+**Claude Code**
+
+- The parent calls the `Agent` tool; `system/task_started` follows with
+  `task_id`, `tool_use_id`, `description`, `subagent_type`, `is_backgrounded`,
+  `spawn_depth` and `task_type: "local_agent"`.
+- The same kind of prompt ran the child in the background in two runs and in
+  the foreground in three. The app has to handle both.
+- **Foreground:** child frames carry `parent_tool_use_id`: the child's prompt
+  as a `user` text frame, its tool calls and its tool results. The child's own
+  text arrives only with `--forward-subagent-text`. Then
+  `task_updated {patch: {status: "completed"}}`,
+  `task_notification {status, summary, usage, output_file}`, the `Agent` tool
+  result in the parent, and the parent's answer.
+- **Background:** the `Agent` call returns at once, `background_tasks_changed`
+  lists the task and `task_progress` reports `usage` and `last_tool_name`. The
+  parent Turn's `result` arrived while the child was still running. The child's
+  remaining frames, `task_updated`, `task_notification` and
+  `background_tasks_changed` came after it, followed by a new `system/init` and
+  a Turn nobody sent, with its own `result`, in which the parent reports the
+  child's answer.
+- **A child's approval** is a `can_use_tool` control request on the same
+  channel, with `agent_id` equal to the child's `task_id` and the
+  `tool_use_id` of the child's call. Allowing it let the child continue.
+
+**Antigravity** (agy 1.5.24, with `clientCapabilities.subagents: {}`
+advertised)
+
+- No `subagent_update` arrived. The subagent is a tool call named
+  `invoke_subagent` with `rawInput {Prompt, Role, TypeName}`, and it completes
+  within a second, before the child has done anything.
+- The child's tool calls arrive on the parent's session id. Their `toolCallId`
+  is `<child id>:<call id>`, the only identity the child has on the wire.
+- **A child's approval** is an ordinary `session/request_permission` on the
+  parent's session with the same prefixed `toolCallId`.
+- No child text arrived; the parent's answer quoted the child's reply. Nothing
+  marks the child as finished except the parent going on.
+- Not run without the capability advertised.
 
 Reported, not verified:
 
-- Codex notifications carry their own `threadId`, so child activity is
-  attributed by thread, and `thread/read` can load a saved child. Which of the
-  two item families a model emits depends on its `multiAgentVersion`.
-- Claude Code by default forwards a direct subagent's tool calls but not its
-  text. `task_notification` carries the status, a summary and the result, and
-  can arrive after the parent Turn's `result`.
-- Antigravity reports a subagent as an ordinary tool call titled
-  `start_subagent` or `invoke_subagent`, with no child identity. T3 Code reads
-  the child's work from agy's local session store instead.
+- Codex's `thread/read` can load a saved child, and which item family a model
+  emits depends on its `multiAgentVersion`.
+- T3 Code reads an Antigravity child's work from agy's local session store.
 
 The Agent Client Protocol has a subagent section (verified at
 `agentclientprotocol.com/protocol/v1/subagents`): a client that advertises
@@ -101,17 +156,10 @@ already separates a provider-native subagent from a delegated task.
 
 ## Still to probe
 
-Each needs a real Turn that uses a subagent.
-
-- Codex, on a model of each multi-agent version: which item family arrives,
-  whether child items come on the same connection, whether the child's
-  completion precedes the parent's, and which thread id a child's approval
-  carries.
-- Claude Code, foreground and background, with and without
-  `--forward-subagent-text`: which child frames arrive by default, what
-  `task_progress` carries, and whether a child's question or approval arrives
-  as a control request. Blocked on 2026-12-06 by an expired CLI sign-in.
-- Antigravity, with and without the subagent capability advertised: whether
-  `subagent_update` or any child identity appears. Needs a model the owner
-  allows.
-- OpenCode: the same with its child-session capability switched on.
+- Several children at once, and a child that starts a child, on each provider.
+- Codex on a model of another multi-agent version, and a child that outlives
+  the parent Turn.
+- Claude Code: a child's question, and what decides foreground or background.
+- Antigravity: whether the child id prefix also marks the child's text when it
+  streams any, and what a failed or stopped child looks like.
+- OpenCode: a real Turn with its child-session capability switched on.
