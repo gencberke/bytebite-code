@@ -401,7 +401,20 @@ export class SessionHistoryState {
       this.close()
       return
     }
+    const ownSummary = update.kind === 'sessionChanged' && update.session.id === this.scope.sessionId
+    const worktreeBefore = ownSummary ? this.control.read()?.summary.worktree?.state : undefined
     this.control.event(sequence, update)
+    // A new worktree exists only once Git made it, so the checkout read while it was being
+    // created is empty; read the control again for its checkout (GEN-74).
+    if (
+      ownSummary &&
+      worktreeBefore !== undefined &&
+      worktreeBefore !== 'ready' &&
+      update.session.worktree?.state === 'ready'
+    )
+      void this.control.refresh(() => this.reader.control(this.scope.sessionId)).catch((error: unknown) => {
+        if (!this.closed) this.failed(error)
+      })
     if (this.stale) return
     if ('sessionId' in update && update.sessionId === this.scope.sessionId) this.invalidateChildren(update, sequence)
     // Retained append provenance and text must be ready before Item-page subscribers render it.

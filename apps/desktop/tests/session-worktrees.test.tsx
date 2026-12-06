@@ -22,6 +22,7 @@ type Engine = {
   dispatched: Command[]
   decide: (command: Command) => string | undefined
   handlers: Map<string, (args: Record<string, unknown>) => unknown>
+  controls: Map<string, { checkout?: { label: string; isWorktree: boolean; detached: boolean } }>
   addSession(id: string, options?: { status?: string; summary?: Partial<SessionSummary> }): SessionSummary
   emit(update: EngineUpdate): void
 }
@@ -406,6 +407,39 @@ test('the New session headline chooses an existing or a new worktree, and the dr
       base: 'main'
     })
     assert.match(heading(), /in a new worktree from main\?$/)
+  } finally {
+    await screen.close()
+  }
+})
+
+test('Session details read the checkout of a new worktree once Git has made it', async () => {
+  const screen = await mountScreen((engine) => {
+    engine.snapshot = { ...engine.snapshot, projects: [project] }
+    engine.addSession('wt', {
+      status: 'working',
+      summary: {
+        title: 'Review payments',
+        projectId: project.id,
+        workspace: worktree.path,
+        worktree: { ...worktree, state: 'provisioning' }
+      }
+    })
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+  })
+  const { app, engine, document } = screen
+  try {
+    await screen.act(() => void app.controller.select('wt'))
+    // Git made the worktree: the engine marks the binding ready, and a control read now has its checkout.
+    const ready = { ...engine.snapshot.sessions[0]!, worktree }
+    engine.snapshot = { ...engine.snapshot, sessions: [ready] }
+    engine.controls.set('wt', { checkout: { label: 'bytebite/3f9a2c1d', isWorktree: true, detached: false } })
+    await screen.act(() => engine.emit({ kind: 'sessionChanged', session: ready }))
+    await screen.act(() => screen.button('Session details').click())
+    const details = document.querySelector<HTMLElement>('[aria-label="Session details"][role="dialog"]')
+    assert.ok(details, 'Session details open')
+    assert.match(details.textContent ?? '', new RegExp(worktree.name))
+    assert.match(details.textContent ?? '', /bytebite\/3f9a2c1d/)
+    assert.doesNotMatch(details.textContent ?? '', /Worktree folder is unavailable/)
   } finally {
     await screen.close()
   }

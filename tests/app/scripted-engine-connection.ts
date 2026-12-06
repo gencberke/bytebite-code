@@ -376,7 +376,7 @@ export class ScriptedEngine implements EngineTransport {
   /** Fields a Session's control read reports beyond its summary and latest Turn. */
   readonly controls = new Map<
     string,
-    Partial<Pick<SessionControl, 'restartContinuation' | 'runtimePresent' | 'pendingRequests'>>
+    Partial<Pick<SessionControl, 'restartContinuation' | 'runtimePresent' | 'pendingRequests' | 'checkout'>>
   >()
   /** Archived Sessions, newest archived last; their history stays readable. */
   readonly archived = new Map<string, SessionSummary>()
