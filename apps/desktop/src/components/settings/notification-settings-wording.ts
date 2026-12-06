@@ -9,8 +9,8 @@ export const notificationLabels = {
   inputNeeded: 'Input is needed',
   inputNeededDescription: 'An agent asks for approval or an answer.',
   asking: 'Asking macOS for permission…',
-  denied:
-    'Notifications are off for ByteBite Code in macOS. Allow them in System Settings › Notifications › ByteBite Code.',
+  // The settings path wraps as one piece, never leaving "›" or "Code." alone on a line.
+  denied: `Notifications are off for ByteBite Code in macOS. Allow them in ${unbroken('System Settings › Notifications › ByteBite Code')}.`,
   unavailable: 'Unavailable in this build. The installed app shows notifications.'
 }
 
@@ -19,4 +19,9 @@ export function notificationSaveFailed(error: string | null | undefined): string
   const reason = error?.trim()
   const prefix = reason ? `${/[.!?]$/.test(reason) ? reason : `${reason}.`} ` : ''
   return `${prefix}Notifications could not be saved. Your last saved choice is still in use.`
+}
+
+/** Joins the words with no-break spaces, so the phrase moves to the next line whole. */
+function unbroken(phrase: string): string {
+  return phrase.replaceAll(' ', '\u00a0')
 }

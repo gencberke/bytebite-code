@@ -279,7 +279,7 @@ test('a denied permission leaves the switch off and says how to allow notificati
     assert.equal(host.persisted(), undefined, 'nothing is saved')
     assert.match(
       body.textContent ?? '',
-      /off for ByteBite Code in macOS\. Allow them in System Settings › Notifications/
+      /off for ByteBite Code in macOS\. Allow them in System\sSettings\s›\sNotifications/
     )
     assert.doesNotMatch(body.textContent ?? '', /could not be saved/)
   })
