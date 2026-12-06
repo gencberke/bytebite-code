@@ -26,6 +26,7 @@ pub(super) fn saved_item(item: &Item) -> Cow<'_, Item> {
         return Cow::Borrowed(item);
     }
     Cow::Owned(Item {
+        skills: item.skills.clone(),
         attachments: item.attachments.clone(),
         position: item.position,
         completed: false,

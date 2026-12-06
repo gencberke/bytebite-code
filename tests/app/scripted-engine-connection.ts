@@ -393,6 +393,7 @@ export class ScriptedEngine implements EngineTransport {
     this.snapshot = {
       epoch: 'epoch-1',
       sequence: 1,
+      commandCatalogs: [],
       projects: [],
       sessions: [],
       storage: null,

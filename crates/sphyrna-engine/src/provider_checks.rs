@@ -573,6 +573,7 @@ impl Engine {
                 if result.is_ok() {
                     engine.read_usage_limits(&mut state, &job_instance, true);
                 }
+                engine.recheck_command_catalogs(&mut state, &job_instance);
                 let answer = CheckAnswer {
                     draft_generation,
                     result,

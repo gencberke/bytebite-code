@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 #[derive(Clone)]
 pub struct StartRequest {
     pub attachments: Vec<PreparedAttachment>,
+    pub skills: Vec<sphyrna_contracts::SkillSelection>,
     pub work_modes: Option<WorkModes>,
     pub workspace: PathBuf,
     pub text: String,
@@ -38,6 +39,7 @@ impl StartRequest {
             work_modes: self.work_modes.clone(),
         };
         let turn = TurnRequest {
+            skills: self.skills,
             text: self.text,
             attachments: self.attachments,
             model_selection: self.model_selection,
@@ -97,6 +99,7 @@ where
             work_modes: turn.work_modes,
             text: turn.text,
             attachments: turn.attachments,
+            skills: turn.skills,
         };
         let controls = std::mem::replace(controls, mpsc::unbounded_channel().1);
         let run = self.run.take().expect("one Turn per scripted runtime");

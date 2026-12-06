@@ -11,6 +11,7 @@ mod editor;
 mod history;
 mod limit_recovery;
 mod local_errors;
+mod provider_commands;
 mod session_archive;
 mod session_view;
 mod turn_progress;
@@ -25,6 +26,7 @@ pub use editor::*;
 pub use history::*;
 pub use limit_recovery::*;
 pub use local_errors::*;
+pub use provider_commands::*;
 pub use session_archive::*;
 pub use session_view::*;
 pub use turn_progress::*;
@@ -116,6 +118,10 @@ pub struct MessageQueue {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct QueuedMessage {
+    /// The Skills chosen for this message, resolved again at dispatch (GEN-75).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub skills: Option<Vec<SkillSelection>>,
     // The text is the task notice. The provider input is read from the task record at dispatch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -270,6 +276,10 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub attachments: Option<Vec<MessageAttachment>>,
+    /// The Skills a user message was sent with (GEN-75).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub skills: Option<Vec<SkillSelection>>,
     #[serde(default)]
     pub position: u32,
     pub completed: bool,
@@ -581,6 +591,8 @@ pub struct Snapshot {
     pub provider_checks: Vec<ProviderCheck>,
     #[serde(default)]
     pub usage_limits: Vec<ProviderUsageLimits>,
+    #[serde(default)]
+    pub command_catalogs: Vec<CommandCatalog>,
     pub projects: Vec<Project>,
     pub runtime_recovery_error: Option<String>,
     pub storage: Option<StorageState>,
@@ -683,6 +695,15 @@ pub enum EngineUpdate {
     },
     UsageLimitsRemoved {
         provider_instance: String,
+    },
+    /// A slash menu catalog changed state or entries.
+    CommandCatalogChanged {
+        catalog: CommandCatalog,
+    },
+    /// The catalog was dropped: its instance changed or it was least recently used.
+    CommandCatalogRemoved {
+        provider_instance: String,
+        workspace: String,
     },
     ProviderProfilesChanged {
         profiles: Vec<ProviderProfile>,
@@ -867,6 +888,15 @@ pub enum Command {
         command_id: String,
         watching: bool,
     },
+    /// Show the slash menu catalog of this instance and folder, reading it when it
+    /// is missing or older than five minutes (`force` reads it now, for Retry).
+    ReadCommandCatalog {
+        command_id: String,
+        provider_instance: String,
+        workspace: String,
+        #[serde(default)]
+        force: bool,
+    },
     UpdateProviders {
         command_id: String,
         provider_instance: Option<String>,
@@ -1006,6 +1036,10 @@ pub enum Command {
         message_id: String,
         text: String,
         attachment_ids: Vec<String>,
+        /// The message's Skills after the edit; none keeps them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        skills: Option<Vec<SkillSelection>>,
     },
     PauseQueue {
         command_id: String,
@@ -1038,11 +1072,16 @@ pub enum Command {
         turn_id: String,
         enabled: bool,
     },
+    /// A message with attachments, Skills or both, through the same first, next
+    /// or queued operation as text alone.
     SubmitAttachedMessage {
         command_id: String,
         target: AttachedMessageTarget,
         text: String,
         attachment_ids: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        skills: Option<Vec<SkillSelection>>,
     },
     SendMessage {
         command_id: String,
@@ -1085,6 +1124,7 @@ impl Command {
             | Self::CancelProviderSignIn { command_id, .. }
             | Self::RefreshUsageLimits { command_id, .. }
             | Self::WatchUsageLimits { command_id, .. }
+            | Self::ReadCommandCatalog { command_id, .. }
             | Self::UpdateProviders { command_id, .. }
             | Self::DismissProviderUpdate { command_id, .. }
             | Self::SetProviderUpdateChecks { command_id, .. }
@@ -1164,6 +1204,7 @@ impl Command {
             | Self::CancelProviderSignIn { .. }
             | Self::RefreshUsageLimits { .. }
             | Self::WatchUsageLimits { .. }
+            | Self::ReadCommandCatalog { .. }
             | Self::UpdateProviders { .. }
             | Self::DismissProviderUpdate { .. }
             | Self::SetProviderUpdateChecks { .. }
@@ -1586,6 +1627,12 @@ pub fn typescript() -> String {
         UsageLimitsUnavailable::decl(&config),
         UsageLimitsReport::decl(&config),
         ProviderUsageLimits::decl(&config),
+        ProviderCommandKind::decl(&config),
+        ProviderCommandSource::decl(&config),
+        ProviderCommand::decl(&config),
+        CommandCatalogState::decl(&config),
+        CommandCatalog::decl(&config),
+        SkillSelection::decl(&config),
         UsagePeriod::decl(&config),
         UsageHistoryQuery::decl(&config),
         UsageBucketSize::decl(&config),

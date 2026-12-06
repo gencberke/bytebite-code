@@ -491,6 +491,23 @@ impl Engine {
         } else {
             Ok(vec![])
         };
+        // A head with Skills resolves them in its own catalog; without a list
+        // yet (after a restart) it waits for the read, which kicks it again.
+        let skills = match head.skills.as_deref() {
+            None => Ok(Vec::new()),
+            Some(skills) => {
+                match state.resolve_skills(provider_instance, &session.detail.workspace, skills) {
+                    super::command_catalog::SkillResolution::Ready(skills) => Ok(skills),
+                    super::command_catalog::SkillResolution::Refused(reason) => Err(reason),
+                    super::command_catalog::SkillResolution::Loading => {
+                        let (instance, folder) =
+                            (provider_instance.clone(), session.detail.workspace.clone());
+                        self.ensure_command_catalog(&mut state, &instance, &folder);
+                        return;
+                    }
+                }
+            }
+        };
         let obstacle = state
             .obstacle_after_check(&CheckedStart {
                 path: AdmissionPath::QueueHead,
@@ -537,6 +554,7 @@ impl Engine {
             };
             queued
                 .or_else(|| attached.as_ref().err().cloned())
+                .or_else(|| skills.as_ref().err().cloned())
                 .map(AdmissionVerdict::Pause)
         };
         match verdict {
@@ -622,6 +640,8 @@ impl Engine {
                 attachment_summaries: entry.attachments,
                 // An attachment refusal returned above.
                 attachment_input: attached.unwrap_or_default(),
+                // So did a Skill refusal.
+                skills: skills.unwrap_or_default(),
                 conversation_reference: Some(reference),
                 timestamp,
             },

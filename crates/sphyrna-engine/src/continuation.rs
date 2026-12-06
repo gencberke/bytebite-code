@@ -63,6 +63,7 @@ impl Engine {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn send_message(
         &self,
         state: &State,
@@ -71,6 +72,7 @@ impl Engine {
         session_id: String,
         text: String,
         attachments: Option<&attachments::LoadAttachments>,
+        skills: Vec<sphyrna_contracts::SkillSelection>,
     ) -> Option<Effect> {
         self.send_follow_up(
             state,
@@ -79,6 +81,7 @@ impl Engine {
             session_id,
             text,
             attachments,
+            skills,
             FollowUp::Message,
         )
     }
@@ -92,13 +95,14 @@ impl Engine {
         session_id: String,
         text: String,
         attachments: Option<&attachments::LoadAttachments>,
+        skills: Vec<sphyrna_contracts::SkillSelection>,
         kind: FollowUp,
     ) -> Option<Effect> {
         if let Some(error) = &state.runtime_recovery_error {
             receipt.error = Some(Obstacle::RecoveryFailed(error.to_string()).refusal());
             return None;
         }
-        if text.trim().is_empty() && attachments.is_none() {
+        if text.trim().is_empty() && attachments.is_none() && skills.is_empty() {
             receipt.error = Some("Enter a message".into());
             return None;
         }
@@ -208,6 +212,7 @@ impl Engine {
                 attachment_input: attachments
                     .map(|attachments| attachments.input.clone())
                     .unwrap_or_default(),
+                skills,
                 conversation_reference: reference,
                 timestamp,
             },

@@ -101,6 +101,7 @@ async fn inspect_and_run(root: &Path, name: &str, provider: &dyn Provider) -> Re
     );
     let model = &availability.models[0];
     let request = StartRequest {
+        skills: Vec::new(),
         work_modes: provider
             .work_mode_catalog()
             .map(|catalog| catalog.default_modes),

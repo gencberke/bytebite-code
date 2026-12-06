@@ -4,6 +4,7 @@ pub mod compatibility;
 pub mod maintenance;
 pub mod protocol;
 pub mod sign_in;
+pub mod skill_files;
 pub mod title;
 pub mod usage_history;
 use async_trait::async_trait;
@@ -234,6 +235,25 @@ pub trait Provider: Send + Sync + 'static {
         _registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<UsageLimitsReport, String> {
         Err("Provider does not report usage limits".into())
+    }
+    /// Whether `read_command_catalog` lists this provider's commands and Skills.
+    fn lists_commands(&self) -> bool {
+        false
+    }
+    /// Read the slash menu list for a workspace folder in a bounded, owned
+    /// runtime that sends no prompt (GEN-75). Like `inspect`, a started process
+    /// is registered durably and released when this future is dropped.
+    async fn read_command_catalog(
+        &self,
+        _workspace: PathBuf,
+        _registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Vec<sphyrna_contracts::ProviderCommand>, String> {
+        Err("Provider does not list commands".into())
+    }
+    /// Refuse a message before it is accepted, with the sentence to show; the
+    /// draft stays. Claude Code refuses its hidden commands typed by hand.
+    fn message_refusal(&self, _text: &str) -> Option<String> {
+        None
     }
     /// Where this instance's provider keeps native session history on this
     /// machine and how to read its token use. Reading performs no provider I/O

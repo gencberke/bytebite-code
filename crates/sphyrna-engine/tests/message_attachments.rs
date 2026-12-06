@@ -138,6 +138,7 @@ fn attach(engine: &Engine, session: Option<&str>, name: &str, bytes: &[u8]) -> M
 
 fn attached(id: &str, target: AttachedMessageTarget, attachments: &[MessageAttachment]) -> Command {
     Command::SubmitAttachedMessage {
+        skills: None,
         command_id: id.into(),
         target,
         text: String::new(),
@@ -232,6 +233,7 @@ async fn originals_and_prepared_content_are_claimed_once_and_reopen_with_the_mes
     let discarded = attach(&engine, None, "draft.txt", b"abandoned");
 
     let invalid = engine.dispatch(Command::SubmitAttachedMessage {
+        skills: None,
         command_id: "unfinished".into(),
         target: AttachedMessageTarget::Draft {
             expected_draft_revision: None,
@@ -708,6 +710,7 @@ async fn saved_history_stays_readable_and_navigable_after_a_refused_settings_wri
     let engine = open(folder.path(), peer.clone());
     let start = |command_id: &str, text: &str, attachment: &MessageAttachment| {
         let receipt = engine.dispatch(Command::SubmitAttachedMessage {
+            skills: None,
             command_id: command_id.into(),
             target: AttachedMessageTarget::Draft {
                 expected_draft_revision: None,
@@ -975,6 +978,7 @@ async fn editing_a_queued_message_keeps_adds_and_drops_its_attachments_durably()
     let added = attach(&engine, Some(session), "added.txt", b"added");
     let edit = |command: &str, ids: Vec<String>| {
         engine.dispatch(Command::EditQueuedMessage {
+            skills: None,
             command_id: command.into(),
             session_id: session.into(),
             message_id: entry.clone(),
@@ -1115,6 +1119,7 @@ async fn an_edit_that_would_carry_more_than_80_mib_of_images_is_refused_up_front
         .collect();
     let edit = |command: &str, added: &[MessageAttachment]| {
         engine.dispatch(Command::EditQueuedMessage {
+            skills: None,
             command_id: command.into(),
             session_id: session.into(),
             message_id: entry.clone(),

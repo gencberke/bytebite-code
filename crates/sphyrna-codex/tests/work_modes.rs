@@ -48,6 +48,7 @@ async fn run(
     reference: Option<String>,
 ) -> (Result<(), String>, Vec<ProviderEvent>) {
     let request = StartRequest {
+        skills: Vec::new(),
         attachments: vec![],
         work_modes: Some(WorkModes {
             runtime_mode: mode.into(),
@@ -250,6 +251,7 @@ async fn warm_turns(
             Duration::from_secs(5),
             runtime.send_turn(
                 TurnRequest {
+                    skills: Vec::new(),
                     model_selection: selection.clone(),
                     work_modes: Some(WorkModes {
                         runtime_mode: "workspace-write".into(),
@@ -528,6 +530,7 @@ async fn sends_native_image_and_document_text_blocks() {
     let (result, _) = run_request(
         &provider,
         StartRequest {
+            skills: Vec::new(),
             attachments: vec![
                 PreparedAttachment::Image {
                     name: "screenshot.png".into(),

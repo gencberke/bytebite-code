@@ -110,6 +110,9 @@ pub struct HistoryItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub attachments: Option<Vec<super::MessageAttachment>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub skills: Option<Vec<super::SkillSelection>>,
     pub id: String,
     pub session_id: String,
     pub turn_id: String,

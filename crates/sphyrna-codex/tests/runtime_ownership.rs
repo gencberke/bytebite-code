@@ -71,6 +71,7 @@ async fn detached_work_is_owned_across_reparenting_for_terminal_stop_and_quit() 
         let (controls, rx) = mpsc::unbounded_channel();
         let (events, mut received) = mpsc::unbounded_channel();
         let request = StartRequest {
+            skills: Vec::new(),
             attachments: vec![],
             work_modes: None,
             workspace: dir.path().into(),
@@ -195,6 +196,7 @@ async fn failed_runtime_identity_commit_blocks_provider_execution() {
     let (_controls, rx) = mpsc::unbounded_channel();
     let (events, _received) = mpsc::unbounded_channel();
     let result = StartRequest {
+        skills: Vec::new(),
         attachments: vec![],
         work_modes: None,
         workspace: dir.path().into(),
@@ -257,6 +259,7 @@ async fn a_cleanup_failure_joins_the_first_turn_error() {
     let error = timeout(
         Duration::from_secs(20),
         StartRequest {
+            skills: Vec::new(),
             attachments: vec![],
             work_modes: Some(WorkModes {
                 runtime_mode: "read-only".into(),
@@ -331,6 +334,7 @@ async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
         let turn = runtime
             .send_turn(
                 TurnRequest {
+                    skills: Vec::new(),
                     model_selection,
                     work_modes: None,
                     attachments: vec![],

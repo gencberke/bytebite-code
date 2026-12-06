@@ -295,6 +295,7 @@ impl Engine {
             session_id.into(),
             PROMPT.into(),
             None,
+            Vec::new(),
         );
         if effect.is_some() {
             if prepared {

@@ -3,7 +3,8 @@
 
 use super::{Effect, Engine, State, StoreRuntimeRegistry, id};
 use sphyrna_contracts::{
-    Item, ItemKind, MessageAttachment, ModelSelection, Turn, TurnOrigin, TurnStatus, WorkModes,
+    Item, ItemKind, MessageAttachment, ModelSelection, SkillSelection, Turn, TurnOrigin,
+    TurnStatus, WorkModes,
 };
 use sphyrna_provider::{
     RuntimeGeneration, RuntimeLaunch, TurnRequest, attached_input::PreparedAttachment,
@@ -36,6 +37,8 @@ pub(super) struct NewTurn {
     pub opening_notice: Option<String>,
     pub attachment_summaries: Option<Vec<MessageAttachment>>,
     pub attachment_input: Vec<PreparedAttachment>,
+    /// Skills already resolved in the Turn's catalog (GEN-75).
+    pub skills: Vec<SkillSelection>,
     pub conversation_reference: Option<String>,
     pub timestamp: f64,
 }
@@ -90,6 +93,7 @@ impl Engine {
             settled_at_ms: None,
         };
         let item = Item {
+            skills: (!new.skills.is_empty()).then(|| new.skills.clone()),
             attachments: new.attachment_summaries,
             position: new.item_position,
             completed: true,
@@ -119,6 +123,7 @@ impl Engine {
             }),
             request: TurnRequest {
                 attachments: new.attachment_input,
+                skills: new.skills,
                 work_modes: modes,
                 text: new.text,
                 model_selection: new.model_selection,

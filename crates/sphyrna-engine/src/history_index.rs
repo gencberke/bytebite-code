@@ -671,6 +671,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         (None, None)
     };
     let header = HistoryItem {
+        skills: item.skills.clone(),
         attachments: item.attachments.clone(),
         id: owner.clone(),
         session_id: session.clone(),

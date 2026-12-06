@@ -86,6 +86,9 @@ pub struct RuntimeReuseKey {
 pub struct TurnRequest {
     pub text: String,
     pub attachments: Vec<PreparedAttachment>,
+    /// Skills chosen in the slash menu, already resolved in the Turn's catalog
+    /// (GEN-75). Each adapter sends them its provider's way.
+    pub skills: Vec<sphyrna_contracts::SkillSelection>,
     pub model_selection: ModelSelection,
     pub work_modes: Option<WorkModes>,
 }

@@ -538,6 +538,7 @@ async fn lost_attachment_capability_during_the_check_refuses_the_first_message()
         .prepare_message_attachment_bytes(None, "note.txt", &STANDARD.encode(b"attached text"))
         .unwrap();
     let command = Command::SubmitAttachedMessage {
+        skills: None,
         command_id: "attached".into(),
         target: AttachedMessageTarget::Draft {
             expected_draft_revision: None,

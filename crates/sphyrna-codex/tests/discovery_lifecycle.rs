@@ -153,6 +153,7 @@ async fn older_inspection_cannot_replace_a_newer_success_or_resurrect_a_newer_fa
         let result = timeout(
             Duration::from_secs(5),
             StartRequest {
+                skills: Vec::new(),
                 attachments: vec![],
                 work_modes: None,
                 workspace: root.join("workspace"),
@@ -252,6 +253,7 @@ async fn accepted_turn_keeps_its_executable_when_the_next_draft_inspection_fails
     timeout(
         Duration::from_secs(5),
         StartRequest {
+            skills: Vec::new(),
             attachments: vec![],
             work_modes: None,
             workspace: root.join("workspace"),

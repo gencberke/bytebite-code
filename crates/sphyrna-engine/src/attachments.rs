@@ -579,6 +579,7 @@ pub(super) fn message_operation(
         target,
         text,
         attachment_ids,
+        ..
     } = command
     else {
         return (Cow::Borrowed(command), None);

@@ -390,6 +390,7 @@ async fn explicit_pause_and_restart_do_not_release_the_queue() {
 impl Harness {
     fn edit(&self, command: &str, session: &str, message: &str, text: &str) -> CommandReceipt {
         self.engine.dispatch(Command::EditQueuedMessage {
+            skills: None,
             command_id: command.into(),
             session_id: session.into(),
             message_id: message.into(),
@@ -472,6 +473,7 @@ async fn an_edit_keeps_position_and_captured_choices_survives_restart_and_is_ref
     // A repeated command id after restart returns its recorded receipt.
     assert_eq!(
         restored.dispatch(Command::EditQueuedMessage {
+            skills: None,
             command_id: "edit-1".into(),
             session_id: session.clone(),
             message_id: second.id.clone(),
@@ -497,6 +499,7 @@ async fn an_edit_keeps_position_and_captured_choices_survives_restart_and_is_ref
     .unwrap();
     // The started entry is no longer queued, so editing it is refused.
     let late = restored.dispatch(Command::EditQueuedMessage {
+        skills: None,
         command_id: "edit-late".into(),
         session_id: session.clone(),
         message_id: first.id.clone(),

@@ -4,6 +4,7 @@ mod attachments;
 mod background_task_store;
 mod background_tasks;
 mod branches;
+mod command_catalog;
 mod continuation;
 mod default_runtime_mode;
 mod directory_identity;
@@ -26,6 +27,7 @@ mod managed_workspace;
 pub mod measurement;
 #[cfg(feature = "measure")]
 mod measurement_store;
+mod message_input;
 mod model_memory;
 mod organization;
 mod provider_checks;
@@ -177,6 +179,7 @@ struct State {
     provider_checks: BTreeMap<String, ProviderCheck>,
     maintenance: provider_maintenance::Maintenance,
     usage: usage_limits::UsageLimits,
+    command_catalogs: command_catalog::CommandCatalogs,
     usage_history: usage_history::TranscriptCache,
     draft: Option<DraftState>,
     draft_model: Option<String>,
@@ -244,6 +247,7 @@ impl State {
             job.abort();
         }
         self.usage.stop();
+        self.command_catalogs.stop();
     }
     fn cancel_provider_check(&mut self, instance: &str) {
         if let Some(job) = self.provider_check_jobs.remove(instance) {
@@ -271,6 +275,7 @@ impl State {
             epoch: self.epoch.clone(),
             provider_checks: self.provider_checks.values().cloned().collect(),
             usage_limits: self.usage.snapshot(),
+            command_catalogs: self.command_catalogs.snapshot(),
             provider_profiles: self.providers.active_profiles.clone(),
             projects: self.ordered_projects(),
             runtime_recovery_error: self
@@ -882,6 +887,7 @@ impl Engine {
             provider_checks,
             maintenance: provider_maintenance::Maintenance::default(),
             usage: usage_limits::UsageLimits::default(),
+            command_catalogs: command_catalog::CommandCatalogs::default(),
             usage_history: usage_history::TranscriptCache::default(),
             provider_check_generations: HashMap::new(),
             sign_ins: HashMap::new(),
@@ -2006,12 +2012,17 @@ impl Engine {
         let were_update_checks_enabled = state.update_checks_enabled();
         let prepared_attachments = if state.closing {
             Err("Application is shutting down".into())
-        } else if let Some((target, ids, text)) = attached {
+        } else if let Some((target, ids, text)) = attached
+            && !ids.is_empty()
+        {
             self.load_message_attachments(&state, target, ids, text)
                 .map(Some)
         } else {
             Ok(None)
         };
+        // Skills ride only with an attached message; a hidden command typed by
+        // hand is refused here, with the draft kept (GEN-75).
+        let message_skills = message_input::check(&state, &command, operation.as_ref());
         let queued_attachment_summaries = prepared_attachments
             .as_ref()
             .ok()
@@ -2021,6 +2032,7 @@ impl Engine {
         let was_inactivity_archive = state.inactivity_archive_days();
         match prepared_attachments {
             Err(error) => receipt.error = Some(error),
+            Ok(_) if message_skills.is_err() => receipt.error = message_skills.clone().err(),
             // Checked again after any provider check, so a Send that raced an
             // archive is refused rather than starting hidden work.
             Ok(_) if archived_refusal.is_some() => receipt.error = archived_refusal,
@@ -2035,6 +2047,20 @@ impl Engine {
                 }
                 Command::WatchUsageLimits { watching, .. } => {
                     self.watch_usage_limits(&mut state, &mut receipt, watching);
+                }
+                Command::ReadCommandCatalog {
+                    provider_instance,
+                    workspace,
+                    force,
+                    ..
+                } => {
+                    self.read_command_catalog(
+                        &mut state,
+                        &mut receipt,
+                        provider_instance,
+                        workspace,
+                        force,
+                    );
                 }
                 Command::RecheckProvider {
                     provider_instance, ..
@@ -2548,6 +2574,7 @@ impl Engine {
                         session_id.clone(),
                         text,
                         prepared_attachments.as_ref(),
+                        message_skills.clone().unwrap_or_default(),
                     );
                     if let Some(Effect::Start { launch, .. }) = effect.as_mut()
                         && let Some(summary) =
@@ -2625,6 +2652,7 @@ impl Engine {
                             attachments: prepared_attachments
                                 .as_ref()
                                 .and_then(attachments::LoadAttachments::summaries),
+                            skills: message_skills.clone().unwrap_or_default(),
                             entry_id: id(),
                             text,
                             selection: model_selection,
@@ -2653,6 +2681,7 @@ impl Engine {
                     message_id,
                     text,
                     attachment_ids,
+                    skills,
                     ..
                 } => match attachments::edited(&state, &session_id, &message_id, &attachment_ids) {
                     Err(error) => receipt.error = Some(error),
@@ -2666,6 +2695,7 @@ impl Engine {
                                 entry_id: message_id,
                                 text,
                                 attachments,
+                                skills,
                                 timestamp: now(),
                             },
                         );
@@ -2714,7 +2744,10 @@ impl Engine {
                         receipt.error = Some(Obstacle::ProviderUpdating(message).refusal());
                     } else if let Some(error) = &state.runtime_recovery_error {
                         receipt.error = Some(Obstacle::RecoveryFailed(error.to_string()).refusal());
-                    } else if text.trim().is_empty() && prepared_attachments.is_none() {
+                    } else if text.trim().is_empty()
+                        && prepared_attachments.is_none()
+                        && message_skills.as_ref().is_ok_and(Vec::is_empty)
+                    {
                         receipt.error = Some("Enter a message".into());
                     } else {
                         let workspace = match self
@@ -2779,7 +2812,12 @@ impl Engine {
                             let workspace = target.session_workspace;
                             provision = target.provision;
                             let timestamp = now();
-                            let title = if text.trim().is_empty() {
+                            let skills = message_skills.clone().unwrap_or_default();
+                            let title = if text.trim().is_empty()
+                                && let Some(skill) = skills.first()
+                            {
+                                session_title::fallback(&format!("/{}", skill.name))
+                            } else if text.trim().is_empty() {
                                 prepared_attachments
                                     .as_ref()
                                     .and_then(|attachments| attachments.metadata.first())
@@ -2817,6 +2855,7 @@ impl Engine {
                                     attachment_input: prepared_attachments
                                         .map(|attachments| attachments.input)
                                         .unwrap_or_default(),
+                                    skills,
                                     conversation_reference: None,
                                     timestamp,
                                 },
@@ -3214,6 +3253,7 @@ impl Engine {
                 session_id.clone(),
                 sphyrna_queue::Command::Enqueue {
                     attachments: queued_attachment_summaries,
+                    skills: request.skills.clone(),
                     entry_id: id(),
                     text: text.clone(),
                     selection,
@@ -3545,7 +3585,11 @@ impl Engine {
                 std::mem::take(&mut state.finishing_runtimes),
                 check_jobs,
                 std::mem::take(&mut state.finishing_check_jobs),
-                state.usage.take_jobs(),
+                {
+                    let mut jobs = state.usage.take_jobs();
+                    jobs.extend(state.command_catalogs.take_jobs());
+                    jobs
+                },
                 std::mem::take(&mut state.finishing_title_jobs),
                 startup_check_waiter,
                 admissions,

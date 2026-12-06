@@ -139,6 +139,7 @@ pub fn generate_store(directory: &Path, spec: &StoreSpec) -> Result<StoreSummary
             for item_index in 0..spec.items_per_turn {
                 items.push(Item {
                     attachments: None,
+                    skills: None,
                     id: random.id(),
                     session_id: session_id.clone(),
                     turn_id: turn.id.clone(),

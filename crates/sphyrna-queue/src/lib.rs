@@ -20,6 +20,8 @@ pub struct Input<'a> {
 pub enum Command {
     Enqueue {
         attachments: Option<Vec<sphyrna_contracts::MessageAttachment>>,
+        /// Skills chosen for the message; resolved again at dispatch.
+        skills: Vec<sphyrna_contracts::SkillSelection>,
         entry_id: String,
         text: String,
         selection: ModelSelection,
@@ -35,6 +37,8 @@ pub enum Command {
         entry_id: String,
         text: String,
         attachments: Option<Vec<sphyrna_contracts::MessageAttachment>>,
+        /// The Skills after the edit; `None` keeps the entry's.
+        skills: Option<Vec<sphyrna_contracts::SkillSelection>>,
         timestamp: f64,
     },
     Pause,
@@ -58,12 +62,16 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
     let effect = match command {
         Command::Enqueue {
             attachments,
+            skills,
             entry_id,
             text,
             selection,
             timestamp,
         } => {
-            if text.trim().is_empty() && attachments.as_ref().is_none_or(Vec::is_empty) {
+            if text.trim().is_empty()
+                && attachments.as_ref().is_none_or(Vec::is_empty)
+                && skills.is_empty()
+            {
                 return Err("Enter a message");
             }
             if selection.provider != input.provider || selection.model.trim().is_empty() {
@@ -76,6 +84,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
             }
             queue = without_stale_pause(&queue);
             queue.entries.push(QueuedMessage {
+                skills: (!skills.is_empty()).then_some(skills),
                 background_task_id: None,
                 attachments,
                 work_modes: input.work_modes.cloned(),
@@ -102,6 +111,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
             entry_id,
             text,
             attachments,
+            skills,
             timestamp,
         } => {
             let Some(entry) = queue.entries.iter_mut().find(|entry| entry.id == entry_id) else {
@@ -110,7 +120,13 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
             if entry.background_task_id.is_some() {
                 return Err("A task follow-up cannot be edited");
             }
-            if text.trim().is_empty() && attachments.as_ref().is_none_or(Vec::is_empty) {
+            if let Some(skills) = skills {
+                entry.skills = (!skills.is_empty()).then_some(skills);
+            }
+            if text.trim().is_empty()
+                && attachments.as_ref().is_none_or(Vec::is_empty)
+                && entry.skills.is_none()
+            {
                 return Err("Enter a message");
             }
             entry.text = text;

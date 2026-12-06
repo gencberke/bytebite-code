@@ -106,6 +106,7 @@ const sessionControl = (id, sequence, pendingRequests) => ({
 const snapshot = (sequence, sessions) => ({
   epoch,
   sequence,
+  commandCatalogs: [],
   sessions,
   projects: [],
   providerChecks: [],

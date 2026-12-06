@@ -96,6 +96,7 @@ impl Fixture {
             runtime_registry: None,
         };
         let request = TurnRequest {
+            skills: Vec::new(),
             model_selection,
             work_modes,
             attachments: vec![],

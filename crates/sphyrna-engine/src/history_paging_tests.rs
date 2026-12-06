@@ -30,6 +30,7 @@ fn turn(session: &str, position: u32) -> Turn {
 }
 fn item(session: &str, turn_id: &str, position: u32, kind: ItemKind, text: String) -> Item {
     Item {
+        skills: None,
         attachments: None,
         id: format!("item-{position}"),
         session_id: session.into(),
@@ -1645,6 +1646,7 @@ fn normalized_item(store: &HistoryStore, session: &str, turn: &str, id: &str) ->
         }
     });
     Item {
+        skills: None,
         attachments: None,
         id: value.id,
         session_id: value.session_id,
@@ -2495,6 +2497,7 @@ fn indexed_recovery_pauses_settled_queues_and_preserves_empty_answer_uncertainty
     let (session, _, _) = populated(&mut store);
     let mut summary = store.summaries().unwrap().remove(0);
     summary.queue.entries.push(QueuedMessage {
+        skills: None,
         background_task_id: None,
         attachments: None,
         work_modes: None,
@@ -2576,6 +2579,7 @@ fn indexed_recovery_does_not_publish_summary_on_late_storage_failure() {
     populated(&mut store);
     let mut summary = store.summaries().unwrap().remove(0);
     summary.queue.entries.push(QueuedMessage {
+        skills: None,
         background_task_id: None,
         attachments: None,
         work_modes: None,
@@ -3742,6 +3746,7 @@ fn b2_cold_positions_continue_after_restart_without_hydrating_items() {
             session.clone(),
             "next".into(),
             None,
+            Vec::new(),
         );
         assert!(effect.is_some() && receipt.accepted, "{receipt:?}");
         let found_turn = changes
@@ -6178,6 +6183,7 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
             let mut summary = state.sessions[&session].summary.clone();
             let instance = summary.provider_instance.clone();
             summary.queue.entries.push(QueuedMessage {
+                skills: None,
                 background_task_id: None,
                 id: "queued-guidance".into(),
                 attachments: None,

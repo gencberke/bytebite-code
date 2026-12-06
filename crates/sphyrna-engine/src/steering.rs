@@ -121,6 +121,7 @@ impl Engine {
         };
         let timestamp = now();
         let item = Item {
+            skills: None,
             id: item_id,
             session_id: session_id.clone(),
             turn_id: turn_id.clone(),

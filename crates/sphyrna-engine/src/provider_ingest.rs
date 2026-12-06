@@ -107,6 +107,22 @@ impl Engine {
                 }
                 return;
             }
+            ProviderEvent::CommandsChanged { entries } => {
+                if let Some((instance, workspace)) = state.sessions.get(session_id).map(|session| {
+                    (
+                        session.summary.provider_instance.clone(),
+                        session.summary.workspace.clone(),
+                    )
+                }) {
+                    self.apply_provider_commands(
+                        &mut state,
+                        &instance,
+                        &workspace,
+                        entries.clone(),
+                    );
+                }
+                return;
+            }
             ProviderEvent::Terminal { .. } => {
                 self.settle_interrupted_steer(&mut state, session_id, turn_id);
                 if Self::storage_failed(&state) {
@@ -228,7 +244,8 @@ impl Engine {
             | ProviderEvent::SteeringReady
             // Handled before this match; nothing more to record.
             | ProviderEvent::SteerResult { .. }
-            | ProviderEvent::UsageLimitsUpdated { .. } => return,
+            | ProviderEvent::UsageLimitsUpdated { .. }
+            | ProviderEvent::CommandsChanged { .. } => return,
             ProviderEvent::BackgroundTask { .. } => unreachable!("handled before Turn ingestion"),
             ProviderEvent::TasksUpdated { tasks } => {
                 if !tasks.is_valid()
@@ -815,6 +832,7 @@ fn referenced_item(
 ) -> Result<Option<Item>, String> {
     if let Some(item) = existing_item(session, turn_id, reference) {
         return Ok(Some(Item {
+            skills: None,
             attachments: item.attachments.clone(),
             position: item.position,
             completed: item.completed,
@@ -845,6 +863,7 @@ fn referenced_item(
         return Err("Completed assistant work is missing from provider state".into());
     }
     Ok(Some(Item {
+        skills: None,
         attachments: None,
         id: saved.id.clone(),
         session_id: saved.session_id.clone(),
@@ -931,6 +950,7 @@ fn new_item(
     provider_reference: Option<String>,
 ) -> Result<Item, String> {
     Ok(Item {
+        skills: None,
         attachments: None,
         completed: false,
         id: id(),

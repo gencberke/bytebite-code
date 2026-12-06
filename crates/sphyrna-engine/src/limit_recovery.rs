@@ -285,6 +285,7 @@ impl Engine {
             session_id.into(),
             PROMPT.into(),
             None,
+            Vec::new(),
             FollowUp::LimitContinuation,
         )?;
         for change in changes.iter_mut() {

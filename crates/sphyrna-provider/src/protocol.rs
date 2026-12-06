@@ -48,6 +48,11 @@ pub enum ProviderEvent {
         usage: Option<TurnUsage>,
         context: Option<TurnContextUsage>,
     },
+    /// The slash menu list of the Turn's provider instance and workspace folder
+    /// changed (GEN-75). `None` says the list is stale and should be read again.
+    CommandsChanged {
+        entries: Option<Vec<sphyrna_contracts::ProviderCommand>>,
+    },
     /// A partial update of the account's plan usage limits, merged by window id.
     /// It concerns the provider instance, not the Turn that carried it.
     UsageLimitsUpdated {

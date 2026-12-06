@@ -114,6 +114,7 @@ exec {} "$@"
             runtime_registry: None,
         };
         let request = TurnRequest {
+            skills: Vec::new(),
             model_selection,
             work_modes,
             attachments,
@@ -532,6 +533,7 @@ async fn unsupported_effort_is_rejected_before_user_message() {
         runtime_registry: None,
     };
     let request = TurnRequest {
+        skills: Vec::new(),
         model_selection,
         work_modes: None,
         attachments: vec![],
@@ -637,6 +639,7 @@ async fn newer_version_starts_without_confirmation() {
         runtime_registry: None,
     };
     let request = TurnRequest {
+        skills: Vec::new(),
         model_selection,
         work_modes: None,
         attachments: vec![],
@@ -1277,6 +1280,7 @@ async fn a_cleanup_failure_joins_the_first_turn_error() {
         runtime_registry: Some(Arc::new(TurnCleanupFails::default())),
     };
     let request = TurnRequest {
+        skills: Vec::new(),
         model_selection,
         work_modes: None,
         attachments: vec![],
@@ -1591,6 +1595,7 @@ async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
         let turn = runtime
             .send_turn(
                 TurnRequest {
+                    skills: Vec::new(),
                     model_selection,
                     work_modes: None,
                     attachments: vec![],
@@ -1635,6 +1640,7 @@ async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
 
 fn settings_turn(model: &str, effort: &str, runtime_mode: &str) -> TurnRequest {
     TurnRequest {
+        skills: Vec::new(),
         model_selection: ModelSelection {
             provider: "claude".into(),
             model: model.into(),

@@ -36,6 +36,7 @@ pub(super) fn enqueue(
     let mut summary = session.summary.clone();
     summary.queue = sphyrna_queue::without_stale_pause(&summary.queue);
     summary.queue.entries.push(QueuedMessage {
+        skills: None,
         id: id(),
         background_task_id: Some(record.task.id.clone()),
         text: notice(&record.task),
@@ -177,6 +178,7 @@ impl Engine {
             ..verified.clone()
         };
         let item = Item {
+            skills: None,
             position: first_item,
             id: id(),
             session_id: session_id.into(),

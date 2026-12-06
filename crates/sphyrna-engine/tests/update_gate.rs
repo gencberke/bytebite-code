@@ -321,6 +321,7 @@ async fn every_guarded_command_waits_for_the_update_and_stop_does_not() {
 
     let attached =
         |id: &str, target: AttachedMessageTarget, file: &str| Command::SubmitAttachedMessage {
+            skills: None,
             command_id: id.into(),
             target,
             text: "with a file".into(),

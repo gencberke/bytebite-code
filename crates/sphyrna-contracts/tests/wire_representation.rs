@@ -71,6 +71,7 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
             epoch: "run-1".into(),
             provider_checks: vec![],
             usage_limits: vec![],
+            command_catalogs: vec![],
             projects: vec![],
             storage: None,
             runtime_recovery_error: None,
@@ -79,7 +80,7 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
             draft: None
         })
         .unwrap(),
-        json!({"providerUpdates":{"checksEnabled":true,"entries":[],"manualCommands":[]},"providerProfiles":[],"restartContinuations":[],"epoch":"run-1","providerChecks":[],"usageLimits":[],"projects":[],"runtimeRecoveryError":null,"storage":null, "sequence": 4294967295_u32, "sessions": [], "draft":null})
+        json!({"providerUpdates":{"checksEnabled":true,"entries":[],"manualCommands":[]},"providerProfiles":[],"restartContinuations":[],"epoch":"run-1","providerChecks":[],"usageLimits":[],"commandCatalogs":[],"projects":[],"runtimeRecoveryError":null,"storage":null, "sequence": 4294967295_u32, "sessions": [], "draft":null})
     );
 }
 
