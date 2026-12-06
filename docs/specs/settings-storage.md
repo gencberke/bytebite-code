@@ -103,6 +103,13 @@ or enforce that restriction on arbitrary values.
     client write errors go to the log, and its server setting failures show
     feedback. GEN-25 requires visible feedback and Retry for this local save.
 
+- `notifications` ([GEN-41](https://linear.app/gencberke/issue/GEN-41)): the
+  [notification](notifications.md) switches, `{ enabled, workCompletes,
+  inputNeeded }`. Absent or a field that is not a boolean keeps its default
+  (off, on, on). Turning `enabled` on is saved only after macOS allows
+  notifications; the window reads the value, and a refused save shows the saved
+  switches again with the reason. No secrets.
+
 - `editor` ([GEN-24](https://linear.app/gencberke/issue/GEN-24)): the
   [editor links preference](editor-links.md), stored as the string `system`,
   `vscode` or `cursor`. The host defaults to System when this key is absent and

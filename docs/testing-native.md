@@ -260,6 +260,25 @@ its provider alive; a second close and Quit must take the awaited shutdown,
 reap every owned provider process and end the host. It needs the same visible
 session and Accessibility access, and has not been run yet.
 
+`pnpm test:native --codex --case C8-notify-completed` ([GEN-41](https://linear.app/gencberke/issue/GEN-41))
+turns Notifications on in Settings (the acceptance build's recording sink starts
+not determined and grants the one request), starts a scripted streamed Turn,
+opens New session and presses the window's close button. It checks that
+nothing is delivered while the Turn works, releases the Turn and reads the
+recorded delivery from `notifications.json` in the control directory: one
+"Session completed" with the Session's saved title and a Dock badge of 1. A
+Dock reopen must remove the shown notification and clear the badge.
+`pnpm test:native --codex --case C8-notify-approval` does the same with the
+`paged-history` peer's gated approval: one "Approval needed" with the Session
+title and not the command, then the acceptance `click_notification` command,
+which takes the host's click path, must show the window on that Session with
+the Request still waiting, remove the notification and clear the badge
+(captured as `clicked`). Acceptance builds never call macOS's notification
+center, which needs an installed bundle; real delivery, the permission dialog
+and clicking a real notification are checked in the installed app by a person.
+Both need a visible session with Accessibility access; both passed on
+2026-12-06 on the acceptance build of `f50f9e6d`.
+
 `pnpm test:native --ui-parity --case appearance` checks the Full default, the
 stationary working ring, the elapsed-time label in System, Full and Reduced, and the saved choice after
 Quit and restart. The native Motion run with macOS Reduce motion on is recorded

@@ -69,6 +69,16 @@ They compare with pending composites at `bb546c12`, for owner review on
 `archiveOn`, `archiveDaysInvalid`, `archiveSaveFailed`, `listLoading`,
 `listEmpty`, `listReadFailed`, `listMore` and `restoreStates`.
 
+**Notifications (2026-12-06).** The connected Notifications page keeps the
+approved `settings/settings:notifications`. Its permission states have no
+approved reference and compare with pending composites at `f50f9e6d`, for
+owner review on [GEN-41](https://linear.app/gencberke/issue/GEN-41):
+`settings/notification-settings:askingPermission`, `permissionDenied`,
+`permissionWithdrawn` and `unavailable` (built), with the alternatives
+`askingPermissionSwitchOn`, `askingPermissionSpinner`, `permissionDeniedNote`,
+`permissionDeniedNotice`, `unavailableDisabled` and
+`unavailableGroupDescription`.
+
 **Right panel clarity (2026-12-05).** The Changes list groups its files under
 one heading per Git layer instead of a layer label on every row, in
 `changes-panel/workspace-changes:currentChanges` and `trackedTypeChange`
