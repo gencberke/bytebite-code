@@ -1132,3 +1132,74 @@ fn a_settled_childs_late_usage_is_saved() {
     let entry = &subagents(&dir, &turn)[0].0;
     assert_eq!(entry["subagent"]["totalTokens"], 1500, "{entry}");
 }
+
+/// Gemini round 2, 2.7: a Turn's counts describe the Turn's own collections, which hold no
+/// child's work. A background child's notice, plan and still-streaming reply never make the
+/// completed parent Turn read as holding notices, plans or unsaved content.
+#[test]
+fn a_childs_work_never_counts_as_its_parent_turns_own() {
+    let (_dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(
+        &session,
+        &turn,
+        update("bg", |event| {
+            event.title = Some("Explore".into());
+            event.background = Some(true);
+        }),
+    );
+    for (reference, item_kind, text) in [
+        ("note-1", ItemKind::Notice, "Child notice"),
+        ("plan-1", ItemKind::Plan, "Child plan"),
+    ] {
+        engine.ingest(
+            &session,
+            &turn,
+            child(
+                "bg",
+                ProviderEvent::ItemUpdated {
+                    completed: true,
+                    reference: reference.into(),
+                    item_kind,
+                    text: text.into(),
+                    work: None,
+                },
+            ),
+        );
+    }
+    engine.ingest(
+        &session,
+        &turn,
+        child(
+            "bg",
+            ProviderEvent::ItemDelta {
+                reference: "say-1".into(),
+                item_kind: ItemKind::AssistantMessage,
+                text: "Still reading".into(),
+            },
+        ),
+    );
+    engine.ingest(
+        &session,
+        &turn,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed,
+        },
+    );
+    let page = engine
+        .read_session_history(&session, HistoryWindow::Latest)
+        .unwrap();
+    let overview = page.entries.iter().find(|entry| entry.id == turn).unwrap();
+    let own = engine
+        .read_turn_items(
+            &session,
+            &turn,
+            HistoryItemCollection::All,
+            HistoryWindow::First,
+        )
+        .unwrap()
+        .entries;
+    assert_eq!(overview.item_count as usize, own.len(), "{own:?}");
+    assert_eq!(overview.notice_count, 0);
+    assert_eq!(overview.plan_count, 0);
+    assert!(!overview.has_unfinished_message_content);
+}

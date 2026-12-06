@@ -376,11 +376,14 @@ pub(super) fn startup_with_registry(
                 ],
             )
             .map_err(|e| e.to_string())?;
-            tx.execute(
-                "UPDATE paging_turns SET unfinished_count=unfinished_count-1 WHERE id=?1 AND session_id=?2",
-                params![item.turn_id, item.session_id],
-            )
-            .map_err(|e| e.to_string())?;
+            // Only the Turn's own Items count; a child's child is its parent's work.
+            if item.child_item_id.is_none() {
+                tx.execute(
+                    "UPDATE paging_turns SET unfinished_count=unfinished_count-1 WHERE id=?1 AND session_id=?2",
+                    params![item.turn_id, item.session_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
             bump(&mut changes)?;
             continue;
         }

@@ -696,12 +696,14 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
          ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,completed=excluded.completed,provider_reference=excluded.provider_reference,header=excluded.header,changes_revision=excluded.changes_revision,child_item_id=excluded.child_item_id",
         params![owner,session,item.turn_id,item.position,kind,item.completed,item.provider_reference,json(&header)?,changes_revision,item.child_item_id],
     ).map_err(|e| e.to_string())?;
+    // A Turn's counts describe its own collections, which hold no child's work (GEN-68).
+    let own = i64::from(item.child_item_id.is_none());
     let (old_items, old_notices, old_unfinished) = existing
         .map(|(kind, completed, _, _, _, _)| {
             (
-                1_i64,
-                i64::from(kind == "\"notice\""),
-                i64::from(!completed),
+                own,
+                own * i64::from(kind == "\"notice\""),
+                own * i64::from(!completed),
             )
         })
         .unwrap_or((0, 0, 0));
@@ -709,7 +711,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         "UPDATE paging_turns SET item_count=item_count+?2, notice_count=notice_count+?3, unfinished_count=unfinished_count+?4, \
          user_item_id=(SELECT id FROM paging_items WHERE session_id=?5 AND turn_id=?1 AND kind='\"userMessage\"' ORDER BY position LIMIT 1), \
          final_item_id=(SELECT id FROM paging_items WHERE session_id=?5 AND turn_id=?1 AND kind='\"assistantMessage\"' AND completed=1 AND child_item_id IS NULL ORDER BY position DESC LIMIT 1) WHERE id=?1 AND session_id=?5",
-        params![item.turn_id,1-old_items,i64::from(item.kind == ItemKind::Notice)-old_notices,i64::from(!item.completed)-old_unfinished,session],
+        params![item.turn_id,own-old_items,own*i64::from(item.kind == ItemKind::Notice)-old_notices,own*i64::from(!item.completed)-old_unfinished,session],
     ).map_err(|e| e.to_string())?;
     if changed == 0 {
         return Err("Item belongs to a missing Turn".into());
