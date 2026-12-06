@@ -158,11 +158,7 @@ export function SidePanelPane({
       ) : showingChanges && workspaceChanges ? (
         <ChangesPanel
           key={selected}
-          workspace
-          inTab
           state={workspaceChangesView(current)}
-          refreshing={refreshing}
-          onClose={sidePanel.close}
           onRetry={workspaceChanges.refresh}
           onOpenFile={source ? (path, deleted) => sidePanel.showFile({ path, deleted }) : undefined}
         />

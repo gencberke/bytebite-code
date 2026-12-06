@@ -84,7 +84,7 @@ export function PanelTabsDemo({
       }
     >
       {shown.kind === 'changes' ? (
-        <ChangesPanel workspace inTab state={changes} onClose={ignore} onRetry={ignore} />
+        <ChangesPanel state={changes} onRetry={ignore} />
       ) : shown.kind === 'files' ? (
         <FileTree state={tree} onToggle={ignore} onOpen={ignore} onRetry={ignore} onRetryFolder={ignore} />
       ) : shown.kind === 'file' ? (

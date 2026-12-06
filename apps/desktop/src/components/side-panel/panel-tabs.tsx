@@ -18,11 +18,6 @@ type PanelTabsProps = {
   onClosePanel: () => void
   /** The current tab's own actions, before Close (Changes: Refresh). */
   actions?: ReactNode
-  /**
-   * How the current tab shows. `text` (chosen): full-strength text, no fill, so the panel's strip
-   * stays quieter than the window's Session tabs above it. `fill`: the soft wash, drawn for comparison.
-   */
-  currentStyle?: 'text' | 'fill'
   /** The current tab's content. */
   children: ReactNode
 }
@@ -44,7 +39,6 @@ export function PanelTabs({
   onNewTab,
   onClosePanel,
   actions,
-  currentStyle = 'text',
   children
 }: PanelTabsProps) {
   const strip = useRef<HTMLElement>(null)
@@ -109,7 +103,6 @@ export function PanelTabs({
               key={tab.id}
               tab={tab}
               current={tab.id === currentId}
-              style={currentStyle}
               onSelect={() => onSelect(tab.id)}
               onClose={(restoreFocus) => {
                 onCloseTab(tab.id)
@@ -162,7 +155,6 @@ export function PanelTabs({
 function PanelTab({
   tab,
   current,
-  style,
   onSelect,
   onClose,
   left,
@@ -172,7 +164,6 @@ function PanelTab({
 }: {
   tab: PanelTabView
   current: boolean
-  style: 'text' | 'fill'
   onSelect: () => void
   onClose: (restoreFocus: boolean) => void
   left?: string
@@ -218,8 +209,9 @@ function PanelTab({
           data-current={current ? 'true' : undefined}
           className={cn(
             'group/tab relative flex h-control-sm max-w-36 shrink-0 items-center rounded-md transition-control',
-            current ? 'text-foreground' : 'text-muted-foreground can-hover:hover:text-foreground',
-            style === 'fill' && (current ? 'bg-accent' : 'can-hover:hover:bg-accent')
+            // The current tab is marked by its text alone, so the panel's strip stays quieter than
+            // the window's Session tabs above it.
+            current ? 'text-foreground' : 'text-muted-foreground can-hover:hover:text-foreground'
           )}
         >
           <RowButton

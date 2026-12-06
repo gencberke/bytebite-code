@@ -49,7 +49,6 @@ export const managedPickerOpen = defineFixture({
   render: () => (
     <Frame>
       <ProjectPicker
-        appearance="headline"
         location={{ kind: 'folder', path: '', managed: true }}
         projects={[]}
         onProjectChange={() => {}}
@@ -74,7 +73,6 @@ export const recentFoldersPicker = defineFixture({
   render: () => (
     <Frame>
       <ProjectPicker
-        appearance="headline"
         projects={projectList}
         location={plainFolder}
         recentFolders={['/Users/example/work/notes', '/Users/example/work/sandbox']}

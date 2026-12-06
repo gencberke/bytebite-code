@@ -37,7 +37,6 @@ export function NewSessionDemo(props: NewSessionDemoProps) {
       projects={projectList}
       location={location}
       managed={props.managed}
-      appearance="headline"
       onProjectChange={(id) => {
         const project = projectList.find((candidate) => candidate.id === id)
         if (project)

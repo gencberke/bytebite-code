@@ -13,17 +13,10 @@ type ApprovalCardProps = {
   submittingOptionId?: string
   defaultDetailsOpen?: boolean
   onChoose?: (optionId: string) => void
-  onCancel?: () => void
 }
 
 /** An approval the agent waits on, shown in the composer dock until answered. */
-export function ApprovalCard({
-  request,
-  submittingOptionId,
-  defaultDetailsOpen = false,
-  onChoose,
-  onCancel
-}: ApprovalCardProps) {
+export function ApprovalCard({ request, submittingOptionId, defaultDetailsOpen = false, onChoose }: ApprovalCardProps) {
   const [detailsOpen, setDetailsOpen] = useState(defaultDetailsOpen)
   const busy = submittingOptionId !== undefined
   // The buttons carry labels only, as in the design; what each option does is in Details.
@@ -34,7 +27,6 @@ export function ApprovalCard({
       label="Approval request"
       icon={<ShieldKeyIcon aria-hidden="true" className="size-4" />}
       title={request.title}
-      onCancel={onCancel}
       busy={busy}
     >
       <div className="flex max-h-72 flex-col gap-2 overflow-y-auto px-4 pt-2 text-sm text-muted-foreground">

@@ -3,10 +3,7 @@
 import type { ComponentProps, ReactNode } from 'react'
 import { Composer } from './composer'
 
-type CardComposerProps = Omit<
-  ComponentProps<typeof Composer>,
-  'locationControls' | 'leadingControls' | 'trailingControls' | 'controlsPlacement' | 'className'
-> & {
+type CardComposerProps = Omit<ComponentProps<typeof Composer>, 'locationControls' | 'className'> & {
   /** How the agent works, as its glyph alone and first among the controls (`RuntimeModePicker` with `iconOnly`). */
   workMode?: ReactNode
   /** What runs the Session, after the work mode (`ModelOptionsPicker`). */
@@ -29,7 +26,6 @@ export function CardComposer({ model, workMode, place, ...composer }: CardCompos
     <div data-slot="card-composer" className="flex min-w-0 flex-col">
       <Composer
         {...composer}
-        controlsPlacement="foot"
         // The controls' one track follows Attach; the read-only actions, when shown, follow it.
         locationControls={
           <>

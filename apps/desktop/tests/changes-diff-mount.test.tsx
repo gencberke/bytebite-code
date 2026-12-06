@@ -88,7 +88,7 @@ test('expanding every file mounts only the diffs near the reader, grouped under 
     await React.act(async () =>
       root.render(
         <TooltipProvider>
-          <ChangesPanel workspace inTab state={{ kind: 'ready', files }} onClose={() => {}} />
+          <ChangesPanel state={{ kind: 'ready', files }} />
         </TooltipProvider>
       )
     )

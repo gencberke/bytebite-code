@@ -66,7 +66,6 @@ export function LaunchPane({
       covered={covered}
       place={
         <ProjectPicker
-          appearance="headline"
           projects={views}
           location={location}
           managed={managed}

@@ -1,28 +1,7 @@
-import { createdFile, editedFile, manyFiles } from '@/components/session-timeline/diff-samples'
-import type { ChangeScopeView, ChangedFileView } from './changes-view'
+import type { ChangedFileView } from './changes-view'
 
-export const scopes: ChangeScopeView[] = [
-  { id: 'all', label: 'All changes', detail: '2 turns' },
-  { id: 'turn-2', label: 'Turn 2', detail: '2:14 PM', revertible: true },
-  { id: 'turn-1', label: 'Turn 1', detail: '2:02 PM', revertible: true }
-]
-
-const lockfile: ChangedFileView = {
-  path: 'pnpm-lock.yaml',
-  change: 'modified',
-  additions: 1840,
-  deletions: 312,
-  hunks: [],
-  tooLarge: true
-}
-
-export const filesByScope: Record<string, ChangedFileView[]> = {
-  all: [...manyFiles, lockfile],
-  'turn-2': [editedFile, createdFile, lockfile],
-  'turn-1': manyFiles.slice(2)
-}
-
-export const workspacePatch = (before: string, after: string) => `--- a/same.txt\n+++ b/same.txt\n@@ -1 +1 @@\n-${before}\n+${after}\n`
+export const workspacePatch = (before: string, after: string) =>
+  `--- a/same.txt\n+++ b/same.txt\n@@ -1 +1 @@\n-${before}\n+${after}\n`
 
 /** Current uncommitted changes in a workspace (D-43): every layer and preview limit once. */
 export const workspaceFiles: ChangedFileView[] = [

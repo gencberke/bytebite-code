@@ -55,18 +55,12 @@ type ComposerProps = {
   onChooseSlashItem?: (item: SlashItemView) => void
   skills?: SkillPillView[]
   onRemoveSkill?: (id: string) => void
-  locationControls?: ReactNode
   /**
-   * Where the location and run controls sit: on their own row under the bar (default), or in a
-   * foot row inside the bar, after Attach and before Send, with the draft across the bar's full
-   * width above it (`foot`).
+   * The controls on one track in the foot row, after Attach and before Send: the work mode and
+   * the model (`CardComposer` arranges them). The draft spans the bar's full width above the row.
    */
-  controlsPlacement?: 'below' | 'foot'
+  locationControls?: ReactNode
   placeholder?: string
-  /** Runtime and interaction modes, before the model controls. */
-  leadingControls?: ReactNode
-  /** Model, effort and context controls. */
-  trailingControls?: ReactNode
   onSend: (mode: SendMode, modifiedEnter?: boolean) => void
   onStop: () => void
   /**
@@ -87,7 +81,7 @@ function messageHint(turn: ComposerTurnState, mode: SendMode, slashMenu?: SlashM
 }
 
 /**
- * The message bar and the location and run controls beneath it.
+ * The message bar: the draft across its top, and a foot row with Attach, the controls and Send.
  * Enter sends, Shift+Enter breaks the line, Mod+Enter sends the alternate way, Esc stops.
  */
 export function Composer({
@@ -112,10 +106,7 @@ export function Composer({
   skills = [],
   onRemoveSkill,
   locationControls,
-  controlsPlacement = 'below',
   placeholder,
-  leadingControls,
-  trailingControls,
   onSend,
   onStop,
   editing,
@@ -314,9 +305,8 @@ export function Composer({
   const startNewSession = readOnly && onStartNewSession
   const restore = readOnly && onRestore
   const hasLocation = Boolean(locationControls || startNewSession || restore)
-  const hasRunControls = Boolean(leadingControls || trailingControls)
   const controlsRow = useRef<HTMLDivElement>(null)
-  const compact = useCompactRow(controlsRow, `${hasLocation}-${hasRunControls}-${controlsPlacement}`)
+  const compact = useCompactRow(controlsRow, String(hasLocation))
 
   const attach = onAttach ? (
     <IconButton
@@ -417,57 +407,31 @@ export function Composer({
       onStop={onStop}
     />
   )
-  const controls =
-    hasLocation || hasRunControls ? (
-      <div
-        ref={controlsRow}
-        data-slot="composer-controls"
-        data-compact={compact || undefined}
-        className={cn(
-          'flex min-w-0 justify-between gap-2 data-compact:flex-wrap',
-          controlsPlacement === 'below' && 'items-start px-1.5',
-          // In the foot they fill the row up to Send.
-          controlsPlacement === 'foot' && 'flex-1 items-center'
-        )}
-      >
-        {hasLocation ? (
-          <div data-slot="composer-location" className="composer-track">
-            {locationControls}
-            {startNewSession ? (
-              <Button variant="ghost" onClick={onStartNewSession}>
-                <ComposeEditSquareIcon />
-                <span>New session</span>
-              </Button>
-            ) : null}
-            {restore ? (
-              <Button variant="ghost" onClick={onRestore}>
-                <ArchiveIcon />
-                <span>Restore</span>
-              </Button>
-            ) : null}
-          </div>
+  const controls = hasLocation ? (
+    <div
+      ref={controlsRow}
+      data-slot="composer-controls"
+      data-compact={compact || undefined}
+      // They fill the foot row up to Send.
+      className="flex min-w-0 flex-1 items-center justify-between gap-2 data-compact:flex-wrap"
+    >
+      <div data-slot="composer-location" className="composer-track">
+        {locationControls}
+        {startNewSession ? (
+          <Button variant="ghost" onClick={onStartNewSession}>
+            <ComposeEditSquareIcon />
+            <span>New session</span>
+          </Button>
         ) : null}
-        {hasRunControls ? (
-          // How the agent works (access, Plan) and what runs it (model with its harness, context) are
-          // separate tracks, so the model chip never reads as part of the access choice.
-          <div
-            data-slot="composer-run-controls"
-            className="ml-auto flex shrink-0 items-start gap-1 [[data-compact]_&]:min-w-0 [[data-compact]_&]:shrink [[data-compact]_&]:flex-wrap [[data-compact]_&]:justify-end"
-          >
-            {leadingControls ? (
-              <div data-slot="composer-work-modes" className="composer-track">
-                {leadingControls}
-              </div>
-            ) : null}
-            {trailingControls ? (
-              <div data-slot="composer-model" className="composer-track">
-                {trailingControls}
-              </div>
-            ) : null}
-          </div>
+        {restore ? (
+          <Button variant="ghost" onClick={onRestore}>
+            <ArchiveIcon />
+            <span>Restore</span>
+          </Button>
         ) : null}
       </div>
-    ) : null
+    </div>
+  ) : null
 
   return (
     <div data-slot="composer" className={cn('flex min-w-0 flex-col gap-1.5', className)}>
@@ -487,24 +451,13 @@ export function Composer({
             onRetry={slashMenu.onRetry}
           />
         ) : null}
-        {controlsPlacement === 'foot' ? (
-          <>
-            {draftColumn}
-            <div data-slot="composer-foot" className="flex min-w-0 items-center gap-2">
-              {attach}
-              {controls}
-              {send}
-            </div>
-          </>
-        ) : (
-          <div className="flex min-w-0 items-end gap-2">
-            {attach}
-            {draftColumn}
-            {send}
-          </div>
-        )}
+        {draftColumn}
+        <div data-slot="composer-foot" className="flex min-w-0 items-center gap-2">
+          {attach}
+          {controls}
+          {send}
+        </div>
       </div>
-      {controlsPlacement === 'below' ? controls : null}
     </div>
   )
 }

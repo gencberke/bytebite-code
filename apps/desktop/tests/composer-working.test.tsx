@@ -40,8 +40,6 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
     const React = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { Composer } = await import('../src/components/composer/composer')
-    const { ComposerLocation } = await import('../src/components/composer/composer-location')
-    const { ContextUsageRing } = await import('../src/components/composer/context-usage-ring')
     const { TooltipProvider } = await import('../src/components/ui/tooltip')
     const { isMacPlatform } = await import('../src/lib/platform-keys')
 
@@ -85,39 +83,26 @@ test('the working composer keeps Stop in the send slot and submits drafts by key
       assert.equal(container.querySelector('button[aria-label="Queue"]') === null, true, 'no Queue button')
 
       await render({
+        // As `CardComposer` passes them: the work mode, then the model, on one track.
         locationControls: (
-          <ComposerLocation
-            workspace="/work/agent"
-            projectName="Agent project"
-            checkout={{ label: 'feat/composer', isWorktree: false, detached: false }}
-          />
-        ),
-        leadingControls: <button>Permissions</button>,
-        trailingControls: (
           <>
+            <button>Permissions</button>
             <button>Current model</button>
-            <ContextUsageRing usage={{ usedLabel: '425', windowLabel: '1,000', fraction: 0.425 }} showPercentage />
           </>
         ),
         placeholder: 'Ask the selected provider',
         onAttach: () => events.push('attach')
       })
       const bar = container.querySelector('[data-slot="composer-bar"]')!
-      const location = container.querySelector('[data-slot="composer-location"]')!
-      const run = container.querySelector('[data-slot="composer-run-controls"]')!
-      assert.equal(location.querySelector('[data-slot="composer-project"]')?.textContent, 'Agent project')
-      assert.equal(location.querySelector('[data-slot="composer-project"]')?.getAttribute('title'), '/work/agent')
-      assert.equal(location.querySelector('[data-slot="composer-checkout"]')?.textContent, 'feat/composer')
-      assert.equal(
-        location.querySelector('[data-slot="composer-checkout"]')?.getAttribute('title'),
-        'Branch · feat/composer'
-      )
+      // The card (GEN-290): the draft across the top, then one foot row inside the bar with Attach,
+      // the controls and Stop, in that order; nothing sits under the bar.
+      const foot = bar.querySelector('[data-slot="composer-foot"]')!
       assert.deepEqual(
-        [...run.querySelectorAll('button')].map((button) => button.textContent),
-        ['Permissions', 'Current model', '43%']
+        [...foot.querySelectorAll('button')].map((button) => button.getAttribute('aria-label') ?? button.textContent),
+        ['Attach file', 'Permissions', 'Current model', 'Stop the agent']
       )
-      // Access sits in its own track, apart from the model.
-      assert.equal(run.querySelector('[data-slot="composer-work-modes"]')?.textContent, 'Permissions')
+      assert.equal(bar.querySelector('[data-slot="composer-draft"]')?.nextElementSibling, foot)
+      assert.equal(bar.nextElementSibling, null, 'nothing under the bar')
       const field = bar.querySelector('textarea')
       assert.equal(field?.placeholder, 'Ask the selected provider')
       const attach = bar.querySelector<HTMLButtonElement>('button[aria-label="Attach file"]')
