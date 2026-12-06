@@ -80,31 +80,40 @@ fn pid_written(path: &Path) -> bool {
     std::fs::read_to_string(path).is_ok_and(|text| text.trim().parse::<u32>().is_ok())
 }
 
-/// Alone the fixture is ready in about a second; the deadline only has to
-/// outlast a machine busy with parallel builds, which once took over 10 s.
-async fn wait(mut condition: impl FnMut() -> bool) {
-    timeout(Duration::from_secs(30), async {
-        while !condition() {
-            sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("admission fixture deadline");
+/// A missed deadline names the waiting line, since several waits share it.
+#[track_caller]
+fn wait(mut condition: impl FnMut() -> bool) -> impl std::future::Future<Output = ()> {
+    let caller = std::panic::Location::caller();
+    async move {
+        timeout(Duration::from_secs(10), async {
+            while !condition() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("admission fixture deadline at {caller}"));
+    }
 }
 
 async fn ready(engine: &Engine) {
     engine.start_provider_checks();
+    draft_ready(engine).await;
+    // The usage-limits read that follows the check owns a runtime until it settles.
+    wait(|| {
+        let limits = engine.subscribe().snapshot.usage_limits;
+        !limits.is_empty() && limits.iter().all(|limits| !limits.reading)
+    })
+    .await;
+}
+
+/// A started Session leaves a new draft that checks its provider again, and
+/// sending waits for that check, as the composer does.
+async fn draft_ready(engine: &Engine) {
     wait(|| {
         engine
             .snapshot()
             .draft
             .is_some_and(|setup| !setup.checking && setup.selection.is_some())
-    })
-    .await;
-    // The usage-limits read that follows the check owns a runtime until it settles.
-    wait(|| {
-        let limits = engine.subscribe().snapshot.usage_limits;
-        !limits.is_empty() && limits.iter().all(|limits| !limits.reading)
     })
     .await;
 }
@@ -1527,6 +1536,7 @@ async fn codex_titles_use_a_dedicated_read_only_request_and_keep_fallback_on_inv
     })
     .await;
     std::fs::write(control.join("invalid-title"), "").unwrap();
+    draft_ready(&engine).await;
     let original = "Ş".repeat(80);
     let second = engine.dispatch(Command::StartSession {
         command_id: "invalid-title".into(),
