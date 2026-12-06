@@ -15,6 +15,7 @@ link for who is working, what is next and what waits for acceptance.
 | [Hardening the assembled M1 app before M2](structure-revision.md) | Technical sizing, release measurements, review record and ownership boundaries ([GEN-62](https://linear.app/gencberke/issue/GEN-62), [GEN-187](https://linear.app/gencberke/issue/GEN-187)). |
 | [Release 0.1.0 as ByteBite Code](release-0.1.0.md) | Cleanup record, rename decisions and contract for the signed package ([GEN-28](https://linear.app/gencberke/issue/GEN-28)). |
 | [One-session work consolidated before M2](pre-m2-chat-runtime-panel.md) | Runtime lifetime, calmer timeline, independent Sessions and tabbed Files panel ([GEN-245](https://linear.app/gencberke/issue/GEN-245), D-62). |
+| [The agent endpoint](agent-endpoint.md) | One local MCP endpoint, the Session credential, five tools and per-provider injection ([GEN-300](https://linear.app/gencberke/issue/GEN-300)). |
 | [ByteBite's ASCII identity](ascii-character-family.md) | The ocean scene, character family, decorated surfaces and icon ([GEN-271](https://linear.app/gencberke/issue/GEN-271)). |
 
 Archived plans (engine checks, Claude engine, M1 investigations, UI system
