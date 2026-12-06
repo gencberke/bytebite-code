@@ -392,7 +392,7 @@ pub struct SessionSummary {
     /// GEN-72: present while the latest Turn has a limit failure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub limit: Option<SessionLimit>,
+    pub limit: Option<Box<SessionLimit>>,
 }
 
 impl ModelSelection {
@@ -436,11 +436,13 @@ impl Session {
             limit: turn
                 .limit
                 .filter(|_| turn.status == TurnStatus::Failed)
-                .map(|limit| SessionLimit {
-                    turn_id: turn.id.clone(),
-                    resets_at_ms: limit.resets_at_ms,
-                    auto_resume_at_ms: None,
-                    obstacle: None,
+                .map(|limit| {
+                    Box::new(SessionLimit {
+                        turn_id: turn.id.clone(),
+                        resets_at_ms: limit.resets_at_ms,
+                        auto_resume_at_ms: None,
+                        obstacle: None,
+                    })
                 }),
             latest_turn_status: turn.status,
             latest_turn_preview: None,

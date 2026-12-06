@@ -8,7 +8,8 @@
 //! Set `SPHYRNA_ANTIGRAVITY_SCENARIO` to what a prompt does: `text`,
 //! `fragmented`, `progress`, `approval`, `approval-number-id`, `command`,
 //! `question`, `question-interaction`, `stop-command`, `stop-exit-on-cancel`,
-//! `exit-without-result`, `malformed`, `oversized`, `prompt-error` or `silent`. `question` asks as
+//! `exit-without-result`, `malformed`, `oversized`, `prompt-error`, `silent` or
+//! `quota` (the first prompt ends with `refusal`, as a used-up quota does). `question` asks as
 //! Antigravity 1.5.20 does: a form elicitation when the client offered to
 //! answer forms, else as text in the chat. `question-interaction` asks through
 //! the permission method, as older runtimes are read to do. Launch scenarios: `old-protocol`,
@@ -242,6 +243,9 @@ impl Peer {
     fn prompt(&mut self, id: &Value) {
         self.prompts += 1;
         match self.scenario.as_str() {
+            // GEN-72: the first prompt ends as the agent ends a used-up quota;
+            // later prompts answer like `text`.
+            "quota" if self.prompts == 1 => self.end(id, "refusal"),
             "fragmented" => {
                 // One frame across several writes, then two frames in one write.
                 let first = format!(

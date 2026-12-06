@@ -1033,6 +1033,7 @@ async fn read_turn(
     let mut streams = stream::Streams::default();
     let mut usage = turn_progress::Usage::new(context_windows.clone(), &selection.model);
     let mut tasks = turn_progress::Tasks::default();
+    let mut limits = usage_limits::LimitWatch::default();
     let mut tools: HashMap<String, (String, String, Option<ToolAction>)> = HashMap::new();
     let startup_deadline = Instant::now() + Duration::from_secs(15);
     // A descendant can keep Claude's output open after Claude itself exits, so
@@ -1180,6 +1181,7 @@ async fn read_turn(
                 }
                 // Account-wide usage, independent of this Turn's verification.
                 if kind == usage_limits::EVENT_TYPE {
+                    limits.event(&frame);
                     if let Some(update) = usage_limits::update(&frame) {
                         let _ = events.send(update);
                     }
@@ -1249,7 +1251,7 @@ async fn read_turn(
                         Outcome::Failed {
                             message: prompt_result::failure_message(&frame),
                             detail: None,
-                            limit: None,
+                            limit: limits.limit(&frame, now_ms()),
                         }
                     };
                     let answered = streams.final_root_reply_delivered();
@@ -1509,11 +1511,14 @@ async fn read_turn(
                     }
                     "stream_event" => streams.ingest(&frame, events)?,
                     "assistant" => {
+                        let root = turn_progress::root(&frame);
+                        if root {
+                            limits.assistant(&frame);
+                        }
                         let content = frame["message"]["content"]
                             .as_array()
                             .ok_or("Claude assistant missing content")?;
                         let references = streams.snapshot_references(&frame)?;
-                        let root = turn_progress::root(&frame);
                         if root && let Some(event) = usage.assistant(&frame["message"]) {
                             let _ = events.send(event);
                         }
@@ -1680,6 +1685,14 @@ async fn read_turn(
             }
         }
     }
+}
+
+/// Wall-clock milliseconds, for a reset a result words as a delay (GEN-72).
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as f64
 }
 
 #[cfg(test)]

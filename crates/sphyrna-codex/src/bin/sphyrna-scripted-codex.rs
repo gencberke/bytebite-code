@@ -1397,6 +1397,29 @@ async fn main() {
                         }
                         continue;
                     }
+                    // GEN-72: the first Turn stops at the account's usage limit. `usage-limit`
+                    // reports the full window's reset (`limit-reset-seconds` from now, else an
+                    // hour); `usage-limit-no-reset` reports none. Later Turns run as `ordinary`.
+                    if scenario.starts_with("usage-limit") && !dir.join("limit-spent").exists() {
+                        std::fs::write(dir.join("limit-spent"),b"").unwrap();
+                        if scenario=="usage-limit" {
+                            let seconds=std::fs::read_to_string(dir.join("limit-reset-seconds")).ok().and_then(|text|text.trim().parse::<u64>().ok()).unwrap_or(3600);
+                            let reset=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()+seconds;
+                            notify("account/rateLimits/updated",json!({"rateLimits":{"limitId":"codex","planType":"plus",
+                                "primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":reset},
+                                "secondary":{"usedPercent":61,"windowDurationMins":10080,"resetsAt":reset+86400}}})).await;
+                        }
+                        let error=json!({"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded","additionalDetails":"You've hit your usage limit. Try again later."});
+                        notify("error",json!({"threadId":thread,"turnId":turn,"willRetry":false,"error":error})).await;
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"failed","error":error,"items":[]}})).await;
+                        thread_state.active=false;journal(&dir,"terminal",json!("usage-limit"));
+                        continue;
+                    }
+                    // A rate limit the provider retries is not a usage limit.
+                    if scenario=="rate-limit-retry" && !dir.join("retry-sent").exists() {
+                        std::fs::write(dir.join("retry-sent"),b"").unwrap();
+                        notify("error",json!({"threadId":thread,"turnId":turn,"willRetry":true,"error":{"message":"Reconnecting... 1/5","codexErrorInfo":"usageLimitExceeded","additionalDetails":null}})).await;
+                    }
                     // The provider reports its own Turn failure; the streamed message stays unfinished.
                     if scenario=="reported-failure" {
                         if dir.join("continue").exists() {
@@ -1414,7 +1437,7 @@ async fn main() {
                         }
                         continue;
                     }
-                    let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"setup"|"running"|"closed-input"|"continuation-detached"|"older-version"|"newer-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
+                    let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"usage-limit"|"usage-limit-no-reset"|"rate-limit-retry"|"setup"|"running"|"closed-input"|"continuation-detached"|"older-version"|"newer-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
                     if requires_approval && !thread_state.approval_sent {
                         if approval_kind=="fileChange" {notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&thread_state.workspace,"inProgress")})).await;}
                         let mut params=json!({"threadId":thread,"turnId":turn,"itemId":if approval_kind=="fileChange"{"approval-work"}else{"work"},"startedAtMs":0,"reason":"Access requires a provider-native decision"});

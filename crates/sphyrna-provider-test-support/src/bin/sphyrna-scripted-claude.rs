@@ -17,7 +17,9 @@
 //! task notification's and another prompt's, `foreign-session` reports another
 //! conversation, and `stop-success` completes as Stop arrives (touch
 //! `omit-terminal-reason` for a result that does not confirm completion).
-//! The received prompt uuid is saved as `prompt-uuid`.
+//! The received prompt uuid is saved as `prompt-uuid`. `usage-limit` and
+//! `usage-limit-no-reset` stop the first prompt at a rejected window (its reset
+//! is `limit-reset-seconds` from now, else an hour); `overloaded` fails with 529.
 //! `SPHYRNA_CLAUDE_CONTROL_DIR` names an existing disposable directory. Touch
 //! `withdraw` then `complete` for request cancellation, or `terminal` after an
 //! interrupt receipt, to release those stages. A late withdrawn answer creates
@@ -50,6 +52,12 @@ static STREAM_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Scenario {
     Text,
+    /// GEN-72: the first prompt stops at a rejected five-hour window; later prompts answer as `text`.
+    UsageLimit,
+    /// GEN-72: as `usage-limit`, without a reset time.
+    UsageLimitNoReset,
+    /// GEN-72: an overloaded API (529) is not a usage limit.
+    Overloaded,
     Approval,
     ApprovalCancel,
     McpApproval,
@@ -96,6 +104,9 @@ impl Scenario {
     fn from_env() -> Result<Self, String> {
         match env::var("SPHYRNA_CLAUDE_SCENARIO").as_deref() {
             Ok("text") => Ok(Self::Text),
+            Ok("usage-limit") => Ok(Self::UsageLimit),
+            Ok("usage-limit-no-reset") => Ok(Self::UsageLimitNoReset),
+            Ok("overloaded") => Ok(Self::Overloaded),
             Ok("approval") => Ok(Self::Approval),
             Ok("approval-cancel") => Ok(Self::ApprovalCancel),
             Ok("mcp-approval") => Ok(Self::McpApproval),
@@ -765,7 +776,49 @@ impl Peer {
             return Ok(true);
         }
         match self.scenario {
-            Scenario::Text | Scenario::Resume | Scenario::BadAuth | Scenario::CatalogFailure => {
+            Scenario::UsageLimit | Scenario::UsageLimitNoReset
+                if !self.directory.join("limit-spent").exists() =>
+            {
+                fs::write(self.directory.join("limit-spent"), "").map_err(|e| e.to_string())?;
+                let mut info = json!({"status":"rejected","rateLimitType":"five_hour",
+                    "utilization":1.0,"unifiedWindows":{"five_hour":{"utilization":1.0}}});
+                if self.scenario == Scenario::UsageLimit {
+                    let seconds = fs::read_to_string(self.directory.join("limit-reset-seconds"))
+                        .ok()
+                        .and_then(|text| text.trim().parse::<u64>().ok())
+                        .unwrap_or(3600);
+                    let reset = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_err(|e| e.to_string())?
+                        .as_secs()
+                        + seconds;
+                    info["resetsAt"] = json!(reset);
+                    info["unifiedWindows"]["five_hour"]["resetsAt"] = json!(reset);
+                }
+                send(
+                    json!({"type":"rate_limit_event","session_id":self.session,"rate_limit_info":info}),
+                )?;
+                send(
+                    json!({"type":"result","subtype":"success","uuid":RESULT,"session_id":self.session,
+                    "is_error":true,"terminal_reason":"api_error","api_error_status":429,
+                    "num_turns":1,"result":"API Error: 429 You've hit your limit"}),
+                )?;
+                self.finished = true;
+            }
+            Scenario::Overloaded => {
+                send(
+                    json!({"type":"result","subtype":"success","uuid":RESULT,"session_id":self.session,
+                    "is_error":true,"terminal_reason":"api_error","api_error_status":529,
+                    "num_turns":1,"result":"API Error: 529 Overloaded"}),
+                )?;
+                self.finished = true;
+            }
+            Scenario::Text
+            | Scenario::Resume
+            | Scenario::BadAuth
+            | Scenario::CatalogFailure
+            | Scenario::UsageLimit
+            | Scenario::UsageLimitNoReset => {
                 text_start(&self.session)?;
                 finish_text(&self.session, &self.options.model)?;
                 if self.directory.join("idle-output").exists() {

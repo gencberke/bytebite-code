@@ -249,7 +249,12 @@ async fn wait(mut ready: impl FnMut() -> bool) {
 }
 
 fn limit(engine: &Engine, session: &str) -> Option<SessionLimit> {
-    engine.read_session_control(session).unwrap().summary.limit
+    engine
+        .read_session_control(session)
+        .unwrap()
+        .summary
+        .limit
+        .map(|limit| *limit)
 }
 
 fn turns(engine: &Engine, session: &str) -> Vec<Turn> {
@@ -308,7 +313,7 @@ async fn manual_resume_continues_once_on_the_same_conversation_and_releases_the_
     assert_eq!(limited.limit, Some(TurnLimit { resets_at_ms: None }));
     let control = engine.read_session_control(&session).unwrap();
     assert_eq!(
-        control.summary.limit,
+        control.summary.limit.map(|limit| *limit),
         Some(SessionLimit {
             turn_id: turn.clone(),
             resets_at_ms: None,

@@ -849,6 +849,25 @@ async fn a_prompt_the_agent_refuses_fails_with_its_message() {
 }
 
 #[tokio::test]
+async fn a_refusal_is_a_used_up_quota_without_a_reset() {
+    let fixture = Fixture::new("quota");
+    let (_controls, events, task) = fixture.start();
+    let (events, result) = finish(events, task).await;
+    assert_eq!(result, Ok(()));
+    let Some(Outcome::Failed { message, limit, .. }) = outcome(&events) else {
+        panic!("expected a limited Turn, got {:?}", outcome(&events));
+    };
+    assert_eq!(
+        message,
+        "You have reached your Antigravity quota for this period."
+    );
+    assert_eq!(
+        *limit,
+        Some(sphyrna_contracts::TurnLimit { resets_at_ms: None })
+    );
+}
+
+#[tokio::test]
 async fn a_turn_with_no_output_says_so() {
     let fixture = Fixture::new("silent");
     let (_controls, events, task) = fixture.start();

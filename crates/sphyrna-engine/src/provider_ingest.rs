@@ -651,12 +651,12 @@ impl Engine {
                     summary.queue = sphyrna_queue::hold_waiting(&summary.queue, reason);
                 }
                 summary.limit = turn.limit.filter(|_| turn.status == TurnStatus::Failed).map(|limit| {
-                    state.settled_limit(
+                    Box::new(state.settled_limit(
                         &turn.id,
                         limit,
                         turn.settled_at_ms.unwrap_or_else(now),
                         stopped_by_user,
-                    )
+                    ))
                 });
                 summary.latest_turn_status = turn.status;
                 summary.steerable_turn_id = None;

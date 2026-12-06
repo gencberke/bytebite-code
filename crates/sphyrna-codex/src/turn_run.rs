@@ -118,6 +118,7 @@ pub(crate) async fn drive(
         items: HashMap::new(),
         control_error: None,
         stop_deadline: None,
+        limit_message: None,
     };
     let mut run = TurnLoop {
         runtime,

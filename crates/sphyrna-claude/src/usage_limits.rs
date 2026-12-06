@@ -1,7 +1,9 @@
 //! Claude Code plan usage limits: the `get_usage` control request and the
 //! streamed `rate_limit_event`, mapped as T3 Code maps them.
 use super::*;
-use sphyrna_contracts::{UsageLimitsReport, UsageLimitsUnavailable, UsageWindow, UsageWindowKind};
+use sphyrna_contracts::{
+    TurnLimit, UsageLimitsReport, UsageLimitsUnavailable, UsageWindow, UsageWindowKind,
+};
 
 pub(crate) const EVENT_TYPE: &str = "rate_limit_event";
 const REQUEST_ID: &str = "sphyrna:usage";
@@ -187,6 +189,131 @@ pub(crate) fn update(frame: &Value) -> Option<ProviderEvent> {
     })
 }
 
+/// What one Turn has seen of a usage limit (GEN-72), read as T3 Code reads it:
+/// rejected windows from `rate_limit_event` and rate-limited assistant replies.
+#[derive(Default)]
+pub(crate) struct LimitWatch {
+    /// Each rejected window and its reset, epoch milliseconds when reported.
+    rejected: std::collections::BTreeMap<String, Option<f64>>,
+    /// The latest assistant reply's rate limit: its window and reset when it named them.
+    assistant: Option<(Option<String>, Option<f64>)>,
+    sign_in_failed: bool,
+}
+
+fn overage_allowed(info: &Value) -> bool {
+    matches!(
+        info["overageStatus"].as_str(),
+        Some("allowed" | "allowed_warning")
+    ) || info["isUsingOverage"] == true
+        || info["overageInUse"] == true
+}
+
+fn reset_ms(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .map(|seconds| seconds * 1000.0)
+        .filter(|ms| ms.is_finite() && *ms > 0.0 && *ms < 8.64e15)
+}
+
+impl LimitWatch {
+    pub(crate) fn event(&mut self, frame: &Value) {
+        let info = &frame["rate_limit_info"];
+        let window = info["rateLimitType"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_owned();
+        if info["status"] == "rejected" && !overage_allowed(info) {
+            self.rejected.insert(window, reset_ms(&info["resetsAt"]));
+        } else if matches!(info["status"].as_str(), Some("allowed" | "allowed_warning"))
+            || overage_allowed(info)
+        {
+            self.rejected.remove(&window);
+        }
+    }
+
+    pub(crate) fn assistant(&mut self, frame: &Value) {
+        if frame["error"] == "authentication_failed" {
+            self.sign_in_failed = true;
+        }
+        self.assistant = (frame["error"] == "rate_limit").then(|| {
+            let info = &frame["api_error_params"]["rate_limit_info"];
+            if info["status"] == "rejected" && !overage_allowed(info) {
+                (
+                    Some(
+                        info["rateLimitType"]
+                            .as_str()
+                            .unwrap_or("unknown")
+                            .to_owned(),
+                    ),
+                    reset_ms(&info["resetsAt"]),
+                )
+            } else {
+                (None, None)
+            }
+        });
+    }
+
+    /// The limit of a failed result, if the Turn stopped at one. `received_at_ms`
+    /// dates a gateway's "(reset after …)" text.
+    pub(crate) fn limit(&self, result: &Value, received_at_ms: f64) -> Option<TurnLimit> {
+        let status = result["api_error_status"].as_u64();
+        let success = result["subtype"] == "success";
+        let reason = result["terminal_reason"].as_str();
+        let text = result["result"].as_str().unwrap_or("");
+        let seen = !self.rejected.is_empty() || self.assistant.is_some();
+        let limited = !self.sign_in_failed
+            && seen
+            && (!success || status.is_none_or(|status| status == 429))
+            && reason.is_none_or(|reason| matches!(reason, "api_error" | "blocking_limit"));
+        // A gateway in front of an API key words its 429 and reset in the text.
+        let gateway = (success
+            && result["is_error"] == true
+            && reason == Some("api_error")
+            && ((status == Some(503)
+                && text.contains("[429]")
+                && text.contains("rate_limit_error"))
+                || (status == Some(429) && text.starts_with("API Error:"))))
+        .then(|| reset_after(text).map(|delay| received_at_ms + delay))
+        .flatten();
+        let api_limit = success && status == Some(429);
+        if !limited && !api_limit && gateway.is_none() {
+            return None;
+        }
+        let mut resets: Vec<Option<f64>> = self.rejected.values().copied().collect();
+        if let Some((Some(window), reset)) = &self.assistant
+            && !self.rejected.contains_key(window)
+        {
+            resets.push(*reset);
+        }
+        let windows = (!resets.is_empty())
+            .then(|| resets.into_iter().collect::<Option<Vec<_>>>())
+            .flatten()
+            .and_then(|resets| resets.into_iter().reduce(f64::max));
+        Some(TurnLimit {
+            resets_at_ms: windows.or(gateway),
+        })
+    }
+}
+
+/// The delay in "(reset after 1h 2m 3s)", in milliseconds.
+fn reset_after(text: &str) -> Option<f64> {
+    let start = text.find("(reset after ")? + "(reset after ".len();
+    let inner = &text[start..start + text[start..].find(')')?];
+    let mut seconds = 0.0;
+    for part in inner.split_whitespace() {
+        let (number, unit) = part.split_at(part.find(|c: char| !c.is_ascii_digit())?);
+        let number: f64 = number.parse().ok()?;
+        seconds += number
+            * match unit {
+                "h" => 3600.0,
+                "m" => 60.0,
+                "s" => 1.0,
+                _ => return None,
+            };
+    }
+    (seconds > 0.0).then_some(seconds * 1000.0)
+}
+
 fn slug(name: &str) -> String {
     let mut slug = String::new();
     for character in name.chars() {
@@ -210,5 +337,103 @@ fn clamp_percent(value: f64) -> f64 {
         value.clamp(0.0, 100.0)
     } else {
         0.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn rejected(window: &str, resets_at: Value) -> Value {
+        json!({"type":"rate_limit_event","rate_limit_info":{
+            "status":"rejected","rateLimitType":window,"resetsAt":resets_at}})
+    }
+
+    fn api_error(status: u64, text: &str) -> Value {
+        json!({"type":"result","subtype":"success","is_error":true,
+            "terminal_reason":"api_error","api_error_status":status,"result":text})
+    }
+
+    #[test]
+    fn rejected_windows_give_the_latest_reset_when_each_reports_one() {
+        let mut watch = LimitWatch::default();
+        watch.event(&rejected("five_hour", json!(1_700_000_000)));
+        watch.event(&rejected("seven_day", json!(1_700_100_000)));
+        let result = api_error(429, "API Error: 429");
+        assert_eq!(
+            watch.limit(&result, 0.0),
+            Some(TurnLimit {
+                resets_at_ms: Some(1_700_100_000_000.0)
+            })
+        );
+        watch.event(&rejected("opus", Value::Null));
+        assert_eq!(
+            watch.limit(&result, 0.0),
+            Some(TurnLimit { resets_at_ms: None })
+        );
+    }
+
+    #[test]
+    fn allowed_overage_and_a_cleared_window_are_not_limits() {
+        let mut watch = LimitWatch::default();
+        watch.event(
+            &json!({"rate_limit_info":{"status":"rejected","rateLimitType":"five_hour",
+            "resetsAt":1,"overageStatus":"allowed"}}),
+        );
+        let failure = json!({"type":"result","subtype":"error_during_execution","is_error":true});
+        assert_eq!(watch.limit(&failure, 0.0), None);
+        watch.event(&rejected("five_hour", json!(1)));
+        watch.event(&json!({"rate_limit_info":{"status":"allowed","rateLimitType":"five_hour"}}));
+        assert_eq!(watch.limit(&failure, 0.0), None);
+    }
+
+    #[test]
+    fn a_rate_limited_reply_counts_unless_the_sign_in_failed() {
+        let mut watch = LimitWatch::default();
+        watch.assistant(&json!({"type":"assistant","error":"rate_limit",
+            "api_error_params":{"rate_limit_info":{"status":"rejected",
+                "rateLimitType":"five_hour","resetsAt":1_700_000_000}}}));
+        let failure = json!({"type":"result","subtype":"success","is_error":true,
+            "terminal_reason":"blocking_limit"});
+        assert_eq!(
+            watch.limit(&failure, 0.0),
+            Some(TurnLimit {
+                resets_at_ms: Some(1_700_000_000_000.0)
+            })
+        );
+        watch.assistant(&json!({"type":"assistant","error":"authentication_failed"}));
+        assert_eq!(watch.limit(&failure, 0.0), None);
+    }
+
+    #[test]
+    fn overload_context_and_other_errors_are_not_limits() {
+        let watch = LimitWatch::default();
+        assert_eq!(
+            watch.limit(&api_error(529, "API Error: 529 overloaded"), 0.0),
+            None
+        );
+        let context = json!({"type":"result","subtype":"success","is_error":true,
+            "terminal_reason":"prompt_too_long"});
+        assert_eq!(watch.limit(&context, 0.0), None);
+        let mut seen = LimitWatch::default();
+        seen.event(&rejected("five_hour", json!(1)));
+        // A non-limit API status in a success envelope is not this limit.
+        assert_eq!(seen.limit(&api_error(500, "API Error: 500"), 0.0), None);
+    }
+
+    #[test]
+    fn a_gateway_429_resets_after_its_stated_delay() {
+        let watch = LimitWatch::default();
+        let result = api_error(
+            429,
+            "API Error: 429 {\"type\":\"error\"} (reset after 1h 2m 3s)",
+        );
+        assert_eq!(
+            watch.limit(&result, 1_000.0),
+            Some(TurnLimit {
+                resets_at_ms: Some(1_000.0 + 3_723_000.0)
+            })
+        );
     }
 }

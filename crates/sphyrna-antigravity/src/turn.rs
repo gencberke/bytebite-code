@@ -490,6 +490,16 @@ impl Turn<'_> {
             return Ok(Outcome::Interrupted.into());
         }
         self.streams.finish(self.events);
+        // The agent reports an exhausted quota only as a refusal, as T3 Code
+        // reads it. The protocol carries no reset, so Resume stays manual (GEN-72).
+        if reason == "refusal" {
+            return Ok(Outcome::Failed {
+                message: "You have reached your Antigravity quota for this period.".into(),
+                detail: None,
+                limit: Some(sphyrna_contracts::TurnLimit::default()),
+            }
+            .into());
+        }
         let notice = match reason {
             "end_turn" if self.produced => None,
             "end_turn" => Some("Antigravity completed without a reply.".to_owned()),
@@ -497,7 +507,6 @@ impl Turn<'_> {
             "max_turn_requests" => {
                 Some("Antigravity stopped at its limit of model requests for one Turn.".to_owned())
             }
-            "refusal" => Some("Antigravity declined to continue.".to_owned()),
             other => Some(format!("Antigravity stopped: {other}")),
         };
         if let Some(text) = notice {

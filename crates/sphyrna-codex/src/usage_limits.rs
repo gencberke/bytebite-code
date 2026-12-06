@@ -121,6 +121,52 @@ pub(crate) fn update(params: &Value) -> Option<ProviderEvent> {
         .then_some(ProviderEvent::UsageLimitsUpdated { plan, windows })
 }
 
+/// Keep the latest `codex` bucket a runtime reported: a sparse update replaces
+/// only the parts it carries (GEN-72).
+pub(crate) fn merge_snapshot(known: &mut Value, params: &Value) {
+    let update = &params["rateLimits"];
+    if !is_codex(update) {
+        return;
+    }
+    if !known.is_object() {
+        *known = json!({});
+    }
+    for (key, value) in update.as_object().into_iter().flatten() {
+        if !value.is_null() {
+            known[key] = value.clone();
+        }
+    }
+}
+
+/// Whether Codex's error kind names an exhausted allowance, as T3 Code reads
+/// it: a usage or rate limit, or retries given up on HTTP 429.
+pub(crate) fn is_limit_error(info: &Value) -> bool {
+    matches!(
+        info.as_str(),
+        Some("usageLimitExceeded" | "rateLimitExceeded")
+    ) || info["responseTooManyFailedAttempts"]["httpStatusCode"].as_u64() == Some(429)
+}
+
+/// The reset of an exhausted allowance: among the snapshot's windows at 100%,
+/// the latest reset when every one of them reports one. Codex's limit error
+/// carries none, so T3 Code reads it here.
+pub(crate) fn exhausted_reset(snapshot: &Value) -> Option<f64> {
+    let plan = plan(snapshot, None);
+    let exhausted: Vec<_> = windows(snapshot, plan.as_deref())
+        .into_iter()
+        .filter(|window| window.used_percent >= 100.0)
+        .collect();
+    if exhausted.is_empty() {
+        return None;
+    }
+    exhausted
+        .iter()
+        .map(|window| window.resets_at_ms)
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .reduce(f64::max)
+}
+
 fn windows(snapshot: &Value, plan: Option<&str>) -> Vec<UsageWindow> {
     // Free and Go plans have a monthly primary window instead of five hours.
     let monthly_primary = matches!(plan, Some("free" | "go"));
@@ -243,6 +289,57 @@ mod tests {
                 ("individual", UsageWindowKind::Monthly, 75.0),
             ]
         );
+    }
+
+    #[test]
+    fn an_exhausted_allowance_resets_at_the_latest_reset_of_its_full_windows() {
+        let mut known = Value::Null;
+        merge_snapshot(
+            &mut known,
+            &json!({"rateLimits":{"limitId":"codex",
+                "primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1_700_000_000},
+                "secondary":{"usedPercent":40,"windowDurationMins":10080,"resetsAt":1_700_500_000}}}),
+        );
+        assert_eq!(exhausted_reset(&known), Some(1_700_000_000_000.0));
+        merge_snapshot(
+            &mut known,
+            &json!({"rateLimits":{"limitId":null,"primary":null,
+                "secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1_700_500_000}}}),
+        );
+        assert_eq!(exhausted_reset(&known), Some(1_700_500_000_000.0));
+        // A full window without a reset leaves the reset unknown.
+        merge_snapshot(
+            &mut known,
+            &json!({"rateLimits":{"primary":{"usedPercent":100,"resetsAt":null}}}),
+        );
+        assert_eq!(exhausted_reset(&known), None);
+        // Another metered limit and a window below 100% never give a reset.
+        let mut other = Value::Null;
+        merge_snapshot(
+            &mut other,
+            &json!({"rateLimits":{"limitId":"gpt-image","primary":{"usedPercent":100,"resetsAt":5}}}),
+        );
+        assert_eq!(exhausted_reset(&other), None);
+        merge_snapshot(
+            &mut other,
+            &json!({"rateLimits":{"primary":{"usedPercent":99,"resetsAt":5}}}),
+        );
+        assert_eq!(exhausted_reset(&other), None);
+    }
+
+    #[test]
+    fn only_limit_kinds_and_a_given_up_429_are_limit_errors() {
+        assert!(is_limit_error(&json!("usageLimitExceeded")));
+        assert!(is_limit_error(&json!("rateLimitExceeded")));
+        assert!(is_limit_error(
+            &json!({"responseTooManyFailedAttempts":{"httpStatusCode":429}})
+        ));
+        assert!(!is_limit_error(
+            &json!({"responseTooManyFailedAttempts":{"httpStatusCode":500}})
+        ));
+        assert!(!is_limit_error(&json!("contextWindowExceeded")));
+        assert!(!is_limit_error(&json!("serverOverloaded")));
+        assert!(!is_limit_error(&Value::Null));
     }
 
     #[test]

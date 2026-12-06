@@ -27,6 +27,8 @@ pub(crate) struct TurnConnection {
     early: VecDeque<(Value, usize)>,
     early_bytes: usize,
     pub prompt_guard: Option<PromptGuard>,
+    /// The latest `codex` usage bucket this runtime reported, for a limit's reset (GEN-72).
+    pub rate_limits: Value,
 }
 
 impl From<Runtime> for TurnConnection {
@@ -49,6 +51,7 @@ impl TurnConnection {
             early: VecDeque::new(),
             early_bytes: 0,
             prompt_guard: None,
+            rate_limits: Value::Null,
         }
     }
 

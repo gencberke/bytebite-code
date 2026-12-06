@@ -221,11 +221,11 @@ impl Engine {
             return;
         }
         let mut summary = session.summary.clone();
-        summary.limit = Some(SessionLimit {
+        summary.limit = Some(Box::new(SessionLimit {
             auto_resume_at_ms,
             obstacle: None,
-            ..limit.clone()
-        });
+            ..limit.as_ref().clone()
+        }));
         changes.push(EntityUpdate::SessionChanged { session: summary });
     }
 
@@ -336,11 +336,11 @@ impl Engine {
             return;
         };
         let mut summary = session.summary.clone();
-        summary.limit = Some(SessionLimit {
+        summary.limit = Some(Box::new(SessionLimit {
             auto_resume_at_ms: None,
             obstacle: receipt.error.clone(),
-            ..limit
-        });
+            ..*limit
+        }));
         self.transition(
             state,
             vec![EntityUpdate::SessionChanged { session: summary }],

@@ -27,7 +27,8 @@ use runtime::{Runtime, TraceOutput};
 use serde_json::{Value, json};
 use sphyrna_contracts::{
     FileChange, InteractionMode, ItemKind, ModelInfo, PermissionLevel, ProviderAvailability,
-    ToolAction, ToolActionKind, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes, WorkStatus,
+    ToolAction, ToolActionKind, TurnLimit, WorkItem, WorkModeCatalog, WorkModeInfo, WorkModes,
+    WorkStatus,
 };
 use sphyrna_provider::{
     AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
@@ -815,7 +816,21 @@ struct RunState {
     items: HashMap<String, RetainedItem>,
     control_error: Option<String>,
     stop_deadline: Option<Instant>,
+    /// A fatal limit error's message, until the Turn completes (GEN-72).
+    limit_message: Option<String>,
 }
+
+/// A limit error's words: its additional details when present, else its message.
+fn limit_message(error: &Value) -> String {
+    error["additionalDetails"]
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .or_else(|| error["message"].as_str())
+        .unwrap_or("Codex usage limit reached")
+        .into()
+}
+
 impl RunState {
     async fn handle_mcp_request(
         &mut self,
@@ -902,6 +917,7 @@ impl RunState {
         };
         // Account-wide, so it carries no thread to correlate.
         if message.get("id").is_none() && method == usage_limits::UPDATED_METHOD {
+            usage_limits::merge_snapshot(&mut runtime.rate_limits, params);
             if let Some(update) = usage_limits::update(params) {
                 let _ = events.send(update);
             }
@@ -922,7 +938,24 @@ impl RunState {
                     .await?;
                 Ok(None)
             }
-            None => self.on_notification(events, method, params),
+            None => {
+                let outcome = self.on_notification(events, method, params)?;
+                Ok(outcome.map(|outcome| match outcome {
+                    // Codex's limit error has no reset; the runtime's usage snapshot may.
+                    Outcome::Failed {
+                        message,
+                        detail,
+                        limit: Some(_),
+                    } => Outcome::Failed {
+                        message,
+                        detail,
+                        limit: Some(TurnLimit {
+                            resets_at_ms: usage_limits::exhausted_reset(&runtime.rate_limits),
+                        }),
+                    },
+                    outcome => outcome,
+                }))
+            }
         }
     }
 
@@ -1170,12 +1203,18 @@ impl RunState {
             "item/commandExecution/outputDelta" => self.on_output_delta(events, params)?,
             "item/started" | "item/completed" => self.on_item(events, method, params)?,
             "turn/completed" => return self.on_turn_completed(events, params).map(Some),
-            "error" if params["willRetry"] == false => self.fail_control(
-                params["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Codex reported a fatal error")
-                    .into(),
-            ),
+            "error" if params["willRetry"] == false => {
+                let error = &params["error"];
+                if usage_limits::is_limit_error(&error["codexErrorInfo"]) {
+                    self.limit_message = Some(limit_message(error));
+                }
+                self.fail_control(
+                    error["message"]
+                        .as_str()
+                        .unwrap_or("Codex reported a fatal error")
+                        .into(),
+                )
+            }
             _ => {}
         }
         Ok(None)
@@ -1388,14 +1427,26 @@ impl RunState {
         Ok(match str_field(turn, "status")? {
             "completed" => Outcome::Completed,
             "interrupted" => Outcome::Interrupted,
-            "failed" => Outcome::Failed {
-                detail: None,
-                limit: None,
-                message: turn["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Codex Turn failed")
-                    .into(),
-            },
+            "failed" => {
+                let error = &turn["error"];
+                let info = &error["codexErrorInfo"];
+                // The completion's own kind decides; a missing one keeps the
+                // fatal notification's limit, as T3 Code does.
+                let limited = usage_limits::is_limit_error(info)
+                    || (info.is_null() && self.limit_message.is_some());
+                Outcome::Failed {
+                    detail: None,
+                    limit: limited.then(TurnLimit::default),
+                    message: match self.limit_message.take() {
+                        Some(message) if limited && !usage_limits::is_limit_error(info) => message,
+                        _ if limited => limit_message(error),
+                        _ => error["message"]
+                            .as_str()
+                            .unwrap_or("Codex Turn failed")
+                            .into(),
+                    },
+                }
+            }
             other => {
                 return Err(format!("Codex terminal has nonterminal status {other}"));
             }
