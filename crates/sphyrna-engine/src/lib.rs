@@ -1825,8 +1825,20 @@ impl Engine {
         &self,
         command: Command,
         prepared: Option<PreparedVersion>,
+        managed_workspace: Option<ManagedWorkspace>,
+        restart_ticket: Option<String>,
+    ) -> CommandReceipt {
+        self.dispatch_reading(command, prepared, managed_workspace, restart_ticket, None)
+    }
+    /// [`Self::dispatch_prepared`] for the pass after a provider check, given
+    /// the worktree choice the first pass resolved (GEN-74).
+    fn dispatch_reading(
+        &self,
+        command: Command,
+        prepared: Option<PreparedVersion>,
         mut managed_workspace: Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
+        carried: Option<folder_reads::ResolvedLaunch>,
     ) -> CommandReceipt {
         let mut reads = folder_reads::FolderReads::default();
         for attempt in 0..=FOLDER_READ_ATTEMPTS {
@@ -1848,7 +1860,7 @@ impl Engine {
             if attempt == FOLDER_READ_ATTEMPTS {
                 break;
             }
-            reads = folder_reads::FolderReads::read(request, &managed_workspace);
+            reads = folder_reads::FolderReads::read(request, &managed_workspace, carried.as_ref());
         }
         Self::refused(command.id().into(), folder_reads::FOLDERS_CHANGED)
     }
@@ -3031,7 +3043,8 @@ impl Engine {
                 );
                 // Revalidate the command and its receipt after provider I/O. Other
                 // Sessions, selection and shutdown remain responsive while it waits.
-                let receipt = self.dispatch_prepared(
+                // The worktree choice resolved before the check is only rechecked.
+                let receipt = self.dispatch_reading(
                     command,
                     Some(PreparedVersion {
                         workspace,
@@ -3044,6 +3057,7 @@ impl Engine {
                     }),
                     managed_workspace.take(),
                     restart_ticket,
+                    reads.resolved_launch(),
                 );
                 drop(guard);
                 return receipt;

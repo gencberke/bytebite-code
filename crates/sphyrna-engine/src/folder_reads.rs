@@ -76,6 +76,14 @@ pub(super) struct FolderReads {
     launch: Option<Result<Option<LaunchCheckout>, String>>,
 }
 
+/// A worktree choice resolved by a command's first pass, carried to the pass
+/// after the provider check so it is only rechecked there, not read again.
+#[derive(Clone)]
+pub(super) struct ResolvedLaunch {
+    asked: (PathBuf, WorkspaceChoice),
+    result: Result<Option<LaunchCheckout>, String>,
+}
+
 /// The refusal when a command's folders kept changing while they were read.
 pub(super) const FOLDERS_CHANGED: &str = "The folder changed while it was read. Try again.";
 
@@ -86,7 +94,11 @@ impl FolderReads {
     }
 
     /// Reads every folder in the request. Blocking: never under the lock.
-    pub(super) fn read(request: FolderRequest, managed: &Option<ManagedWorkspace>) -> Self {
+    pub(super) fn read(
+        request: FolderRequest,
+        managed: &Option<ManagedWorkspace>,
+        carried: Option<&ResolvedLaunch>,
+    ) -> Self {
         let FolderRequest { query, adapter } = request;
         let mut reads = Self::default();
         for path in &query.directories {
@@ -114,8 +126,17 @@ impl FolderReads {
                 (workspace, directory)
             });
         }
-        if let Some((folder, choice)) = &query.worktree {
-            reads.launch = Some(session_worktrees::resolve_launch(folder, choice));
+        if let Some(asked @ (folder, choice)) = &query.worktree {
+            let carried = carried
+                .filter(|carried| carried.asked == *asked)
+                .and_then(|carried| match &carried.result {
+                    Ok(Some(launch)) if session_worktrees::still_resolves(launch) => {
+                        Some(carried.result.clone())
+                    }
+                    _ => None,
+                });
+            reads.launch =
+                Some(carried.unwrap_or_else(|| session_worktrees::resolve_launch(folder, choice)));
         }
         reads.query = Some(query);
         reads
@@ -126,6 +147,14 @@ impl FolderReads {
             let checkout = draft::checkout_for(&path.to_string_lossy());
             self.checkouts.insert(path.to_owned(), checkout);
         }
+    }
+
+    /// The worktree choice these reads resolved, for the command's next pass.
+    pub(super) fn resolved_launch(&self) -> Option<ResolvedLaunch> {
+        Some(ResolvedLaunch {
+            asked: self.query.as_ref()?.worktree.clone()?,
+            result: self.launch.clone()?,
+        })
     }
 
     /// What a chosen folder resolved to: its canonical path when it is a directory.
@@ -267,14 +296,19 @@ impl Engine {
                     target,
                 });
             }
+            // Only the checkout choice reads the draft folder's checkout; an
+            // existing worktree is verified by its launch read alone, and a new
+            // one reads nothing until the first message.
             Command::ChooseDraftWorkspace {
-                choice: choice @ WorkspaceChoice::ExistingWorktree { path },
+                choice: choice @ WorkspaceChoice::ExistingWorktree { .. },
                 ..
             } => {
-                query.directories.insert(path.into());
                 query.worktree = Some((draft_workspace(), choice.clone()));
             }
-            Command::ChooseDraftWorkspace { .. } => {
+            Command::ChooseDraftWorkspace {
+                choice: WorkspaceChoice::Checkout,
+                ..
+            } => {
                 query.directories.insert(draft_workspace());
             }
             Command::SendMessage { session_id, .. } => {

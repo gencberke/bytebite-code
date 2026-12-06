@@ -106,6 +106,30 @@ pub(super) fn resolve_launch(
     }
 }
 
+/// Whether a launch resolved before the provider check still holds after it:
+/// the base still names the same commit, or the existing worktree is still a
+/// registered, plain folder of the repository. Cheaper than resolving again.
+/// Blocking: never under the lock.
+pub(super) fn still_resolves(launch: &LaunchCheckout) -> bool {
+    match launch {
+        LaunchCheckout::New {
+            repository,
+            base,
+            base_commit,
+            ..
+        } => worktrees::resolve_base(repository, base).as_ref() == Ok(base_commit),
+        LaunchCheckout::Existing {
+            worktree,
+            repository,
+            session_workspace,
+        } => {
+            worktrees::verify_worktree(&repository.common_dir, &worktree.path).is_ok()
+                && session_workspace.canonicalize().ok().as_ref() == Some(session_workspace)
+                && session_workspace.is_dir()
+        }
+    }
+}
+
 /// A new worktree a launch is making, and the provider start that waits for it.
 pub(super) struct WorktreeLaunch {
     turn_id: String,
