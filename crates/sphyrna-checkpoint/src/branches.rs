@@ -214,19 +214,21 @@ impl BranchCheckout {
 mod local {
     use super::*;
     #[cfg(unix)]
-    use crate::{CheckpointError, git_read, repository_identity::TreeGitDirectories};
+    use crate::{
+        CheckpointError, git_process::PipeCapture, git_read,
+        repository_identity::TreeGitDirectories,
+    };
     #[cfg(unix)]
     use sphyrna_contracts::{BranchEntry, WorkspaceCheckout};
     #[cfg(unix)]
     use std::{
         fs::File,
-        io::Read,
         os::{
             fd::{AsRawFd, FromRawFd},
             unix::{fs::MetadataExt, process::CommandExt},
         },
         process::{Command, ExitStatus, Stdio},
-        sync::{Arc, Mutex, mpsc},
+        sync::mpsc,
         thread,
         time::Instant,
     };
@@ -345,56 +347,6 @@ mod local {
         command
     }
 
-    /// One of a running checkout's output pipes, drained to its end on a
-    /// thread of its own. It keeps at most its cap and discards the rest, but
-    /// never stops reading, so Git never blocks writing to it.
-    #[cfg(unix)]
-    struct Capture {
-        kept: Arc<Mutex<(Vec<u8>, bool)>>,
-        ended: mpsc::Receiver<()>,
-    }
-
-    #[cfg(unix)]
-    impl Capture {
-        fn start(mut pipe: impl Read + Send + 'static, limit: usize) -> Self {
-            let kept = Arc::new(Mutex::new((Vec::new(), false)));
-            let (end, ended) = mpsc::channel();
-            let shared = kept.clone();
-            thread::spawn(move || {
-                let mut chunk = [0; 8192];
-                loop {
-                    match pipe.read(&mut chunk) {
-                        Ok(0) => break,
-                        Ok(count) => {
-                            let mut kept =
-                                shared.lock().unwrap_or_else(|poison| poison.into_inner());
-                            let keep = count.min(limit.saturating_sub(kept.0.len()));
-                            kept.0.extend_from_slice(&chunk[..keep]);
-                            kept.1 |= keep < count;
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                        // Losing Git's words is not fatal; its exit status is the result.
-                        Err(_) => break,
-                    }
-                }
-                let _ = end.send(());
-            });
-            Self { kept, ended }
-        }
-
-        /// What was read by `until`; a reader still busy then is left behind.
-        fn collect(self, until: Instant) -> (Vec<u8>, bool) {
-            let _ = self
-                .ended
-                .recv_timeout(until.saturating_duration_since(Instant::now()));
-            let mut kept = self
-                .kept
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            (std::mem::take(&mut kept.0), kept.1)
-        }
-    }
-
     /// How long a checkout may run, and how long it has to exit once asked to stop.
     #[cfg(unix)]
     #[derive(Clone, Copy)]
@@ -438,8 +390,8 @@ mod local {
             .spawn()
             .map_err(|error| format!("Could not run Git: {error}"))?;
         let group = child.id() as libc::pid_t;
-        let stdout = Capture::start(child.stdout.take().unwrap(), OUTPUT_BYTES);
-        let stderr = Capture::start(child.stderr.take().unwrap(), ERROR_BYTES);
+        let stdout = PipeCapture::start(child.stdout.take().unwrap(), OUTPUT_BYTES);
+        let stderr = PipeCapture::start(child.stderr.take().unwrap(), ERROR_BYTES);
         let (exit, exited) = mpsc::channel::<std::io::Result<ExitStatus>>();
         thread::spawn(move || {
             let _ = exit.send(child.wait());
@@ -471,14 +423,13 @@ mod local {
         }
         .map_err(|error| format!("Could not wait for Git: {error}"))?;
         let until = Instant::now() + READER_JOIN;
-        let (stdout, out_limited) = stdout.collect(until);
-        let (stderr, err_limited) = stderr.collect(until);
+        let (stdout, stderr) = (stdout.collect(until), stderr.collect(until));
         Ok(Exit::Exited {
             output: git_read::ReadOutput {
                 status,
-                limited: out_limited || err_limited,
-                stdout,
-                stderr,
+                limited: stdout.over_cap || stderr.over_cap,
+                stdout: stdout.bytes,
+                stderr: stderr.bytes,
             },
             stopped,
         })

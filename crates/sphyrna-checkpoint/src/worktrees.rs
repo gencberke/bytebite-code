@@ -4,15 +4,14 @@
 //! and remove it. Every change goes through Git; nothing here deletes a folder
 //! itself. Git runs with the checkpoint library's process settings (inherited
 //! `GIT_*` cleared, hooks and fsmonitor off).
-use crate::git_process;
+use crate::git_process::{self, PipeCapture};
 use sha2::{Digest, Sha256};
 use std::{
-    io::Read,
+    collections::HashSet,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
     sync::{
-        Arc,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -24,6 +23,12 @@ use std::{
 const PROBE_LIMIT: Duration = Duration::from_secs(5);
 /// How long a removal may run before Git is asked to stop.
 const REMOVE_LIMIT: Duration = Duration::from_secs(120);
+/// How long `git worktree add` may run before Git is asked to stop: a full
+/// checkout of a large repository, longer than a removal or a branch switch,
+/// but never unbounded when a filter or a mount hangs.
+const CREATE_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// How often a run that a stop flag may end looks at the flag.
+const STOP_POLL: Duration = Duration::from_millis(50);
 /// How long Git has to exit once asked to stop.
 const STOP_GRACE: Duration = Duration::from_secs(10);
 /// How long Git's output readers may run on after Git exits; a helper that
@@ -32,6 +37,8 @@ const READER_JOIN: Duration = Duration::from_secs(1);
 /// The branch prefix of a new worktree, after T3 Code's temporary `t3/<hex>`.
 pub const WORKTREE_BRANCH_PREFIX: &str = "bytebite";
 const OUTPUT_BYTES: usize = 4 * 1024 * 1024;
+/// Git's error text is short; more is discarded.
+const ERROR_BYTES: usize = 32 * 1024;
 
 /// Where a workspace sits in its repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,8 +175,7 @@ pub fn worktree_folder(
 
 /// The repository a workspace lies in and its registered linked worktrees.
 pub fn list_worktrees(workspace: &Path) -> Result<WorktreeListing, String> {
-    let repository = locate(workspace)?;
-    let entries = registered(&repository.common_dir)?;
+    let (repository, entries) = locate_listed(workspace)?;
     let checkout_branch = entries
         .iter()
         .find(|entry| {
@@ -192,6 +198,32 @@ pub fn list_worktrees(workspace: &Path) -> Result<WorktreeListing, String> {
 
 /// Where a workspace sits in its repository, or why it has none.
 pub fn locate(workspace: &Path) -> Result<RepositoryLocation, String> {
+    locate_listed(workspace).map(|(repository, _)| repository)
+}
+
+/// [`locate`] with the registered worktrees it read, so a caller that needs
+/// them runs `git worktree list` once.
+fn locate_listed(workspace: &Path) -> Result<(RepositoryLocation, Vec<Registered>), String> {
+    let (common_dir, root, subfolder) = checkout_of(workspace)?;
+    let entries = registered(&common_dir)?;
+    let main = entries
+        .first()
+        .filter(|entry| !entry.bare)
+        .map(|entry| entry.path.clone());
+    Ok((
+        RepositoryLocation {
+            common_dir,
+            root,
+            subfolder,
+            main,
+        },
+        entries,
+    ))
+}
+
+/// The common Git directory, the checkout's top folder and the workspace
+/// relative to it (`git rev-parse`).
+fn checkout_of(workspace: &Path) -> Result<(PathBuf, PathBuf, PathBuf), String> {
     let workspace = plain_directory(workspace)?;
     let output = probe(
         Some(&workspace),
@@ -222,17 +254,7 @@ pub fn locate(workspace: &Path) -> Result<RepositoryLocation, String> {
         .strip_prefix(&root)
         .map_err(|_| "The folder is not inside its Git checkout.".to_string())?
         .to_owned();
-    let main = registered(&common_dir)?
-        .into_iter()
-        .next()
-        .filter(|entry| !entry.bare)
-        .map(|entry| entry.path);
-    Ok(RepositoryLocation {
-        common_dir,
-        root,
-        subfolder,
-        main,
-    })
+    Ok((common_dir, root, subfolder))
 }
 
 /// The commit a base names: a local branch, or `HEAD` for the current commit.
@@ -265,6 +287,31 @@ pub fn resolve_base(repository: &RepositoryLocation, base: &str) -> Result<Strin
         ));
     }
     Ok(utf8(output.stdout)?.trim().to_string())
+}
+
+/// The local branches a new worktree's name could collide with: `bytebite`
+/// itself and every `bytebite/…` and `bytebite-…` branch, in one Git call.
+pub fn worktree_branch_names(common_dir: &Path) -> Result<HashSet<String>, String> {
+    let exact = format!("refs/heads/{WORKTREE_BRANCH_PREFIX}");
+    let dashed = format!("refs/heads/{WORKTREE_BRANCH_PREFIX}-*");
+    let output = probe(
+        None,
+        Some(common_dir),
+        &[
+            "for-each-ref",
+            "--format=%(refname:strip=2)",
+            "--",
+            &exact,
+            &dashed,
+        ],
+    )?;
+    if !output.status.success() {
+        return Err(message(&output.stderr));
+    }
+    if output.incomplete {
+        return Err("Git listed more branches than could be read.".into());
+    }
+    Ok(utf8(output.stdout)?.lines().map(str::to_owned).collect())
 }
 
 /// Whether a local branch of this name exists.
@@ -329,7 +376,7 @@ pub fn create_worktree(
         &folder,
         &plan.base_commit,
     ]);
-    let output = match supervised(command, Some(stop), None) {
+    let output = match supervised(command, Some(stop), CREATE_LIMIT) {
         Ok(output) => output,
         Err(Unfinished::Running(message)) => {
             return Err(CreateFailure {
@@ -340,6 +387,12 @@ pub fn create_worktree(
         }
         Err(Unfinished::Failed(message)) => return Err(created(message)),
     };
+    if output.timed_out {
+        return Err(created(format!(
+            "Git did not finish creating the worktree in {} minutes and was stopped.",
+            CREATE_LIMIT.as_secs() / 60
+        )));
+    }
     if output.stopped {
         return Err(created("Creating the worktree was stopped.".into()));
     }
@@ -450,8 +503,8 @@ pub fn verify_worktree(common_dir: &Path, path: &Path) -> Result<LinkedWorktree,
     if entry.0 == 0 {
         return Err("This is the repository's main checkout.".into());
     }
-    let located = locate(&folder).map_err(|_| unavailable())?;
-    if located.common_dir != common_dir || located.root != folder {
+    let (located_common_dir, located_root, _) = checkout_of(&folder).map_err(|_| unavailable())?;
+    if located_common_dir != common_dir || located_root != folder {
         return Err(unavailable());
     }
     Ok(entry.1.worktree)
@@ -561,7 +614,7 @@ fn remove_registered(
         "--",
         &target,
     ]);
-    let output = supervised(command, None, Some(REMOVE_LIMIT)).map_err(Unfinished::message)?;
+    let output = supervised(command, None, REMOVE_LIMIT).map_err(Unfinished::message)?;
     if output.stopped {
         return Err(format!(
             "Git did not finish removing the worktree in {} minutes and was stopped.",
@@ -714,9 +767,12 @@ struct Supervised {
     status: ExitStatus,
     stderr: Vec<u8>,
     stdout: Vec<u8>,
+    /// Git was asked to stop: by the stop flag or at the limit.
     stopped: bool,
-    /// Output passed the cap or a reader outlived Git; it must not be parsed
-    /// as a whole.
+    /// The limit passed, not a stop request.
+    timed_out: bool,
+    /// Standard output passed its cap or its reader outlived Git; it must not
+    /// be parsed as a whole.
     incomplete: bool,
 }
 
@@ -743,7 +799,7 @@ fn probe(
 ) -> Result<Supervised, String> {
     let mut command = git(directory, git_dir);
     command.args(args);
-    let output = supervised(command, None, Some(PROBE_LIMIT)).map_err(Unfinished::message)?;
+    let output = supervised(command, None, PROBE_LIMIT).map_err(Unfinished::message)?;
     if output.stopped {
         return Err("Git did not answer in time.".into());
     }
@@ -752,11 +808,12 @@ fn probe(
 
 /// Runs Git in its own process group. When `stop` is set or `limit` passes,
 /// the group gets SIGTERM, on which Git removes its own lock files; it is
-/// never killed. Waits up to [`STOP_GRACE`] after that, then reports.
+/// never killed. Waits up to [`STOP_GRACE`] after that, then reports. Without
+/// a stop flag it simply waits for Git's exit until the limit.
 fn supervised(
     mut command: Command,
     stop: Option<&AtomicBool>,
-    limit: Option<Duration>,
+    limit: Duration,
 ) -> Result<Supervised, Unfinished> {
     let asked = || stop.is_some_and(|stop| stop.load(Ordering::Acquire));
     // A launch stopped before Git started never starts it.
@@ -766,6 +823,7 @@ fn supervised(
             stderr: Vec::new(),
             stdout: Vec::new(),
             stopped: true,
+            timed_out: false,
             incomplete: false,
         });
     }
@@ -777,74 +835,63 @@ fn supervised(
         .spawn()
         .map_err(|error| Unfinished::Failed(format!("Could not run Git: {error}")))?;
     let group = child.id() as libc::pid_t;
-    let stdout = capture(child.stdout.take());
-    let stderr = capture(child.stderr.take());
+    let stdout = PipeCapture::start(child.stdout.take().expect("piped"), OUTPUT_BYTES);
+    let stderr = PipeCapture::start(child.stderr.take().expect("piped"), ERROR_BYTES);
     let (exit, exited) = mpsc::channel();
     thread::spawn(move || {
         let _ = exit.send(child.wait());
     });
-    let deadline = limit.map(|limit| Instant::now() + limit);
-    let mut stopped = false;
+    let deadline = Instant::now() + limit;
+    let (mut stopped, mut timed_out) = (false, false);
     let status = loop {
-        let late = deadline.is_some_and(|deadline| Instant::now() >= deadline);
-        if !stopped && (asked() || late) {
-            // SAFETY: spawn made Git the leader of this fresh process group,
-            // which never holds the caller. Git is not reaped before it exits.
-            unsafe { libc::kill(-group, libc::SIGTERM) };
-            stopped = true;
-            match exited.recv_timeout(STOP_GRACE) {
-                Ok(status) => break status,
-                Err(_) => {
-                    return Err(Unfinished::Running(
-                        "Git did not stop when asked; its state is unknown.".into(),
-                    ));
-                }
-            }
-        }
-        match exited.recv_timeout(Duration::from_millis(50)) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let wait = if stop.is_some() {
+            left.min(STOP_POLL)
+        } else {
+            left
+        };
+        match exited.recv_timeout(wait) {
             Ok(status) => break status,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(Unfinished::Failed("Could not wait for Git.".into()));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
+        let late = Instant::now() >= deadline;
+        if !(asked() || late) {
+            continue;
+        }
+        timed_out = late && !asked();
+        // SAFETY: spawn made Git the leader of this fresh process group,
+        // which never holds the caller. Git is not reaped before it exits.
+        unsafe { libc::kill(-group, libc::SIGTERM) };
+        stopped = true;
+        match exited.recv_timeout(STOP_GRACE) {
+            Ok(status) => break status,
+            Err(_) => {
+                return Err(Unfinished::Running(
+                    "Git did not stop when asked; its state is unknown.".into(),
+                ));
+            }
+        }
     }
     .map_err(|error| Unfinished::Failed(format!("Could not wait for Git: {error}")))?;
     let until = Instant::now() + READER_JOIN;
-    let (stdout, stdout_incomplete) = collect(stdout, until);
-    let (stderr, stderr_incomplete) = collect(stderr, until);
+    let (stdout, stderr) = (stdout.collect(until), stderr.collect(until));
     Ok(Supervised {
         status,
-        stdout,
-        stderr,
+        // Output over its cap, or cut off by a pipe left open, is incomplete;
+        // Git's error text is only ever shown, so its cap cuts nothing that counts.
+        incomplete: stdout.over_cap || !stdout.ended,
+        stdout: if stdout.ended {
+            stdout.bytes
+        } else {
+            Vec::new()
+        },
+        stderr: stderr.bytes,
         stopped,
-        incomplete: stdout_incomplete || stderr_incomplete,
+        timed_out,
     })
-}
-
-type Captured = (thread::JoinHandle<Vec<u8>>, Arc<AtomicBool>);
-
-fn capture(pipe: Option<impl Read + Send + 'static>) -> Captured {
-    let exceeded = Arc::new(AtomicBool::new(false));
-    let flag = exceeded.clone();
-    let reader = thread::spawn(move || {
-        pipe.map(|pipe| crate::git_read::drain(pipe, OUTPUT_BYTES, flag).unwrap_or_default())
-            .unwrap_or_default()
-    });
-    (reader, exceeded)
-}
-
-/// A reader's bytes, and whether they are incomplete: over the cap, or still
-/// open at `until` (then left to finish on its own).
-fn collect((reader, exceeded): Captured, until: Instant) -> (Vec<u8>, bool) {
-    while !reader.is_finished() && Instant::now() < until {
-        thread::sleep(Duration::from_millis(5));
-    }
-    if !reader.is_finished() {
-        return (Vec::new(), true);
-    }
-    let bytes = reader.join().unwrap_or_default();
-    (bytes, exceeded.load(Ordering::Acquire))
 }
 
 fn message(stderr: &[u8]) -> String {
@@ -858,4 +905,46 @@ fn message(stderr: &[u8]) -> String {
 
 fn utf8(bytes: Vec<u8>) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "Git returned a non-UTF-8 path.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sleeping() -> Command {
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        command
+    }
+
+    #[test]
+    fn a_run_past_its_limit_is_stopped_and_told_apart_from_a_stop_request() {
+        let started = Instant::now();
+        let run = supervised(sleeping(), None, Duration::from_millis(100))
+            .ok()
+            .unwrap();
+        assert!(run.stopped && run.timed_out);
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let asking = stop.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            asking.store(true, Ordering::Release);
+        });
+        let run = supervised(sleeping(), Some(&stop), Duration::from_secs(60))
+            .ok()
+            .unwrap();
+        assert!(run.stopped && !run.timed_out);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_finished_run_returns_its_output_whole() {
+        let mut command = Command::new("printf");
+        command.arg("listed");
+        let run = supervised(command, None, PROBE_LIMIT).ok().unwrap();
+        assert!(run.status.success() && !run.stopped && !run.incomplete);
+        assert_eq!(run.stdout, b"listed");
+    }
 }

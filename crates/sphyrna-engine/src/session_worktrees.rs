@@ -85,18 +85,16 @@ pub(super) fn resolve_launch(
         WorkspaceChoice::NewWorktree { base } => {
             let repository = worktrees::locate(folder)?;
             let base_commit = worktrees::resolve_base(&repository, base)?;
-            let prefix_is_branch = worktrees::branch_exists(
-                &repository.common_dir,
-                worktrees::WORKTREE_BRANCH_PREFIX,
-            )?;
-            let mut free_tokens = Vec::new();
-            for _ in 0..8 {
-                let token: String = id().replace('-', "").chars().take(8).collect();
-                let branch = worktrees::worktree_branch_name(&token, prefix_is_branch);
-                if !worktrees::branch_exists(&repository.common_dir, &branch)? {
-                    free_tokens.push(token);
-                }
-            }
+            // One listing of the names a new branch could collide with, not a
+            // Git call per candidate.
+            let taken = worktrees::worktree_branch_names(&repository.common_dir)?;
+            let prefix_is_branch = taken.contains(worktrees::WORKTREE_BRANCH_PREFIX);
+            let free_tokens = (0..8)
+                .map(|_| id().replace('-', "").chars().take(8).collect::<String>())
+                .filter(|token| {
+                    !taken.contains(&worktrees::worktree_branch_name(token, prefix_is_branch))
+                })
+                .collect();
             Ok(Some(LaunchCheckout::New {
                 repository,
                 base: base.clone(),

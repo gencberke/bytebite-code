@@ -322,3 +322,69 @@ pub(crate) fn quote_path(path: &std::ffi::OsStr, output: &mut Vec<u8>) {
     }
     output.push(b'"');
 }
+
+/// One output pipe of a running Git, drained to its end on a thread of its
+/// own. It keeps at most its cap and discards the rest, but never stops
+/// reading, so Git never blocks writing to it. Shared by the branch checkout
+/// and the worktree commands.
+#[cfg(unix)]
+pub(crate) struct PipeCapture {
+    kept: std::sync::Arc<std::sync::Mutex<(Vec<u8>, bool)>>,
+    ended: std::sync::mpsc::Receiver<()>,
+}
+
+/// What a [`PipeCapture`] read by the time it was collected.
+#[cfg(unix)]
+pub(crate) struct Captured {
+    pub(crate) bytes: Vec<u8>,
+    /// More arrived than the cap kept.
+    pub(crate) over_cap: bool,
+    /// The pipe reached its end; otherwise its reader was left behind.
+    pub(crate) ended: bool,
+}
+
+#[cfg(unix)]
+impl PipeCapture {
+    pub(crate) fn start(mut pipe: impl std::io::Read + Send + 'static, limit: usize) -> Self {
+        let kept = std::sync::Arc::new(std::sync::Mutex::new((Vec::new(), false)));
+        let (end, ended) = std::sync::mpsc::channel();
+        let shared = kept.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0; 8192];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(count) => {
+                        let mut kept = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+                        let keep = count.min(limit.saturating_sub(kept.0.len()));
+                        kept.0.extend_from_slice(&chunk[..keep]);
+                        kept.1 |= keep < count;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                    // Losing Git's words is not fatal; its exit status is the result.
+                    Err(_) => break,
+                }
+            }
+            let _ = end.send(());
+        });
+        Self { kept, ended }
+    }
+
+    /// What was read by `until`, waiting on the reader's end rather than
+    /// polling; a reader still busy then is left behind.
+    pub(crate) fn collect(self, until: std::time::Instant) -> Captured {
+        let ended = self
+            .ended
+            .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
+            .is_ok();
+        let mut kept = self
+            .kept
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        Captured {
+            bytes: std::mem::take(&mut kept.0),
+            over_cap: kept.1,
+            ended,
+        }
+    }
+}

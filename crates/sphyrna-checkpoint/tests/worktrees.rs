@@ -3,7 +3,7 @@
 use sphyrna_checkpoint::worktrees::{
     Discard, NewWorktree, Removal, branch_exists, create_worktree, discard_created_worktree,
     list_worktrees, locate, remove_worktree, resolve_base, verify_worktree, worktree_branch_name,
-    worktree_dirt, worktree_folder,
+    worktree_branch_names, worktree_dirt, worktree_folder,
 };
 use std::{
     fs,
@@ -204,6 +204,21 @@ fn a_branch_named_like_the_prefix_moves_new_names_beside_it() {
         base_commit: repo.head(),
     };
     create_worktree(&repository, &plan, &AtomicBool::new(false)).unwrap();
+}
+
+#[test]
+fn the_names_a_new_branch_could_take_are_read_in_one_listing() {
+    let repo = Repo::new();
+    for branch in ["bytebite-aaaaaaaa", "bytebitex", "feature"] {
+        repo.git(&["branch", branch]);
+    }
+    let repository = locate(&repo.path).unwrap();
+    let names = worktree_branch_names(&repository.common_dir).unwrap();
+    assert_eq!(names, ["bytebite-aaaaaaaa".to_string()].into());
+    repo.git(&["branch", "-D", "bytebite-aaaaaaaa"]);
+    repo.git(&["branch", "bytebite/bbbbbbbb"]);
+    let names = worktree_branch_names(&repository.common_dir).unwrap();
+    assert_eq!(names, ["bytebite/bbbbbbbb".to_string()].into());
 }
 
 #[test]
