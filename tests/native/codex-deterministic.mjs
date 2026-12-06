@@ -834,13 +834,16 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
   await scenario('C9-skill', 'ordinary', async (app) => {
     await app.setup()
     await sendWithSkill(app, 'fixture-review', 'focus on errors', 'skill')
-    // The Turn shows before Codex receives turn/start; once it completes, the journal has it.
-    await app.terminal('completed')
+    // The Turn shows before Codex receives turn/start, and the ordinary peer keeps working, so
+    // the case waits for turn/start in the journal rather than for the Turn to settle.
+    const started = await until(async () => {
+      const received = (await peerJournal(app)).filter((r) => r.stage === 'received')
+      return received.find((r) => r.value.method === 'turn/start')
+    }, 'turn/start reached the Codex peer')
     const journal = await peerJournal(app)
     const listed = journal.filter((r) => r.stage === 'received' && r.value.method === 'skills/list')
     assert.equal(listed.length, 1, 'the list was read once for the menu, not per key')
     assert.deepEqual(listed[0].value.params.cwds, [app.workspace])
-    const started = journal.find((r) => r.stage === 'received' && r.value.method === 'turn/start')
     assert.deepEqual(started.value.params.input.slice(0, 2), [
       {
         type: 'skill',
