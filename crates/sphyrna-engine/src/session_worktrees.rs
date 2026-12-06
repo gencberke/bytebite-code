@@ -31,6 +31,9 @@ const SHARED: &str = "Another Session uses this worktree, so it was kept.";
 /// Startup cleanup of a launch cut off by restart owns the Session until it
 /// has said what it left, so nothing that could drop that word or race its
 /// Git runs meanwhile.
+/// A worktree a launch is still making, or made only in part, is that
+/// Session's alone: its cleanup removes it.
+const UNFINISHED: &str = "Another Session has not finished creating this worktree.";
 pub(super) const CLEANING_UP_WORKTREE: &str =
     "This Session is still cleaning up its worktree. Try again in a moment.";
 
@@ -252,6 +255,9 @@ impl Engine {
                 repository,
                 session_workspace,
             }) => {
+                if state.unfinished_worktree(&worktree.path) {
+                    return Err(UNFINISHED.into());
+                }
                 let workspace = session_workspace.to_string_lossy().into_owned();
                 state.admit_during_branch_switch(&workspace)?;
                 Ok(LaunchTarget {
@@ -718,6 +724,12 @@ impl Engine {
         state
             .recovering_worktrees
             .extend(pending.iter().map(|(session_id, _)| session_id.clone()));
+        // Nothing starts in a folder cleanup may remove.
+        let claimed: Vec<_> = pending
+            .iter()
+            .map(|(_, binding)| PathBuf::from(&binding.path))
+            .collect();
+        state.removing_worktrees.extend(claimed.iter().cloned());
         let engine = Arc::downgrade(&self.0);
         let spawned = std::thread::Builder::new()
             .name("worktree-recovery".into())
@@ -735,6 +747,14 @@ impl Engine {
                         return;
                     };
                     state.recovering_worktrees.remove(&session_id);
+                    let claimed = Path::new(&binding.path);
+                    if let Some(index) = state
+                        .removing_worktrees
+                        .iter()
+                        .position(|path| path == claimed)
+                    {
+                        state.removing_worktrees.remove(index);
+                    }
                     if state.closing {
                         return;
                     }
@@ -777,6 +797,15 @@ impl Engine {
             });
         if spawned.is_err() {
             state.recovering_worktrees.clear();
+            for path in claimed {
+                if let Some(index) = state
+                    .removing_worktrees
+                    .iter()
+                    .position(|held| *held == path)
+                {
+                    state.removing_worktrees.remove(index);
+                }
+            }
         }
     }
 
@@ -857,6 +886,9 @@ impl Engine {
         if state.draft.as_ref().map(|draft| draft.workspace.as_str()) != Some(folder.as_str()) {
             return Err("New session changed while its worktrees were read. Try again.".into());
         }
+        let mut list = list;
+        list.worktrees
+            .retain(|worktree| !state.unfinished_worktree(Path::new(&worktree.path)));
         Ok(list)
     }
 
@@ -900,6 +932,12 @@ impl Engine {
             }
             WorkspaceChoice::ExistingWorktree { .. } => {
                 match reads.launch_checkout(Path::new(&draft.workspace), &choice) {
+                    Ok(Some(LaunchCheckout::Existing { worktree, .. }))
+                        if state.unfinished_worktree(&worktree.path) =>
+                    {
+                        receipt.error = Some(UNFINISHED.into());
+                        return;
+                    }
                     Ok(Some(LaunchCheckout::Existing { .. })) => {}
                     Ok(_) => {
                         receipt.error = Some(UNAVAILABLE.into());
@@ -1079,6 +1117,20 @@ impl Engine {
 }
 
 impl State {
+    /// Whether `path` is the folder of a worktree a launch is making, or of
+    /// a binding not ready yet, which only that launch's cleanup may touch.
+    fn unfinished_worktree(&self, path: &Path) -> bool {
+        self.worktree_launches
+            .values()
+            .any(|launch| launch.plan.folder == path)
+            || self.sessions.values().any(|session| {
+                session.summary.worktree.as_ref().is_some_and(|worktree| {
+                    worktree.state != SessionWorktreeState::Ready
+                        && Path::new(&worktree.path) == path
+                })
+            })
+    }
+
     /// The folder whose checkout the draft's branch label and picker act on:
     /// the project's, whatever worktree is chosen (the menu's branch list
     /// belongs to Current checkout).

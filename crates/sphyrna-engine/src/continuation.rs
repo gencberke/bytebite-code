@@ -110,14 +110,15 @@ impl Engine {
             receipt.error = Some(Obstacle::ProviderUpdating(message).refusal());
             return None;
         }
-        if let Err(message) = state.admit_during_branch_switch(&session.summary.workspace) {
-            receipt.error = Some(message);
-            return None;
-        }
         // Startup is still removing the worktree a stopped launch left; once
         // it ends, the binding is `notCreated` and the message makes it again.
+        // Asked first: that cleanup also holds the folder against other work.
         if state.recovering_worktrees.contains(&session_id) {
             receipt.error = Some(STILL_WORKING.into());
+            return None;
+        }
+        if let Err(message) = state.admit_during_branch_switch(&session.summary.workspace) {
+            receipt.error = Some(message);
             return None;
         }
         if kind == FollowUp::Message && !session.summary.queue.entries.is_empty() {

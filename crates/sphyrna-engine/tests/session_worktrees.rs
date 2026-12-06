@@ -741,6 +741,56 @@ async fn a_restart_with_the_project_folder_gone_still_removes_the_launch_branch(
     engine.shutdown().await;
 }
 
+#[tokio::test]
+async fn a_worktree_another_session_is_still_creating_is_not_offered_or_taken() {
+    let fixture = Fixture::new();
+    fixture.slow_checkout();
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    assert!(choose(&engine, "choose", new_worktree()).accepted);
+    let receipt = first(&engine, "first", "Making apart");
+    let making = summary_of(&engine, &accepted(&receipt));
+    let path = making.worktree.clone().unwrap().path;
+    // Git registers the worktree and gives it a checkout before it finishes.
+    wait(|| {
+        fixture
+            .registered()
+            .iter()
+            .any(|line| line.ends_with(&path))
+            && Path::new(&path).join(".git").exists()
+    })
+    .await;
+    let listed = engine.read_worktrees().unwrap();
+    assert!(
+        listed
+            .worktrees
+            .iter()
+            .all(|worktree| worktree.path != path),
+        "{listed:?}"
+    );
+    let taken = choose(
+        &engine,
+        "take",
+        WorkspaceChoice::ExistingWorktree { path: path.clone() },
+    );
+    assert_eq!(
+        taken.error.as_deref(),
+        Some("Another Session has not finished creating this worktree."),
+        "{taken:?}"
+    );
+    assert!(
+        engine
+            .dispatch(Command::Interrupt {
+                command_id: "stop".into(),
+                session_id: making.id.clone(),
+                turn_id: receipt.turn_id.clone().unwrap(),
+            })
+            .accepted
+    );
+    engine.shutdown().await;
+}
+
 struct GitGate {
     config: PathBuf,
     original: String,
