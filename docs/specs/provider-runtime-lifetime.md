@@ -25,9 +25,10 @@ It does not change what a Turn, a Request or the queue is
 ([Session lifecycle](session-lifecycle.md), [queued messages](queued-messages-draft.md)),
 how a Session continues after a restart
 ([Session continuation](session-continuation.md)), or what happens when the
-window closes ([GEN-76](https://linear.app/gencberke/issue/GEN-76)). Showing a
-subagent's own work as a child Session is M2; here a subagent that outlives its
-Turn is a background task with a label and a state.
+window closes ([GEN-76](https://linear.app/gencberke/issue/GEN-76)). Here a
+subagent that outlives its Turn is a background task with a label and a state;
+[provider subagents](provider-subagents.md) shows its own work as a child entry
+in the conversation, in place of the task's row.
 
 ## Entities
 

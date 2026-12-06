@@ -77,6 +77,18 @@ the task disclosure. If the Turn is missing, the inspector reports it and
 preserves the current reading position.
 
 
+A provider's own subagent is a child line in the parent's Turn where it was
+launched, pending owner review on [GEN-68](https://linear.app/gencberke/issue/GEN-68)
+([spec](../specs/provider-subagents.md)): the working ring while it runs, its
+kind and title, its latest progress, then its state and time; it opens in place
+on a rail to its brief, its work, its result and what its provider does not
+report. A child's approval takes the shared card in the composer's place with
+the child's name in its title. Children launched together share one header
+with their counts, and a child that outlives its Turn stays in view under the
+folded Turn with Stop, as a background task does. Fixtures:
+`session-timeline/child-work`; the alternatives considered are
+`session-timeline/child-work-alternatives`.
+
 For supported Codex and Claude Code MCP approvals the shared card displays
 the app or connector name and the provider's message. An automatic decline
 appears in the conversation with its reason. The connector states await

@@ -1,59 +1,253 @@
-# Provider-native subagent progress
+# Provider-native subagents
 
 Status: draft
 
-Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/server/src/orchestration-v2/{SubagentProjection.test,Adapters/CodexAdapterV2,Adapters/ClaudeAdapterV2}.ts` and `apps/web/src/components/chat/ProviderSubagentBar.tsx`.
+Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/server/src/orchestration-v2/{SubagentProjection.test,NativeChildWorkQuery}.ts`, `apps/server/src/orchestration-v2/Adapters/{CodexAdapterV2,ClaudeAdapterV2,AntigravityAdapterV2}.ts`, `apps/server/src/provider/acp/AntigravityProtocol.ts`, `packages/client-runtime/src/state/{subagentDisplay,threadExecution}.ts` and `apps/web/src/components/chat/{V2LifecycleRow,TimelineV2EventRow,ProviderSubagentBar,ChildThreadApprovals,NativeChildWorkDialog}.tsx`. Provider evidence: [provider subagents findings](../reference/m2-provider-subagents-findings.md), live Turns on Codex 0.172.0, Claude Code 2.1.330 and agy 1.5.24.
 
 ## Purpose
 
-GEN-68 (O13) lets the user follow provider-owned work inside the originating Session and reopen its saved progress. The provider controls execution. GEN-69 separately defines children the app launches.
+GEN-68 (O13): when a provider starts subagents of its own, the user follows
+each one, its work and its progress, inside the parent Session's conversation,
+live and in saved history. The provider runs and ends the child; the app
+observes, attributes and records it. A child never settles its parent's Turn.
+
+The same child entry later presents a delegated task the app launches on any
+provider ([session delegation](session-delegation.md), GEN-69). This spec
+defines the entry and its provider-native sources; GEN-69 adds the delegated
+source, its Session and its result delivery.
 
 ## Entities
 
-Each child has an owning Session, originating Turn, provider conversation, stable child reference and first-seen order. Retain the reported description, status, latest progress and result when available. Each child activity has its own identity under the child. Runtime generation fences live writes. An invocation may address several children or interact with one child repeatedly.
+| Entity | Identity, owner and fields |
+| --- | --- |
+| Child | One subagent as the parent Session records it. App id, owning Session, originating Turn and the position of the launching Item in it, first-seen order among its siblings, and the parent child when it was launched by another child. Origin: `provider` (this spec) or `delegated` (GEN-69). The provider reference and the runtime generation it is valid for (below). Title, role, brief, model, latest progress, result, failure reason, usage, start and end times, each only when the provider reported it. Whether it runs in the background. A state. The set of facts its provider cannot report, so the conversation can say so. |
+| Child activity | The child's own Items: its messages, reasoning, tool calls and file changes, with the Item kinds the parent uses. Each carries the child's id, is ordered within the child by arrival, and belongs to the parent Session's history under the originating Turn. Child activity is never part of the parent's reply. |
+| Child Request | An approval or question the child waits on. It is a Request of the parent Session with the child's id, answered through the provider's own request identity as any Request is. |
+
+A child is durable from the moment it is recognized. It survives a restart as a
+record and its activity as saved history, never as running work.
+
+Provider reference per provider:
+
+| Provider | Reference | Linked to its parent by |
+| --- | --- | --- |
+| Codex | The child's thread id. | A `subAgentActivity` Item with `kind: "started"` on the parent's thread naming `agentThreadId`, or a `collabAgentToolCall` with `tool: "spawnAgent"` naming it in `receiverThreadIds`. One spawn with two receivers makes two children. |
+| Claude Code | The launching `Agent` call's tool-use id, and the `task_id` that `system/task_started` binds to it. | `task_started` with that `tool_use_id`, or a frame whose `parent_tool_use_id` names a known launching call. A `task_started` for shell work (`local_bash`) is a background task, not a child. |
+| Antigravity | The `invoke_subagent` tool call's id, and the prefix before `:` in the `toolCallId` of the child's own calls. | The `invoke_subagent` call on the parent's session. See [open question 4](#open-questions) for matching prefixes to launches. |
+
+Child states:
+
+| State | Meaning |
+| --- | --- |
+| running | The provider reports work, or the child was recognized and has not ended. |
+| waiting | Running with at least one pending child Request. |
+| completed | The provider reported success. |
+| failed | The provider reported an error; the failure reason is kept when given. |
+| stopped | Interrupted, cancelled or shut down, by the user or the provider. |
+| ended | The provider gives no outcome and the child can no longer be working (Antigravity, after its Turn settles). The outcome is unavailable. |
+| unknown | Observation ended without an outcome: the runtime died, the app restarted or quit, or a stale generation was fenced. The last observation is kept. |
+
+Completed, failed, stopped, ended and unknown are terminal.
 
 ## States and transitions
 
 | State | Trigger | Result |
 | --- | --- | --- |
-| Unseen | Recognized spawn or provider evidence linking child and parent | Add one child under the originating Turn. Allow a first observation already terminal. |
-| Observed | Work starts, progress or nested tool update | Update that child in place. Keep siblings in first-seen order. |
-| Running | Provider reports completed, failed or stopped | Persist reported outcome. Await the parent's own terminal signal independently. |
-| Running | Parent finishes while provider reports continuing background work | Keep the child addressable. Route later evidence to its original Turn under D-64. |
-| Running | Stop, runtime death or loss of observation | Stop follows normal parent control. Show stopping while awaiting confirmation. If tracking ends without an outcome, record last observation and unknown outcome. |
-| Unknown | Authoritative snapshot or correlated terminal event | Reconcile the child without reopening the parent Turn. |
+| (none) | Linking evidence for an unknown reference | Record one child under the originating Turn at the launching Item's position, after its existing siblings. The launching call is presented as the child, not also as an ordinary tool Item. A first observation that is already terminal records the child terminal. |
+| running or waiting | Progress, a child Item or a status the provider reports | Update the child in place. Keep fields an update omits. |
+| running | A child Request arrives | Waiting. Answering or expiring the last pending one returns it to running. |
+| running or waiting | The provider reports completion, failure or stopping | Record the terminal state, result or reason and end time. The parent Turn is unchanged and keeps waiting for its own terminal signal. |
+| running or waiting | The parent Turn settles while the provider still reports the child working | The child stays running, marked as background. Its later evidence is routed by its reference to its original Turn (D-64). It is a background task of the Session while it runs (below). |
+| running or waiting, background | It ends | Record the outcome as above. A provider-origin Turn the provider starts because of it begins with the child's end line in place of a user message ([runtime lifetime](provider-runtime-lifetime.md)). |
+| terminal (not unknown) | The provider starts new work on the same reference: a Codex `sendInput`, `resumeAgent` or `followupTask` that starts a new child Turn, or a Claude `task_started` for a known task | The child returns to running in place, with its earlier activity and result kept above the new work. Any other late frame, progress or status cannot reopen a terminal child. |
+| running or waiting | The parent's Stop | Stop interrupts the parent's active Turn as today. Codex: the app also interrupts each running child of that Turn, including a child Turn that starts after the Stop. Claude Code: foreground children end with the parent's Turn as the provider reports; a background child keeps running until it ends or is stopped as a background task (D-64). Antigravity: the cancel reaches the parent session the child shares. Each child shows stopped only when the provider confirms it, unknown if the Turn settles without a word. |
+| running or waiting | The runtime ends, the generation is fenced, or the app quits | Unknown. Pending child Requests expire as today. |
+| any | Restart | Restore children and activity from history. Children recorded running or waiting become unknown before any work is admitted. Nothing is resumed for them. |
+
+**Parent Turn completion.** Only the parent's own terminal signal settles the
+parent's Turn: Codex `turn/completed` on the parent's thread, Claude Code the
+`result` frame of the root conversation, Antigravity the response to the
+parent's prompt. A child's `turn/completed`, `task_updated`,
+`task_notification`, completed `invoke_subagent` call or failure never
+completes, fails or interrupts the parent Turn and never answers a sibling's
+Request.
+
+**A background child is a background task.** A Claude Code child launched in
+the background, or any child still working when its Turn settles, is a
+background task of kind `agent` for as long as it runs: it pins the runtime,
+holds queued messages that need a new runtime, appears in the Session popover
+with Stop, and gives the sidebar row its working ring
+([runtime lifetime](provider-runtime-lifetime.md)). The conversation shows it
+once, as its child entry, not also as a background task row.
+
+### Per provider
+
+**Codex.** The shared reader routes a notification or server request whose
+thread id is a linked child to that child; a thread id that belongs to no
+Session and no child is still ignored or refused as today
+([Codex](codex.md)). The child's `turn/started` (whose `rootTurnId` names the
+parent Turn), its Items and its `turn/completed` become child activity. Status
+comes from `subAgentActivity` (`completed`, `interrupted`) and from
+`agentsStates` in any `collabAgentToolCall`: `pendingInit` and `running` are
+running, `completed` is completed, `errored` and `notFound` are failed,
+`interrupted` and `shutdown` are stopped; a state's `message` becomes the
+result. A child whose own Turn completed with no state reported is completed.
+Title: the last segment of `agentPath` in title case (`/root/ping` is "Ping"),
+else "Subagent". Brief and model from `spawnAgent` when it arrives, else
+unavailable. A `wait`, `sendInput`, `closeAgent` or other collaboration call
+updates the children it names and is an ordinary activity of the parent.
+A child's `item/commandExecution/requestApproval` (or any request carrying the
+child's thread id) is a child Request; the answer goes back on its request id.
+
+**Claude Code.** Child frames carry `parent_tool_use_id` naming the launching
+call: the child's prompt, its tool calls and results and, because the adapter
+passes `--forward-subagent-text`, its own text. They become child activity and
+never append to the parent's reply; siblings with the same block indexes keep
+separate text and tool output. Title from `task_started`'s `description`, role
+from `subagent_type`, brief from the launching call's prompt, model from its
+input when given. `task_progress` updates progress (`description` or
+`last_tool_name`) and usage. `task_updated` with a terminal status and
+`task_notification` (`completed`, `failed`, `stopped`, with `summary` as the
+result) settle the child; the launching call's tool result alone settles it
+only when the launch was not backgrounded. With `is_backgrounded` the launch
+returns at once; the parent Turn's `result` may arrive while the child runs,
+and the child's later frames, its notification and the provider-origin Turn
+that follows are routed as above. A `can_use_tool` control request whose
+`agent_id` is the child's `task_id` is a child Request. A child launched from
+inside a child belongs to the child that launched it.
+
+**Antigravity.** `invoke_subagent` with `rawInput {Prompt, Role, TypeName}`
+records the child: title from `Role`, else `TypeName`, else "Subagent"; brief
+from `Prompt`. The call completes before the child works, so its completion is
+not the child's: the child is running until the parent Turn settles, then
+ended. A failed `invoke_subagent` makes it failed with the call's output as the
+reason. Tool calls whose `toolCallId` carries the child's prefix are child
+activity, and a `session/request_permission` with such a call id is a child
+Request. The child's text, outcome, result and model are unavailable.
+
+### What each provider cannot report
+
+The conversation shows a fact only when the provider reported it. Where a
+provider cannot report one, the child keeps it unavailable and says so once in
+its detail; the app never derives it from a title, a guess or a private file.
+
+| Fact | Codex | Claude Code | Antigravity |
+| --- | --- | --- | --- |
+| Brief | Unavailable when only `subAgentActivity` arrives | Reported | Reported |
+| Model | Unavailable unless the spawn names it | Unavailable unless the launch names it | Unavailable |
+| Child's text | Reported | Reported with `--forward-subagent-text` | Unavailable |
+| Progress while running | Child Items | `task_progress` and child frames | Prefixed tool calls only |
+| Outcome and result | Reported | Reported | Unavailable; ended with its Turn |
+| Usage | Unavailable | Reported in `task_notification` | Unavailable |
+| Foreground or background | Not reported; observed by whether it outlives the Turn | `is_backgrounded`, chosen by the model | Not reported |
 
 ## Commands and events
 
-Opening or expanding a child reads its saved activities. The adapter reports child identity, parent identity, event identity/order when available, status, descriptive fields and changed activities. Parent Stop addresses the current Turn. Acknowledging a request continues to use its original provider request identity.
+- The engine reports a child as an entity update (recognized, changed,
+  terminal) with its Session, Turn, order and fields, and child activity
+  through the existing Item updates with the child's id. Requests carry the
+  child's id when they belong to one.
+- Reading history returns a Turn's children and their activity with its other
+  Items, within the same bounded pages ([paged history](paged-history.md)).
+- Answering a child Request uses the existing answer command; the response
+  goes to the provider's original request identity.
+- Stop of the parent addresses the parent's Turn as above. Stop of a
+  background child is the background task Stop.
+- The child's id, state and fields are contract types in the engine; their
+  TypeScript types are generated. Adapters report provider facts through the
+  provider interface; the engine owns ids, order and persistence and depends
+  on no adapter, host or UI type.
 
-## Provider evidence and existing foundation
-
-Installed Codex 0.172.0 contains the app-server item `collabAgentToolCall` with `senderThreadId`, `receiverThreadIds` and `agentsStates`. Use each receiver thread as child identity once positively linked. A completed spawn, wait or send tool item describes the call. Use the receiver's reported state to settle the child. The shared process also carries unrelated Sessions. Preserve the foreign-thread gate in `sphyrna-codex/src/lib.rs` for root ingestion.
-
-Claude Code 2.1.330 stream-JSON identifies an Agent/Task invocation by its tool-use ID. Nested messages can carry `parent_tool_use_id`. System task frames may bind a distinct task ID to a tool-use ID, then supply progress and a final notification. Route the corresponding tool result by invocation ID. A background launch acknowledgement establishes continued work. Only a terminal notification or definitively synchronous result settles it. Generic task notifications can describe shell work. Require evidence of an agent invocation before classifying them. The installed executable describes optional forwarding of child text. Show only content actually received in the configured stream.
-
-`sphyrna-claude/src/stream.rs` already partitions partial messages by parent tool-use ID. Its background task and prompt result handlers already distinguish some task notifications from root results. The engine currently has Turn Items, background tasks, history and live events. Add a persisted child projection and nested activity mapping for the real timeline. Confirm the installed frame variants on both providers before advertising detailed progress.
+**What the user sees** ([design](#presentation)): each child is one quiet line
+in the parent's Turn where it was launched, with its title, its latest
+progress or result and its state; it opens in place to the brief, its
+activity, its result and what its provider cannot report. A child's Request
+appears in the composer's place with the shared card, its title naming the
+child, and the Session counts as waiting for the user. A background child's
+line stays in view under its folded Turn while it runs.
 
 ## Invariants
 
-- Two receivers in one Codex call produce two children. A later wait on the same receiver updates the same child.
-- Interleaved Claude siblings with identical block indexes retain separate text and tool output. Nested text never appends to the parent reply.
-- Duplicate final frames or stream and completed forms of the same item yield one result. Late older progress cannot regress a terminal state.
-- Opening saved history after restart reproduces child order and outcomes. A child's success, error or cancellation cannot settle the parent's Turn or answer a sibling's request.
+- One spawn with two Codex receivers yields two children; a later `wait` or
+  `sendInput` on a receiver updates the same child.
+- Interleaved Claude Code siblings with identical block indexes keep separate
+  text and tool output, and no child text appears in the parent's reply.
+- A child's completion, failure or Stop never changes the parent Turn's state;
+  the parent Turn settles only on its own terminal signal.
+- A child Request is answered on its own request identity and cannot answer
+  the parent's or a sibling's Request.
+- Duplicate final frames, or the streamed and completed forms of one Item,
+  yield one result. Late progress cannot regress or reopen a terminal child;
+  only new work on the same reference reopens it.
+- A background child's events after its Turn settled update that child in its
+  original Turn and never the active Turn.
+- An event whose thread id or prefix matches no known child creates no child
+  by title and changes no Turn.
+- After a restart, history shows the same children in the same order with the
+  same outcomes; a child that was running shows unknown.
+- A fact a provider did not report is absent from the child, never filled from
+  another field.
 
 ## Failure modes
 
-Ignore unattributed events for parent projection. A progress frame lacking identity cannot create a new child by title. Keep previously known fields when an update omits them. Fence stale process generations. After process death, restore saved states and reconcile live work only from current provider evidence. Missing output stays unavailable.
+Unattributed child-looking events stay out of every child and Turn. A progress
+frame without an identity cannot create a child. A child event from a stale
+runtime generation is fenced. A malformed child Item becomes a notice on the
+child, not on the parent's reply. Runtime death makes running children unknown
+and expires their Requests. A child that never reports an end while the
+runtime lives stays running; Antigravity children end with their Turn.
+
+## Presentation
+
+Composite: `components/session-timeline/child-work-row.tsx` with its view,
+wording, samples and fixture `session-timeline/child-work` (pending owner
+review on GEN-68). The alternatives considered are
+`session-timeline/child-work-alternatives`. The approved style guide governs
+appearance; this section only names what the composite must show.
 
 ## Differences from the reference
 
-T3 also infers some Claude workflow progress from local transcripts. Sphyrna's current adapter boundary is the CLI stream. Native progress requires no provider switch or app-owned child runtime.
+- T3 Code makes each provider-native child a child thread that opens as its
+  own read-only conversation and appears in the thread tree. Sphyrna keeps a
+  provider-native child inside its parent's conversation and does not make it a
+  Session ([open question 1](#open-questions)).
+- T3 Code reads Claude workflow members from transcript files, Claude
+  background output from a private output file and Antigravity child work
+  from agy's session store. Sphyrna uses only the provider streams
+  (questions 2 and 3).
+- OpenCode's child-session updates and the Agent Client Protocol's
+  `subagent_update` are not covered: agy 1.5.24 does not send it and OpenCode
+  is not yet built ([GEN-302](https://linear.app/gencberke/issue/GEN-302)).
 
 ## Open questions
 
-Antigravity is in scope beside Codex and Claude Code (D-71); what `agy acp` reports about its subagents is not yet examined ([GEN-68](https://linear.app/gencberke/issue/GEN-68)).
+Each is built as recommended unless the lead or owner decides otherwise.
 
-Should progress include transcript-derived Claude details when stream events omit them? Recommend stream-reported details for M2. They preserve attribution without a second reader following private transcript files.
-
-Research of 2026-12-06: [provider subagents and child work](../reference/m2-provider-subagents-findings.md). What each provider really emits still needs a Turn that uses a subagent.
+1. **Inline child, not a child Session.** T3 Code opens a child as its own
+   conversation (a bar says it runs on its own) and lists it as a child thread.
+   Recommendation: open it in place in the parent's conversation, and do not
+   make provider-native children Sessions or list them in the sidebar. The
+   owner asked to follow them in the parent's chat, an Antigravity child has no
+   conversation to open, and the line stays the same for a delegated child,
+   which is a real Session and adds an Open action (GEN-69).
+2. **No Antigravity session-store reads.** T3 Code reads an Antigravity
+   child's steps from agy's local store on demand. Recommendation: stream only.
+   The child's tool calls and approvals already arrive on the parent, and a
+   private store format can change with any agy release.
+3. **No Claude transcript reads.** T3 Code infers Claude workflow progress
+   from transcript files. Recommendation: stream only, for the same reason.
+4. **Antigravity prefixes and launches.** agy does not say which
+   `invoke_subagent` a call-id prefix belongs to, and T3 Code does not group
+   the prefixed calls at all. Recommendation: group them under the child; a
+   prefix equal to a launch's call id, or the only unmatched launch of the
+   Turn, gives the child its launch; otherwise the prefix becomes its own child
+   titled "Subagent" with its brief unavailable. To verify with several
+   children at once.
+5. **Antigravity outcome.** agy reports no end and no result for a child.
+   Recommendation: show it running until the parent Turn settles, then ended
+   with "outcome not reported", as T3 Code settles it idle with the Turn.
+6. **Unprobed cases.** A Codex child that outlives its Turn, children that
+   start children on Codex and Antigravity, and what a failed or stopped
+   Antigravity child looks like were not observed. Recommendation: apply the
+   rules above, which follow T3 Code, and record the first observation in the
+   findings before claiming them supported.

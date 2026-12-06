@@ -113,6 +113,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Handoff    | A context summary transferred between sessions. Fork results can be transferred back to their source session; transfer details remain to be specified. |
 | Fork       | A new session that starts from a point in another session.                                      |
 | Subagent   | Work a turn delegates. Provider-native subagents live inside the provider; a delegated task is a child session the engine owns, on any provider. |
+| Child      | A subagent as its parent Session records it: title, state, progress, result and its own activity, under the Turn that launched it, shown there as one line that opens in place. Provider-native or delegated ([provider subagents](specs/provider-subagents.md); T3 Code: subagent node). |
 
 ## Journey development
 

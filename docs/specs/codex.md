@@ -305,8 +305,10 @@ native light/dark and full/reduced motion, including keyboard focus.
 
 
 The shared reader sends events to the matching thread attachment. Notifications
-from unowned threads, including native subagents, are ignored. Their requests
-receive a protocol refusal or an MCP decline. An item or terminal from an
+from unowned threads are ignored. Their requests receive a protocol refusal
+or an MCP decline. A native subagent's thread is routed to its child once
+[provider subagents](provider-subagents.md) is built; until then it is ignored
+like any unowned thread. An item or terminal from an
 earlier Turn cannot change the active Turn. A delayed tracked background
 task frame can update its own task. A blocking request for another Turn is
 refused, and a malformed resolution of an owned Request expires that Turn's
