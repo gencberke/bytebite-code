@@ -860,6 +860,14 @@ impl Engine {
         self.publish_provider_updates(state);
         self.restart_setting_changed(state);
         self.sync_all_limit_wakes(state);
+        // Catalogs that waited while the provider updated are read now.
+        let instances: Vec<_> = state
+            .same_provider_instances(kind)
+            .map(str::to_owned)
+            .collect();
+        for instance in instances {
+            self.recheck_command_catalogs(state, &instance);
+        }
         let queued: Vec<_> = state
             .sessions
             .values()

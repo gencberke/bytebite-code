@@ -492,7 +492,8 @@ impl Engine {
             Ok(vec![])
         };
         // A head with Skills resolves them in its own catalog; without a list
-        // yet (after a restart) it waits for the read, which kicks it again.
+        // yet (after a restart) it starts the read and waits: the settled read,
+        // or a catalog that turns out unreadable, kicks it again.
         let skills = match head.skills.as_deref() {
             None => Ok(Vec::new()),
             Some(skills) => {

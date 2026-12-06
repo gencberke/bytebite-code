@@ -3,7 +3,9 @@
 //! message's Skills are resolved in that catalog and reach the provider with
 //! their listed path; a Skill no longer listed, or a hidden command typed by
 //! hand, refuses the message before anything starts; a queued message whose
-//! Skill disappeared pauses the queue with the Skill named.
+//! Skill disappeared pauses the queue with the Skill named. A Send or queued
+//! message whose catalog has no list starts its read and waits for it, and a
+//! list a running Turn reports is kept and wakes queues waiting on it.
 use async_trait::async_trait;
 use sphyrna_contracts::{
     AttachedMessageTarget, Command, CommandCatalogState, ModelInfo, ProviderAvailability,
@@ -20,7 +22,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
     },
     time::Duration,
 };
@@ -32,6 +34,14 @@ struct Peer {
     entries: Arc<Mutex<Vec<ProviderCommand>>>,
     requests: Arc<Mutex<Vec<StartRequest>>>,
     finish: Arc<Notify>,
+    /// The provider lists nothing (its catalog is Unsupported).
+    unlisted: Arc<AtomicBool>,
+    /// The provider check fails, as when signed out.
+    failing: Arc<AtomicBool>,
+    /// While set, a read takes its list and then waits here before answering.
+    read_gate: Arc<Mutex<Option<Arc<Notify>>>>,
+    /// Skill paths lie in the folder that was read.
+    per_folder: Arc<AtomicBool>,
 }
 
 fn skill(name: &str) -> ProviderCommand {
@@ -68,6 +78,9 @@ impl Provider for Peer {
         _: PathBuf,
         _: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<ProviderAvailability, String> {
+        if self.failing.load(SeqCst) {
+            return Err("Signed out".into());
+        }
         Ok(ProviderAvailability {
             executable: "scripted".into(),
             title_unavailable_reason: None,
@@ -83,15 +96,25 @@ impl Provider for Peer {
         })
     }
     fn lists_commands(&self) -> bool {
-        true
+        !self.unlisted.load(SeqCst)
     }
     async fn read_command_catalog(
         &self,
-        _: PathBuf,
+        workspace: PathBuf,
         _: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<Vec<ProviderCommand>, String> {
         self.reads.fetch_add(1, SeqCst);
-        Ok(self.entries.lock().unwrap().clone())
+        let mut listed = self.entries.lock().unwrap().clone();
+        if self.per_folder.load(SeqCst) {
+            for entry in &mut listed {
+                entry.skill_path = Some(format!("{}/skills/{}", workspace.display(), entry.name));
+            }
+        }
+        let gate = self.read_gate.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
+        Ok(listed)
     }
     fn message_refusal(&self, text: &str) -> Option<String> {
         text.trim_start()
@@ -107,11 +130,24 @@ impl Provider for Peer {
             launch,
             move |request, _controls, events| async move {
                 let first = request.conversation_reference.is_none();
+                // A Turn reports the provider's list, or that it went stale.
+                let report = if request.text.starts_with("announce") {
+                    Some(ProviderEvent::CommandsChanged {
+                        entries: Some(self.entries.lock().unwrap().clone()),
+                    })
+                } else if request.text.starts_with("stale") {
+                    Some(ProviderEvent::CommandsChanged { entries: None })
+                } else {
+                    None
+                };
                 self.requests.lock().unwrap().push(request);
                 if first {
                     let _ = events.send(ProviderEvent::ConversationConfirmed {
                         reference: "conversation".into(),
                     });
+                }
+                if let Some(report) = report {
+                    let _ = events.send(report);
                 }
                 self.finish.notified().await;
                 let _ = events.send(ProviderEvent::Terminal {
@@ -173,7 +209,9 @@ async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path(
         .map(|draft| draft.workspace.clone())
         .unwrap_or_else(|| workspace.to_string_lossy().into());
 
-    // A Skill chosen before the catalog has a list is refused, not sent as text.
+    // A Skill chosen before the catalog has a list (a saved draft after a
+    // restart) is not sent as text: the Send starts the read and is refused
+    // only until the list arrives.
     let early = engine.dispatch(Command::SubmitAttachedMessage {
         command_id: "early".into(),
         target: AttachedMessageTarget::Draft {
@@ -183,8 +221,21 @@ async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path(
         attachment_ids: vec![],
         skills: Some(vec![selection(&instance, &folder_name, "review")]),
     });
-    assert!(!early.accepted);
+    assert_eq!(
+        early.error.as_deref(),
+        Some("Reading Codex's Skills. Send again in a moment.")
+    );
     assert!(peer.requests.lock().unwrap().is_empty());
+    until("the catalog the Send started reading", || {
+        engine
+            .subscribe()
+            .snapshot
+            .command_catalogs
+            .iter()
+            .any(|catalog| catalog.state == CommandCatalogState::Ready)
+    })
+    .await;
+    assert_eq!(peer.reads.load(SeqCst), 1);
 
     let read = |id: &str| {
         engine.dispatch(Command::ReadCommandCatalog {
@@ -306,6 +357,21 @@ async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path(
         edited.error.as_deref(),
         Some("review belongs to another provider or folder. Remove it and choose again.")
     );
+    // Nor may an edit turn the message into a hidden command.
+    let hidden_edit = engine.dispatch(Command::EditQueuedMessage {
+        command_id: "edit-hidden".into(),
+        session_id: session_id.clone(),
+        message_id: engine.subscribe().snapshot.sessions[0].queue.entries[0]
+            .id
+            .clone(),
+        text: "/model opus".into(),
+        attachment_ids: vec![],
+        skills: None,
+    });
+    assert_eq!(
+        hidden_edit.error.as_deref(),
+        Some("Choose the model in the composer's model picker.")
+    );
     *peer.entries.lock().unwrap() = vec![];
     assert!(
         engine
@@ -338,5 +404,427 @@ async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path(
     assert_eq!(peer.requests.lock().unwrap().len(), 1);
     let queue = &engine.subscribe().snapshot.sessions[0].queue;
     assert_eq!(queue.entries[0].skills.as_ref().unwrap()[0].name, "review");
+    engine.shutdown().await;
+}
+
+struct Started {
+    engine: Engine,
+    instance: String,
+    folder: String,
+    _directory: tempfile::TempDir,
+}
+
+async fn started(peer: &Peer) -> Started {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = directory.path().canonicalize().unwrap();
+    let engine = Engine::open(
+        workspace.clone(),
+        Arc::new(peer.clone()),
+        directory.path().join("store"),
+    );
+    engine.start_provider_checks();
+    until("the provider check", || {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .iter()
+            .all(|check| !check.checking && check.availability.is_some())
+    })
+    .await;
+    let snapshot = engine.subscribe().snapshot;
+    let instance = snapshot.provider_checks[0].provider_instance.clone();
+    let folder = snapshot
+        .draft
+        .as_ref()
+        .map(|draft| draft.workspace.clone())
+        .unwrap_or_else(|| workspace.to_string_lossy().into());
+    Started {
+        engine,
+        instance,
+        folder,
+        _directory: directory,
+    }
+}
+
+fn start_session(engine: &Engine, id: &str, text: &str) -> String {
+    let receipt = engine.dispatch(Command::StartSession {
+        command_id: id.into(),
+        text: text.into(),
+        expected_draft_revision: None,
+    });
+    assert!(receipt.accepted, "{:?}", receipt.error);
+    receipt.session_id.unwrap()
+}
+
+fn queue_with_skill(engine: &Engine, session_id: &str, skill: SkillSelection) {
+    let model_selection = engine
+        .subscribe()
+        .snapshot
+        .sessions
+        .iter()
+        .find(|session| session.id == session_id)
+        .unwrap()
+        .latest_model_selection
+        .clone();
+    let queued = engine.dispatch(Command::SubmitAttachedMessage {
+        command_id: format!("queue-{session_id}"),
+        target: AttachedMessageTarget::Queue {
+            session_id: session_id.into(),
+            model_selection,
+        },
+        text: "again".into(),
+        attachment_ids: vec![],
+        skills: Some(vec![skill]),
+    });
+    assert!(queued.accepted, "{:?}", queued.error);
+}
+
+fn catalog_state(engine: &Engine) -> Option<(CommandCatalogState, Vec<ProviderCommand>, bool)> {
+    engine
+        .subscribe()
+        .snapshot
+        .command_catalogs
+        .first()
+        .map(|catalog| {
+            (
+                catalog.state.clone(),
+                catalog.entries.clone(),
+                catalog.refreshing,
+            )
+        })
+}
+
+#[tokio::test]
+async fn a_queued_skill_whose_provider_cannot_list_pauses_the_queue() {
+    let peer = Peer::default();
+    peer.unlisted.store(true, SeqCst);
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    let session_id = start_session(&engine, "start", "first");
+    until("the first Turn", || {
+        peer.requests.lock().unwrap().len() == 1
+    })
+    .await;
+    queue_with_skill(
+        &engine,
+        &session_id,
+        selection(&instance, &folder, "review"),
+    );
+    peer.finish.notify_one();
+    // The head starts its catalog's read, which cannot run: the queue pauses
+    // with the reason instead of waiting for a list that never comes.
+    until("the paused queue", || {
+        engine.subscribe().snapshot.sessions.iter().any(|session| {
+            session.queue.paused
+                && session.queue.pause_reason.as_deref() == Some("Codex does not list Skills.")
+        })
+    })
+    .await;
+    assert_eq!(peer.requests.lock().unwrap().len(), 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_list_a_running_turn_reports_is_kept_and_wakes_a_waiting_queue() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine, _directory, ..
+    } = started(&peer).await;
+
+    // A Turn that reports the list fills the folder's catalog before any menu
+    // has shown it, so no read of its own is needed.
+    start_session(&engine, "announcing", "announce first");
+    until("the reported catalog", || {
+        catalog_state(&engine).is_some_and(|(state, entries, _)| {
+            state == CommandCatalogState::Ready && entries == vec![skill("review")]
+        })
+    })
+    .await;
+    assert_eq!(peer.reads.load(SeqCst), 0);
+    peer.finish.notify_one();
+    engine.shutdown().await;
+
+    // After a restart, a queued Skill waits on its catalog's read, which has
+    // not answered yet.
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    let waiting = start_session(&engine, "waiting", "first");
+    until("the first Turn", || {
+        peer.requests.lock().unwrap().len() == 1
+    })
+    .await;
+    queue_with_skill(&engine, &waiting, selection(&instance, &folder, "review"));
+    let gate = Arc::new(Notify::new());
+    *peer.read_gate.lock().unwrap() = Some(gate.clone());
+    peer.finish.notify_one();
+    until("the read the queue started", || {
+        peer.reads.load(SeqCst) == 1
+    })
+    .await;
+
+    // Another Session's Turn in the folder reports the list: it is kept, and
+    // the waiting queue sends its message with the Skill.
+    start_session(&engine, "announcing", "announce");
+    until("the queued message", || {
+        peer.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request.text == "again")
+    })
+    .await;
+    let skills = peer
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|request| request.text == "again")
+        .unwrap()
+        .skills
+        .clone();
+    assert_eq!(skills[0].path.as_deref(), Some("/skills/review/SKILL.md"));
+    gate.notify_one();
+    peer.finish.notify_waiters();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_list_that_goes_stale_during_a_read_is_read_again() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    let gate = Arc::new(Notify::new());
+    *peer.read_gate.lock().unwrap() = Some(gate.clone());
+    assert!(
+        engine
+            .dispatch(Command::ReadCommandCatalog {
+                command_id: "show".into(),
+                provider_instance: instance.clone(),
+                workspace: folder.clone(),
+                force: false,
+            })
+            .accepted
+    );
+    until("the first read", || peer.reads.load(SeqCst) == 1).await;
+    // The list changes after the read took it, and a Turn says so.
+    *peer.entries.lock().unwrap() = vec![skill("review"), skill("ship")];
+    start_session(&engine, "stale", "stale list");
+    until("the Turn", || peer.requests.lock().unwrap().len() == 1).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    *peer.read_gate.lock().unwrap() = None;
+    gate.notify_one();
+    until("the list read again", || {
+        catalog_state(&engine).is_some_and(|(state, entries, refreshing)| {
+            state == CommandCatalogState::Ready && entries.len() == 2 && !refreshing
+        })
+    })
+    .await;
+    assert_eq!(peer.reads.load(SeqCst), 2);
+    peer.finish.notify_one();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_failed_provider_check_replaces_a_listed_catalog_with_its_reason() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    assert!(
+        engine
+            .dispatch(Command::ReadCommandCatalog {
+                command_id: "show".into(),
+                provider_instance: instance.clone(),
+                workspace: folder.clone(),
+                force: false,
+            })
+            .accepted
+    );
+    until("the listed catalog", || {
+        catalog_state(&engine).is_some_and(|(state, _, _)| state == CommandCatalogState::Ready)
+    })
+    .await;
+    peer.failing.store(true, SeqCst);
+    let recheck = engine.dispatch(Command::RecheckProvider {
+        command_id: "recheck".into(),
+        provider_instance: instance.clone(),
+    });
+    assert!(recheck.accepted, "{:?}", recheck.error);
+    until("the unavailable catalog", || {
+        catalog_state(&engine).is_some_and(|(state, entries, _)| {
+            matches!(state, CommandCatalogState::Unavailable { .. }) && entries.is_empty()
+        })
+    })
+    .await;
+    engine.shutdown().await;
+}
+
+#[cfg(unix)]
+fn git(directory: &std::path::Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .current_dir(directory)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_first_message_in_an_existing_worktree_sends_that_folders_skill() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let repo = root.join("ledger");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+    std::fs::write(repo.join("file.txt"), "base\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "--quiet", "-m", "base"]);
+    let linked = root.join("ledger-review");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "review",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    peer.per_folder.store(true, SeqCst);
+    let engine = Engine::open_with_managed_workspaces(
+        PathBuf::new(),
+        sphyrna_engine::ProviderRegistry::new("default", Arc::new(peer.clone())).unwrap(),
+        root.join("store"),
+    );
+    engine.start_provider_checks();
+    let project = engine.dispatch(Command::AddProject {
+        command_id: "add".into(),
+        folder: repo.to_string_lossy().into(),
+    });
+    assert!(project.accepted, "{project:?}");
+    let configured = engine.dispatch(Command::Configure {
+        command_id: "configure".into(),
+        workspace: String::new(),
+        project_id: project.project_id,
+        model: None,
+        effort: None,
+    });
+    assert!(configured.accepted, "{configured:?}");
+    until("the draft", || {
+        engine
+            .subscribe()
+            .snapshot
+            .draft
+            .is_some_and(|draft| draft.selection.is_some() && !draft.checking)
+    })
+    .await;
+    let draft = engine.subscribe().snapshot.draft.unwrap();
+    let instance = draft.provider_instance.clone();
+    let project_folder = draft.workspace.clone();
+    // The menu lists the project folder's Skill.
+    assert!(
+        engine
+            .dispatch(Command::ReadCommandCatalog {
+                command_id: "show".into(),
+                provider_instance: instance.clone(),
+                workspace: project_folder.clone(),
+                force: false,
+            })
+            .accepted
+    );
+    until("the project catalog", || {
+        catalog_state(&engine).is_some_and(|(state, _, _)| state == CommandCatalogState::Ready)
+    })
+    .await;
+    let chosen = engine.dispatch(Command::ChooseDraftWorkspace {
+        command_id: "choose".into(),
+        choice: sphyrna_contracts::WorkspaceChoice::ExistingWorktree {
+            path: linked.to_string_lossy().into(),
+        },
+        expected_draft_revision: draft.work_mode_revision.clone(),
+    });
+    assert!(chosen.accepted, "{chosen:?}");
+    let send = |id: &str| {
+        engine.dispatch(Command::SubmitAttachedMessage {
+            command_id: id.into(),
+            target: AttachedMessageTarget::Draft {
+                expected_draft_revision: None,
+            },
+            text: "Review here".into(),
+            attachment_ids: vec![],
+            skills: Some(vec![selection(&instance, &project_folder, "review")]),
+        })
+    };
+    // The Turn runs in the worktree, so its folder's list is read first.
+    let first = send("first");
+    assert_eq!(
+        first.error.as_deref(),
+        Some("Reading Codex's Skills. Send again in a moment.")
+    );
+    let linked_folder = linked.to_string_lossy().into_owned();
+    until("the worktree catalog", || {
+        engine
+            .subscribe()
+            .snapshot
+            .command_catalogs
+            .iter()
+            .any(|catalog| {
+                catalog.workspace == linked_folder && catalog.state == CommandCatalogState::Ready
+            })
+    })
+    .await;
+    let again = send("again");
+    assert!(again.accepted, "{:?}", again.error);
+    until("the first Turn", || {
+        !peer.requests.lock().unwrap().is_empty()
+    })
+    .await;
+    let (workspace, skills) = {
+        let requests = peer.requests.lock().unwrap();
+        (requests[0].workspace.clone(), requests[0].skills.clone())
+    };
+    assert_eq!(workspace, linked);
+    assert_eq!(
+        skills[0].path.as_deref(),
+        Some(format!("{linked_folder}/skills/review").as_str())
+    );
+    peer.finish.notify_one();
     engine.shutdown().await;
 }

@@ -624,6 +624,7 @@ impl Engine {
             check.error = Some(error.into());
             self.publish(state, EntityUpdate::ProviderCheckChanged { check });
         }
+        self.recheck_command_catalogs(state, instance);
         // The draft of the check's generation, or one that switched to this
         // instance while the check ran and waits on it.
         if let Some(mut draft) = state.draft.clone().filter(|draft| {

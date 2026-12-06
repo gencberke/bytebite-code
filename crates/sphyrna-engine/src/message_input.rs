@@ -1,18 +1,99 @@
 //! What a message carries besides its text and attachments (GEN-75): the Skills
 //! chosen in the slash menu, resolved in the message's own provider instance and
 //! folder, and the provider's refusal of a hidden command typed by hand.
-use super::State;
 use super::command_catalog::SkillResolution;
+use super::{Engine, State};
 use sphyrna_contracts::{Command, SkillSelection};
 
-/// The message's resolved Skills, or the sentence that refuses it before
-/// anything is accepted. A queued message keeps its Skills as chosen; they are
-/// resolved when it is dispatched.
-pub(super) fn check(
-    state: &State,
-    command: &Command,
-    operation: &Command,
-) -> Result<Vec<SkillSelection>, String> {
+impl Engine {
+    /// The message's resolved Skills, or the sentence that refuses it before
+    /// anything is accepted. A queued message keeps its Skills as chosen; they
+    /// are resolved when it is dispatched. Skills whose catalog has no list
+    /// yet (after a restart, or once the folder's catalog was let go) start its
+    /// read, and the message is refused only until that read lists them.
+    pub(super) fn check_message(
+        &self,
+        state: &mut State,
+        command: &Command,
+        operation: &Command,
+    ) -> Result<Vec<SkillSelection>, String> {
+        let unresolved = match check(state, command, operation)? {
+            Checked::Ready(skills) => return Ok(skills),
+            Checked::Unresolved(unresolved) => unresolved,
+        };
+        let Unresolved {
+            instance,
+            workspace,
+            skills,
+        } = unresolved;
+        match self.resolve_or_read_skills(state, &instance, &workspace, &skills) {
+            SkillResolution::Ready(skills) => Ok(skills),
+            SkillResolution::Refused(reason) => Err(reason),
+            SkillResolution::Loading => {
+                let provider = state
+                    .provider_checks
+                    .get(&instance)
+                    .map_or("the provider", |check| check.provider.as_str());
+                Err(format!(
+                    "Reading {provider}'s Skills. Send again in a moment."
+                ))
+            }
+        }
+    }
+}
+
+impl Engine {
+    /// A first message that works in an existing worktree sends the Skills the
+    /// worktree's folder lists, under the names chosen from the project's
+    /// folder: the Turn runs there, so a Skill's path must point there. A new
+    /// worktree does not exist before Send; it is made from the project's
+    /// repository, whose folder resolved the Skills.
+    pub(super) fn skills_in_launch_folder(
+        &self,
+        state: &mut State,
+        instance: &str,
+        provider: &str,
+        target: &super::session_worktrees::LaunchTarget,
+        skills: Vec<SkillSelection>,
+    ) -> Result<Vec<SkillSelection>, String> {
+        let reused = target.binding.as_ref().is_some_and(|binding| {
+            binding.provenance == sphyrna_contracts::WorktreeProvenance::Reused
+        });
+        if skills.is_empty() || !reused {
+            return Ok(skills);
+        }
+        let folder = target.session_workspace.as_str();
+        let chosen: Vec<SkillSelection> = skills
+            .into_iter()
+            .map(|skill| SkillSelection {
+                workspace: folder.to_owned(),
+                path: None,
+                ..skill
+            })
+            .collect();
+        match self.resolve_or_read_skills(state, instance, folder, &chosen) {
+            SkillResolution::Ready(skills) => Ok(skills),
+            SkillResolution::Refused(reason) => Err(reason),
+            SkillResolution::Loading => Err(format!(
+                "Reading {provider}'s Skills. Send again in a moment."
+            )),
+        }
+    }
+}
+
+/// Skills a message sends now, to be resolved in their catalog.
+struct Unresolved {
+    instance: String,
+    workspace: String,
+    skills: Vec<SkillSelection>,
+}
+
+enum Checked {
+    Ready(Vec<SkillSelection>),
+    Unresolved(Unresolved),
+}
+
+fn check(state: &State, command: &Command, operation: &Command) -> Result<Checked, String> {
     let requested = match command {
         Command::SubmitAttachedMessage { skills, .. }
         | Command::SteerTurn { skills, .. }
@@ -24,7 +105,7 @@ pub(super) fn check(
             session_id, text, ..
         } => {
             let Some(session) = state.sessions.get(session_id) else {
-                return Ok(Vec::new());
+                return Ok(Checked::Ready(Vec::new()));
             };
             (
                 session.summary.provider_instance.clone(),
@@ -37,7 +118,7 @@ pub(super) fn check(
             session_id, text, ..
         } => {
             let Some(session) = state.sessions.get(session_id) else {
-                return Ok(Vec::new());
+                return Ok(Checked::Ready(Vec::new()));
             };
             (
                 session.summary.provider_instance.clone(),
@@ -50,7 +131,7 @@ pub(super) fn check(
             session_id, text, ..
         } => {
             let Some(session) = state.sessions.get(session_id) else {
-                return Ok(Vec::new());
+                return Ok(Checked::Ready(Vec::new()));
             };
             (
                 session.summary.provider_instance.clone(),
@@ -64,7 +145,7 @@ pub(super) fn check(
             session_id, text, ..
         } => {
             let Some(session) = state.sessions.get(session_id) else {
-                return Ok(Vec::new());
+                return Ok(Checked::Ready(Vec::new()));
             };
             (
                 session.summary.provider_instance.clone(),
@@ -75,7 +156,7 @@ pub(super) fn check(
         }
         Command::StartSession { text, .. } => {
             let Some(draft) = state.draft.as_ref() else {
-                return Ok(Vec::new());
+                return Ok(Checked::Ready(Vec::new()));
             };
             (
                 draft.provider_instance.clone(),
@@ -84,7 +165,7 @@ pub(super) fn check(
                 true,
             )
         }
-        _ => return Ok(Vec::new()),
+        _ => return Ok(Checked::Ready(Vec::new())),
     };
     if let Some(refusal) = state
         .providers
@@ -94,7 +175,7 @@ pub(super) fn check(
         return Err(refusal);
     }
     if requested.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Checked::Ready(Vec::new()));
     }
     // A Skill resolves only in the instance and folder it was chosen for, never
     // against a same-named Skill elsewhere.
@@ -109,13 +190,11 @@ pub(super) fn check(
     }
     if !dispatch_now {
         // Captured as chosen; resolved when the message is dispatched.
-        return Ok(requested);
+        return Ok(Checked::Ready(requested));
     }
-    match state.resolve_skills(&instance, &workspace, &requested) {
-        SkillResolution::Ready(skills) => Ok(skills),
-        SkillResolution::Loading => {
-            Err("The provider's Skills are still loading. Send again in a moment.".into())
-        }
-        SkillResolution::Refused(reason) => Err(reason),
-    }
+    Ok(Checked::Unresolved(Unresolved {
+        instance,
+        workspace,
+        skills: requested,
+    }))
 }

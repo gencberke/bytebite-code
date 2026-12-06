@@ -21,6 +21,8 @@ const RETRY_AFTER: Duration = Duration::from_secs(10);
 const MAX_FAILED_READS: u32 = 3;
 /// Catalogs kept per provider instance; the least recently shown goes first.
 const MAX_FOLDERS: usize = 16;
+const PROFILE_FOLDER_CHANGED: &str =
+    "The provider configuration directory no longer exists or has changed";
 
 type Key = (String, String);
 
@@ -34,6 +36,37 @@ struct Entry {
     retry_not_before: Option<Instant>,
     failed_reads: u32,
     last_shown: u64,
+    /// The provider said its list changed while a read ran, so the read's
+    /// answer may predate the change and is followed by another read.
+    changed_during_read: bool,
+}
+
+impl Entry {
+    fn new(instance: &str, workspace: &str) -> Self {
+        Self {
+            catalog: CommandCatalog {
+                provider_instance: instance.to_owned(),
+                workspace: workspace.to_owned(),
+                generation: 0,
+                state: CommandCatalogState::Loading,
+                refreshing: false,
+                checked_at_ms: None,
+                entries: Vec::new(),
+            },
+            read: None,
+            read_generation: 0,
+            period_started: None,
+            confirmed_at: None,
+            retry_not_before: None,
+            failed_reads: 0,
+            last_shown: 0,
+            changed_during_read: false,
+        }
+    }
+
+    fn reading(&self) -> bool {
+        self.read.as_ref().is_some_and(|job| !job.is_finished())
+    }
 }
 
 #[derive(Default)]
@@ -62,17 +95,23 @@ impl CommandCatalogs {
             .map(|entry| &entry.catalog)
     }
 
-    /// Stops the key's read, if any; true when one was still running.
-    fn cancel(&mut self, key: &Key) -> bool {
+    /// Sets the key's read aside, if any; true when one was still running. A
+    /// superseded read runs to its end, so the provider process it started is
+    /// cleaned up by the read itself, off the engine; its answer is ignored.
+    /// Only shutdown aborts reads.
+    fn cancel(&mut self, key: &Key, abort: bool) -> bool {
         let Some(entry) = self.entries.get_mut(key) else {
             return false;
         };
         entry.read_generation += 1;
+        entry.changed_during_read = false;
         let Some(job) = entry.read.take() else {
             return false;
         };
         let running = !job.is_finished();
-        job.abort();
+        if abort {
+            job.abort();
+        }
         self.finishing.retain(|job| !job.is_finished());
         self.finishing.push(job);
         running
@@ -80,7 +119,7 @@ impl CommandCatalogs {
 
     pub(super) fn stop(&mut self) {
         for key in self.entries.keys().cloned().collect::<Vec<_>>() {
-            self.cancel(&key);
+            self.cancel(&key, true);
         }
     }
 
@@ -103,6 +142,17 @@ impl State {
                 reason: "Provider instance not found".into(),
             });
         };
+        match &self.runtime_recovery_error {
+            Some(super::RuntimeRecovery::Cleaning) => {
+                return Reader::Blocked(CommandCatalogState::Loading);
+            }
+            Some(error) => {
+                return Reader::Blocked(CommandCatalogState::Unavailable {
+                    reason: error.to_string(),
+                });
+            }
+            None => {}
+        }
         let Some(provider) = self.providers.adapter(instance) else {
             return Reader::Blocked(CommandCatalogState::Unsupported);
         };
@@ -161,24 +211,7 @@ impl Engine {
             .command_catalogs
             .entries
             .entry(key.clone())
-            .or_insert_with(|| Entry {
-                catalog: CommandCatalog {
-                    provider_instance: instance.clone(),
-                    workspace: workspace.clone(),
-                    generation: 0,
-                    state: CommandCatalogState::Loading,
-                    refreshing: false,
-                    checked_at_ms: None,
-                    entries: Vec::new(),
-                },
-                read: None,
-                read_generation: 0,
-                period_started: None,
-                confirmed_at: None,
-                retry_not_before: None,
-                failed_reads: 0,
-                last_shown: 0,
-            });
+            .or_insert_with(|| Entry::new(&instance, &workspace));
         entry.last_shown = shown;
         let new = entry.catalog.generation == 0 && entry.read.is_none();
         self.drop_least_recent(state, &instance);
@@ -204,7 +237,7 @@ impl Engine {
     }
 
     fn remove_catalog(&self, state: &mut State, key: &Key) {
-        state.command_catalogs.cancel(key);
+        state.command_catalogs.cancel(key, false);
         if state.command_catalogs.entries.remove(key).is_some() {
             self.publish_projection(
                 state,
@@ -227,20 +260,25 @@ impl Engine {
         let provider = match reader {
             Reader::Blocked(blocked) => {
                 if entry.catalog.state != blocked || publish {
+                    let settled = !matches!(blocked, CommandCatalogState::Loading);
                     // A provider that cannot list keeps no stale entries.
-                    if !matches!(blocked, CommandCatalogState::Loading) {
+                    if settled {
                         entry.catalog.entries.clear();
                     }
                     entry.catalog.state = blocked;
                     entry.catalog.refreshing = false;
                     let catalog = entry.catalog.clone();
                     self.publish_catalog(state, catalog);
+                    // A queue waiting on this catalog now pauses with the reason.
+                    if settled {
+                        self.kick_queues_waiting_for(state, key);
+                    }
                 }
                 return;
             }
             Reader::Ready(provider) => provider,
         };
-        if entry.read.as_ref().is_some_and(|job| !job.is_finished()) {
+        if entry.reading() {
             if publish {
                 let catalog = entry.catalog.clone();
                 self.publish_catalog(state, catalog);
@@ -284,10 +322,16 @@ impl Engine {
             Arc::new(StoreRuntimeRegistry::new(weak.clone(), key.0.clone()));
         let job_key = key.clone();
         let workspace = PathBuf::from(&key.1);
+        let folder = state.providers.profile_folder(&key.0);
         let job = tokio::spawn(async move {
-            let result = provider
-                .read_command_catalog(workspace, Some(registry))
-                .await;
+            // A changed profile folder reads nothing.
+            let result = if folder.unchanged().await {
+                provider
+                    .read_command_catalog(workspace, Some(registry))
+                    .await
+            } else {
+                Err(PROFILE_FOLDER_CHANGED.into())
+            };
             let Some(inner) = weak.upgrade() else {
                 return;
             };
@@ -321,7 +365,10 @@ impl Engine {
         let Some(entry) = state.command_catalogs.entries.get_mut(key) else {
             return;
         };
+        // This read is the running job; it is done once settled.
+        entry.read = None;
         entry.catalog.refreshing = false;
+        let reread = std::mem::take(&mut entry.changed_during_read) && result.is_ok();
         match result {
             Ok(entries) => {
                 entry.catalog.entries = entries;
@@ -341,9 +388,15 @@ impl Engine {
                 }
             }
         }
+        if reread {
+            entry.confirmed_at = None;
+        }
         let catalog = entry.catalog.clone();
         self.publish_catalog(state, catalog);
         self.kick_queues_waiting_for(state, key);
+        if reread {
+            self.start_catalog_read(state, key, false, false);
+        }
     }
 
     /// A queued message with Skills waits for its catalog's first list.
@@ -395,8 +448,27 @@ impl Engine {
         );
     }
 
+    /// Resolve Skills in their catalog, starting its read when it has no list
+    /// yet; `Loading` then means a read runs or waits on the provider check.
+    pub(super) fn resolve_or_read_skills(
+        &self,
+        state: &mut State,
+        instance: &str,
+        workspace: &str,
+        skills: &[SkillSelection],
+    ) -> SkillResolution {
+        match state.resolve_skills(instance, workspace, skills) {
+            SkillResolution::Loading => {
+                self.ensure_command_catalog(state, instance, workspace);
+                state.resolve_skills(instance, workspace, skills)
+            }
+            resolution => resolution,
+        }
+    }
+
     /// The provider reported a new list (or that its list is stale) during a
-    /// Turn of this instance and folder.
+    /// Turn of this instance and folder. A list is kept even when no menu has
+    /// shown this folder yet, so the first `/` needs no read of its own.
     pub(super) fn apply_provider_commands(
         &self,
         state: &mut State,
@@ -405,41 +477,49 @@ impl Engine {
         entries: Option<Vec<ProviderCommand>>,
     ) {
         let key = (instance.to_owned(), workspace.to_owned());
-        let Some(entry) = state.command_catalogs.entries.get_mut(&key) else {
-            // Nothing shows this folder's catalog; the next view reads it.
+        let Some(entries) = entries else {
+            let Some(entry) = state.command_catalogs.entries.get_mut(&key) else {
+                // Nothing keeps this folder's catalog; the next view reads it.
+                return;
+            };
+            entry.confirmed_at = None;
+            if entry.reading() {
+                entry.changed_during_read = true;
+                return;
+            }
+            self.start_catalog_read(state, &key, false, false);
             return;
         };
-        match entries {
-            Some(entries) => {
-                state.command_catalogs.cancel(&key);
-                let Some(entry) = state.command_catalogs.entries.get_mut(&key) else {
-                    return;
-                };
-                if entry.catalog.state == CommandCatalogState::Ready
-                    && entry.catalog.entries == entries
-                {
-                    entry.confirmed_at = Some(Instant::now());
-                    if entry.catalog.refreshing {
-                        entry.catalog.refreshing = false;
-                        let catalog = entry.catalog.clone();
-                        self.publish_catalog(state, catalog);
-                    }
-                    return;
-                }
-                entry.catalog.entries = entries;
-                entry.catalog.state = CommandCatalogState::Ready;
+        if !state.provider_checks.contains_key(instance) {
+            return;
+        }
+        let new = !state.command_catalogs.entries.contains_key(&key);
+        state.command_catalogs.cancel(&key, false);
+        let entry = state
+            .command_catalogs
+            .entries
+            .entry(key.clone())
+            .or_insert_with(|| Entry::new(instance, workspace));
+        entry.confirmed_at = Some(Instant::now());
+        if entry.catalog.state == CommandCatalogState::Ready && entry.catalog.entries == entries {
+            if entry.catalog.refreshing {
                 entry.catalog.refreshing = false;
-                entry.catalog.generation += 1;
-                entry.catalog.checked_at_ms = Some(now());
-                entry.confirmed_at = Some(Instant::now());
                 let catalog = entry.catalog.clone();
                 self.publish_catalog(state, catalog);
             }
-            None => {
-                entry.confirmed_at = None;
-                self.start_catalog_read(state, &key, false, false);
-            }
+        } else {
+            entry.catalog.entries = entries;
+            entry.catalog.state = CommandCatalogState::Ready;
+            entry.catalog.refreshing = false;
+            entry.catalog.generation += 1;
+            entry.catalog.checked_at_ms = Some(now());
+            let catalog = entry.catalog.clone();
+            self.publish_catalog(state, catalog);
         }
+        if new {
+            self.drop_least_recent(state, instance);
+        }
+        self.kick_queues_waiting_for(state, &key);
     }
 
     /// A provider check settled: every catalog of the instance is read again
@@ -452,8 +532,13 @@ impl Engine {
             .filter(|key| key.0 == instance)
             .cloned()
             .collect();
+        // A provider that cannot list now shows why at once, even over a list.
+        let blocked = matches!(
+            state.catalog_reader(instance),
+            Reader::Blocked(ref blocked) if *blocked != CommandCatalogState::Loading
+        );
         for key in keys {
-            let reading = state.command_catalogs.cancel(&key);
+            let reading = state.command_catalogs.cancel(&key, false);
             let Some(entry) = state.command_catalogs.entries.get_mut(&key) else {
                 continue;
             };
@@ -462,7 +547,7 @@ impl Engine {
             // A listed catalog only goes stale: the next menu opening reads it, so a
             // check starts no extra provider process. One that could not list yet
             // may be on screen or awaited by a queue, so it is read now.
-            if reading || entry.catalog.state != CommandCatalogState::Ready {
+            if blocked || reading || entry.catalog.state != CommandCatalogState::Ready {
                 self.start_catalog_read(state, &key, false, true);
             }
         }
@@ -500,11 +585,20 @@ impl State {
         workspace: &str,
         skills: &[SkillSelection],
     ) -> SkillResolution {
-        let provider = self
+        let Some(provider) = self
             .provider_checks
             .get(instance)
             .map(|check| check.provider.clone())
-            .unwrap_or_else(|| "the provider".into());
+        else {
+            // A removed instance has no catalog to wait for.
+            return match skills.first() {
+                None => SkillResolution::Ready(Vec::new()),
+                Some(skill) => SkillResolution::Refused(format!(
+                    "{} is no longer available: its provider was removed.",
+                    skill.name
+                )),
+            };
+        };
         resolve_skills(
             self.command_catalogs.get(instance, workspace),
             &provider,

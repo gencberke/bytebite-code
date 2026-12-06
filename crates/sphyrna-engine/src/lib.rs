@@ -2022,7 +2022,7 @@ impl Engine {
         };
         // Skills ride only with an attached message; a hidden command typed by
         // hand is refused here, with the draft kept (GEN-75).
-        let message_skills = message_input::check(&state, &command, operation.as_ref());
+        let message_skills = self.check_message(&mut state, &command, operation.as_ref());
         let queued_attachment_summaries = prepared_attachments
             .as_ref()
             .ok()
@@ -2812,10 +2812,22 @@ impl Engine {
                                         return receipt;
                                     }
                                 };
+                            let skills = match self.skills_in_launch_folder(
+                                &mut state,
+                                &provider_instance,
+                                &descriptor.name,
+                                &target,
+                                message_skills.clone().unwrap_or_default(),
+                            ) {
+                                Ok(skills) => skills,
+                                Err(error) => {
+                                    receipt.error = Some(error);
+                                    return receipt;
+                                }
+                            };
                             let workspace = target.session_workspace;
                             provision = target.provision;
                             let timestamp = now();
-                            let skills = message_skills.clone().unwrap_or_default();
                             let title = if text.trim().is_empty()
                                 && let Some(skill) = skills.first()
                             {
