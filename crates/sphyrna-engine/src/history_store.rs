@@ -136,7 +136,8 @@ fn migrate_session_worktrees(tx: &Transaction<'_>) -> Result<(), String> {
 
 fn migrate_subagents(tx: &Transaction<'_>) -> Result<(), String> {
     // GEN-68: a child's activity names its `subagent` Item in an indexed column, so
-    // a child's work and a Session's children are read without scanning headers.
+    // a child's work and a Session's children are read without scanning headers, and
+    // a Turn's own pages without stepping over a long child's work.
     // Saved history without subagent Items reads as before. Publishing schema 14
     // prevents an older reader from failing on a `subagent` Item or treating a
     // child's own work as the parent's.
@@ -160,7 +161,9 @@ fn migrate_subagents(tx: &Transaction<'_>) -> Result<(), String> {
         "CREATE INDEX IF NOT EXISTS paging_items_child
            ON paging_items(session_id,child_item_id,position) WHERE child_item_id IS NOT NULL;
          CREATE INDEX IF NOT EXISTS paging_items_subagents
-           ON paging_items(session_id,position) WHERE kind='\"subagent\"';",
+           ON paging_items(session_id,position) WHERE kind='\"subagent\"';
+         CREATE INDEX IF NOT EXISTS paging_items_own
+           ON paging_items(session_id,turn_id,position) WHERE child_item_id IS NULL;",
     )
     .map_err(|error| error.to_string())?;
     tx.pragma_update(None, "user_version", CURRENT_SCHEMA)

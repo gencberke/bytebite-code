@@ -262,7 +262,9 @@ What the build (GEN-68) does where the rules above leave a choice:
 - History (schema 14): child activity names its `subagent` Item in an indexed
   column, saved Requests keep the child's id and name, and a Session's
   children read across all its Turns in launch order as one paged
-  collection. Large briefs and results stay inline in the child's header:
+  collection. A Turn's own pages and counts leave its children's work out,
+  through an index of the Turn's own Items, so a long child never slows or
+  inflates them. Large briefs and results stay inline in the child's header:
   writes happen only on real changes, and paging their text is left to the
   detail view if it is ever needed.
 

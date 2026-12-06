@@ -803,7 +803,7 @@ fn schema_thirteen_stores_migrate_and_are_fenced_from_older_readers() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "DROP INDEX paging_items_child; DROP INDEX paging_items_subagents;
+            "DROP INDEX paging_items_child; DROP INDEX paging_items_subagents; DROP INDEX paging_items_own;
              ALTER TABLE paging_items DROP COLUMN child_item_id; PRAGMA user_version=13;",
         )
         .unwrap();
