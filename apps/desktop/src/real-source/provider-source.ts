@@ -383,5 +383,6 @@ export class RealProviders implements ProviderSource {
     this.closed = true
     this.stopFocus?.()
     this.listeners.clear()
+    this.catalogListeners.clear()
   }
 }

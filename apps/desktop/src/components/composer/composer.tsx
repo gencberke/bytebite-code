@@ -377,10 +377,18 @@ export function Composer({
         aria-describedby={menuOpen && slashItems[active]?.hint ? slashHintId(menuId) : undefined}
         onChange={(event) => {
           setActiveId(undefined)
-          // Only a `/query` needs the caret; text without a slash keeps the box's renders down.
-          if (slashMenu && event.target.value.includes('/'))
-            setCaret({ draft: event.target.value, at: event.target.selectionStart })
-          onDraftChange(event.target.value)
+          // Only a `/query` needs the caret: kept when one is at the caret, was at it, or would be
+          // read at the end where an unkept caret falls. Other text keeps the box's renders down.
+          const { value, selectionStart: at } = event.target
+          if (
+            slashMenu &&
+            value.includes('/') &&
+            (token !== undefined ||
+              slashTokenAt(value, at) !== undefined ||
+              slashTokenAt(value, value.length) !== undefined)
+          )
+            setCaret({ draft: value, at })
+          onDraftChange(value)
         }}
         onSelect={(event) => {
           const element = event.currentTarget

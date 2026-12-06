@@ -3,9 +3,8 @@ import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import type { SlashItemView, SlashMenuView } from '../src/components/composer/composer-view'
 
-// GEN-75: the `/` menu follows the caret. At the draft start it offers the provider's commands and
-// Skills; after whitespace only Skills. A command becomes the text `/name `, a Skill a pill.
-test('the slash menu inserts commands as text, turns Skills into pills and offers Retry by keyboard', async () => {
+// A jsdom page installed as the global DOM; `restore` puts the old globals back.
+function installDom() {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
   const globals = new Map<string, unknown>([
@@ -38,7 +37,19 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
     Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   }
   window.HTMLElement.prototype.scrollIntoView = () => {}
+  const restore = () => {
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else delete (globalThis as Record<string, unknown>)[name]
+    }
+  }
+  return { window, restore }
+}
 
+// GEN-75: the `/` menu follows the caret. At the draft start it offers the provider's commands and
+// Skills; after whitespace only Skills. A command becomes the text `/name `, a Skill a pill.
+test('the slash menu inserts commands as text, turns Skills into pills and offers Retry by keyboard', async () => {
+  const { window, restore } = installDom()
   try {
     const React = await import('react')
     const { createRoot } = await import('react-dom/client')
@@ -209,10 +220,7 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
       await React.act(async () => root.unmount())
     }
   } finally {
-    for (const [name, descriptor] of previous) {
-      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
-      else delete (globalThis as Record<string, unknown>)[name]
-    }
+    restore()
   }
 })
 
@@ -252,4 +260,45 @@ test('sent messages name their Skills and queued messages show their pills', asy
   )
   assert.deepEqual(pills(queued), ['review'])
   assert.doesNotMatch(queued.body.textContent ?? '', /\/review/, 'a Skill-only queued message names it once')
+})
+
+// GEN-75: Copy on a sent message copies what its bubble shows, the `/name` line included.
+test('copying a sent message with a Skill copies its /name line and its text', async () => {
+  const { window, restore } = installDom()
+  let copied: string | undefined
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: {
+      async writeText(value: string) {
+        copied = value
+      }
+    }
+  })
+  try {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { UserMessage } = await import('../src/components/session-timeline/user-message')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+    const container = window.document.getElementById('root')!
+    const root = createRoot(container)
+    try {
+      await React.act(async () =>
+        root.render(
+          <TooltipProvider>
+            <UserMessage
+              message={{ text: 'focus on errors', timeLabel: '3:53 PM', delivery: 'sent', skills: ['review'] }}
+            />
+          </TooltipProvider>
+        )
+      )
+      const copy = container.querySelector<HTMLButtonElement>('button[aria-label="Copy message"]')
+      assert.ok(copy, 'a sent message offers Copy')
+      await React.act(async () => copy.click())
+      assert.equal(copied, '/review\nfocus on errors')
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  } finally {
+    restore()
+  }
 })
