@@ -58,7 +58,12 @@ pub(super) fn resolve_launch(
                 .into_iter()
                 .find(|worktree| worktree.path == Path::new(path) && !worktree.missing)
                 .ok_or_else(|| format!("Worktree folder is unavailable: {path}"))?;
-            let session_workspace = worktree.path.join(&listing.repository.subfolder);
+            // `join("")` would add a trailing separator, a different workspace path.
+            let session_workspace = if listing.repository.subfolder.as_os_str().is_empty() {
+                worktree.path.clone()
+            } else {
+                worktree.path.join(&listing.repository.subfolder)
+            };
             if !session_workspace.is_dir() {
                 return Err(format!(
                     "Worktree folder is unavailable: {}",

@@ -651,6 +651,8 @@ async fn an_existing_worktree_is_listed_used_and_left_as_it_is() {
     wait(|| fixture.input_cwd("Review here").is_some()).await;
     assert_eq!(fixture.input_cwd("Review here").unwrap(), linked);
     let summary = summary_of(&engine, &session_id);
+    // The exact folder, without a trailing separator (found by native PJ7).
+    assert_eq!(summary.workspace, linked.to_string_lossy());
     let binding = summary.worktree.unwrap();
     assert_eq!(binding.provenance, WorktreeProvenance::Reused);
     assert_eq!(binding.state, SessionWorktreeState::Ready);
