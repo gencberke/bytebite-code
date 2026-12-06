@@ -107,26 +107,13 @@ export function ChildWorkMeta({
   )
 }
 
-/**
- * The muted kind, then the title, which keeps its room before any progress does; a child on
- * another provider ends with that provider's mark in the faint step.
- */
-export function ChildWorkLabel({
-  child,
-  inGroup = false,
-  providerMark
-}: {
-  child: ChildWorkView
-  inGroup?: boolean
-  /** A delegated child's provider mark (GEN-69), drawn by the caller in the faint step. */
-  providerMark?: ReactNode
-}) {
+/** The muted kind, then the title, which keeps its room before any progress does. */
+export function ChildWorkLabel({ child, inGroup = false }: { child: ChildWorkView; inGroup?: boolean }) {
   const kind = inGroup && !child.role ? null : childWorkKind(child)
   return (
     <>
       {kind ? <span className="shrink-0">{kind}</span> : null}
       <span className="min-w-0 truncate text-chat-foreground">{child.title}</span>
-      {providerMark}
     </>
   )
 }
