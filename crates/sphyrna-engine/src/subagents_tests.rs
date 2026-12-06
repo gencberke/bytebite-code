@@ -1109,3 +1109,26 @@ fn a_background_childs_stream_never_rebuilds_its_settled_turn() {
         "the child's stream reached its own Turn"
     );
 }
+
+/// Gemini round 2, 2.6: usage reported after a child settled is its final count and is saved,
+/// though usage while it runs stays live only.
+#[test]
+fn a_settled_childs_late_usage_is_saved() {
+    let (dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(&session, &turn, observed("a", "Explore"));
+    engine.ingest(
+        &session,
+        &turn,
+        update("a", |event| {
+            event.state = Some(SubagentState::Completed);
+            event.result = Some("Found it.".into());
+        }),
+    );
+    engine.ingest(
+        &session,
+        &turn,
+        update("a", |event| event.total_tokens = Some(1500)),
+    );
+    let entry = &subagents(&dir, &turn)[0].0;
+    assert_eq!(entry["subagent"]["totalTokens"], 1500, "{entry}");
+}

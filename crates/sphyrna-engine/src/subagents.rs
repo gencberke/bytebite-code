@@ -490,9 +490,12 @@ impl Engine {
         if !merge(subagent, event) && !created {
             return;
         }
-        // Progress and usage ticks are live only; anything else is history.
-        let durable = created || saved_fields(&before) != saved_fields(subagent);
+        // Progress and usage ticks are live only; anything else is history. A settled child's
+        // usage is its final count, which is history too (Gemini round 2, 2.6).
         let terminal = subagent.state.is_terminal();
+        let durable = created
+            || saved_fields(&before) != saved_fields(subagent)
+            || (terminal && before.total_tokens != subagent.total_tokens);
         item.completed = terminal;
         item.provider_reference = Some(reference);
         let item_id = item.id.clone();
