@@ -17,7 +17,7 @@ link for who is working, what is next and what waits for acceptance.
 | [One-session work consolidated before M2](pre-m2-chat-runtime-panel.md) | Runtime lifetime, calmer timeline, independent Sessions and tabbed Files panel ([GEN-245](https://linear.app/gencberke/issue/GEN-245), D-62). |
 | [The agent endpoint](agent-endpoint.md) | One local MCP endpoint, the Session credential, five tools and per-provider injection ([GEN-300](https://linear.app/gencberke/issue/GEN-300)). |
 | [ByteBite's ASCII identity](ascii-character-family.md) | The ocean scene, character family, decorated surfaces and icon ([GEN-271](https://linear.app/gencberke/issue/GEN-271)). |
-| [OpenCode provider adapter](opencode-adapter.md) | Code map, overlap with GEN-68 and GEN-300, slices, probes and owner questions for the OpenCode adapter ([GEN-302](https://linear.app/gencberke/issue/GEN-302)). |
+| [OpenCode provider adapter](opencode-adapter.md) | Code map, slices, probes and owner answers for the OpenCode adapter ([GEN-302](https://linear.app/gencberke/issue/GEN-302)). |
 
 Archived plans (engine checks, Claude engine, M1 investigations, UI system
 acceptance, session work controls, Orca reference captures) are listed in the

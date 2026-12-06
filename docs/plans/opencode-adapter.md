@@ -7,8 +7,8 @@ behavior is the agreed [OpenCode spec](../specs/opencode.md); the owner's
 choices are [D-74](../decisions.md#d-74-opencode-is-in-m2-over-acp-asking-in-manual).
 Evidence is in the [protocol findings](../reference/opencode-protocol-findings.md)
 and in [Probes run for this plan](#probes-run-for-this-plan). Written on
-2026-12-06 on branch `gen-302-opencode` from `main` `1374b036`; no code exists
-yet.
+2026-12-06 from `main` `1374b036`. Slice 1, the ACP client additions, is on
+`main` since 2026-12-07; nothing else of the adapter is built.
 
 ## Goal and user outcome
 
@@ -36,12 +36,12 @@ limits and usage history, title generation. OpenCode subagents are in scope
 (owner, 2026-12-06; slice 4b).
 
 **Completion owner:** the implementer named on GEN-302. **Dependencies:**
-the owner asked for fewer parallel agents on 2026-12-06, so the build waits
-until GEN-68 merges and GEN-300 slice 1 is reviewed. GEN-68 also supplies the
-subagent model slice 4b maps onto (see
-[Overlap](#overlap-with-gen-68-and-gen-300)); GEN-300 slice 2 precedes slice 7.
-The owner's answers are under
-[Owner answers and open questions](#owner-answers-and-open-questions).
+GEN-68 and GEN-300 slice 1 are on `main`. Slices 2 and 3 come next and are
+built on `main` after GEN-300 slice 2, which changes the same crates. GEN-68
+supplies the subagent model slice 4b maps onto (see
+[Subagents on OpenCode](#subagents-on-opencode)); GEN-300 slice 2 also precedes
+slice 7. The owner's answers and the lead's decisions are under
+[Owner answers and decisions](#owner-answers-and-decisions).
 
 ## Code map
 
@@ -97,11 +97,13 @@ three, all in `sphyrna-acp` and `sphyrna-runtime`:
    `crates/sphyrna-runtime/src/lib.rs` (`spawn_mode` and the non-macOS stub),
    `crates/sphyrna-acp/src/connection.rs`.
 
+All three are on `main` (slice 1).
+
 Subagents add a fourth, `initialize` carrying client capability `_meta`
 (slice 4b, [Subagents on OpenCode](#subagents-on-opencode)).
 
 GEN-300 slice 2 adds the HTTP `mcpServers` form to `new_session` and
-`load_session` in the same `session.rs`; see [Overlap](#overlap-with-gen-68-and-gen-300).
+`load_session` in the same `session.rs`; see slice 7 under [Slices](#slices).
 
 ### How a provider is wired today
 
@@ -139,11 +141,11 @@ Antigravity's):
 Changed elsewhere:
 
 - `crates/sphyrna-acp/src/{lib.rs, session.rs, connection.rs}`, new
-  `cancel_request.rs`; if slice 4 extracts shared parts, new
+  `cancel_request.rs` (slice 1, on `main`); if slice 4 extracts shared parts, new
   `crates/sphyrna-acp/src/{request.rs, prompt_blocks.rs}` moved from
   `sphyrna-antigravity` with the key prefix and own-words suffix as
   parameters, and `crates/sphyrna-antigravity/src/lib.rs` re-exporting them.
-- `crates/sphyrna-runtime/src/lib.rs` (environment values).
+- `crates/sphyrna-runtime/src/lib.rs` (environment values; slice 1, on `main`).
 - `crates/sphyrna-provider/src/protocol.rs` (`ProviderEvent::ModelOptionsReported`).
 - `crates/sphyrna-engine/src/{draft.rs, provider_ingest.rs, provider_checks.rs, model_memory.rs}`
   and new `reported_model_options.rs` (settings key, no schema change).
@@ -161,74 +163,14 @@ Changed elsewhere:
   `docs/architecture.md` (crate table), `docs/testing-native.md`, `docs/status.md`,
   `THIRD_PARTY_NOTICES.md` only if T3 Code code is adapted.
 
-## Overlap with GEN-68 and GEN-300
-
-### GEN-68 (provider subagents, `../sphyrna-gen-68`)
-
-Read on 2026-12-06: 30 commits plus one dirty test file; `git diff
-main...HEAD --stat` lists 103 files. It does **not** touch `crates/sphyrna-acp`
-or `crates/sphyrna-runtime`. Files both branches would touch:
-
-| File | GEN-68 | OpenCode | Conflict |
-| --- | --- | --- | --- |
-| `crates/sphyrna-antigravity/src/turn.rs` | subagent routing, open requests cancelled at prompt end (+74/−) | only if slice 4 extracts shared parts (import lines) | real if extracted before GEN-68 merges |
-| `crates/sphyrna-antigravity/src/lib.rs` | `mod subagent;` | re-exports if extracted | trivial |
-| `crates/sphyrna-provider/src/protocol.rs` | `Subagent`, `Child` variants and `SubagentEvent` at the enum's end | `ModelOptionsReported` | textual; place it beside `ModelResolved` |
-| `crates/sphyrna-engine/src/provider_ingest.rs` | +107 lines of child routing | one new match arm | real, small |
-| `apps/desktop/src/generated/contracts.ts` | regenerated | regenerated | regenerate after rebase |
-| `apps/desktop/src/components/session-list/provider-mark.tsx` | `iconClassName` prop | one import and one map entry | adjacent hunks |
-| `apps/desktop/src-tauri/src/main.rs` | two history commands | one registration and `use` lines | separate hunks |
-| `docs/testing-native.md`, `tests/domain-manifest.mjs` | native and domain entries | OpenCode entries | trivial |
-| `crates/sphyrna-provider-test-support/src/bin/sphyrna-scripted-antigravity.rs` | subagent scenarios | none: OpenCode gets its own peer | none |
-
-*Superseded on 2026-12-06: the owner asked for fewer parallel agents, so the
-build waits for GEN-68 to merge and GEN-300 slice 1 to be reviewed. The
-analysis below still holds for ordering.* **Recommendation: start now on the separate seam, and land slices 4 and 5
-after GEN-68 merges.** Slices 1–3 touch the ACP client, the runtime
-environment, a new crate, the draft selection, registration and the UI unions,
-none of which GEN-68 changes beyond trivial hunks. Slice 4 (the Turn) wants
-the Request and form code that GEN-68's `turn.rs` uses; extracting it while
-GEN-68 is open would make that branch rebase over moved code. Slice 5 adds a
-`ProviderEvent` and an engine arm in the two files GEN-68 rewrites. If GEN-68
-has not merged when slice 3 is done, slice 4 may instead copy and adapt the
-Antigravity modules into `sphyrna-opencode` with a follow-up issue to merge
-them later; that choice belongs to the lead.
-
-### GEN-300 (agent endpoint, `../sphyrna-gen-300`)
-
-Read on 2026-12-06: two docs commits (spec and plan) and dirty slice 0/1 work
-in `sphyrna-provider` and `sphyrna-contracts`. Its plan leaves "OpenCode
-injection (GEN-302, which reuses the Antigravity path)" out of scope. Slice 2
-there adds `RuntimeLaunch::agent_endpoint: Option<AgentEndpointGrant {url,
-authorization}>` and the HTTP `McpServer` form to the ACP client.
-
-The OpenCode hook is slice 7 here: when an attachment opens (`session/new` or
-`session/load`, never on a reused attachment), pass the grant as
-`mcpServers: [{type: "http", name, url, headers: [{name: "Authorization",
-value}]}]` through the same client call Antigravity uses. OpenCode advertises
-`mcpCapabilities {http: true, sse: false}` (observed again today), and the
-GEN-300 findings saw it connect and send the header with no Turn. Two
-OpenCode-specific points:
-
-- OpenCode names an MCP tool's permission action `<server>_<tool>`, and its
-  base policy allows every action (permissions docs, read today). The launch
-  rules here only ask for `edit` and `shell`, so the app's own tools create no
-  Request in any mode, as GEN-300 requires, unless the user's own rules ask
-  for them.
-- Whether OpenCode stores the header in its session data on disk is not
-  known (Antigravity does). GEN-300's file check needs probe P3.
-
-`RuntimeLaunch` gains a field in GEN-300, so OpenCode tests that build a
-launch need it after that merge; trivial.
-
 ## Slices
 
 Each slice ends with its checks passing and its evidence on GEN-302 (D-49).
 Rust builds wait until the lead says the machine has room. Native cases open
 windows: run only the named ones, after saying so.
 
-1. **Client additions** (built and review findings fixed on branch
-   `gen-302-opencode`, rebased onto `main`; not merged). The three additions
+1. **Client additions** (on `main` since 2026-12-07, with its review findings
+   fixed). The three additions
    in [What the client needs](#what-the-client-needs). Tests: in
    `sphyrna-acp`, a `$/cancel_request` id kept as sent (number and string)
    and a malformed one reported; `tests/setting_update.rs` driving
@@ -241,7 +183,7 @@ windows: run only the named ones, after saying so.
    sphyrna-acp::setting_update`, `--suite sphyrna-acp::launch_environment`,
    `--suite sphyrna-runtime`, `--suite sphyrna-antigravity::process`
    (Antigravity unchanged), `pnpm check:rust-boundaries`.
-2. **Provider, checks and registration** (after the hold). New crate with executable
+2. **Provider, checks and registration** (next, after GEN-300 slice 2). New crate with executable
    search, `opencode --version` parsing, compatibility, `opencode --standalone
    models` catalog, descriptor and work-mode catalog; `open_runtime` returns an
    error until slice 4. Scripted peer answers `--version` and `models`.
@@ -251,7 +193,7 @@ windows: run only the named ones, after saying so.
    conversation; missing executable names the folders; an older version
    warns), `pnpm test:engine --suite sphyrna-engine::provider_checks` and
    `sphyrna-engine::model_memory` for a model with no efforts.
-3. **Visible provider rows** (after the hold; mark as the owner chose). UI unions, provider
+3. **Visible provider rows** (with slice 2; mark as the owner chose). UI unions, provider
    order, onboarding wording (no install or sign-in command, as Antigravity),
    missing-check prefixes, `opencode` fallback command, mark. Checks: `tests/app/real-provider-source.test.mjs` through the repo's
    test runner, `pnpm
@@ -259,9 +201,9 @@ windows: run only the named ones, after saying so.
    check:ui`, then the [parity workflow](../workflows/ui-parity.md) against
    `settings/provider-management`, `new-session` (`providerPickerOpen`) and
    `onboarding` fixtures with an OpenCode row.
-4. **Turns** (after GEN-68). Launch per mode: Manual, Accept edits and Plan
-   with the app's asks and `agents.plan.permissions` repeating Plan's
-   read-only policy; Full access with no `OPENCODE_CONFIG_CONTENT` (owner,
+4. **Turns.** Launch per mode: Manual, Accept edits and Plan with the app's
+   asks, the user's own `deny` rules repeated after them (decision A) and
+   `agents.plan.permissions` repeating Plan's read-only policy; Full access with no `OPENCODE_CONFIG_CONTENT` (owner,
    2026-12-06), the reuse key telling the two launches apart. `initialize`
    with the form capability, verify version 1 and `loadSession`, `session/new`
    or `session/load` (updates before the reply dropped; a missing conversation
@@ -278,7 +220,7 @@ windows: run only the named ones, after saying so.
    `pnpm test:engine --suite sphyrna-opencode::engine_sessions` (a Session
    keeps its runtime between Turns and reopens its conversation), and
    `sphyrna-antigravity::process` again if shared code moved.
-4b. **Subagents** (after GEN-68 and slice 4). See
+4b. **Subagents** (after slice 4). See
    [Subagents on OpenCode](#subagents-on-opencode). Checks: scripted peer
    cases for a child created, running, completed, failed and interrupted by
    Stop; a child's tool call, text and approval attributed to the child; a
@@ -288,7 +230,7 @@ windows: run only the named ones, after saying so.
    `pnpm --dir apps/desktop test:file tests/history-child-work.test.tsx`
    only if the UI changes (it should not). Native: a scripted OC5 subagent
    case on GEN-68's pattern, and live OL6.
-5. **Learned effort** (after GEN-68). When a Session's `configOptions` report
+5. **Learned effort.** When a Session's `configOptions` report
    an `effort` option for the current model, the adapter sends
    `ModelOptionsReported {model, efforts, default_effort, labels}`; the engine
    saves it per instance under a settings key and merges it into that
@@ -307,8 +249,24 @@ windows: run only the named ones, after saying so.
    [risks](#risks-and-unknowns). Checks: process cases as Antigravity's three
    command-list cases; `pnpm test:engine --suite sphyrna-opencode::process` for the read; `pnpm --dir apps/desktop test:file tests/slash-menu.test.tsx`
    only if the UI changes (it should not).
-7. **Agent endpoint hook** (after GEN-300 slice 2). As above; checks are
-   GEN-300's per-adapter scripted cases repeated for the OpenCode peer.
+7. **Agent endpoint hook** (after GEN-300 slice 2). That slice adds
+   `RuntimeLaunch::agent_endpoint: Option<AgentEndpointGrant {url,
+   authorization}>` and the HTTP `McpServer` form to the ACP client; OpenCode
+   tests that build a launch then fill the new field. When an attachment
+   opens (`session/new` or `session/load`, never on a reused attachment), the
+   adapter passes the grant as `mcpServers: [{type: "http", name, url,
+   headers: [{name: "Authorization", value}]}]` through the same client call
+   Antigravity uses. OpenCode advertises `mcpCapabilities {http: true, sse:
+   false}` (observed 2026-12-06), and the GEN-300 findings saw it connect and
+   send the header with no Turn. OpenCode names an MCP tool's permission
+   action `<server>_<tool>`, and its base policy allows every action
+   (permissions docs, read 2026-12-06). The launch rules ask only for `edit`
+   and `shell`, so the app's own tools create no Request in any mode, as
+   GEN-300 requires, unless the user's own rules ask for them. GEN-300's check
+   that the header is not stored on disk rests on probe P3, which found no
+   trace after `session/new` but did not cover a server that accepts the
+   connection or `session/load`. Checks: GEN-300's per-adapter scripted cases
+   repeated for the OpenCode peer.
 8. **M2 capability answers.** Write each answer in the specs and confirm it
    in the scripted or engine cases:
 
@@ -321,8 +279,8 @@ windows: run only the named ones, after saying so.
    | Subagents (GEN-68) | Works (owner, 2026-12-06): child sessions as GEN-68 shows subagents | slice 4b; OpenCode row in `provider-subagents.md` |
    | Activity, archive, window close (GEN-77, GEN-45, GEN-76) | Work: provider-neutral | none beyond slice 4 |
 
-   Whether "unavailable" needs words on screen for usage-limit resume is
-   open question B.
+   Usage-limit resume needs no words on screen (decision B): the specs
+   record that Resume is not offered for OpenCode Sessions.
 9. **Native and live acceptance.** Scripted native cases (name, then run only
    these, after saying so): OC1 an edit approval answered Allow once; OC2 a
    question form answered on one card; OC3 Stop during an approval, with no
@@ -404,8 +362,8 @@ Still open (needs prompts):
 Other risks:
 
 - **The spec presumed more shared code.** Slice 4 either extracts Request and
-  form handling into `sphyrna-acp` (after GEN-68) or copies it; both are
-  workable, the copy leaves debt.
+  form handling into `sphyrna-acp` or copies it; both are workable, the copy
+  leaves debt.
 - **A user's own `OPENCODE_CONFIG_CONTENT`** in the app's environment would
   be replaced by the app's value. Rare; the adapter could merge the user's
   `permissions` before its own, decided with P1.
@@ -446,10 +404,8 @@ Missing:
   control is absent, then present. No notice is planned.
 - **Subagents** reuse GEN-68's approved rows and panel with OpenCode's mark;
   no new surface.
-- **"Unavailable" words** for usage-limit resume, if question B wants any,
-  would be new copy on an existing surface and need a fixture first.
 
-## Owner answers and open questions
+## Owner answers and decisions
 
 Answered by the owner on 2026-12-06 (relayed by the coordinator), and recorded
 in the spec's Owner decisions 4–7:
@@ -464,17 +420,19 @@ in the spec's Owner decisions 4–7:
    Manual still passes the ask rules. (Without the app's rules OpenCode itself
    still enforces the user's denies; the adapter answers what asks.)
 
-Still open:
+Decided by the lead session on 2026-12-07 under the owner's standing
+instruction for that run (the lead decides questions that follow from
+existing rules and informs the owner), and recorded in the spec's Owner
+decisions 8 and 9:
 
 - **A. The user's denials in Manual.** P1 showed the app's asks come after the
-  user's own `deny` rules, so in Manual and Accept edits a denied action asks
-  instead (the user still decides). Keep that, or repeat the user's `deny`
-  rules after the app's asks (read at launch from `opencode --standalone
-  debug agents`; observed in P1 to resolve with the denies last)? The build
-  does the former unless the owner chooses the repeat.
-- **B. Usage-limit resume on OpenCode.** Is a line in the specs enough while
-  no quota error is observed, or should the app say on screen that Resume is
-  not offered for OpenCode?
+  user's own `deny` rules, so a denied action would ask instead. In Manual and
+  Accept edits the user's `deny` rules stay denials: the launch value repeats
+  them after the app's asks (read at launch from `opencode --standalone debug
+  agents`; observed in P1 to resolve with the denies last). Plan shares that
+  launch.
+- **B. Usage-limit resume on OpenCode.** Resume after a usage limit is not
+  offered for OpenCode Sessions. The specs record it; no new screen copy.
 
 ## Subagents on OpenCode
 
@@ -507,8 +465,8 @@ Read on 2026-12-06 from the JavaScript embedded in the installed 2.4.2 binary
 - The Turn's state counts open children (`openChildren`), so a prompt may not
   finish while a child runs; not confirmed.
 
-**What the build needs** (slice 4b, after GEN-68 merges, on GEN-68's
-`ProviderEvent::Subagent` and `ProviderEvent::Child`):
+**What the build needs** (slice 4b, on GEN-68's `ProviderEvent::Subagent` and
+`ProviderEvent::Child`, both on `main`):
 
 1. A fourth client addition in `crates/sphyrna-acp/src/session.rs`: let
    `initialize` carry extra client capability `_meta` (an additive method or
@@ -605,17 +563,19 @@ afterwards, and `ps` showed no OpenCode process left.
 
 ## Next step
 
-GEN-68 and GEN-300 slice 1 are on `main` (2026-12-06), so the build can
-resume. Slice 1 is on branch `gen-302-opencode` (worktree
-`../sphyrna-gen-302`) with its review findings fixed and the branch rebased
-onto `main`; its focused suites pass there. Next: one `pnpm check --quick` on
-`main` after merging it, then slices 2 and 3. Open questions A and B wait for
-the owner.
+GEN-68 and GEN-300 slice 1 are on `main` (2026-12-06), and slice 1 here
+followed on 2026-12-07 (fast-forward ending at `97613415`); `pnpm check
+--quick` passed on the merged tree (`artifacts/check/2026-12-06T23-19-19.439Z`).
+Next: slices 2 and 3, built on `main` after GEN-300 slice 2, which changes the
+same crates. Questions A and B are decided (see
+[Owner answers and decisions](#owner-answers-and-decisions)).
 
 ## Implementation review
 
-- **State:** slice 1 reviewed; findings fixed or declined on the branch,
-  focused suites passing after the rebase; not yet on `main`.
+- **State:** `review required` for the fixes made after the review of
+  `2685ae90`. All six findings are fixed, slice 1 is on `main` since
+  2026-12-07, and `pnpm check --quick` passed on the merged tree
+  (`artifacts/check/2026-12-06T23-19-19.439Z`).
 - **Last review:** Gemini 4 Neon High, 2026-12-06, on `2685ae90`; report in
   `artifacts/m2-night/gemini/gemini-gen302-slice1.md` (local). Antigravity's
   path was found unchanged.

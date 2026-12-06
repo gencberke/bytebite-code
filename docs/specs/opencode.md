@@ -1,9 +1,11 @@
 # OpenCode
 
-Status: agreed, not built. The adapter is in M2 (D-71, D-74,
+Status: agreed; the ACP client additions are on `main`, the adapter itself is
+not built. The adapter is in M2 (D-71, D-74,
 [GEN-302](https://linear.app/gencberke/issue/GEN-302)); the owner settled its
 three questions on 2026-12-06 as recommended and answered four more from the
-build plan the same day (see [Owner decisions](#owner-decisions)). The probe was
+build plan the same day, and the lead decided the last two on 2026-12-07 (see
+[Owner decisions](#owner-decisions)). The probe was
 [GEN-288](https://linear.app/gencberke/issue/GEN-288).
 Source: the installed `opencode` 2.4.2 and the live ACP probes recorded in
 [OpenCode protocol findings](../reference/opencode-protocol-findings.md).
@@ -94,7 +96,7 @@ mapping (D-74):
 
 | App mode | Proposed OpenCode behavior |
 | --- | --- |
-| Manual (default) | Native mode `build`. The launch adds rules that ask before every edit and every shell command. Each request is shown. |
+| Manual (default) | Native mode `build`. The launch adds rules that ask before every edit and every shell command, then repeats the user's own `deny` rules (decision 8). Each request is shown. |
 | Accept edits | The same launch. The adapter answers edit requests with `allow_once` itself; command requests are shown. |
 | Full access | Native mode `build`, launched **without** the app's rules (owner, 2026-12-06): OpenCode's own policy and the user's rules apply. The adapter answers any approval that still arrives with `allow_once` itself. Questions still wait for the user. |
 | Plan (engine interaction mode only) | Native mode `plan`, on Manual's launch. The app offers no Plan control (D-60). The launch value also carries `agents.plan.permissions` repeating Plan's own read-only policy (`edit *` deny, `edit ~/.opencode/plan/*` allow), because the app's `edit *` ask would otherwise come after Plan's denial and turn it into asking (P1, observed 2026-12-06 in the resolved rules; correction from the GEN-302 plan). |
@@ -110,9 +112,12 @@ text said all modes share one launch.)
 Rule ranking (P1, observed 2026-12-06 with temp configuration): the launch
 value ranks after the user's global and project files, and the last matching
 rule wins. In Manual, Accept edits and Plan the app's asks therefore come after
-the user's own `deny` rules, so an action the user's configuration denies asks
-instead. The user still decides each request. Whether to keep those denials
-in Manual is an open owner question in the [plan](../plans/opencode-adapter.md#owner-answers-and-open-questions).
+the user's own `deny` rules, so on their own they would make an action the
+user's configuration denies ask instead. The launch value therefore repeats
+the user's `deny` rules after the app's asks, read at launch from `opencode
+--standalone debug agents`, so they stay denials (decision 8; P1 observed such
+a value resolving with the denies last). See the
+[plan](../plans/opencode-adapter.md#owner-answers-and-decisions).
 
 The adapter never answers with the `allow_always` option and never shows it,
 so no permission rule is saved. An approval offers Allow once and Deny.
@@ -222,7 +227,7 @@ Tool text is bounded as for the other adapters.
 | --- | --- |
 | Executable missing or not runnable | The check names the path or folders searched. Sending is refused. |
 | Not signed in | Not yet observed. Show the agent's own error; never start a login. The 2.4.2 source answers a prompt whose provider failed authentication with the ACP `authRequired` error "provider authentication required" (read 2026-12-06). With no provider set up, `models` still lists OpenCode's free models (P2), so the check cannot detect a missing sign-in. |
-| Provider error during a Turn | Read from the 2.4.2 source: the prompt fails with JSON-RPC internal error `-32603`, the provider's message, and `data` holding `service`, `errorName` and, when known, the HTTP `status` and `retryAfterMs`. The Turn fails with that message. Whether a quota error arrives this way, and with which status, is not observed; until it is, no usage limit is detected (see the plan). |
+| Provider error during a Turn | Read from the 2.4.2 source: the prompt fails with JSON-RPC internal error `-32603`, the provider's message, and `data` holding `service`, `errorName` and, when known, the HTTP `status` and `retryAfterMs`. The Turn fails with that message. Whether a quota error arrives this way, and with which status, is not observed; until it is, no usage limit is detected (see the plan), and Resume after a usage limit is not offered for OpenCode Sessions, with no screen copy of its own (decision 9). |
 | Older release | Dismissible warning; work proceeds under the protocol checks. |
 | Malformed or oversized frame | Protocol error; the Turn fails; the process is cleaned up. |
 | Process exits without a prompt result | The Turn fails ("ended without a result"); pending Requests expire. |
@@ -259,7 +264,8 @@ Settled by the owner on 2026-12-06 (D-74), each as recommended:
    after the `plan` agent's own edit denial, so the same rules would make Plan
    ask before edits instead of refusing them. The owner's answer 7 below
    settles Full access; Plan repeats its own policy (see
-   [Runtime modes](#runtime-modes)).
+   [Runtime modes](#runtime-modes)); decision 8 keeps the user's denials in
+   Manual and Accept edits.
 3. **Model list and effort.** The ids come from `opencode models`; effort is
    offered for a model only after a first Session has reported it. The
    provider check opens no throwaway session.
@@ -281,3 +287,13 @@ the coordinator):
    launch without the app's rules leaves OpenCode itself enforcing the user's
    `deny` rules; what Full access gives up is the user's own `ask` rules, which
    the adapter answers with Allow once.)
+
+Decided by the lead session on 2026-12-07 under the owner's standing
+instruction for that run (the lead decides questions that follow from
+existing rules and informs the owner):
+
+8. **The user's denials.** In Manual and Accept edits the user's own OpenCode
+   `deny` rules stay denials: the app adds them back after its ask rules (see
+   [Runtime modes](#runtime-modes)). Plan shares that launch.
+9. **Usage-limit resume.** Resume after a usage limit is not offered for
+   OpenCode Sessions. This spec records it; no new screen copy is added.
