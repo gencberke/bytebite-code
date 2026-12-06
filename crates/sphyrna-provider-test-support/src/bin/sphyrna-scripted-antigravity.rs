@@ -184,8 +184,12 @@ impl Peer {
                 Some("session/new") => {
                     self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
                     // The agent talks before it answers; none of it belongs to a Turn.
+                    // GEN-75: a project Skill's name, and Antigravity's own `plan` the app hides.
                     notify(
-                        json!({"sessionUpdate":"available_commands_update","availableCommands":[]}),
+                        json!({"sessionUpdate":"available_commands_update","availableCommands":[
+                            {"name":"fixture-review","description":"Review with the fixture checklist"},
+                            {"name":"plan","description":"Plan before making changes"}
+                        ]}),
                     );
                     reply(
                         &id,

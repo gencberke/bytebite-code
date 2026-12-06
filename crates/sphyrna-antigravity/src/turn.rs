@@ -55,7 +55,8 @@ pub(crate) async fn run_turn(
         .clone()
         .ok_or("Antigravity has no open conversation")?;
     attached.connection.leave_idle().await?;
-    let blocks = prompt_blocks(&request.text, &request.attachments);
+    let text = crate::command_catalog::prompt_text(&request.text, &request.skills);
+    let blocks = prompt_blocks(&text, &request.attachments);
     let prompt = match attached
         .connection
         .prompt(&session, blocks, attached.prompt_guard.as_ref())
@@ -382,6 +383,11 @@ impl Turn<'_> {
                         used_tokens: tokens(used),
                         max_tokens: Some(tokens(size)),
                     }),
+                });
+            }
+            SessionUpdate::AvailableCommands(commands) => {
+                let _ = self.events.send(ProviderEvent::CommandsChanged {
+                    entries: Some(crate::command_catalog::entries(&commands, self.workspace)),
                 });
             }
             SessionUpdate::Other(_) => {}

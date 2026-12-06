@@ -27,8 +27,19 @@ pub enum SessionUpdate<'a> {
         used: u64,
         size: u64,
     },
+    /// The agent's slash commands, the whole list each time.
+    AvailableCommands(Vec<AvailableCommand<'a>>),
     /// An update this client gives no meaning to, by its `sessionUpdate` name.
     Other(&'a str),
+}
+
+/// One entry of `available_commands_update`.
+#[derive(Debug, PartialEq)]
+pub struct AvailableCommand<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    /// The hint for the text after the name, when the command takes input.
+    pub hint: Option<&'a str>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -85,6 +96,24 @@ pub fn session_update(params: &Value) -> Result<(&str, SessionUpdate<'_>), &'sta
                     })
                 })
                 .collect::<Result<_, &'static str>>()?,
+        ),
+        "available_commands_update" => SessionUpdate::AvailableCommands(
+            update["availableCommands"]
+                .as_array()
+                .ok_or("available commands are not a list")?
+                .iter()
+                .filter_map(|command| {
+                    let name = command["name"].as_str()?.trim();
+                    (!name.is_empty()).then(|| AvailableCommand {
+                        name,
+                        description: command["description"].as_str().unwrap_or_default(),
+                        hint: command["input"]["hint"]
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|hint| !hint.is_empty()),
+                    })
+                })
+                .collect(),
         ),
         "usage_update" => match (update["used"].as_u64(), update["size"].as_u64()) {
             (Some(used), Some(size)) => SessionUpdate::Usage { used, size },
@@ -201,6 +230,34 @@ mod tests {
         assert_eq!(call.raw_input()["path"], "a.txt");
         assert_eq!(call.field("name"), "write_file");
         assert_eq!(call.content().len(), 1);
+    }
+
+    #[test]
+    fn available_commands_are_read_with_their_input_hint() {
+        let params = json!({"sessionId": "s1", "update": {
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [
+                {"name": "goal", "description": "Set a goal", "input": {"hint": "objective"}},
+                {"name": "probe-echo", "description": "Internal probe skill."},
+                {"name": " ", "description": "nameless"}
+            ]
+        }});
+        let (_, update) = session_update(&params).unwrap();
+        assert_eq!(
+            update,
+            SessionUpdate::AvailableCommands(vec![
+                AvailableCommand {
+                    name: "goal",
+                    description: "Set a goal",
+                    hint: Some("objective")
+                },
+                AvailableCommand {
+                    name: "probe-echo",
+                    description: "Internal probe skill.",
+                    hint: None
+                },
+            ])
+        );
     }
 
     #[test]

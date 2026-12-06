@@ -1,6 +1,7 @@
 mod approval;
 mod attached_input;
 mod background_task;
+mod command_catalog;
 mod command_output_tail;
 mod mcp_approval;
 #[cfg(feature = "measure")]
@@ -455,6 +456,16 @@ impl Provider for CodexProvider {
     }
     fn reads_usage_limits(&self) -> bool {
         true
+    }
+    fn lists_commands(&self) -> bool {
+        true
+    }
+    async fn read_command_catalog(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Vec<sphyrna_contracts::ProviderCommand>, String> {
+        self.command_catalog(workspace, registry).await
     }
     async fn read_usage_limits(
         &self,
@@ -921,6 +932,11 @@ impl RunState {
             if let Some(update) = usage_limits::update(params) {
                 let _ = events.send(update);
             }
+            return Ok(None);
+        }
+        // Workspace-wide: the menu reads the Skills again.
+        if message.get("id").is_none() && method == command_catalog::CHANGED_METHOD {
+            let _ = events.send(ProviderEvent::CommandsChanged { entries: None });
             return Ok(None);
         }
         if message.get("id").is_none()

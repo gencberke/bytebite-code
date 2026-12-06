@@ -319,6 +319,42 @@ async fn a_first_turn_opens_a_conversation_and_streams_one_reply() {
     assert_eq!(fixture.launches(), ["--version", "acp"]);
 }
 
+/// GEN-75: the slash menu's list comes from a conversation opened without a
+/// prompt. Antigravity sends it before answering `session/new`, so an update
+/// dropped while that answer is awaited would leave the menu waiting forever.
+#[tokio::test]
+async fn the_command_list_is_read_from_a_conversation_without_a_prompt() {
+    let fixture = Fixture::new("text");
+    let skill = fixture
+        .workspace()
+        .join(".agents/skills/fixture-review/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, "---\nname: fixture-review\n---\nReview.\n").unwrap();
+    let listed = timeout(
+        Duration::from_secs(6),
+        fixture
+            .provider
+            .read_command_catalog(fixture.workspace(), None),
+    )
+    .await
+    .expect("the list arrives with the conversation")
+    .unwrap();
+    let names: Vec<_> = listed.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["fixture-review"],
+        "Antigravity's own plan is hidden"
+    );
+    assert_eq!(
+        listed[0].kind,
+        sphyrna_contracts::ProviderCommandKind::Skill
+    );
+    assert!(
+        !fixture.root.join("violation").exists(),
+        "no prompt and no unexpected frame reached the agent"
+    );
+}
+
 #[tokio::test]
 async fn lines_split_across_writes_and_sharing_a_write_read_whole() {
     let fixture = Fixture::new("fragmented");

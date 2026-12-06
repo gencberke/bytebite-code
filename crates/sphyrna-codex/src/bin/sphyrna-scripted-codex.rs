@@ -693,6 +693,22 @@ async fn main() {
                         }
                         send(json!({"id":id,"result":{"data":models,"nextCursor":null}})).await;
                     },
+                    // GEN-75: the slash menu's Skills, one repo Skill per listed folder.
+                    Some("skills/list")=>{
+                        let data: Vec<Value> = p["cwds"].as_array().into_iter().flatten().map(|cwd| json!({
+                            "cwd": cwd,
+                            "skills": [{
+                                "name": "fixture-review",
+                                "description": "Review the change with the fixture checklist",
+                                "shortDescription": "Review with the fixture checklist",
+                                "path": format!("{}/.agents/skills/fixture-review/SKILL.md", cwd.as_str().unwrap_or_default()),
+                                "scope": "repo",
+                                "enabled": true
+                            }],
+                            "errors": []
+                        })).collect();
+                        send(json!({"id":id,"result":{"data":data}})).await;
+                    },
                     Some("thread/start")=>{
                         if dir.join("start-failure").exists() { send(json!({"id":id,"error":{"code":-32603,"message":"scripted conversation start failed"}})).await; continue; }
                         assert_eq!(p["approvalsReviewer"],"user");

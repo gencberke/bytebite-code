@@ -1352,7 +1352,13 @@ impl Peer {
                         }
                         control_response(
                             id,
-                            json!({"commands":[],"agents":[],
+                            // GEN-75: a project Skill (when the workspace holds its folder), a
+                            // built-in command and a name the app hides.
+                            json!({"commands":[
+                                {"name":"fixture-review","description":"Review with the fixture checklist (project)","argumentHint":"[focus]"},
+                                {"name":"context","description":"Show current context usage","argumentHint":"","builtin":true},
+                                {"name":"model","description":"Set the AI model for Claude Code","argumentHint":"[model]","builtin":true}
+                            ],"agents":[],
                             "models":models,
                             "current_permission_mode":if self.scenario == Scenario::ModeMismatch { "plan" } else { &self.options.permission_mode },
                             "account":{},"output_style":"default","available_output_styles":[],

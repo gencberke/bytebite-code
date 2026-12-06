@@ -1,0 +1,148 @@
+//! Codex's slash menu list (GEN-75): its Skills from `skills/list` for the
+//! workspace, each sent as a native `skill` input item with its path (probed
+//! with codex-cli 0.172.0). Codex reports no commands of its own.
+use super::*;
+use sphyrna_contracts::{
+    ProviderCommand, ProviderCommandKind, ProviderCommandSource, SkillSelection,
+};
+
+/// `skills/changed`: the listed Skills are stale and should be read again.
+pub(crate) const CHANGED_METHOD: &str = "skills/changed";
+/// Entries kept from one listing; a larger answer is cut, not refused.
+const MAX_SKILLS: usize = 1_000;
+const LIST_TIMEOUT: Duration = Duration::from_secs(10);
+
+impl CodexProvider {
+    pub(crate) async fn command_catalog(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Vec<ProviderCommand>, String> {
+        let executable = self.resolve_executable().await?;
+        let mut runtime = Runtime::spawn(
+            &executable,
+            &workspace,
+            self.trace_output(),
+            registry,
+            "workspace-write",
+            "on-request",
+            self.home_environment(),
+        )
+        .await?;
+        let result = async {
+            runtime.initialize(false).await?;
+            let listed = tokio::time::timeout(
+                LIST_TIMEOUT,
+                runtime.rpc(
+                    "sphyrna:skills",
+                    "skills/list",
+                    json!({"cwds": [workspace], "forceReload": true}),
+                ),
+            )
+            .await
+            .map_err(|_| "Codex did not list its Skills in time.".to_string())??;
+            Ok(entries(&listed))
+        }
+        .await;
+        let cleanup = runtime.shutdown().await;
+        let entries = result.map_err(|error| runtime_job::with_cleanup_error(error, &cleanup))?;
+        cleanup?;
+        Ok(entries)
+    }
+}
+
+/// The enabled Skills of a `skills/list` answer, first of a name winning.
+pub(crate) fn entries(listed: &Value) -> Vec<ProviderCommand> {
+    let mut seen = std::collections::HashSet::new();
+    listed["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|entry| entry["skills"].as_array().into_iter().flatten())
+        .filter(|skill| skill["enabled"] != false)
+        .filter_map(|skill| {
+            let name = skill["name"].as_str()?.trim();
+            let path = skill["path"].as_str()?;
+            (!name.is_empty() && seen.insert(name.to_owned())).then(|| {
+                let plugin = skill["pluginId"].as_str().map(str::to_owned);
+                let description = skill["shortDescription"]
+                    .as_str()
+                    .or(skill["description"].as_str())
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_owned);
+                ProviderCommand {
+                    kind: ProviderCommandKind::Skill,
+                    name: name.into(),
+                    description,
+                    argument_hint: None,
+                    source: if plugin.is_some() {
+                        ProviderCommandSource::Plugin
+                    } else {
+                        match skill["scope"].as_str().unwrap_or_default() {
+                            "repo" | "project" | "workspace" => ProviderCommandSource::Project,
+                            "user" | "personal" => ProviderCommandSource::User,
+                            "system" | "admin" => ProviderCommandSource::System,
+                            _ => ProviderCommandSource::Provider,
+                        }
+                    },
+                    plugin,
+                    skill_path: Some(path.into()),
+                    user_invocation_only: false,
+                }
+            })
+        })
+        .take(MAX_SKILLS)
+        .collect()
+}
+
+/// Each selected Skill as Codex's own `skill` input item, before the text.
+pub(crate) fn skill_items(skills: &[SkillSelection]) -> Vec<Value> {
+    skills
+        .iter()
+        .filter_map(|skill| {
+            let path = skill.path.as_deref()?;
+            Some(json!({"type": "skill", "name": skill.name, "path": path}))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enabled_skills_are_listed_once_with_their_scope_as_source() {
+        let listed = json!({"data": [{"cwd": "/w", "skills": [
+            {"name": "probe-echo", "description": "Long", "shortDescription": "Short",
+             "path": "/w/.agents/skills/probe-echo/SKILL.md", "scope": "repo", "enabled": true, "pluginId": null},
+            {"name": "off", "path": "/x/SKILL.md", "scope": "user", "enabled": false},
+            {"name": "probe-echo", "path": "/u/SKILL.md", "scope": "user", "enabled": true},
+            {"name": "docs", "path": "/p/SKILL.md", "scope": "user", "enabled": true, "pluginId": "docs@market"}
+        ]}]});
+        let listed = entries(&listed);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].name, "probe-echo");
+        assert_eq!(listed[0].description.as_deref(), Some("Short"));
+        assert_eq!(listed[0].source, ProviderCommandSource::Project);
+        assert_eq!(listed[1].source, ProviderCommandSource::Plugin);
+        assert_eq!(listed[1].plugin.as_deref(), Some("docs@market"));
+    }
+
+    #[test]
+    fn a_selected_skill_becomes_a_skill_item_with_its_path() {
+        let skill = SkillSelection {
+            provider_instance: "codex".into(),
+            workspace: "/w".into(),
+            name: "probe-echo".into(),
+            path: Some("/w/.agents/skills/probe-echo/SKILL.md".into()),
+            source: ProviderCommandSource::Project,
+            user_invocation_only: false,
+        };
+        assert_eq!(
+            skill_items(&[skill]),
+            vec![json!({"type": "skill", "name": "probe-echo",
+                        "path": "/w/.agents/skills/probe-echo/SKILL.md"})]
+        );
+    }
+}

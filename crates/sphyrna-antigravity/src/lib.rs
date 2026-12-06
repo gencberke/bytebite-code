@@ -3,6 +3,7 @@
 
 mod attached_input;
 mod catalog;
+mod command_catalog;
 mod compatibility;
 mod edit_patch;
 mod permission_mode;
@@ -230,6 +231,17 @@ impl Provider for AntigravityProvider {
         })
     }
 
+    fn lists_commands(&self) -> bool {
+        true
+    }
+    async fn read_command_catalog(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Vec<sphyrna_contracts::ProviderCommand>, String> {
+        let path = self.resolve_executable().await?;
+        command_catalog::read(&path, &workspace, registry).await
+    }
     fn caps_quiet_runtimes(&self) -> bool {
         true
     }

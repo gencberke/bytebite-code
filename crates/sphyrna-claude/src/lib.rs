@@ -1,5 +1,6 @@
 mod attached_input;
 mod background_task;
+mod command_catalog;
 mod compatibility;
 mod mcp_approval;
 mod model_name;
@@ -479,6 +480,19 @@ impl Provider for ClaudeProvider {
         let directory = self.configuration_directory(&home)?;
         Some(usage_history::source(&directory))
     }
+    fn lists_commands(&self) -> bool {
+        true
+    }
+    async fn read_command_catalog(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Vec<sphyrna_contracts::ProviderCommand>, String> {
+        self.command_catalog(workspace, registry).await
+    }
+    fn message_refusal(&self, text: &str) -> Option<String> {
+        command_catalog::refusal(text)
+    }
     fn reads_usage_limits(&self) -> bool {
         true
     }
@@ -657,8 +671,10 @@ impl Provider for ClaudeProvider {
             self.home_environment(),
         )
         .await?;
+        let config_dir = self.configuration_directory(&request.workspace);
         Ok(Box::new(AttachedRuntime {
             runtime,
+            config_dir,
             settings: turn_settings::Applied::launch(&request.model_selection, mode),
             launch: request,
             reference,
@@ -676,6 +692,8 @@ impl Provider for ClaudeProvider {
 
 struct AttachedRuntime {
     runtime: Runtime,
+    /// Where Claude reads user Skills and plugins, for the slash menu list.
+    config_dir: Option<PathBuf>,
     launch: RuntimeLaunch,
     reference: String,
     launch_mode: Mode,
@@ -706,7 +724,7 @@ impl ProviderRuntime for AttachedRuntime {
     async fn attach(
         &mut self,
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
-        _: &mpsc::UnboundedSender<ProviderEvent>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<AttachmentStatus, String> {
         let mut init = tokio::select! {
             result = self.runtime.initialize() => result.map_err(|e| format!("Claude {}: {e}", self.version))?,
@@ -717,6 +735,14 @@ impl ProviderRuntime for AttachedRuntime {
             }
         };
         verify_mode(&init, self.launch_mode)?;
+        // Each launch's list keeps the slash menu current at no extra cost.
+        let _ = events.send(ProviderEvent::CommandsChanged {
+            entries: Some(command_catalog::entries(
+                &init["commands"],
+                &self.launch.workspace,
+                self.config_dir.as_deref(),
+            )),
+        });
         self.catalog = init["models"].take();
         turn_settings::resolve(&self.catalog, &self.launch.model_selection)?;
         self.runtime.idle_without_task_owner().await;
@@ -948,7 +974,7 @@ async fn run_turn(
     // A fresh prompt uuid per Turn lets Claude Code echo it on its frames.
     let prompt = prompt_result::Prompt::new();
     match attached.runtime.write_guarded(
-        &json!({"type":"user","uuid":prompt.uuid(),"message":{"role":"user","content":attached_input::claude_content(&request.text, &request.attachments)},"parent_tool_use_id":null}),
+        &json!({"type":"user","uuid":prompt.uuid(),"message":{"role":"user","content":command_catalog::message_content(&request.text, &request.attachments, &request.skills)},"parent_tool_use_id":null}),
         attached.prompt_guard.as_ref(),
     ).await? {
         PromptReadiness::Ready => {}
@@ -995,6 +1021,7 @@ async fn read_turn(
 ) -> Result<Option<TurnEnd>, String> {
     let AttachedRuntime {
         runtime: rt,
+        config_dir,
         echoes_prompt_uuids,
         launch,
         reference,
@@ -1390,6 +1417,16 @@ async fn read_turn(
                             reference: reference.into(),
                         });
                     }
+                    continue;
+                }
+                if kind == "system" && frame["subtype"] == "commands_changed" {
+                    let _ = events.send(ProviderEvent::CommandsChanged {
+                        entries: Some(command_catalog::entries(
+                            &frame["commands"],
+                            &launch.workspace,
+                            config_dir.as_deref(),
+                        )),
+                    });
                     continue;
                 }
                 if kind == "system"

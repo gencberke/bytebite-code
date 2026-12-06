@@ -348,10 +348,12 @@ async fn start_turn(
         );
     }
     let mut params = requested_settings.clone();
-    params["input"] = Value::Array(attached_input::codex_content(
+    let mut input = crate::command_catalog::skill_items(&request.skills);
+    input.extend(attached_input::codex_content(
         &request.text,
         &request.attachments,
     ));
+    params["input"] = Value::Array(input);
     let Some(turn) = runtime.start_prompt(params).await? else {
         return Ok(None);
     };

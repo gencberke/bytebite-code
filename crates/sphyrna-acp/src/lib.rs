@@ -18,4 +18,6 @@ pub use permission::{
     permission_selected,
 };
 pub use session::{Agent, ConfigOption, ConfigValue, PromptWrite, Session};
-pub use session_update::{PlanEntry, SessionUpdate, ToolCall, ToolCalls, session_update};
+pub use session_update::{
+    AvailableCommand, PlanEntry, SessionUpdate, ToolCall, ToolCalls, session_update,
+};
