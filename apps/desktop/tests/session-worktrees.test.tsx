@@ -327,6 +327,7 @@ test('a worktree another Session uses is named and kept, with no removal offered
 })
 
 test('the New session headline chooses an existing or a new worktree, and the draft keeps the choice', async () => {
+  let branchReads = 0
   const screen = await mountScreen((engine) => {
     engine.snapshot = {
       ...engine.snapshot,
@@ -346,15 +347,22 @@ test('the New session headline chooses an existing or a new worktree, and the dr
       checkoutBranch: 'main',
       unavailable: null
     }))
-    engine.handlers.set('read_branches', () => ({
-      workspace: project.root,
-      current: 'main',
-      branches: [
-        { name: 'main', current: true, worktree: null },
-        { name: 'release', current: false, worktree: null }
-      ],
-      unavailable: null
-    }))
+    // As the engine does: the draft's branches are its folder's, whatever worktree is chosen.
+    const branchesOf: Record<string, { current: string; names: string[] }> = {
+      [project.root]: { current: 'main', names: ['main', 'release', 'feature/ledger'] },
+      '/work/ledger-review': { current: 'review', names: ['review'] }
+    }
+    engine.handlers.set('read_branches', () => {
+      branchReads++
+      const workspace = engine.snapshot.draft!.workspace
+      const { current, names } = branchesOf[workspace]!
+      return {
+        workspace,
+        current,
+        branches: names.map((name) => ({ name, current: name === current, worktree: null })),
+        unavailable: null
+      }
+    })
     let revision = 1
     engine.decide = (command) => {
       const draft = engine.snapshot.draft!
@@ -383,6 +391,7 @@ test('the New session headline chooses an existing or a new worktree, and the dr
       )
     }
     const choices = () => engine.dispatched.filter((command) => command.kind === 'chooseDraftWorkspace')
+    const flushMenu = () => screen.flush()
     assert.match(heading(), /on main\?$/)
 
     await openWorkspaceMenu()
@@ -399,18 +408,53 @@ test('the New session headline chooses an existing or a new worktree, and the dr
     )
     assert.match(heading(), /using ledger-review\?$/)
 
+    // With the existing worktree chosen, Current checkout still offers the project checkout's branches.
     await openWorkspaceMenu()
-    const newWorktree = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
-      item.textContent?.startsWith('New worktree')
+    const submenuOf = (label: string) => {
+      const trigger = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
+        item.textContent?.startsWith(label)
+      )
+      assert.ok(trigger, `the menu offers ${label}`)
+      return trigger
+    }
+    const openSubmenu = async (label: string) => {
+      const trigger = submenuOf(label)
+      await screen.act(() => trigger.focus())
+      await screen.keydown(trigger, 'ArrowRight')
+    }
+    const options = () =>
+      [...document.querySelectorAll<HTMLElement>('[role="option"]')].map((option) => option.textContent ?? '')
+    await openSubmenu('Current checkout')
+    assert.deepEqual(
+      options().map((text) => text.trim()),
+      ['main', 'release', 'feature/ledger'],
+      "the project checkout's branches, not the worktree's"
     )
-    assert.ok(newWorktree, 'the menu offers a new worktree')
-    await screen.act(() => newWorktree.click())
+    await screen.keydown(document.activeElement!, 'Escape')
+    await flushMenu()
+
+    // New worktree's base list starts at the project checkout's branch and takes another one.
+    await openWorkspaceMenu()
+    await openSubmenu('New worktree')
+    const bases = options()
+    assert.deepEqual(
+      bases.map((text) => text.replace('current', '').trim()),
+      ['main', 'release', 'feature/ledger']
+    )
+    assert.match(bases[0]!, /current$/)
+    const release = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (option) => option.textContent === 'release'
+    )
+    assert.ok(release, 'the base list offers release')
+    await screen.act(() => release.click())
     const last = choices().at(-1)
     assert.deepEqual(last?.kind === 'chooseDraftWorkspace' ? last.choice : undefined, {
       kind: 'newWorktree',
-      base: 'main'
+      base: 'release'
     })
-    assert.match(heading(), /using a new worktree from main\?$/)
+    assert.match(heading(), /using a new worktree from release\?$/)
+    // Branches are read once per opening, not on every render.
+    assert.equal(branchReads, 3)
   } finally {
     await screen.close()
   }
