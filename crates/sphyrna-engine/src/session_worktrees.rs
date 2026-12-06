@@ -9,7 +9,7 @@
 //! worktree and the binding is saved `ready`.
 use super::{Effect, Engine, PreparedVersion, State, folder_reads::FolderReads, id, now};
 use sphyrna_checkpoint::worktrees::{
-    self, Discard, LinkedWorktree, NewWorktree, RepositoryLocation,
+    self, CreateFailure, Discard, LinkedWorktree, NewWorktree, RepositoryLocation,
 };
 use sphyrna_contracts::{
     CommandReceipt, EngineUpdate, EntityUpdate, SessionDeletionPreview, SessionSummary,
@@ -41,6 +41,8 @@ pub(super) enum LaunchCheckout {
         base: String,
         base_commit: String,
         prefix_is_branch: bool,
+        /// Name tokens whose branch Git does not have.
+        free_tokens: Vec<String>,
     },
 }
 
@@ -58,13 +60,17 @@ pub(super) fn resolve_launch(
                 .into_iter()
                 .find(|worktree| worktree.path == Path::new(path) && !worktree.missing)
                 .ok_or_else(|| format!("Worktree folder is unavailable: {path}"))?;
+            // Registered in this repository, its own top folder, and no link.
+            worktrees::verify_worktree(&listing.repository.common_dir, &worktree.path)?;
             // `join("")` would add a trailing separator, a different workspace path.
             let session_workspace = if listing.repository.subfolder.as_os_str().is_empty() {
                 worktree.path.clone()
             } else {
                 worktree.path.join(&listing.repository.subfolder)
             };
-            if !session_workspace.is_dir() {
+            if session_workspace.canonicalize().ok().as_ref() != Some(&session_workspace)
+                || !session_workspace.is_dir()
+            {
                 return Err(format!(
                     "Worktree folder is unavailable: {}",
                     session_workspace.display()
@@ -83,11 +89,20 @@ pub(super) fn resolve_launch(
                 &repository.common_dir,
                 worktrees::WORKTREE_BRANCH_PREFIX,
             )?;
+            let mut free_tokens = Vec::new();
+            for _ in 0..8 {
+                let token: String = id().replace('-', "").chars().take(8).collect();
+                let branch = worktrees::worktree_branch_name(&token, prefix_is_branch);
+                if !worktrees::branch_exists(&repository.common_dir, &branch)? {
+                    free_tokens.push(token);
+                }
+            }
             Ok(Some(LaunchCheckout::New {
                 repository,
                 base: base.clone(),
                 base_commit,
                 prefix_is_branch,
+                free_tokens,
             }))
         }
     }
@@ -100,6 +115,12 @@ pub(super) struct WorktreeLaunch {
     repository: RepositoryLocation,
     plan: NewWorktree,
     parked: Option<ParkedStart>,
+}
+
+impl WorktreeLaunch {
+    pub(super) fn stop_git(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
 }
 
 struct ParkedStart {
@@ -208,6 +229,7 @@ impl Engine {
                 base,
                 base_commit,
                 prefix_is_branch,
+                free_tokens,
             }) => {
                 let (binding, provision) = self.reserve(
                     state,
@@ -217,6 +239,7 @@ impl Engine {
                     base,
                     base_commit,
                     prefix_is_branch,
+                    &free_tokens,
                 )?;
                 Ok(LaunchTarget {
                     session_workspace: Self::bound_workspace(&binding),
@@ -245,6 +268,7 @@ impl Engine {
             base,
             base_commit,
             prefix_is_branch,
+            free_tokens,
         }) = reads.launch_checkout(Path::new(&binding.checkout_folder), &choice)?
         else {
             return Err(UNAVAILABLE.into());
@@ -257,6 +281,7 @@ impl Engine {
             base,
             base_commit,
             prefix_is_branch,
+            &free_tokens,
         )?;
         Ok(Some(LaunchTarget {
             session_workspace: Self::bound_workspace(&binding),
@@ -300,6 +325,7 @@ impl Engine {
         base: String,
         base_commit: String,
         prefix_is_branch: bool,
+        free_tokens: &[String],
     ) -> Result<(SessionWorktree, ProvisionPlan), String> {
         let root = self.0.worktree_root.as_deref().ok_or(UNAVAILABLE)?;
         let taken = |branch: &str, folder: &Path| {
@@ -315,14 +341,18 @@ impl Engine {
                     })
                 })
         };
-        let (branch, folder) = loop {
-            let token: String = id().replace('-', "").chars().take(8).collect();
-            let branch = worktrees::worktree_branch_name(&token, prefix_is_branch);
-            let folder = worktrees::worktree_folder(root, &repository, &branch);
-            if !taken(&branch, &folder) {
-                break (branch, folder);
-            }
-        };
+        // Tokens whose branch Git did not have; a folder left on disk is skipped too.
+        let (branch, folder) = free_tokens
+            .iter()
+            .map(|token| {
+                let branch = worktrees::worktree_branch_name(token, prefix_is_branch);
+                let folder = worktrees::worktree_folder(root, &repository, &branch);
+                (branch, folder)
+            })
+            .find(|(branch, folder)| {
+                !taken(branch, folder) && std::fs::symlink_metadata(folder).is_err()
+            })
+            .ok_or("Could not find a free name for the worktree. Try again.")?;
         let binding = SessionWorktree {
             name: folder_name(&folder),
             path: folder.to_string_lossy().into_owned(),
@@ -391,7 +421,20 @@ impl Engine {
         let spawned = std::thread::Builder::new()
             .name("worktree-launch".into())
             .spawn(move || {
-                let result = worktrees::create_worktree(&plan.repository, &plan.plan, &stop);
+                let result = worktrees::create_worktree(&plan.repository, &plan.plan, &stop)
+                    .and_then(|()| {
+                        let subfolder = &plan.repository.subfolder;
+                        let workspace = plan.plan.folder.join(subfolder);
+                        if subfolder.as_os_str().is_empty() || workspace.is_dir() {
+                            Ok(())
+                        } else {
+                            Err(CreateFailure {
+                                message: format!("The base has no folder {}.", subfolder.display()),
+                                branch_created: true,
+                                git_running: false,
+                            })
+                        }
+                    });
                 let _runtime = runtime.as_ref().map(tokio::runtime::Handle::enter);
                 if let Some(inner) = engine.upgrade() {
                     Engine(inner).finish_worktree_launch(&session_id, &turn_id, result);
@@ -421,7 +464,12 @@ impl Engine {
         }
     }
 
-    fn finish_worktree_launch(&self, session_id: &str, turn_id: &str, result: Result<(), String>) {
+    fn finish_worktree_launch(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        result: Result<(), CreateFailure>,
+    ) {
         let Ok(mut state) = self.0.lock_state() else {
             return;
         };
@@ -453,6 +501,26 @@ impl Engine {
                 None,
                 true,
             ) {
+                // The binding was never saved ready: clean up as on failure.
+                drop(state);
+                let left = match worktrees::discard_created_worktree(
+                    &launch.repository,
+                    &launch.plan,
+                    true,
+                ) {
+                    Discard::Cleaned => None,
+                    Discard::Left(reason) => Some(reason),
+                };
+                if let Ok(mut state) = self.0.lock_state()
+                    && !state.closing
+                {
+                    self.worktree_not_created(
+                        &mut state,
+                        session_id,
+                        Some("The Session could not be saved.".into()),
+                        left,
+                    );
+                }
                 return;
             }
             let ParkedStart {
@@ -472,10 +540,30 @@ impl Engine {
             return;
         }
         drop(state);
-        // Whatever Git got to, only what this launch reserved is removed.
-        let left = match worktrees::discard_created_worktree(&launch.repository, &launch.plan) {
-            Discard::Cleaned => None,
-            Discard::Left(reason) => Some(reason),
+        // Whatever Git got to, only what this launch created is removed; while
+        // Git may still write, nothing is, and the folder is named instead.
+        let (error, branch_created, running) = match result {
+            Ok(()) => (None, true, false),
+            Err(failure) => (
+                Some(failure.message),
+                failure.branch_created,
+                failure.git_running,
+            ),
+        };
+        let left = if running {
+            Some(format!(
+                "{} may remain; it was left as it is.",
+                launch.plan.folder.display()
+            ))
+        } else {
+            match worktrees::discard_created_worktree(
+                &launch.repository,
+                &launch.plan,
+                branch_created,
+            ) {
+                Discard::Cleaned => None,
+                Discard::Left(reason) => Some(reason),
+            }
         };
         let Ok(mut state) = self.0.lock_state() else {
             return;
@@ -483,7 +571,7 @@ impl Engine {
         if state.closing {
             return;
         }
-        self.worktree_not_created(&mut state, session_id, result.err(), left);
+        self.worktree_not_created(&mut state, session_id, error, left);
     }
 
     /// Settles a launch whose worktree was not made: a stopped Turn as
@@ -503,6 +591,8 @@ impl Engine {
         if let Some(binding) = summary.worktree.as_mut() {
             binding.state = SessionWorktreeState::NotCreated;
         }
+        // The next Send starts a new provider conversation in a new worktree.
+        summary.continuation_unavailable_reason = None;
         let mut changes = Vec::new();
         if let Some(mut turn) = session
             .detail
@@ -597,9 +687,19 @@ impl Engine {
                     if let Some(worktree) = summary.worktree.as_mut() {
                         worktree.state = SessionWorktreeState::NotCreated;
                     }
+                    // At startup the latest Turn is not loaded yet; read it from the store.
+                    let latest = session.detail.turns.last().cloned().or_else(|| {
+                        state.store.as_ref().and_then(|store| {
+                            super::history_canonical::action_turn(
+                                &store.connection,
+                                &session.summary,
+                            )
+                            .ok()
+                        })
+                    });
                     let mut changes = vec![EntityUpdate::SessionChanged { session: summary }];
                     if let Some(left) = left
-                        && let Some(mut turn) = session.detail.turns.last().cloned()
+                        && let Some(mut turn) = latest
                     {
                         turn.error = Some(match turn.error.take() {
                             Some(error) => format!("{error} {left}"),
@@ -624,13 +724,23 @@ impl Engine {
         else {
             return None;
         };
-        let repository = worktrees::locate(Path::new(&binding.checkout_folder)).ok()?;
+        let repository = match worktrees::locate(Path::new(&binding.checkout_folder)) {
+            Ok(repository) => repository,
+            // Without the repository nothing is removed; a folder left is named.
+            Err(error) => {
+                return std::fs::symlink_metadata(&binding.path).is_ok().then(|| {
+                    Discard::Left(format!("{} was left as it is: {error}", binding.path))
+                });
+            }
+        };
         if repository.common_dir != Path::new(&binding.common_dir) {
             return Some(Discard::Left(format!(
                 "{} was left as it is: its repository moved.",
                 binding.path
             )));
         }
+        // The branch was free in Git when it was reserved, so a branch of
+        // this name is the launch's own.
         Some(worktrees::discard_created_worktree(
             &repository,
             &NewWorktree {
@@ -638,6 +748,7 @@ impl Engine {
                 folder: PathBuf::from(&binding.path),
                 base_commit: base_commit.clone(),
             },
+            true,
         ))
     }
 
@@ -726,7 +837,7 @@ impl Engine {
                 }
                 draft.workspace_choice = Some(choice.clone());
             }
-            WorkspaceChoice::ExistingWorktree { path } => {
+            WorkspaceChoice::ExistingWorktree { .. } => {
                 match reads.launch_checkout(Path::new(&draft.workspace), &choice) {
                     Ok(Some(LaunchCheckout::Existing { .. })) => {}
                     Ok(_) => {
@@ -738,7 +849,8 @@ impl Engine {
                         return;
                     }
                 }
-                draft.checkout = reads.checkout(path);
+                // The draft's checkout stays the project's: Current checkout's
+                // branches belong to it, not to the chosen worktree.
                 draft.workspace_choice = Some(choice.clone());
             }
         }
@@ -871,7 +983,10 @@ impl Engine {
         }
         let engine = Arc::downgrade(&self.0);
         let session_id = session_id.to_string();
-        let _ = std::thread::Builder::new()
+        let claimed = PathBuf::from(&binding.path);
+        let release = claimed.clone();
+        state.removing_worktrees.push(claimed.clone());
+        let spawned = std::thread::Builder::new()
             .name("worktree-removal".into())
             .spawn(move || {
                 let result = worktrees::remove_worktree(
@@ -885,6 +1000,7 @@ impl Engine {
                 let Ok(mut state) = engine.0.lock_state() else {
                     return;
                 };
+                state.removing_worktrees.retain(|path| *path != claimed);
                 let outcome = WorktreeRemovalOutcome {
                     session_id,
                     name: binding.name.clone(),
@@ -894,17 +1010,17 @@ impl Engine {
                 };
                 engine.publish_projection(&mut state, EngineUpdate::WorktreeRemoval { outcome });
             });
+        if spawned.is_err() {
+            state.removing_worktrees.retain(|path| *path != release);
+        }
     }
 }
 
 impl State {
     /// The folder whose checkout the draft's branch label and picker act on:
-    /// a chosen existing worktree, else the draft's folder.
+    /// the project's, whatever worktree is chosen (the menu's branch list
+    /// belongs to Current checkout).
     pub(super) fn draft_checkout_folder(&self) -> Option<String> {
-        let draft = self.draft.as_ref()?;
-        Some(match &draft.workspace_choice {
-            Some(WorkspaceChoice::ExistingWorktree { path }) => path.clone(),
-            _ => draft.workspace.clone(),
-        })
+        self.draft.as_ref().map(|draft| draft.workspace.clone())
     }
 }

@@ -20,6 +20,8 @@ const CHANGED: &str = "The workspace changed while reading branches. Try again."
 const SWITCH_CHANGED: &str =
     "The workspace changed while switching branch. Reopen the picker to see the current branch.";
 const ALREADY_SWITCHING: &str = "Another branch switch is changing this checkout.";
+/// A deleted Session's worktree that Git is removing takes no new work (GEN-74).
+pub(super) const REMOVING_WORKTREE: &str = "This worktree is being removed.";
 const DRAFT_CHANGED: &str =
     "New session changed before the branch switched. Pick the branch again from the current draft.";
 /// Why queued work in a checkout waits after its switch was interrupted.
@@ -80,6 +82,12 @@ impl State {
             .any(|root| Path::new(workspace).starts_with(root))
         {
             Err(SWITCHING.into())
+        } else if self
+            .removing_worktrees
+            .iter()
+            .any(|worktree| Path::new(workspace).starts_with(worktree))
+        {
+            Err(REMOVING_WORKTREE.into())
         } else {
             Ok(())
         }
@@ -285,6 +293,13 @@ impl Engine {
                 .any(|claimed| claimed.starts_with(&root) || root.starts_with(claimed))
             {
                 return refused(ALREADY_SWITCHING);
+            }
+            if state
+                .removing_worktrees
+                .iter()
+                .any(|removing| removing.starts_with(&root) || root.starts_with(removing))
+            {
+                return refused(REMOVING_WORKTREE);
             }
             let candidates: Vec<_> = state
                 .sessions

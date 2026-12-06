@@ -202,6 +202,8 @@ struct State {
     branch_switches: Vec<PathBuf>,
     /// New worktrees being made for a Session's Turn, by Session (GEN-74).
     worktree_launches: HashMap<String, session_worktrees::WorktreeLaunch>,
+    /// Worktrees Git is removing after a deletion; no work starts in them.
+    removing_worktrees: Vec<PathBuf>,
     finishing_title_jobs: Vec<JoinHandle<()>>,
     admissions: HashMap<String, Admission>,
     queue_kicks: Vec<watch::Receiver<bool>>,
@@ -350,6 +352,8 @@ impl State {
                     state.detail.last_activity_at_ms = session.last_activity_at_ms;
                     state.detail.provider_conversation_reference =
                         session.provider_conversation_reference.clone();
+                    // A retried new worktree moves the Session's folder (GEN-74).
+                    state.detail.workspace = session.workspace.clone();
                     if let Some(old_workspace) = old_workspace {
                         self.turn_changes.cancel_session(&session.id);
                         self.forget_turn_workspace(&old_workspace);
@@ -904,6 +908,7 @@ impl Engine {
             deleting_sessions: HashSet::new(),
             branch_switches: Vec::new(),
             worktree_launches: HashMap::new(),
+            removing_worktrees: Vec::new(),
             closing: false,
             draft_generation: 0,
             runtime_recovery_error: None,
@@ -985,10 +990,16 @@ impl Engine {
             updates,
             recovery_worker: Mutex::new(None),
             fixture_workspace: workspace,
+            // Resolved like the store's folder, so the folders Git reports match it.
             worktree_root: managed_workspace_root
                 .as_deref()
                 .and_then(Path::parent)
-                .map(|directory| directory.join("worktrees")),
+                .map(|directory| {
+                    directory
+                        .canonicalize()
+                        .unwrap_or_else(|_| directory.to_path_buf())
+                        .join("worktrees")
+                }),
             managed_workspace_root,
             provider_home_root,
             error_log,
@@ -2333,6 +2344,10 @@ impl Engine {
                         if self.0.managed_workspace_root.is_some() {
                             draft.workspace.clear();
                         }
+                        // The removed Project's checkout and worktree choice go with it.
+                        draft.workspace_choice = None;
+                        draft.checkout = None;
+                        draft.work_mode_revision = id();
                         draft.checking = false;
                         draft.selection = None;
                         draft.availability = None;
@@ -3449,6 +3464,10 @@ impl Engine {
             state.closing = true;
             state.archive_sweep = None;
             state.turn_changes.cancel_all();
+            // A `git worktree add` in flight is asked to stop (GEN-74).
+            for launch in state.worktree_launches.values() {
+                launch.stop_git();
+            }
             // Provider writes are revoked before the recovery transition; the
             // rest of each Session's live work stops after it.
             for live in state.live.values() {

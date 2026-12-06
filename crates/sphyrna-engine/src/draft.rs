@@ -113,15 +113,9 @@ impl Engine {
             .unwrap_or_else(|| self.0.fixture_workspace.to_string_lossy().into_owned());
         let project_id = previous.and_then(|s| s.project_id.clone());
         let path = reads.directory(&workspace);
-        // The workspace choice survives a provider change; an existing
-        // worktree keeps showing its own checkout.
+        // The workspace choice survives a provider change.
         let workspace_choice = previous.and_then(|s| s.workspace_choice.clone());
-        let checkout = match &workspace_choice {
-            Some(sphyrna_contracts::WorkspaceChoice::ExistingWorktree { .. }) => {
-                previous.and_then(|s| s.checkout.clone())
-            }
-            _ => reads.checkout(&workspace),
-        };
+        let checkout = reads.checkout(&workspace);
         let mut draft = DraftState {
             work_mode_revision: id(),
             work_modes: None,
@@ -229,13 +223,7 @@ impl Engine {
         }
         draft.project_id = project_id;
         draft.workspace = workspace;
-        // A chosen existing worktree keeps showing its own checkout.
-        if !matches!(
-            draft.workspace_choice,
-            Some(sphyrna_contracts::WorkspaceChoice::ExistingWorktree { .. })
-        ) {
-            draft.checkout = reads.checkout(&draft.workspace);
-        }
+        draft.checkout = reads.checkout(&draft.workspace);
 
         let cached_availability = draft.availability.clone().or_else(|| {
             state
@@ -348,6 +336,7 @@ impl Engine {
         draft.workspace = workspace;
         draft.project_id = project_id;
         draft.checkout = None;
+        draft.workspace_choice = None;
         draft.checking = false;
         draft.availability = None;
         draft.selection = None;
