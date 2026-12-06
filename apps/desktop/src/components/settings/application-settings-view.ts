@@ -9,6 +9,8 @@ export type ApplicationSettingsView = {
   sidebar?: SidebarSettingsValue
   keepRunning?: boolean
   autoContinue: boolean
+  /** Resume after usage limits (GEN-72); absent where the app cannot save it. */
+  autoResumeLimited?: boolean
   /** What Enter does while a Turn works. */
   followUpBehavior?: 'queue' | 'steer'
   fileLinkTarget?: FileLinkTarget

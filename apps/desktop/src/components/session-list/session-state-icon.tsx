@@ -4,6 +4,7 @@ import {
   PauseSmIcon,
   QuestionMarkCircleIcon,
   ShieldKeyIcon,
+  SpeedometerLatencySpeedIcon,
   XCircleIcon
 } from '@/components/ui/icons'
 import { BackgroundTaskMark } from '@/components/session-timeline/background-task-row'
@@ -31,6 +32,9 @@ function StateGlyph({ state }: { state: Exclude<SessionState, 'idle'> }) {
       return <CheckCircleIcon className={cn(iconClass, 'text-status-success')} />
     case 'failed':
       return <XCircleIcon className={cn(iconClass, 'text-destructive')} />
+    case 'limited':
+      // The status bar's Usage glyph, in the warning tone: a limit waits on time, not on a fix (GEN-72).
+      return <SpeedometerLatencySpeedIcon className={cn(iconClass, 'text-status-warning')} />
     case 'error':
       return <span className="block size-2 rounded-full bg-destructive" />
     case 'delivery-unconfirmed':

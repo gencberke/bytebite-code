@@ -14,6 +14,7 @@ type Values = Required<
     SettingsState['draft'],
     | 'autoContinue'
     | 'keepRunning'
+    | 'autoResumeLimited'
     | 'detail'
     | 'titleModel'
     | 'editor'
@@ -26,6 +27,8 @@ const keys = [
   'general.autoContinue',
   // Read by the host at each window close (`KEEP_RUNNING_KEY` in window_close.rs).
   'general.keepRunning',
+  // Read by the engine as each Turn settles at a usage limit (`AUTO_RESUME_LIMITED_SETTING_KEY`).
+  'general.autoResumeLimited',
   'sessionView',
   'titleModel',
   'editor',
@@ -45,6 +48,7 @@ const defaults: Values = {
   autoContinue: false,
   // Proposed default (window-close-and-quit spec): work continues when the last window closes.
   keepRunning: true,
+  autoResumeLimited: false,
   titleModel: null,
   editor: 'system',
   defaultPermission: null,
@@ -102,6 +106,8 @@ function withSetting(values: SettingsState['draft'], key: Key, value: unknown): 
       return { ...values, autoContinue: value === true }
     case 'general.keepRunning':
       return { ...values, keepRunning: value !== false }
+    case 'general.autoResumeLimited':
+      return { ...values, autoResumeLimited: value === true }
     case 'general.defaultRuntimeMode':
       return { ...values, defaultPermission: permissionFromSetting(value) }
     case 'general.followUpBehavior':
@@ -121,6 +127,8 @@ function sameSetting(key: Key, a: SettingsState['draft'], b: SettingsState['draf
       return a.autoContinue === b.autoContinue
     case 'general.keepRunning':
       return a.keepRunning === b.keepRunning
+    case 'general.autoResumeLimited':
+      return (a.autoResumeLimited ?? false) === (b.autoResumeLimited ?? false)
     case 'general.defaultRuntimeMode':
       return (a.defaultPermission ?? null) === (b.defaultPermission ?? null)
     case 'general.followUpBehavior':
@@ -148,6 +156,8 @@ function settingValue(key: Key, values: SettingsState['draft']) {
       return values.autoContinue
     case 'general.keepRunning':
       return values.keepRunning ?? true
+    case 'general.autoResumeLimited':
+      return values.autoResumeLimited ?? false
     case 'general.defaultRuntimeMode':
       return values.defaultPermission ?? null
     case 'general.followUpBehavior':
@@ -185,6 +195,7 @@ export class RealSettings implements SettingsSource {
   private readonly sequence: Record<Key, number> = {
     'general.autoContinue': -1,
     'general.keepRunning': -1,
+    'general.autoResumeLimited': -1,
     'general.defaultRuntimeMode': -1,
     'general.followUpBehavior': -1,
     'general.fileLinkTarget': -1,
@@ -264,6 +275,7 @@ export class RealSettings implements SettingsSource {
     const draft: Values = {
       autoContinue: patch.autoContinue ?? previous.autoContinue,
       keepRunning: patch.keepRunning ?? previous.keepRunning ?? true,
+      autoResumeLimited: patch.autoResumeLimited ?? previous.autoResumeLimited ?? false,
       editor: patch.editor === undefined ? (previous.editor === undefined ? 'system' : previous.editor) : patch.editor,
       titleModel: patch.titleModel === undefined ? (previous.titleModel ?? null) : patch.titleModel,
       defaultPermission:

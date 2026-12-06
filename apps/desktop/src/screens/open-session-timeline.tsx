@@ -12,6 +12,7 @@ import type { HistoryItem } from '@/generated/contracts'
 import { turnTaskList, turnTokensLabel } from './conversation-mapping'
 import { SessionBackgroundTasks } from './session-background-tasks'
 import { HistoryTurn } from './history-turn'
+import { limitNoticeView } from './limit-notice-mapping'
 import type { ModelLabel } from './model-labels'
 import { awaitingTitle } from './request-mapping'
 import { LatestSteer } from './steer-mapping'
@@ -73,6 +74,7 @@ export function OpenSessionTimeline({
             : questions.filter((request) => request.turnId === row.id && request.status === 'pending')
           const artifacts = { tasks: active ? undefined : turnTaskList(row.progress?.tasks) }
           const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
+          const limit = limitNoticeView(row, session, Date.now())
           return (
             <HistoryTurn
               key={row.id}
@@ -103,6 +105,14 @@ export function OpenSessionTimeline({
                 </>
               }
               artifacts={<ConversationArtifacts {...artifacts} />}
+              limit={
+                limit && {
+                  view: limit,
+                  onResume: () => void controller.resumeLimited(row.sessionId, row.id),
+                  onArm: () => void controller.setLimitAutoResume(row.sessionId, row.id, true),
+                  onCancel: () => void controller.setLimitAutoResume(row.sessionId, row.id, false)
+                }
+              }
               kept={
                 <>
                   {recovery ? (

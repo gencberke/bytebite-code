@@ -9,6 +9,7 @@ export type SessionState =
   | 'paused'
   | 'done'
   | 'failed'
+  | 'limited'
   | 'error'
   | 'delivery-unconfirmed'
   | 'idle'
@@ -21,6 +22,7 @@ export const sessionStateLabel: Record<SessionState, string> = {
   paused: 'Queue paused',
   done: 'Done',
   failed: 'Failed',
+  limited: 'Usage limit reached',
   error: 'Error',
   'delivery-unconfirmed': 'Delivery unconfirmed',
   idle: 'Idle'

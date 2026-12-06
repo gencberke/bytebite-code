@@ -101,6 +101,7 @@ export function applicationSettingsView(
     sidebar: sidebar && { sidebarView: sidebar.view },
     keepRunning: draft.keepRunning,
     autoContinue: draft.autoContinue,
+    autoResumeLimited: draft.autoResumeLimited,
     followUpBehavior: draft.followUpBehavior,
     editor: draft.editor,
     fileLinkTarget: draft.fileLinkTarget,

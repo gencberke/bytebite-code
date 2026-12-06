@@ -23,6 +23,7 @@ type Props = {
   onSidebar?(value: SidebarSettingsValue): void
   onKeepRunning?(value: boolean): void
   onAutoContinue(value: boolean): void
+  onAutoResumeLimited?(value: boolean): void
   onFollowUpBehavior?(value: NonNullable<ApplicationSettingsView['followUpBehavior']>): void
   onTitleModel?(id: string): void
   onTitleEffort?(effort: string): void
@@ -37,6 +38,7 @@ export function ApplicationSettings({
   onSidebar,
   onKeepRunning,
   onAutoContinue,
+  onAutoResumeLimited,
   onFollowUpBehavior,
   onTitleModel,
   onTitleEffort,
@@ -71,6 +73,18 @@ export function ApplicationSettings({
             onCheckedChange={onAutoContinue}
           />
         </SettingsRow>
+        {view.autoResumeLimited !== undefined && onAutoResumeLimited ? (
+          <SettingsRow
+            label="Resume after usage limits"
+            description="When a provider's usage limit stops a turn, continue it once at the reported reset. You can cancel it in the session."
+          >
+            <Switch
+              aria-label="Resume after usage limits"
+              checked={view.autoResumeLimited}
+              onCheckedChange={onAutoResumeLimited}
+            />
+          </SettingsRow>
+        ) : null}
         {view.followUpBehavior !== undefined && onFollowUpBehavior ? (
           <SettingsRow
             label="Messages sent while the agent works"

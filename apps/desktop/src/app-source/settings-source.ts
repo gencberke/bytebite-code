@@ -15,6 +15,8 @@ export type FollowUpBehavior = 'queue' | 'steer'
 export type SettingsValues = {
   autoContinue: boolean
   keepRunning?: boolean
+  /** Arm every new usage-limit stop to resume once at its reset (GEN-72); absent until supported. */
+  autoResumeLimited?: boolean
   detail: SettingsDetail
   /** Absent until supported. Null is a supported title setting without a selection. */
   titleModel?: TitleModelSelection | null

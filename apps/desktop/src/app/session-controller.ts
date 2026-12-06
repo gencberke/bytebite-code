@@ -1018,6 +1018,18 @@ export class SessionController {
     )
   }
 
+  /** Continue a Turn stopped by a usage limit now; a repeated click while it is pending sends nothing. */
+  resumeLimited = (sessionId: string, turnId: string) =>
+    this.once(`resume-limited:${sessionId}`, () =>
+      this.action({ kind: 'resumeLimitedTurn', commandId: this.commandId(), sessionId, turnId })
+    )
+
+  /** Resume at reset, or Cancel it, for a Turn stopped by a usage limit. */
+  setLimitAutoResume = (sessionId: string, turnId: string, enabled: boolean) =>
+    this.once(`limit-auto-resume:${sessionId}`, () =>
+      this.action({ kind: 'setLimitAutoResume', commandId: this.commandId(), sessionId, turnId, enabled })
+    )
+
   get block(): SendBlock | undefined {
     const { snapshot, control, selected, selectionPending, configurePending, workspaceDraft } = this.state
     const setup = snapshot?.draft

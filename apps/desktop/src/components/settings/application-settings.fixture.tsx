@@ -61,7 +61,15 @@ export const sidebarSaveFailed = defineFixture({
   )
 })
 // The connected rollout uses the selected General anatomy with the capabilities backed by the engine.
-function ConnectedSample({ page, failed = false }: { page: 'general' | 'session-view'; failed?: boolean }) {
+function ConnectedSample({
+  page,
+  failed = false,
+  autoResumeLimited
+}: {
+  page: 'general' | 'session-view'
+  failed?: boolean
+  autoResumeLimited?: boolean
+}) {
   return (
     <SettingsPage
       className="h-dvh w-dvw"
@@ -76,7 +84,11 @@ function ConnectedSample({ page, failed = false }: { page: 'general' | 'session-
         onRetry={() => {}}
       />
       {page === 'general' ? (
-        <ApplicationSettings view={{ autoContinue: true, save: { status: 'saved' } }} onAutoContinue={() => {}} />
+        <ApplicationSettings
+          view={{ autoContinue: true, autoResumeLimited, save: { status: 'saved' } }}
+          onAutoContinue={() => {}}
+          onAutoResumeLimited={() => {}}
+        />
       ) : (
         <SessionViewSettings
           detail={{ reasoning: 'folded', toolCalls: failed ? 'folded' : 'open', commandOutput: 'open' }}
@@ -89,6 +101,10 @@ function ConnectedSample({ page, failed = false }: { page: 'general' | 'session-
 export const connectedGeneral = defineFixture({ render: () => <ConnectedSample page="general" /> })
 export const connectedSessionView = defineFixture({ render: () => <ConnectedSample page="session-view" /> })
 export const connectedSaveFailed = defineFixture({ render: () => <ConnectedSample page="session-view" failed /> })
+// Pending (GEN-72): the switch that resumes a Session once when its usage limit resets, off by default.
+export const resumeAfterLimits = defineFixture({
+  render: () => <ConnectedSample page="general" autoResumeLimited={false} />
+})
 
 export const saving = defineFixture({
   render: () => <Sample view={{ ...applicationSettings, save: { status: 'saving' } }} />

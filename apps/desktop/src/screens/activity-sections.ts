@@ -20,6 +20,7 @@ export type ActivitySection = {
 const needsYouRank: Partial<Record<SessionState, number>> = {
   error: 0,
   failed: 0,
+  limited: 0,
   'needs-approval': 1,
   'needs-answer': 2,
   paused: 3

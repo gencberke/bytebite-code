@@ -4,6 +4,8 @@ import type { TurnOverview } from '@/generated/contracts'
 import { TurnChangesLine } from '@/components/session-timeline/turn-changes-line'
 import { SessionTurn } from '@/components/session-timeline/session-turn'
 import { TurnOutcomeNotice } from '@/components/session-timeline/state-notices'
+import { LimitNotice } from '@/components/session-timeline/limit-notice'
+import type { LimitNoticeActions, LimitNoticeView } from '@/components/session-timeline/limit-notice-view'
 import { HistoryContent } from '@/components/session-timeline/history-content'
 import { AnswerReplySlot, ReplyPlacement } from '@/components/session-timeline/reply-placement'
 import { useHistoryText } from '@/app/use-history-text'
@@ -26,6 +28,7 @@ export function HistoryTurn({
   workFooter,
   artifacts,
   kept,
+  limit,
   onOpenChanges
 }: {
   history: SessionHistoryState
@@ -38,6 +41,8 @@ export function HistoryTurn({
   workFooter?: ReactNode
   artifacts?: ReactNode
   kept?: ReactNode
+  /** A Turn stopped at a usage limit shows the limit notice in place of its failure notice. */
+  limit?: { view: Omit<LimitNoticeView, 'details'> } & LimitNoticeActions
   onOpenChanges?: () => void
 }) {
   const sequence = history.turns.sequenceFor(turn.id) ?? 0
@@ -53,7 +58,8 @@ export function HistoryTurn({
     <HistoryOpeningNotice history={history} item={turn.openingNotice} sequence={sequence} />
   ) : undefined
   const final = turn.finalAssistantMessage
-  const hasOutcome = !unsettled && (status === 'interrupted' || turn.hasUnfinishedMessageContent || !!turn.error)
+  const hasOutcome =
+    !unsettled && (status === 'interrupted' || turn.hasUnfinishedMessageContent || !!turn.error || !!limit)
   const answer = final ? (
     <HistoryReply history={history} item={final} sequence={sequence} active={false} showControls />
   ) : undefined
@@ -109,10 +115,13 @@ export function HistoryTurn({
                 <HistoryContent view={error} onRetry={error.retry}>
                   <TurnOutcomeNotice
                     status={status}
-                    error={turn.error ? error.text : undefined}
+                    error={turn.error && !limit ? error.text : undefined}
                     failureDetail={turn.failureDetail}
                     unsavedContent={turn.hasUnfinishedMessageContent}
                   />
+                  {limit ? (
+                    <LimitNotice {...limit} view={{ ...limit.view, details: turn.error ? error.text : undefined }} />
+                  ) : null}
                 </HistoryContent>
               ) : null}
             </>
