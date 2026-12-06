@@ -72,6 +72,7 @@ pub(crate) async fn run_turn(
                         "The provider changed before this Turn could start. Send the message again."
                             .into(),
                     detail: None,
+                    limit: None,
                 }
                 .into(),
             ));
@@ -477,6 +478,7 @@ impl Turn<'_> {
                 return Ok(Outcome::Failed {
                     message,
                     detail: None,
+                    limit: None,
                 }
                 .into());
             }

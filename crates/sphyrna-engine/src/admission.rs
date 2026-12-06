@@ -16,6 +16,9 @@ pub(super) enum AdmissionPath {
     RestartContinuation,
     /// The head of a Session's message queue.
     QueueHead,
+    /// Continuing a Turn stopped by a usage limit (GEN-72); refused like a
+    /// restart continuation.
+    LimitContinuation,
 }
 
 /// Something that keeps new work from starting now.

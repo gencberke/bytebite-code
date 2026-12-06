@@ -811,7 +811,10 @@ async fn a_process_that_exits_without_a_result_fails_the_turn() {
     let (_controls, events, task) = fixture.start();
     let (events, result) = finish(events, task).await;
     assert_eq!(result, Ok(()));
-    let Some(Outcome::Failed { message, detail }) = outcome(&events) else {
+    let Some(Outcome::Failed {
+        message, detail, ..
+    }) = outcome(&events)
+    else {
         panic!("expected a failed Turn, got {:?}", outcome(&events));
     };
     assert_eq!(message, "Antigravity ended without a result");

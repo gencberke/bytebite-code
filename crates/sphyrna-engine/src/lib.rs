@@ -17,6 +17,7 @@ mod history_projection;
 mod history_read;
 mod history_recovery;
 mod history_store;
+mod limit_recovery;
 mod live_fragments;
 mod live_output;
 mod live_work;
@@ -1450,6 +1451,15 @@ impl Engine {
                 _ => None,
             })
             .collect();
+        // A committed Session change may arm or clear a usage-limit wake (GEN-72).
+        let limit_sessions: Vec<String> = changes
+            .iter()
+            .filter_map(|change| match change {
+                EntityUpdate::SessionChanged { session } => Some(session.id.clone()),
+                EntityUpdate::SessionRemoved { session_id } => Some(session_id.clone()),
+                _ => None,
+            })
+            .collect();
         let mut overviews = Vec::new();
         let mut seen = HashSet::new();
         if durable {
@@ -1571,6 +1581,7 @@ impl Engine {
                     for (session_id, was_waiting) in queue_waiting_before {
                         self.publish_queue_waiting_change(state, session_id, was_waiting);
                     }
+                    self.sync_limit_wakes(state, limit_sessions.iter().map(String::as_str));
                     return true;
                 }
                 Err(history_store::CommitError::Write(error)) => {
@@ -1624,6 +1635,7 @@ impl Engine {
         for (session_id, was_waiting) in queue_waiting_before {
             self.publish_queue_waiting_change(state, session_id, was_waiting);
         }
+        self.sync_limit_wakes(state, limit_sessions.iter().map(String::as_str));
         true
     }
     fn begin_admission(
@@ -1902,6 +1914,8 @@ impl Engine {
         let needs_latest = match operation.as_ref() {
             Command::SendMessage { session_id, .. }
             | Command::ContinueInterruptedTurn { session_id, .. }
+            | Command::ResumeLimitedTurn { session_id, .. }
+            | Command::SetLimitAutoResume { session_id, .. }
             | Command::QueueMessage { session_id, .. }
             | Command::ResumeQueue { session_id, .. }
             | Command::Interrupt { session_id, .. } => Some(session_id.as_str()),
@@ -2376,6 +2390,32 @@ impl Engine {
                         },
                     );
                 }
+                Command::ResumeLimitedTurn {
+                    session_id,
+                    turn_id,
+                    ..
+                } => {
+                    // The ticket marks the arm's own wake; the user's Resume has none.
+                    effect = self.claim_limit(
+                        &state,
+                        &mut receipt,
+                        &mut changes,
+                        (&session_id, &turn_id),
+                        restart_ticket.as_deref(),
+                    );
+                }
+                Command::SetLimitAutoResume {
+                    session_id,
+                    turn_id,
+                    enabled,
+                    ..
+                } => self.set_limit_auto_resume(
+                    &state,
+                    &mut receipt,
+                    &mut changes,
+                    (&session_id, &turn_id),
+                    enabled,
+                ),
                 Command::CancelRestartContinuation {
                     session_id,
                     turn_id,
@@ -2702,6 +2742,7 @@ impl Engine {
                                 pending_questions: 0,
                                 archive: None,
                                 restored_at_ms: None,
+                                limit: None,
                             };
                             let turn_id = turn.id.clone();
                             changes.extend([
@@ -2921,6 +2962,7 @@ impl Engine {
             let path = match operation.as_ref() {
                 Command::SendMessage { .. } => AdmissionPath::FollowUp,
                 Command::ContinueInterruptedTurn { .. } => AdmissionPath::RestartContinuation,
+                Command::ResumeLimitedTurn { .. } => AdmissionPath::LimitContinuation,
                 _ => AdmissionPath::FirstMessage,
             };
             let obstacle = (path != AdmissionPath::FirstMessage
@@ -3020,9 +3062,8 @@ impl Engine {
                 receipt.turn_id = None;
                 receipt.session_id = match operation.as_ref() {
                     Command::SendMessage { session_id, .. }
-                    | Command::ContinueInterruptedTurn { session_id, .. } => {
-                        Some(session_id.clone())
-                    }
+                    | Command::ContinueInterruptedTurn { session_id, .. }
+                    | Command::ResumeLimitedTurn { session_id, .. } => Some(session_id.clone()),
                     _ => None,
                 };
                 receipt.error = Some(error);
@@ -3121,6 +3162,9 @@ impl Engine {
         }
         if let Command::ContinueInterruptedTurn { session_id, .. } = &command {
             self.finish_restart(&mut state, session_id, &receipt, restart_ticket.as_deref());
+        }
+        if let Command::ResumeLimitedTurn { session_id, .. } = &command {
+            self.finish_limit_claim(&mut state, session_id, &receipt, restart_ticket.as_deref());
         }
         if receipt.accepted {
             match operation.as_ref() {

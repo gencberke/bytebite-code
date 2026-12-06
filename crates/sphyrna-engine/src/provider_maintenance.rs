@@ -859,6 +859,7 @@ impl Engine {
     fn settle_provider_update(&self, state: &mut State, kind: &str) {
         self.publish_provider_updates(state);
         self.restart_setting_changed(state);
+        self.sync_all_limit_wakes(state);
         let queued: Vec<_> = state
             .sessions
             .values()

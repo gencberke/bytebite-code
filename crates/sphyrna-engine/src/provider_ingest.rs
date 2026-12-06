@@ -300,6 +300,7 @@ impl Engine {
                                 outcome: Outcome::Failed {
                                     message: "Provider confirmed a different conversation".into(),
                                     detail: None,
+                                    limit: None,
                                 },
                             },
                             false,
@@ -513,6 +514,7 @@ impl Engine {
                             outcome: Outcome::Failed {
                                 message: "Provider sent an invalid question Request".into(),
                                 detail: None,
+                                limit: None,
                             },
                         },
                     false,
@@ -602,11 +604,16 @@ impl Engine {
                 turn.status = match outcome {
                     Outcome::Completed => TurnStatus::Completed,
                     Outcome::Interrupted => TurnStatus::Interrupted,
-                    Outcome::Failed { message, detail } => {
+                    Outcome::Failed {
+                        message,
+                        detail,
+                        limit,
+                    } => {
                         self.record_local_error(LocalError::ProviderTurn(
                             ErrorProvider::from_name(&summary.provider),
                         ));
                         turn.failure_detail = detail.filter(|detail| valid_failure_detail(detail));
+                        turn.limit = limit;
                         turn.error = Some(if turn.position > 0 {
                             format!("{message} This Turn may exist only in ByteBite Code history.")
                         } else {
@@ -636,11 +643,21 @@ impl Engine {
                 }
                 let summary = summary.to_mut();
                 if turn.status != TurnStatus::Completed {
-                    summary.queue = sphyrna_queue::hold_waiting(
-                        &summary.queue,
-                        super::provider_continuation::hold_reason(turn.status, stopped_by_user),
-                    );
+                    let reason = if turn.limit.is_some() {
+                        super::limit_recovery::HOLD_REASON
+                    } else {
+                        super::provider_continuation::hold_reason(turn.status, stopped_by_user)
+                    };
+                    summary.queue = sphyrna_queue::hold_waiting(&summary.queue, reason);
                 }
+                summary.limit = turn.limit.filter(|_| turn.status == TurnStatus::Failed).map(|limit| {
+                    state.settled_limit(
+                        &turn.id,
+                        limit,
+                        turn.settled_at_ms.unwrap_or_else(now),
+                        stopped_by_user,
+                    )
+                });
                 summary.latest_turn_status = turn.status;
                 summary.steerable_turn_id = None;
                 if state.selected_session.as_deref() != Some(session_id) {

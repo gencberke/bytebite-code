@@ -283,6 +283,7 @@ async fn main() {
         } else if text.starts_with("fail") {
             Outcome::Failed {
                 detail: None,
+                limit: None,
                 message: "Scripted failure".into(),
             }
         } else {
@@ -340,6 +341,7 @@ async fn main() {
                 emit(ProviderEvent::Terminal {
                     outcome: Outcome::Failed {
                         detail: None,
+                        limit: None,
                         message: "Fake provider reported a failure".into(),
                     },
                 })

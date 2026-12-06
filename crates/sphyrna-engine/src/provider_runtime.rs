@@ -461,6 +461,7 @@ impl Engine {
                         Outcome::Failed {
                             message,
                             detail: None,
+                            limit: None,
                         },
                         false,
                     )
@@ -870,6 +871,7 @@ impl Engine {
                 outcome: Outcome::Failed {
                     message,
                     detail: None,
+                    limit: None,
                 },
             },
             false,

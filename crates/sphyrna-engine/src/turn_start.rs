@@ -84,6 +84,8 @@ impl Engine {
             status: TurnStatus::Working,
             error: None,
             failure_detail: None,
+            limit: None,
+            limit_continuation: None,
             started_at_ms: new.timestamp,
             settled_at_ms: None,
         };

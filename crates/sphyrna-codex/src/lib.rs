@@ -1390,6 +1390,7 @@ impl RunState {
             "interrupted" => Outcome::Interrupted,
             "failed" => Outcome::Failed {
                 detail: None,
+                limit: None,
                 message: turn["error"]["message"]
                     .as_str()
                     .unwrap_or("Codex Turn failed")

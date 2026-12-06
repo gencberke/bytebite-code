@@ -169,6 +169,8 @@ impl Engine {
             progress: None,
             error: None,
             failure_detail: None,
+            limit: None,
+            limit_continuation: None,
             status: TurnStatus::Working,
             started_at_ms: timestamp,
             settled_at_ms: None,
@@ -189,6 +191,7 @@ impl Engine {
         };
         let mut summary = session.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;
+        summary.limit = None;
         summary.latest_model_selection = turn.model_selection.clone();
         summary.last_activity_at_ms = timestamp;
         let changes = vec![

@@ -958,6 +958,7 @@ async fn run_turn(
         PromptReadiness::ProviderChanged => return Ok(Some(Outcome::Failed {
             message: "The provider changed before this Turn could start. Send the message again.".into(),
             detail: None,
+            limit: None,
         }.into())),
     }
     attached.runtime.task_origin_active = true;
@@ -1248,6 +1249,7 @@ async fn read_turn(
                         Outcome::Failed {
                             message: prompt_result::failure_message(&frame),
                             detail: None,
+                            limit: None,
                         }
                     };
                     let answered = streams.final_root_reply_delivered();

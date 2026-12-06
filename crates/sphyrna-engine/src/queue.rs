@@ -615,6 +615,7 @@ impl Engine {
             },
         );
         summary.latest_turn_status = TurnStatus::Working;
+        summary.limit = None;
         summary.latest_model_selection = entry.model_selection;
         summary.last_activity_at_ms = timestamp;
         let changes = vec![

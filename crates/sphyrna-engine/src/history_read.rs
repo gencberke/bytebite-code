@@ -1021,6 +1021,8 @@ impl HistoryStore {
             work_modes: turn.work_modes,
             error: turn.error,
             failure_detail: turn.failure_detail,
+            limit: turn.limit,
+            limit_continuation: turn.limit_continuation,
             user_message,
             opening_notice,
             final_assistant_message,

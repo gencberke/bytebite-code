@@ -4,6 +4,15 @@ use super::{Effect, Engine, State, attachments, draft, model_memory, now, provid
 use sphyrna_contracts::{CommandReceipt, EntityUpdate, ModelSelection, TurnStatus};
 use std::path::PathBuf;
 
+/// What a follow-up Turn starts from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FollowUp {
+    /// A message the user sent; refused while older queued messages wait.
+    Message,
+    /// The continuation of a limited Turn, which starts ahead of held messages.
+    LimitContinuation,
+}
+
 impl Engine {
     pub(super) fn configure_session_model(
         &self,
@@ -61,6 +70,28 @@ impl Engine {
         text: String,
         attachments: Option<&attachments::LoadAttachments>,
     ) -> Option<Effect> {
+        self.send_follow_up(
+            state,
+            receipt,
+            changes,
+            session_id,
+            text,
+            attachments,
+            FollowUp::Message,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn send_follow_up(
+        &self,
+        state: &State,
+        receipt: &mut CommandReceipt,
+        changes: &mut Vec<EntityUpdate>,
+        session_id: String,
+        text: String,
+        attachments: Option<&attachments::LoadAttachments>,
+        kind: FollowUp,
+    ) -> Option<Effect> {
         if let Some(error) = &state.runtime_recovery_error {
             receipt.error = Some(Obstacle::RecoveryFailed(error.to_string()).refusal());
             return None;
@@ -81,7 +112,7 @@ impl Engine {
             receipt.error = Some(message);
             return None;
         }
-        if !session.summary.queue.entries.is_empty() {
+        if kind == FollowUp::Message && !session.summary.queue.entries.is_empty() {
             receipt.error =
                 Some("Resume or remove queued messages before sending another message".into());
             return None;
@@ -169,6 +200,8 @@ impl Engine {
         let turn_id = turn.id.clone();
         let mut summary = session.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;
+        // A newer Turn ends any usage limit and its arm (GEN-72).
+        summary.limit = None;
         summary.latest_model_selection = selection.clone();
         summary.last_activity_at_ms = timestamp;
         // A direct send passes no waiting entry, so an automatic pause left here holds nothing.

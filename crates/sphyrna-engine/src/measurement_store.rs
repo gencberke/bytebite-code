@@ -131,6 +131,8 @@ pub fn generate_store(directory: &Path, spec: &StoreSpec) -> Result<StoreSummary
                 status: TurnStatus::Completed,
                 error: None,
                 failure_detail: None,
+                limit: None,
+                limit_continuation: None,
                 started_at_ms: started,
                 settled_at_ms: Some(started + 500.0),
             };

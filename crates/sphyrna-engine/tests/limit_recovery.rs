@@ -1,0 +1,545 @@
+//! Resume after a provider usage limit (GEN-72) on a real store: arming, the
+//! one continuation per limited Turn, its queue rules, restart and the
+//! conditions that clear an arm. The peer is scripted; timing uses the wall
+//! clock, as the engine's wake does.
+use async_trait::async_trait;
+use sphyrna_contracts::{
+    Command, CommandReceipt, ProviderCapabilities, SessionLimit, Setting, Turn, TurnLimit,
+    TurnStatus,
+};
+use sphyrna_engine::{Engine, ProviderRegistry};
+use sphyrna_provider::{
+    AttachmentStatus, Provider, ProviderControl, ProviderDescriptor, ProviderRuntime,
+    ProviderVersion, RuntimeLaunch, RuntimeRegistry, TurnEnd, TurnRequest,
+    protocol::{Outcome, ProviderEvent},
+};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use tempfile::TempDir;
+use tokio::sync::{Notify, mpsc};
+
+const PROMPT: &str = "Continue where you left off.";
+const REFERENCE: &str = "limited provider conversation";
+
+fn now_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as f64
+}
+
+#[derive(Default)]
+struct Controls {
+    /// Every Turn's conversation reference and text, in order.
+    inputs: Mutex<Vec<(Option<String>, String)>>,
+    /// The outcome of the next Turn whose text is not a script.
+    next: Mutex<Vec<Outcome>>,
+    refuse_prepare: AtomicBool,
+    release: Notify,
+}
+
+#[derive(Clone, Default)]
+struct Peer(Arc<Controls>);
+
+impl Peer {
+    fn prompts(&self) -> usize {
+        self.inputs()
+            .iter()
+            .filter(|(_, text)| text == PROMPT)
+            .count()
+    }
+
+    fn inputs(&self) -> Vec<(Option<String>, String)> {
+        self.0.inputs.lock().unwrap().clone()
+    }
+}
+
+/// `limit:<offset ms>` fails limited with a reset that far from now; `limit:none`
+/// fails limited without one. A `wait-` prefix holds the Turn until released.
+fn scripted(text: &str) -> Option<(bool, Outcome)> {
+    let (wait, text) = text
+        .strip_prefix("wait-")
+        .map_or((false, text), |rest| (true, rest));
+    let reset = text.strip_prefix("limit:")?;
+    let resets_at_ms = match reset {
+        "none" => None,
+        offset => Some(now_ms() + offset.parse::<f64>().unwrap()),
+    };
+    Some((
+        wait,
+        Outcome::Failed {
+            message: "You've hit your usage limit.".into(),
+            detail: None,
+            limit: Some(TurnLimit { resets_at_ms }),
+        },
+    ))
+}
+
+struct Runtime {
+    peer: Peer,
+    reference: Option<String>,
+}
+
+#[async_trait]
+impl ProviderRuntime for Runtime {
+    async fn attach(
+        &mut self,
+        _: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        _: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<AttachmentStatus, String> {
+        Ok(AttachmentStatus::Ready)
+    }
+
+    async fn send_turn(
+        &mut self,
+        request: TurnRequest,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Option<TurnEnd>, String> {
+        self.peer
+            .0
+            .inputs
+            .lock()
+            .unwrap()
+            .push((self.reference.clone(), request.text.clone()));
+        if self.reference.is_none() {
+            events
+                .send(ProviderEvent::ConversationConfirmed {
+                    reference: REFERENCE.into(),
+                })
+                .unwrap();
+        }
+        events
+            .send(ProviderEvent::Text {
+                text: "provider started work".into(),
+            })
+            .unwrap();
+        let (wait, outcome) = scripted(&request.text).unwrap_or_else(|| {
+            let mut next = self.peer.0.next.lock().unwrap();
+            (
+                false,
+                if next.is_empty() {
+                    Outcome::Completed
+                } else {
+                    next.remove(0)
+                },
+            )
+        });
+        if wait {
+            // A Stop is recorded, and the provider still reports its limit.
+            tokio::select! {
+                () = self.peer.0.release.notified() => {}
+                Some(ProviderControl::Interrupt) = controls.recv() => {}
+            }
+        }
+        // A closing end gives the next Turn a fresh runtime that resumes the reference.
+        Ok(Some(TurnEnd::closing(outcome)))
+    }
+
+    async fn close(self: Box<Self>) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Provider for Peer {
+    fn for_turn(&self) -> Arc<dyn Provider> {
+        Arc::new(self.clone())
+    }
+
+    fn descriptor(&self) -> ProviderDescriptor {
+        ProviderDescriptor {
+            name: "Limit peer".into(),
+            runtime_mode: "test".into(),
+            requires_setup: false,
+            capabilities: ProviderCapabilities {
+                continuation: true,
+                interrupt: true,
+                ..Default::default()
+            },
+        }
+    }
+
+    async fn prepare_version_owned(
+        self: Arc<Self>,
+        _: std::path::PathBuf,
+        _: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<Option<ProviderVersion>, String> {
+        if self.0.refuse_prepare.load(Ordering::SeqCst) {
+            return Err("scripted admission refusal".into());
+        }
+        Ok(None)
+    }
+
+    async fn open_runtime(
+        &self,
+        launch: RuntimeLaunch,
+        _: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+        Ok(Box::new(Runtime {
+            peer: self.clone(),
+            reference: launch.conversation_reference,
+        }))
+    }
+}
+
+struct Fixture {
+    root: TempDir,
+    peer: Peer,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self {
+            root: TempDir::new().unwrap(),
+            peer: Peer::default(),
+        }
+    }
+
+    /// Opens the store as the host does; startup readiness rebuilds saved arms.
+    fn open(&self) -> Engine {
+        let engine = Engine::open_with_registry(
+            self.root.path().into(),
+            ProviderRegistry::new("limited", Arc::new(self.peer.clone())).unwrap(),
+            self.root.path().join("store"),
+        );
+        engine.start_provider_checks();
+        engine
+    }
+
+    /// A Session whose first Turn ran `text`; returns once that Turn settled.
+    async fn session(&self, engine: &Engine, text: &str) -> (String, String) {
+        let receipt = engine.dispatch(Command::StartSession {
+            command_id: format!("start {text} {}", now_ms()),
+            text: text.into(),
+            expected_draft_revision: None,
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+        let session = receipt.session_id.unwrap();
+        let turn = receipt.turn_id.unwrap();
+        if !text.starts_with("wait-") {
+            wait(|| !latest(engine, &session).status.is_active()).await;
+        }
+        (session, turn)
+    }
+}
+
+fn set_auto_resume(engine: &Engine, enabled: bool) {
+    let receipt = engine.dispatch(Command::SaveSetting {
+        command_id: format!("auto resume {enabled}"),
+        setting: Setting {
+            key: "general.autoResumeLimited".into(),
+            value: enabled.into(),
+        },
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+}
+
+async fn wait(mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ready() {
+        assert!(Instant::now() < deadline, "condition did not become true");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn limit(engine: &Engine, session: &str) -> Option<SessionLimit> {
+    engine.read_session_control(session).unwrap().summary.limit
+}
+
+fn turns(engine: &Engine, session: &str) -> Vec<Turn> {
+    engine.detail(session).unwrap().session.turns
+}
+
+fn latest(engine: &Engine, session: &str) -> Turn {
+    turns(engine, session).pop().unwrap()
+}
+
+fn resume(engine: &Engine, id: &str, session: &str, turn: &str) -> CommandReceipt {
+    engine.dispatch(Command::ResumeLimitedTurn {
+        command_id: id.into(),
+        session_id: session.into(),
+        turn_id: turn.into(),
+    })
+}
+
+fn arm(engine: &Engine, id: &str, session: &str, turn: &str, enabled: bool) -> CommandReceipt {
+    engine.dispatch(Command::SetLimitAutoResume {
+        command_id: id.into(),
+        session_id: session.into(),
+        turn_id: turn.into(),
+        enabled,
+    })
+}
+
+fn queue(engine: &Engine, session: &str, text: &str) {
+    let selection = latest(engine, session).model_selection;
+    let receipt = engine.dispatch(Command::QueueMessage {
+        command_id: format!("queue {text}"),
+        session_id: session.into(),
+        text: text.into(),
+        model_selection: selection,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+}
+
+/// No public signal marks a wake that declined to start, so a wrong start gets
+/// this long to appear before the test checks that nothing started.
+async fn settle_window() {
+    tokio::time::sleep(Duration::from_millis(400)).await;
+}
+
+#[tokio::test]
+async fn manual_resume_continues_once_on_the_same_conversation_and_releases_the_queue() {
+    let f = Fixture::new();
+    let engine = f.open();
+    let (session, turn) = f.session(&engine, "wait-limit:none").await;
+    wait(|| latest(&engine, &session).status == TurnStatus::Working).await;
+    queue(&engine, &session, "queued after the limit");
+    f.peer.0.release.notify_one();
+    wait(|| latest(&engine, &session).status == TurnStatus::Failed).await;
+
+    let limited = latest(&engine, &session);
+    assert_eq!(limited.limit, Some(TurnLimit { resets_at_ms: None }));
+    let control = engine.read_session_control(&session).unwrap();
+    assert_eq!(
+        control.summary.limit,
+        Some(SessionLimit {
+            turn_id: turn.clone(),
+            resets_at_ms: None,
+            auto_resume_at_ms: None,
+            obstacle: None,
+        })
+    );
+    assert!(control.summary.queue.paused);
+    assert_eq!(
+        control.summary.queue.pause_reason.as_deref(),
+        Some("Usage limit reached")
+    );
+    let refused = arm(&engine, "arm without reset", &session, &turn, true);
+    assert!(!refused.accepted);
+    assert_eq!(
+        refused.error.as_deref(),
+        Some("The provider did not report when this limit resets.")
+    );
+
+    let first = resume(&engine, "resume", &session, &turn);
+    assert!(first.accepted, "{first:?}");
+    assert_eq!(resume(&engine, "resume", &session, &turn), first);
+    let second = resume(&engine, "resume again", &session, &turn);
+    assert!(!second.accepted);
+    assert_eq!(limit(&engine, &session), None);
+
+    // The continuation resumes the conversation, then the released queue runs.
+    wait(|| f.peer.inputs().len() == 3).await;
+    let inputs = f.peer.inputs();
+    assert_eq!(inputs[1], (Some(REFERENCE.into()), PROMPT.into()));
+    assert_eq!(
+        inputs[2],
+        (Some(REFERENCE.into()), "queued after the limit".into())
+    );
+    let all = turns(&engine, &session);
+    assert_eq!(
+        all[1]
+            .limit_continuation
+            .as_ref()
+            .map(|c| (c.turn_id.as_str(), c.automatic)),
+        Some((turn.as_str(), false))
+    );
+    assert_eq!(f.peer.prompts(), 1);
+}
+
+#[tokio::test]
+async fn automatic_resume_runs_once_at_the_reset_and_leaves_the_queue_held() {
+    let f = Fixture::new();
+    let engine = f.open();
+    set_auto_resume(&engine, true);
+    let (session, turn) = f.session(&engine, "wait-limit:600").await;
+    wait(|| latest(&engine, &session).status == TurnStatus::Working).await;
+    queue(&engine, &session, "held message");
+    f.peer.0.release.notify_one();
+    wait(|| latest(&engine, &session).status == TurnStatus::Failed).await;
+    let armed = limit(&engine, &session).unwrap();
+    assert_eq!(armed.auto_resume_at_ms, armed.resets_at_ms);
+    assert!(armed.auto_resume_at_ms.unwrap() > now_ms());
+    assert_eq!(f.peer.prompts(), 0, "nothing starts before the reset");
+
+    wait(|| f.peer.prompts() == 1).await;
+    wait(|| latest(&engine, &session).status == TurnStatus::Completed).await;
+    settle_window().await;
+    assert_eq!(f.peer.prompts(), 1);
+    assert_eq!(f.peer.inputs().len(), 2, "the held message did not run");
+    let continuation = latest(&engine, &session);
+    assert_eq!(
+        continuation
+            .limit_continuation
+            .map(|c| (c.turn_id, c.automatic)),
+        Some((turn, true))
+    );
+    let control = engine.read_session_control(&session).unwrap();
+    assert_eq!(control.summary.limit, None);
+    assert!(control.summary.queue.paused);
+    assert_eq!(control.summary.queue.entries.len(), 1);
+}
+
+#[tokio::test]
+async fn a_wake_and_a_click_at_the_reset_start_one_continuation() {
+    let f = Fixture::new();
+    let engine = f.open();
+    set_auto_resume(&engine, true);
+    let (session, turn) = f.session(&engine, "limit:300").await;
+    let at = limit(&engine, &session).unwrap().auto_resume_at_ms.unwrap();
+    while now_ms() < at {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let manual = resume(&engine, "click at the reset", &session, &turn);
+    wait(|| f.peer.prompts() >= 1).await;
+    wait(|| !latest(&engine, &session).status.is_active()).await;
+    settle_window().await;
+    assert_eq!(f.peer.prompts(), 1);
+    let all = turns(&engine, &session);
+    assert_eq!(all.len(), 2);
+    let automatic = all[1].limit_continuation.as_ref().unwrap().automatic;
+    assert_eq!(manual.accepted, !automatic, "{manual:?}");
+}
+
+#[tokio::test]
+async fn a_saved_arm_survives_restart_and_claims_once() {
+    let f = Fixture::new();
+    let engine = f.open();
+    set_auto_resume(&engine, true);
+    let (session, turn) = f.session(&engine, "limit:1500").await;
+    assert!(
+        limit(&engine, &session)
+            .unwrap()
+            .auto_resume_at_ms
+            .is_some()
+    );
+    drop(engine);
+
+    let engine = f.open();
+    let restored = limit(&engine, &session).unwrap();
+    assert_eq!(restored.turn_id, turn);
+    assert!(restored.auto_resume_at_ms.is_some());
+    wait(|| f.peer.prompts() == 1).await;
+    wait(|| !latest(&engine, &session).status.is_active()).await;
+    settle_window().await;
+    assert_eq!(f.peer.prompts(), 1);
+    assert_eq!(f.peer.inputs()[1].0.as_deref(), Some(REFERENCE));
+}
+
+#[tokio::test]
+async fn cancel_and_a_newer_turn_clear_the_arm() {
+    let f = Fixture::new();
+    let engine = f.open();
+    let (session, turn) = f.session(&engine, "limit:300").await;
+    assert_eq!(limit(&engine, &session).unwrap().auto_resume_at_ms, None);
+    // Resume at reset works with the setting off; Cancel clears it.
+    assert!(arm(&engine, "arm", &session, &turn, true).accepted);
+    assert!(
+        limit(&engine, &session)
+            .unwrap()
+            .auto_resume_at_ms
+            .is_some()
+    );
+    assert!(arm(&engine, "cancel", &session, &turn, false).accepted);
+    assert_eq!(limit(&engine, &session).unwrap().auto_resume_at_ms, None);
+    settle_window().await;
+    assert_eq!(f.peer.prompts(), 0);
+    // A reset that has passed since still arms, and claims at once.
+    assert!(arm(&engine, "arm late", &session, &turn, true).accepted);
+    wait(|| f.peer.prompts() == 1).await;
+
+    let (session, turn) = f.session(&engine, "limit:300").await;
+    assert!(arm(&engine, "arm newer", &session, &turn, true).accepted);
+    let send = engine.dispatch(Command::SendMessage {
+        command_id: "newer".into(),
+        session_id: session.clone(),
+        text: "a newer message".into(),
+    });
+    assert!(send.accepted, "{send:?}");
+    assert_eq!(limit(&engine, &session), None);
+    wait(|| !latest(&engine, &session).status.is_active()).await;
+    settle_window().await;
+    assert_eq!(f.peer.prompts(), 1, "only the first Session continued");
+    assert!(!resume(&engine, "too late", &session, &turn).accepted);
+}
+
+#[tokio::test]
+async fn stop_and_a_stale_reset_never_arm() {
+    let f = Fixture::new();
+    let engine = f.open();
+    set_auto_resume(&engine, true);
+    let (session, turn) = f.session(&engine, "wait-limit:300").await;
+    wait(|| latest(&engine, &session).status == TurnStatus::Working).await;
+    let stop = engine.dispatch(Command::Interrupt {
+        command_id: "stop".into(),
+        session_id: session.clone(),
+        turn_id: turn.clone(),
+    });
+    assert!(stop.accepted, "{stop:?}");
+    wait(|| latest(&engine, &session).status == TurnStatus::Failed).await;
+    let stopped = limit(&engine, &session).unwrap();
+    assert!(stopped.resets_at_ms.is_some());
+    assert_eq!(stopped.auto_resume_at_ms, None, "the user's Stop wins");
+    // The user may still choose Resume at reset.
+    assert!(arm(&engine, "arm after stop", &session, &turn, true).accepted);
+
+    let (session, turn) = f.session(&engine, "limit:-1000").await;
+    let stale = limit(&engine, &session).unwrap();
+    assert!(stale.resets_at_ms.is_some());
+    assert_eq!(stale.auto_resume_at_ms, None);
+    let refused = arm(&engine, "arm stale", &session, &turn, true);
+    assert_eq!(
+        refused.error.as_deref(),
+        Some("The reported reset time cannot be used to resume automatically.")
+    );
+}
+
+#[tokio::test]
+async fn a_refused_automatic_claim_clears_the_arm_and_shows_why() {
+    let f = Fixture::new();
+    let engine = f.open();
+    set_auto_resume(&engine, true);
+    let (session, turn) = f.session(&engine, "limit:300").await;
+    f.peer.0.refuse_prepare.store(true, Ordering::SeqCst);
+    wait(|| limit(&engine, &session).is_some_and(|limit| limit.auto_resume_at_ms.is_none())).await;
+    let refused = limit(&engine, &session).unwrap();
+    assert_eq!(
+        refused.obstacle.as_deref(),
+        Some("Provider version check failed: scripted admission refusal")
+    );
+    assert_eq!(f.peer.prompts(), 0);
+    assert_eq!(turns(&engine, &session).len(), 1);
+
+    f.peer.0.refuse_prepare.store(false, Ordering::SeqCst);
+    assert!(resume(&engine, "manual after refusal", &session, &turn).accepted);
+    wait(|| f.peer.prompts() == 1).await;
+}
+
+#[tokio::test]
+async fn an_archived_session_waits_until_restored() {
+    let f = Fixture::new();
+    let engine = f.open();
+    set_auto_resume(&engine, true);
+    let (session, _) = f.session(&engine, "limit:300").await;
+    let archived = engine.dispatch(Command::ArchiveSession {
+        command_id: "archive".into(),
+        session_id: session.clone(),
+    });
+    assert!(archived.accepted, "{archived:?}");
+    settle_window().await;
+    settle_window().await;
+    assert_eq!(f.peer.prompts(), 0);
+    let restored = engine.dispatch(Command::RestoreSession {
+        command_id: "restore".into(),
+        session_id: session.clone(),
+    });
+    assert!(restored.accepted, "{restored:?}");
+    wait(|| f.peer.prompts() == 1).await;
+}

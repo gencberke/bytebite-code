@@ -103,6 +103,10 @@ pub(super) struct TurnHeader {
     pub error: Option<HistoryTextValue>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<sphyrna_contracts::TurnLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit_continuation: Option<sphyrna_contracts::LimitContinuation>,
 }
 
 impl TurnHeader {
@@ -550,6 +554,8 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
         resolved_model: turn.resolved_model.clone(),
         progress: turn.progress.clone(),
         failure_detail: turn.failure_detail.clone(),
+        limit: turn.limit,
+        limit_continuation: turn.limit_continuation.clone(),
         work_modes: turn.work_modes.clone(),
         runtime_mode: put_text(tx, session, owner, "runtimeMode", &turn.runtime_mode)?,
         error: turn

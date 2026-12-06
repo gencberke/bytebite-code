@@ -367,6 +367,7 @@ pub async fn drive_runtime_turn(
             Some(detail) => Ok(Some(TurnEnd::closing(Outcome::Failed {
                 message,
                 detail: Some(detail),
+                limit: None,
             }))),
             None => Err(message),
         },

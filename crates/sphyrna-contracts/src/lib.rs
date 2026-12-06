@@ -9,6 +9,7 @@ mod appearance;
 mod branches;
 mod editor;
 mod history;
+mod limit_recovery;
 mod local_errors;
 mod session_archive;
 mod session_view;
@@ -21,6 +22,7 @@ pub use appearance::*;
 pub use branches::*;
 pub use editor::*;
 pub use history::*;
+pub use limit_recovery::*;
 pub use local_errors::*;
 pub use session_archive::*;
 pub use session_view::*;
@@ -233,6 +235,14 @@ pub struct Turn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub failure_detail: Option<String>,
+    /// GEN-72: present when the provider stopped this Turn at a usage limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limit: Option<TurnLimit>,
+    /// GEN-72: present on a Turn that continues a limited one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limit_continuation: Option<LimitContinuation>,
     pub started_at_ms: f64,
     pub settled_at_ms: Option<f64>,
 }
@@ -379,6 +389,10 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub restored_at_ms: Option<f64>,
+    /// GEN-72: present while the latest Turn has a limit failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limit: Option<SessionLimit>,
 }
 
 impl ModelSelection {
@@ -419,6 +433,15 @@ impl Session {
             ),
             archive: None,
             restored_at_ms: None,
+            limit: turn
+                .limit
+                .filter(|_| turn.status == TurnStatus::Failed)
+                .map(|limit| SessionLimit {
+                    turn_id: turn.id.clone(),
+                    resets_at_ms: limit.resets_at_ms,
+                    auto_resume_at_ms: None,
+                    obstacle: None,
+                }),
             latest_turn_status: turn.status,
             latest_turn_preview: None,
             latest_model_selection: turn.model_selection.clone(),
@@ -980,6 +1003,19 @@ pub enum Command {
         session_id: String,
         turn_id: String,
     },
+    /// GEN-72: continue a Session whose latest Turn stopped at a usage limit.
+    ResumeLimitedTurn {
+        command_id: String,
+        session_id: String,
+        turn_id: String,
+    },
+    /// GEN-72: Resume at reset when enabled, Cancel otherwise.
+    SetLimitAutoResume {
+        command_id: String,
+        session_id: String,
+        turn_id: String,
+        enabled: bool,
+    },
     SubmitAttachedMessage {
         command_id: String,
         target: AttachedMessageTarget,
@@ -1057,6 +1093,8 @@ impl Command {
             | Self::ResumeQueue { command_id, .. }
             | Self::ContinueInterruptedTurn { command_id, .. }
             | Self::CancelRestartContinuation { command_id, .. }
+            | Self::ResumeLimitedTurn { command_id, .. }
+            | Self::SetLimitAutoResume { command_id, .. }
             | Self::SubmitAttachedMessage { command_id, .. }
             | Self::SendMessage { command_id, .. }
             | Self::StartSession { command_id, .. }
@@ -1082,6 +1120,8 @@ impl Command {
             | Self::SendMessage { session_id, .. }
             | Self::ContinueInterruptedTurn { session_id, .. }
             | Self::CancelRestartContinuation { session_id, .. }
+            | Self::ResumeLimitedTurn { session_id, .. }
+            | Self::SetLimitAutoResume { session_id, .. }
             | Self::StopBackgroundTask { session_id, .. }
             | Self::StopAllBackgroundTasks { session_id, .. }
             | Self::Interrupt { session_id, .. }
@@ -1582,6 +1622,9 @@ pub fn typescript() -> String {
         CommandReceipt::decl(&config),
         ArchiveReason::decl(&config),
         SessionArchive::decl(&config),
+        TurnLimit::decl(&config),
+        LimitContinuation::decl(&config),
+        SessionLimit::decl(&config),
         ArchivedSession::decl(&config),
         ArchivedSessionQuery::decl(&config),
         ArchivedSessionPage::decl(&config),

@@ -14,6 +14,8 @@ pub(super) struct SessionLive {
     pub(super) response_permits: HashMap<String, ResponsePermit>,
     pub(super) title_job: Option<JoinHandle<()>>,
     pub(super) restart_offer: Option<Offer>,
+    /// The automatic claim of this Session's limit arm (GEN-72).
+    pub(super) limit_wake: Option<super::limit_recovery::Wake>,
 }
 
 impl SessionLive {
@@ -36,6 +38,7 @@ impl SessionLive {
             && self.response_permits.is_empty()
             && self.title_job.is_none()
             && self.restart_offer.is_none()
+            && self.limit_wake.is_none()
     }
 
     /// Stop this Session's live work: abort its title job, revoke its answer
@@ -52,6 +55,7 @@ impl SessionLive {
             runtime.request_close();
         }
         self.restart_offer = None;
+        self.limit_wake = None;
         title_job
     }
 }

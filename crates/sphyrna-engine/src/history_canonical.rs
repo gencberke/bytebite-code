@@ -121,6 +121,8 @@ pub(super) fn turn(db: &Connection, id: &str) -> Result<Turn, String> {
         runtime_mode: text(db, &session, id, "runtimeMode", &header.runtime_mode)?,
         error: optional_text(db, &session, id, "error", &header.error)?,
         failure_detail: header.failure_detail,
+        limit: header.limit,
+        limit_continuation: header.limit_continuation,
     })
 }
 
@@ -303,6 +305,8 @@ pub(super) fn action_turn(db: &Connection, summary: &SessionSummary) -> Result<T
         )?,
         error: None,
         failure_detail: None,
+        limit: header.limit,
+        limit_continuation: header.limit_continuation,
     })
 }
 

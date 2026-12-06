@@ -143,6 +143,9 @@ pub enum Outcome {
         message: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
+        /// Present when the adapter classified the failure as an exhausted usage allowance.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<sphyrna_contracts::TurnLimit>,
     },
 }
 

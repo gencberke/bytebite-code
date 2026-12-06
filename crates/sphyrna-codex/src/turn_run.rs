@@ -91,6 +91,7 @@ pub(crate) async fn drive(
                 Outcome::Failed {
                     message,
                     detail: None,
+                    limit: None,
                 }
                 .into(),
             ));
@@ -483,6 +484,7 @@ impl TurnLoop<'_> {
                             ..TurnEnd::closing(Outcome::Failed {
                                 message,
                                 detail: None,
+                                limit: None,
                             })
                         }));
                     }

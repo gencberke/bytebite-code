@@ -145,7 +145,8 @@ impl State {
             | Command::SteerTurn { .. }
             | Command::SteerQueuedMessage { .. }
             | Command::ResumeQueue { .. }
-            | Command::ContinueInterruptedTurn { .. } => Some(ARCHIVED_SEND.into()),
+            | Command::ContinueInterruptedTurn { .. }
+            | Command::ResumeLimitedTurn { .. } => Some(ARCHIVED_SEND.into()),
             _ => Some(ARCHIVED_CHANGE.into()),
         }
     }

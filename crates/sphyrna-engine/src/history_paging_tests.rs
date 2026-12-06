@@ -22,6 +22,8 @@ fn turn(session: &str, position: u32) -> Turn {
         status: TurnStatus::Completed,
         error: None,
         failure_detail: None,
+        limit: None,
+        limit_continuation: None,
         started_at_ms: f64::from(position),
         settled_at_ms: Some(f64::from(position) + 1.0),
     }
@@ -1590,6 +1592,8 @@ fn normalized_turn(store: &HistoryStore, session: &str, id: &str) -> Turn {
         progress: value.progress,
         runtime_mode: complete_text(store, session, &value.runtime_mode),
         failure_detail: value.failure_detail,
+        limit: value.limit,
+        limit_continuation: value.limit_continuation,
         error: value
             .error
             .as_ref()
@@ -3365,6 +3369,7 @@ fn b2_measure_retained_partials_across_failed_turns_and_restart() {
             sphyrna_provider::protocol::Outcome::Failed {
                 message: "measured failure".into(),
                 detail: None,
+                limit: None,
             }
         } else {
             sphyrna_provider::protocol::Outcome::Interrupted
@@ -6051,6 +6056,7 @@ fn stopped_reply_keeps_its_shown_text_live_and_after_reopening() {
         sphyrna_provider::protocol::Outcome::Failed {
             message: "Codex exited before the turn finished.".into(),
             detail: None,
+            limit: None,
         },
     ];
     for outcome in outcomes {

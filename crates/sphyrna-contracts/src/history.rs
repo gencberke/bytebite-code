@@ -155,6 +155,14 @@ pub struct TurnOverview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub failure_detail: Option<String>,
+    /// GEN-72: present when the provider stopped this Turn at a usage limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limit: Option<super::TurnLimit>,
+    /// GEN-72: present on a Turn that continues a limited one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub limit_continuation: Option<super::LimitContinuation>,
     pub user_message: Option<HistoryItem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
