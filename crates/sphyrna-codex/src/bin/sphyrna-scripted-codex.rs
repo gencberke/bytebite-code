@@ -1253,11 +1253,14 @@ async fn main() {
                             }
                             for (child, words) in [("child-a","A is reading."),("child-b","B is reading.")] {
                                 let child_turn=format!("turn-{child}");
+                                notify("turn/started",json!({"threadId":child,"turn":{"id":child_turn,"status":"inProgress","items":[]}})).await;
                                 notify("item/started",json!({"threadId":child,"turnId":child_turn,"item":{"id":"child-message","type":"agentMessage","text":""}})).await;
                                 notify("item/agentMessage/delta",json!({"threadId":child,"turnId":child_turn,"itemId":"child-message","delta":words})).await;
                                 notify("item/completed",json!({"threadId":child,"turnId":child_turn,"item":{"id":"child-message","type":"agentMessage","text":words}})).await;
                             }
                             notify("item/started",json!({"threadId":"child-a","turnId":"turn-child-a","item":item("child-command","commandExecution",&thread_state.workspace,"inProgress")})).await;
+                            // A request kind the app cannot answer is refused; the parent's Turn goes on.
+                            requests.send(thread, thread_state.namespace_requests, json!({"id":"child-unsupported","method":"item/tool/call","params":{"threadId":"child-b","turnId":"turn-child-b"}})).await;
                             requests.send(thread, thread_state.namespace_requests, json!({"id":"child-approval","method":"item/commandExecution/requestApproval","params":{"threadId":"child-a","turnId":"turn-child-a","itemId":"child-command","startedAtMs":0,"command":"cargo test","cwd":thread_state.workspace}})).await;
                             thread_state.foreign_sent=true;journal(&dir,"subagents-sent",json!({}));
                         }
@@ -1267,7 +1270,7 @@ async fn main() {
                         let done=json!({"id":"done-child-a","type":"subAgentActivity","kind":"completed","agentThreadId":"child-a","agentPath":"/root/ping"});
                         notify("item/completed",parent_item(done)).await;
                         let wait=json!({"id":"wait","type":"collabAgentToolCall","tool":"wait","status":"completed","senderThreadId":thread,"receiverThreadIds":[],
-                            "agentsStates":{"child-a":{"status":"completed","message":"late duplicate"},"child-b":{"status":"errored","message":"Pong crashed."}}});
+                            "agentsStates":{"child-a":{"status":"completed","message":"The reader stops at line 88."},"child-b":{"status":"errored","message":"Pong crashed."}}});
                         notify("item/completed",parent_item(wait)).await;
                         notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&thread_state.workspace,"completed")})).await;
                         notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;

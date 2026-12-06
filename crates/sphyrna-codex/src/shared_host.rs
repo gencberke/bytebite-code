@@ -334,6 +334,8 @@ struct ServerRequest {
     method: String,
     submitted: bool,
     turn: Option<String>,
+    /// A linked child thread's request: it lives while the parent's Turn does.
+    child: bool,
 }
 
 enum ClientMethod {
@@ -517,6 +519,7 @@ impl Router {
                 }
                 if let Some(thread) = &reference {
                     self.threads.insert(thread.clone(), owner);
+                    self.child_threads.remove(thread);
                 }
                 self.routes.insert(
                     owner,
@@ -716,21 +719,28 @@ impl Router {
         };
         let params = &message["params"];
         let thread = params["threadId"].as_str();
+        let attached = thread.and_then(|thread| self.threads.get(thread)).copied();
+        // A thread attached as a conversation is never also another attachment's child.
         let child_owner = thread
+            .filter(|_| attached.is_none())
             .and_then(|thread| self.child_threads.get(thread))
             .copied();
-        let owner = thread
-            .and_then(|thread| self.threads.get(thread))
-            .copied()
-            .or(child_owner);
+        let owner = attached.or(child_owner);
         if let Some(owner) = owner
             && matches!(method, "item/started" | "item/completed")
         {
             for child in linked_children(&params["item"]) {
-                if !self.threads.contains_key(&child) {
+                if !self.threads.contains_key(&child) && !self.child_threads.contains_key(&child) {
                     self.child_threads.insert(child, owner);
                 }
             }
+        }
+        if method == "thread/closed" && child_owner.is_some() {
+            // A child thread closing ends only its link; the parent's conversation lives on.
+            if let Some(thread) = thread {
+                self.child_threads.remove(thread);
+            }
+            return Ok(());
         }
         if method == "thread/closed" {
             if let Some(owner) = owner {
@@ -833,6 +843,7 @@ impl Router {
                     method: method.into(),
                     submitted: false,
                     turn,
+                    child: child_owner.is_some(),
                 },
             );
             self.deliver(owner, message, bytes);
@@ -846,7 +857,16 @@ impl Router {
                 let route = self.routes.get_mut(&owner).expect("frame owner");
                 if route.turn.as_deref() == Some(turn) {
                     route.turn = None;
+                    // A child's request outlives the parent's Turn at Codex; with no Turn left to
+                    // answer it, it is declined rather than left waiting (GEN-68).
+                    let children = self.take_requests_to_decline(owner, |request| request.child);
+                    for (id, method) in children {
+                        decline(runtime, &id, &method).await?;
+                    }
                     self.server.retain(|_, request| request.owner != owner);
+                    // Children report only while their parent's Turn runs.
+                    self.child_threads
+                        .retain(|_, child_owner| *child_owner != owner);
                 } else if route.starting && route.early_terminals.len() < MAX_REQUESTS {
                     route.early_terminals.insert(turn.into());
                 }
@@ -884,6 +904,7 @@ impl Router {
                     } else if route.thread.as_deref().is_none_or(|known| known == thread) {
                         route.thread = Some(thread.into());
                         self.threads.insert(thread.into(), owner);
+                        self.child_threads.remove(thread);
                     }
                 }
             }
@@ -898,7 +919,7 @@ impl Router {
                 }
                 let live_turn = route.turn.clone();
                 let rejected = self.take_requests_to_decline(owner, |request| {
-                    live_turn.is_none() || live_turn != request.turn
+                    live_turn.is_none() || (!request.child && live_turn != request.turn)
                 });
                 for (id, method) in rejected {
                     decline(runtime, &id, &method).await?;
@@ -1340,6 +1361,113 @@ mod tests {
         assert_eq!(
             crate::usage_limits::exhausted_reset(&known),
             Some(1_800_000_000_000.0)
+        );
+    }
+
+    // GEN-68: a linked child's request still open when the parent's Turn completes is
+    // declined at Codex, and the child thread closing ends only its link, never the parent.
+    #[tokio::test(start_paused = true)]
+    async fn a_childs_open_request_is_declined_at_turn_end_and_its_close_spares_the_parent() {
+        let (frames_tx, frames_rx) = mpsc::channel(16);
+        let (writes_tx, mut writes_rx) = mpsc::unbounded_channel();
+        let (commands_tx, commands_rx) = mpsc::channel(16);
+        let (_stop_tx, closing_rx) = watch::channel(false);
+        let (status_tx, _status_rx) = watch::channel(Status::Running);
+        let _task = tokio::spawn(serve(
+            FakeRuntime {
+                frames: frames_rx,
+                writes: writes_tx,
+                exited: Arc::new(AtomicBool::new(false)),
+                exit_checks: Arc::new(AtomicUsize::new(0)),
+            },
+            commands_rx,
+            closing_rx,
+            status_tx,
+            RateLimits::default(),
+        ));
+        let owner = RuntimeGeneration::next();
+        let (route_frames_tx, mut route_frames_rx) = mpsc::channel(16);
+        let (failed_tx, failed_rx) = watch::channel(None);
+        let (reply_tx, reply_rx) = oneshot::channel();
+        commands_tx
+            .send(Command::Register {
+                owner,
+                reference: Some("thread-a".into()),
+                frames: route_frames_tx,
+                failed: failed_tx,
+                reply: reply_tx,
+            })
+            .await
+            .unwrap();
+        reply_rx.await.unwrap().unwrap();
+        let (reply_tx, _reply_rx) = oneshot::channel();
+        commands_tx
+            .send(Command::Write {
+                owner,
+                message: json!({"id":"start","method":"turn/start","params":{"threadId":"thread-a"}}),
+                synchronous: false,
+                permit: None,
+                reply: reply_tx,
+            })
+            .await
+            .unwrap();
+        settle().await;
+        let start = writes_rx.recv().await.unwrap();
+        let frame = |value: Value| Ok((value, 64));
+        frames_tx
+            .send(frame(
+                json!({"id":start["id"],"result":{"turn":{"id":"turn-a","status":"inProgress"}}}),
+            ))
+            .await
+            .unwrap();
+        frames_tx
+            .send(frame(json!({"method":"item/started","params":{"threadId":"thread-a","turnId":"turn-a",
+                "item":{"id":"spawn","type":"collabAgentToolCall","tool":"spawnAgent","receiverThreadIds":["child-a"]}}})))
+            .await
+            .unwrap();
+        frames_tx
+            .send(frame(json!({"id":"child-request","method":"item/commandExecution/requestApproval",
+                "params":{"threadId":"child-a","turnId":"turn-child","itemId":"cmd","command":"cargo test"}})))
+            .await
+            .unwrap();
+        settle().await;
+        let mut delivered = vec![];
+        while let Ok(frame) = route_frames_rx.try_recv() {
+            delivered.push(frame.message);
+        }
+        assert!(
+            delivered
+                .iter()
+                .any(|message| message["id"] == "child-request"),
+            "the child's request reaches its parent's attachment: {delivered:?}"
+        );
+        frames_tx
+            .send(frame(
+                json!({"method":"thread/closed","params":{"threadId":"child-a"}}),
+            ))
+            .await
+            .unwrap();
+        frames_tx
+            .send(frame(
+                json!({"method":"turn/completed","params":{"threadId":"thread-a",
+                "turn":{"id":"turn-a","status":"completed"}}}),
+            ))
+            .await
+            .unwrap();
+        settle().await;
+        let mut declined = vec![];
+        while let Ok(write) = writes_rx.try_recv() {
+            declined.push(write);
+        }
+        assert!(
+            declined
+                .iter()
+                .any(|write| write["id"] == "child-request" && write.get("error").is_some()),
+            "{declined:?}"
+        );
+        assert!(
+            failed_rx.borrow().is_none(),
+            "the parent's attachment lives on"
         );
     }
 

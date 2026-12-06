@@ -747,8 +747,9 @@ async fn linked_subagent_threads_become_children_of_the_parent_turn() {
     assert_eq!(ping_child.state, SubagentState::Completed);
     assert_eq!(ping_child.model.as_deref(), Some("gpt-6-luna"));
     assert_eq!(
-        ping_child.result, None,
-        "a late duplicate state cannot change a settled child"
+        ping_child.result.as_deref(),
+        Some("The reader stops at line 88."),
+        "`wait` reports the result of a child whose own Turn already ended"
     );
     let (pong, pong_child) = children
         .iter()
@@ -776,7 +777,17 @@ async fn linked_subagent_threads_become_children_of_the_parent_turn() {
             .any(|item| item.text.starts_with("Codex activity")),
         "collaboration Items are no unsupported-activity notices"
     );
+    assert!(
+        session
+            .items
+            .iter()
+            .any(|item| item.kind == ItemKind::Notice
+                && item.child_item_id.as_deref() == Some(pong.id.as_str())),
+        "the refused request is noted on its child"
+    );
     h.engine.shutdown().await;
     assert_eq!(h.journal("answer").len(), 1);
-    assert!(h.journal("refusal").is_empty());
+    let refusals = h.journal("refusal");
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0]["id"], "child-unsupported");
 }

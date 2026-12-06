@@ -176,12 +176,39 @@ impl Subagents {
                 if tool != "spawnAgent"
                     && let Some(id) = native["id"].as_str()
                 {
-                    events.push(collaboration_activity(id, tool, native, completed));
+                    // A child's own collaboration call is the child's activity.
+                    events.push(match carrier {
+                        Some(child) => ProviderEvent::Child {
+                            child: child.into(),
+                            event: Box::new(collaboration_activity(
+                                &format!("{child}:{id}"),
+                                tool,
+                                native,
+                                completed,
+                            )),
+                        },
+                        None => collaboration_activity(id, tool, native, completed),
+                    });
                 }
                 Some(events)
             }
             _ => None,
         }
+    }
+
+    /// The child's own new Turn started: new work reopens a settled child (`sendInput`,
+    /// `resumeAgent`, `followupTask`). A repeat of the Turn it already had changes nothing.
+    pub fn child_turn_started(
+        &mut self,
+        thread: &str,
+        turn: Option<&str>,
+    ) -> Option<ProviderEvent> {
+        let child = self.children.get(thread)?;
+        let turn = turn?;
+        if !child.terminal || child.turn.as_deref() == Some(turn) {
+            return None;
+        }
+        Some(self.report(thread, |event| event.state = Some(SubagentState::Running)))
     }
 
     /// The child's own Turn ended. A state `agentsStates` already reported stands.

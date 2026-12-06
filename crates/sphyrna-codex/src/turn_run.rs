@@ -120,6 +120,8 @@ pub(crate) async fn drive(
         stop_deadline: None,
         limit_message: None,
         subagents: Default::default(),
+        child_approvals: HashSet::new(),
+        child_faults: 0,
     };
     let mut run = TurnLoop {
         runtime,
@@ -535,6 +537,7 @@ impl TurnLoop<'_> {
                 .await?;
             self.runtime.tasks.publish_origin(origin);
             if let Some(outcome) = outcome {
+                self.state.refuse_child_approvals(self.runtime).await;
                 let usage = matches!(outcome, Outcome::Completed)
                     .then(|| self.state.usage.final_usage())
                     .flatten();

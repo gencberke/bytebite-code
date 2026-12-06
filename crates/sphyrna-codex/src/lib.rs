@@ -836,6 +836,10 @@ struct RunState {
     limit_message: Option<String>,
     /// Codex's own subagents linked to this Turn (GEN-68).
     subagents: subagent::Subagents,
+    /// Approvals of linked children, refused when this Turn ends unanswered.
+    child_approvals: HashSet<String>,
+    /// Numbers a child's malformed messages, each its own notice.
+    child_faults: u32,
 }
 
 /// A limit error's words: its additional details when present, else its message.
@@ -923,6 +927,17 @@ impl RunState {
         let method = message.get("method").and_then(Value::as_str);
         let params = &message["params"];
         if let (Some(mcp_approval::METHOD), Some(id)) = (method, message.get("id")) {
+            if let Some(child) = params["threadId"]
+                .as_str()
+                .filter(|thread| self.subagents.owns(thread))
+            {
+                // A child's MCP request is refused, as before, and noted on the child only.
+                runtime
+                    .write(&json!({"id":id,"result":{"action":"decline"}}))
+                    .await?;
+                self.child_fault(events, child, "Codex declined a subagent's MCP request.");
+                return Ok(None);
+            }
             self.handle_mcp_request(runtime, events, id, params, stopping)
                 .await?;
             return Ok(None);
@@ -978,8 +993,19 @@ impl RunState {
             return Ok(None);
         }
         if let Some(child) = carrier {
-            self.handle_child(runtime, events, &message, method, &child, stopping)
-                .await?;
+            // A child's malformed message or unsupported request is the child's: it is refused
+            // or skipped, noted on the child, and never fails the parent's Turn.
+            if let Err(error) = self
+                .handle_child(runtime, events, &message, method, &child, stopping)
+                .await
+            {
+                // A broken connection still ends the Turn through its reader.
+                self.child_fault(
+                    events,
+                    &child,
+                    &format!("Codex sent a subagent message that could not be read: {error}"),
+                );
+            }
             return Ok(None);
         }
         match message.get("id") {
@@ -1054,6 +1080,12 @@ impl RunState {
         // Resume may emit telemetry for the conversation's previous Turn.
         // Only messages that can affect this Turn need Turn correlation;
         // every blocking request still goes through the checks below.
+        // A child's Turn starting matters for its Stop and reopening; the parent's own is known.
+        if message.get("id").is_none() && method == "turn/started" {
+            return Ok(params["threadId"]
+                .as_str()
+                .is_some_and(|thread| thread != self.thread_id && self.subagents.owns(thread)));
+        }
         if message.get("id").is_none()
             && !matches!(
                 method,
@@ -1126,6 +1158,12 @@ impl RunState {
         let turn = params["turnId"]
             .as_str()
             .or_else(|| params["turn"]["id"].as_str());
+        if message.get("id").is_none()
+            && method == "turn/started"
+            && let Some(event) = self.subagents.child_turn_started(child, turn)
+        {
+            let _ = events.send(event);
+        }
         if let Some(turn) = self.subagents.note_turn(child, turn)
             && stopping
         {
@@ -1146,6 +1184,10 @@ impl RunState {
                 }
                 self.on_approval(runtime, &child_events, method, id, &params, stopping)
                     .await?;
+                let key = serde_json::to_string(id).unwrap();
+                if self.approvals.contains_key(&key) {
+                    self.child_approvals.insert(key);
+                }
             }
             (None, "turn/completed") => {
                 if let Some(status) = params["turn"]["status"].as_str()
@@ -1176,6 +1218,37 @@ impl RunState {
             });
         }
         Ok(())
+    }
+
+    fn child_fault(
+        &mut self,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        child: &str,
+        text: &str,
+    ) {
+        self.child_faults += 1;
+        let _ = events.send(ProviderEvent::Child {
+            child: child.into(),
+            event: Box::new(ProviderEvent::ItemUpdated {
+                completed: true,
+                reference: format!("sphyrna-child-fault:{}", self.child_faults),
+                item_kind: ItemKind::Notice,
+                text: text.into(),
+                work: None,
+            }),
+        });
+    }
+
+    /// Refuse the linked children's approvals still open when this Turn ends: a child cannot
+    /// be answered once its parent's Turn is over.
+    async fn refuse_child_approvals(&mut self, runtime: &mut TurnConnection) {
+        for key in std::mem::take(&mut self.child_approvals) {
+            if let Some(approval) = self.approvals.remove(&key) {
+                let _ = runtime
+                    .write(&json!({"id":approval.id,"error":{"code":-32600,"message":"The parent Codex Turn ended"}}))
+                    .await;
+            }
+        }
     }
 
     /// A blocking request of this Turn: a question or an approval.
