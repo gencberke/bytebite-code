@@ -1,0 +1,255 @@
+//! Claude Code's own subagents (GEN-68, docs/specs/provider-subagents.md): the launching
+//! `Agent` call names a child, `task_*` frames report its progress and end, and frames whose
+//! `parent_tool_use_id` names a launching call are its activity.
+
+use serde_json::Value;
+use sphyrna_contracts::{ItemKind, SubagentState, WorkItem, WorkStatus};
+use sphyrna_provider::protocol::{ProviderEvent, SubagentEvent};
+use std::collections::{HashMap, HashSet};
+
+/// Launching tool names: `Agent`, and `Task` in older releases.
+fn launches_child(name: &str) -> bool {
+    matches!(name, "Agent" | "Task")
+}
+
+/// Children known to one runtime. Entries live as long as the runtime, bounded by the
+/// launches the model made in it.
+#[derive(Default)]
+pub(crate) struct Subagents {
+    /// Launching call id to whether it was backgrounded.
+    launches: HashMap<String, bool>,
+    /// `task_id` to launching call id.
+    tasks: HashMap<String, String>,
+    terminal: HashSet<String>,
+}
+
+fn text_of(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+fn subagent(reference: &str, change: impl FnOnce(&mut SubagentEvent)) -> ProviderEvent {
+    let mut event = SubagentEvent {
+        reference: reference.into(),
+        ..SubagentEvent::default()
+    };
+    change(&mut event);
+    ProviderEvent::Subagent { event }
+}
+
+fn non_empty(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+impl Subagents {
+    /// The launching call a child frame belongs to, when it names a known launch.
+    pub fn child_of(&self, frame: &Value) -> Option<String> {
+        frame["parent_tool_use_id"]
+            .as_str()
+            .filter(|parent| self.launches.contains_key(*parent))
+            .map(str::to_owned)
+    }
+
+    /// A launching `Agent` call records a child instead of a tool row. `parent` is the child
+    /// whose frame carried the call, for a child launched from inside a child.
+    pub fn launch(
+        &mut self,
+        tool_id: &str,
+        name: &str,
+        input: &Value,
+        parent: Option<String>,
+    ) -> Option<ProviderEvent> {
+        if !launches_child(name) {
+            return None;
+        }
+        let background = input["run_in_background"] == true;
+        self.launches.insert(tool_id.into(), background);
+        Some(subagent(tool_id, |event| {
+            event.parent = parent;
+            event.title = non_empty(&input["description"]);
+            event.role = non_empty(&input["subagent_type"]);
+            event.brief = non_empty(&input["prompt"]);
+            event.model = non_empty(&input["model"]);
+            event.state = Some(SubagentState::Running);
+        }))
+    }
+
+    /// The launching call's result settles a foreground child; a backgrounded launch returns
+    /// at once and its result says nothing about the child. `None` when `tool_id` is no launch.
+    pub fn launch_result(
+        &mut self,
+        tool_id: &str,
+        failed: bool,
+        content: &Value,
+    ) -> Option<Option<ProviderEvent>> {
+        let background = *self.launches.get(tool_id)?;
+        if background || self.terminal.contains(tool_id) {
+            return Some(None);
+        }
+        self.terminal.insert(tool_id.into());
+        let text = non_empty(&Value::String(text_of(content)));
+        Some(Some(subagent(tool_id, |event| {
+            if failed {
+                event.state = Some(SubagentState::Failed);
+                event.failure = text;
+            } else {
+                event.state = Some(SubagentState::Completed);
+                event.result = text;
+            }
+        })))
+    }
+
+    /// The child a `can_use_tool` request belongs to, by its `agent_id` (the child's task).
+    pub fn request_owner(&self, request: &Value) -> Option<String> {
+        request["agent_id"]
+            .as_str()
+            .and_then(|task| self.tasks.get(task))
+            .cloned()
+    }
+
+    /// `task_started`, `task_progress`, `task_updated` and `task_notification` for a known
+    /// launch. Shell tasks and unknown launches yield nothing.
+    pub fn observe_task(&mut self, frame: &Value) -> Option<ProviderEvent> {
+        if frame["type"] != "system" {
+            return None;
+        }
+        let subtype = frame["subtype"].as_str()?;
+        if subtype == "task_started" {
+            let tool_id = frame["tool_use_id"].as_str()?;
+            let background = self.launches.get_mut(tool_id)?;
+            *background |= frame["is_backgrounded"] == true;
+            let background = *background;
+            let task = frame["task_id"].as_str()?;
+            let reopen = self.tasks.contains_key(task) && self.terminal.remove(tool_id);
+            self.tasks.insert(task.into(), tool_id.into());
+            return Some(subagent(tool_id, |event| {
+                event.title = non_empty(&frame["description"]);
+                event.background = background.then_some(true);
+                event.reopen = reopen;
+                event.state = Some(SubagentState::Running);
+            }));
+        }
+        let task = frame["task_id"].as_str()?;
+        let tool_id = self.tasks.get(task)?.clone();
+        match subtype {
+            "task_progress" => Some(subagent(&tool_id, |event| {
+                event.progress = non_empty(&frame["description"]).or_else(|| {
+                    non_empty(&frame["last_tool_name"]).map(|tool| format!("Last used {tool}"))
+                });
+                event.total_tokens = frame["usage"]["total_tokens"].as_u64();
+            })),
+            "task_updated" | "task_notification" => {
+                let details = if subtype == "task_updated" {
+                    &frame["patch"]
+                } else {
+                    frame
+                };
+                let state = match details["status"].as_str()? {
+                    "completed" => SubagentState::Completed,
+                    "failed" => SubagentState::Failed,
+                    "stopped" | "killed" => SubagentState::Stopped,
+                    _ => return None,
+                };
+                self.terminal.insert(tool_id.clone());
+                let summary = non_empty(&details["summary"]);
+                Some(subagent(&tool_id, |event| {
+                    event.state = Some(state);
+                    if state == SubagentState::Failed {
+                        event.failure = summary.or_else(|| non_empty(&details["error"]));
+                    } else {
+                        event.result = summary;
+                    }
+                    event.total_tokens = details["usage"]["total_tokens"].as_u64();
+                }))
+            }
+            _ => None,
+        }
+    }
+
+    /// A background child's frame between Turns, as child activity: its text and its tool
+    /// calls and results. The Turn's reader handles child frames while a Turn is active.
+    pub fn idle_frame(&self, frame: &Value) -> Vec<ProviderEvent> {
+        let Some(child) = self.child_of(frame) else {
+            return vec![];
+        };
+        let mut events = vec![];
+        let content = frame["message"]["content"].as_array();
+        match frame["type"].as_str() {
+            Some("assistant") => {
+                let id = frame["message"]["id"].as_str().unwrap_or("idle");
+                for (position, block) in content.into_iter().flatten().enumerate() {
+                    match block["type"].as_str() {
+                        Some("text") => events.push(ProviderEvent::ItemUpdated {
+                            completed: true,
+                            reference: format!("{id}:{position}"),
+                            item_kind: ItemKind::AssistantMessage,
+                            text: block["text"].as_str().unwrap_or("").into(),
+                            work: None,
+                        }),
+                        Some("tool_use") => {
+                            let Some(tool_id) = block["id"].as_str() else {
+                                continue;
+                            };
+                            let name = block["name"].as_str().unwrap_or("Tool");
+                            events.push(tool_event(tool_id, name, WorkStatus::Running, ""));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Some("user") => {
+                for block in content.into_iter().flatten() {
+                    if block["type"] != "tool_result" {
+                        continue;
+                    }
+                    let Some(tool_id) = block["tool_use_id"].as_str() else {
+                        continue;
+                    };
+                    let status = if block["is_error"] == true {
+                        WorkStatus::Failed
+                    } else {
+                        WorkStatus::Succeeded
+                    };
+                    let output = text_of(&block["content"]);
+                    events.push(tool_event(tool_id, "Tool result", status, &output));
+                }
+            }
+            _ => {}
+        }
+        events
+            .into_iter()
+            .map(|event| ProviderEvent::Child {
+                child: child.clone(),
+                event: Box::new(event),
+            })
+            .collect()
+    }
+}
+
+fn tool_event(tool_id: &str, title: &str, status: WorkStatus, output: &str) -> ProviderEvent {
+    ProviderEvent::ItemUpdated {
+        completed: status != WorkStatus::Running,
+        reference: tool_id.into(),
+        item_kind: ItemKind::Tool,
+        text: String::new(),
+        work: Some(WorkItem {
+            title: title.into(),
+            status,
+            output: output.into(),
+            output_dropped_bytes: 0,
+            action: None,
+            changes: vec![],
+        }),
+    }
+}

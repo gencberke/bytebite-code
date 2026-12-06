@@ -2378,3 +2378,116 @@ async fn a_followup_remembers_echo_support_before_its_first_echo() {
     assert_ne!(sent[0]["uuid"], sent[1]["uuid"]);
     engine.shutdown().await;
 }
+
+/// GEN-68: Claude's own subagents become children of the parent's Turn. Their streams, tools and
+/// permission request are theirs, never the parent's reply, and a backgrounded child keeps
+/// reporting to its Turn after that Turn's result.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn claude_subagents_are_children_with_their_own_activity_and_requests() {
+    use sphyrna_contracts::SubagentState;
+
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("scenario"), "subagents").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session_id = start(&engine);
+    let control = || engine.read_session_control(&session_id).unwrap();
+    wait(|| control().pending_requests.len() == 1).await;
+    let request = control().pending_requests[0].clone();
+    let items = || engine.detail(&session_id).unwrap().session.items;
+    let child_id = |title: &str| {
+        items()
+            .into_iter()
+            .find(|item| {
+                item.subagent
+                    .as_ref()
+                    .is_some_and(|child| child.title == title)
+            })
+            .map(|item| item.id)
+            .unwrap()
+    };
+    let ping = child_id("Ping");
+    assert_eq!(request.child_item_id.as_deref(), Some(ping.as_str()));
+    assert_eq!(control().latest_turn.unwrap().status, TurnStatus::Working);
+    let answer = engine.dispatch(Command::AnswerRequest {
+        command_id: "allow-child".into(),
+        session_id: session_id.clone(),
+        request_id: request.id.clone(),
+        option_id: "allow".into(),
+    });
+    assert!(answer.accepted, "{answer:?}");
+    wait_turn(&engine, &session_id, 1).await;
+    assert!(
+        invocations(&fixture.control).contains("--forward-subagent-text"),
+        "the child's own text is requested"
+    );
+    let subagent = |title: &str| {
+        items()
+            .into_iter()
+            .find_map(|item| item.subagent.filter(|child| child.title == title))
+    };
+    wait(|| subagent("Pong").is_some_and(|child| child.state == SubagentState::Completed)).await;
+    assert_eq!(control().latest_turn.unwrap().status, TurnStatus::Completed);
+    let pong = child_id("Pong");
+
+    let ping_child = subagent("Ping").unwrap();
+    assert_eq!(ping_child.state, SubagentState::Completed);
+    assert_eq!(ping_child.role.as_deref(), Some("Explore"));
+    assert_eq!(
+        ping_child.brief.as_deref(),
+        Some("Find where the reader stops.")
+    );
+    assert_eq!(
+        ping_child.result.as_deref(),
+        Some("The reader stops at line 88.")
+    );
+    assert_eq!(ping_child.total_tokens, Some(1500));
+    assert!(!ping_child.background);
+    let pong_child = subagent("Pong").unwrap();
+    assert!(pong_child.background, "it outlived its Turn");
+    assert_eq!(
+        pong_child.result.as_deref(),
+        Some("Two pause tests are flaky.")
+    );
+
+    let saved = items();
+    let texts = |owner: Option<&str>| {
+        saved
+            .iter()
+            .filter(|item| {
+                item.kind == ItemKind::AssistantMessage && item.child_item_id.as_deref() == owner
+            })
+            .map(|item| item.text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        texts(None),
+        ["Hello, world."],
+        "no child text joins the parent's reply"
+    );
+    assert_eq!(texts(Some(&ping)), ["A is reading."]);
+    assert_eq!(
+        texts(Some(&pong)),
+        ["B is reading.", "B found two flaky tests."]
+    );
+    let ping_tools = saved
+        .iter()
+        .filter(|item| item.kind == ItemKind::Tool && item.child_item_id.as_deref() == Some(&ping))
+        .count();
+    assert_eq!(ping_tools, 2, "the child's Read and Bash are its activity");
+    assert!(
+        !saved
+            .iter()
+            .any(|item| item.kind == ItemKind::Tool && item.child_item_id.is_none()),
+        "a launching Agent call is the child's line, not a tool row"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.control.join("child-answer")).unwrap(),
+        "\"allow\""
+    );
+    engine.shutdown().await;
+}
+
+fn invocations(control: &Path) -> String {
+    fs::read_to_string(control.join("invocations")).unwrap_or_default()
+}

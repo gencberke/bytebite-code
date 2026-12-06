@@ -94,6 +94,9 @@ enum Scenario {
     ForeignResults,
     ForeignSession,
     StopSuccess,
+    /// GEN-68: two `Agent` children, one backgrounded, with interleaved child streams, a
+    /// child tool call and a child permission request; the backgrounded child ends after the Turn.
+    Subagents,
 }
 
 impl Scenario {
@@ -143,6 +146,7 @@ impl Scenario {
             Ok("foreign-results") => Ok(Self::ForeignResults),
             Ok("foreign-session") => Ok(Self::ForeignSession),
             Ok("stop-success") => Ok(Self::StopSuccess),
+            Ok("subagents") => Ok(Self::Subagents),
             _ => Err("set a supported SPHYRNA_CLAUDE_SCENARIO".into()),
         }
     }
@@ -230,6 +234,7 @@ fn options(args: &[String]) -> Result<Options, String> {
             | "--print"
             | "--verbose"
             | "--include-partial-messages"
+            | "--forward-subagent-text"
             | "--safe-mode"
             | "--strict-mcp-config"
             | "--replay-user-messages" => {}
@@ -763,6 +768,10 @@ impl Peer {
             }
             return Ok(true);
         }
+        if self.scenario == Scenario::Subagents {
+            self.subagents_turn()?;
+            return Ok(true);
+        }
         match self.scenario {
             Scenario::UsageLimit | Scenario::UsageLimitNoReset
                 if !self.directory.join("limit-spent").exists() =>
@@ -1141,6 +1150,7 @@ impl Peer {
                 finish_text(&self.session, &self.options.model)?;
                 self.finished = true;
             }
+            Scenario::Subagents => unreachable!("answered before this match"),
             Scenario::InitializeError | Scenario::ModeMismatch => {
                 return Err("unexpected user after failed initialize".into());
             }
@@ -1167,6 +1177,9 @@ impl Peer {
         }
         if self.scenario == Scenario::McpApproval {
             return self.answer_elicitation(response);
+        }
+        if self.scenario == Scenario::Subagents {
+            return self.answer_subagent(response);
         }
         if response["request_id"] != REQUEST {
             return Ok(());
@@ -1451,6 +1464,78 @@ impl Peer {
             _ => return Err("unsupported or malformed input frame".into()),
         }
         Ok(true)
+    }
+
+    fn child_frame(&self, parent: &str, frame: Value) -> Result<(), String> {
+        let mut frame = frame;
+        frame["session_id"] = json!(self.session);
+        frame["parent_tool_use_id"] = json!(parent);
+        send(frame)
+    }
+
+    fn task(&self, subtype: &str, fields: Value) -> Result<(), String> {
+        let mut frame = json!({"type":"system","subtype":subtype,"session_id":self.session});
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            frame[key] = value.clone();
+        }
+        send(frame)
+    }
+
+    /// Both children's streams use the same message id and block index, as siblings can.
+    fn subagents_turn(&mut self) -> Result<(), String> {
+        let launch = |id: &str, input: Value| json!({"type":"tool_use","id":id,"name":"Agent","input":input});
+        send(
+            json!({"type":"assistant","uuid":MESSAGE,"session_id":self.session,"parent_tool_use_id":null,
+            "message":{"id":"launch-message","role":"assistant","model":self.options.model,"content":[
+                launch("agent-a", json!({"description":"Ping","subagent_type":"Explore","prompt":"Find where the reader stops."})),
+                launch("agent-b", json!({"description":"Pong","prompt":"Check the pause tests.","run_in_background":true})),
+            ]}}),
+        )?;
+        self.task("task_started", json!({"task_id":"task-a","tool_use_id":"agent-a","task_type":"local_agent","description":"Ping"}))?;
+        self.task("task_started", json!({"task_id":"task-b","tool_use_id":"agent-b","task_type":"local_agent","description":"Pong","is_backgrounded":true}))?;
+        for (parent, text) in [("agent-a", "A is reading."), ("agent-b", "B is reading.")] {
+            self.child_frame(parent, json!({"type":"stream_event","uuid":format!("stream-{parent}"),"event":{"type":"message_start","message":{"id":"child-message","type":"message","role":"assistant","content":[]}}}))?;
+            self.child_frame(parent, json!({"type":"stream_event","uuid":format!("block-{parent}"),"event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}))?;
+            self.child_frame(parent, json!({"type":"stream_event","uuid":format!("delta-{parent}"),"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":text}}}))?;
+        }
+        for (parent, text) in [("agent-a", "A is reading."), ("agent-b", "B is reading.")] {
+            self.child_frame(parent, json!({"type":"assistant","uuid":format!("snapshot-{parent}"),"message":{"id":"child-message","role":"assistant","model":self.options.model,"content":[{"type":"text","text":text}]}}))?;
+            self.child_frame(parent, json!({"type":"stream_event","uuid":format!("stop-block-{parent}"),"event":{"type":"content_block_stop","index":0}}))?;
+            self.child_frame(parent, json!({"type":"stream_event","uuid":format!("stop-{parent}"),"event":{"type":"message_stop"}}))?;
+        }
+        self.child_frame("agent-a", json!({"type":"assistant","uuid":"child-tool-use","message":{"id":"child-tool-message","role":"assistant","model":self.options.model,"content":[{"type":"tool_use","id":"child-read","name":"Read","input":{"file_path":self.workspace.join("reader.rs")}}]}}))?;
+        self.child_frame("agent-a", json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"child-read","content":"fn read() {}"}]}}))?;
+        self.task("task_progress", json!({"task_id":"task-a","tool_use_id":"agent-a","description":"Reading reader.rs","usage":{"total_tokens":1200}}))?;
+        self.child_frame("agent-a", json!({"type":"assistant","uuid":"child-bash-use","message":{"id":"child-bash-message","role":"assistant","model":self.options.model,"content":[{"type":"tool_use","id":"child-bash","name":"Bash","input":{"command":"cargo test"}}]}}))?;
+        send(
+            json!({"type":"control_request","request_id":"child-permission","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"child-bash","agent_id":"task-a","input":{"command":"cargo test"},"permission_suggestions":[]}}),
+        )
+    }
+
+    fn answer_subagent(&mut self, response: &Value) -> Result<(), String> {
+        if response["request_id"] != "child-permission" || response["subtype"] != "success" {
+            return Err("the child's permission request was not answered on its own id".into());
+        }
+        let denied = response["response"]["behavior"] == "deny";
+        fs::write(
+            self.directory.join("child-answer"),
+            response["response"]["behavior"].to_string(),
+        )
+        .map_err(|e| e.to_string())?;
+        self.child_frame("agent-a", json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"child-bash","content":if denied {"Denied"} else {"2 passed"},"is_error":denied}]}}))?;
+        self.task("task_notification", json!({"task_id":"task-a","tool_use_id":"agent-a","status":"completed","summary":"The reader stops at line 88.","usage":{"total_tokens":1500}}))?;
+        send(
+            json!({"type":"user","session_id":self.session,"parent_tool_use_id":null,"message":{"role":"user","content":[
+                {"type":"tool_result","tool_use_id":"agent-a","content":[{"type":"text","text":"The reader stops at line 88."}]},
+                {"type":"tool_result","tool_use_id":"agent-b","content":"Async agent launched"},
+            ]}}),
+        )?;
+        text_start(&self.session)?;
+        finish_text(&self.session, &self.options.model)?;
+        self.finished = true;
+        // The backgrounded child keeps working after the Turn's result.
+        self.child_frame("agent-b", json!({"type":"assistant","uuid":"late-snapshot","message":{"id":"late-message","role":"assistant","model":self.options.model,"content":[{"type":"text","text":"B found two flaky tests."}]}}))?;
+        self.task("task_notification", json!({"task_id":"task-b","tool_use_id":"agent-b","status":"completed","summary":"Two pause tests are flaky."}))
     }
 
     fn end_background(&mut self, status: &str) -> Result<(), String> {

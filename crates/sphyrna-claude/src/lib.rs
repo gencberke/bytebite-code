@@ -8,6 +8,7 @@ mod prompt_result;
 mod request;
 mod runtime;
 mod stream;
+mod subagent;
 mod title;
 mod tool_action;
 mod turn_progress;
@@ -648,6 +649,8 @@ impl Provider for ClaudeProvider {
             "stream-json",
             "--verbose",
             "--include-partial-messages",
+            // A child's own text arrives as frames under its launching call (GEN-68).
+            "--forward-subagent-text",
             "--permission-prompt-tool",
             "stdio",
             "--permission-mode",
@@ -1068,6 +1071,8 @@ async fn read_turn(
     let mut tasks = turn_progress::Tasks::default();
     let mut limits = usage_limits::LimitWatch::default();
     let mut tools: HashMap<String, (String, String, Option<ToolAction>)> = HashMap::new();
+    // A child's frames are read as the parent's are, then reported as that child's (GEN-68).
+    let (child_events, mut child_reader) = mpsc::unbounded_channel::<ProviderEvent>();
     let startup_deadline = Instant::now() + Duration::from_secs(15);
     // A descendant can keep Claude's output open after Claude itself exits, so
     // end of output alone may never arrive. Watch the process, as Codex does.
@@ -1476,6 +1481,13 @@ async fn read_turn(
                     }
                     continue;
                 }
+                let child = rt.subagents.child_of(&frame);
+                let root_events = events;
+                let events = if child.is_some() {
+                    &child_events
+                } else {
+                    events
+                };
                 match kind {
                     "control_request" => {
                         let id = frame["request_id"]
@@ -1531,6 +1543,13 @@ async fn read_turn(
                             continue;
                         }
                         let (p, event) = request::normalize(&id, native)?;
+                        let event = match rt.subagents.request_owner(native) {
+                            Some(child) => ProviderEvent::Child {
+                                child,
+                                event: Box::new(event),
+                            },
+                            None => event,
+                        };
                         if let Some(tool_id) = p.tool_id() {
                             tools.entry(tool_id.to_owned()).or_insert_with(|| {
                                 let name = native["tool_name"].as_str().unwrap_or("Tool");
@@ -1612,6 +1631,15 @@ async fn read_turn(
                                         .as_str()
                                         .ok_or("Claude tool missing name")?
                                         .to_owned();
+                                    if let Some(event) = rt.subagents.launch(
+                                        &tool_id,
+                                        &name,
+                                        &block["input"],
+                                        child.clone(),
+                                    ) {
+                                        let _ = root_events.send(event);
+                                        continue;
+                                    }
                                     if root
                                         && let Some(event) =
                                             tasks.start(&tool_id, &name, &block["input"])
@@ -1677,6 +1705,16 @@ async fn read_turn(
                                         });
                                         false
                                     });
+                                    if let Some(settled) = rt.subagents.launch_result(
+                                        id,
+                                        block["is_error"] == true || denied,
+                                        &block["content"],
+                                    ) {
+                                        if let Some(event) = settled {
+                                            let _ = root_events.send(event);
+                                        }
+                                        continue;
+                                    }
                                     if turn_progress::root(&frame)
                                         && let Some(event) = tasks.result(
                                             id,
@@ -1727,6 +1765,14 @@ async fn read_turn(
                         }
                     }
                     _ => {}
+                }
+                if let Some(child) = child {
+                    while let Ok(event) = child_reader.try_recv() {
+                        let _ = root_events.send(ProviderEvent::Child {
+                            child: child.clone(),
+                            event: Box::new(event),
+                        });
+                    }
                 }
             }
         }

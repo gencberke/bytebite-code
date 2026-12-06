@@ -1,4 +1,4 @@
-use crate::background_task::TaskFrames;
+use crate::{background_task::TaskFrames, subagent::Subagents};
 use serde_json::{Value, json};
 use sphyrna_provider::{
     ProviderControl, RuntimeRegistry,
@@ -30,6 +30,7 @@ pub struct Runtime {
     transport_failed: bool,
     stdout_closed: bool,
     pub tasks: TaskFrames,
+    pub subagents: Subagents,
     pub task_origin_active: bool,
     pub playing_wake: bool,
     wake: Option<(String, Value, std::time::Instant)>,
@@ -51,6 +52,7 @@ impl Runtime {
             transport_failed: false,
             stdout_closed: false,
             tasks: TaskFrames::default(),
+            subagents: Subagents::default(),
             task_origin_active: false,
             playing_wake: false,
             wake: None,
@@ -98,6 +100,7 @@ impl Runtime {
                     let (bytes, old) = result.map_err(|failure| self.read_error(failure))?;
                     let frame: Value = serde_json::from_slice(&bytes)
                         .map_err(|e| format!("Claude protocol: invalid JSON: {e}"))?;
+                    observe_subagent_task(&mut self.subagents, &self.tasks, &frame);
                     if self.tasks.observe(&frame, self.task_origin_active && (!old || self.playing_wake)) {
                         continue;
                     }
@@ -129,15 +132,18 @@ impl Runtime {
     pub async fn check_for_wake(&mut self) -> Result<bool, String> {
         while self.wake.is_none() {
             let tasks = &mut self.tasks;
+            let subagents = &mut self.subagents;
             let wake = &mut self.wake;
             let mut idle_request = None;
             let mut invalid = None;
             self.output
                 .before_prompt_until(|bytes| match serde_json::from_slice::<Value>(bytes) {
                     Ok(frame) => {
+                        observe_subagent_task(subagents, tasks, &frame);
                         if tasks.observe(&frame, false) {
                             return false;
                         }
+                        emit_idle_child_frame(subagents, tasks, &frame);
                         if let Some(task_id) = tasks.take_wake(&frame) {
                             *wake = Some((task_id, frame, std::time::Instant::now()));
                             return true;
@@ -200,8 +206,11 @@ impl Runtime {
                     Ok(frame) => {
                         if let Some(task_id) = self.tasks.take_wake(&frame) {
                             self.wake = Some((task_id, frame, std::time::Instant::now()));
-                        } else if let Err(error) = self.refuse_idle_request(&frame).await {
-                            return RuntimeActivity::Exited(error);
+                        } else {
+                            emit_idle_child_frame(&self.subagents, &self.tasks, &frame);
+                            if let Err(error) = self.refuse_idle_request(&frame).await {
+                                return RuntimeActivity::Exited(error);
+                            }
                         }
                     }
                 },
@@ -325,6 +334,29 @@ impl Runtime {
         tokio::select! {
             result = &mut cleanup => result,
             _ = self.output.discard_until_eof() => cleanup.await,
+        }
+    }
+}
+
+/// A child's `task_*` frame of this conversation, reported beside the background task it may
+/// also be (GEN-68).
+fn observe_subagent_task(subagents: &mut Subagents, tasks: &TaskFrames, frame: &Value) {
+    if tasks
+        .conversation
+        .as_deref()
+        .is_some_and(|reference| frame["session_id"].as_str() == Some(reference))
+        && let Some(event) = subagents.observe_task(frame)
+        && let Some(channel) = &tasks.channel
+    {
+        channel.emit_subagent(event);
+    }
+}
+
+/// A background child's activity between Turns, which no Turn's reader sees.
+fn emit_idle_child_frame(subagents: &Subagents, tasks: &TaskFrames, frame: &Value) {
+    if let Some(channel) = &tasks.channel {
+        for event in subagents.idle_frame(frame) {
+            channel.emit_subagent(event);
         }
     }
 }
