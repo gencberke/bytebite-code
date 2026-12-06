@@ -36,6 +36,7 @@ import { prepareScriptedTitles, scriptedTitles } from './session-titles.mjs'
 import { editorLinks } from './editor-links.mjs'
 import { localErrorLog } from './local-error-log.mjs'
 import { restartContinuation } from './restart-continuation.mjs'
+import { limitRecovery, prepareLimitRecovery } from './limit-recovery.mjs'
 import { largeFileDiff, unavailableFileDiff } from './file-diff.mjs'
 import { applyMeasuredAppearance } from './measurement-appearance.mjs'
 import { macCounters } from './measurement-macos.mjs'
@@ -1216,6 +1217,13 @@ export async function runUiParityCapture({ service, binary, run, only }) {
       await captureFixtures(app, 'restart-continuation')
     })
   }
+  if (only === 'limit-recovery')
+    await scenario(
+      'limit-recovery',
+      'usage-limit',
+      (app) => limitRecovery(app, (name) => shot(app, name)),
+      prepareLimitRecovery
+    )
   if (only === 'question-lifecycle') {
     await scenario('question-lifecycle', 'question-number', async (app) => {
       await questionOpenLifecycle(app, (name) => shot(app, name))

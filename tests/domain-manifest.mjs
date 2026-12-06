@@ -137,6 +137,7 @@ export const DOMAINS = [
       'apps/desktop/tests/new-session-launch.test.tsx',
       'apps/desktop/tests/ocean-scene-stage.test.tsx',
       'apps/desktop/tests/restart-countdown.test.tsx',
+      'apps/desktop/tests/limit-recovery.test.tsx',
       'apps/desktop/tests/window-close.test.tsx'
     ],
     toolingTests: [],
@@ -145,6 +146,7 @@ export const DOMAINS = [
       'sphyrna-engine::admission_races',
       'sphyrna-engine::process_lifecycle',
       'sphyrna-engine::restart_continuation',
+      'sphyrna-engine::limit_recovery',
       'sphyrna-engine::runtime_shutdown',
       'sphyrna-engine::stop_answer_permits',
       'sphyrna-engine::managed_workspaces',
@@ -176,6 +178,12 @@ export const DOMAINS = [
         args: ['--ui-parity', '--case', 'restart-continuation'],
         evidenceTier: 'native-scripted-provider',
         description: 'Restart recovery offer banner and follow-up flow'
+      },
+      {
+        id: 'limit-recovery',
+        args: ['--ui-parity', '--case', 'limit-recovery'],
+        evidenceTier: 'native-scripted-provider',
+        description: 'A usage-limit stop resumed at the reported reset and by Resume (GEN-72)'
       },
       {
         id: 'm2-parity',
@@ -433,6 +441,7 @@ export const DOMAINS = [
       'sphyrna-codex::runtime_ownership',
       'sphyrna-codex::sign_in',
       'sphyrna-codex::work_modes',
+      'sphyrna-codex::limit_recovery',
       'sphyrna-engine::provider_checks',
       'sphyrna-engine::provider_registry',
       'sphyrna-engine::provider_sign_in',
@@ -490,6 +499,7 @@ export const DOMAINS = [
       'sphyrna-claude::sphyrna_claude',
       'sphyrna-claude::engine_sessions',
       'sphyrna-claude::process',
+      'sphyrna-claude::limit_recovery',
       'sphyrna-claude::sign_in',
       'sphyrna-provider-test-support::claude_peer'
     ],
