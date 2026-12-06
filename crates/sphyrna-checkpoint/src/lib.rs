@@ -33,6 +33,8 @@ mod workspace;
 mod workspace_scan;
 #[cfg(unix)]
 pub mod workspace_tree;
+#[cfg(unix)]
+pub mod worktrees;
 pub use branches::{
     BranchCheckout, CHECKOUT_LIMIT, CheckoutRun, PreparedSwitch, RunningCheckout, STOP_GRACE,
     SwitchPreparation, create_branch, list_local_branches, switch_branch,

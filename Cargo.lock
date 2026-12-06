@@ -3701,6 +3701,7 @@ version = "0.1.16"
 dependencies = [
  "libc",
  "rustix",
+ "sha2 0.10.9",
  "sphyrna-contracts",
  "tempfile",
  "uuid",
