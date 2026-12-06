@@ -78,7 +78,7 @@ const entries: HistoryItem[] = [
   })
 ]
 
-async function openTurn(waiting: Map<string, 'approval' | 'answer'>) {
+async function openTurn(waiting: Map<string, 'approval' | 'answer'>, onSelectChild?: (id: string) => void) {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
   class ResizeObserverStub {
@@ -147,7 +147,7 @@ async function openTurn(waiting: Map<string, 'approval' | 'answer'>) {
   const root = createRoot(container)
   await React.act(async () => {
     root.render(
-      <ChildWorkContext.Provider value={{ waiting, providerName: 'Claude Code' }}>
+      <ChildWorkContext.Provider value={{ waiting, providerName: 'Claude Code', onSelectChild }}>
         <SessionView
           composer={null}
           timeline={
@@ -175,8 +175,9 @@ async function openTurn(waiting: Map<string, 'approval' | 'answer'>) {
   }
 }
 
-test("children launched together share one header, and a child's Items stay under its line", async () => {
-  const view = await openTurn(new Map([['ping', 'approval']]))
+test("children launched together share one header, stay compact inline, and select into the side panel", async () => {
+  const selected: string[] = []
+  const view = await openTurn(new Map([['ping', 'approval']]), (id) => selected.push(id))
   const { container } = view
   const group = container.querySelector('[data-slot="child-work-group"]')
   assert.ok(group, 'two adjacent children are one group')
@@ -192,9 +193,10 @@ test("children launched together share one header, and a child's Items stay unde
 
   const ping = container.querySelector('[data-child-id="ping"]')!
   assert.match(ping.textContent ?? '', /awaiting approval/)
-  await view.click(ping.querySelector('button[aria-expanded="false"]')!)
-  assert.match(ping.textContent ?? '', /line 88/, "opening the child shows its own Items")
-  assert.match(ping.textContent ?? '', /Used 1 tool/, "the child's tool call is its activity")
+  assert.equal(ping.querySelector('button[aria-expanded]'), null, 'compact row never expands inline (GEN-308)')
+  await view.click(ping.querySelector('button')!)
+  assert.deepEqual(selected, ['ping'], 'clicking a subagent row selects it for the right side panel')
+  assert.doesNotMatch(ping.textContent ?? '', /line 88/, 'clicking does not expand brief/activity inline')
   const pong = container.querySelector('[data-child-id="pong"]')!
   assert.match(pong.textContent ?? '', /failed/)
   await view.unmount()

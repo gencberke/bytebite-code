@@ -3,17 +3,21 @@ import type { ChildWorkState, ChildWorkUnreportedFact, ChildWorkView } from './c
 /** The muted kind before a child's title: its role when the provider reported one. */
 export const childWorkKind = (child: Pick<ChildWorkView, 'role'>) => child.role ?? 'Subagent'
 
-const settledLabel: Record<Exclude<ChildWorkState, 'running' | 'waiting'>, string> = {
-  completed: 'finished',
-  failed: 'failed',
-  stopped: 'stopped',
-  ended: 'ended, outcome not reported',
-  unknown: 'end not reported'
+/** The four visible states shown on a subagent row (GEN-308). */
+export type ChildWorkVisualState = 'running' | 'waiting' | 'done' | 'failed'
+
+export function childWorkVisualState(state: ChildWorkState): ChildWorkVisualState {
+  if (state === 'running') return 'running'
+  if (state === 'waiting') return 'waiting'
+  if (state === 'failed') return 'failed'
+  return 'done'
 }
 
 /**
- * The state word at the row's end, always shown, as a background task's meta: "running",
- * "running in background", "stopping", "awaiting approval".
+ * The state word at the row's end, following the 4-state model (GEN-308): "running",
+ * "awaiting approval" / "awaiting answer", "done", or "failed". Stopped, unreported, and
+ * restart-lost subagents show muted "done" on the row and explain the exact reason in the
+ * right side panel. Never says "running in background".
  */
 export function childWorkStateLabel(
   child: Pick<ChildWorkView, 'state' | 'waitingFor' | 'background' | 'stop'>
@@ -22,9 +26,23 @@ export function childWorkStateLabel(
     if (child.stop === 'sent') return 'stopping'
     if (child.stop === 'unconfirmed') return 'stop not confirmed'
   }
-  if (child.state === 'running') return child.background ? 'running in background' : 'running'
+  if (child.state === 'running') return 'running'
   if (child.state === 'waiting') return child.waitingFor === 'answer' ? 'awaiting answer' : 'awaiting approval'
-  return settledLabel[child.state]
+  if (child.state === 'failed') return 'failed'
+  return 'done'
+}
+
+/**
+ * Quiet note shown in the right side panel when a settled subagent did not finish normally
+ * (stopped, outcome not reported, or lost at restart).
+ */
+export function childWorkOutcomeNote(
+  child: Pick<ChildWorkView, 'state' | 'lostAt' | 'unreported'>
+): string | undefined {
+  if (child.state === 'stopped') return 'Stopped before finishing.'
+  if (child.state === 'unknown' && child.lostAt) return childWorkLostNote(child.lostAt)
+  if (child.state === 'ended' && !child.unreported) return 'Ended without a reported outcome.'
+  return undefined
 }
 
 /** Whether a state is over; a settled child shows how long it ran instead of a ticking time. */
@@ -103,7 +121,7 @@ export function childWorkGroupCounts(
   const live = children.some((child) => !childWorkSettled(child.state))
   const counts = new Map<string, number>()
   for (const child of children) {
-    if (!live && child.state === 'completed') continue
+    if (!live && childWorkVisualState(child.state) === 'done') continue
     const label = child.state === 'running' && !child.stop ? 'running' : childWorkStateLabel(child)
     counts.set(label, (counts.get(label) ?? 0) + 1)
   }
@@ -134,5 +152,13 @@ export const childWorkWording = {
   runsOnItsOwn: 'Runs on its own',
   backToParent: (parentTitle: string) => `Back to ${parentTitle}`,
   showWork: 'Show work',
-  hideWork: 'Hide work'
+  hideWork: 'Hide work',
+  briefHeading: 'Brief',
+  workHeading: 'Activity',
+  resultHeading: 'Result',
+  failureHeading: 'Failure',
+  openDetails: (title: string) => `Open ${title} details in side panel`,
+  stopLabel: 'Stop',
+  stopAgainLabel: 'Stop again',
+  openSessionLabel: 'Open Session'
 }

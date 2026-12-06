@@ -224,18 +224,37 @@ What the build (GEN-68) does where the rules above leave a choice:
 
 ## Presentation
 
-Composite: `components/session-timeline/child-work-row.tsx` with its view,
-wording, samples and fixture `session-timeline/child-work` (pending owner
-review on GEN-68). The alternatives considered are
-`session-timeline/child-work-alternatives`. The approved style guide governs
-appearance; this section only names what the composite must show.
+Composites: `components/session-timeline/child-work-row.tsx` (compact timeline
+row and group) and `components/session-timeline/child-work-panel.tsx` (right
+side-panel detail tab), with view, wording, samples and fixture
+`session-timeline/child-work` (redesigned under
+[GEN-308](https://linear.app/gencberke/issue/GEN-308)). The approved style guide
+governs appearance; the owner settled the flow on 2026-12-06:
+
+- **Compact timeline row, detail in the right side panel:** In the parent Turn,
+  a subagent appears as one quiet row (like a tool call showing the agent was
+  launched). It does not expand inline with brief, work, or result in the chat
+  timeline; clicking the row opens its detail as a tab in the right side panel
+  (`PanelTabs`, alongside Changes and Files).
+- **Always presented as subagent work:** Even when a provider or backend tracks
+  a long-running/detached subagent as a background task, the UI presents it as
+  subagent work (never as a generic background task).
+- **Four visible states:** `running`, `waiting` (awaiting approval or answer),
+  `done`, and `failed`. Non-standard settled outcomes (`stopped`, `ended` with
+  outcome not reported, or `unknown` after a restart) group visually under muted
+  `done` on the row and are explained in the right side-panel detail.
+- **Unified icon language:** One subagent icon (`RobotIcon`) stays the same
+  across every state. Status is shown beside the icon and in text: a stepped
+  spinning ring while running, an orange dot while waiting, a red dot on
+  failure, and quiet when done.
 
 ## Differences from the reference
 
 - T3 Code makes each provider-native child a child thread that opens as its
   own read-only conversation and appears in the thread tree. Sphyrna keeps a
-  provider-native child inside its parent's conversation and does not make it a
-  Session ([open question 1](#open-questions)).
+  provider-native child as a compact row in its parent's Turn and opens its
+  detail in the right side panel, without making it a Session in the sidebar
+  (decided by owner on 2026-12-06, GEN-308).
 - T3 Code reads Claude workflow members from transcript files, Claude
   background output from a private output file and Antigravity child work
   from agy's session store. Sphyrna uses only the provider streams
@@ -248,13 +267,12 @@ appearance; this section only names what the composite must show.
 
 Each is built as recommended unless the lead or owner decides otherwise.
 
-1. **Inline child, not a child Session.** T3 Code opens a child as its own
-   conversation (a bar says it runs on its own) and lists it as a child thread.
-   Recommendation: open it in place in the parent's conversation, and do not
-   make provider-native children Sessions or list them in the sidebar. The
-   owner asked to follow them in the parent's chat, an Antigravity child has no
-   conversation to open, and the line stays the same for a delegated child,
-   which is a real Session and adds an Open action (GEN-69).
+1. **Right side-panel detail, not a child Session (decided, GEN-308).** T3 Code
+   opens a child as its own conversation and lists it as a child thread. The
+   owner chose a compact tool-like row in the parent Turn that opens the
+   subagent's detail in the right side panel, without listing provider-native
+   children as Sessions in the sidebar. A delegated child (GEN-69) uses the same
+   row and adds an Open Session action in the panel.
 2. **No Antigravity session-store reads.** T3 Code reads an Antigravity
    child's steps from agy's local store on demand. Recommendation: stream only.
    The child's tool calls and approvals already arrive on the parent, and a

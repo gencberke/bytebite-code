@@ -8,6 +8,10 @@ export type ChildWorkContextValue = {
   /** A child's `subagent` Item id to what it waits for: a pending approval or question. */
   waiting: ReadonlyMap<string, 'approval' | 'answer'>
   providerName: string
+  /** Subagent currently open in the right side panel (GEN-308). */
+  selectedChildId?: string
+  /** Opens or focuses a subagent's detail tab in the right side panel (GEN-308). */
+  onSelectChild?: (childItemId: string) => void
 }
 
 export const ChildWorkContext = createContext<ChildWorkContextValue>({ waiting: new Map(), providerName: '' })

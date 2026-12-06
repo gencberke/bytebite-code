@@ -17,6 +17,7 @@ import {
   childWorkSettled,
   childWorkStateLabel,
   childWorkUnreportedNote,
+  childWorkVisualState,
   childWorkWording
 } from './child-work-wording'
 import { DisclosureRow } from './disclosure-row'
@@ -59,7 +60,7 @@ export function ChildWorkCard({
       )}
     >
       <BlockHeader
-        icon={<ChildWorkMark child={child} />}
+        icon={<ChildWorkMark state={childWorkVisualState(child.state)} />}
         actions={
           <>
             <ChildWorkMeta child={{ ...child, progress: undefined }} className="pr-2" />
@@ -151,7 +152,7 @@ export function ChildWorkLink({
       className="group/link min-h-control-md items-center gap-2 px-1 py-1 text-sm text-chat-foreground-faint hover:text-chat-foreground"
     >
       <span className="flex size-4 shrink-0 items-center justify-center">
-        <ChildWorkMark child={child} />
+        <ChildWorkMark state={childWorkVisualState(child.state)} />
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-center gap-2">
@@ -221,7 +222,7 @@ export function ChildWorkConversation({
         </Button>
         <span className="flex min-w-0 flex-1 items-center gap-2 text-chat-foreground-faint">
           <span className="flex size-4 shrink-0 items-center justify-center">
-            <ChildWorkMark child={child} />
+            <ChildWorkMark state={childWorkVisualState(child.state)} />
           </span>
           <ChildWorkLabel child={child} />
         </span>

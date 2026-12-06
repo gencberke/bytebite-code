@@ -667,6 +667,8 @@ function HistoryChildren({
     return [
       {
         child,
+        selected: context.selectedChildId === item.id,
+        onSelect: context.onSelectChild ? () => context.onSelectChild?.(item.id) : undefined,
         activity: own?.length ? (
           <ChildActivity
             history={history}
@@ -686,7 +688,15 @@ function HistoryChildren({
   })
   if (members.length === 1) {
     const [only] = members
-    return <ChildWorkRow child={only!.child} activity={only!.activity} onStop={only!.onStop} />
+    return (
+      <ChildWorkRow
+        child={only!.child}
+        selected={only!.selected}
+        onSelect={only!.onSelect}
+        activity={only!.activity}
+        onStop={only!.onStop}
+      />
+    )
   }
   return <ChildWorkGroup items={members} />
 }
