@@ -64,10 +64,9 @@ Use the affected revision and its issue when comparing a changed surface.
   are built as recommended and marked for the owner's review in the spec, and
   each visible part has pending design variants. Their issues hold the review
   state, checks and gaps. Step 3, the slash menu
-  ([GEN-75](https://linear.app/gencberke/issue/GEN-75)), has a rewritten spec
-  and findings only on branch `gen-75-slash-menu` (worktree
-  `../sphyrna-gen-75`), not yet on `main`, with paused, uncommitted build work
-  there. The other M2 specs are still drafts in the
+  ([GEN-75](https://linear.app/gencberke/issue/GEN-75)), is built with its
+  review fixes on branch `gen-75-slash-menu` (worktree `../sphyrna-gen-75`),
+  not yet on `main`; its issue holds the checks, native cases and gaps. The other M2 specs are still drafts in the
   [spec index](specs/README.md), revised when their issue starts.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.

@@ -254,7 +254,9 @@ expand the implementation scope above.
   sits in a footer. Arrows navigate, Enter/Tab chooses, Escape dismisses for
   that text; Backspace at the start removes the last Skill pill. A list without
   rows says why in one muted line, with Retry as an option when reading again
-  may help. Row, section and state variants B and C are pending fixtures (GEN-75).
+  may help. Row, section and state variants B and C, and B and C for a sent message's
+  Skills, are pending fixtures drawn by fixture support, not by the product
+  menu or message (GEN-75).
 - Settings opens as a window over the app (D-59), which stays visible behind a
   blurred overlay so every appearance change shows at once: General, Appearance,
   Session view, Notifications, Providers and Usage navigation on the chrome, the page in

@@ -33,23 +33,32 @@ chosen follows T3 Code (D-50); appearance follows the approved composer design.
   restart wherever its message does.
 - **Codex operation table.** Fixed entries for Codex, which reports no commands
   of its own (below).
-- **Claude deny list.** Names never offered for Claude Code, and the names
-  `system/init` reports in `terminal_slash_commands`. Its members are Open
-  question 1.
+- **Claude deny list.** Names never offered for Claude Code, and the terminal
+  screens `system/init` reports in `terminal_slash_commands` (a fixed list, as
+  probed). Its members are Open question 1.
 
 ### Where each list comes from
 
 | Provider | Commands | Skills | What refreshes it |
 | --- | --- | --- | --- |
-| Claude Code | The `commands` of the `initialize` reply in that folder, without denied and terminal-only names and without names that are Skills. The provider check already sends this `initialize`, so discovery adds no process. | Skill discovery in Claude's user, project and enabled-plugin Skill folders, with Claude's precedence and `plugin:name` naming, giving path and source. A Skill with `user-invocable: false` or in a disabled plugin is left out. | Each Turn's `system/init` and any `system/commands_changed` frame replace the folder's list (the frame also brings MCP prompts). |
-| Codex | The operation table. | `skills/list {cwds: [folder]}`; enabled entries only, with scope and plugin as source. | `skills/changed` causes `skills/list` with `forceReload`. |
-| Antigravity | The latest `available_commands_update` of a conversation in that folder, without names that are Skills. | Skill discovery in `~/.gemini/config/skills`, `~/.gemini/antigravity-cli/skills` and the folder's `.agents/skills`, giving path and source. | Each `available_commands_update` replaces the list. Before any conversation exists, see Open question 6. |
+| Claude Code | The `commands` of the `initialize` reply in that folder, without denied and terminal-only names and without names that are Skills. | Discovery in Claude's project, user and installed-plugin Skill folders marks which listed names are Skills, with `plugin:name` naming, giving path and source; a plugin's install is the user-wide one or the one for this folder. A Skill with `user-invocable: false` is left out even when Claude lists it; a disabled plugin's Skills are not listed by Claude. | Each Turn's launch `initialize` reply and any `system/commands_changed` frame replace the folder's list (the frame also brings MCP prompts). |
+| Codex | None yet: the operation table below is not built. | `skills/list {cwds: [folder]}`; enabled entries with a path only, with scope and plugin as source. | `skills/changed` causes `skills/list` with `forceReload`; one that arrives while a read runs reads again after it. |
+| Antigravity | The latest `available_commands_update` of a conversation in that folder, without names that are Skills. | Discovery in the folder's `.agents/skills`, then `~/.gemini/config/skills` and `~/.gemini/antigravity-cli/skills`, so a Project Skill wins over a User Skill of its name, giving path and source. | Each `available_commands_update` replaces the list. Before any conversation exists, see Open question 6. |
 | OpenCode | As Antigravity, when its adapter lands. | None reported yet. | As Antigravity. |
 
 A name that is both a command and a Skill shows once, as the Skill. Skills
 with the same name show once, the first in the provider's precedence order.
 
 ### Codex operation table
+
+Not built yet: compaction is [GEN-73](https://linear.app/gencberke/issue/GEN-73)
+and `goal` is [GEN-303](https://linear.app/gencberke/issue/GEN-303). Until
+then the menu lists none of these, and a message that is exactly `/compact` or
+`/feedback` is refused with the draft kept: "/compact is not available in
+ByteBite Code yet. Codex compacts the conversation itself when it fills." and
+"/feedback is not available in ByteBite Code yet. Run codex and use /feedback
+there to send it." `/goal` reaches Codex as text. The table is the behavior
+those issues build.
 
 | Entry | Argument hint | Description | What the app does with a sent message that is exactly this command |
 | --- | --- | --- | --- |
@@ -79,8 +88,10 @@ text.
 | Catalog `ready` | The provider reports a change (table above) | Replace the entries and raise the generation. |
 | Any catalog | The instance is checked again, signs in, updates or changes executable | A listed catalog goes stale and the next opening refreshes it. One without a list (loading, failed or blocked) is read again at once. A removed instance or changed profile drops its catalogs. |
 | Draft with Skills | Send | Resolve each Skill in the bound instance and folder's catalog, then dispatch as below. If one is missing, nothing is sent and the draft stays with "<Skill> is no longer available in <provider>." |
+| Draft with Skills, the catalog without a list (after a restart, or once the folder's catalog was let go) | Send | Start the catalog's read; nothing is sent and the draft stays with "Reading <provider>'s Skills. Send again in a moment." until it lists. A catalog that cannot be read refuses with its reason. |
+| New session draft with Skills, an existing worktree chosen | Send | Resolve each Skill by name in the worktree's folder, where the Turn runs, reading its catalog first as above. A new worktree does not exist before Send; its Skills resolve in the project folder it is made from. |
 | Draft with Skills or a command | Queue | The entry captures its text and Skill selection with its other settings. |
-| Queued entry with Skills | Dispatch | Resolve each Skill as on Send. If one is missing, pause the queue with the entry kept at the head and that sentence as the reason. Edit can remove the pill, and Delete removes the entry. |
+| Queued entry with Skills | Dispatch | Resolve each Skill as on Send. If one is missing, pause the queue with the entry kept at the head and that sentence as the reason. Edit can remove the pill, and Delete removes the entry. Without a list the head starts the read and waits; a settled read, a list a Turn reports, or a catalog that cannot be read wakes it. |
 | Turn working | Send a `compact` or `goal` command | It never steers. It waits in the queue for the Turn to end. |
 | Turn working | Send a message with Skills | It steers where the provider steers ([steering](queued-messages-draft.md)), carrying its Skills as on Send. |
 
@@ -131,8 +142,7 @@ text.
 - **Provider not usable** (not installed, signed out, version refused): the menu
   shows the provider's own reason and no rows.
 - **Unsupported**: a provider with no way to list commands shows
-  "<Provider> does not list commands." Codex is never unsupported, because of
-  its table.
+  "<Provider> does not list commands."
 - **Empty**: the provider reports nothing in this folder, or nothing matches
   the query; each has its own sentence.
 - **Stale Skill** at Send or dispatch: as in the table above.
@@ -183,7 +193,9 @@ text.
    leaves out. Recommend shipping `compact` and `feedback` in GEN-75 and `goal`
    as its own issue with O15's goal Turns
    ([GEN-303](https://linear.app/gencberke/issue/GEN-303)).
-   *Built as recommended overnight; owner review pending (GEN-75).*
+   *Not built: `compact` and `feedback` are refused as not available yet,
+   since compaction is GEN-73 (Codex operation table); `goal` is GEN-303.
+   Owner review pending (GEN-75).*
 
 4. **Codex Skill as `$name` text or as a Skill input item?** T3 Code sends
    `$name` text. Both work (probed). Recommend the Skill input item with the
@@ -202,7 +214,9 @@ text.
    a probe shows this leaves no empty conversation in the user's Antigravity
    history; otherwise the menu says commands appear after the first message,
    and the live runtime fills the catalog from then on.
-   *Built as recommended overnight; owner review pending (GEN-75).*
+   *Built as recommended overnight: once opened, the probe conversation is
+   closed on every path, also when no list arrives in time; owner review
+   pending (GEN-75).*
 
 7. **The `$` Skills menu.** T3 Code opens a Skills-only menu on `$` anywhere in
    the text. Recommend leaving it out for now: `/` already offers Skills
