@@ -7,7 +7,7 @@ import { RealProviders } from '../../apps/desktop/src/real-source/provider-sourc
 import { createRealWorkControlSource } from '../../apps/desktop/src/real-source/work-control-source.ts'
 import { partialWire } from './wire-fixture.ts'
 /** @import { HistoryReader } from '../../apps/desktop/src/app-source/history-reader.ts' */
-/** @import { CommandReceipt, ModelInfo, ModelSelection, SessionSummary, Snapshot, StorageFault } from '../../apps/desktop/src/generated/contracts.ts' */
+/** @import { CommandReceipt, ModelInfo, ModelSelection, SessionSummary, SkillSelection, Snapshot, StorageFault } from '../../apps/desktop/src/generated/contracts.ts' */
 
 /** @type {ModelSelection} */
 const selection = { provider: 'Codex', model: 'model-a', effort: 'high' }
@@ -329,6 +329,57 @@ test('an edited queued message that starts meanwhile ends the edit and its text 
     assert.equal(f.controller.composer.editing(), undefined)
     assert.equal(f.controller.composer.readDraft(), 'Mine\n\nChanged')
     assert.match(f.controller.composer.status().error, /no longer queued/)
+  } finally {
+    f.close()
+  }
+})
+
+test('a queued message edited down to no Skills saves an empty list, and edited Skills survive it leaving', async () => {
+  const f = await fixture()
+  try {
+    const initial = f.readSnapshot()
+    /** @type {SkillSelection} */
+    const review = {
+      providerInstance: 'default',
+      workspace: '/workspace',
+      name: 'review',
+      source: 'project',
+      userInvocationOnly: false
+    }
+    const entry = {
+      id: 'q1',
+      text: 'Original',
+      skills: [review],
+      modelSelection: selection,
+      runtimeMode: 'Default',
+      workModes: null
+    }
+    const withQueue = (entries) => ({
+      ...initial,
+      sessions: initial.sessions.map((session) =>
+        session.id === 's1' ? { ...session, queue: { entries, paused: false, pauseReason: null } } : session
+      )
+    })
+    f.emit(withQueue([entry]))
+    f.controller.composer.beginEdit('s1', entry)
+    f.controller.composer.removeSkill('review')
+    await f.controller.composer.saveEdit()
+    const saved = f.commands.findLast((command) => command.kind === 'editQueuedMessage')
+    assert.deepEqual(saved.skills, [], 'removing the last pill clears the queued Skills')
+
+    // A Skill-only edit whose message starts meanwhile keeps its pill in the draft.
+    const skillOnly = { ...entry, text: '', skills: [] }
+    f.emit(withQueue([skillOnly]))
+    f.controller.setDraft('')
+    f.controller.composer.beginEdit('s1', skillOnly)
+    f.controller.composer.addSkill(review)
+    f.emit(withQueue([]))
+    assert.equal(f.controller.composer.editing(), undefined)
+    assert.deepEqual(
+      f.controller.composer.readSkills().map((chosen) => chosen.name),
+      ['review']
+    )
+    assert.match(f.controller.composer.status().error, /no longer queued\. The edited Skills are in the draft/)
   } finally {
     f.close()
   }

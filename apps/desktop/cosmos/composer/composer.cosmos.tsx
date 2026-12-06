@@ -18,6 +18,5 @@ export default galleryFixtures(fixtures, [
   'contextPopoverOpen',
   'slashMenuOpen',
   'slashMenuFiltered',
-  'slashMenuLoadingSkills',
   'skillPills'
 ])

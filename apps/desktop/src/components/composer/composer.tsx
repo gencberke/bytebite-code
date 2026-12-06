@@ -15,7 +15,7 @@ import type {
 } from './composer-view'
 import { SendButton } from './send-button'
 import { SkillPills } from './skill-pills'
-import { filterSlashItems, optionId, SlashMenu } from './slash-menu'
+import { filterSlashItems, optionId, SlashMenu, slashHintId } from './slash-menu'
 import { useCompactRow } from './use-compact-row'
 import { useModifierHeld } from './use-modifier-held'
 
@@ -152,10 +152,10 @@ export function Composer({
   const shownReason = hasDraft && (readOnly || heldReason === disabledReason) ? disabledReason : undefined
 
   // The `/` menu is open while the caret ends a `/query` that starts the draft or follows
-  // whitespace, until Esc dismisses it for that `/query`: typing on keeps it closed, and a new `/`
-  // reopens it.
+  // whitespace, until Esc dismisses it for that `/query`: typing on keeps it closed, while a new
+  // `/` or a query that no longer extends the dismissed one reopens it.
   const menuId = useId()
-  const [dismissed, setDismissed] = useState<number>()
+  const [dismissed, setDismissed] = useState<{ start: number; query: string }>()
   // The highlighted row, by id, so a list that changes under it keeps the highlight on that row.
   const [activeId, setActiveId] = useState<string>()
   // The caret belongs to the text it was read from; a draft replaced from outside puts it at the end.
@@ -169,16 +169,23 @@ export function Composer({
     () => (menuItems && tokenQuery !== undefined ? filterSlashItems(menuItems, tokenQuery, tokenStart === 0) : []),
     [menuItems, tokenQuery, tokenStart]
   )
-  // Leaving the `/query` ends its dismissal.
-  if (dismissed !== undefined && dismissed !== tokenStart) setDismissed(undefined)
-  const menuDismissed = token !== undefined && dismissed === token.start
+  // Leaving the `/query`, or replacing it, ends its dismissal.
+  const menuDismissed =
+    dismissed !== undefined &&
+    dismissed.start === tokenStart &&
+    tokenQuery !== undefined &&
+    tokenQuery.startsWith(dismissed.query)
+  if (dismissed !== undefined && !menuDismissed) setDismissed(undefined)
   // Elsewhere in the text the menu offers only matching Skills; a path such as `/usr` stays quiet.
   const menuOpen =
     slashMenu !== undefined && token !== undefined && !menuDismissed && (token.start === 0 || slashItems.length > 0)
   const retry = menuOpen && slashMenu.onRetry !== undefined
   const optionCount = slashItems.length + (retry ? 1 : 0)
   const optionIds = retry ? [...slashItems.map((item) => item.id), retryOption] : slashItems.map((item) => item.id)
-  const active = Math.max(optionIds.indexOf(activeId ?? ''), 0)
+  // The first row is highlighted unless Retry is the only one: then Enter sends the draft and the
+  // arrow keys reach Retry.
+  const found = optionIds.indexOf(activeId ?? '')
+  const active = found >= 0 ? found : slashItems.length > 0 ? 0 : -1
   const highlight = (index: number) => setActiveId(optionIds[index])
   const menuStatus = slashMenu?.status ?? (slashItems.length ? undefined : 'No command or Skill matches.')
   // A `/query` anywhere asks for the list once, also before it has a matching Skill to show, and
@@ -192,6 +199,12 @@ export function Composer({
   }, [querying, menuTarget])
   // Where the caret goes once a chosen row's text is in the box.
   const nextCaret = useRef<number>(undefined)
+
+  // Removing a pill keeps the reader typing in the box.
+  const removeSkill = (id: string) => {
+    onRemoveSkill?.(id)
+    textarea.current?.focus()
+  }
 
   const chooseSlashItem = (item: SlashItemView) => {
     if (!token) return
@@ -243,7 +256,8 @@ export function Composer({
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         const step = event.key === 'ArrowDown' ? 1 : -1
-        if (optionCount > 0) highlight((active + step + optionCount) % optionCount)
+        if (optionCount > 0)
+          highlight(active < 0 ? (step > 0 ? 0 : optionCount - 1) : (active + step + optionCount) % optionCount)
         return
       }
       if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
@@ -257,7 +271,7 @@ export function Composer({
       }
       if (event.key === 'Escape') {
         event.preventDefault()
-        setDismissed(token?.start)
+        if (token) setDismissed({ start: token.start, query: token.query })
         return
       }
     }
@@ -340,7 +354,7 @@ export function Composer({
       <p role="status" data-slot="composer-reason" className="px-1 py-1 text-xs text-muted-foreground empty:hidden">
         {shownReason}
       </p>
-      <SkillPills skills={skills} onRemove={onRemoveSkill} />
+      <SkillPills skills={skills} onRemove={onRemoveSkill && removeSkill} />
       <textarea
         ref={textarea}
         value={draft}
@@ -359,7 +373,8 @@ export function Composer({
         aria-autocomplete={slashMenu ? 'list' : undefined}
         aria-expanded={slashMenu ? menuOpen : undefined}
         aria-controls={menuOpen ? menuId : undefined}
-        aria-activedescendant={menuOpen && optionCount > 0 ? optionId(menuId, active) : undefined}
+        aria-activedescendant={menuOpen && active >= 0 ? optionId(menuId, active) : undefined}
+        aria-describedby={menuOpen && slashItems[active]?.hint ? slashHintId(menuId) : undefined}
         onChange={(event) => {
           setActiveId(undefined)
           // Only a `/query` needs the caret; text without a slash keeps the box's renders down.
@@ -370,6 +385,8 @@ export function Composer({
         onSelect={(event) => {
           const element = event.currentTarget
           if (!slashMenu || !element.value.includes('/')) return
+          // Moving the caret matters only into, within or out of a `/query`.
+          if (token === undefined && slashTokenAt(element.value, element.selectionStart) === undefined) return
           if (element.selectionStart !== position || caret?.draft !== element.value)
             setCaret({ draft: element.value, at: element.selectionStart })
         }}

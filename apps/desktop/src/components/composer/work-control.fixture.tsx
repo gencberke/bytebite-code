@@ -206,6 +206,38 @@ export const queueEditing = defineFixture({
     )
   }
 })
+/** GEN-75: a queued message with a Skill loaded into the composer; its pill can be removed there. */
+export const queueEditingSkills = defineFixture({
+  render: () => {
+    const Editing = () => {
+      const [draft, setDraft] = useState(queuedThree[1]!.text)
+      const [skills, setSkills] = useState([{ id: 'code-review', label: 'code-review' }])
+      const editing = { id: 'q2', onCancel() {} }
+      const messages = queuedThree.map((message) => (message.id === 'q2' ? { ...message, skills } : message))
+      return (
+        <div className="flex flex-col gap-2">
+          <QueueTray view={working(messages)} editing={editing} {...actions} />
+          <Composer
+            draft={draft}
+            onDraftChange={setDraft}
+            turn="working"
+            sendMode="save"
+            editing={editing}
+            skills={skills}
+            onRemoveSkill={(id) => setSkills((current) => current.filter((skill) => skill.id !== id))}
+            onSend={() => {}}
+            onStop={() => {}}
+          />
+        </div>
+      )
+    }
+    return (
+      <ChatFrame>
+        <Editing />
+      </ChatFrame>
+    )
+  }
+})
 /** Resume was accepted and the head met the same obstacle: the tray says it was tried just now. */
 export const resumeTriedAgain = defineFixture({
   render: () => (

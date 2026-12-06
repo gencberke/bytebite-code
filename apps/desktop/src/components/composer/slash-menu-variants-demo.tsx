@@ -4,7 +4,6 @@ import { CodeSquareSlashIcon, FolderIcon, PluginIcon, ToolsSkillsIcon, UserIcon 
 import { Fragment, type ReactNode } from 'react'
 import { cn } from '@/lib/class-names'
 import type { SlashItemView } from './composer-view'
-import { slashHeading } from './slash-menu'
 
 /** Variants still waiting for the owner. Absent, a part shows the recommended design. */
 export type SlashMenuDesign = {
@@ -43,7 +42,7 @@ export function SlashMenuVariant({
   return (
     <div className="relative">
       <div className="surface-floating absolute inset-x-0 bottom-full mb-2 flex flex-col overflow-hidden">
-        <div role="listbox" aria-label="Commands and skills" className="max-h-72 min-h-0 overflow-y-auto p-1">
+        <div role="listbox" aria-label="Commands and Skills" className="max-h-72 min-h-0 overflow-y-auto p-1">
           {items.map((item, index) => {
             const title = heading(item, index)
             return (
@@ -130,4 +129,13 @@ function VariantRow({ item, row, active }: { item: SlashItemView; row?: 'b' | 'c
       {item.scope && !row ? <span className="shrink-0 pt-0.5 text-xs text-muted-foreground">{item.scope}</span> : null}
     </div>
   )
+}
+
+/** The heading a row starts: Commands before the first command, Skills before the first Skill. */
+function slashHeading(items: SlashItemView[], index: number) {
+  const item = items[index]
+  const previous = items[index - 1]
+  if (!item) return undefined
+  if (item.kind === 'command') return index === 0 ? 'Commands' : undefined
+  return previous?.kind === 'skill' ? undefined : 'Skills'
 }

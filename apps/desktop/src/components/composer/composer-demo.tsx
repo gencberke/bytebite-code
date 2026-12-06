@@ -37,8 +37,6 @@ export type ComposerDemoProps = {
   open?: 'modes' | 'models' | 'effort' | 'context'
   codex?: boolean
   skills?: SkillPillView[]
-  /** Skills still loading from the provider. */
-  loadingSkills?: boolean
   /** The `/` menu's rows and state, when not the samples. */
   slashMenu?: SlashMenuView
 }
@@ -87,11 +85,7 @@ export function ComposerDemo(props: ComposerDemoProps) {
         attachments={attachments}
         onAttach={() => undefined}
         onRemoveAttachment={(id) => setAttachments((current) => current.filter((attachment) => attachment.id !== id))}
-        slashMenu={
-          props.loadingSkills
-            ? { items: slashMenu.items.filter((item) => item.kind === 'command'), status: 'Loading skills…' }
-            : (props.slashMenu ?? slashMenu)
-        }
+        slashMenu={props.slashMenu ?? slashMenu}
         onChooseSlashItem={(item) => {
           if (item.kind === 'skill')
             setSkills((current) =>

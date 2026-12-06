@@ -265,14 +265,6 @@ export const slashMenuFiltered = defineFixture({
   )
 })
 
-export const slashMenuLoadingSkills = defineFixture({
-  render: () => (
-    <ComposerFrame menuRoom>
-      <ComposerDemo draft="/" loadingSkills />
-    </ComposerFrame>
-  )
-})
-
 export const skillPills = defineFixture({
   render: () => (
     <ComposerFrame>
@@ -331,7 +323,12 @@ export const providerSkillPills = defineFixture({
         slashMenu={providerSlashMenu}
         skills={[
           { id: 'skill:code-review', label: 'code-review' },
-          { id: 'skill:write-tests', label: 'write-tests' }
+          { id: 'skill:write-tests', label: 'write-tests' },
+          {
+            id: 'skill:release-tools:prepare-the-quarterly-release-notes-and-changelog-for-every-package-in-the-monorepo-workspace',
+            label:
+              'release-tools:prepare-the-quarterly-release-notes-and-changelog-for-every-package-in-the-monorepo-workspace'
+          }
         ]}
         draft="Focus on the backpressure change."
       />

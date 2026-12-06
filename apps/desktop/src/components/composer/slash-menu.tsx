@@ -1,5 +1,5 @@
 import { ArrowRotateCwIcon, CodeSquareSlashIcon, ToolsSkillsIcon } from '@/components/ui/icons'
-import { Fragment, useEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { cn } from '@/lib/class-names'
 import type { SlashItemView } from './composer-view'
 
@@ -50,42 +50,57 @@ export function SlashMenu({
 }: SlashMenuProps) {
   const list = useRef<HTMLDivElement>(null)
 
+  // Bring the highlighted row into view by scrolling the list alone, never the page around it.
   useEffect(() => {
-    list.current?.querySelector(`#${CSS.escape(optionId(id, activeIndex))}`)?.scrollIntoView({ block: 'nearest' })
+    const box = list.current
+    const row = box?.querySelector<HTMLElement>(`#${CSS.escape(optionId(id, activeIndex))}`)
+    if (!box || !row) return
+    const top = row.offsetTop
+    if (top < box.scrollTop) box.scrollTop = top
+    else if (top + row.offsetHeight > box.scrollTop + box.clientHeight)
+      box.scrollTop = top + row.offsetHeight - box.clientHeight
   }, [id, activeIndex])
 
   const hinted = items[activeIndex]
+  const groups = [
+    { kind: 'command', title: 'Commands' },
+    { kind: 'skill', title: 'Skills' }
+  ] as const
 
   return (
     <div
       data-slot="slash-menu"
       className="surface-floating absolute inset-x-0 bottom-full mb-2 flex flex-col overflow-hidden"
     >
-      <div ref={list} id={id} role="listbox" aria-label="Commands and skills" className="max-h-72 min-h-0 overflow-y-auto p-1">
-        {items.map((item, index) => {
-          const title = slashHeading(items, index)
+      <div
+        ref={list}
+        id={id}
+        role="listbox"
+        aria-label="Commands and Skills"
+        className="relative max-h-72 min-h-0 overflow-y-auto overscroll-contain p-1"
+      >
+        {groups.map(({ kind, title }) => {
+          const rows = items.flatMap((item, index) => (item.kind === kind ? [{ item, index }] : []))
+          if (rows.length === 0) return null
+          const headingId = `${id}-${kind}`
           return (
-            <Fragment key={item.id}>
-              {title ? (
-                <p role="presentation" className="menu-label flex items-center justify-between gap-2">
-                  {title}
-                </p>
-              ) : null}
-              <SlashOption
-                id={optionId(id, index)}
-                item={item}
-                active={index === activeIndex}
-                onHover={() => onActiveIndexChange(index)}
-                onChoose={() => onChoose(item)}
-              />
-            </Fragment>
+            <div key={kind} role="group" aria-labelledby={headingId}>
+              <p id={headingId} className="menu-label flex items-center justify-between gap-2">
+                {title}
+              </p>
+              {rows.map(({ item, index }) => (
+                <SlashOption
+                  key={item.id}
+                  id={optionId(id, index)}
+                  item={item}
+                  active={index === activeIndex}
+                  onHover={() => onActiveIndexChange(index)}
+                  onChoose={() => onChoose(item)}
+                />
+              ))}
+            </div>
           )
         })}
-        {status ? (
-          <p role="presentation" className="px-2 py-1.5 text-xs text-muted-foreground">
-            {status}
-          </p>
-        ) : null}
         {retry ? (
           <div
             id={optionId(id, items.length)}
@@ -102,8 +117,13 @@ export function SlashMenu({
           </div>
         ) : null}
       </div>
+      {/* Present while empty, so assistive technology announces a status that appears. */}
+      <p role="status" data-slot="slash-menu-status" className="px-3 py-1.5 text-xs text-muted-foreground empty:hidden">
+        {status}
+      </p>
       {hinted?.hint ? (
         <p
+          id={slashHintId(id)}
           data-slot="slash-menu-hint"
           className="truncate border-t border-border px-3 py-1.5 font-mono text-xs text-muted-foreground"
         >
@@ -115,15 +135,7 @@ export function SlashMenu({
 }
 
 export const optionId = (menuId: string, index: number) => `${menuId}-option-${index}`
-
-/** The heading a row starts: Commands before the first command, Skills before the first Skill. */
-export function slashHeading(items: SlashItemView[], index: number) {
-  const item = items[index]
-  const previous = items[index - 1]
-  if (!item) return undefined
-  if (item.kind === 'command') return index === 0 ? 'Commands' : undefined
-  return previous?.kind === 'skill' ? undefined : 'Skills'
-}
+export const slashHintId = (menuId: string) => `${menuId}-hint`
 
 function SlashOption({
   id,
@@ -158,7 +170,9 @@ function SlashOption({
           <span className="block truncate text-xs text-muted-foreground">{item.description}</span>
         ) : null}
       </span>
-      {item.scope ? <span className="shrink-0 pt-0.5 text-xs text-muted-foreground">{item.scope}</span> : null}
+      {item.scope ? (
+        <span className="max-w-1/3 shrink-0 truncate pt-0.5 text-xs text-muted-foreground">{item.scope}</span>
+      ) : null}
     </div>
   )
 }

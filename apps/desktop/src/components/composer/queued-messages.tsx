@@ -154,6 +154,8 @@ export function QueuedMessages({
       <ul id={listId} hidden={collapsed} className="flex max-h-72 flex-col gap-1 overflow-y-auto px-2">
         {messages.map((message, index) => {
           const isEditing = editing?.id === message.id
+          // A message that is only Skills shows its pills in the text's place, naming each once.
+          const onlySkills = !message.text && !!message.skills?.length
           return (
             <li
               key={message.id}
@@ -163,9 +165,13 @@ export function QueuedMessages({
               className="flex min-w-0 flex-col gap-1 rounded-md surface-inset py-1.5 pr-1 pl-3"
             >
               <div className="flex min-w-0 items-start gap-2">
-                <p className="line-clamp-2 min-w-0 flex-1 py-0.5 text-sm break-words text-chat-foreground-strong">
-                  {messageText(message)}
-                </p>
+                {onlySkills ? (
+                  <SkillPills skills={message.skills!} className="min-w-0 flex-1 px-0 pt-0.5" />
+                ) : (
+                  <p className="line-clamp-2 min-w-0 flex-1 py-0.5 text-sm break-words text-chat-foreground-strong">
+                    {messageText(message)}
+                  </p>
+                )}
                 <div className="flex shrink-0 items-center gap-0.5">
                   {isEditing ? (
                     <>
@@ -224,7 +230,9 @@ export function QueuedMessages({
                   )}
                 </div>
               </div>
-              {message.skills?.length ? <SkillPills skills={message.skills} className="px-0 pt-0" /> : null}
+              {message.skills?.length && !onlySkills ? (
+                <SkillPills skills={message.skills} className="px-0 pt-0" />
+              ) : null}
               {message.attachments?.length ? (
                 <QueuedAttachments
                   attachments={message.attachments}

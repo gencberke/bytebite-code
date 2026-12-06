@@ -79,7 +79,7 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
             }}
             skills={skills}
             onRemoveSkill={(id) => setSkills((current) => current.filter((pill) => pill.id !== id))}
-            onSend={() => {}}
+            onSend={() => sent++}
             onStop={() => {}}
           />
         </TooltipProvider>
@@ -88,6 +88,7 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
 
     const container = document.getElementById('root')!
     const root = createRoot(container)
+    let sent = 0
     await React.act(async () => root.render(<Harness />))
     const field = () => container.querySelector('textarea')!
     const valueSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!
@@ -109,9 +110,21 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
     try {
       await type('/')
       assert.deepEqual(headings(), ['Commands', 'Skills'])
+      assert.deepEqual(
+        [...container.querySelectorAll('[role="group"]')].map(
+          (group) => document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent
+        ),
+        ['Commands', 'Skills'],
+        'each heading names its group of rows'
+      )
       assert.equal(options().length, 4)
       assert.equal(opened, 1, 'opening the menu asks once for a fresh list')
       assert.equal(hint(), '/compact <instructions>', "the highlighted row's hint is in the footer")
+      assert.equal(
+        document.getElementById(field().getAttribute('aria-describedby')!)?.textContent,
+        '/compact <instructions>',
+        'the hint describes the box'
+      )
       assert.equal(field().getAttribute('aria-expanded'), 'true')
 
       // A list that changes under the highlight keeps it on its row.
@@ -151,6 +164,13 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
       assert.deepEqual(pills(), ['code-review'])
       assert.deepEqual(chosen, ['command:compact', 'skill:code-review'])
 
+      // Removing a pill with the pointer leaves the reader typing in the box.
+      const remove = container.querySelector<HTMLButtonElement>('[aria-label="Remove code-review"]')!
+      await React.act(async () => remove.focus())
+      await React.act(async () => remove.click())
+      assert.deepEqual(pills(), [])
+      assert.equal(document.activeElement, field(), 'focus returns to the box')
+
       // A path elsewhere in the text stays quiet; Escape closes the menu for that text only.
       await type('look in /usr/lib')
       assert.equal(container.querySelector('[role="listbox"]'), null)
@@ -160,17 +180,27 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
       assert.equal(field().value, '/con', 'Escape leaves the text')
       await type('/cont')
       assert.equal(container.querySelector('[role="listbox"]'), null, 'typing on keeps it closed')
-      await type('')
-      await type('/')
+      await type('/s')
+      assert.ok(container.querySelector('[role="listbox"]'), 'replacing the query reopens it')
+      await press('Escape')
+      await type('/s /')
       assert.ok(container.querySelector('[role="listbox"]'), 'a new slash reopens it')
 
       // A list that could not be read says so in one line, and Retry is an option the keys reach.
+      // Retry alone is not highlighted, so Enter still sends the draft.
       await React.act(async () =>
         setMenu({ items: [], status: 'Codex could not list its commands.', onRetry: () => retried++ })
       )
       await type('/')
-      assert.match(container.querySelector('[data-slot="slash-menu"]')!.textContent ?? '', /could not list/)
+      const status = container.querySelector('[data-slot="slash-menu"] [role="status"]')
+      assert.match(status?.textContent ?? '', /could not list/)
+      assert.equal(status?.closest('[role="listbox"]'), null, 'the status is announced apart from the rows')
       assert.deepEqual(options(), ['Retry'])
+      assert.equal(field().getAttribute('aria-activedescendant'), null)
+      await press('Enter')
+      assert.equal(retried, 0)
+      assert.equal(sent, 1, 'Enter sends the draft')
+      await press('ArrowDown')
       assert.equal(field().getAttribute('aria-activedescendant'), container.querySelector('[role="option"]')!.id)
       await press('Enter')
       assert.equal(retried, 1)
@@ -186,9 +216,9 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
   }
 })
 
-// GEN-75: a sent or queued message shows the Skills it carries as the composer showed them, and a
-// message that is only a Skill shows its pill, not an empty bubble.
-test('sent and queued messages show their Skill pills', async () => {
+// GEN-75: a sent message opens with a `/name` line for each Skill it ran (the owner's choice B); a
+// queued message shows the composer's pills, and one that is only a Skill names it once.
+test('sent messages name their Skills and queued messages show their pills', async () => {
   const React = await import('react')
   const { renderToStaticMarkup } = await import('react-dom/server')
   const { UserMessage } = await import('../src/components/session-timeline/user-message')
@@ -199,17 +229,18 @@ test('sent and queued messages show their Skill pills', async () => {
   const pills = (document: Document) =>
     [...document.querySelectorAll('[aria-label="Skills"] li')].map((pill) => pill.textContent)
 
+  const skillLine = (document: Document) => document.querySelector('[data-slot="user-message-skills"]')?.textContent
   const onlySkill = page(
-    <UserMessage message={{ text: '', timeLabel: '3:53 PM', delivery: 'sent', skills: ['review'] }} />
+    <UserMessage message={{ text: '', timeLabel: '3:53 PM', delivery: 'sent', skills: ['review', 'ship'] }} />
   )
-  assert.deepEqual(pills(onlySkill), ['review'])
-  assert.equal(onlySkill.querySelector('.bg-chat-user-surface'), null, 'no empty bubble')
+  assert.equal(skillLine(onlySkill), '/review /ship')
+  assert.equal(onlySkill.querySelector('.bg-chat-user-surface')?.textContent, '/review /ship', 'nothing else')
 
   const withText = page(
     <UserMessage message={{ text: 'focus on errors', timeLabel: '3:53 PM', delivery: 'sent', skills: ['review'] }} />
   )
-  assert.deepEqual(pills(withText), ['review'])
-  assert.match(withText.querySelector('.bg-chat-user-surface')?.textContent ?? '', /focus on errors/)
+  assert.equal(skillLine(withText), '/review')
+  assert.match(withText.querySelector('.bg-chat-user-surface')?.textContent ?? '', /^\/reviewfocus on errors/)
 
   const queued = page(
     <QueuedMessages
@@ -220,5 +251,5 @@ test('sent and queued messages show their Skill pills', async () => {
     />
   )
   assert.deepEqual(pills(queued), ['review'])
-  assert.match(queued.body.textContent ?? '', /\/review/, 'a Skill-only queued message names it')
+  assert.doesNotMatch(queued.body.textContent ?? '', /\/review/, 'a Skill-only queued message names it once')
 })

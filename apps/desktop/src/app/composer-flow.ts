@@ -494,16 +494,26 @@ export class ComposerFlow {
     this.setEdit(key, undefined)
     const changed = edit.text !== edit.originalText || edit.removedAttachment || edit.changedSkills
     if (!changed) return
-    if (!edit.text.trim()) {
+    const hasText = !!edit.text.trim()
+    if (!hasText && !edit.skills.length) {
       this.patch(key, { error: `${noLongerQueued}. The edit was not saved.` })
       return
     }
-    const current = this.state.drafts[key]?.text ?? ''
-    const text = current.trim() ? `${current}\n\n${edit.text}` : edit.text
+    // The edited text and Skills join the draft, after what it already holds.
+    const draft = this.state.drafts[key]
+    const current = draft?.text ?? ''
+    const text = !hasText ? current : current.trim() ? `${current}\n\n${edit.text}` : edit.text
+    const held = draft?.skills ?? []
+    const skills = [...held, ...edit.skills.filter((skill) => !held.some((chosen) => sameSkill(chosen, skill)))]
     this.forgetAll(key)
     this.storage.write(key, text)
-    this.update({ drafts: { ...this.state.drafts, [key]: { ...this.state.drafts[key], text } } })
-    this.patch(key, { error: `${noLongerQueued}. The edited text is in the draft.` })
+    this.storage.writeSkills(key, skills.length ? skills : undefined)
+    this.update({
+      drafts: { ...this.state.drafts, [key]: { ...draft, text, skills: skills.length ? skills : undefined } }
+    })
+    this.patch(key, {
+      error: `${noLongerQueued}. ${hasText ? 'The edited text is in the draft.' : 'The edited Skills are in the draft.'}`
+    })
   }
 
   /** Enter keeps resolving the latest uncertain primary action after the live mode changes. */
