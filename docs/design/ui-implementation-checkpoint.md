@@ -134,6 +134,22 @@ variant 1 of `session-list/session-state-icon:limitedVariants`, and
 `lineVariantC` (one faint line) and icon variants 2 and 3 are fixtures only.
 No independent design review has run yet.
 
+**Session worktrees (2026-12-06).** The workspace menu in the New session
+headline, the worktree row in Session details, "Creating worktree" on the
+first Turn and the removal choice in the delete dialog have no approved
+reference. They are pending composites, pending owner review on
+[GEN-74](https://linear.app/gencberke/issue/GEN-74), built from the existing
+picker, row, Turn line and dialog recipes. Wired:
+`new-session/new-session:workspaceMenuA` and its open states,
+`session-inspector/session-inspector:worktreeInline` and
+`worktreeUnavailable`, `session-timeline/session-turn:creatingWorktree` and
+`worktreeNotCreated`, and `session-list/session-menu:deleteWorktreeA`,
+`deleteWorktreeARemove`, `deleteWorktreeAClean`, `deleteWorktreeShared`,
+`deleteWorktreeMissing`, `deleteWorktreeLocked` and `deleteWorktreeLoading`.
+For comparison only: `workspaceMenuB*`, `workspaceMenuC*`, `worktreeTwoLines`,
+`deleteWorktreeB` and `deleteWorktreeC`. No independent design review has
+looked at them yet.
+
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window
 (`app-shell/close-window-dialog:confirmation`), built from the dialog recipe.

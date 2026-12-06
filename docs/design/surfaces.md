@@ -150,7 +150,26 @@ the Session details' Workspace row, where the checkout label opens the branch
 picker: search, the local branches with the current one checked, and "Create
 branch <name>" for a new name; while the Session's own Turn works the label is
 disabled ([branch switching](../specs/branch-switching.md), D-65). The context
-is in the details' Model section. The model chip
+is in the details' Model section.
+
+Session worktrees are connected, pending owner review
+([GEN-74](https://linear.app/gencberke/issue/GEN-74),
+[spec](../specs/session-worktrees.md)). In a Git folder the headline's
+checkout word opens the workspace menu (design A): "on main" for the current
+checkout, whose row opens its branches as the branch picker does; "in a new
+worktree from main", whose row opens the base branches, current first; or
+"in <folder name>" for an existing worktree, listed with its branch. The first
+Turn of a new worktree says "Creating worktree" until the provider starts,
+and a failed creation says why on the Turn (design (c)). Session details show
+the worktree's mark, folder name and branch on one row (design (a)). Deleting a
+Session in a worktree offers "Also remove the worktree" off by default; ticked,
+a warning counts the files that will be lost and the button reads "Delete and
+remove worktree"; a worktree another Session uses is named and kept (dialog A).
+Pending fixtures: `new-session/new-session:workspaceMenuA*` (B and C beside
+them for comparison), `session-inspector/session-inspector:worktreeInline`
+(`worktreeTwoLines` for comparison, `worktreeUnavailable`),
+`session-timeline/session-turn:creatingWorktree` and `worktreeNotCreated`,
+and `session-list/session-menu:deleteWorktree*` (B and C for comparison). The model chip
 shows the whole effort; a long model name shortens first. The harness has no
 chip of its own: the model picker has a narrow strip of harness marks on its
 left, and the list beside it shows the chosen harness's models under its name

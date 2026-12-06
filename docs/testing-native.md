@@ -416,7 +416,7 @@ Run from the repository root:
 | `pnpm test:native --history --live --case H6` | One actual gpt-6-luna / medium file-writing Turn, Quit/relaunch and zero-replay trace. Explicit only; never part of `pnpm check`. |
 | `pnpm test:native --foundation` | Session foundation cases N1-completed, N1-pending, N1-failure, N2–N5 and N7-hidden-window (`--case N1` selects the three N1 cases). No live cases. |
 | `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
-| `pnpm test:native --projects` | Project and session cases PJ1–PJ6, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
+| `pnpm test:native --projects` | Project and session cases PJ1–PJ7, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
 | `pnpm test:native --claude` | Scripted Claude cases CS1–CS10, which run without a live model; `--claude --live` runs CL1–CL7 against installed Claude. |
 | `pnpm test:native --antigravity` | Scripted Antigravity cases AG1 (an edit approval answered Allow once) and AG2 (a two-question form answered on one card), GEN-287. `--antigravity --live` runs AL1–AL6 against the installed `agy`: first message, follow-up and restart (AL1), Allow once (AL2), Deny (AL3), Stop during an approval (AL4) and during a command (AL5), and a question (AL6). `--case AL<n>` implies both flags. Live cases use only Gemini 4 Hydrogen at low thinking, which the owner approved for them on 2026-11-30; any other model needs the owner's word (D-63). Their workspace sits outside the runner's temporary directory, where Antigravity writes without asking. |
 | `pnpm test:native --work-modes` | Scripted WM-Codex and WM-Claude; `--live` runs WML-Codex, WML-Claude and, by `--case`, WML-Claude-restrictions. |
@@ -907,9 +907,21 @@ receipt captures from the `queue` case.
 
 ## Projects and Sessions acceptance
 
-`tests/native/projects-and-sessions.mjs` adds PJ1–PJ6, PJManaged and two genuine v3 migration
+`tests/native/projects-and-sessions.mjs` adds PJ1–PJ7, PJManaged and two genuine v3 migration
 cases to the default native run. Use `pnpm test:native --projects` or
-`--case PJ1` through `PJ6`; `--case PJMigration` runs success and rollback.
+`--case PJ1` through `PJ7`; `--case PJMigration` runs success and rollback.
+PJ7 covers [Session worktrees](specs/session-worktrees.md) (GEN-74) in a
+disposable Git repository with the scripted Codex peer: the headline's
+workspace menu chooses a new worktree, the first Send creates `bytebite/<hex>`
+and the provider starts in it while the checkout stays on `main`; Session
+details name it; an existing linked worktree is listed and used; delete keeps a
+worktree by default and, with removal ticked, counts the untracked file,
+removes the folder and keeps the branch. It captures the menu, Session details
+and both delete dialog states in light and dark. `--built --projects --case PJL7-codex`
+and `PJL7-claude` are explicit live variants (never in the default run): one
+short Turn in an app-made worktree on gpt-6-luna or Haiku 5.5 at medium. On
+2026-12-06 both completed without a folder-trust or approval request, with the
+provider's working folder the worktree.
 Use `pnpm test:native --built --projects --case PJManaged` for the managed
 workspace launch and relaunch without a preselected workspace. The case uses
 isolated app data outside the checkout and captures the picker and workspace
