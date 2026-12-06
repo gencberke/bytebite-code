@@ -5,7 +5,6 @@ export default galleryFixtures(fixtures, [
   'readUnreadAndStates',
   'currentAmongSiblings',
   'childrenCollapsedAndExpanded',
-  'worktree',
   'longTitleAndBranch',
   'keyboardAndPointer'
 ])

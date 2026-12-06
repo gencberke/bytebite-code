@@ -64,8 +64,8 @@ export const treeRows: FileTreeRowView[] = positioned([
   folder('apps/desktop/src/components/changes-panel', 4),
   folder('apps/desktop/src/components/files-panel', 4, { expanded: true, children: 'loading' }),
   folder('apps/desktop/src/components/side-panel', 4, { expanded: true, change: true }),
+  file('apps/desktop/src/components/side-panel/panel-open-page.tsx', 5),
   file('apps/desktop/src/components/side-panel/panel-tabs.tsx', 5, { change: 'added' }),
-  file('apps/desktop/src/components/side-panel/panel-tools.tsx', 5),
   file('apps/desktop/src/components/side-panel/side-panels.ts', 5, { change: 'modified', selected: true }),
   folder('apps/desktop/src/components/usage', 4, { expanded: true, children: 'error' }),
   folder('apps/desktop/src/fixtures', 3),
@@ -188,7 +188,12 @@ export const highlightedFile: FileViewerView = {
   path,
   wrap: false,
   editor: 'VS Code',
-  state: { kind: 'complete', text: source + '\n', total: source.split('\n').length + 1, highlight: { from: 18, to: 20 } }
+  state: {
+    kind: 'complete',
+    text: source + '\n',
+    total: source.split('\n').length + 1,
+    highlight: { from: 18, to: 20 }
+  }
 }
 
 /** A file link in chat opened at lines 18–20. */

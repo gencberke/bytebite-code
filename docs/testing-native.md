@@ -211,9 +211,9 @@ check a narrow window, send a message and stop its Turn with both side panels
 open at the 800px minimum. There the card composer's foot must drop to one row
 of icons over an empty draft with two lines' room, and the window bar over the
 sidebar must hold its toggle and the Activity view toggle. The case pairs the
-New session canvas with `new-session/new-session:headlineGitProject` and the
-working card with `composer/card-composer:working`, both pending fixtures
-(GEN-290), in light and dark and captures the launch glow in the Warm and Cool
+New session canvas with `new-session/new-session:gitProjectReady` and the
+working card with `composer/composer:workingCodex` (GEN-290, accepted
+2026-12-05), in light and dark and captures the launch glow in the Warm and Cool
 palettes.
 
 `pnpm test:native --ui-parity --case usage-limits` opens the status bar's

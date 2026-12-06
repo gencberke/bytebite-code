@@ -116,11 +116,20 @@ compares with composites at `28f09ffe`, accepted by the owner on 2026-12-05 in
 
 **Card composer and New session headline (2026-12-05).** The app's composer
 and New session compare with the GEN-290 composites in place of the D-57 pill
-pins below: `new-session/new-session:headlineGitProject` for the launch canvas
-and `composer/card-composer:working` for the working composer. The task tray on
+pins below: `new-session/new-session:gitProjectReady` for the launch canvas
+and `composer/composer:workingCodex` for the working composer (named
+`headlineGitProject` and `composer/card-composer:working` until GEN-307). The task tray on
 the card and the latest Turn's context in the Session details compare with
 `session-timeline/reported-progress` at `1a6e6713`. The owner accepted these
 native pairs on 2026-12-05 ([GEN-290](https://linear.app/gencberke/issue/GEN-290)).
+
+**Fixtures on today's design (2026-12-07).** Under
+[D-75](../decisions.md#d-75-fixtures-show-todays-design) every fixture that
+shows the composer, New session, the side panel, the status bar or the Session
+details shows today's design, and the superseded fixtures are retired. A pin
+below that names a retired fixture still holds at its commit. The moved
+states keep their names and wait for owner review on
+[GEN-307](https://linear.app/gencberke/issue/GEN-307).
 
 **Usage limit (2026-12-06).** A Turn the provider stopped at a usage limit
 shows one faint line with inline actions in place of its failure notice, the

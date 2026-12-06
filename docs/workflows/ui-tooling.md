@@ -16,9 +16,9 @@ and motion choices. Both local servers bind to loopback and may choose another
 port if one is occupied. Restart Cosmos after adding a new fixture directory if
 the running server does not discover it.
 
-Cosmos adapters currently import 26 of the gallery's 45 fixture modules and
+Cosmos adapters currently import 24 of the gallery's 65 fixture modules and
 explicitly select exports from them. Modules without an adapter include
-`session-tabs/session-tab-strip`, `side-panel/panel-tools` and `ui/controls`.
+`session-tabs/session-tab-strip`, `side-panel/panel-tabs` and `ui/controls`.
 The adapters render the original gallery fixtures with the gallery frame and its
 declared width. Keep the adapter's frame styles in sync with the gallery.
 Pending additions stay in the gallery for review under the existing

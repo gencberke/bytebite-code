@@ -60,7 +60,8 @@ export const sidebarSaveFailed = defineFixture({
     />
   )
 })
-// The connected rollout uses the selected General anatomy with the capabilities backed by the engine.
+// The Settings window at its own size, as the app opens it; native parity compares these with the
+// app's window (`tests/native/ui-parity.mjs`, case `settings`). General shows today's page.
 function ConnectedSample({
   page,
   failed = false,
@@ -85,9 +86,16 @@ function ConnectedSample({
       />
       {page === 'general' ? (
         <ApplicationSettings
-          view={{ autoContinue: true, autoResumeLimited, save: { status: 'saved' } }}
+          view={{ ...applicationSettings, autoContinue: true, autoResumeLimited, save: { status: 'saved' } }}
+          onSidebar={() => {}}
+          onKeepRunning={() => {}}
           onAutoContinue={() => {}}
           onAutoResumeLimited={() => {}}
+          onFollowUpBehavior={() => {}}
+          onTitleModel={() => {}}
+          onTitleEffort={() => {}}
+          onEditor={() => {}}
+          onDefaultPermission={() => {}}
         />
       ) : (
         <SessionViewSettings

@@ -31,7 +31,6 @@ type PanelTabsDemoProps = {
   /** What every file tab shows. */
   file?: FileViewerView
   openItems?: PanelOpenItemView[]
-  style?: 'text' | 'fill'
   /** The panel's own close control, for a fixture whose shell can hide the panel. */
   onClosePanel?: () => void
 }
@@ -43,7 +42,6 @@ export function PanelTabsDemo({
   tree = { kind: 'ready', rows: treeRows },
   file = textFile,
   openItems = defaultOpenItems,
-  style,
   onClosePanel = ignore
 }: PanelTabsDemoProps) {
   const [tabs, setTabs] = useState(initialTabs.length ? initialTabs : [openTab])
@@ -72,7 +70,6 @@ export function PanelTabsDemo({
       onCloseTab={close}
       onNewTab={() => show(openTab)}
       onClosePanel={onClosePanel}
-      currentStyle={style}
       actions={
         shown.kind === 'changes' ? (
           refresh('Refresh changes')

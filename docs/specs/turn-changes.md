@@ -25,7 +25,7 @@ describe individual operations. A checkpoint comparison describes the workspace
 during the Turn and cannot establish who made an individual edit.
 
 Historical patch browsing, inline file expansion from the older
-`TurnChangesCard`, Git initialization, and Turn revert or restore are outside
+`TurnChangesCard` (retired, D-75), Git initialization, and Turn revert or restore are outside
 this scope. GEN-250 approved the `TurnChangesLine` drawing in
 [pending-turn.fixture.tsx](../../apps/desktop/src/components/session-timeline/pending-turn.fixture.tsx).
 

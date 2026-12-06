@@ -1,14 +1,8 @@
-// Design (pending, GEN-270): the ByteBite drawings in three places, for the owner to judge before
-// anything is adopted. New session takes the drawing where the ASCII hammerhead is today; the
-// sidebar gets an empty Projects state; the app icon shows two candidates beside today's icon,
-// and the character candidate in each macOS icon appearance.
+// Design (pending, GEN-270): app icon candidates for the owner to judge before anything is
+// adopted: two candidates beside today's icon, and the character candidate in each macOS icon
+// appearance. New session's drawing and the empty Projects state left with D-68 and the plan's
+// dropped step 7 (GEN-307).
 import type { CSSProperties, ReactNode } from 'react'
-import { PlusIcon } from '@/components/ui/icons'
-import { IconButton } from '@/components/ui/icon-button'
-import { NewSessionDemo } from '@/components/new-session/new-session-demo'
-import { gitProject } from '@/components/new-session/new-session-samples'
-import { ProjectsEmpty } from '@/components/session-list/projects-empty'
-import { SessionSection } from '@/components/session-list/session-list-groups'
 import appIconCharacter from '@/fixtures/assets/app-icon-character.jpg'
 import appIconCharacterForeground from '@/fixtures/assets/app-icon-character-foreground.png'
 import appIconMark from '@/fixtures/assets/app-icon-mark.jpg'
@@ -20,38 +14,7 @@ import {
   looks,
   tileBox
 } from '@/fixtures/macos-icon-appearances'
-import { SidebarFrame } from '@/fixtures/sidebar-frame'
 import appIconToday from '../../../src-tauri/icons/icon.png'
-import { ByteBiteArt } from './bytebite-art'
-
-/** The same frame as the New session fixture, so the two can be compared. */
-export const newSessionHero = defineFixture({
-  render: () => (
-    <div className="flex h-150 w-200 flex-col bg-chat-canvas">
-      <NewSessionDemo
-        location={gitProject}
-        art={<ByteBiteArt name="hero" size="hero" className="w-72 self-center text-chat-foreground-strong" />}
-      />
-    </div>
-  )
-})
-
-export const emptyProjects = defineFixture({
-  render: () => (
-    <SidebarFrame>
-      <SessionSection
-        label="Projects"
-        action={
-          <IconButton size="xs" label="Add project">
-            <PlusIcon />
-          </IconButton>
-        }
-      >
-        <ProjectsEmpty onAddProject={() => undefined} />
-      </SessionSection>
-    </SidebarFrame>
-  )
-})
 
 /** The macOS icon grid: an 824 unit rounded square centered in the 1024 canvas. */
 function tile(size: number): CSSProperties {

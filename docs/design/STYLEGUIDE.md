@@ -170,8 +170,8 @@ brighten on hover or while their menu is open. When their labels no longer fit,
 every chip drops to its leading icon (the label stays its accessible name), and
 the labels return as soon as they fit again; only at the narrowest do the icons
 wrap. The same card serves the launch canvas and a Session. The earlier pill
-composer (D-57), whose controls sat below the bar, remains only as the
-`composer/pill-composer` fixture.
+composer (D-57), whose controls sat below the bar, was retired with its
+fixture (D-75).
 
 ## Controls
 

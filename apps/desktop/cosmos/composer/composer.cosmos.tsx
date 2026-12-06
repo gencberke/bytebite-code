@@ -15,7 +15,6 @@ export default galleryFixtures(fixtures, [
   'modelPickerOpen',
   'effortPanelOpen',
   'frozenModelOptions',
-  'contextPopoverOpen',
   'slashMenuOpen',
   'slashMenuFiltered',
   'skillPills'

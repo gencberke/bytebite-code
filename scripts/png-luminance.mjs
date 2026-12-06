@@ -1,5 +1,5 @@
-// Reads a PNG into one luminance byte per pixel, for the scripts that turn the raw ByteBite
-// pictures into app assets (build-brand-art.mjs) and into characters (bytebite-ascii.mjs).
+// Reads a PNG into one luminance byte per pixel, for the script that turns the raw ByteBite
+// pictures into characters (bytebite-ascii.mjs).
 import { readFileSync } from 'node:fs'
 import { inflateSync } from 'node:zlib'
 

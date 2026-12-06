@@ -9,13 +9,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { gitProject } from '@/components/new-session/new-session-samples'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { createOceanRenderer } from './ocean-renderer'
-import {
-  lookOf,
-  OCEAN_MOMENTS,
-  OceanScene,
-  type OceanFrame,
-  type OceanWaterDensity
-} from './ocean-scene'
+import { lookOf, OCEAN_MOMENTS, OceanScene, type OceanFrame, type OceanWaterDensity } from './ocean-scene'
 import { oceanSprites } from './ocean-sprites'
 import { placeSwimmers, swimmerBuffer } from './ocean-swimmers'
 

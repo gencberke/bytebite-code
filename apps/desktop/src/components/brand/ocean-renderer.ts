@@ -288,15 +288,7 @@ function setUpOcean(canvas: HTMLCanvasElement, gl: WebGL2RenderingContext, sprit
   const scene = compile(gl, SCENE)
   const characters = compile(gl, CHARACTERS)
   const sceneAt = uniforms(gl, scene, ['uGrid', 'uCellAspect', 'uTime', 'uWater', 'uCalm', 'uSprites', 'uSwimmers'])
-  const charactersAt = uniforms(gl, characters, [
-    'uScene',
-    'uGlyphs',
-    'uCell',
-    'uFlip',
-    'uInk',
-    'uWater',
-    'uStrength'
-  ])
+  const charactersAt = uniforms(gl, characters, ['uScene', 'uGlyphs', 'uCell', 'uFlip', 'uInk', 'uWater', 'uStrength'])
 
   // Unit 0 holds the swimmers, unit 1 the scene, unit 2 the glyphs; nothing rebinds them.
   texture(gl, 0, gl.LINEAR)

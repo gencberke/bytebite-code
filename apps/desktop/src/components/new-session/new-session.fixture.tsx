@@ -49,6 +49,7 @@ export const managedPickerOpen = defineFixture({
   render: () => (
     <Frame>
       <ProjectPicker
+        appearance="headline"
         location={{ kind: 'folder', path: '', managed: true }}
         projects={[]}
         onProjectChange={() => {}}
@@ -69,30 +70,11 @@ export const providerPickerOpen = defineFixture({
   )
 })
 
-export const workspacePickerOpen = defineFixture({
-  render: () => (
-    <Frame>
-      <NewSessionDemo location={gitProject} open="workspace" />
-    </Frame>
-  )
-})
-
-export const baseBranchSubmenuOpen = defineFixture({
-  render: () => (
-    <Frame>
-      <NewSessionDemo
-        location={gitProject}
-        open="base-branch"
-        workspace={{ kind: 'new-worktree', baseBranch: 'develop' }}
-      />
-    </Frame>
-  )
-})
-
 export const recentFoldersPicker = defineFixture({
   render: () => (
     <Frame>
       <ProjectPicker
+        appearance="headline"
         projects={projectList}
         location={plainFolder}
         recentFolders={['/Users/example/work/notes', '/Users/example/work/sandbox']}
@@ -106,37 +88,10 @@ export const recentFoldersPicker = defineFixture({
   )
 })
 
-// Pending (GEN-290, owner 2026-12-03): the Project and the branch in the headline, each opening its
-// picker below it, and the card composer under it without location controls. Not wired.
-export const headlineGitProject = defineFixture({
-  render: () => (
-    <Frame>
-      <NewSessionDemo location={gitProject} />
-    </Frame>
-  )
-})
-
-export const headlineProjectPickerOpen = defineFixture({
-  render: () => (
-    <Frame>
-      <NewSessionDemo location={gitProject} open="project" />
-    </Frame>
-  )
-})
-
 export const headlineBranchPickerOpen = defineFixture({
   render: () => (
     <Frame>
       <NewSessionDemo location={gitProject} open="branch" />
-    </Frame>
-  )
-})
-
-/** A folder that is not a Git repository: its own name, no branch, and the Git note under the card. */
-export const headlineFolderWithoutGit = defineFixture({
-  render: () => (
-    <Frame>
-      <NewSessionDemo location={plainFolder} instanceId="codex-personal" />
     </Frame>
   )
 })

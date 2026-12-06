@@ -1439,11 +1439,11 @@ const fixtureStates = [
 const shotName = (file, state) => `${file.replaceAll('/', '_')}-${state}`
 
 // New session's headline over the card composer in a Git Project, and the card during a working
-// Turn with nothing queued: pending fixtures (GEN-290). The task tray on the card is compared by
-// codex-progress and claude-progress.
+// Turn with nothing queued (GEN-290). The task tray on the card is compared by codex-progress and
+// claude-progress.
 const composerDesignFixtures = [
-  ['new-session/new-session', 'headlineGitProject'],
-  ['composer/card-composer', 'working']
+  ['new-session/new-session', 'gitProjectReady'],
+  ['composer/composer', 'workingCodex']
 ]
 
 const composerDesignComparison = {

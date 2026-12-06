@@ -40,14 +40,6 @@ export const childrenCollapsedAndExpanded = defineFixture({
   )
 })
 
-export const worktree = defineFixture({
-  render: () => (
-    <SidebarFrame>
-      <SessionRow session={sessions.backpressure} />
-    </SidebarFrame>
-  )
-})
-
 export const longTitleAndBranch = defineFixture({
   render: () => (
     <SidebarFrame>

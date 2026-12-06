@@ -54,6 +54,15 @@ export const workingStop = defineFixture({
   )
 })
 
+/** A working Codex Turn with nothing queued: Stop holds the send slot (native parity's working composer). */
+export const workingCodex = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <ComposerDemo turn="working" codex />
+    </ComposerFrame>
+  )
+})
+
 export const workingQueueAndSteer = defineFixture({
   render: () => (
     <ComposerFrame>
@@ -229,14 +238,6 @@ export const frozenModelOptions = defineFixture({
         onFastChange={() => {}}
         onOptionChange={() => {}}
       />
-    </ComposerFrame>
-  )
-})
-
-export const contextPopoverOpen = defineFixture({
-  render: () => (
-    <ComposerFrame menuRoom>
-      <ComposerDemo />
     </ComposerFrame>
   )
 })

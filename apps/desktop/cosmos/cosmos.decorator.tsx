@@ -4,7 +4,9 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 
 export default function CosmosDecorator({ children }: { children: ReactNode }) {
   const [theme] = useFixtureSelect('Theme', { options: ['light', 'dark'] })
-  const [palette] = useFixtureSelect('Palette', { options: ['neutral', 'warm', 'cool', 'midnight', 'forest', 'graphite'] })
+  const [palette] = useFixtureSelect('Palette', {
+    options: ['neutral', 'warm', 'cool', 'midnight', 'forest', 'graphite']
+  })
   const [motion] = useFixtureSelect('Motion', { options: ['system', 'full', 'reduced'] })
 
   useEffect(() => {

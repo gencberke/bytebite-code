@@ -65,16 +65,11 @@ function UnderWindowBar({ name, children }: { name: string; children: ReactNode 
   )
 }
 
-/** The current tab as text only (chosen) beside the soft fill, both under the Session tabs. */
+/** The current tab marked by its text alone, under the Session tabs. */
 export const currentTabTreatments = defineFixture({
   render: () => (
-    <div className="flex gap-6">
-      <UnderWindowBar name="Text only (chosen)">
-        <PanelTabsDemo current={sidePanelsTab.id} />
-      </UnderWindowBar>
-      <UnderWindowBar name="Soft fill">
-        <PanelTabsDemo current={sidePanelsTab.id} style="fill" />
-      </UnderWindowBar>
-    </div>
+    <UnderWindowBar name="Text only">
+      <PanelTabsDemo current={sidePanelsTab.id} />
+    </UnderWindowBar>
   )
 })

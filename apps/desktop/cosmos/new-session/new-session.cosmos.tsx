@@ -7,7 +7,5 @@ export default galleryFixtures(fixtures, [
   'projectPickerOpen',
   'managedPickerOpen',
   'providerPickerOpen',
-  'workspacePickerOpen',
-  'baseBranchSubmenuOpen',
   'recentFoldersPicker'
 ])

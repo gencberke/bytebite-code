@@ -6,7 +6,12 @@ export const projectList = [projects.sphyrna, projects.ledger, projects.thesis]
 export const instances: ProviderInstanceView[] = [
   { id: 'claude', provider: providers.claude },
   { id: 'codex-personal', provider: providers.codex, name: 'Personal' },
-  { id: 'codex-work', provider: providers.codex, name: 'Work', unavailableReason: 'Not signed in. Sign in with the Codex CLI, then try again.' }
+  {
+    id: 'codex-work',
+    provider: providers.codex,
+    name: 'Work',
+    unavailableReason: 'Not signed in. Sign in with the Codex CLI, then try again.'
+  }
 ]
 
 export const gitProject: LaunchLocationView = {

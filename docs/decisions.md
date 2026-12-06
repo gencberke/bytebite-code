@@ -13,7 +13,7 @@ The linked entries carry the decision, its status and any later corrections.
 | Engine, shell and storage | [Rust (D-1)](#d-1-the-engine-is-written-in-rust), [desktop shell (D-2)](#d-2-desktop-shell-is-tauri-2-ui-is-react-tailwind-4-and-shadcn), [engine boundary (D-3)](#d-3-the-engine-is-a-ui-independent-core-behind-a-typed-protocol), [SQLite (D-14)](#d-14-sqlite-for-local-durable-storage) |
 | Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-64)](#d-64-a-provider-runtime-outlives-its-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access), [consolidation before M2 (D-62)](#d-62-daily-one-session-work-is-consolidated-before-m2) |
 | Provider setup and work controls | [Claude integration (D-44)](#d-44-claude-code-integration-modes-and-sign-in), [queue (D-51)](#d-51-queued-work-pauses-on-stop-and-recovery), [provider login (D-52)](#d-52-a-provider-login-belongs-to-its-configuration-directory), [versions and updates (D-54)](#d-54-provider-versions-follow-t3-code) |
-| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade), [transparency levels without Liquid Glass (D-66)](#d-66-retire-liquid-glass-and-keep-three-transparency-levels), [Codex icon family (D-67)](#d-67-codexs-icon-family-replaces-lucide), [ocean scene (D-68)](#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session) |
+| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade), [transparency levels without Liquid Glass (D-66)](#d-66-retire-liquid-glass-and-keep-three-transparency-levels), [Codex icon family (D-67)](#d-67-codexs-icon-family-replaces-lucide), [ocean scene (D-68)](#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session), [fixtures on today's design (D-75)](#d-75-fixtures-show-todays-design) |
 | Implementation, checks and evidence | [Real-app-first (D-42)](#d-42-real-application-first-development-and-two-stage-recovery), [completion (D-48)](#d-48-agents-carry-work-to-the-end-the-owner-tries-the-app), [evidence (D-49)](#d-49-evidence-is-three-lines-in-the-issue), [T3 Code default (D-50)](#d-50-t3-code-is-the-default-for-unspecified-behavior), [hardening and mock retirement (D-56)](#d-56-hardening-round-choices-before-the-critique), [standing live runs (D-63)](#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission) |
 
 ## D-1: The engine is written in Rust
@@ -746,6 +746,9 @@ uncommitted changes; detailed Git and branch management can follow later.
   the earlier C1/C2/O4/G1 presentation/initial-integration scope, including the
   statement in D-41 that Turn diffs remain an M1 requirement. Exact Revert and
   Session-to-Project move remain deferred.
+  *The historical previews (Turn scopes, checkpoint boundary, Revert) left the
+  fixture gallery under [D-75](#d-75-fixtures-show-todays-design); the
+  checkpoint's commit pins keep their pictures.*
 - The future read-only query must account for staged, unstaged and nonignored
   untracked state. A staged change canceled in the working tree must not be
   reported as clean merely because a net HEAD comparison is empty. Query/UI
@@ -1658,3 +1661,21 @@ passes ask-before-edit and ask-before-command rules to the process it launches
 through `OPENCODE_CONFIG_CONTENT` and writes nothing to the user's settings.
 Model ids come from `opencode models`, and a model offers effort only after a
 first Session has reported its values.
+
+## D-75: Fixtures show today's design
+
+Status: accepted
+
+Owner, 2026-12-07 ([GEN-307](https://linear.app/gencberke/issue/GEN-307)): a
+fixture that shows an older design of something the app has today misleads
+comparison and review, so every fixture shows today's design. A part that
+another fixture embeds comes from one shared demo composed as the screens do,
+and when a revision replaces a design its old fixtures move onto it or retire
+in the same change ([UI composite](workflows/ui-composite.md), step 6). The
+owner approved retiring the superseded fixtures: the pill composer and its New
+session, the 2026-11-23 fullness proposal, the side panel's tool list, the
+Turn changes card, the historical Turn, boundary and Revert previews kept by
+D-43, the rejected brand drawings for New session and the empty Projects
+section, and states that became duplicates. Designs for work not built yet
+stay, marked as planned. The checkpoint's commit pins keep every retired
+picture.

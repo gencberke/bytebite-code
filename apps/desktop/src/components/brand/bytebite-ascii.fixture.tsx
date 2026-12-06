@@ -1,49 +1,9 @@
 // Design (pending, GEN-270): the ByteBite drawings as characters, in the manner of the ASCII
-// hammerhead, for the owner to judge against the pictures in bytebite-art.fixture.tsx. New session
-// and the empty Projects section, then the two sheets: ByteBite's faces and the crew.
+// hammerhead: the two sheets, ByteBite's faces and the crew.
 import type { ReactNode } from 'react'
-import { PlusIcon } from '@/components/ui/icons'
-import { IconButton } from '@/components/ui/icon-button'
-import { NewSessionDemo } from '@/components/new-session/new-session-demo'
-import { gitProject } from '@/components/new-session/new-session-samples'
-import { ProjectsEmpty } from '@/components/session-list/projects-empty'
-import { SessionSection } from '@/components/session-list/session-list-groups'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { SidebarFrame } from '@/fixtures/sidebar-frame'
 import { AsciiDrawing } from './ascii-drawing'
 import { bytebiteAscii } from './bytebite-ascii'
-
-/** The same frame as the New session fixture, so the two can be compared. */
-export const newSession = defineFixture({
-  render: () => (
-    <div className="flex h-150 w-200 flex-col bg-chat-canvas">
-      <NewSessionDemo
-        location={gitProject}
-        art={<AsciiDrawing text={bytebiteAscii.swimming} size="hero" className="self-center" />}
-      />
-    </div>
-  )
-})
-
-export const emptyProjects = defineFixture({
-  render: () => (
-    <SidebarFrame>
-      <SessionSection
-        label="Projects"
-        action={
-          <IconButton size="xs" label="Add project">
-            <PlusIcon />
-          </IconButton>
-        }
-      >
-        <ProjectsEmpty
-          onAddProject={() => undefined}
-          art={<AsciiDrawing text={bytebiteAscii.faces.happy} size="mark" />}
-        />
-      </SessionSection>
-    </SidebarFrame>
-  )
-})
 
 function Sheet({ children }: { children: ReactNode }) {
   return <div className="grid w-200 grid-cols-3 gap-x-6 gap-y-8 bg-chat-canvas p-8">{children}</div>
