@@ -1,7 +1,8 @@
 //! A running Turn's slash menu list, reported without holding up the Turn
 //! (GEN-75). Marking which entries are Skills reads folders, so it runs on a
 //! blocking thread; one runs at a time, and lists that arrive meanwhile wait
-//! with only the latest kept, so repeated reports never pile up walks.
+//! with only the latest kept, so repeated reports never pile up walks. A list
+//! a newer one replaced while it was read is never sent.
 use crate::protocol::ProviderEvent;
 use sphyrna_contracts::ProviderCommand;
 use std::sync::{Arc, Mutex};
@@ -56,6 +57,15 @@ impl CatalogReports {
                 let Ok(entries) = tokio::task::spawn_blocking(entries).await else {
                     continue;
                 };
+                let replaced = reports
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .latest
+                    .is_some();
+                if replaced {
+                    continue;
+                }
                 let _ = events.send(ProviderEvent::CommandsChanged {
                     entries: Some(entries),
                 });
@@ -70,7 +80,7 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 
     #[tokio::test]
-    async fn one_walk_runs_at_a_time_and_only_the_latest_waiting_list_follows() {
+    async fn one_walk_runs_at_a_time_and_only_the_latest_list_is_sent() {
         let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
         let reports = CatalogReports::default();
         let walks = Arc::new(AtomicU32::new(0));
@@ -102,23 +112,19 @@ mod tests {
         }
         release.send(()).unwrap();
         release.send(()).unwrap();
-        let names: Vec<String> = [
-            received.recv().await.unwrap(),
-            received.recv().await.unwrap(),
-        ]
-        .into_iter()
-        .map(|event| match event {
+        let name = match received.recv().await.unwrap() {
             ProviderEvent::CommandsChanged {
                 entries: Some(entries),
             } => entries[0].name.clone(),
             _ => unreachable!(),
-        })
-        .collect();
+        };
         assert_eq!(
-            names,
-            ["first", "third"],
-            "the second was replaced while waiting"
+            name, "third",
+            "the first, read while newer lists arrived, and the second, replaced while waiting, are not sent"
         );
         assert_eq!(walks.load(SeqCst), 2);
+        drop(events);
+        drop(reports);
+        assert!(received.recv().await.is_none(), "nothing else was sent");
     }
 }
