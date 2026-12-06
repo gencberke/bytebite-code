@@ -11,7 +11,7 @@ Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb
 ## Entities
 
 - **Preferences:** `enabled` (initially off), `workCompletes` (initially on) and `inputNeeded` (initially on). They are saved with the other desktop preferences ([settings storage](settings-storage.md)). The category switches keep their values while the master is off.
-- **System permission:** not determined, authorized, denied or unavailable. It belongs to macOS and is read again when the app returns to the foreground.
+- **System permission:** not determined, authorized, denied or unavailable. It belongs to macOS. Each delivery reads it; the Notifications page reads it when it opens and again when the app returns to the foreground while it is open.
 - **Notification kinds:** completion, failure, usage limit, approval and question. Completion, failure and usage limit belong to Work completes. Approval and question belong to Input is needed.
 - **Attention key:** the Session, its latest Turn and the kind. One key notifies at most once.
 - **Completion mark:** per Session, the newest settlement (the Turn and its settle time) already notified or deliberately skipped, and the observation's baseline: a Session settled in the connection's snapshot counts settlements up to its last activity as handled.
@@ -29,7 +29,7 @@ Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb
 | Master on, app in foreground | Any of the events above | Deliver nothing and update the completion mark, so the event is not replayed later. In-app toasts are not part of R6. |
 | Notification shown | User clicks it | Reveal the window, reopening it if it was closed under the continue policy, focus it and open that Session. Show the Session's current state even if the request was already answered. Clicking never answers anything. |
 | Notifications shown | App comes to the foreground | Remove every shown notification and clear the Dock badge. |
-| Master on | macOS permission is withdrawn | Deliver nothing. When the app returns to the foreground it reads the permission again and the page shows that notifications are not allowed. |
+| Master on | macOS permission is withdrawn | Deliver nothing. The Notifications page, when open or opened, reads the permission again and shows that notifications are not allowed. |
 
 The app is in the background when its window is hidden, minimized or closed under the continue policy ([window close](window-close-and-quit.md)), or another app is in front. The Dock badge counts the notifications currently shown.
 
@@ -43,7 +43,7 @@ The app is in the background when its window is hidden, minimized or closed unde
 
 Observation uses the committed Session snapshot and event stream the UI already reads. It keeps running while the window is hidden or closed under the continue policy.
 
-The preferences are one saved value, `notifications`, with the three switches. The host owns permission, delivery, removal, the badge, clicks and the foreground: it shows nothing while its window is shown, not minimized and focused, and a click, a Dock reopen or the window gaining focus removes every shown notification, also ones an earlier run left. A delivery that waited on macOS while the app came forward or its notification was removed takes back what it showed. A click that starts the app waits in the host until the window takes it. macOS's notification center is used only from an installed app bundle; an unbundled build reports notifications as unavailable, and acceptance builds record deliveries instead ([native testing](../testing-native.md)).
+The preferences are one saved value, `notifications`, with the three switches. The host owns permission, delivery, removal, the badge, clicks and the foreground: it shows nothing while its window is shown, not minimized and focused, and a click, a Dock reopen or the window gaining focus removes every shown notification, also ones an earlier run left; once nothing can be shown, coming forward asks macOS nothing. A delivery that waited on macOS while the app came forward or its notification was removed takes back what it showed. A click that starts the app waits in the host until the window takes it. macOS's notification center is used only from an installed app bundle; an unbundled build reports notifications as unavailable, and acceptance builds record deliveries instead ([native testing](../testing-native.md)).
 
 ## Invariants
 

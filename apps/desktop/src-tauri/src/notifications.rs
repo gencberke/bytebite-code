@@ -5,7 +5,7 @@
 //! reports notifications as unavailable in this build.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -91,14 +91,30 @@ pub(crate) struct Notifications {
     clicked: Mutex<Option<String>>,
 }
 
-#[derive(Default)]
 struct Shown {
-    notifications: BTreeMap<String, Notification>,
+    /// The Sessions whose notification macOS shows.
+    notifications: BTreeSet<String>,
     /// Counts removals. A delivery notes it before it starts and takes back what it showed when a
     /// removal of its Session, or of every notification, came while it was being shown.
     removals: u64,
     all_removed_at: u64,
     removed_at: BTreeMap<String, u64>,
+    /// macOS may show notifications this run does not track: ones an earlier run left, or one
+    /// whose request failed here but reached macOS anyway. Until removing every notification has
+    /// cleared them, coming forward asks macOS to remove them even when nothing is tracked.
+    untracked: bool,
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        Self {
+            notifications: BTreeSet::new(),
+            removals: 0,
+            all_removed_at: 0,
+            removed_at: BTreeMap::new(),
+            untracked: true,
+        }
+    }
 }
 
 impl Shown {
@@ -161,9 +177,14 @@ impl Notifications {
         if self.sink.permission() != Permission::Authorized {
             return Ok(Delivery::NotAllowed);
         }
-        self.sink.show(&notification)?;
+        if let Err(error) = self.sink.show(&notification) {
+            if let Ok(mut shown) = self.shown.lock() {
+                shown.untracked = true;
+            }
+            return Err(error);
+        }
         let in_front = foreground();
-        let session_id = notification.session_id.clone();
+        let session_id = notification.session_id;
         let delivery = {
             let mut shown = self.lock_shown()?;
             if in_front || shown.removed_since(start, &session_id) {
@@ -174,7 +195,7 @@ impl Notifications {
                     Delivery::Removed
                 }
             } else {
-                shown.notifications.insert(session_id.clone(), notification);
+                shown.notifications.insert(session_id.clone());
                 Delivery::Shown
             }
         };
@@ -186,7 +207,8 @@ impl Notifications {
     }
 
     /// Removes one Session's notification, or every one when `session_id` is `None`, including
-    /// any left in macOS from an earlier run.
+    /// any left in macOS from an earlier run. The app comes forward on every focus, so removing
+    /// every notification asks macOS only while something may be shown.
     pub(crate) fn remove(&self, session_id: Option<&str>) {
         let removed = {
             let Ok(mut shown) = self.shown.lock() else {
@@ -197,13 +219,15 @@ impl Notifications {
             match session_id {
                 Some(id) => {
                     shown.removed_at.insert(id.to_owned(), at);
-                    shown.notifications.remove(id).is_some()
+                    shown.notifications.remove(id)
                 }
                 None => {
                     shown.all_removed_at = at;
                     shown.removed_at.clear();
+                    let any = !shown.notifications.is_empty() || shown.untracked;
                     shown.notifications.clear();
-                    true
+                    shown.untracked = false;
+                    any
                 }
             }
         };
@@ -249,10 +273,11 @@ impl Notifications {
 /// one closed under the continue policy, a minimized one or another app in front is background.
 /// Window getters wait for the main thread, so this is never called on it.
 fn foreground(app: &AppHandle) -> bool {
+    // Focus first: in the background, the usual case for a delivery, one main-thread read decides.
     app.get_webview_window(MAIN_WINDOW).is_some_and(|window| {
-        window.is_visible().unwrap_or(false)
+        window.is_focused().unwrap_or(false)
+            && window.is_visible().unwrap_or(false)
             && !window.is_minimized().unwrap_or(false)
-            && window.is_focused().unwrap_or(false)
     })
 }
 
@@ -362,8 +387,11 @@ mod macos {
 
     /// The app handle a click is reported to.
     static APP: OnceLock<AppHandle> = OnceLock::new();
-    /// A request for a permission that never answers must not hold a worker forever.
+    /// A permission request waits for the person to answer macOS's dialog, but not forever.
     const ANSWER_LIMIT: Duration = Duration::from_secs(300);
+    /// Reading the permission and showing a notification ask macOS nothing interactive, so a
+    /// delivery holds a worker only briefly when the notification center does not answer.
+    const REPLY_LIMIT: Duration = Duration::from_secs(10);
 
     /// An installed app: the main bundle is an `.app` with an identifier.
     pub(super) fn running_from_bundle() -> bool {
@@ -438,7 +466,7 @@ mod macos {
         UNUserNotificationCenter::currentNotificationCenter()
             .getNotificationSettingsWithCompletionHandler(&handler);
         answer
-            .recv_timeout(ANSWER_LIMIT)
+            .recv_timeout(REPLY_LIMIT)
             .unwrap_or(Permission::NotDetermined)
     }
 
@@ -487,7 +515,7 @@ mod macos {
         });
         UNUserNotificationCenter::currentNotificationCenter()
             .addNotificationRequest_withCompletionHandler(&request, Some(&handler));
-        match answer.recv_timeout(ANSWER_LIMIT) {
+        match answer.recv_timeout(REPLY_LIMIT) {
             Ok(None) => Ok(()),
             Ok(Some(message)) => Err(message),
             Err(_) => Err("macOS did not answer the notification request.".into()),
@@ -767,6 +795,34 @@ mod tests {
         let recorded = recorded.lock().unwrap();
         assert_eq!(recorded.removed_all, 1);
         assert_eq!(recorded.badge, Some(0));
+    }
+
+    #[test]
+    fn coming_forward_again_with_nothing_shown_asks_macos_nothing() {
+        let (notifications, recorded) = notifications();
+        notifications.remove(None);
+        recorded.lock().unwrap().badge = None;
+        // Every focus comes forward; with nothing shown there is nothing to remove or badge.
+        notifications.remove(None);
+        notifications.remove(None);
+        assert_eq!(recorded.lock().unwrap().removed_all, 1);
+        assert_eq!(recorded.lock().unwrap().badge, None);
+        // Once something is shown, coming forward removes it again.
+        notifications
+            .deliver(notification("a", "completion"), || false)
+            .unwrap();
+        notifications.remove(None);
+        assert_eq!(recorded.lock().unwrap().removed_all, 2);
+        assert_eq!(recorded.lock().unwrap().badge, Some(0));
+        // A request that failed here may still have reached macOS, so the next one clears it.
+        recorded.lock().unwrap().fail = true;
+        assert!(
+            notifications
+                .deliver(notification("b", "completion"), || false)
+                .is_err()
+        );
+        notifications.remove(None);
+        assert_eq!(recorded.lock().unwrap().removed_all, 3);
     }
 
     #[test]

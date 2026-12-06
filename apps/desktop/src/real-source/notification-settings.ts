@@ -51,8 +51,11 @@ export class RealNotificationSettings implements NotificationSettingsSource {
     this.submit = submit
     this.commandId = commandId
     this.host = host
-    // macOS can change the permission while the app is in the background.
-    this.stopForeground = host.onForeground(() => this.refreshPermission())
+    // macOS can change the permission while the app is in the background. Only the open page
+    // shows it, and opening the page reads it, so a closed page asks macOS nothing on each focus.
+    this.stopForeground = host.onForeground(() => {
+      if (this.listeners.size) this.refreshPermission()
+    })
     this.refreshPermission()
   }
 
@@ -85,7 +88,7 @@ export class RealNotificationSettings implements NotificationSettingsSource {
   refreshPermission = () => {
     const read = ++this.permissionRead
     const answer = (permission: NotificationPermission) => {
-      if (read === this.permissionRead) this.publish({ permission })
+      if (read === this.permissionRead && permission !== this.state.permission) this.publish({ permission })
     }
     void this.host.permission().then(answer, () => answer('unavailable'))
   }

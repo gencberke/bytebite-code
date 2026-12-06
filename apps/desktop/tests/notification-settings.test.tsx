@@ -300,6 +300,27 @@ test('a permission withdrawn in macOS shows on the page when the app returns to 
   )
 })
 
+test('with the Notifications page closed, coming forward asks macOS nothing', async () => {
+  await withPage(async ({ render, act, flush }) => {
+    const { ScriptedEngine, openRealController } = (await import(harnessUrl)) as Harness
+    const engine = new ScriptedEngine()
+    const host = scripted(engine, { permission: 'authorized' })
+    const app = await openRealController(engine)
+    try {
+      await render(<div />)
+      await flush()
+      const reads = host.calls('notification_permission').length
+      // Every focus brings the app forward; nothing shows the permission, so nothing reads it.
+      await act(() => host.hostEvent('app-foreground'))
+      await act(() => host.hostEvent('app-foreground'))
+      await flush()
+      assert.equal(host.calls('notification_permission').length, reads)
+    } finally {
+      app.close()
+    }
+  })
+})
+
 test('a build that cannot notify offers no switch and says so', async () => {
   await withNotificationsPage({ permission: 'unavailable' }, async ({ body }) => {
     assert.match(body.textContent ?? '', /Unavailable in this build\. The installed app shows notifications\./)
