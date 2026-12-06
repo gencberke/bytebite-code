@@ -143,6 +143,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
       }
     }
   })
+  // A Subagents tab keeps the panel even without Changes or Files, `+` included (Gemini round 3, 1.7).
+  const panelContent = !!(workspaceChanges || workspaceFiles || sidePanel.tabs.some((tab) => tab.kind === 'subagents'))
   const [inspectorSession, setInspectorSession] = useState<string>()
   const [taskRequest, setTaskRequest] = useState<TaskNavigation>()
   const inspectorOpen = !!selected && inspectorSession === selected
@@ -348,13 +350,11 @@ export function SessionScreen({ controller }: { controller: SessionController })
               }
               sidePanelOpen={sidePanel.open}
               sidePanelToggleRef={panelToggle}
-              onSidePanelOpenChange={selected && (workspaceChanges || workspaceFiles) ? sidePanel.toggle : undefined}
+              onSidePanelOpenChange={selected && panelContent ? sidePanel.toggle : undefined}
             />
           }
           rightPanel={
-            !sidePanel.open ||
-            !selected ||
-            !(workspaceChanges || workspaceFiles || sidePanel.activeTabId === 'subagents') ? undefined : (
+            !sidePanel.open || !selected || !panelContent ? undefined : (
               <SidePanelPane controller={controller} selected={selected} sidePanel={sidePanel} />
             )
           }

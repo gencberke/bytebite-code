@@ -39,10 +39,21 @@ export const steeringPendingReason = 'Wait for this message to finish steering.'
 
 /**
  * Why a message waits for background tasks: a new runtime must take it and running tasks pin the
- * old one (provider-runtime-lifetime spec). Names the task when one runs.
+ * old one (provider-runtime-lifetime spec). Names the task when one runs. A subagent's carrier
+ * holds it too, and is named as a subagent, never a background task (provider-subagents spec).
  */
-export function backgroundTasksHoldReason(running: string[]) {
-  if (running.length === 1) return `"${running[0]}" is still running. This sends when it ends.`
-  if (running.length > 1) return `${running.length} background tasks are still running. This sends when they end.`
+export function backgroundTasksHoldReason(running: { label: string; subagent: boolean }[]) {
+  if (running.length === 1) return `"${running[0]!.label}" is still running. This sends when it ends.`
+  if (running.length > 1) {
+    const subagents = running.filter((task) => task.subagent).length
+    const tasks = running.length - subagents
+    const counts = [
+      tasks ? `${tasks} background ${tasks === 1 ? 'task' : 'tasks'}` : '',
+      subagents ? `${subagents} ${subagents === 1 ? 'subagent' : 'subagents'}` : ''
+    ]
+      .filter(Boolean)
+      .join(' and ')
+    return `${counts} are still running. This sends when they end.`
+  }
   return 'Background tasks are still running. This sends when they end.'
 }

@@ -1,13 +1,61 @@
-import { useSyncExternalStore } from 'react'
+import { useRef, useSyncExternalStore, type ReactNode } from 'react'
 import type { TaskNavigation } from '@/components/session-view/session-view'
-import type { SessionController } from '@/app/session-controller'
+import type { SelectedSessionView, SessionController } from '@/app/session-controller'
+import type { SessionHistoryState } from '@/app/session-history-state'
 import { SessionInspector } from '@/components/session-inspector/session-inspector'
 import { ComposerBranchPicker } from './composer-branch-picker'
 import type { ModelLabel } from './model-labels'
 import { usePresentationTime } from '@/lib/presentation-clock'
 import { subscribeToNothing } from './session-background-tasks'
-import { sessionInspectorView } from './session-inspector-mapping'
-import { WithSessionSubagents } from './subagent-lines'
+import {
+  sameSubagentSummary,
+  sessionInspectorView,
+  subagentSummary,
+  type SubagentSummary
+} from './session-inspector-mapping'
+import { useSubagentList } from './use-session-subagents'
+
+type LatestTurn = NonNullable<SelectedSessionView['control']>['latestTurn']
+
+/** The popover's view of the Session's subagents, for a screen that may have no timeline yet. */
+function WithSubagentSummary({
+  history,
+  latest,
+  children
+}: {
+  history: SessionHistoryState | undefined
+  latest: LatestTurn | undefined
+  children: (summary: SubagentSummary | undefined) => ReactNode
+}) {
+  return history ? (
+    <LoadedSubagentSummary history={history} latest={latest}>
+      {children}
+    </LoadedSubagentSummary>
+  ) : (
+    children(undefined)
+  )
+}
+
+/** Renders only when the summary changes, never on a child's progress (Gemini round 3, 1.5). */
+function LoadedSubagentSummary({
+  history,
+  latest,
+  children
+}: {
+  history: SessionHistoryState
+  latest: LatestTurn | undefined
+  children: (summary: SubagentSummary) => ReactNode
+}) {
+  const { list } = useSubagentList(history)
+  const kept = useRef<SubagentSummary>(undefined)
+  const summary = useSyncExternalStore(list.subscribe, () => {
+    const next = subagentSummary(list.entries(), latest)
+    if (kept.current && sameSubagentSummary(kept.current, next)) return kept.current
+    kept.current = next
+    return next
+  })
+  return children(summary)
+}
 
 export function SessionInspectorPane({
   controller,
@@ -48,12 +96,16 @@ export function SessionInspectorPane({
   const changes = useSyncExternalStore(workspaceChanges?.subscribe ?? subscribeToNothing, () =>
     open ? workspaceChanges?.read() : undefined
   )
-  const now = usePresentationTime('tick', open && !!tasks?.some((task) => task.state.kind !== 'ended'))
+  // An agent task is a subagent's carrier, never a row with a clock (Gemini round 3, 1.6).
+  const now = usePresentationTime(
+    'tick',
+    open && !!tasks?.some((task) => task.kind !== 'agent' && task.state.kind !== 'ended')
+  )
   const branches = controller.branches
   if (!control || control.sessionId !== selected) return null
   const turnStatus = control.latestTurn?.status
   return (
-    <WithSessionSubagents history={history}>
+    <WithSubagentSummary history={history} latest={control.latestTurn}>
       {(subagents) => (
         <SessionInspector
           view={sessionInspectorView(control, context, changes, tasks ?? [], now, modelLabelFor, subagents)}
@@ -94,6 +146,6 @@ export function SessionInspectorPane({
           }
         />
       )}
-    </WithSessionSubagents>
+    </WithSubagentSummary>
   )
 }

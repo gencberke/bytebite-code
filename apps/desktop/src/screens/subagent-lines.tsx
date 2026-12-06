@@ -13,7 +13,7 @@ import { elapsedLabel } from './background-task-mapping'
 import { SubagentNavigation, childRunning, childWorkView } from './child-work-mapping'
 import { providerDisplayName } from './provider-mapping'
 import { SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
-import { useSessionSubagents } from './use-session-subagents'
+import { useSubagentList, type SubagentList } from './use-session-subagents'
 
 /** A running child's clock: only this label renders each second, not its line or Turn (GEN-308). */
 export function ChildElapsed({ startedAtMs }: { startedAtMs: number }) {
@@ -34,11 +34,18 @@ export function useChildTasks(sessionId: string) {
   }, [tasks])
 }
 
+const NO_SUBAGENTS: HistoryItem[] = []
+
 /**
  * The open Session's subagents, read once for its timeline: the running children kept below a
- * settled Turn and the lines that open a Turn a child's end woke. Only those few read them.
+ * settled Turn and the lines that open a Turn a child's end woke. Each selects only what it
+ * shows, so a child's progress renders its own line and no other (Gemini round 3, 1.5).
  */
-export const SessionSubagents = createContext<readonly HistoryItem[]>([])
+export const SessionSubagents = createContext<SubagentList>({
+  subscribe: subscribeToNothing,
+  entries: () => NO_SUBAGENTS,
+  entry: () => undefined
+})
 /**
  * The children's ids, so the provider tasks that carry them are never background tasks. It
  * changes only when a child is added, so a child's progress wakes no Turn (Gemini #20).
@@ -52,12 +59,12 @@ export const SessionSubagentIds = createContext<ReadonlySet<string>>(new Set())
 export const SessionChildTasks = createContext<ReadonlyMap<string, BackgroundTask>>(new Map())
 
 export function SessionSubagentsProvider({ history, children }: { history: SessionHistoryState; children: ReactNode }) {
-  const { entries } = useSessionSubagents(history)
+  const { list } = useSubagentList(history)
   const tasks = useChildTasks(history.scope.sessionId)
-  const idsKey = entries.map((item) => item.id).join('\n')
+  const idsKey = useSyncExternalStore(list.subscribe, () => idsOf(list.entries(), () => true))
   const ids = useMemo(() => new Set(idsKey ? idsKey.split('\n') : []), [idsKey])
   return (
-    <SessionSubagents.Provider value={entries}>
+    <SessionSubagents.Provider value={list}>
       <SessionSubagentIds.Provider value={ids}>
         <SessionChildTasks.Provider value={tasks}>{children}</SessionChildTasks.Provider>
       </SessionSubagentIds.Provider>
@@ -65,25 +72,18 @@ export function SessionSubagentsProvider({ history, children }: { history: Sessi
   )
 }
 
-/** Reads the Session's subagents for a screen that may have no timeline yet. */
-export function WithSessionSubagents({
-  history,
-  children
-}: {
-  history: SessionHistoryState | undefined
-  children: (entries: readonly HistoryItem[]) => ReactNode
-}) {
-  return history ? <LoadedSubagents history={history}>{children}</LoadedSubagents> : children([])
+/** The ids of the children `keep` selects, as a key that changes only when they do. */
+function idsOf(entries: readonly HistoryItem[], keep: (item: HistoryItem) => boolean) {
+  return entries
+    .filter(keep)
+    .map((item) => item.id)
+    .join('\n')
 }
 
-function LoadedSubagents({
-  history,
-  children
-}: {
-  history: SessionHistoryState
-  children: (entries: readonly HistoryItem[]) => ReactNode
-}) {
-  return children(useSessionSubagents(history).entries)
+/** One child as the list holds it now: the same object until that child changes. */
+function useSubagent(id: string | undefined) {
+  const list = useContext(SessionSubagents)
+  return useSyncExternalStore(list.subscribe, () => (id === undefined ? undefined : list.entry(id)))
 }
 
 function useChildLine() {
@@ -121,14 +121,20 @@ export function SubagentLines({ items }: { items: HistoryItem[] }) {
 
 /** A settled Turn's children that still run stay in sight below it when its work folds. */
 export function KeptSubagents({ turnId }: { turnId: string }) {
-  const entries = useContext(SessionSubagents)
-  return entries
-    .filter((item) => item.turnId === turnId && childRunning(item))
-    .map((item) => (
-      <HistoryEntry key={item.id} id={item.id}>
-        <SubagentLines items={[item]} />
-      </HistoryEntry>
-    ))
+  const list = useContext(SessionSubagents)
+  const ids = useSyncExternalStore(list.subscribe, () =>
+    idsOf(list.entries(), (item) => item.turnId === turnId && childRunning(item))
+  )
+  return ids ? ids.split('\n').map((id) => <KeptSubagent key={id} id={id} />) : null
+}
+
+function KeptSubagent({ id }: { id: string }) {
+  const item = useSubagent(id)
+  return item ? (
+    <HistoryEntry id={id}>
+      <SubagentLines items={[item]} />
+    </HistoryEntry>
+  ) : null
 }
 
 /**
@@ -137,10 +143,9 @@ export function KeptSubagents({ turnId }: { turnId: string }) {
  */
 export function SubagentEndLine({ taskId, fallback = null }: { taskId: string; fallback?: ReactNode }) {
   const { navigation, mark, providerName } = useChildLine()
-  const entries = useContext(SessionSubagents)
   const tasks = useContext(SessionChildTasks)
   const childItemId = [...tasks].find(([, task]) => task.id === taskId)?.[0]
-  const item = childItemId === undefined ? undefined : entries.find((entry) => entry.id === childItemId)
+  const item = useSubagent(childItemId)
   const child = item && childWorkView(item, { providerName })
   if (!item || !child) return fallback
   return (

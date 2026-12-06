@@ -41,6 +41,37 @@ function workspaceView(
   }
 }
 
+/**
+ * What the Session popover shows of its subagents (GEN-308): their ids, so the provider tasks
+ * that carry them are no background tasks, their counts, and how many outlived their Turn.
+ * A child's progress changes none of it, so it never renders the popover (Gemini round 3, 1.5).
+ */
+export type SubagentSummary = { ids: ReadonlySet<string>; active: number; done: number; outliving: number }
+
+export function subagentSummary(
+  subagents: readonly HistoryItem[],
+  latest: NonNullable<SelectedSessionView['control']>['latestTurn'] | undefined
+): SubagentSummary {
+  const working = latest?.status === 'working' || latest?.status === 'stopping'
+  return {
+    ids: new Set(subagents.map((item) => item.id)),
+    ...subagentCounts(subagents),
+    outliving: subagents.filter(
+      (item) => item.subagent?.state === 'running' && !(working && item.turnId === latest?.id)
+    ).length
+  }
+}
+
+export function sameSubagentSummary(a: SubagentSummary, b: SubagentSummary) {
+  return (
+    a.active === b.active &&
+    a.done === b.done &&
+    a.outliving === b.outliving &&
+    a.ids.size === b.ids.size &&
+    [...a.ids].every((id) => b.ids.has(id))
+  )
+}
+
 export function sessionInspectorView(
   control: NonNullable<SelectedSessionView['control']>,
   context: ComposerView['context'],
@@ -49,18 +80,10 @@ export function sessionInspectorView(
   now: number,
   modelLabelFor: (instance?: string) => ModelLabel,
   /** The Session's provider subagents (GEN-308). */
-  subagents: readonly HistoryItem[] = []
+  subagents?: SubagentSummary
 ): SessionInspectorView {
-  // A provider task that carries a subagent is that child, never a background task (GEN-308).
-  const children = new Set(subagents.map((item) => item.id))
   // A provider task that carries a child is that child, linked to it yet or not (GEN-308).
-  const background = tasks.filter((task) => task.kind !== 'agent' && !(task.itemId && children.has(task.itemId)))
-  const counts = subagentCounts(subagents)
-  const latest = control.latestTurn
-  const working = latest?.status === 'working' || latest?.status === 'stopping'
-  const outliving = subagents.filter(
-    (item) => item.subagent?.state === 'running' && !(working && item.turnId === latest?.id)
-  ).length
+  const background = tasks.filter((task) => task.kind !== 'agent' && !(task.itemId && subagents?.ids.has(task.itemId)))
   const { summary, checkout } = control
   const currentChanges = changes?.sessionId === summary.id ? changes : undefined
   const { model, effort } = summary.latestModelSelection
@@ -68,7 +91,9 @@ export function sessionInspectorView(
   return {
     workspace: workspaceView(summary, checkout),
     changes: workspaceChangesCounts(currentChanges) ?? { pending: !!currentChanges?.pending },
-    ...(subagents.length ? { subagents: { ...counts, afterTurn: outliving } } : {}),
+    ...(subagents?.ids.size
+      ? { subagents: { active: subagents.active, done: subagents.done, afterTurn: subagents.outliving } }
+      : {}),
     tasks: {
       live: background.filter((task) => task.state.kind !== 'ended').map((task) => backgroundTaskView(task, now)),
       ended: background.filter((task) => task.state.kind === 'ended').length

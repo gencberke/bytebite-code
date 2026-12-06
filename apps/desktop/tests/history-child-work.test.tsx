@@ -48,6 +48,62 @@ type Harness = {
   textValue(id: string, preview: string): HistoryTextValue
 }
 
+type Fiber = {
+  tag: number
+  type: unknown
+  flags: number
+  memoizedProps: Record<string, unknown> | null
+  child: Fiber | null
+  sibling: Fiber | null
+}
+const PERFORMED_WORK = 1
+const FUNCTION_TAGS = new Set([0, 11, 14, 15])
+/**
+ * Renders are read from React's commits through the DevTools hook, so a test names components,
+ * not how they subscribe. React keeps the first hook it sees: commits go to the test recording.
+ */
+let recordCommit: ((fiber: Fiber) => void) | undefined
+const renderHook = {
+  supportsFiber: true,
+  isDisabled: false,
+  renderers: new Map(),
+  inject: () => 1,
+  checkDCE() {},
+  onScheduleFiberRoot() {},
+  onCommitFiberUnmount() {},
+  onPostCommitFiberRoot() {},
+  onCommitFiberRoot(_id: number, root: { current: Fiber }) {
+    recordCommit?.(root.current)
+  }
+}
+
+/** Records each function component that rendered, with its props, until the test ends. */
+function recordRenders(t: TestContext) {
+  // A fiber rendered in a commit when it performed work and is not the object the last commit
+  // already held (subtrees React skips keep their previous fibers, flags included).
+  let previous = new Set<Fiber>()
+  const renders: Array<{ name: string; props: Record<string, unknown> | null }> = []
+  recordCommit = (root) => {
+    const seen = new Set<Fiber>()
+    const stack: Fiber[] = root.child ? [root.child] : []
+    while (stack.length) {
+      const fiber = stack.pop()!
+      if (fiber.sibling) stack.push(fiber.sibling)
+      if (fiber.child) stack.push(fiber.child)
+      if (!FUNCTION_TAGS.has(fiber.tag)) continue
+      seen.add(fiber)
+      if (previous.has(fiber) || !(fiber.flags & PERFORMED_WORK)) continue
+      const type = fiber.type as { name?: string; displayName?: string; type?: { name?: string } } | undefined
+      renders.push({ name: type?.displayName ?? type?.name ?? type?.type?.name ?? '?', props: fiber.memoizedProps })
+    }
+    previous = seen
+  }
+  t.after(() => {
+    recordCommit = undefined
+  })
+  return renders
+}
+
 registerHooks({
   load(url, context, nextLoad) {
     if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
@@ -94,7 +150,8 @@ async function renderApp(t: TestContext) {
       disconnect() {}
     },
     CSS: { escape: (value: string) => value.replaceAll('"', '\\"') },
-    IS_REACT_ACT_ENVIRONMENT: true
+    IS_REACT_ACT_ENVIRONMENT: true,
+    __REACT_DEVTOOLS_GLOBAL_HOOK__: renderHook
   }
   const previous = new Map<string, PropertyDescriptor | undefined>()
   for (const [name, value] of Object.entries(globals)) {
@@ -368,6 +425,76 @@ test('children launched after the Session opened join its list, and their carrie
   )
 })
 
+test("a child's progress renders its own line, not settled Turns or the closed popover", async (t) => {
+  // Gemini round 3, 1.5: progress ticks while a child outlives its Turn.
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({ backgroundTaskSessions: ['ticks'] })
+  const session = engine.addSession('ticks', {
+    turns: 3,
+    status: 'working',
+    summary: { workspace: '/projects/ticks', provider: 'Claude' }
+  })
+  const turn = engine.latestTurn(session.id)!
+  const running = historyItem(session.id, turn.id, 'bg', 1, {
+    kind: 'subagent',
+    completed: false,
+    subagent: subagent({ title: 'Explore', state: 'running', background: true })
+  })
+  engine.items.set(turn.id, [running])
+  const carrier: BackgroundTask = {
+    id: 'carrier',
+    turnId: turn.id,
+    itemId: 'bg',
+    kind: 'agent',
+    label: 'Explore',
+    startedAtMs: Date.now() - 1000,
+    state: { kind: 'running' },
+    outputRevision: 'running',
+    outputWhileRunning: true
+  }
+  engine.handlers.set('read_background_tasks', ({ sessionId }) => ({
+    epoch: engine.snapshot.epoch,
+    sequence: engine.snapshot.sequence,
+    sessionId,
+    tasks: sessionId === session.id ? [carrier] : []
+  }))
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(session.id)
+    await settle()
+  })
+  // Recording from an earlier commit tells a fiber that rendered from one React kept as it was.
+  const renders = recordRenders(t)
+  await ui.act(async () => {
+    engine.changeTurn({ ...engine.latestTurn(session.id)!, status: 'completed', settledAtMs: Date.now() })
+    await settle()
+  })
+  const settledTurns = [`${session.id}-t1`, `${session.id}-t2`]
+  for (const id of settledTurns) assert.ok(ui.container.querySelector(`[data-turn-id="${id}"]`), `${id} shows`)
+  renders.length = 0
+  for (const progress of ['Reading a.rs', 'Reading b.rs']) {
+    await ui.act(async () => {
+      const item = { ...running, subagent: { ...running.subagent!, progress } }
+      engine.items.set(turn.id, [item])
+      engine.emit({ kind: 'itemChanged', sessionId: session.id, item })
+      await settle()
+    })
+  }
+  const line = ui.container.querySelector('[data-slot="child-work-row"][data-child-id="bg"]')!
+  assert.match(line.textContent!, /Reading b\.rs/, "the child's line shows its progress")
+  const named = (name: string) => renders.filter((entry) => entry.name === name)
+  assert.deepEqual(
+    named('KeptSubagents').filter((entry) => settledTurns.includes(entry.props?.turnId as string)),
+    [],
+    'a settled Turn without running children renders nothing for it'
+  )
+  assert.deepEqual(named('SessionInspector'), [], 'nor does the closed Session popover')
+})
+
 test('the Session list reads its older children page by page up to its cap', async (t) => {
   const ui = await renderApp(t)
   const { SessionScreen } = await import('../src/screens/session-screen')
@@ -400,6 +527,61 @@ test('the Session list reads its older children page by page up to its cap', asy
   const counts = ui.document.querySelector('button[aria-label^="Open Subagents"]')!
   assert.equal(counts.getAttribute('aria-label'), 'Open Subagents, 250 done', 'every page was read')
   assert.equal(reads.length, 3, 'one read per page, none repeated')
+})
+
+test('the Session list reads newer children up to its cap too', async (t) => {
+  // Gemini round 3, 4: a list whose newest page always says there is a newer one stops at the cap.
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const session = engine.addSession('growing', { summary: { workspace: '/projects/growing', provider: 'Claude' } })
+  const turn = engine.latestTurn(session.id)!
+  let pages = 0
+  engine.handlers.set('read_session_subagents', ({ sessionId }) => {
+    const start = pages++ * 100
+    const entries = Array.from({ length: 100 }, (_, index) =>
+      historyItem(sessionId!, turn.id, `child-${start + index}`, start + index + 1, {
+        kind: 'subagent',
+        subagent: subagent({ title: `Child ${start + index}`, state: 'completed', endedAtMs: Date.now() })
+      })
+    )
+    return {
+      epoch: engine.snapshot.epoch,
+      sequence: engine.snapshot.sequence,
+      sessionId: sessionId!,
+      parentId: sessionId!,
+      collectionRevision: null,
+      entries,
+      beforeCursor: String(start + 1),
+      afterCursor: String(start + 100),
+      hasOlder: false,
+      hasNewer: true
+    }
+  })
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(session.id)
+    await settle()
+  })
+  for (let round = 0; round < 10; round++) await ui.act(() => settle())
+  assert.equal(pages, 5, 'reads stop once 500 children are resident')
+})
+
+test('a queue held by running subagents names them as subagents', async () => {
+  // Gemini round 3, 1.6: a subagent's carrier holds the queue, and is no background task.
+  const { backgroundTasksHoldReason } = await import('../src/components/composer/queue-wording')
+  const child = (label: string) => ({ label, subagent: true })
+  assert.equal(
+    backgroundTasksHoldReason([child('Ping'), child('Pong')]),
+    '2 subagents are still running. This sends when they end.'
+  )
+  assert.equal(
+    backgroundTasksHoldReason([{ label: 'npm run dev', subagent: false }, child('Ping')]),
+    '1 background task and 1 subagent are still running. This sends when they end.'
+  )
 })
 
 test("a child's question names the child on its card and its line", async () => {
@@ -461,7 +643,11 @@ test('an agent task the provider never linked to its child is still no backgroun
     outputRevision: id,
     outputWhileRunning: true
   })
-  const tasks = [task('carrier', { kind: 'running' })]
+  // An earlier child's carrier that ended unlinked ends on no line of its own either.
+  const tasks = [
+    task('carrier', { kind: 'running' }),
+    task('ended-carrier', { kind: 'ended', reason: 'exited', exitCode: 0, atMs: Date.now() })
+  ]
   engine.handlers.set('read_background_tasks', ({ sessionId }) => ({
     epoch: engine.snapshot.epoch,
     sequence: engine.snapshot.sequence,
@@ -480,10 +666,21 @@ test('an agent task the provider never linked to its child is still no backgroun
     await settle()
   })
   assert.ok(ui.container.querySelector('[data-slot="child-work-row"][data-child-id="pong"]'), 'the child shows')
-  assert.equal(ui.container.querySelector('[data-slot="background-task-row"]'), null, 'its task is no row')
+  // Shown elements are compared by their text: a failing comparison of a DOM node would print
+  // the whole window.
+  const shown = (selector: string) => ui.container.querySelector(selector)?.outerHTML ?? null
+  assert.equal(shown('[data-slot="background-task-row"]'), null, 'its task is no row')
   assert.equal(
-    ui.container.querySelector('button[aria-label*="background task"]'),
+    shown('button[aria-label*="background task"]'),
     null,
     'the popover trigger counts no background task'
   )
+  assert.equal(shown('[data-slot="background-task-end-line"]'), null, 'nor an end line')
+  await ui.act(async () => {
+    ui.container.querySelector<HTMLElement>('button[aria-label^="Session details"]')!.click()
+    await settle()
+  })
+  const inspector = ui.document.querySelector('[role="dialog"][aria-label="Session details"]')!
+  assert.ok(inspector, 'the popover opens')
+  assert.doesNotMatch(inspector.textContent!, /Background tasks|ended/, 'and lists neither carrier as a task')
 })

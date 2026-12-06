@@ -109,7 +109,7 @@ export function OpenSessionDock({
                     backgroundTasks
                       .readSession(selected)
                       .tasks.filter((task) => task.state.kind === 'running')
-                      .map((task) => task.label)
+                      .map((task) => ({ label: task.label, subagent: task.kind === 'agent' }))
                   ),
                   onStopTasksAndSend: () =>
                     controller.workAction(() => backgroundTasks.stopAllTasks(selected, controller.commandId()))
