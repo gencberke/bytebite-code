@@ -11,6 +11,7 @@ import { passiveStartup } from './durable-history.mjs'
 import { hostPid } from './app-quit.mjs'
 import { hostWindow, pageWindow } from './window-visibility.mjs'
 import { notificationRecord, turnOnNotifications } from './notifications.mjs'
+import { sendWithSkill } from './slash-menu.mjs'
 
 // Must match the scripted peer's STREAMED_CHUNKS, REPORTED_FAILURE and SILENT_EXIT_CODE.
 const STREAMED_CHUNKS = ['Codex peer is working.', ' Second streamed chunk.', ' Third streamed chunk.']
@@ -40,7 +41,8 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     'C7-window-close',
     'C7-window-close-confirm',
     'C8-notify-completed',
-    'C8-notify-approval'
+    'C8-notify-approval',
+    'C9-skill'
   ].map((id) => ({ id, status: 'unverified' }))
   if (only && !results.some((r) => r.id === only)) throw new Error(`Unknown Codex native case: ${only}`)
   const failures = []
@@ -825,6 +827,29 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.capture('clicked')
     app.result.assertions.push(
       'An approval that arrived while the window was closed recorded one Approval needed notification with the Session title, not the command; a click on it showed the window on that Session with the Request still waiting, removed the notification and cleared the badge'
+    )
+  })
+  // GEN-75: the scripted peer lists one repo Skill for the workspace (`skills/list`); chosen from
+  // the menu, it reaches Codex as its own `skill` input item with the listed path, before the text.
+  await scenario('C9-skill', 'ordinary', async (app) => {
+    await app.setup()
+    await sendWithSkill(app, 'fixture-review', 'focus on errors', 'skill')
+    const journal = await peerJournal(app)
+    const listed = journal.filter((r) => r.stage === 'received' && r.value.method === 'skills/list')
+    assert.equal(listed.length, 1, 'the list was read once for the menu, not per key')
+    assert.deepEqual(listed[0].value.params.cwds, [app.workspace])
+    const started = journal.find((r) => r.stage === 'received' && r.value.method === 'turn/start')
+    assert.deepEqual(started.value.params.input.slice(0, 2), [
+      {
+        type: 'skill',
+        name: 'fixture-review',
+        path: `${app.workspace}/.agents/skills/fixture-review/SKILL.md`
+      },
+      { type: 'text', text: 'focus on errors', text_elements: [] }
+    ])
+    await app.terminal('completed')
+    app.result.assertions.push(
+      'Typing /fixture-review listed the Skill Codex reported for the workspace; Enter turned it into a pill, the sent Turn carried it as a skill input item with its path before the text, and the list was read once'
     )
   })
   if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)

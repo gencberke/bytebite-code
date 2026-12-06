@@ -4,11 +4,13 @@ import { join } from 'node:path'
 import { AntigravityApp, LIVE_MODEL } from './antigravity-app.mjs'
 import { alive, exists, until } from './codex-app.mjs'
 import { inspect } from './durable-history.mjs'
+import { sendWithSkill, slashRows, writeProjectSkill } from './slash-menu.mjs'
 
 // Scripted cases name the Antigravity peer scenario they run against.
 const scripted = {
   AG1: 'approval',
-  AG2: 'question'
+  AG2: 'question',
+  'AG3-skill': 'text'
 }
 // Live cases run the installed `agy` with the owner-approved model. The question
 // case is last: whether the model asks through its question tool is its choice.
@@ -94,6 +96,22 @@ async function stop(app) {
 }
 
 const cases = {
+  // GEN-75: a conversation opened without a prompt reads Antigravity's list before the first
+  // Turn; its project Skill is offered without Antigravity's own `plan`, and is sent as `/name`.
+  async 'AG3-skill'(app) {
+    await writeProjectSkill(app.workspace, '.agents/skills')
+    const tokens = await slashRows(app, '/', '/fixture-review')
+    assert.ok(!tokens.includes('/plan'), "Antigravity's plan entry is hidden")
+    await app.browser.keys('Escape')
+    await sendWithSkill(app, 'fixture-review', 'focus on errors', 'antigravity-skill')
+    await app.terminal('completed')
+    const wire = await app.records()
+    assert.equal(sent(wire, 'session/new').length, 2, 'one listing conversation and the Session')
+    const [prompt] = sent(wire, 'session/prompt')
+    assert.deepEqual(prompt.message.params.prompt, [{ type: 'text', text: '/fixture-review focus on errors' }])
+    assert.equal(await exists(join(app.control, 'violation')), false, 'the peer saw no protocol violation')
+    return "The menu listed Antigravity's project Skill without its plan entry before any Turn; the chosen Skill reached Antigravity as /fixture-review before the text"
+  },
   async AG1(app) {
     await app.send('Write hello.txt.')
     const card = await app.approval()

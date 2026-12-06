@@ -5,6 +5,7 @@ import { installedClaudeBackgroundContinuation } from './background-tasks.mjs'
 import { ClaudeApp } from './claude-app.mjs'
 import { showModelList, until, alive, showChanges, modelPickerSelector } from './codex-app.mjs'
 import { inspect, captureStore } from './durable-history.mjs'
+import { sendWithSkill, slashRows, writeProjectSkill } from './slash-menu.mjs'
 
 const exists = (path) =>
   access(path).then(
@@ -102,7 +103,8 @@ const scripted = {
   CS7: 'approval',
   CS8: 'descendant',
   CS9: 'approval-cancel',
-  'CS10-background-continuation': 'text'
+  'CS10-background-continuation': 'text',
+  'CS11-skill': 'text'
 }
 
 export async function runClaudeAcceptance({ service, binary, run, only, live }) {
@@ -116,7 +118,33 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
     try {
       await app.run(async () => {
         await app.setup()
-        if (id === 'CS10-background-continuation') {
+        if (id === 'CS11-skill') {
+          // GEN-75: Claude's own list, with its project Skill folder marking a Skill, without the
+          // names the composer already controls; the Skill starts the message's last text block.
+          await writeProjectSkill(app.workspace, '.claude/skills')
+          const tokens = await slashRows(app, '/', '/fixture-review')
+          assert.ok(tokens.includes('/context'), 'a built-in command is offered at the draft start')
+          assert.ok(!tokens.includes('/model'), 'a name the model picker controls is hidden')
+          await app.capture('claude-menu')
+          // Typed by hand, a hidden name is refused at Send and the draft stays.
+          await app.browser.keys('Escape')
+          await app.browser.$('textarea[aria-label="Message"]').setValue('/model haiku')
+          await app.browser.$('button[aria-label="Send"]').click()
+          await until(
+            async () =>
+              (await app.browser.$('body').getText()).includes("Choose the model in the composer's model picker."),
+            'the hidden command is refused with the control to use'
+          )
+          assert.equal(await app.browser.$('textarea[aria-label="Message"]').getValue(), '/model haiku')
+          assert.equal((await userMessages(app)).length, 0, 'nothing reached Claude')
+          await sendWithSkill(app, 'fixture-review', 'focus on errors', 'claude-skill')
+          await app.terminal('completed')
+          const [sent] = await userMessages(app)
+          assert.deepEqual(sent.message.message.content, [{ type: 'text', text: '/fixture-review focus on errors' }])
+          app.result.assertions.push(
+            "The menu listed Claude's project Skill and built-in command without /model; /model typed by hand was refused at Send with the picker named and the draft kept; the chosen Skill reached Claude as the last text block /fixture-review focus on errors"
+          )
+        } else if (id === 'CS10-background-continuation') {
           for (const gate of ['background-tasks', 'wake-background', 'wake-approval']) await app.gate(gate)
           await app.send('Start the fixture background command.')
           await app.terminal('completed')
