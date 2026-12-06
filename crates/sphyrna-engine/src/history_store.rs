@@ -161,9 +161,7 @@ fn migrate_subagents(tx: &Transaction<'_>) -> Result<(), String> {
         "CREATE INDEX IF NOT EXISTS paging_items_child
            ON paging_items(session_id,child_item_id,position) WHERE child_item_id IS NOT NULL;
          CREATE INDEX IF NOT EXISTS paging_items_subagents
-           ON paging_items(session_id,position) WHERE kind='\"subagent\"';
-         CREATE INDEX IF NOT EXISTS paging_items_own
-           ON paging_items(session_id,turn_id,position) WHERE child_item_id IS NULL;",
+           ON paging_items(session_id,position) WHERE kind='\"subagent\"';",
     )
     .map_err(|error| error.to_string())?;
     tx.pragma_update(None, "user_version", CURRENT_SCHEMA)
@@ -425,10 +423,14 @@ impl HistoryStore {
         }
         // Existing stores have no changes field. Index only pending measurements
         // so startup can resolve orphaned captures without paging settled history.
+        // A Turn's own Items page apart from its children's work; a schema 14 store written
+        // before this index existed gets it here too (GEN-68).
         connection
             .execute_batch(
                 "CREATE INDEX IF NOT EXISTS paging_turn_changes_pending ON paging_turns(id)
-             WHERE json_valid(header) AND json_extract(header,'$.changes.status')='pending'",
+             WHERE json_valid(header) AND json_extract(header,'$.changes.status')='pending';
+             CREATE INDEX IF NOT EXISTS paging_items_own
+               ON paging_items(session_id,turn_id,position) WHERE child_item_id IS NULL;",
             )
             .map_err(|error| error.to_string())?;
         // Unsent drafts are scoped to an application run. Queued and

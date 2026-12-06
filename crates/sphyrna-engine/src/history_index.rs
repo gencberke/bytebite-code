@@ -587,20 +587,31 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
     Ok(())
 }
 
+/// A saved Item's kind, completion, Turn, position, Session, changes revision and child.
+type SavedItemRow = (
+    String,
+    bool,
+    String,
+    u32,
+    String,
+    Option<String>,
+    Option<String>,
+);
+
 fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
     let session = &item.session_id;
     let owner = &item.id;
-    let existing: Option<(String, bool, String, u32, String, Option<String>)> = tx
+    let existing: Option<SavedItemRow> = tx
         .query_row(
-            "SELECT kind,completed,turn_id,position,session_id,changes_revision FROM paging_items WHERE id=?1",
+            "SELECT kind,completed,turn_id,position,session_id,changes_revision,child_item_id FROM paging_items WHERE id=?1",
             [owner],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
         )
         .optional()
         .map_err(|e| e.to_string())?;
     if existing
         .as_ref()
-        .is_some_and(|(_, _, turn, position, previous_session, _)| {
+        .is_some_and(|(_, _, turn, position, previous_session, _, _)| {
             turn != &item.turn_id || *position != item.position || previous_session != session
         })
     {
@@ -608,7 +619,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
     }
     let previous_revision = existing
         .as_ref()
-        .and_then(|(_, _, _, _, _, revision)| revision.clone());
+        .and_then(|(_, _, _, _, _, revision, _)| revision.clone());
     let (work, changes_revision) = if let Some(work) = &item.work {
         let change_count = count(work.changes.len())?;
         let previous_count: i64 = tx
@@ -698,12 +709,14 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
     ).map_err(|e| e.to_string())?;
     // A Turn's counts describe its own collections, which hold no child's work (GEN-68).
     let own = i64::from(item.child_item_id.is_none());
+    // The saved row is uncounted by what it was, not by what replaces it.
     let (old_items, old_notices, old_unfinished) = existing
-        .map(|(kind, completed, _, _, _, _)| {
+        .map(|(kind, completed, _, _, _, _, child)| {
+            let was_own = i64::from(child.is_none());
             (
-                own,
-                own * i64::from(kind == "\"notice\""),
-                own * i64::from(!completed),
+                was_own,
+                was_own * i64::from(kind == "\"notice\""),
+                was_own * i64::from(!completed),
             )
         })
         .unwrap_or((0, 0, 0));

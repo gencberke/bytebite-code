@@ -1505,6 +1505,11 @@ impl Engine {
                 let store = state.store.as_ref().ok_or("History is unavailable")?;
                 for update in &changes {
                     let affected = match update {
+                        // A child's work is in none of its parent Turn's overview fields, so it
+                        // never rebuilds or rebroadcasts that Turn (GEN-68).
+                        EntityUpdate::ItemChanged { item, .. } if item.child_item_id.is_some() => {
+                            None
+                        }
                         EntityUpdate::ItemChanged { session_id, item } => {
                             let previous: Option<(String,bool)> = store.connection.query_row(
                                 "SELECT kind,completed FROM paging_items WHERE session_id=?1 AND id=?2",

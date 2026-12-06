@@ -837,7 +837,21 @@ fn schema_thirteen_stores_migrate_and_are_fenced_from_older_readers() {
         .unwrap()
         .to_string();
     assert_eq!(linked, [("\"tool\"".to_string(), entry)]);
+    let own_index = |db: &Connection| -> bool {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name='paging_items_own')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    assert!(own_index(&db));
     drop(engine);
+    // A schema 14 store written before the index existed gets it on open (Gemini round 3, 1.4).
+    db.execute_batch("DROP INDEX paging_items_own").unwrap();
+    drop(db);
+    drop(reopen(&dir));
+    assert!(own_index(&Connection::open(&path).unwrap()));
 }
 
 #[test]
@@ -1065,7 +1079,7 @@ fn a_background_childs_own_child_joins_its_parents_turn_between_and_after_turns(
 /// Gemini round 2, 2.2: a background child streaming after the next Turn started reaches its
 /// own Turn without rebuilding that Turn from history on every delta. Once the child's message
 /// exists, the Turn's saved record (here its runtime mode text, gone) is never read again
-/// for the stream, so it cannot fault the engine.
+/// for the stream, nor when the child's message is saved, so it cannot fault the engine.
 #[test]
 fn a_background_childs_stream_never_rebuilds_its_settled_turn() {
     let (dir, engine, session, first) = live_engine_fixture();
@@ -1120,6 +1134,38 @@ fn a_background_childs_stream_never_rebuilds_its_settled_turn() {
             .any(|item| item.turn_id == first && item.text == "Reading the reader"),
         "the child's stream reached its own Turn"
     );
+    drop(state);
+    // A saved child Item is in none of the settled Turn's overview fields either
+    // (Gemini round 3, 5.1).
+    engine.ingest_subagent(
+        &session,
+        Some("turn-next"),
+        None,
+        child(
+            "bg",
+            ProviderEvent::ItemUpdated {
+                completed: true,
+                reference: "say-1".into(),
+                item_kind: ItemKind::AssistantMessage,
+                text: "Reading the reader".into(),
+                work: None,
+            },
+        ),
+    );
+    let storage = engine.subscribe().snapshot.storage.unwrap();
+    assert!(
+        storage.error.is_none(),
+        "the saved child Item faulted the engine: {storage:?}"
+    );
+    let saved: bool = Connection::open(dir.path().join("history.sqlite3"))
+        .unwrap()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM paging_items WHERE turn_id=?1 AND child_item_id IS NOT NULL AND completed=1)",
+            [&first],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(saved, "the child's message is saved under its own Turn");
 }
 
 /// Gemini round 2, 2.6: usage reported after a child settled is its final count and is saved,
