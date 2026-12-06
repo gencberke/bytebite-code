@@ -18,23 +18,25 @@ const worktreeWithoutCheckout = {
 
 /**
  * The Workspace row: a Session in a worktree shows the worktree's folder name with its mark
- * (GEN-74). Without a checkout it says why: the worktree is being made, was not made, or is gone
- * or unreadable; never "No Git".
+ * (GEN-74). Until the worktree is ready, or without a checkout, it says why instead of a branch:
+ * the worktree is being made, was not made, or is gone or unreadable; never "No Git". A checkout
+ * Git left in a worktree that is not ready yet is not the Session's to show or switch.
  */
 function workspaceView(
   summary: SessionSummary,
   checkout: WorkspaceCheckout | undefined
 ): SessionInspectorView['workspace'] {
   const path = summary.workspace
-  const git = checkout ? { branch: checkout.label } : ('none' as const)
   const worktree = summary.worktree
+  const shown = worktree && worktree.state !== 'ready' ? undefined : checkout
+  const git = shown ? { branch: shown.label } : ('none' as const)
   if (!worktree) return { name: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path, path, git }
   return {
     name: worktree.name,
     path,
     git,
     worktree: true,
-    ...(checkout ? {} : { unavailable: worktreeWithoutCheckout[worktree.state] })
+    ...(shown ? {} : { unavailable: worktreeWithoutCheckout[worktree.state] })
   }
 }
 

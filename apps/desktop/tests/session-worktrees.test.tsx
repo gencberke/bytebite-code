@@ -501,6 +501,9 @@ test('Session details say a worktree is being created or was not created, never 
       status: 'working',
       summary: { title: 'Review payments', projectId: project.id, workspace: worktree.path, worktree: creating }
     })
+    // Git has already put a checkout in the folder, but the binding is not ready: no branch to show
+    // or switch until the engine says the worktree is the Session's.
+    engine.controls.set('wt', { checkout: { label: 'bytebite/3f9a2c1d', isWorktree: true, detached: false } })
     engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
   })
   const { app, engine, document } = screen
@@ -516,7 +519,7 @@ test('Session details say a worktree is being created or was not created, never 
     }
     const whileCreating = await details()
     assert.match(whileCreating, /Creating worktree…/)
-    assert.doesNotMatch(whileCreating, /No Git/)
+    assert.doesNotMatch(whileCreating, /No Git|bytebite\/3f9a2c1d/)
 
     // Creation failed: the binding is `notCreated` until the next message makes it again.
     const failed = { ...engine.snapshot.sessions[0]!, worktree: { ...worktree, state: 'notCreated' as const } }
@@ -524,7 +527,7 @@ test('Session details say a worktree is being created or was not created, never 
     await screen.act(() => engine.emit({ kind: 'sessionChanged', session: failed }))
     const afterFailure = await details()
     assert.match(afterFailure, /Worktree not created/)
-    assert.doesNotMatch(afterFailure, /No Git/)
+    assert.doesNotMatch(afterFailure, /No Git|bytebite\/3f9a2c1d/)
   } finally {
     await screen.close()
   }
