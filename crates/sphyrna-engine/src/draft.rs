@@ -115,12 +115,14 @@ impl Engine {
         let path = reads.directory(&workspace);
         // The workspace choice survives a provider change.
         let workspace_choice = previous.and_then(|s| s.workspace_choice.clone());
+        let launch_workspace = previous.and_then(|s| s.launch_workspace.clone());
         let checkout = reads.checkout(&workspace);
         let mut draft = DraftState {
             work_mode_revision: id(),
             work_modes: None,
             checkout,
             workspace_choice,
+            launch_workspace,
             provider_instance: instance.clone(),
             project_id,
             workspace,
@@ -220,6 +222,7 @@ impl Engine {
             draft.work_mode_revision = id();
             // Another Project or folder starts again from its checkout (GEN-74).
             draft.workspace_choice = None;
+            draft.launch_workspace = None;
         }
         draft.project_id = project_id;
         draft.workspace = workspace;
@@ -337,6 +340,7 @@ impl Engine {
         draft.project_id = project_id;
         draft.checkout = None;
         draft.workspace_choice = None;
+        draft.launch_workspace = None;
         draft.checking = false;
         draft.availability = None;
         draft.selection = None;

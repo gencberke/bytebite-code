@@ -1405,6 +1405,11 @@ pub struct DraftState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub workspace_choice: Option<WorkspaceChoice>,
+    /// The folder the first message works in when it is not `workspace`:
+    /// inside the chosen existing worktree. The slash menu lists its Skills.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub launch_workspace: Option<String>,
     pub provider_instance: String,
     pub project_id: Option<String>,
     pub workspace: String,

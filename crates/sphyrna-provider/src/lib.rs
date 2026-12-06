@@ -254,7 +254,8 @@ pub trait Provider: Send + Sync + 'static {
     }
     /// Refuse a message before it is accepted, with the sentence to show; the
     /// draft stays. Claude Code refuses its hidden commands typed by hand.
-    fn message_refusal(&self, _text: &str) -> Option<String> {
+    /// `only_text`: the message has neither attachments nor Skills.
+    fn message_refusal(&self, _text: &str, _only_text: bool) -> Option<String> {
         None
     }
     /// Where this instance's provider keeps native session history on this

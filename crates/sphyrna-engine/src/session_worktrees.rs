@@ -917,6 +917,7 @@ impl Engine {
         match &choice {
             WorkspaceChoice::Checkout => {
                 draft.workspace_choice = None;
+                draft.launch_workspace = None;
                 draft.checkout = project_checkout().or(draft.checkout.take());
             }
             WorkspaceChoice::NewWorktree { base } => {
@@ -929,6 +930,7 @@ impl Engine {
                     return;
                 }
                 draft.workspace_choice = Some(choice.clone());
+                draft.launch_workspace = None;
             }
             WorkspaceChoice::ExistingWorktree { .. } => {
                 match reads.launch_checkout(Path::new(&draft.workspace), &choice) {
@@ -938,7 +940,12 @@ impl Engine {
                         receipt.error = Some(UNFINISHED.into());
                         return;
                     }
-                    Ok(Some(LaunchCheckout::Existing { .. })) => {}
+                    Ok(Some(LaunchCheckout::Existing {
+                        session_workspace, ..
+                    })) => {
+                        draft.launch_workspace =
+                            Some(session_workspace.to_string_lossy().into_owned());
+                    }
                     Ok(_) => {
                         receipt.error = Some(UNAVAILABLE.into());
                         return;

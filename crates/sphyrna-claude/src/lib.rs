@@ -490,7 +490,7 @@ impl Provider for ClaudeProvider {
     ) -> Result<Vec<sphyrna_contracts::ProviderCommand>, String> {
         self.command_catalog(workspace, registry).await
     }
-    fn message_refusal(&self, text: &str) -> Option<String> {
+    fn message_refusal(&self, text: &str, _only_text: bool) -> Option<String> {
         command_catalog::refusal(text)
     }
     fn reads_usage_limits(&self) -> bool {

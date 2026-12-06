@@ -121,9 +121,10 @@ impl Provider for Peer {
         }
         Ok(listed)
     }
-    fn message_refusal(&self, text: &str) -> Option<String> {
-        text.trim_start()
-            .starts_with("/model")
+    /// Like Codex's operations, a command is read only from a message that
+    /// is text alone.
+    fn message_refusal(&self, text: &str, only_text: bool) -> Option<String> {
+        (only_text && text.trim_start().starts_with("/model"))
             .then(|| "Choose the model in the composer's model picker.".into())
     }
     async fn open_runtime(
@@ -295,6 +296,20 @@ async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path(
         missing.error.as_deref(),
         Some("ship is no longer available in Codex.")
     );
+    // With a Skill the text is not read as a command.
+    let with_skill = engine.dispatch(Command::SubmitAttachedMessage {
+        command_id: "with-skill".into(),
+        target: AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
+        text: "/model opus".into(),
+        attachment_ids: vec![],
+        skills: Some(vec![selection(&instance, &folder_name, "ship")]),
+    });
+    assert_eq!(
+        with_skill.error.as_deref(),
+        Some("ship is no longer available in Codex.")
+    );
     assert!(peer.requests.lock().unwrap().is_empty());
 
     // A Skill chosen in another folder never resolves against this folder's
@@ -373,7 +388,7 @@ async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path(
             .clone(),
         text: "/model opus".into(),
         attachment_ids: vec![],
-        skills: None,
+        skills: Some(vec![]),
     });
     assert_eq!(
         hidden_edit.error.as_deref(),
@@ -763,22 +778,6 @@ async fn a_first_message_in_an_existing_worktree_sends_that_folders_skill() {
     .await;
     let draft = engine.subscribe().snapshot.draft.unwrap();
     let instance = draft.provider_instance.clone();
-    let project_folder = draft.workspace.clone();
-    // The menu lists the project folder's Skill.
-    assert!(
-        engine
-            .dispatch(Command::ReadCommandCatalog {
-                command_id: "show".into(),
-                provider_instance: instance.clone(),
-                workspace: project_folder.clone(),
-                force: false,
-            })
-            .accepted
-    );
-    until("the project catalog", || {
-        catalog_state(&engine).is_some_and(|(state, _, _)| state == CommandCatalogState::Ready)
-    })
-    .await;
     let chosen = engine.dispatch(Command::ChooseDraftWorkspace {
         command_id: "choose".into(),
         choice: sphyrna_contracts::WorkspaceChoice::ExistingWorktree {
@@ -787,6 +786,18 @@ async fn a_first_message_in_an_existing_worktree_sends_that_folders_skill() {
         expected_draft_revision: draft.work_mode_revision.clone(),
     });
     assert!(chosen.accepted, "{chosen:?}");
+    // The draft names the worktree's folder, whose list the menu shows.
+    let linked_folder = linked.to_string_lossy().into_owned();
+    assert_eq!(
+        engine
+            .subscribe()
+            .snapshot
+            .draft
+            .unwrap()
+            .launch_workspace
+            .as_deref(),
+        Some(linked_folder.as_str())
+    );
     let send = |id: &str| {
         engine.dispatch(Command::SubmitAttachedMessage {
             command_id: id.into(),
@@ -795,16 +806,16 @@ async fn a_first_message_in_an_existing_worktree_sends_that_folders_skill() {
             },
             text: "Review here".into(),
             attachment_ids: vec![],
-            skills: Some(vec![selection(&instance, &project_folder, "review")]),
+            skills: Some(vec![selection(&instance, &linked_folder, "review")]),
         })
     };
-    // The Turn runs in the worktree, so its folder's list is read first.
+    // After a restart neither list is known: one Send reads the worktree's,
+    // and no other.
     let first = send("first");
     assert_eq!(
         first.error.as_deref(),
         Some("Reading Codex's Skills. Send again in a moment.")
     );
-    let linked_folder = linked.to_string_lossy().into_owned();
     until("the worktree catalog", || {
         engine
             .subscribe()
@@ -818,6 +829,11 @@ async fn a_first_message_in_an_existing_worktree_sends_that_folders_skill() {
     .await;
     let again = send("again");
     assert!(again.accepted, "{:?}", again.error);
+    assert_eq!(
+        peer.reads.load(SeqCst),
+        1,
+        "only the worktree's list was read"
+    );
     until("the first Turn", || {
         !peer.requests.lock().unwrap().is_empty()
     })

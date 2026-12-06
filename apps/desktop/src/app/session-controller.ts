@@ -258,7 +258,7 @@ export class SessionController {
           this.composer.keepSkillsOf(
             { kind: 'draft', id: 'new' },
             snapshot.draft.providerInstance,
-            snapshot.draft.workspace
+            snapshot.draft.launchWorkspace ?? snapshot.draft.workspace
           )
         this.update({
           snapshot,

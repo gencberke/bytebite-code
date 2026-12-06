@@ -856,6 +856,7 @@ impl Engine {
                 .map(|c| c.default_modes),
             checkout: draft::checkout_for(&workspace_text),
             workspace_choice: None,
+            launch_workspace: None,
             provider_instance: providers.primary_id().to_string(),
             project_id: None,
             workspace: workspace_text,
@@ -2399,6 +2400,7 @@ impl Engine {
                         }
                         // The removed Project's checkout and worktree choice go with it.
                         draft.workspace_choice = None;
+                        draft.launch_workspace = None;
                         draft.checkout = None;
                         draft.work_mode_revision = id();
                         draft.checking = false;

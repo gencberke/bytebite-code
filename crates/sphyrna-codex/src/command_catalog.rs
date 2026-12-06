@@ -115,15 +115,21 @@ const OPERATIONS: &[(&str, &str)] = &[
 
 /// The refusal for a message that starts with a Codex operation not built
 /// yet, so it never reaches the model as literal text.
+/// The refusal for a message that is one of the operations: exactly
+/// `/compact`, or `/feedback` with an optional description. Any other text,
+/// `/compact` followed by more included, goes to Codex as text.
 pub(crate) fn refusal(text: &str) -> Option<String> {
-    let name = text
-        .trim_start()
-        .strip_prefix('/')?
-        .split_whitespace()
-        .next()?;
+    let text = text.trim();
+    let mut words = text.strip_prefix('/')?.split_whitespace();
+    let name = words.next()?;
+    let operation = match name {
+        "compact" if words.next().is_none() => "compact",
+        "feedback" => "feedback",
+        _ => return None,
+    };
     OPERATIONS
         .iter()
-        .find(|(operation, _)| *operation == name)
+        .find(|(known, _)| *known == operation)
         .map(|(_, sentence)| (*sentence).to_owned())
 }
 
@@ -170,6 +176,7 @@ mod tests {
                 .contains("/feedback")
         );
         assert_eq!(refusal("/review"), None);
+        assert_eq!(refusal("/compact the summary table in README.md"), None);
         assert_eq!(refusal("please /compact"), None);
     }
 

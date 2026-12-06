@@ -52,10 +52,12 @@ impl Engine {
 
 impl Engine {
     /// A first message that works in an existing worktree sends the Skills the
-    /// worktree's folder lists, under the names chosen from the project's
-    /// folder: the Turn runs there, so a Skill's path must point there. A new
-    /// worktree does not exist before Send; it is made from the project's
-    /// repository, whose folder resolved the Skills.
+    /// worktree's folder lists: the Turn runs there, so a Skill's path must
+    /// point there. The draft's launch folder already resolved them; Skills
+    /// chosen elsewhere (a worktree that moved since it was chosen) resolve
+    /// by name in the folder the Turn really runs in. A new worktree does not
+    /// exist before Send; it is made from the project's repository, whose
+    /// folder resolved the Skills.
     pub(super) fn skills_in_launch_folder(
         &self,
         state: &mut State,
@@ -67,10 +69,10 @@ impl Engine {
         let reused = target.binding.as_ref().is_some_and(|binding| {
             binding.provenance == sphyrna_contracts::WorktreeProvenance::Reused
         });
-        if skills.is_empty() || !reused {
+        let folder = target.session_workspace.as_str();
+        if skills.is_empty() || !reused || skills.iter().all(|skill| skill.workspace == folder) {
             return Ok(skills);
         }
-        let folder = target.session_workspace.as_str();
         let chosen: Vec<SkillSelection> = skills
             .into_iter()
             .map(|skill| SkillSelection {
@@ -104,6 +106,12 @@ enum Checked {
 }
 
 fn check(state: &State, command: &Command, operation: &Command) -> Result<Checked, String> {
+    let mut attached = match command {
+        Command::SubmitAttachedMessage { attachment_ids, .. }
+        | Command::EditQueuedMessage { attachment_ids, .. } => !attachment_ids.is_empty(),
+        _ => false,
+    };
+    let mut kept_skills = false;
     let mut requested = match command {
         Command::SubmitAttachedMessage { skills, .. }
         | Command::SteerTurn { skills, .. }
@@ -170,6 +178,10 @@ fn check(state: &State, command: &Command, operation: &Command) -> Result<Checke
                 return Ok(Checked::Ready(Vec::new()));
             };
             requested = entry.skills.clone().unwrap_or_default();
+            attached = entry
+                .attachments
+                .as_ref()
+                .is_some_and(|inputs| !inputs.is_empty());
             (
                 session.summary.provider_instance.clone(),
                 session.summary.workspace.clone(),
@@ -179,11 +191,27 @@ fn check(state: &State, command: &Command, operation: &Command) -> Result<Checke
         }
         // An edit replaces a queued message's Skills; they resolve at dispatch.
         Command::EditQueuedMessage {
-            session_id, text, ..
+            session_id,
+            message_id,
+            text,
+            skills,
+            ..
         } => {
             let Some(session) = state.sessions.get(session_id) else {
                 return Ok(Checked::Ready(Vec::new()));
             };
+            // An edit without Skills keeps the message's own.
+            if skills.is_none() {
+                kept_skills = session
+                    .summary
+                    .queue
+                    .entries
+                    .iter()
+                    .find(|entry| entry.id == *message_id)
+                    .is_some_and(|entry| {
+                        entry.skills.as_ref().is_some_and(|kept| !kept.is_empty())
+                    });
+            }
             (
                 session.summary.provider_instance.clone(),
                 session.summary.workspace.clone(),
@@ -195,20 +223,23 @@ fn check(state: &State, command: &Command, operation: &Command) -> Result<Checke
             let Some(draft) = state.draft.as_ref() else {
                 return Ok(Checked::Ready(Vec::new()));
             };
+            // In an existing worktree the Turn runs, and its Skills resolve,
+            // in the worktree's folder.
             (
                 draft.provider_instance.clone(),
-                draft.workspace.clone(),
+                draft
+                    .launch_workspace
+                    .clone()
+                    .unwrap_or_else(|| draft.workspace.clone()),
                 text,
                 true,
             )
         }
         _ => return Ok(Checked::Ready(Vec::new())),
     };
-    if let Some(refusal) = state
-        .providers
-        .adapter(&instance)
-        .and_then(|provider| provider.message_refusal(text))
-    {
+    if let Some(refusal) = state.providers.adapter(&instance).and_then(|provider| {
+        provider.message_refusal(text, !attached && !kept_skills && requested.is_empty())
+    }) {
         return Err(refusal);
     }
     if requested.is_empty() {

@@ -112,7 +112,8 @@ export function ComposerPane({
   const attached = controller.draftAttachments
   // The provider's own commands and Skills for this instance and folder (GEN-75).
   const providerSource = controller.source.providers
-  const workspace = selected ? session?.workspace : setup?.workspace
+  // In an existing worktree, New session lists the worktree folder's own commands and Skills.
+  const workspace = selected ? session?.workspace : (setup?.launchWorkspace ?? setup?.workspace)
   const commandCatalogs = useSyncExternalStore(
     providerSource?.subscribeCommandCatalogs ?? noSubscription,
     providerSource?.readCommandCatalogs ?? noCatalogs

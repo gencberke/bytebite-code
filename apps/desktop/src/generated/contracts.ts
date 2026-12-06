@@ -240,7 +240,12 @@ export type DraftState = { workModeRevision: string, workModes: WorkModes | null
 /**
  * Where the first message works in a Git project; absent means the checkout.
  */
-workspaceChoice?: WorkspaceChoice, providerInstance: string, projectId: string | null, workspace: string, provider: string, checking: boolean, availability: ProviderAvailability | null, selection: ModelSelection | null, error: string | null, runtimeMode: string, };
+workspaceChoice?: WorkspaceChoice, 
+/**
+ * The folder the first message works in when it is not `workspace`:
+ * inside the chosen existing worktree. The slash menu lists its Skills.
+ */
+launchWorkspace?: string, providerInstance: string, projectId: string | null, workspace: string, provider: string, checking: boolean, availability: ProviderAvailability | null, selection: ModelSelection | null, error: string | null, runtimeMode: string, };
 
 export type FileChange = { path: string, change: string, diff: string, };
 
