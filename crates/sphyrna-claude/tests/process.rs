@@ -658,6 +658,13 @@ async fn newer_version_starts_without_confirmation() {
         }
     )));
 }
+/// A child's own event as the parent's events are matched; any other event as it came.
+fn unwrap_child(event: ProviderEvent) -> ProviderEvent {
+    match event {
+        ProviderEvent::Child { event, .. } => *event,
+        event => event,
+    }
+}
 #[tokio::test]
 async fn interleaved_subagent_streams_keep_message_identity() {
     use std::collections::HashMap;
@@ -666,7 +673,8 @@ async fn interleaved_subagent_streams_keep_message_identity() {
     let mut deltas: HashMap<String, String> = HashMap::new();
     let mut completed = HashMap::new();
     loop {
-        match next(&mut events).await {
+        // A child's own stream arrives as its activity (GEN-68), with its own identity.
+        match unwrap_child(next(&mut events).await) {
             ProviderEvent::ItemDelta {
                 reference, text, ..
             } => deltas.entry(reference).or_default().push_str(&text),
@@ -941,7 +949,7 @@ async fn snapshot_only_child_blocks_keep_distinct_identity() {
     let (_controls, mut events, task) = f.start();
     let mut items = HashMap::new();
     loop {
-        match next(&mut events).await {
+        match unwrap_child(next(&mut events).await) {
             ProviderEvent::ItemUpdated {
                 reference,
                 item_kind,

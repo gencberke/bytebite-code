@@ -1013,6 +1013,10 @@ impl Peer {
             }
             Scenario::InterleavedStreams => {
                 const CHILD: &str = "66666666-6666-4666-8666-666666666666";
+                // The child's launching `Agent` call, so its frames are its own (GEN-68).
+                send(
+                    json!({"type":"assistant","uuid":"launch-frame","session_id":self.session,"parent_tool_use_id":null,"message":{"id":"launch-message","role":"assistant","content":[{"type":"tool_use","id":"parent-tool","name":"Agent","input":{"description":"Child","prompt":"Say hello"}}]}}),
+                )?;
                 text_start(&self.session)?;
                 let child = |event: Value| {
                     send(
@@ -1049,6 +1053,10 @@ impl Peer {
                 self.finished = true;
             }
             Scenario::SnapshotOnlyChild => {
+                // The child's launching `Agent` call, so its frames are its own (GEN-68).
+                send(
+                    json!({"type":"assistant","uuid":"launch-frame","session_id":self.session,"parent_tool_use_id":null,"message":{"id":"launch-message","role":"assistant","content":[{"type":"tool_use","id":"parent-tool","name":"Agent","input":{"description":"Child","prompt":"Say hello"}}]}}),
+                )?;
                 for (uuid, kind, text) in [
                     ("child-frame-1", "thinking", "Reason"),
                     ("child-frame-2", "text", "First"),
