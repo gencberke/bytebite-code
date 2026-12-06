@@ -147,8 +147,11 @@ its detail; the app never derives it from a title, a guess or a private file.
   terminal) with its Session, Turn, order and fields, and child activity
   through the existing Item updates with the child's id. Requests carry the
   child's id when they belong to one.
-- Reading history returns a Turn's children and their activity with its other
-  Items, within the same bounded pages ([paged history](paged-history.md)).
+- Reading history returns a Turn's children with its other Items, within the
+  same bounded pages ([paged history](paged-history.md)). A child's own
+  activity is read by the child (`read_subagent_activity`), never in its
+  Turn's pages, and the Session's children across all its Turns, loaded or
+  not, by `read_session_subagents` (GEN-308).
 - Answering a child Request uses the existing answer command; the response
   goes to the provider's original request identity.
 - Stop of the parent addresses the parent's Turn as above. Stop of a
@@ -158,10 +161,10 @@ its detail; the app never derives it from a title, a guess or a private file.
   provider interface; the engine owns ids, order and persistence and depends
   on no adapter, host or UI type.
 
-**What the user sees** ([design](#presentation)): each child is one quiet line
-in the parent's Turn where it was launched, with its title, its latest
-progress or result and its state; it opens in place to the brief, its
-activity, its result and what its provider cannot report. A child's Request
+**What the user sees** ([design](#presentation)): each child is one compact
+line in the parent's Turn where it was launched, with its title and its state;
+it opens in the side panel's Subagents tab to the brief, its activity, its
+result and what its provider cannot report. A child's Request
 appears in the composer's place with the shared card, its title naming the
 child, and the Session counts as waiting for the user. A background child's
 line stays in view under its folded Turn while it runs.
@@ -209,8 +212,9 @@ What the build (GEN-68) does where the rules above leave a choice:
   parent's last completed message.
 - Claude Code: a child's frames between Turns become its activity through the
   runtime's background channel. The background task of a backgrounded child
-  links to the child's entry, so Stop on the line is the background task Stop
-  and the conversation shows the child once.
+  links to the child's entry, so Stop in the child's detail is the background
+  task Stop and the app shows the child once: never as a background task row,
+  end line or popover entry.
 - Codex: a child thread is linked when `spawnAgent` or `subAgentActivity`
   names it, in the turn reader and in the shared host. A child's
   `requestUserInput` and MCP elicitation are refused, as before, because the
@@ -280,6 +284,13 @@ governs appearance; the owner settled the flow on 2026-12-06:
   into that subagent's detail view with a `←` back button to return to the
   list. The Session popover also shows a `Subagents` entry with live counts
   that opens the `Subagents` tab.
+- **Wiring (GEN-308):** `screens/subagent-lines.tsx` maps a Turn's children to
+  lines and keeps a settled Turn's running children below its folded work;
+  `screens/subagents-pane.tsx` maps the Session's children (read once for the
+  Session) to the tab, and only the open child reads its activity, page by
+  page. A running child's elapsed time is its own ticking label; a line, its
+  Turn and the timeline do not render with the clock. A child's question card,
+  its awaiting line and its saved receipt name the child.
 - **Always presented as subagent work:** Even when a provider or backend tracks
   a long-running/detached subagent as a background task, the UI presents it as
   subagent work (never as a generic background task).

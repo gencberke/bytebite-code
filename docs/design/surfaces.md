@@ -77,17 +77,20 @@ the task disclosure. If the Turn is missing, the inspector reports it and
 preserves the current reading position.
 
 
-A provider's own subagent is a child line in the parent's Turn where it was
+A provider's own subagent is one compact line in the parent's Turn where it was
 launched, pending owner review on [GEN-68](https://linear.app/gencberke/issue/GEN-68)
-([spec](../specs/provider-subagents.md)): the working ring while it runs, its
-kind and title, its latest progress, then its state and time; it opens in place
-on a rail to its brief, its work, its result and what its provider does not
-report. A child's approval takes the shared card in the composer's place with
-the child's name in its title. Children launched together share one header
-with their counts, and a child that outlives its Turn stays in view under the
-folded Turn with Stop, as a background task does. Fixtures:
-`session-timeline/child-work`; the alternatives considered are
-`session-timeline/child-work-alternatives`.
+and [GEN-308](https://linear.app/gencberke/issue/GEN-308)
+([spec](../specs/provider-subagents.md)): its provider's mark with a state
+badge, its kind and title, then its state and time. It never opens in place:
+it opens the side panel's single Subagents tab on its detail (brief, work,
+result, what its provider does not report, Stop), with Back to the
+`Active · N` / `Done · N` list. Children launched together share one header
+with their counts; a child that outlives its Turn stays in view under the
+folded Turn as a subagent line, never as a background task. The Session
+popover counts the subagents next to Changes and opens the tab. A child's
+approval or question takes the shared card in the composer's place with the
+child's name. Fixtures: `session-timeline/child-work`, and
+`session-inspector/session-inspector` (`subagents`).
 
 For supported Codex and Claude Code MCP approvals the shared card displays
 the app or connector name and the provider's message. An automatic decline
