@@ -216,3 +216,46 @@ test('the branch picker stays shut while the Session works and says why', async 
     }
   })
 })
+
+test("a new worktree's base list mounts a page of rows too and searches the rest", async (t) => {
+  await withDom(t, async (window) => {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { WorkspacePicker } = await import('../src/components/new-session/workspace-picker')
+    const branches = Array.from({ length: 300 }, (_, index) => `topic/${index}`)
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await React.act(async () =>
+      root.render(
+        <WorkspacePicker
+          git={{ branch: 'main', branches, worktrees: [] }}
+          choice={{ kind: 'new-worktree', baseBranch: 'main' }}
+          onChoiceChange={() => {}}
+          defaultOpen="base-branch"
+        />
+      )
+    )
+    try {
+      const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      assert.equal(options().length, 100, 'only the first rows are mounted')
+      assert.match(options()[0]?.textContent ?? '', /^maincurrent$/, 'the checked-out branch leads')
+      assert.match(
+        window.document.querySelector('[data-slot="command-status"]')?.textContent ?? '',
+        /201 more branches/
+      )
+      await React.act(async () => {
+        const input = document.querySelector<HTMLInputElement>('input[aria-label="Search branches"]')!
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, 'topic/299')
+        input.dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+      assert.deepEqual(
+        options().map((option) => option.textContent),
+        ['topic/299'],
+        'the search covers every branch'
+      )
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  })
+})

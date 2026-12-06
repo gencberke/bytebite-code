@@ -1,7 +1,7 @@
 import { BranchIcon, CheckLgIcon, ChevronDownMdIcon, FolderGit2Icon } from '@/components/ui/icons'
-import { useState, type KeyboardEvent, type Ref } from 'react'
+import { useMemo, useState, type KeyboardEvent, type Ref } from 'react'
 import { Button } from '@/components/ui/button'
-import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+import { Command, CommandInput, CommandItem, CommandList, CommandStatus } from '@/components/ui/command'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,6 +16,7 @@ import {
 import { cn } from '@/lib/class-names'
 import { BranchList } from '@/components/composer/branch-picker'
 import type { BranchListView } from '@/components/composer/branch-picker-view'
+import { visibleBranches } from '@/components/composer/branch-search'
 import { HeadlineLink } from './headline-link'
 import type { GitCheckoutView, WorkspaceChoice } from './new-session-view'
 
@@ -259,7 +260,10 @@ function SelectedMark({ selected }: { selected: boolean }) {
   return <CheckLgIcon aria-hidden="true" className={cn('mt-0.5 text-current', !selected && 'invisible')} />
 }
 
-/** Branches to start the new worktree from, with search. The checked-out branch comes first. */
+/**
+ * Branches to start the new worktree from, with search. The checked-out branch comes first. Like
+ * the branch picker's list, it mounts at most a window of rows and searches the rest itself.
+ */
 function BaseBranchList({
   git,
   selected,
@@ -269,19 +273,32 @@ function BaseBranchList({
   selected?: string
   onSelect: (branch: string) => void
 }) {
-  const branches = [git.branch, ...git.branches.filter((branch) => branch !== git.branch)]
+  const [query, setQuery] = useState('')
+  const name = query.trim()
+  const rows = useMemo(
+    () => [git.branch, ...git.branches.filter((branch) => branch !== git.branch)].map((branch) => ({ name: branch })),
+    [git.branch, git.branches]
+  )
+  const { shown, more } = useMemo(() => visibleBranches(rows, name), [rows, name])
   return (
     <Command
       className="bg-transparent"
+      shouldFilter={false}
       // Keep typing in the search box instead of the menu's own type-ahead; Esc still closes.
       onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
         if (event.key !== 'Escape' && event.key !== 'ArrowLeft') event.stopPropagation()
       }}
     >
-      <CommandInput autoFocus placeholder="Search branches" />
+      <CommandInput
+        autoFocus
+        placeholder="Search branches"
+        aria-label="Search branches"
+        value={query}
+        onValueChange={setQuery}
+      />
       <CommandList className="max-h-64">
-        <CommandEmpty>No branch matches.</CommandEmpty>
-        {branches.map((branch) => (
+        {!shown.length ? <CommandStatus>No branch matches.</CommandStatus> : null}
+        {shown.map(({ name: branch }) => (
           <CommandItem key={branch} value={branch} onSelect={() => onSelect(branch)}>
             <BranchIcon />
             <span className="min-w-0 flex-1 truncate font-mono text-xs">{branch}</span>
@@ -289,6 +306,11 @@ function BaseBranchList({
             <CheckLgIcon className={cn('text-current', selected !== branch && 'invisible')} />
           </CommandItem>
         ))}
+        {more > 0 ? (
+          <CommandStatus className="py-2">
+            {more.toLocaleString()} more {more === 1 ? 'branch' : 'branches'}; search to find them
+          </CommandStatus>
+        ) : null}
       </CommandList>
     </Command>
   )

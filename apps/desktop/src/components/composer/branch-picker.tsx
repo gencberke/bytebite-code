@@ -14,7 +14,8 @@ import { HeadlineLink } from '@/components/new-session/headline-link'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
-import type { BranchConfirmationView, BranchListView, BranchRowView } from './branch-picker-view'
+import type { BranchConfirmationView, BranchListView } from './branch-picker-view'
+import { visibleBranches } from './branch-search'
 import type { ComposerCheckoutView } from './composer-view'
 
 type BranchPickerProps = {
@@ -183,30 +184,6 @@ export function BranchSwitchConfirmation({
       ) : null}
     </Dialog>
   )
-}
-
-/**
- * The most rows the list mounts at once. A repository can hold thousands of branches; the search
- * still covers every one, and the rest are a search away.
- */
-const SHOWN_BRANCHES = 100
-
-/**
- * The rows a search shows: the branch named exactly as typed first, so the cap never hides it
- * behind longer names, then the other matches in the list's order, at most `SHOWN_BRANCHES` of
- * them, and how many more match. Only the shown rows are kept.
- */
-function visibleBranches(branches: readonly BranchRowView[], name: string) {
-  const needle = name.toLowerCase()
-  const exact = name ? branches.find((branch) => branch.name === name) : undefined
-  const shown: BranchRowView[] = exact ? [exact] : []
-  let matched = shown.length
-  for (const branch of branches) {
-    if (branch === exact || (needle && !branch.name.toLowerCase().includes(needle))) continue
-    matched++
-    if (shown.length < SHOWN_BRANCHES) shown.push(branch)
-  }
-  return { shown, more: matched - shown.length, exact }
 }
 
 /** The search, the rows and the list's own states. Mounted per opening, so each opening starts unfiltered. */

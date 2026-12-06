@@ -1,4 +1,4 @@
-import { useRef, useSyncExternalStore } from 'react'
+import { useMemo, useRef, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { BranchSwitchConfirmation } from '@/components/composer/branch-picker'
 import type { GitCheckoutView, WorkspaceChoice as WorkspaceChoiceView } from '@/components/new-session/new-session-view'
@@ -51,31 +51,37 @@ export function ComposerWorkspaceMenu({
   const flow = controller.branches
   const branchState = useSyncExternalStore(flow.subscribe, flow.read)
   const worktreeFlow = controller.worktrees
-  const worktreeState = useSyncExternalStore(worktreeFlow.subscribe, worktreeFlow.read)
+  // Only the worktree list: a delete preview elsewhere does not render this menu again.
+  const worktreeList = useSyncExternalStore(worktreeFlow.subscribe, () => worktreeFlow.read().list)
   const trigger = useRef<HTMLButtonElement>(null)
   const choice = setup.workspaceChoice ?? undefined
   // A list read for another folder says nothing about this one.
-  const worktrees = worktreeState.list?.workspace === setup.workspace ? worktreeState.list.value : undefined
+  const worktrees = worktreeList?.workspace === setup.workspace ? worktreeList.value : undefined
 
   const current = checkoutBranch(checkout, worktrees)
-  const list = branchState.open === 'draft' && branchState.list?.status === 'ready' ? branchState.list.list : undefined
-  const names = list && list.unavailable === null ? list.branches.map((branch) => branch.name) : []
-  const listed =
-    worktrees?.worktrees.map((worktree) => ({
-      id: worktree.path,
-      name: worktree.name,
-      branch: worktree.branch ?? `detached at ${worktree.commit}`
-    })) ?? []
-  // The chosen worktree stays nameable before the list is read, or if it left the list.
-  const chosen =
-    choice?.kind === 'existingWorktree' && !listed.some((worktree) => worktree.id === choice.path)
-      ? [{ id: choice.path, name: folderName(choice.path), branch: '' }]
-      : []
-  const git: GitCheckoutView = {
-    branch: current,
-    branches: names.includes(current) || current === 'HEAD' ? names : [current, ...names],
-    worktrees: [...chosen, ...listed]
-  }
+  const draftList = branchState.open === 'draft' ? branchState.list : undefined
+  // Mapped once per read, not on every render of New session (a sidebar update re-renders it).
+  const branchList = useMemo(() => branchListView(draftList), [draftList])
+  const git = useMemo((): GitCheckoutView => {
+    const names = branchList.status === 'ready' ? branchList.branches.map((branch) => branch.name) : []
+    const listed =
+      worktrees?.worktrees.map((worktree) => ({
+        id: worktree.path,
+        name: worktree.name,
+        branch: worktree.branch ?? `detached at ${worktree.commit}`
+      })) ?? []
+    // The chosen worktree stays nameable before the list is read, or if it left the list.
+    const chosenPath = choice?.kind === 'existingWorktree' ? choice.path : undefined
+    const chosen =
+      chosenPath !== undefined && !listed.some((worktree) => worktree.id === chosenPath)
+        ? [{ id: chosenPath, name: folderName(chosenPath), branch: '' }]
+        : []
+    return {
+      branch: current,
+      branches: names.includes(current) || current === 'HEAD' ? names : [current, ...names],
+      worktrees: [...chosen, ...listed]
+    }
+  }, [branchList, worktrees, current, choice])
   const pending = branchState.draftChoice
   return (
     <>
@@ -97,7 +103,7 @@ export function ComposerWorkspaceMenu({
         checkoutBranches={
           flow.available
             ? {
-                list: branchListView(branchState.open === 'draft' ? branchState.list : undefined),
+                list: branchList,
                 onPick: (branch, create) => void flow.pick(draftTarget, branch, create),
                 error: branchState.open === 'draft' ? branchState.error : undefined
               }

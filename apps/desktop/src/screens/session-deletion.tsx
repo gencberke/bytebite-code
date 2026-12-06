@@ -33,8 +33,9 @@ export function SessionDeletion({
   onClose: () => void
 }) {
   const flow = controller.worktrees
-  const state = useSyncExternalStore(flow.subscribe, flow.read)
-  const deletion = session?.worktree && state.deletion?.sessionId === session.id ? state.deletion : undefined
+  // Only the delete preview: reading New session's worktree list does not render this again.
+  const preview = useSyncExternalStore(flow.subscribe, () => flow.read().deletion)
+  const deletion = session?.worktree && preview?.sessionId === session.id ? preview : undefined
   const worktree: DeleteWorktreeView | 'loading' | undefined =
     !session?.worktree || !flow.available
       ? undefined
