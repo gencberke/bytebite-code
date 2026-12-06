@@ -273,12 +273,16 @@ impl LimitWatch {
                 && text.contains("[429]")
                 && text.contains("rate_limit_error"))
                 || (status == Some(429) && text.starts_with("API Error:"))))
-        .then(|| reset_after(text).map(|delay| received_at_ms + delay))
+        .then(|| reset_after(text))
         .flatten();
         let api_limit = success && status == Some(429);
         if !limited && !api_limit && gateway.is_none() {
             return None;
         }
+        // A reset beyond the representable date range counts as none.
+        let gateway = gateway
+            .map(|delay| received_at_ms + delay)
+            .filter(|reset| *reset < 8.64e15);
         let mut resets: Vec<Option<f64>> = self.rejected.values().copied().collect();
         if let Some((Some(window), reset)) = &self.assistant
             && !self.rejected.contains_key(window)
@@ -402,8 +406,12 @@ mod tests {
                 resets_at_ms: Some(1_700_000_000_000.0)
             })
         );
-        watch.assistant(&json!({"type":"assistant","error":"authentication_failed"}));
-        assert_eq!(watch.limit(&failure, 0.0), None);
+        // A failed sign-in rules out a limit even with a rejected window still seen.
+        let mut signed_out = LimitWatch::default();
+        signed_out.event(&rejected("five_hour", json!(1_700_000_000)));
+        assert!(signed_out.limit(&failure, 0.0).is_some());
+        signed_out.assistant(&json!({"type":"assistant","error":"authentication_failed"}));
+        assert_eq!(signed_out.limit(&failure, 0.0), None);
     }
 
     #[test]
@@ -434,6 +442,15 @@ mod tests {
             Some(TurnLimit {
                 resets_at_ms: Some(1_000.0 + 3_723_000.0)
             })
+        );
+        // A delay beyond the representable date range leaves the reset unknown.
+        let far = api_error(
+            429,
+            "API Error: 429 {\"type\":\"error\"} (reset after 9999999999h)",
+        );
+        assert_eq!(
+            watch.limit(&far, 1_000.0),
+            Some(TurnLimit { resets_at_ms: None })
         );
     }
 }

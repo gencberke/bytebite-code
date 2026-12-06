@@ -164,11 +164,30 @@ async fn a_rejected_window_stops_the_turn_with_its_reset_and_resume_continues_th
 async fn a_rejected_window_without_a_reset_offers_resume_only() {
     let f = Fixture::new("usage-limit-no-reset");
     let engine = f.open().await;
+    // With the setting on, a limit without a reset still does not arm.
+    let saved = engine.dispatch(Command::SaveSetting {
+        command_id: "auto resume".into(),
+        setting: sphyrna_contracts::Setting {
+            key: "general.autoResumeLimited".into(),
+            value: true.into(),
+        },
+    });
+    assert!(saved.accepted, "{saved:?}");
     let session = start(&engine);
     let limited = settled(&engine, &session, 1).await;
     let turn = limited.latest_turn.unwrap();
     assert_eq!(turn.status, TurnStatus::Failed);
     assert_eq!(turn.limit.unwrap().resets_at_ms, None);
+    let summary = limited.summary.limit.expect("Session limit");
+    assert_eq!(summary.auto_resume_at_ms, None);
+    let resumed = engine.dispatch(Command::ResumeLimitedTurn {
+        command_id: "resume".into(),
+        session_id: session.clone(),
+        turn_id: turn.id,
+    });
+    assert!(resumed.accepted, "{resumed:?}");
+    let continued = settled(&engine, &session, 2).await;
+    assert_eq!(continued.latest_turn.unwrap().status, TurnStatus::Completed);
     engine.shutdown().await;
 }
 

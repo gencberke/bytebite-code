@@ -1370,6 +1370,8 @@ async fn read_turn(
                             turn_progress::Usage::new(context_windows.clone(), &selection.model);
                         tasks = turn_progress::Tasks::default();
                         tools.clear();
+                        // A limit the wake saw is not this Turn's.
+                        limits = usage_limits::LimitWatch::default();
                         permit_user_init = false;
                     }
                     saw_init = true;
