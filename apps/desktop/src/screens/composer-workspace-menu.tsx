@@ -27,16 +27,11 @@ function workspaceChoice(view: WorkspaceChoiceView): WorkspaceChoice {
 /**
  * The project checkout's branch, which Current checkout works on and a new worktree starts from by
  * default; `HEAD` when it is detached. Before the worktrees are read, the draft's own checkout
- * stands for it unless an existing worktree is chosen.
+ * stands for it; it is always the project checkout's.
  */
-function checkoutBranch(
-  checkout: WorkspaceCheckout,
-  choice: WorkspaceChoice | undefined,
-  list: WorktreeList | undefined
-) {
+function checkoutBranch(checkout: WorkspaceCheckout, list: WorktreeList | undefined) {
   if (list && list.unavailable === null) return list.checkoutBranch ?? 'HEAD'
-  if (choice?.kind === 'existingWorktree' || checkout.detached) return 'HEAD'
-  return checkout.label
+  return checkout.detached ? 'HEAD' : checkout.label
 }
 
 /**
@@ -62,7 +57,7 @@ export function ComposerWorkspaceMenu({
   // A list read for another folder says nothing about this one.
   const worktrees = worktreeState.list?.workspace === setup.workspace ? worktreeState.list.value : undefined
 
-  const current = checkoutBranch(checkout, choice, worktrees)
+  const current = checkoutBranch(checkout, worktrees)
   const list = branchState.open === 'draft' && branchState.list?.status === 'ready' ? branchState.list.list : undefined
   const names = list && list.unavailable === null ? list.branches.map((branch) => branch.name) : []
   const listed =
@@ -74,7 +69,7 @@ export function ComposerWorkspaceMenu({
   // The chosen worktree stays nameable before the list is read, or if it left the list.
   const chosen =
     choice?.kind === 'existingWorktree' && !listed.some((worktree) => worktree.id === choice.path)
-      ? [{ id: choice.path, name: folderName(choice.path), branch: checkout.label }]
+      ? [{ id: choice.path, name: folderName(choice.path), branch: '' }]
       : []
   const git: GitCheckoutView = {
     branch: current,
