@@ -541,9 +541,10 @@ fn main() {
             });
             #[cfg(target_os = "macos")]
             window_close::route_terminate_to_quit(app.handle());
-            // macOS's center gets its click delegate while the app finishes launching.
-            app.manage(notifications::Notifications::for_this_build());
+            // macOS's center gets its click delegate while the app finishes launching; clicks
+            // need the app handle before the delegate exists.
             notifications::report_clicks_to(app.handle());
+            app.manage(notifications::Notifications::for_this_build());
             acceptance::record_host_started();
             Ok(())
         })
@@ -586,6 +587,7 @@ fn main() {
             notifications::request_notification_permission,
             notifications::deliver_notification,
             notifications::remove_notifications,
+            notifications::take_notification_click,
             #[cfg(feature = "acceptance")]
             acceptance::quit_app,
             #[cfg(feature = "acceptance")]

@@ -414,6 +414,10 @@ mod enabled {
             });
         }
 
+        fn remove_all(&self) {
+            self.update(|record| record.shown.clear());
+        }
+
         fn set_badge(&self, count: usize) {
             self.update(|record| record.badge = count);
         }

@@ -17,8 +17,11 @@ export type NotificationKind = 'completion' | 'failure' | 'usageLimit' | 'approv
 
 export type SessionNotification = { sessionId: string; kind: NotificationKind; title: string; body: string }
 
-/** What the host did with a delivery: shown, or nothing because the app was in front or not allowed. */
-export type NotificationDelivery = 'shown' | 'foreground' | 'notAllowed'
+/**
+ * What the host did with a delivery: shown; nothing because the app was in front or not allowed;
+ * or taken back because its Session's notification, or every one, was removed meanwhile.
+ */
+export type NotificationDelivery = 'shown' | 'foreground' | 'notAllowed' | 'removed'
 
 /** The host's side: permission, delivery, removal, clicks and the app coming forward. */
 export interface NotificationHost {

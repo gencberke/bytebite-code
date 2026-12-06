@@ -44,6 +44,8 @@ pub(crate) enum Delivery {
     Foreground,
     /// macOS does not allow notifications, or this build cannot show them.
     NotAllowed,
+    /// The Session's notification, or every one, was removed while it was being shown.
+    Removed,
 }
 
 /// Where notifications go. Calls may block (a permission dialog waits for the user), so the host
@@ -53,6 +55,8 @@ pub(crate) trait NotificationSink: Send + Sync {
     fn request_permission(&self) -> Permission;
     fn show(&self, notification: &Notification) -> Result<(), String>;
     fn remove(&self, session_ids: &[String]);
+    /// Removes every notification of the app, including ones an earlier run left.
+    fn remove_all(&self);
     fn set_badge(&self, count: usize);
 }
 
@@ -71,13 +75,40 @@ impl NotificationSink for Unavailable {
         Err("Notifications are unavailable in this build.".into())
     }
     fn remove(&self, _: &[String]) {}
+    fn remove_all(&self) {}
     fn set_badge(&self, _: usize) {}
 }
 
 /// The notifications currently shown, at most one per Session; the Dock badge counts them.
+/// Sink calls never happen under a lock: they may block, and the main thread must never wait.
 pub(crate) struct Notifications {
     sink: Box<dyn NotificationSink>,
-    shown: Mutex<BTreeMap<String, Notification>>,
+    shown: Mutex<Shown>,
+    /// Orders badge writes, so the last write is the last count.
+    badge: Mutex<()>,
+    /// A clicked notification's Session until the window takes it, so a click while the window
+    /// is still starting is not lost.
+    clicked: Mutex<Option<String>>,
+}
+
+#[derive(Default)]
+struct Shown {
+    notifications: BTreeMap<String, Notification>,
+    /// Counts removals. A delivery notes it before it starts and takes back what it showed when a
+    /// removal of its Session, or of every notification, came while it was being shown.
+    removals: u64,
+    all_removed_at: u64,
+    removed_at: BTreeMap<String, u64>,
+}
+
+impl Shown {
+    fn removed_since(&self, start: u64, session_id: &str) -> bool {
+        self.all_removed_at > start
+            || self
+                .removed_at
+                .get(session_id)
+                .is_some_and(|at| *at > start)
+    }
 }
 
 impl Notifications {
@@ -85,6 +116,8 @@ impl Notifications {
         Self {
             sink,
             shown: Mutex::default(),
+            badge: Mutex::default(),
+            clicked: Mutex::default(),
         }
     }
 
@@ -113,46 +146,102 @@ impl Notifications {
     }
 
     /// Shows a notification in place of the Session's earlier one, unless the app is in front or
-    /// macOS does not allow it. A failed delivery changes nothing else.
+    /// macOS does not allow it. The permission and the showing may wait on macOS, so the app may
+    /// come forward, or the notification be removed, meanwhile: then what was shown is taken back.
+    /// A failed delivery changes nothing else.
     pub(crate) fn deliver(
         &self,
         notification: Notification,
-        foreground: bool,
+        foreground: impl Fn() -> bool,
     ) -> Result<Delivery, String> {
-        if foreground {
+        let start = self.lock_shown()?.removals;
+        if foreground() {
             return Ok(Delivery::Foreground);
         }
         if self.sink.permission() != Permission::Authorized {
             return Ok(Delivery::NotAllowed);
         }
-        let mut shown = self
-            .shown
-            .lock()
-            .map_err(|_| "Notifications are unavailable.")?;
         self.sink.show(&notification)?;
-        shown.insert(notification.session_id.clone(), notification);
-        self.sink.set_badge(shown.len());
-        Ok(Delivery::Shown)
+        let in_front = foreground();
+        let session_id = notification.session_id.clone();
+        let delivery = {
+            let mut shown = self.lock_shown()?;
+            if in_front || shown.removed_since(start, &session_id) {
+                shown.notifications.remove(&session_id);
+                if in_front {
+                    Delivery::Foreground
+                } else {
+                    Delivery::Removed
+                }
+            } else {
+                shown.notifications.insert(session_id.clone(), notification);
+                Delivery::Shown
+            }
+        };
+        if delivery != Delivery::Shown {
+            self.sink.remove(&[session_id]);
+        }
+        self.show_count();
+        Ok(delivery)
     }
 
-    /// Removes one Session's notification, or every one when `session_id` is `None`.
+    /// Removes one Session's notification, or every one when `session_id` is `None`, including
+    /// any left in macOS from an earlier run.
     pub(crate) fn remove(&self, session_id: Option<&str>) {
-        let Ok(mut shown) = self.shown.lock() else {
-            return;
+        let removed = {
+            let Ok(mut shown) = self.shown.lock() else {
+                return;
+            };
+            shown.removals += 1;
+            let at = shown.removals;
+            match session_id {
+                Some(id) => {
+                    shown.removed_at.insert(id.to_owned(), at);
+                    shown.notifications.remove(id).is_some()
+                }
+                None => {
+                    shown.all_removed_at = at;
+                    shown.removed_at.clear();
+                    shown.notifications.clear();
+                    true
+                }
+            }
         };
-        let removed: Vec<String> = match session_id {
-            Some(id) => shown
-                .remove_entry(id)
-                .map(|(id, _)| id)
-                .into_iter()
-                .collect(),
-            None => std::mem::take(&mut *shown).into_keys().collect(),
-        };
-        if removed.is_empty() {
+        if !removed {
             return;
         }
-        self.sink.remove(&removed);
-        self.sink.set_badge(shown.len());
+        match session_id {
+            Some(id) => self.sink.remove(&[id.to_owned()]),
+            None => self.sink.remove_all(),
+        }
+        self.show_count();
+    }
+
+    /// A clicked notification's Session waits here until the window takes it.
+    fn clicked(&self, session_id: String) {
+        if let Ok(mut clicked) = self.clicked.lock() {
+            *clicked = Some(session_id);
+        }
+    }
+
+    fn take_clicked(&self) -> Option<String> {
+        self.clicked.lock().ok()?.take()
+    }
+
+    fn lock_shown(&self) -> Result<std::sync::MutexGuard<'_, Shown>, String> {
+        self.shown
+            .lock()
+            .map_err(|_| "Notifications are unavailable.".to_owned())
+    }
+
+    fn show_count(&self) {
+        let Ok(_order) = self.badge.lock() else {
+            return;
+        };
+        let Ok(count) = self.shown.lock().map(|shown| shown.notifications.len()) else {
+            return;
+        };
+        self.sink.set_badge(count);
     }
 }
 
@@ -172,19 +261,26 @@ fn state(app: &AppHandle) -> Option<tauri::State<'_, Notifications>> {
 }
 
 /// The app came to the foreground: shown notifications and the Dock badge go, and the window
-/// reads the permission again.
+/// reads the permission again. Called on the main thread, so the sink work runs elsewhere.
 pub(crate) fn came_forward(app: &AppHandle) {
-    if let Some(notifications) = state(app) {
-        notifications.remove(None);
-    }
-    let _ = app.emit(FOREGROUND_EVENT, ());
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(notifications) = state(&app) {
+            notifications.remove(None);
+        }
+        let _ = app.emit(FOREGROUND_EVENT, ());
+    });
 }
 
 /// A notification was clicked: show and focus the window, reopening it if it was closed under the
-/// continue policy, and open its Session. Clicking never answers anything.
+/// continue policy, and open its Session. Clicking never answers anything. The Session waits until
+/// the window takes it, which it does on the event and once it starts listening.
 pub(crate) fn clicked(app: &AppHandle, session_id: String) {
+    if let Some(notifications) = state(app) {
+        notifications.clicked(session_id);
+    }
     crate::window_close::reopen(app);
-    let _ = app.emit(CLICKED_EVENT, session_id);
+    let _ = app.emit(CLICKED_EVENT, ());
 }
 
 pub(crate) fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
@@ -220,9 +316,15 @@ pub(crate) async fn deliver_notification(
     notification: Notification,
 ) -> Result<Delivery, String> {
     blocking(app, move |app, notifications| {
-        notifications.deliver(notification, foreground(app))
+        notifications.deliver(notification, || foreground(app))
     })
     .await?
+}
+
+/// The clicked notification's Session the window has not opened yet, taken once.
+#[tauri::command]
+pub(crate) fn take_notification_click(app: AppHandle) -> Option<String> {
+    state(&app)?.take_clicked()
 }
 
 #[tauri::command]
@@ -243,7 +345,7 @@ mod macos {
 
     use super::{Notification, NotificationSink, Permission};
     use block2::RcBlock;
-    use objc2::rc::Retained;
+    use objc2::rc::{Retained, autoreleasepool};
     use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
     use objc2::{AnyThread, MainThreadMarker, define_class, msg_send};
     use objc2_app_kit::NSApplication;
@@ -351,61 +453,78 @@ mod macos {
         }
     }
 
+    fn request_permission() -> Permission {
+        let (send, answer) = mpsc::channel();
+        let handler = RcBlock::new(move |granted: objc2::runtime::Bool, _: *mut NSError| {
+            let _ = send.send(granted.as_bool());
+        });
+        UNUserNotificationCenter::currentNotificationCenter()
+            .requestAuthorizationWithOptions_completionHandler(
+                UNAuthorizationOptions::Alert | UNAuthorizationOptions::Badge,
+                &handler,
+            );
+        match answer.recv_timeout(ANSWER_LIMIT) {
+            Ok(_) => settings_permission(),
+            Err(_) => Permission::NotDetermined,
+        }
+    }
+
+    fn show(notification: &Notification) -> Result<(), String> {
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(&notification.title));
+        content.setBody(&NSString::from_str(&notification.body));
+        // The Session id names the request, so a newer one replaces it and a click finds it.
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+            &NSString::from_str(&notification.session_id),
+            &content,
+            None,
+        );
+        let (send, answer) = mpsc::channel();
+        let handler = RcBlock::new(move |error: *mut NSError| {
+            let message =
+                unsafe { error.as_ref() }.map(|error| error.localizedDescription().to_string());
+            let _ = send.send(message);
+        });
+        UNUserNotificationCenter::currentNotificationCenter()
+            .addNotificationRequest_withCompletionHandler(&request, Some(&handler));
+        match answer.recv_timeout(ANSWER_LIMIT) {
+            Ok(None) => Ok(()),
+            Ok(Some(message)) => Err(message),
+            Err(_) => Err("macOS did not answer the notification request.".into()),
+        }
+    }
+
     impl NotificationSink for Center {
         fn permission(&self) -> Permission {
-            settings_permission()
+            autoreleasepool(|_| settings_permission())
         }
 
         fn request_permission(&self) -> Permission {
-            let (send, answer) = mpsc::channel();
-            let handler = RcBlock::new(move |granted: objc2::runtime::Bool, _: *mut NSError| {
-                let _ = send.send(granted.as_bool());
-            });
-            UNUserNotificationCenter::currentNotificationCenter()
-                .requestAuthorizationWithOptions_completionHandler(
-                    UNAuthorizationOptions::Alert | UNAuthorizationOptions::Badge,
-                    &handler,
-                );
-            match answer.recv_timeout(ANSWER_LIMIT) {
-                Ok(_) => settings_permission(),
-                Err(_) => Permission::NotDetermined,
-            }
+            autoreleasepool(|_| request_permission())
         }
 
         fn show(&self, notification: &Notification) -> Result<(), String> {
-            let content = UNMutableNotificationContent::new();
-            content.setTitle(&NSString::from_str(&notification.title));
-            content.setBody(&NSString::from_str(&notification.body));
-            // The Session id names the request, so a newer one replaces it and a click finds it.
-            let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-                &NSString::from_str(&notification.session_id),
-                &content,
-                None,
-            );
-            let (send, answer) = mpsc::channel();
-            let handler = RcBlock::new(move |error: *mut NSError| {
-                let message =
-                    unsafe { error.as_ref() }.map(|error| error.localizedDescription().to_string());
-                let _ = send.send(message);
-            });
-            UNUserNotificationCenter::currentNotificationCenter()
-                .addNotificationRequest_withCompletionHandler(&request, Some(&handler));
-            match answer.recv_timeout(ANSWER_LIMIT) {
-                Ok(None) => Ok(()),
-                Ok(Some(message)) => Err(message),
-                Err(_) => Err("macOS did not answer the notification request.".into()),
-            }
+            autoreleasepool(|_| show(notification))
         }
 
         fn remove(&self, session_ids: &[String]) {
-            let identifiers: Vec<Retained<NSString>> = session_ids
-                .iter()
-                .map(|id| NSString::from_str(id))
-                .collect();
-            UNUserNotificationCenter::currentNotificationCenter()
-                .removeDeliveredNotificationsWithIdentifiers(&NSArray::from_retained_slice(
-                    &identifiers,
-                ));
+            autoreleasepool(|_| {
+                let identifiers: Vec<Retained<NSString>> = session_ids
+                    .iter()
+                    .map(|id| NSString::from_str(id))
+                    .collect();
+                UNUserNotificationCenter::currentNotificationCenter()
+                    .removeDeliveredNotificationsWithIdentifiers(&NSArray::from_retained_slice(
+                        &identifiers,
+                    ));
+            });
+        }
+
+        fn remove_all(&self) {
+            autoreleasepool(|_| {
+                UNUserNotificationCenter::currentNotificationCenter()
+                    .removeAllDeliveredNotifications();
+            });
         }
 
         fn set_badge(&self, count: usize) {
@@ -428,7 +547,8 @@ pub(crate) fn report_clicks_to(_app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
 
     #[derive(Default)]
     struct Recorded {
@@ -436,8 +556,11 @@ mod tests {
         requests: usize,
         shown: Vec<Notification>,
         removed: Vec<String>,
+        removed_all: usize,
         badge: Option<usize>,
         fail: bool,
+        /// Holds `show` until the test lets it finish, as macOS may.
+        hold: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
     }
 
     struct Fake(Arc<Mutex<Recorded>>);
@@ -457,6 +580,11 @@ mod tests {
             Permission::Authorized
         }
         fn show(&self, notification: &Notification) -> Result<(), String> {
+            let hold = self.0.lock().unwrap().hold.take();
+            if let Some((entered, release)) = hold {
+                entered.send(()).unwrap();
+                release.recv().unwrap();
+            }
             let mut recorded = self.0.lock().unwrap();
             if recorded.fail {
                 return Err("refused".into());
@@ -470,6 +598,9 @@ mod tests {
                 .unwrap()
                 .removed
                 .extend_from_slice(session_ids);
+        }
+        fn remove_all(&self) {
+            self.0.lock().unwrap().removed_all += 1;
         }
         fn set_badge(&self, count: usize) {
             self.0.lock().unwrap().badge = Some(count);
@@ -496,7 +627,7 @@ mod tests {
     #[test]
     fn one_notification_per_session_and_the_badge_counts_them() {
         let (notifications, recorded) = notifications();
-        let deliver = |session, kind| notifications.deliver(notification(session, kind), false);
+        let deliver = |session, kind| notifications.deliver(notification(session, kind), || false);
         assert_eq!(deliver("a", "completion"), Ok(Delivery::Shown));
         assert_eq!(deliver("b", "approval"), Ok(Delivery::Shown));
         assert_eq!(recorded.lock().unwrap().badge, Some(2));
@@ -509,14 +640,15 @@ mod tests {
         notifications.remove(None);
         let recorded = recorded.lock().unwrap();
         assert_eq!(recorded.badge, Some(0));
-        assert_eq!(recorded.removed, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(recorded.removed, vec!["a".to_string()]);
+        assert_eq!(recorded.removed_all, 1);
     }
 
     #[test]
     fn nothing_is_shown_in_front_or_without_permission() {
         let (notifications, recorded) = notifications();
         assert_eq!(
-            notifications.deliver(notification("a", "completion"), true),
+            notifications.deliver(notification("a", "completion"), || true),
             Ok(Delivery::Foreground)
         );
         for permission in [
@@ -526,7 +658,7 @@ mod tests {
         ] {
             recorded.lock().unwrap().permission = Some(permission);
             assert_eq!(
-                notifications.deliver(notification("a", "completion"), false),
+                notifications.deliver(notification("a", "completion"), || false),
                 Ok(Delivery::NotAllowed)
             );
         }
@@ -539,12 +671,12 @@ mod tests {
     fn a_failed_delivery_changes_nothing_else() {
         let (notifications, recorded) = notifications();
         notifications
-            .deliver(notification("a", "completion"), false)
+            .deliver(notification("a", "completion"), || false)
             .unwrap();
         recorded.lock().unwrap().fail = true;
         assert!(
             notifications
-                .deliver(notification("b", "completion"), false)
+                .deliver(notification("b", "completion"), || false)
                 .is_err()
         );
         assert_eq!(recorded.lock().unwrap().badge, Some(1));
@@ -568,5 +700,81 @@ mod tests {
             Notifications::new(Box::new(Unavailable)).request_permission(),
             Permission::Unavailable
         );
+    }
+
+    #[test]
+    fn coming_forward_while_showing_takes_the_notification_back() {
+        let (notifications, recorded) = notifications();
+        let calls = std::cell::Cell::new(0);
+        // In the background when delivery starts, in front once macOS has shown it.
+        let foreground = || {
+            calls.set(calls.get() + 1);
+            calls.get() > 1
+        };
+        assert_eq!(
+            notifications.deliver(notification("a", "completion"), foreground),
+            Ok(Delivery::Foreground)
+        );
+        let recorded = recorded.lock().unwrap();
+        assert_eq!(recorded.removed, vec!["a".to_string()]);
+        assert_eq!(recorded.badge, Some(0));
+    }
+
+    #[test]
+    fn a_removal_while_showing_waits_for_nothing_and_takes_it_back() {
+        let (notifications, recorded) = notifications();
+        let notifications = Arc::new(notifications);
+        let (entered, showing) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        recorded.lock().unwrap().hold = Some((entered, released));
+        let delivering = {
+            let notifications = notifications.clone();
+            std::thread::spawn(move || {
+                notifications.deliver(notification("a", "approval"), || false)
+            })
+        };
+        showing.recv().unwrap();
+        // Archiving the Session while macOS is still showing must not wait for macOS.
+        let (removed, removal_done) = mpsc::channel();
+        {
+            let notifications = notifications.clone();
+            std::thread::spawn(move || {
+                notifications.remove(Some("a"));
+                removed.send(()).unwrap();
+            });
+        }
+        assert!(
+            removal_done.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the removal waited for the delivery"
+        );
+        release.send(()).unwrap();
+        assert_eq!(delivering.join().unwrap(), Ok(Delivery::Removed));
+        let recorded = recorded.lock().unwrap();
+        assert_eq!(recorded.removed, vec!["a".to_string()]);
+        assert_eq!(recorded.badge, Some(0));
+        // Another Session's delivery is not taken back by that removal.
+        drop(recorded);
+        assert_eq!(
+            notifications.deliver(notification("b", "approval"), || false),
+            Ok(Delivery::Shown)
+        );
+    }
+
+    #[test]
+    fn removing_every_notification_clears_ones_an_earlier_run_left() {
+        let (notifications, recorded) = notifications();
+        notifications.remove(None);
+        let recorded = recorded.lock().unwrap();
+        assert_eq!(recorded.removed_all, 1);
+        assert_eq!(recorded.badge, Some(0));
+    }
+
+    #[test]
+    fn a_click_waits_until_the_window_takes_it_once() {
+        let (notifications, _) = notifications();
+        assert_eq!(notifications.take_clicked(), None);
+        notifications.clicked("a".into());
+        assert_eq!(notifications.take_clicked(), Some("a".into()));
+        assert_eq!(notifications.take_clicked(), None);
     }
 }
