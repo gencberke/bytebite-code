@@ -232,7 +232,7 @@ fn optional_text_equals(
     }
 }
 
-/// Load just the latest Turn's action metadata, never its historical Items or error body.
+/// Load just the latest Turn's action metadata and its error, never its historical Items.
 pub(super) fn action_turn(db: &Connection, summary: &SessionSummary) -> Result<Turn, String> {
     let (id, position, status, raw): (String, u32, String, String) = db.query_row(
         "SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END,position,status,CASE WHEN length(CAST(header AS BLOB))<=262144 THEN header END FROM paging_turns WHERE session_id=?1 ORDER BY position DESC LIMIT 1",
