@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-06. Start here for the current product and checkout.
+Updated: 2026-12-07. Start here for the current product and checkout.
 [Linear](https://linear.app/gencberke/project/sphyrna-e25be85fa014) holds package
 progress, owner reviews and dependencies.
 
@@ -38,9 +38,8 @@ Use the affected revision and its issue when comparing a changed surface.
   adapter is in M2 ([GEN-302](https://linear.app/gencberke/issue/GEN-302)); the
   owner settled its spec's questions on 2026-12-06 (D-74 and the spec's Owner
   decisions), and its [build plan](plans/opencode-adapter.md) is on `main`.
-  Slice 1 is built on branch `gen-302-opencode` (worktree
-  `../sphyrna-gen-302`) but not merged: its review asked for changes, listed
-  in the plan.
+  Slice 1, the ACP client additions, is on `main` with its review's changes
+  applied; the plan lists the slices that follow.
 - The first M2 work is on `main`: the Activity view
   ([GEN-77](https://linear.app/gencberke/issue/GEN-77)), Session archive
   ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) and closing the window
@@ -76,8 +75,10 @@ Use the affected revision and its issue when comparing a changed surface.
   agent endpoint ([GEN-300](https://linear.app/gencberke/issue/GEN-300): the
   loopback listener and per-connection credentials, no provider receives it
   yet) is on `main`; the [plan](plans/agent-endpoint.md) holds slices 2–6.
-  The work paused at this checkpoint on 2026-12-06; the next steps are
-  GEN-300 slice 2, the GEN-302 slice-1 fixes, then GEN-69 and GEN-301. The other M2 specs are still drafts in the
+  A review of the assembled work on 2026-12-07 found it whole; the defects it
+  found where features meet are fixed under
+  [GEN-309](https://linear.app/gencberke/issue/GEN-309). The next steps are
+  GEN-300 slice 2, GEN-302 slices 2 and 3, then GEN-69 and GEN-301. The other M2 specs are still drafts in the
   [spec index](specs/README.md), revised when their issue starts.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.
