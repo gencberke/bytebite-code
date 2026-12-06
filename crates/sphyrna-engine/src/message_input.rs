@@ -10,21 +10,28 @@ impl Engine {
     /// anything is accepted. A queued message keeps its Skills as chosen; they
     /// are resolved when it is dispatched. Skills whose catalog has no list
     /// yet (after a restart, or once the folder's catalog was let go) start its
-    /// read, and the message is refused only until that read lists them.
+    /// read, and the message is refused only until that read lists them. A
+    /// message refused for another reason (`may_read` false) starts no read:
+    /// that other refusal answers it.
     pub(super) fn check_message(
         &self,
         state: &mut State,
         command: &Command,
         operation: &Command,
+        may_read: bool,
     ) -> Result<Vec<SkillSelection>, String> {
         let unresolved = match check(state, command, operation)? {
             Checked::Ready(skills) => return Ok(skills),
             Checked::Unresolved(unresolved) => unresolved,
         };
+        if !may_read {
+            return Ok(Vec::new());
+        }
         let Unresolved {
             instance,
             workspace,
             skills,
+            steers,
         } = unresolved;
         match self.resolve_or_read_skills(state, &instance, &workspace, &skills) {
             SkillResolution::Ready(skills) => Ok(skills),
@@ -34,8 +41,9 @@ impl Engine {
                     .provider_checks
                     .get(&instance)
                     .map_or("the provider", |check| check.provider.as_str());
+                let again = if steers { "Steer" } else { "Send" };
                 Err(format!(
-                    "Reading {provider}'s Skills. Send again in a moment."
+                    "Reading {provider}'s Skills. {again} again in a moment."
                 ))
             }
         }
@@ -86,6 +94,8 @@ struct Unresolved {
     instance: String,
     workspace: String,
     skills: Vec<SkillSelection>,
+    /// The message steers a running Turn.
+    steers: bool,
 }
 
 enum Checked {
@@ -94,7 +104,7 @@ enum Checked {
 }
 
 fn check(state: &State, command: &Command, operation: &Command) -> Result<Checked, String> {
-    let requested = match command {
+    let mut requested = match command {
         Command::SubmitAttachedMessage { skills, .. }
         | Command::SteerTurn { skills, .. }
         | Command::EditQueuedMessage { skills, .. } => skills.clone().unwrap_or_default(),
@@ -137,6 +147,33 @@ fn check(state: &State, command: &Command, operation: &Command) -> Result<Checke
                 session.summary.provider_instance.clone(),
                 session.summary.workspace.clone(),
                 text,
+                true,
+            )
+        }
+        // A queued message steered into the running Turn sends its own Skills
+        // now, so their catalog must have a list.
+        Command::SteerQueuedMessage {
+            session_id,
+            message_id,
+            ..
+        } => {
+            let Some(session) = state.sessions.get(session_id) else {
+                return Ok(Checked::Ready(Vec::new()));
+            };
+            let Some(entry) = session
+                .summary
+                .queue
+                .entries
+                .iter()
+                .find(|entry| entry.id == *message_id)
+            else {
+                return Ok(Checked::Ready(Vec::new()));
+            };
+            requested = entry.skills.clone().unwrap_or_default();
+            (
+                session.summary.provider_instance.clone(),
+                session.summary.workspace.clone(),
+                &entry.text,
                 true,
             )
         }
@@ -196,5 +233,9 @@ fn check(state: &State, command: &Command, operation: &Command) -> Result<Checke
         instance,
         workspace,
         skills: requested,
+        steers: matches!(
+            operation,
+            Command::SteerTurn { .. } | Command::SteerQueuedMessage { .. }
+        ),
     }))
 }

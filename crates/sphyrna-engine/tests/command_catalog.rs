@@ -42,6 +42,8 @@ struct Peer {
     read_gate: Arc<Mutex<Option<Arc<Notify>>>>,
     /// Skill paths lie in the folder that was read.
     per_folder: Arc<AtomicBool>,
+    /// Reads fail, as when the provider cannot list.
+    failing_reads: Arc<AtomicBool>,
 }
 
 fn skill(name: &str) -> ProviderCommand {
@@ -114,6 +116,9 @@ impl Provider for Peer {
         if let Some(gate) = gate {
             gate.notified().await;
         }
+        if self.failing_reads.load(SeqCst) {
+            return Err("Codex is busy".into());
+        }
         Ok(listed)
     }
     fn message_refusal(&self, text: &str) -> Option<String> {
@@ -141,13 +146,15 @@ impl Provider for Peer {
                     None
                 };
                 self.requests.lock().unwrap().push(request);
+                // The report goes first: once the conversation shows as
+                // confirmed, the engine has taken the report.
+                if let Some(report) = report {
+                    let _ = events.send(report);
+                }
                 if first {
                     let _ = events.send(ProviderEvent::ConversationConfirmed {
                         reference: "conversation".into(),
                     });
-                }
-                if let Some(report) = report {
-                    let _ = events.send(report);
                 }
                 self.finish.notified().await;
                 let _ = events.send(ProviderEvent::Terminal {
@@ -625,9 +632,8 @@ async fn a_list_that_goes_stale_during_a_read_is_read_again() {
     until("the first read", || peer.reads.load(SeqCst) == 1).await;
     // The list changes after the read took it, and a Turn says so.
     *peer.entries.lock().unwrap() = vec![skill("review"), skill("ship")];
-    start_session(&engine, "stale", "stale list");
-    until("the Turn", || peer.requests.lock().unwrap().len() == 1).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let session = start_session(&engine, "stale", "stale list");
+    until("the report", || confirmed(&engine, &session)).await;
     *peer.read_gate.lock().unwrap() = None;
     gate.notify_one();
     until("the list read again", || {
@@ -826,5 +832,204 @@ async fn a_first_message_in_an_existing_worktree_sends_that_folders_skill() {
         Some(format!("{linked_folder}/skills/review").as_str())
     );
     peer.finish.notify_one();
+    engine.shutdown().await;
+}
+
+/// The Session's conversation is confirmed, so its Turn's report was taken.
+fn confirmed(engine: &Engine, session_id: &str) -> bool {
+    engine.subscribe().snapshot.sessions.iter().any(|session| {
+        session.id == session_id && session.provider_conversation_reference.is_some()
+    })
+}
+
+fn show(engine: &Engine, instance: &str, folder: &str) {
+    let receipt = engine.dispatch(Command::ReadCommandCatalog {
+        command_id: format!("show {folder}"),
+        provider_instance: instance.into(),
+        workspace: folder.into(),
+        force: false,
+    });
+    assert!(receipt.accepted, "{:?}", receipt.error);
+}
+
+fn catalog_of(engine: &Engine, folder: &str) -> Option<sphyrna_contracts::CommandCatalog> {
+    engine
+        .subscribe()
+        .snapshot
+        .command_catalogs
+        .into_iter()
+        .find(|catalog| catalog.workspace == folder)
+}
+
+#[tokio::test]
+async fn sixteen_folders_are_kept_and_a_list_in_use_is_never_dropped() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    let others: Vec<String> = (0..17).map(|n| format!("/other/{n}")).collect();
+    for other in &others {
+        show(&engine, &instance, other);
+    }
+    until("sixteen lists", || {
+        engine.subscribe().snapshot.command_catalogs.len() == 16
+            && engine
+                .subscribe()
+                .snapshot
+                .command_catalogs
+                .iter()
+                .all(|catalog| catalog.state == CommandCatalogState::Ready)
+    })
+    .await;
+    assert!(
+        catalog_of(&engine, &others[0]).is_none(),
+        "the least recently shown goes"
+    );
+
+    // A Turn's list in a seventeenth folder is kept; another goes instead.
+    start_session(&engine, "announcing", "announce");
+    until("the reported list", || {
+        catalog_of(&engine, &folder)
+            .is_some_and(|catalog| catalog.state == CommandCatalogState::Ready)
+    })
+    .await;
+    assert_eq!(engine.subscribe().snapshot.command_catalogs.len(), 16);
+    peer.finish.notify_one();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_read_a_queue_waits_on_outlives_sixteen_other_folders() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    let waiting = start_session(&engine, "waiting", "first");
+    until("the first Turn", || {
+        peer.requests.lock().unwrap().len() == 1
+    })
+    .await;
+    queue_with_skill(&engine, &waiting, selection(&instance, &folder, "review"));
+    let gate = Arc::new(Notify::new());
+    *peer.read_gate.lock().unwrap() = Some(gate.clone());
+    peer.finish.notify_one();
+    until("the read the queue started", || {
+        peer.reads.load(SeqCst) == 1
+    })
+    .await;
+    *peer.read_gate.lock().unwrap() = None;
+    for n in 0..16 {
+        show(&engine, &instance, &format!("/other/{n}"));
+    }
+    until("the other lists", || peer.reads.load(SeqCst) == 17).await;
+    gate.notify_one();
+    until("the queued message", || {
+        peer.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request.text == "again")
+    })
+    .await;
+    peer.finish.notify_one();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_change_the_provider_reports_reads_again_after_a_failed_read() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    peer.failing_reads.store(true, SeqCst);
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    show(&engine, &instance, &folder);
+    until("the failed read", || {
+        catalog_of(&engine, &folder)
+            .is_some_and(|catalog| matches!(catalog.state, CommandCatalogState::Failed { .. }))
+    })
+    .await;
+    // Within the ten seconds a failed read waits, the provider says its list
+    // changed: it is read at once.
+    peer.failing_reads.store(false, SeqCst);
+    start_session(&engine, "stale", "stale list");
+    until("the list read again", || {
+        catalog_of(&engine, &folder)
+            .is_some_and(|catalog| catalog.state == CommandCatalogState::Ready)
+    })
+    .await;
+    assert_eq!(peer.reads.load(SeqCst), 2);
+    peer.finish.notify_one();
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_queue_waits_for_the_read_after_a_change_not_the_stale_one() {
+    let peer = Peer::default();
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    let waiting = start_session(&engine, "waiting", "first");
+    until("the first Turn", || {
+        peer.requests.lock().unwrap().len() == 1
+    })
+    .await;
+    queue_with_skill(&engine, &waiting, selection(&instance, &folder, "review"));
+    let gate = Arc::new(Notify::new());
+    *peer.read_gate.lock().unwrap() = Some(gate.clone());
+    peer.finish.notify_one();
+    // The queue's read takes a list without the Skill; then the Skill is
+    // added and another Session's Turn says the list changed.
+    until("the read the queue started", || {
+        peer.reads.load(SeqCst) == 1
+    })
+    .await;
+    *peer.read_gate.lock().unwrap() = None;
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let stale = start_session(&engine, "stale", "stale list");
+    until("the report", || confirmed(&engine, &stale)).await;
+    // The read after the change is held too, so a queue woken by the stale
+    // list would pause against it meanwhile.
+    let second = Arc::new(Notify::new());
+    *peer.read_gate.lock().unwrap() = Some(second.clone());
+    gate.notify_one();
+    until("the read after the change", || peer.reads.load(SeqCst) == 2).await;
+    let paused = || {
+        engine
+            .subscribe()
+            .snapshot
+            .sessions
+            .iter()
+            .any(|session| session.queue.paused)
+    };
+    for _ in 0..40 {
+        assert!(!paused(), "the stale list woke the queue");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    *peer.read_gate.lock().unwrap() = None;
+    second.notify_one();
+    until("the queued message", || {
+        peer.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|request| request.text == "again")
+    })
+    .await;
+    peer.finish.notify_waiters();
     engine.shutdown().await;
 }

@@ -1048,16 +1048,19 @@ impl Engine {
                                 )),
                             },
                         );
+                        engine.recheck_all_command_catalogs(&mut state);
                         return;
                     }
                 }
                 let Ok(mut state) = inner.lock_state() else {
                     return;
                 };
-                Engine(inner.clone()).publish(
+                let engine = Engine(inner.clone());
+                engine.publish(
                     &mut state,
                     EntityUpdate::RuntimeRecoveryChanged { error: None },
                 );
+                engine.recheck_all_command_catalogs(&mut state);
             });
             *engine
                 .0
@@ -2022,13 +2025,16 @@ impl Engine {
         };
         // Skills ride only with an attached message; a hidden command typed by
         // hand is refused here, with the draft kept (GEN-75).
-        let message_skills = self.check_message(&mut state, &command, operation.as_ref());
+        let archived_refusal = state.archived_refusal(operation.as_ref());
+        // A message refused for another reason (shutdown, attachments, an
+        // archived Session) starts no catalog read; that refusal is the answer.
+        let may_read = prepared_attachments.is_ok() && archived_refusal.is_none();
+        let message_skills = self.check_message(&mut state, &command, operation.as_ref(), may_read);
         let queued_attachment_summaries = prepared_attachments
             .as_ref()
             .ok()
             .and_then(Option::as_ref)
             .and_then(attachments::LoadAttachments::summaries);
-        let archived_refusal = state.archived_refusal(operation.as_ref());
         let was_inactivity_archive = state.inactivity_archive_days();
         match prepared_attachments {
             Err(error) => receipt.error = Some(error),

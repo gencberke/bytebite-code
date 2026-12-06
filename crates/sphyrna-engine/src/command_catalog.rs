@@ -101,10 +101,11 @@ impl CommandCatalogs {
     }
 
     /// Sets the key's read aside, if any; true when one was still running. A
-    /// superseded read runs to its end, so the provider process it started is
-    /// cleaned up by the read itself, off the engine; its answer is ignored.
-    /// Only shutdown aborts reads.
-    fn cancel(&mut self, key: &Key, abort: bool) -> bool {
+    /// read is never aborted: it runs to its end, bounded by the adapter's own
+    /// limits, so the provider process it started is cleaned up by the read
+    /// itself, off the engine (and Antigravity's probe conversation is closed);
+    /// its answer is ignored. Shutdown awaits these reads.
+    fn cancel(&mut self, key: &Key) -> bool {
         let Some(entry) = self.entries.get_mut(key) else {
             return false;
         };
@@ -114,9 +115,6 @@ impl CommandCatalogs {
             return false;
         };
         let running = !job.is_finished();
-        if abort {
-            job.abort();
-        }
         self.finishing.retain(|job| !job.is_finished());
         self.finishing.push(job);
         running
@@ -124,7 +122,7 @@ impl CommandCatalogs {
 
     pub(super) fn stop(&mut self) {
         for key in self.entries.keys().cloned().collect::<Vec<_>>() {
-            self.cancel(&key, true);
+            self.cancel(&key);
         }
     }
 
@@ -219,10 +217,14 @@ impl Engine {
             .or_insert_with(|| Entry::new(&instance, &workspace));
         entry.last_shown = shown;
         let new = entry.catalog.generation == 0 && entry.read.is_none();
-        self.drop_least_recent(state, &instance);
+        // Read first, so the catalog just shown is never the one let go.
         self.start_catalog_read(state, &key, force, new);
+        self.drop_least_recent(state, &instance);
     }
 
+    /// Keep at most `MAX_FOLDERS` catalogs for the instance, letting the least
+    /// recently shown go first. A catalog whose read runs is kept until it
+    /// settles, since a queue or a Send may wait on it.
     fn drop_least_recent(&self, state: &mut State, instance: &str) {
         loop {
             let mut keys: Vec<_> = state
@@ -230,19 +232,21 @@ impl Engine {
                 .entries
                 .iter()
                 .filter(|(key, _)| key.0 == instance)
-                .map(|(key, entry)| (entry.last_shown, key.clone()))
+                .map(|(key, entry)| (entry.reading(), entry.last_shown, key.clone()))
                 .collect();
             if keys.len() <= MAX_FOLDERS {
                 return;
             }
             keys.sort();
-            let key = keys.remove(0).1;
+            let Some((false, _, key)) = keys.into_iter().next() else {
+                return;
+            };
             self.remove_catalog(state, &key);
         }
     }
 
     fn remove_catalog(&self, state: &mut State, key: &Key) {
-        state.command_catalogs.cancel(key, false);
+        state.command_catalogs.cancel(key);
         if state.command_catalogs.entries.remove(key).is_some() {
             self.publish_projection(
                 state,
@@ -251,12 +255,18 @@ impl Engine {
                     workspace: key.1.clone(),
                 },
             );
+            // A queue head waiting on it reads it again or pauses.
+            self.kick_queues_waiting_for(state, key);
         }
     }
 
     /// Start a read unless one runs, the catalog is fresh, or a failed read is
     /// cooling down. `force` (Retry) skips freshness and cooldown.
     fn start_catalog_read(&self, state: &mut State, key: &Key, force: bool, publish: bool) {
+        // Nothing new starts while the app closes or after storage failed.
+        if state.closing || Self::storage_failed(state) {
+            return;
+        }
         let reader = state.catalog_reader(&key.0);
         let instant = Instant::now();
         let Some(entry) = state.command_catalogs.entries.get_mut(key) else {
@@ -373,7 +383,10 @@ impl Engine {
         // This read is the running job; it is done once settled.
         entry.read = None;
         entry.catalog.refreshing = false;
-        let reread = std::mem::take(&mut entry.changed_during_read) && result.is_ok();
+        // The provider said its list changed while this read ran: its answer
+        // may predate the change, so another read follows, and only that one
+        // wakes the queues waiting on the catalog.
+        let reread = std::mem::take(&mut entry.changed_during_read);
         match result {
             Ok(entries) => {
                 entry.catalog.entries = sanitized(entries);
@@ -383,6 +396,12 @@ impl Engine {
                 entry.confirmed_at = Some(Instant::now());
                 entry.failed_reads = 0;
                 entry.retry_not_before = None;
+            }
+            Err(message) if message == PROFILE_FOLDER_CHANGED => {
+                // The list belonged to the profile as it was; none applies now.
+                entry.catalog.entries.clear();
+                entry.catalog.state = CommandCatalogState::Unavailable { reason: message };
+                entry.confirmed_at = None;
             }
             Err(message) => {
                 entry.failed_reads += 1;
@@ -398,10 +417,13 @@ impl Engine {
         }
         let catalog = entry.catalog.clone();
         self.publish_catalog(state, catalog);
-        self.kick_queues_waiting_for(state, key);
         if reread {
-            self.start_catalog_read(state, key, false, false);
+            self.start_catalog_read(state, key, true, false);
+        } else {
+            self.kick_queues_waiting_for(state, key);
         }
+        // Catalogs kept past the bound while their reads ran go now.
+        self.drop_least_recent(state, &key.0);
     }
 
     /// A queued message with Skills waits for its catalog's first list.
@@ -492,19 +514,28 @@ impl Engine {
                 entry.changed_during_read = true;
                 return;
             }
-            self.start_catalog_read(state, &key, false, false);
+            // The provider's own word that its list changed reads it now, also
+            // while a failed read would otherwise wait.
+            self.start_catalog_read(state, &key, true, false);
             return;
         };
         if !state.provider_checks.contains_key(instance) {
             return;
         }
         let new = !state.command_catalogs.entries.contains_key(&key);
-        state.command_catalogs.cancel(&key, false);
+        state.command_catalogs.cancel(&key);
+        // A folder a Turn works in counts as just shown, so keeping its list
+        // never drops the list itself.
+        state.command_catalogs.shown += 1;
+        let shown = state.command_catalogs.shown;
         let entry = state
             .command_catalogs
             .entries
             .entry(key.clone())
             .or_insert_with(|| Entry::new(instance, workspace));
+        if new {
+            entry.last_shown = shown;
+        }
         entry.confirmed_at = Some(Instant::now());
         if entry.catalog.state == CommandCatalogState::Ready && entry.catalog.entries == entries {
             if entry.catalog.refreshing {
@@ -543,7 +574,7 @@ impl Engine {
             Reader::Blocked(ref blocked) if *blocked != CommandCatalogState::Loading
         );
         for key in keys {
-            let reading = state.command_catalogs.cancel(&key, false);
+            let reading = state.command_catalogs.cancel(&key);
             let Some(entry) = state.command_catalogs.entries.get_mut(&key) else {
                 continue;
             };
@@ -555,6 +586,22 @@ impl Engine {
             if blocked || reading || entry.catalog.state != CommandCatalogState::Ready {
                 self.start_catalog_read(state, &key, false, true);
             }
+        }
+    }
+
+    /// Runtime recovery settled: catalogs that waited on it are read, or show why
+    /// they cannot be.
+    pub(super) fn recheck_all_command_catalogs(&self, state: &mut State) {
+        let mut instances: Vec<String> = state
+            .command_catalogs
+            .entries
+            .keys()
+            .map(|key| key.0.clone())
+            .collect();
+        instances.sort();
+        instances.dedup();
+        for instance in instances {
+            self.recheck_command_catalogs(state, &instance);
         }
     }
 
