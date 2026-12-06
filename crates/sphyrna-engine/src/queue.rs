@@ -4,7 +4,7 @@ use super::{
     AdmissionFences, AdmissionResult, Effect, Engine, Inner, PreparedVersion, State,
     StoreRuntimeRegistry, attachments, now, provider_checks, steering,
 };
-use sphyrna_contracts::{CommandReceipt, EntityUpdate, TurnStatus};
+use sphyrna_contracts::{CommandReceipt, EntityUpdate, SessionWorktreeState, TurnStatus};
 use sphyrna_provider::RuntimeRegistry;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
@@ -33,6 +33,18 @@ impl Engine {
         };
         if state.deleting_sessions.contains(&session_id) {
             receipt.error = Some("This Session is being deleted".into());
+            return None;
+        }
+        // A queued message starts only in a ready worktree; one queued while it
+        // is created would be stranded if creation failed or stopped (GEN-74).
+        if matches!(&command, sphyrna_queue::Command::Enqueue { .. })
+            && session
+                .summary
+                .worktree
+                .as_ref()
+                .is_some_and(|worktree| worktree.state != SessionWorktreeState::Ready)
+        {
+            receipt.error = Some("Wait until the worktree is created to queue a message".into());
             return None;
         }
         if matches!(&command, sphyrna_queue::Command::Enqueue { .. })

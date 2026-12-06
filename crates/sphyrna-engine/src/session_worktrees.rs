@@ -24,6 +24,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+use tokio::sync::watch;
 
 const UNAVAILABLE: &str = "Worktrees need a Git project and the app's data folder.";
 const SHARED: &str = "Another Session uses this worktree, so it was kept.";
@@ -137,11 +138,25 @@ pub(super) struct WorktreeLaunch {
     repository: RepositoryLocation,
     plan: NewWorktree,
     parked: Option<ParkedStart>,
+    /// Turns true when the launch's thread has ended, Git and cleanup included.
+    ended: watch::Receiver<bool>,
 }
 
 impl WorktreeLaunch {
-    pub(super) fn stop_git(&self) {
+    /// Asks Git to stop; the returned receiver turns true once the launch's
+    /// thread has ended, so shutdown can wait for Git to exit.
+    pub(super) fn stop_git(&self) -> watch::Receiver<bool> {
         self.stop.store(true, Ordering::Release);
+        self.ended.clone()
+    }
+}
+
+/// Marks a launch's thread ended however it returns.
+struct LaunchEnded(watch::Sender<bool>);
+
+impl Drop for LaunchEnded {
+    fn drop(&mut self) {
+        self.0.send_replace(true);
     }
 }
 
@@ -423,6 +438,7 @@ impl Engine {
             return;
         };
         let stop = Arc::new(AtomicBool::new(false));
+        let (ended, ended_receiver) = watch::channel(false);
         state.worktree_launches.insert(
             session_id.clone(),
             WorktreeLaunch {
@@ -435,6 +451,7 @@ impl Engine {
                     request,
                     prepared,
                 }),
+                ended: ended_receiver,
             },
         );
         let engine = Arc::downgrade(&self.0);
@@ -443,6 +460,7 @@ impl Engine {
         let spawned = std::thread::Builder::new()
             .name("worktree-launch".into())
             .spawn(move || {
+                let _ended = LaunchEnded(ended);
                 let result = worktrees::create_worktree(&plan.repository, &plan.plan, &stop)
                     .and_then(|()| {
                         let subfolder = &plan.repository.subfolder;
@@ -669,25 +687,28 @@ impl Engine {
     /// question 4). Its worktree and branch go only when they are exactly what
     /// it reserved; anything else is left and named in the interrupted Turn.
     pub(super) fn reconcile_worktree_launches(&self) {
-        let pending: Vec<(String, SessionWorktree)> = {
-            let Ok(state) = self.0.lock_state() else {
-                return;
-            };
-            state
-                .sessions
-                .values()
-                .filter_map(|session| {
-                    let binding = session.summary.worktree.as_ref()?;
-                    (binding.state == SessionWorktreeState::Provisioning)
-                        .then(|| (session.summary.id.clone(), (**binding).clone()))
-                })
-                .collect()
+        let Ok(mut state) = self.0.lock_state() else {
+            return;
         };
+        let pending: Vec<(String, SessionWorktree)> = state
+            .sessions
+            .values()
+            .filter_map(|session| {
+                let binding = session.summary.worktree.as_ref()?;
+                (binding.state == SessionWorktreeState::Provisioning)
+                    .then(|| (session.summary.id.clone(), (**binding).clone()))
+            })
+            .collect();
         if pending.is_empty() {
             return;
         }
+        // Claimed before the engine takes any command: a message sent while
+        // Git cleans up is refused with that reason, not a misleading one.
+        state
+            .recovering_worktrees
+            .extend(pending.iter().map(|(session_id, _)| session_id.clone()));
         let engine = Arc::downgrade(&self.0);
-        let _ = std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("worktree-recovery".into())
             .spawn(move || {
                 for (session_id, binding) in pending {
@@ -702,6 +723,7 @@ impl Engine {
                     let Ok(mut state) = engine.0.lock_state() else {
                         return;
                     };
+                    state.recovering_worktrees.remove(&session_id);
                     if state.closing {
                         return;
                     }
@@ -738,6 +760,9 @@ impl Engine {
                     engine.transition(&mut state, changes, None, true);
                 }
             });
+        if spawned.is_err() {
+            state.recovering_worktrees.clear();
+        }
     }
 
     fn discard_binding(binding: &SessionWorktree) -> Option<Discard> {

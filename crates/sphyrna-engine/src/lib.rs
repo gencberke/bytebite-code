@@ -204,6 +204,9 @@ struct State {
     worktree_launches: HashMap<String, session_worktrees::WorktreeLaunch>,
     /// Worktrees Git is removing after a deletion; no work starts in them.
     removing_worktrees: Vec<PathBuf>,
+    /// Sessions whose unfinished new worktree startup is still cleaning up;
+    /// no Turn starts in them until it ends (GEN-74).
+    recovering_worktrees: HashSet<String>,
     finishing_title_jobs: Vec<JoinHandle<()>>,
     admissions: HashMap<String, Admission>,
     queue_kicks: Vec<watch::Receiver<bool>>,
@@ -909,6 +912,7 @@ impl Engine {
             branch_switches: Vec::new(),
             worktree_launches: HashMap::new(),
             removing_worktrees: Vec::new(),
+            recovering_worktrees: HashSet::new(),
             closing: false,
             draft_generation: 0,
             runtime_recovery_error: None,
@@ -3468,6 +3472,7 @@ impl Engine {
             queue_kicks,
             update_probes,
             updater_jobs,
+            worktree_launches,
         ) = {
             // After a failure, still stop and reap owned work, but write nothing
             // from state that can no longer be trusted.
@@ -3478,10 +3483,13 @@ impl Engine {
             state.closing = true;
             state.archive_sweep = None;
             state.turn_changes.cancel_all();
-            // A `git worktree add` in flight is asked to stop (GEN-74).
-            for launch in state.worktree_launches.values() {
-                launch.stop_git();
-            }
+            // A `git worktree add` in flight is asked to stop (GEN-74), and
+            // awaited below so Git does not write after the app is gone.
+            let worktree_launches: Vec<_> = state
+                .worktree_launches
+                .values()
+                .map(session_worktrees::WorktreeLaunch::stop_git)
+                .collect();
             // Provider writes are revoked before the recovery transition; the
             // rest of each Session's live work stops after it.
             for live in state.live.values() {
@@ -3539,6 +3547,7 @@ impl Engine {
                 state.queue_kicks.clone(),
                 self.cancel_update_probes(&mut state),
                 state.maintenance.jobs.clone(),
+                worktree_launches,
             )
         };
         for mut admission in admissions {
@@ -3554,6 +3563,15 @@ impl Engine {
                     break;
                 }
             }
+        }
+        // Git has its grace period to exit once asked; a launch stuck past it
+        // is left to startup recovery.
+        for mut launch in worktree_launches {
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                launch.wait_for(|ended| *ended),
+            )
+            .await;
         }
         for job in check_jobs.into_values() {
             let _ = job.await;

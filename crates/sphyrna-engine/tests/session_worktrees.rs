@@ -75,6 +75,38 @@ impl Fixture {
         self.store.join("worktrees")
     }
 
+    /// A slow smudge filter holds `git worktree add` in its checkout, so a
+    /// new worktree's Turn stays "Creating worktree" for seconds.
+    fn slow_checkout(&self) {
+        fs::write(self.repo.join(".gitattributes"), "*.slow filter=slow\n").unwrap();
+        fs::write(self.repo.join("apps/big.slow"), "slow\n").unwrap();
+        git(
+            &self.repo,
+            &["config", "filter.slow.smudge", "sleep 20; cat"],
+        );
+        git(&self.repo, &["config", "filter.slow.clean", "cat"]);
+        git(&self.repo, &["add", "-A"]);
+        git(&self.repo, &["commit", "--quiet", "-m", "slow"]);
+    }
+
+    /// Makes the slow filter instant again.
+    fn quick_checkout(&self) {
+        git(&self.repo, &["config", "filter.slow.smudge", "cat"]);
+    }
+
+    /// The saved header of the Session's Turn at this position.
+    fn turn_header(&self, session_id: &str, position: u32) -> Value {
+        let store = rusqlite::Connection::open(self.store.join("history.sqlite3")).unwrap();
+        let header: String = store
+            .query_row(
+                "SELECT header FROM paging_turns WHERE session_id=?1 AND position=?2",
+                rusqlite::params![session_id, position],
+                |row| row.get(0),
+            )
+            .unwrap();
+        serde_json::from_str(&header).unwrap()
+    }
+
     /// Lines of `git worktree list --porcelain` naming a worktree.
     fn registered(&self) -> Vec<String> {
         git(&self.repo, &["worktree", "list", "--porcelain"])
@@ -575,16 +607,7 @@ async fn removing_the_drafts_project_forgets_its_worktree_choice() {
 #[tokio::test]
 async fn stop_while_git_creates_the_worktree_starts_no_provider_and_leaves_nothing() {
     let fixture = Fixture::new();
-    // A slow smudge filter holds `git worktree add` in its checkout.
-    fs::write(fixture.repo.join(".gitattributes"), "*.slow filter=slow\n").unwrap();
-    fs::write(fixture.repo.join("apps/big.slow"), "slow\n").unwrap();
-    git(
-        &fixture.repo,
-        &["config", "filter.slow.smudge", "sleep 20; cat"],
-    );
-    git(&fixture.repo, &["config", "filter.slow.clean", "cat"]);
-    git(&fixture.repo, &["add", "-A"]);
-    git(&fixture.repo, &["commit", "--quiet", "-m", "slow"]);
+    fixture.slow_checkout();
     let engine = fixture.engine();
     open_project(&engine, &fixture.repo);
     ready(&engine).await;
@@ -625,44 +648,146 @@ async fn stop_while_git_creates_the_worktree_starts_no_provider_and_leaves_nothi
     engine.shutdown().await;
 }
 
-#[tokio::test]
-async fn a_launch_cut_off_by_restart_is_cleaned_only_where_it_matches() {
-    let fixture = Fixture::new();
+/// Starts a new worktree's first Turn on a slow checkout and stops the app
+/// while Git is still making the worktree.
+async fn stop_app_while_creating(fixture: &Fixture, text: &str) -> SessionSummary {
+    fixture.slow_checkout();
     let engine = fixture.engine();
     open_project(&engine, &fixture.repo);
     ready(&engine).await;
     assert!(choose(&engine, "choose", new_worktree()).accepted);
-    let session_id = accepted(&first(&engine, "first", "Cut apart"));
-    wait(|| fixture.input_cwd("Cut apart").is_some()).await;
-    let made = summary_of(&engine, &session_id);
-    let branch = branch_of(&made);
-    complete(&fixture, &engine, &session_id, "Cut apart").await;
+    let session_id = accepted(&first(&engine, "first", text));
+    let started = summary_of(&engine, &session_id);
+    assert_eq!(started.latest_turn_status, TurnStatus::Working);
+    assert_eq!(
+        started.worktree.as_ref().unwrap().state,
+        SessionWorktreeState::Provisioning
+    );
+    // Git is inside its checkout.
+    sleep(Duration::from_millis(300)).await;
     engine.shutdown().await;
     drop(engine);
-    // As if the app had stopped before the binding was saved ready.
-    let store = rusqlite::Connection::open(fixture.store.join("history.sqlite3")).unwrap();
-    store
-        .execute(
-            "UPDATE sessions SET payload=json_set(payload,'$.worktree.state','provisioning') WHERE id=?1",
-            [&session_id],
-        )
-        .unwrap();
-    drop(store);
+    started
+}
+
+#[tokio::test]
+async fn a_launch_cut_off_by_restart_is_cleaned_only_where_it_matches() {
+    let fixture = Fixture::new();
+    let started = stop_app_while_creating(&fixture, "Cut apart").await;
+    let branch = branch_of(&started);
     let engine = fixture.engine();
     wait(|| {
-        summary_of(&engine, &session_id).worktree.unwrap().state == SessionWorktreeState::NotCreated
+        summary_of(&engine, &started.id).worktree.unwrap().state == SessionWorktreeState::NotCreated
     })
     .await;
+    let restarted = summary_of(&engine, &started.id);
+    assert_eq!(restarted.latest_turn_status, TurnStatus::Interrupted);
+    assert!(fixture.inputs().is_empty(), "no provider Turn starts");
     assert_eq!(
         fixture.registered().len(),
         1,
-        "the matching worktree is removed"
+        "the launch's worktree is gone"
     );
+    assert!(!Path::new(&started.workspace).exists());
     assert!(
         git(&fixture.repo, &["branch", "--list", &branch])
             .trim()
             .is_empty()
     );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_message_during_startup_cleanup_waits_for_it_then_makes_the_worktree_again() {
+    let fixture = Fixture::new();
+    let started = stop_app_while_creating(&fixture, "Cleanup apart").await;
+    fixture.quick_checkout();
+    let engine = fixture.engine();
+    // Sent at once: while startup cleans up the unfinished worktree, the
+    // message is refused with that reason; afterwards it makes a new one.
+    let mut refusals = Vec::new();
+    let mut attempt = 0;
+    let retried = timeout(Duration::from_secs(10), async {
+        loop {
+            attempt += 1;
+            let receipt = engine.dispatch(Command::SendMessage {
+                command_id: format!("again {attempt}"),
+                session_id: started.id.clone(),
+                text: "Again apart".into(),
+            });
+            if receipt.accepted {
+                return receipt;
+            }
+            refusals.push(receipt.error.unwrap_or_default());
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the message is accepted once cleanup ends");
+    assert!(retried.accepted);
+    assert!(
+        refusals
+            .iter()
+            .all(|error| error == "This Session is still working or cleaning up"),
+        "{refusals:?}"
+    );
+    wait(|| fixture.input_cwd("Again apart").is_some()).await;
+    let ready = summary_of(&engine, &started.id);
+    let binding = ready.worktree.clone().unwrap();
+    assert_eq!(binding.state, SessionWorktreeState::Ready);
+    assert_ne!(branch_of(&ready), branch_of(&started), "new names");
+    assert_eq!(
+        fixture.input_cwd("Again apart").unwrap(),
+        PathBuf::from(&binding.path)
+    );
+    complete(&fixture, &engine, &started.id, "Again apart").await;
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_message_waits_to_be_queued_until_the_worktree_exists() {
+    let fixture = Fixture::new();
+    fixture.slow_checkout();
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    assert!(choose(&engine, "choose", new_worktree()).accepted);
+    let receipt = first(&engine, "first", "Queue apart");
+    let session_id = accepted(&receipt);
+    let started = summary_of(&engine, &session_id);
+    let queued = engine.dispatch(Command::QueueMessage {
+        command_id: "queue".into(),
+        session_id: session_id.clone(),
+        text: "Queued apart".into(),
+        model_selection: started.latest_model_selection.clone(),
+    });
+    assert!(!queued.accepted, "{queued:?}");
+    assert_eq!(
+        queued.error.as_deref(),
+        Some("Wait until the worktree is created to queue a message")
+    );
+    assert!(summary_of(&engine, &session_id).queue.entries.is_empty());
+    // Creation stops: the Session is not left with a message it cannot send.
+    sleep(Duration::from_millis(300)).await;
+    assert!(
+        engine
+            .dispatch(Command::Interrupt {
+                command_id: "stop".into(),
+                session_id: session_id.clone(),
+                turn_id: receipt.turn_id.clone().unwrap(),
+            })
+            .accepted
+    );
+    wait(|| summary_of(&engine, &session_id).latest_turn_status == TurnStatus::Interrupted).await;
+    fixture.quick_checkout();
+    let retried = engine.dispatch(Command::SendMessage {
+        command_id: "retry".into(),
+        session_id: session_id.clone(),
+        text: "Queued apart".into(),
+    });
+    assert!(retried.accepted, "{retried:?}");
+    wait(|| fixture.input_cwd("Queued apart").is_some()).await;
+    complete(&fixture, &engine, &session_id, "Queued apart").await;
     engine.shutdown().await;
 }
 
@@ -676,7 +801,8 @@ async fn a_restart_leaves_a_worktree_with_new_commits_and_names_it() {
     let session_id = accepted(&first(&engine, "first", "Keep apart"));
     wait(|| fixture.input_cwd("Keep apart").is_some()).await;
     let made = summary_of(&engine, &session_id);
-    complete(&fixture, &engine, &session_id, "Keep apart").await;
+    // The app stops while the Turn is still working.
+    assert_eq!(made.latest_turn_status, TurnStatus::Working);
     engine.shutdown().await;
     drop(engine);
     let worktree = PathBuf::from(&made.workspace);
@@ -698,16 +824,19 @@ async fn a_restart_leaves_a_worktree_with_new_commits_and_names_it() {
     .await;
     assert!(worktree.join("apps/work.txt").exists());
     assert_eq!(fixture.registered().len(), 2);
+    assert_eq!(
+        summary_of(&engine, &session_id).latest_turn_status,
+        TurnStatus::Interrupted
+    );
     engine.shutdown().await;
-    // The Turn names the folder it left behind.
-    let store = rusqlite::Connection::open(fixture.store.join("history.sqlite3")).unwrap();
-    let error: String = store
-        .query_row(
-            "SELECT header FROM paging_turns WHERE session_id=?1 ORDER BY position DESC LIMIT 1",
-            [&session_id],
-            |row| row.get(0),
-        )
-        .unwrap();
+    // The interrupted Turn names the folder it left behind.
+    let header = fixture.turn_header(&session_id, 0);
+    assert_eq!(header["status"], "interrupted", "{header}");
+    let error = header["error"].to_string();
+    assert!(
+        error.contains("Application closed during this Turn"),
+        "{error}"
+    );
     assert!(error.contains(&made.workspace), "{error}");
 }
 

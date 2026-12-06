@@ -13,6 +13,8 @@ pub(super) enum FollowUp {
     LimitContinuation,
 }
 
+const STILL_WORKING: &str = "This Session is still working or cleaning up";
+
 impl Engine {
     pub(super) fn configure_session_model(
         &self,
@@ -112,6 +114,12 @@ impl Engine {
             receipt.error = Some(message);
             return None;
         }
+        // Startup is still removing the worktree a stopped launch left; once
+        // it ends, the binding is `notCreated` and the message makes it again.
+        if state.recovering_worktrees.contains(&session_id) {
+            receipt.error = Some(STILL_WORKING.into());
+            return None;
+        }
         if kind == FollowUp::Message && !session.summary.queue.entries.is_empty() {
             receipt.error =
                 Some("Resume or remove queued messages before sending another message".into());
@@ -142,7 +150,7 @@ impl Engine {
             .is_some_and(|t| t.status.is_active())
             || state.deleting_sessions.contains(&session_id)
         {
-            receipt.error = Some("This Session is still working or cleaning up".into());
+            receipt.error = Some(STILL_WORKING.into());
             return None;
         }
         if !Self::valid_work_modes(

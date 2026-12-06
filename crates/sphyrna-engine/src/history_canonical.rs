@@ -303,8 +303,9 @@ pub(super) fn action_turn(db: &Connection, summary: &SessionSummary) -> Result<T
             "runtimeMode",
             &header.runtime_mode,
         )?,
-        error: None,
-        failure_detail: None,
+        // A command that writes this Turn back keeps its saved reason (GEN-74).
+        error: optional_text(db, &summary.id, &header.id, "error", &header.error)?,
+        failure_detail: header.failure_detail,
         limit: header.limit,
         limit_continuation: header.limit_continuation,
     })
