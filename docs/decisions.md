@@ -1598,7 +1598,8 @@ Owner, 2026-12-06, while planning M2 with the agent. The
    command (D-60 stands).
 7. **Antigravity is in scope for every M2 capability.** OpenCode joins M2 if it
    adds little complexity; D-70's "unscheduled" no longer holds
-   ([GEN-302](https://linear.app/gencberke/issue/GEN-302)).
+   ([GEN-302](https://linear.app/gencberke/issue/GEN-302)). D-74 makes
+   OpenCode's place in M2 firm.
 8. **The macOS logout trade-off is accepted.** While the app shuts down after
    a Quit, a macOS logout or restart is cancelled once
    ([window close](specs/window-close-and-quit.md)).
@@ -1642,3 +1643,18 @@ An agent may run real Antigravity Turns with Gemini 4 Hydrogen at medium for
 research and live checks, as [D-63](#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission)
 allows for Claude Haiku 5.5 and GPT-6 Luna. Any other Antigravity model or
 effort still needs the owner's word.
+
+## D-74: OpenCode is in M2 over ACP, asking in Manual
+
+Status: accepted
+
+Owner, 2026-12-06, answering the three questions of the
+[OpenCode spec](specs/opencode.md#owner-decisions): "tamam hepsi kabul. m2'ye
+opencode'u da dahil ediyoruz." OpenCode is an M2 provider without D-71's
+condition ([GEN-302](https://linear.app/gencberke/issue/GEN-302)). The app
+drives it through `opencode acp` on the shared ACP client rather than T3
+Code's HTTP API of `opencode serve` (a departure from D-50). In Manual the app
+passes ask-before-edit and ask-before-command rules to the process it launches
+through `OPENCODE_CONFIG_CONTENT` and writes nothing to the user's settings.
+Model ids come from `opencode models`, and a model offers effort only after a
+first Session has reported its values.

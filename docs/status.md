@@ -35,8 +35,9 @@ Use the affected revision and its issue when comparing a changed surface.
 - The Antigravity provider's first slice is on `main`, passed its scripted and
   live acceptance scenarios and was accepted on 2026-12-05
   ([GEN-287](https://linear.app/gencberke/issue/GEN-287), D-70). The OpenCode
-  adapter is in M2 ([GEN-302](https://linear.app/gencberke/issue/GEN-302)); its
-  spec is a draft with three questions for the owner.
+  adapter is in M2 ([GEN-302](https://linear.app/gencberke/issue/GEN-302)); the
+  owner settled its spec's three questions on 2026-12-06 (D-74), and it is not
+  built yet.
 - The first M2 work is on `main`: the Activity view
   ([GEN-77](https://linear.app/gencberke/issue/GEN-77)), Session archive
   ([GEN-45](https://linear.app/gencberke/issue/GEN-45)) and closing the window

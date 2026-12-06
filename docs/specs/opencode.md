@@ -1,14 +1,14 @@
 # OpenCode
 
-Status: draft. Nothing is built. The adapter is in M2 (D-71,
-[GEN-302](https://linear.app/gencberke/issue/GEN-302)); the protocol choice and
-three questions below wait for the owner. The probe was
+Status: agreed, not built. The adapter is in M2 (D-71, D-74,
+[GEN-302](https://linear.app/gencberke/issue/GEN-302)); the owner settled its
+three questions on 2026-12-06 as recommended (see
+[Owner decisions](#owner-decisions)). The probe was
 [GEN-288](https://linear.app/gencberke/issue/GEN-288).
 Source: the installed `opencode` 2.4.2 and the live ACP probes recorded in
 [OpenCode protocol findings](../reference/opencode-protocol-findings.md).
 T3 Code drives OpenCode over the HTTP API of `opencode serve` (inventory row
-P12); this spec proposes a different interface and says so under
-[Open questions](#open-questions).
+P12); this spec uses a different interface, which the owner approved (D-74).
 
 ## Purpose
 
@@ -75,8 +75,8 @@ OpenCode's shared background service during a Turn.
 
 OpenCode has no permission modes of its own. Whether it asks is decided by
 permission rules in its configuration, and its default rules never ask
-(observed: a file write ran without a request). The proposal, which waits for
-the owner (question 2):
+(observed: a file write ran without a request). The owner approved this
+mapping (D-74):
 
 | App mode | Proposed OpenCode behavior |
 | --- | --- |
@@ -113,7 +113,7 @@ so no permission rule is saved. An approval offers Allow once and Deny.
 | --- | --- |
 | Install | Search `PATH` and `~/.opencode/bin` for `opencode`, or use the instance's configured path. |
 | Version | `opencode --version` prints the bare version. 2.4.2 is the floor. |
-| Models | Open (question 3). `opencode models` lists `provider/model` ids without effort values, and whether it proves a sign-in is not known. Effort values are only known after a model is set in an ACP session. |
+| Models | `opencode models` lists the `provider/model` ids (D-74); whether it proves a sign-in is not known. It gives no effort values: a model offers effort only after a first Session has reported its values in an ACP session. |
 
 Checks never start a Turn, write a transcript or start a login.
 
@@ -184,21 +184,19 @@ To be written with the implementation, on the pattern of
 the adapter through a real process, then a few live cases against the
 installed CLI on the model the owner allows.
 
-## Open questions
+## Owner decisions
 
-1. **Interface.** This draft uses `opencode acp`, because the shared ACP client
-   already speaks it and the work stays in a process tree the app owns. T3
-   Code uses the HTTP API of `opencode serve` instead. That is a departure
-   from the T3 Code default (D-50) and needs the owner's word.
-2. **Asking in Manual.** OpenCode's own default never asks. The proposal adds
-   ask rules for the launched process through an environment variable. It
-   writes nothing to the user's settings, but it does override how the user's
-   OpenCode behaves inside the app, and how those rules rank against the
-   user's own rules is not yet observed. The alternative is to follow the
-   user's OpenCode settings as they are, in which case Manual asks nothing
-   unless the user configured it.
-3. **Model list and effort.** The ids come from the user's OpenCode providers
-   and may be many; effort values are only known per model inside a session.
-   Options: list the ids from `opencode models` and offer effort only after a
-   first session has reported it, or open a throwaway session during the check
-   (which creates a conversation and breaks the checks rule).
+Settled by the owner on 2026-12-06 (D-74), each as recommended:
+
+1. **Interface.** `opencode acp`, because the shared ACP client already speaks
+   it and the work stays in a process tree the app owns. T3 Code uses the HTTP
+   API of `opencode serve` instead; this departure from the T3 Code default
+   (D-50) is approved.
+2. **Asking in Manual.** OpenCode's own default never asks. The app passes ask
+   rules for the launched process through `OPENCODE_CONFIG_CONTENT`, writing
+   nothing to the user's settings (see [Runtime modes](#runtime-modes)). How
+   those rules rank against the user's own rules is still to be observed when
+   it is built.
+3. **Model list and effort.** The ids come from `opencode models`; effort is
+   offered for a model only after a first Session has reported it. The
+   provider check opens no throwaway session.
