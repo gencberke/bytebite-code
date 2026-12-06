@@ -19,10 +19,11 @@ afterwards.
 - **Not in scope:** delegated tasks, lineage, result delivery, send, the
   child-work presentation (GEN-68/GEN-69), OpenCode injection (GEN-302, which
   reuses the Antigravity path), outside-agent access, worktree choice for a
-  started Session.
-- **Dependencies:** the spec's open questions answered by the owner, or the
-  recommendations accepted, before slice 2. Slice 0's probes before the slices
-  they name.
+  started Session, fork (no adapter sends one).
+- **Dependencies:** the owner's answers to the spec's two open questions. The
+  approvals answer gates only the approval part of slice 2; the connection
+  origin answer decides whether slice 1 includes the origin check. Rust
+  builds wait until the lead says the disk has room.
 - **Completion owner:** the implementer named on GEN-300 in Linear. One writer
   per path below; GEN-69 starts only after slice 3 lands, since it adds tools
   to the same modules.
@@ -30,13 +31,14 @@ afterwards.
 ## Acceptance
 
 GEN-300's Done when, mapped to evidence: built for every supported provider
-(slices 2 and 4 for Codex, Claude Code and Antigravity); the caller bound to
-its Session and runtime and a second Session unable to borrow its credential
-(slice 2's two-Session test and slice 6's `ps` and file checks); the
-credential ending with the runtime (slices 1 and 5); a scripted provider and
-one live call per provider (slices 2 to 6). Nothing new is visible beyond a
-started Session appearing in the sidebar as any Session does, so the issue
-closes on its checks; the owner tries it with GEN-69.
+(slice 2 for Codex, Claude Code and Antigravity); the caller bound to its
+Session and runtime and a second Session unable to borrow its credential
+(slice 2's two-Session tests, the Codex two-thread live run and slice 5's
+process and file checks); the credential ending with the runtime (slices 1
+and 4); a scripted provider and one live call per provider (slices 2 to 5).
+Nothing new is visible beyond a started Session appearing in the sidebar as
+any Session does, so the issue closes on its checks; the owner tries it with
+GEN-69.
 
 ## Where the code lives
 
@@ -45,14 +47,17 @@ an address and a token. No new edge crosses the existing boundaries.
 
 | Path | Owns | May depend on |
 | --- | --- | --- |
-| new crate `crates/sphyrna-agent-endpoint` | The loopback listener (hyper 1 and tokio, both already in the lockfile), `Host`/`Origin`/size checks, bearer extraction, MCP JSON-RPC (`initialize`, `tools/list`, `tools/call`, `ping`, cancellation), tool names, descriptions and input schemas, mapping a call to and from the contract types, and a handler trait `AgentCallHandler` it calls with the raw token, the call and a cancellation signal. It knows nothing about Sessions. | contracts |
-| `sphyrna-contracts`, new module `agent_calls` | Serializable call and reply types and error codes for the five tools. Not generated into TypeScript until a screen needs them. | nothing of ours |
-| `sphyrna-engine`, new module `agent_credentials` | Issuing a token when an attachment is prepared, the hash-to-scope map, revocation on release, loss, deletion and Quit, and resolving a token to a caller with the attachment-generation fence. | adds `sha2` and `getrandom` (both in the lockfile) |
-| `sphyrna-engine`, new module `agent_calls` | The five operations: caller checks, permission ceiling, request-ID receipts, and calls into the existing first-message, history read and Stop paths. `wait` subscribes to Turn settlement and holds no lock. All changes go through `Engine::transition`. | existing engine modules |
-| `sphyrna-provider` | `AgentEndpointGrant { url, authorization }` with a redacting `Debug`, as `RuntimeLaunch::agent_endpoint: Option<AgentEndpointGrant>`. | unchanged |
-| `sphyrna-codex`, `sphyrna-claude`, `sphyrna-antigravity`, `sphyrna-acp` | Injection and own-tool approval per the spec; ACP gains the HTTP `McpServer` form. Each adapter scrubs its exact token from any provider text before it becomes an event. | unchanged |
+| new crate `crates/sphyrna-agent-endpoint` | The loopback listener (hyper 1 and tokio, both already in the lockfile), `Host`/`Origin`/size checks, `405` for `GET` and `DELETE`, bearer extraction, MCP JSON-RPC, tool names, descriptions and input schemas, mapping a call to and from the contract types, and a handler trait `AgentCallHandler` it calls with the raw token, the client socket's address, the call and a drop-on-disconnect signal. It knows nothing about Sessions. | contracts |
+| `sphyrna-contracts`, new module `agent_calls` | Serializable call and reply types, error codes and admission `reason` codes for the five tools. Not generated into TypeScript until a screen needs them. `SessionSummary` gains the creator attribution (user or agent with the creating Session), which is generated. | nothing of ours |
+| `sphyrna-engine`, new module `agent_credentials` | Issuing a `bbc_` token in `open_attachment`; a registration guard kept on the attachment record whose drop removes the hash from the index, so every path that ends an attachment revokes it; the hash-to-scope index behind its own lock, outside the engine lock; resolving a token to a caller with the attachment-generation check. | adds `sha2` and `getrandom` (both in the lockfile) |
+| `sphyrna-engine`, new module `agent_calls` | `Engine::agent_call`, the one entry that takes the blocking hop off the async runtime (the command dispatcher blocks its thread on the admission worker). The five operations: caller and Turn fences, permission and interaction-mode ceilings, request receipts, the history read, and Stop through the user's command. `wait` subscribes to the event broadcast before reading and reads again on lag. All changes go through `Engine::transition`. | existing engine modules |
+| `sphyrna-engine`, `admission` and a new `agent_session_start` | `start_session`'s own admission with explicit provider, model, effort, modes, project and workspace, typed obstacles, no draft fences and no selection change. Shares the obstacle checks that do not depend on the draft. | existing engine modules |
+| `sphyrna-engine`, `history_store` | A migration adding the creator attribution to the Session row and a durable agent request receipt table keyed by calling Session and `request_id`, holding the input digest and the first receipt. | — |
+| `sphyrna-provider` | `AgentEndpointGrant { url, authorization }` with a redacting `Debug`, as `RuntimeLaunch::agent_endpoint: Option<AgentEndpointGrant>`, filled only when the launch opens an attachment. | unchanged |
+| `sphyrna-codex`, `sphyrna-claude`, `sphyrna-antigravity`, `sphyrna-acp` | Injection and own-tool approval per the spec; ACP gains the HTTP `McpServer` form; Claude the `mcp_set_servers` control request. Each adapter removes text matching the token pattern from provider output, failure detail and the stderr tail before it leaves the adapter. | unchanged |
+| `sphyrna-runtime` | If the owner accepts the origin check: a lookup from a loopback client port to the owning process (`proc_pidfdinfo`, as `lsof` does) for the runtime's root process. | unchanged |
 | `sphyrna-provider-test-support`, `sphyrna-codex/bin/scripted_codex` | Scripted peers report the server configuration they received and their own arguments and environment, and make a real HTTP MCP call with the header they were given (plain `std::net::TcpStream`, no new dependency). | unchanged |
-| `apps/desktop/src-tauri/src/agent_endpoint.rs` | Binding the listener at startup, giving the engine its address, implementing `AgentCallHandler` over the engine, closing it after runtimes on Quit. | everything |
+| `apps/desktop/src-tauri/src/agent_endpoint.rs` | Binding the listener at startup, giving the engine its address, implementing `AgentCallHandler` over `Engine::agent_call`, and closing it when Quit begins. | everything |
 
 `pnpm check:rust-boundaries` gains the rule that `sphyrna-agent-endpoint`
 reaches neither the engine, an adapter, Tauri nor the desktop crate, and that
@@ -63,120 +68,127 @@ the engine does not depend on it.
 Each slice ends with its checks passing and a commit. Checks are selected by
 [impact](../testing.md#select-checks-by-change-impact): focused Cargo suites
 through the engine runner, one test process at a time, `CARGO_BUILD_JOBS=2`,
-and `pnpm check --quick` before each commit. Nothing here opens a window.
+and `pnpm check --quick` before each commit once Rust builds are allowed.
+Nothing here opens a window.
 
-0. **Probes** (no app change; live Turns only with the D-63 and D-73 models,
-   recorded in the [findings](../reference/m2-agent-interface-findings.md)).
-   Each answers a question the slice after it needs:
-   - Claude Code: does the native control channel accept a server list after
-     `initialize` (T3's `setMcpServers`), and does `--allowedTools
-     mcp__bytebite-code__*` with `--permission-prompt-tool stdio` skip
-     `can_use_tool` in Manual and Plan? (slice 2, 4)
-   - Codex: does `config` on `thread/resume` replace the server of a thread
-     loaded earlier in the same process and in a new process, and on
-     `thread/fork`? Does a `wait` inside code mode block the model without the
-     direct-only entry? Is `default_tools_approval_mode` honored in Read only,
-     Accept edits and Full access? (slice 2, 4)
-   - Antigravity: how a permission request names an MCP server and tool, so
-     the adapter can match its own exactly. (slice 4)
-   - All: does any provider write the `Authorization` value to its own files
-     or logs, or into a child's environment? Search only files the run
-     created or changed under the provider's own state folder. (slice 2 risk)
-   - All: does each client accept a plain JSON response with no
-     `Mcp-Session-Id`, as the spec's transport assumes? (slice 1)
+0. **Probes.** Done on 2026-12-06 with a throwaway server outside the repo;
+   results in the
+   [findings](../reference/m2-agent-interface-findings.md#slice-0-probes-for-the-build).
+   They settled Claude's handover, Codex's per-thread identity and resume
+   behavior, Antigravity's permission naming, the transport, and found
+   Antigravity saving the token on disk. Still open for slice 2: Claude's
+   allowed-tools rule in Plan, and Codex's approval mode in Read only and Full
+   access.
 1. **Listener and credentials.** The endpoint crate with `capabilities`
-   answered through the handler; `agent_credentials` in the engine; host
-   wiring. Checks: endpoint tests over a real loopback socket (wrong `Host`,
-   any `Origin`, oversized body, missing/unknown/revoked token, method not
-   found, protocol version echo, two tokens resolving to two callers); engine
-   tests that a credential is revoked by the confirmed release of its
-   attachment, on process loss, on Session deletion and on Quit, and that a
-   shared Codex runtime revokes per attachment; `pnpm check:rust-boundaries`
-   with a deliberate forbidden-edge probe.
-2. **Grant and injection** in all three adapters. Checks per adapter with its
-   scripted peer: the peer receives the server entry in the spec's shape, on
-   start and on resume (and fork for Codex); its arguments and environment
-   hold no token; its call reaches the endpoint as its own Session. One engine
-   test with two scripted Sessions: A's call acts as A, B's as B, and after A's
-   release A's token gets `401` while B still works. A peer that echoes its
-   header in an error shows the token scrubbed from saved history.
-3. **The five tools.** Engine tests with the fake provider: start inherits and
-   steps down settings, refuses escalation and unknown models, passes
-   admission, commits Session and Turn together; `request_id` returns the
-   first receipt and refuses changed input, across an engine restart; read
-   pages and cuts text within 16 KiB; wait returns on settlement, at its
-   deadline with work untouched, at once for an idle Session, and ends when
-   the call is cancelled; stop is the user's Stop and reports `no_active_turn`
-   and `already_settled`; mutations from a Session with no active Turn are
-   refused. Endpoint tests map each error code to an `isError` result.
-4. **Own-tool approvals.** Scripted tests per adapter: a call to the app's
-   tool creates no Request in any mode; a call to another MCP server's tool
-   still does; Antigravity answers `allow_once`, not `allow_always`.
-5. **Quit and restart.** Engine and host tests: after admission closes,
-   mutations get `app_closing`, waits return at once, reads still answer; the
-   listener closes after runtimes; a relaunch issues new tokens on a new port
-   and the old ones fail.
-6. **Live evidence**, one call per provider through the headless engine
-   driver, run explicitly and one at a time: Claude Haiku 5.5, GPT-6 Luna at
-   medium and Gemini 4 Hydrogen at medium each call `start_session` for a
-   short Turn on a different provider, then `wait` (again if timed out) and
-   `read_session`. Record from engine state, not prose: the new Session and its
-   creator, the settled Turn, no Request for the app's tools, the token absent
-   from `ps` output of the provider tree and from files the run changed. Also
-   re-measure the tool definitions' cost with the final descriptions (Claude's
-   `/context` with no Turn, Codex and Antigravity input-token deltas); it must
-   stay near the measured 725, 376 and 879 tokens.
-7. **Docs.** Architecture crate table and module maps, the provider specs'
+   answered through the handler; `agent_credentials` and `Engine::agent_call`;
+   host wiring; the origin check if the owner accepts it. Checks: endpoint
+   tests over a real loopback socket (wrong `Host`, any `Origin`, `GET`,
+   oversized body, missing/unknown/revoked token, method not found, protocol
+   version echo, two tokens resolving to two callers); engine tests that a
+   credential is gone after each way an attachment ends (release, replacement,
+   process loss while closing, deletion, shutdown) and that a shared Codex
+   runtime revokes per attachment; `pnpm check:rust-boundaries` with a
+   deliberate forbidden-edge probe.
+2. **Injection and approvals, one adapter at a time** (Codex, Claude Code,
+   Antigravity). Checks per adapter with its scripted peer: the peer receives
+   the server entry in the spec's shape when an attachment opens and on a cold
+   resume, never on a reused attachment; its arguments and environment hold no
+   token; its call reaches the endpoint as its own Session; a call to the
+   app's tools creates no Request in any mode, a call to another server's tool
+   still does; a peer that prints its header in stderr and in an error shows
+   it removed from saved history and failure detail. One engine test with two
+   scripted Sessions on one shared Codex runtime: A acts as A, B as B, and after
+   A's release A's token gets `401` while B still works. Each adapter's slice
+   ends with one live `capabilities` call on its D-63/D-73 model.
+3. **The tools, in three steps.**
+   - 3a, reads: `read_session` pages and cuts text within 16 KiB; `wait`
+     returns on settlement, at its deadline with work untouched, at once for
+     an idle Session, again correctly after falling behind the broadcast, ends
+     when the request is dropped, and refuses the caller's own Session.
+   - 3b, `stop_session`: the user's Stop, `no_active_turn`,
+     `already_settled`, the permission ceiling, and the Turn fence when the
+     caller's Turn settles between entry and commit.
+   - 3c, `start_session`: its own admission inherits and steps down settings,
+     keeps Plan, refuses escalation and unknown models with typed errors, is
+     not refused by a changing draft and leaves the selection alone; Session,
+     Turn and creator commit together; `request_id` returns the first receipt
+     with `replayed`, also after an engine restart, and refuses changed input.
+   Endpoint tests map each error code to an `isError` result.
+4. **Quit and restart.** Engine and host tests: Quit revokes every credential,
+   drops open calls and closes the listener; a relaunch issues new tokens on a
+   new port and the old ones fail.
+5. **Live evidence** through the headless engine driver, run explicitly and
+   one at a time: Claude Haiku 5.5, GPT-6 Luna at medium (with two Sessions on
+   one Codex process, each calling `capabilities` and seeing itself) and Gemini
+   4 Hydrogen at medium each call `start_session` for a short Turn on a
+   different provider, then `wait` (again if timed out) and `read_session`.
+   Record from engine state, not prose: the new Session and its creator, the
+   settled Turn, no Request for the app's tools, no token in `ps -axeww`
+   output, and a search of every file changed during the run under the home,
+   temporary and cache folders for the token pattern (the Antigravity
+   conversation database is the known hit unless the origin check makes it
+   harmless). Re-measure the tool definitions' cost with the final
+   descriptions; it must stay near the measured 725, 376 and 879 tokens.
+6. **Docs.** Architecture crate table and module maps, the provider specs'
    Interface sections (they now say `mcpServers: []` and list no endpoint),
-   the glossary term for the endpoint, findings updated from slice 0, the
-   spec set to `agreed`.
+   the glossary term for the endpoint, the spec set to `agreed`.
 
 ## Risks
 
-- **Credential exposure.** The token is the whole identity. Command lines and
-  environments of same-user processes are readable, so it travels only over
-  stdin pipes (the Claude control request is unproven, slice 0). A provider
-  that writes its configuration or request headers into its own history would
-  let another Session's agent read a live token. Revocation on release bounds
-  the damage. If slice 0 finds such a write, the fallback is to check at
-  connection time that the TCP peer belongs to the runtime's owned process
-  tree (sphyrna-runtime already knows it) before trusting the token; that is
-  an addition beyond T3 Code and needs the owner's word. Provider error text
-  that quotes the header is scrubbed before it is saved.
+- **Credential exposure.** The token is the whole identity, and the
+  adversary is another Session's agent using its own tools. Tokens travel
+  only over stdin, and the probes found none in process arguments or
+  environments, nor in Claude Code's or Codex's files. Antigravity does save
+  it in its conversation database, so a live Antigravity token is readable;
+  the origin check (owner's question) closes that, and revocation with the
+  attachment bounds it otherwise. Claude's `mcp_status` reply and provider
+  error text can echo the header, so adapters scrub by pattern and never log
+  control replies whole.
 - **Concurrency with Turns and Stop.** Calls arrive while the caller's own
   Turn is running on the same engine. Every mutation goes through the single
-  writer with a receipt; `wait` never holds the engine lock and wakes on a
-  settlement signal; cancellation of the HTTP request ends it. A Stop of the
-  caller during `start_session` either finds the Session committed (it stays,
-  independent of its creator) or not at all. A `stop_session` racing the
-  user's Stop is the same idempotent command. A late call after the caller's
-  Turn settles is refused for mutations by the active-Turn check, and a call
-  after its attachment's release by the generation fence.
+  writer with a receipt; the engine lock is released during version probes, so
+  the originating Turn is captured at entry and must still be working at
+  commit. `wait` holds no lock, subscribes before it reads and re-reads after a
+  lag. A dropped request ends it. A Stop of the caller during `start_session`
+  either finds the Session committed (it stays, independent of its creator) or
+  fails the fence. A `stop_session` racing the user's Stop is the same
+  command.
+- **Codex thread state.** A loaded thread keeps the server it was loaded
+  with, so a token can only change across a confirmed unload. If the adapter
+  ever resumed a still-loaded thread for a new attachment, the thread would
+  keep presenting the old, revoked token and every call would fail with
+  `401`, visibly but without the tools. Slice 2's scripted test covers the
+  unload-then-resume order.
 - **Lifetime across restart and Quit.** The port and every token change at
-  each launch; a resumed conversation must always receive the new entry, or
-  Codex may keep the dead address from its saved thread configuration (slice
-  0 checks). Quit closes the listener only after runtimes, so a closing Turn's
-  last calls get answers instead of hanging until the provider's own timeout.
-- **Provider drift.** `default_tools_approval_mode`, `omit_tools_from` and the
-  Claude control request are provider details that can change between
-  versions; the version policy and slice 6's live run catch them, and the
-  channel-based routes in the findings remain the fallback (D-72).
+  each launch; a cold resume always receives the new entry. Quit drops calls
+  at once, which a still-running provider reports as a tool error.
+- **Provider drift.** `default_tools_approval_mode`, `mcp_set_servers` and
+  Antigravity's tool naming are provider details that can change between
+  versions (Antigravity moved from 1.5.24 to 1.5.25 during this work); the
+  version policy and slice 5's live run catch them, and the channel-based
+  routes in the findings remain the fallback (D-72).
 - **Load on the owner's machine.** One idle listener costs nothing measurable;
-  `wait` holds a connection, not a thread. Builds use two jobs.
+  `wait` holds a connection, not a thread. Builds use two jobs and wait for
+  disk room.
 
 ## Known decisions
 
 D-71 (any Session is a target; no wider permission level than the caller),
 D-72 (one endpoint for every provider), D-50 (T3 Code as the default), D-63 and
-D-73 (live models). Waits return within 50 s, as recorded with D-72.
+D-73 (live models). Waits return within 50 s, as recorded with D-72. Settled
+with the lead as routine on 2026-12-06: the token travels over stdin only,
+Claude receives the server by control request, and `request_id` is per calling
+Session, durable, with `replayed`.
 
 ## Implementation review
 
 - **State:** not applicable; no implementation yet.
-- **Last review:** none.
+- **Last review:** advisor review of the spec and plan at `a938b44b`,
+  reported through the lead on 2026-12-06: design sound, crate split right;
+  its required changes are applied here and in the spec.
 - **Open findings:** not assessed.
 
 ## Next step
 
-The lead reviews the spec section and this plan, the owner answers the spec's
-four open questions, then slice 0.
+The owner answers the two open questions; when the lead says a Rust build
+fits, slice 1.

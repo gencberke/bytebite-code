@@ -147,14 +147,87 @@ tools, and ACP agents through a small stdio bridge. The owner preferred one
 place to manage (D-72). They remain a fallback if a provider stops accepting
 the endpoint.
 
+## Slice 0 probes for the build
+
+Run on 2026-12-06 for the [build plan](../plans/agent-endpoint.md), all
+**verified** by the implementer session unless marked. Installed versions:
+Claude Code 2.1.330, codex-cli 0.172.0, agy 1.5.25 (it was 1.5.24 above).
+A throwaway Python server outside the repo spoke the spec's final transport:
+one JSON response per POST, no `Mcp-Session-Id`, `405` for `GET`, a `capabilities`
+tool answering with the caller its bearer token mapped to. Tokens had the
+form `bbc_` plus 64 hex digits, one per Session. Live Turns used Claude Haiku
+5.5 at medium, GPT-6 Luna at medium and Gemini 4 Hydrogen at medium, each
+asking the model to call `capabilities` once.
+
+**Claude Code receives the server by control request.** After `initialize`,
+the control request `{"subtype": "mcp_set_servers", "servers": {"bytebite-code":
+{"type": "http", "url", "headers": {"Authorization": "Bearer …"}}}}` on stdin
+returned success with `added: ["bytebite-code"]`, and `mcp_status` then showed
+it `connected` with source `dynamic` and both tools. The `mcp_status` reply
+echoes the header in full. In a live Turn the model called the tool and the
+server saw the right caller. With `--allowedTools mcp__bytebite-code__*` in
+`--permission-mode default` no `can_use_tool` arrived; without the rule one
+arrived for `mcp__bytebite-code__capabilities`. Plan mode was not tried.
+
+**Codex keeps one identity per thread.** One `codex app-server` process, two
+threads started with `mcp_servers.bytebite-code` carrying different tokens
+and `default_tools_approval_mode = "approve"`:
+
+| Step on thread A (B alongside) | Token the call presented |
+| --- | --- |
+| After `thread/start` with A1 | A1 (B's call presented B) |
+| After the adapter's bare `thread/resume {threadId, excludeTurns}` | A1 |
+| After `thread/resume` with config carrying A2 while still loaded | A1: the new config is ignored, and A2 never connected |
+| After `thread/unsubscribe`, `thread/closed`, then `thread/resume` with A3 | A3 |
+| B's second call at the end | B |
+
+Codex connects to the server when a thread starts, not at the first call, and
+sends no `server/discover`. No approval request arrived in
+`workspace-write`/`on-request`; Read only and Full access were not tried. Tool
+calls arrived as plain `mcpToolCall` items; no item showed code mode, so the
+adapter's threads do not need T3 Code's second, wait-only registration.
+
+**Antigravity's permission request** for the tool named it
+`mcp_bytebite-code_capabilities` (`toolCall.name`, title "Run
+mcp_bytebite-code_capabilities"), `kind: "other"`, with options `allow`
+(`allow_once`) and `deny` (`reject_once`). agy 1.5.25 now also advertises
+`sessionCapabilities.fork`, which its spec says it lacks; that belongs to fork
+research, not here.
+
+**Transport.** No client sent an `Origin` header. Every request's `Host` was
+`127.0.0.1:<port>`. Claude Code (user agent `claude-code/2.1.330`) and
+Antigravity (`Go-http-client/1.1`) each also sent a `GET`, Antigravity's
+without the `Authorization` header, took the `405` and carried on; Claude
+and Antigravity sent `server/discover` and accepted "method not found". All
+three accepted plain JSON responses without an MCP session id. Claude sent
+protocol version `2025-11-25`.
+
+**Where the token ends up.** During each run, `ps -axeww` (arguments and
+environment of every process) held no token outside the probe's own
+processes. After each run, every file changed since the run began under the
+home folder, `/tmp` and the user's temporary folder (excluding build output,
+`node_modules` and `.git`) was searched for the run's tokens, and the
+providers' stderr was checked:
+
+| Provider | Files with the token | stderr |
+| --- | --- | --- |
+| Claude Code | None (its transcripts name the server, not the header) | Empty |
+| Codex | None (rollouts included) | Empty |
+| Antigravity | `~/.gemini/antigravity-cli/conversations/<id>.db`, mode `0600`: the server entry with its `Authorization` value, in four metadata rows | Empty |
+
+So a live Antigravity token is readable by any of the user's processes,
+including another Session's agent.
+
+**Who owns the connection.** With the session open and no Turn, `lsof` run as
+the user showed each client socket owned by the provider's root process: the
+`agy acp`, `claude` and `codex app-server` processes the probe had spawned. A
+check of a connection's origin against the runtime's root process is
+therefore possible without privileges.
+
 ## Still to probe
 
-- How the app answers its own tools' approval on each provider without asking
-  the user: Claude Code through the permission channel the adapter already
-  handles, Antigravity through the permission request it sends.
-- Codex: whether the per-thread server must be passed again on
-  `thread/resume`. A fork does not keep the source thread's model (verified
-  live), so assume nothing carries over until it is checked.
+- Claude Code's allowed-tools rule in Plan mode, and Codex's
+  `default_tools_approval_mode` in Read only and Full access (slice 2).
+- Whether Claude Code's stderr or an error result can contain the header when
+  the server refuses it (the probes saw only successes).
 - OpenCode: a real call in a Turn.
-- Whether a wait inside Codex's code mode blocks the model, the case T3 Code
-  worked around.
