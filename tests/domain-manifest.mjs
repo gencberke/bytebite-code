@@ -224,7 +224,22 @@ export const DOMAINS = [
     componentTests: ['apps/desktop/tests/notification-settings.test.tsx'],
     toolingTests: [],
     engineSuites: [],
-    nativeCases: [],
+    nativeCases: [
+      {
+        id: 'notify-completed',
+        args: ['--codex', '--case', 'C8-notify-completed'],
+        evidenceTier: 'native-scripted-provider',
+        description:
+          'A Turn completing with the window closed records one notification; the Dock reopen clears it and the badge'
+      },
+      {
+        id: 'notify-approval',
+        args: ['--codex', '--case', 'C8-notify-approval'],
+        evidenceTier: 'native-scripted-provider',
+        description:
+          'An approval with the window closed records Approval needed; a click opens that Session and clears it'
+      }
+    ],
     measureCases: [],
     enabled: true
   },

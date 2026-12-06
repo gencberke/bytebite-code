@@ -10,6 +10,7 @@ import { closeProviders, openProviders, providerRow } from './provider-profiles.
 import { passiveStartup } from './durable-history.mjs'
 import { hostPid } from './app-quit.mjs'
 import { hostWindow, pageWindow } from './window-visibility.mjs'
+import { notificationRecord, turnOnNotifications } from './notifications.mjs'
 
 // Must match the scripted peer's STREAMED_CHUNKS, REPORTED_FAILURE and SILENT_EXIT_CODE.
 const STREAMED_CHUNKS = ['Codex peer is working.', ' Second streamed chunk.', ' Third streamed chunk.']
@@ -37,7 +38,9 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     'C6',
     'C6-menu',
     'C7-window-close',
-    'C7-window-close-confirm'
+    'C7-window-close-confirm',
+    'C8-notify-completed',
+    'C8-notify-approval'
   ].map((id) => ({ id, status: 'unverified' }))
   if (only && !results.some((r) => r.id === only)) throw new Error(`Unknown Codex native case: ${only}`)
   const failures = []
@@ -720,6 +723,102 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     app.browser = undefined
     app.result.assertions.push(
       'With Keep sessions running saved off, closing the last window during a working Turn asked "Stop running work and quit?"; Cancel kept the window and the working Turn and provider; Quit in the confirmation took the awaited shutdown, reaped every owned provider process and ended the host'
+    )
+  })
+  // GEN-41: with Notifications on, a Turn that completes while the window is closed under the continue
+  // policy delivers one notification with the Session title, and coming to the foreground removes it
+  // and the Dock badge. Acceptance builds record deliveries instead of calling macOS, whose center
+  // needs an installed bundle. Needs a visible session with Accessibility access.
+  await scenario('C8-notify-completed', 'streamed', async (app) => {
+    await app.setup()
+    await turnOnNotifications(app)
+    await app.send('Read fixture.txt and keep streaming while the window is closed.')
+    await app.partial()
+    const session = app.result.initialIdentity.session
+    // The click must open the Session, so the window leaves it first.
+    await app.newSession()
+    const close = await hostWindow(app.control, 'close')
+    assert.equal(close.requested.close, true, 'the close button was pressed')
+    await until(async () => (await pageWindow(app.browser)).visibility === 'hidden', 'the closed window reports hidden')
+    assert.deepEqual((await notificationRecord(app)).delivered, [], 'nothing is delivered while the Turn works')
+    await app.gate('more')
+    await app.gate('continue')
+    const delivered = await until(async () => {
+      const record = await notificationRecord(app)
+      return record.delivered.length > 0 && record
+    }, 'a notification is recorded for the completed Turn')
+    const [control] = await app.browser.execute(
+      async (sessionId) => [await window.__TAURI_INTERNALS__.invoke('read_session_control', { sessionId })],
+      session
+    )
+    assert.equal(control.summary.latestTurnStatus, 'completed')
+    assert.deepEqual(delivered.delivered, [
+      { sessionId: session, kind: 'completion', title: 'Session completed', body: control.summary.title }
+    ])
+    assert.equal(delivered.shown.length, 1)
+    assert.equal(delivered.badge, 1, 'the Dock badge counts the shown notification')
+    app.result.whileClosed = delivered
+    const reopen = await hostWindow(app.control, 'reopen')
+    assert.equal(reopen.requested.dock, true, 'the Dock tile was clicked')
+    const forward = await until(async () => {
+      const record = await notificationRecord(app)
+      return record.shown.length === 0 && record
+    }, 'coming to the foreground removes the shown notification')
+    assert.equal(forward.badge, 0, 'and clears the Dock badge')
+    assert.equal(forward.delivered.length, 1, 'one delivery for the one completed Turn')
+    app.result.afterForeground = forward
+    app.result.assertions.push(
+      'With Notifications turned on (macOS asked once), a streamed Turn that completed while the window was closed recorded one notification titled Session completed with the Session title and a Dock badge of 1; reopening from the Dock removed it and cleared the badge'
+    )
+  })
+  // GEN-41: an approval that arrives while the window is closed delivers Approval needed; clicking it
+  // shows the window on that Session with the Request, removes the notification and clears the badge.
+  await scenario('C8-notify-approval', 'paged-history', async (app) => {
+    // The paged-history peer reads its approval subject from the workspace.
+    await writeFile(join(app.workspace, 'paging-approval-command.txt'), 'deploy staging with the rotated certificates')
+    await app.setup()
+    await turnOnNotifications(app)
+    await app.send('Read fixture.txt and ask before deploying.')
+    await app.partial()
+    const session = app.result.initialIdentity.session
+    await app.newSession()
+    const close = await hostWindow(app.control, 'close')
+    assert.equal(close.requested.close, true, 'the close button was pressed')
+    await until(async () => (await pageWindow(app.browser)).visibility === 'hidden', 'the closed window reports hidden')
+    await app.gate('paging-approval')
+    const delivered = await until(async () => {
+      const record = await notificationRecord(app)
+      return record.delivered.length > 0 && record
+    }, 'a notification is recorded for the approval')
+    assert.deepEqual(
+      delivered.delivered.map(({ sessionId, kind, title }) => ({ sessionId, kind, title })),
+      [{ sessionId: session, kind: 'approval', title: 'Approval needed' }]
+    )
+    assert.doesNotMatch(delivered.delivered[0].body, /deploy staging/, 'never the tool input')
+    assert.equal(delivered.badge, 1)
+    app.result.whileClosed = delivered
+    await app.browser.execute(
+      (sessionId) => window.__TAURI_INTERNALS__.invoke('click_notification', { sessionId }),
+      session
+    )
+    await until(async () => (await hostWindow(app.control)).windows >= 1, 'the click shows the window again')
+    await until(
+      async () =>
+        (await app.browser
+          .$('[data-session-id]')
+          .getAttribute('data-session-id')
+          .catch(() => null)) === session,
+      'the click opens the Session'
+    )
+    await app.browser.$('[aria-label="Approval request"]').waitForExist({ timeout: 15000 })
+    const cleared = await notificationRecord(app)
+    assert.deepEqual(cleared.shown, [], 'the clicked notification is removed')
+    assert.equal(cleared.badge, 0)
+    assert.equal(await app.state(), 'working', 'clicking answers nothing')
+    app.result.afterClick = { record: cleared, window: await hostWindow(app.control) }
+    await app.capture('clicked')
+    app.result.assertions.push(
+      'An approval that arrived while the window was closed recorded one Approval needed notification with the Session title, not the command; a click on it showed the window on that Session with the Request still waiting, removed the notification and cleared the badge'
     )
   })
   if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
