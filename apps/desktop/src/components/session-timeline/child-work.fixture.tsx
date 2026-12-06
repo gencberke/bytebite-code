@@ -34,17 +34,13 @@ import { ToolRun } from './tool-run'
 import { UserMessage } from './user-message'
 
 const codexMark = (
-  <ProviderMark provider={{ name: 'Codex', mark: 'codex' }} iconClassName="size-2" className="text-chat-foreground-faint" />
+  <ProviderMark provider={{ name: 'Codex', mark: 'codex' }} className="text-chat-foreground-faint" />
 )
 const claudeMark = (
-  <ProviderMark provider={{ name: 'Claude Code', mark: 'claude' }} iconClassName="size-2" className="text-chat-foreground-faint" />
+  <ProviderMark provider={{ name: 'Claude Code', mark: 'claude' }} className="text-chat-foreground-faint" />
 )
 const antigravityMark = (
-  <ProviderMark
-    provider={{ name: 'Antigravity', mark: 'antigravity' }}
-    iconClassName="size-2"
-    className="text-chat-foreground-faint"
-  />
+  <ProviderMark provider={{ name: 'Antigravity', mark: 'antigravity' }} className="text-chat-foreground-faint" />
 )
 const delegatedMark = claudeMark
 

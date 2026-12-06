@@ -28,10 +28,9 @@ import { useFold } from './timeline-detail'
 const nestedClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
 
 /**
- * The unified subagent mark (GEN-308): one monochrome subagent icon across every state. When a
- * provider mark is given, the subagent icon sits slightly smaller at the top-left of a 16×16
- * frame and the provider's mark sits at the bottom-right so neither overwhelms the row. Status
- * sits beside the frame: stationary dashed WorkingRing while running (low-power, GEN-264),
+ * The unified subagent mark (GEN-308): uses the provider's monochrome harness icon directly
+ * (falling back to RobotIcon when no provider mark is supplied), paired with the status
+ * indicator beside it — stationary dashed WorkingRing while running (low-power, GEN-264),
  * orange dot when waiting, red dot on failure, and quiet when done.
  */
 export function ChildWorkMark({
@@ -40,7 +39,7 @@ export function ChildWorkMark({
   className
 }: {
   state: ChildWorkVisualState
-  /** Optional provider mark tucked into the bottom-right corner of the icon frame. */
+  /** The provider's monochrome harness icon (OpenAI / Claude / Antigravity). */
   providerMark?: ReactNode
   className?: string
 }) {
@@ -50,14 +49,7 @@ export function ChildWorkMark({
       data-state={state}
       className={cn('inline-flex shrink-0 items-center gap-1.5', className)}
     >
-      {providerMark ? (
-        <span className="relative inline-block size-4 shrink-0">
-          <RobotIcon aria-hidden="true" className="absolute top-0 left-0 size-2.5" />
-          <span className="absolute right-0 bottom-0 flex items-center justify-center">{providerMark}</span>
-        </span>
-      ) : (
-        <RobotIcon aria-hidden="true" className="size-3.5 shrink-0" />
-      )}
+      {providerMark ?? <RobotIcon aria-hidden="true" className="size-3.5 shrink-0" />}
       {state === 'running' ? <WorkingRing className="size-3 text-agent-working" /> : null}
       {state === 'waiting' ? (
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-agent-question" />
