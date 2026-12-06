@@ -1,5 +1,5 @@
 import { BranchIcon, CheckLgIcon, ChevronDownMdIcon, FolderGit2Icon } from '@/components/ui/icons'
-import { useState, type KeyboardEvent } from 'react'
+import { useState, type KeyboardEvent, type Ref } from 'react'
 import { Button } from '@/components/ui/button'
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import {
@@ -44,6 +44,8 @@ type WorkspacePickerProps = {
   checkoutLabel?: string
   /** Opening reads the worktrees and branches again. */
   onOpenChange?: (open: boolean) => void
+  /** The headline trigger, where focus returns after a dialog the menu led to. */
+  triggerRef?: Ref<HTMLButtonElement>
 }
 
 /** The headline's word before the workspace: "on main", "in a new worktree from main", "in ledger-api-review". */
@@ -63,7 +65,8 @@ export function WorkspacePicker({
   appearance = 'control',
   checkoutBranches,
   checkoutLabel,
-  onOpenChange
+  onOpenChange,
+  triggerRef
 }: WorkspacePickerProps) {
   const worktree =
     choice.kind === 'worktree' ? git.worktrees.find((candidate) => candidate.id === choice.id) : undefined
@@ -136,6 +139,7 @@ export function WorkspacePicker({
       <DropdownMenuTrigger asChild>
         {headline ? (
           <HeadlineLink
+            ref={triggerRef}
             data-slot="headline-workspace"
             aria-label="Workspace"
             title={headlineWords}

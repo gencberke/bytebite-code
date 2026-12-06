@@ -13,7 +13,8 @@ import type {
   HistoryTextValue,
   HistoryWindow,
   TurnOverview,
-  WorkspaceCheckout
+  WorkspaceCheckout,
+  WorkspaceChoice
 } from '../generated/contracts'
 import { SessionHistoryState } from './session-history-state.ts'
 import { HistoryCacheBudget, HistoryReadPool } from './history-cache-budget.ts'
@@ -276,7 +277,11 @@ export class SessionController {
       event: (event) => {
         const update = event.update
         if (update.kind === 'sessionRemoved') this.removed(update.sessionId)
-        else {
+        else if (update.kind === 'worktreeRemoval') {
+          const { outcome } = update
+          if (!outcome.removed)
+            this.setError(`Could not remove ${outcome.name}.${outcome.message ? ` ${outcome.message}` : ''}`)
+        } else {
           // An archive leaves the active list: the window leaves the Session as it would a deleted
           // one, but keeps its drafts for a restore. An archived Session opened to read stays open.
           if (update.kind === 'sessionArchived' && update.sessionId !== this.archivedSelection)
@@ -1271,6 +1276,21 @@ export class SessionController {
     this.desiredProjectId = projectId
     this.update({ draftProjectId: projectId, workspaceDraft: { value: path, checked: false } })
     await this.configure(null, null, path, projectId)
+  }
+  /**
+   * Where the first message works in a Git project (GEN-74). A worktree has its own checkout, so
+   * the pending branch of the project's checkout is forgotten.
+   */
+  chooseWorkspace = async (choice: WorkspaceChoice) => {
+    const draft = this.state.snapshot?.draft
+    if (!draft) return
+    if (choice.kind !== 'checkout') this.branches.clearDraftChoice()
+    await this.action({
+      kind: 'chooseDraftWorkspace',
+      commandId: this.commandId(),
+      choice,
+      expectedDraftRevision: draft.workModeRevision
+    })
   }
   chooseFolder = async () => {
     const target = this.composerTarget()

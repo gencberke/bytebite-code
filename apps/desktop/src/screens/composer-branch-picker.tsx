@@ -6,7 +6,7 @@ import { branchSwitchBlockedReason, type BranchListView } from '@/components/com
 import { ComposerCheckout } from '@/components/composer/composer-location'
 import type { BranchTarget, WorkspaceCheckout } from '@/generated/contracts'
 
-function branchListView(state: BranchListState | undefined): BranchListView {
+export function branchListView(state: BranchListState | undefined): BranchListView {
   if (!state || state.status === 'loading') return { status: 'loading' }
   const { list } = state
   if (list.unavailable !== null) return { status: 'unavailable', reason: list.unavailable }

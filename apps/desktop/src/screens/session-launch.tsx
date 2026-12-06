@@ -4,11 +4,12 @@ import type { ProviderState } from '@/app-source/provider-source'
 import type { SessionController } from '@/app/session-controller'
 import { LaunchConnectionNotice } from '@/components/new-session/launch-connection'
 import { NewSessionLaunch, newSessionPlaceholder } from '@/components/new-session/new-session-launch'
+import { workspaceLead } from '@/components/new-session/workspace-picker'
 import { ProjectPicker } from '@/components/new-session/project-picker'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import type { DraftState } from '@/generated/contracts'
 import { providerTarget, versionNoticeOf, type VersionWarnings } from './provider-target'
-import { ComposerBranchPicker } from './composer-branch-picker'
+import { ComposerWorkspaceMenu, workspaceChoiceView } from './composer-workspace-menu'
 import { ComposerPane } from './session-composer'
 import { orderedProjects, orderedSessions, projectViews, recentFolders } from './session-list-mapping'
 
@@ -87,14 +88,10 @@ export function LaunchPane({
       }
       checkout={
         setup.checkout ? (
-          <ComposerBranchPicker
-            controller={controller}
-            target={{ kind: 'draft' }}
-            checkout={setup.checkout}
-            appearance="headline"
-          />
+          <ComposerWorkspaceMenu controller={controller} setup={setup} checkout={setup.checkout} />
         ) : undefined
       }
+      checkoutLead={workspaceLead(workspaceChoiceView(setup.workspaceChoice ?? undefined))}
       composer={
         <ComposerPane
           controller={controller}

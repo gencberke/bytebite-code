@@ -17,6 +17,7 @@ import type { NativeAttachmentSource } from './attachment-source'
 import type { EditorSource } from './editor-source'
 import type { FirstRunSource } from './first-run-source'
 import type { BranchSource } from './branch-source'
+import type { WorktreeSource } from './worktree-source'
 import type { SessionCheckoutsSource } from './session-checkouts-source'
 import type { InactivityArchiveSource, SessionArchiveSource } from './session-archive-source'
 import type { NotificationSettingsSource } from './notifications-source'
@@ -78,6 +79,7 @@ export interface SessionSource {
   readonly attachments?: NativeAttachmentSource
   readonly editor?: EditorSource
   readonly branches?: BranchSource
+  readonly worktrees?: WorktreeSource
   readonly sessionCheckouts?: SessionCheckoutsSource
   connect(observer: SessionObserver): SessionConnection
   submit(command: Command): Promise<CommandReceipt>

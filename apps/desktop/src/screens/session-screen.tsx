@@ -7,7 +7,6 @@ import { NavigationButtons } from '@/components/app-shell/navigation-buttons'
 import { useNavigationHistory } from '@/components/app-shell/navigation-history'
 import { useShortcuts } from '@/lib/use-shortcuts'
 import { useSessionTabs } from '@/components/session-tabs/use-session-tabs'
-import { DeleteSessionDialog } from '@/components/session-list/delete-session-dialog'
 import { RuntimeRecoveryNotice, StorageErrorNotice } from '@/components/session-timeline/state-notices'
 import type { TaskNavigation } from '@/components/session-view/session-view'
 import { SessionInspectorPane } from './session-inspector-pane'
@@ -34,6 +33,7 @@ import type { VersionWarnings } from './provider-target'
 import { sessionMenuActions, useSessionShortcuts } from './session-commands'
 import { ComposerPane } from './session-composer'
 import { LaunchPane } from './session-launch'
+import { SessionDeletion } from './session-deletion'
 import { SidebarPane, TabsPane } from './session-list-panes'
 
 const unsubscribe = () => () => undefined
@@ -62,7 +62,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
   useEffect(() => {
     void preloadSettings().catch(() => undefined)
   }, [])
-  const { select, action, openDraft, addProject } = controller
+  const { select, openDraft, addProject } = controller
   const [renaming, setRenaming] = useState<string>()
   const [deleting, setDeleting] = useState<SessionSummary>()
   const [collapsed, setCollapsed] = useState(false)
@@ -399,22 +399,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                 onClose={inspection.close}
               />
             ) : null}
-            <DeleteSessionDialog
-              open={!!deleting}
-              onOpenChange={(open) => {
-                if (!open) setDeleting(undefined)
-              }}
-              title={deleting?.title ?? ''}
-              onConfirm={() => {
-                if (deleting)
-                  void action({
-                    kind: 'deleteSession',
-                    commandId: controller.commandId(),
-                    sessionId: deleting.id,
-                    removeWorktree: false
-                  })
-              }}
-            />
+            <SessionDeletion controller={controller} session={deleting} onClose={() => setDeleting(undefined)} />
             <span
               data-engine-ready={frame.connected ? 'true' : 'false'}
               data-selection-pending={String(frame.selectionPending)}

@@ -9,6 +9,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import type { AttachmentDragEvent } from '@/app-source/attachment-source'
 import type { BranchSource } from '@/app-source/branch-source'
+import type { WorktreeSource } from '@/app-source/worktree-source'
 import { RealAttachments } from './attachment-source'
 import { RealWorkspaceFiles } from './workspace-files-source'
 import { RealWorkspaceChanges } from './workspace-changes-source'
@@ -160,6 +161,10 @@ export function createRealSessionSource(): SessionSource & {
     read: (target) => invoke('read_branches', { target }),
     switch: (request) => invoke('switch_branch', { request })
   }
+  const worktrees: WorktreeSource = {
+    read: () => invoke('read_worktrees'),
+    previewDeletion: (sessionId) => invoke('preview_session_deletion', { sessionId })
+  }
   return {
     appearance: settingsStore.appearance,
     attachments,
@@ -168,6 +173,7 @@ export function createRealSessionSource(): SessionSource & {
     usageHistory,
     editor,
     branches,
+    worktrees,
     sessionCheckouts,
     settings: settingsStore.settings,
     firstRun: settingsStore.firstRun,

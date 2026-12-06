@@ -164,21 +164,18 @@ function WorktreeRemoval({
         </ToggleGroup>
       ) : null}
       <p className="text-muted-foreground">{kept}</p>
-      {facts.map((fact) => (
-        <p
-          key={fact.text}
-          className={
-            fact.warning && (remove || layout === 'buttons')
-              ? 'flex items-start gap-1.5 text-status-warning-text'
-              : 'text-muted-foreground'
-          }
-        >
-          {fact.warning && (remove || layout === 'buttons') ? (
-            <WarningIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-          ) : null}
-          {fact.text}
-        </p>
-      ))}
+      {facts
+        // What removal would lose matters only once removal is chosen.
+        .filter((fact) => !fact.warning || remove || layout === 'buttons')
+        .map((fact) => (
+          <p
+            key={fact.text}
+            className={fact.warning ? 'flex items-start gap-1.5 text-status-warning-text' : 'text-muted-foreground'}
+          >
+            {fact.warning ? <WarningIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden /> : null}
+            {fact.text}
+          </p>
+        ))}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { BranchIcon, CheckLgIcon, FolderGit2Icon } from '@/components/ui/icons'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type RefObject } from 'react'
 import { Button } from '@/components/ui/button'
 import { Command, CommandInput, CommandItem, CommandList, CommandStatus } from '@/components/ui/command'
 import {
@@ -129,42 +129,59 @@ export function BranchPicker({
           />
         </PopoverContent>
       </Popover>
-      <Dialog open={confirmation !== undefined} onOpenChange={(next) => !next && onConfirm(false)}>
-        {confirmation ? (
-          <DialogContent
-            showCloseButton={false}
-            className="sm:max-w-md"
-            onCloseAutoFocus={(event) => {
-              // The picker that asked is gone; focus returns to its label.
-              event.preventDefault()
-              trigger.current?.focus()
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle>Switch to {confirmation.branch}?</DialogTitle>
-              <DialogDescription>
-                {confirmation.workingSessions.length === 1 ? 'This session is' : 'These sessions are'} working in the
-                same folder. Switching changes the branch under{' '}
-                {confirmation.workingSessions.length === 1 ? 'it' : 'them'}.
-              </DialogDescription>
-            </DialogHeader>
-            <ul className="surface-inset flex flex-col gap-1 px-3 py-2 text-row">
-              {confirmation.workingSessions.map((title, index) => (
-                <li key={index} className="truncate">
-                  {title}
-                </li>
-              ))}
-            </ul>
-            <DialogFooter>
-              <Button variant="ghost" onClick={() => onConfirm(false)}>
-                Cancel
-              </Button>
-              <Button onClick={() => onConfirm(true)}>Switch</Button>
-            </DialogFooter>
-          </DialogContent>
-        ) : null}
-      </Dialog>
+      <BranchSwitchConfirmation confirmation={confirmation} onConfirm={onConfirm} returnFocus={trigger} />
     </>
+  )
+}
+
+/**
+ * Asks before switching the branch under other Sessions working in the same folder. Focus
+ * returns to `returnFocus`, since the picker that asked is gone.
+ */
+export function BranchSwitchConfirmation({
+  confirmation,
+  onConfirm,
+  returnFocus
+}: {
+  confirmation?: BranchConfirmationView
+  onConfirm: (accepted: boolean) => void
+  returnFocus: RefObject<HTMLElement | null>
+}) {
+  return (
+    <Dialog open={confirmation !== undefined} onOpenChange={(next) => !next && onConfirm(false)}>
+      {confirmation ? (
+        <DialogContent
+          showCloseButton={false}
+          className="sm:max-w-md"
+          onCloseAutoFocus={(event) => {
+            // The picker that asked is gone; focus returns to its label.
+            event.preventDefault()
+            returnFocus.current?.focus()
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>Switch to {confirmation.branch}?</DialogTitle>
+            <DialogDescription>
+              {confirmation.workingSessions.length === 1 ? 'This session is' : 'These sessions are'} working in the same
+              folder. Switching changes the branch under {confirmation.workingSessions.length === 1 ? 'it' : 'them'}.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="surface-inset flex flex-col gap-1 px-3 py-2 text-row">
+            {confirmation.workingSessions.map((title, index) => (
+              <li key={index} className="truncate">
+                {title}
+              </li>
+            ))}
+          </ul>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => onConfirm(false)}>
+              Cancel
+            </Button>
+            <Button onClick={() => onConfirm(true)}>Switch</Button>
+          </DialogFooter>
+        </DialogContent>
+      ) : null}
+    </Dialog>
   )
 }
 
