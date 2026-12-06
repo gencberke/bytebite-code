@@ -1,6 +1,7 @@
 import { attachmentTargetKey } from '../app-source/attachment-source.ts'
 import { ComposerFlow, type ComposerSendMode } from './composer-flow.ts'
 import { BranchFlow } from './branch-flow.ts'
+import { WorktreeFlow } from './worktree-flow.ts'
 import type {
   Command,
   DraftState,
@@ -151,6 +152,7 @@ export class SessionController {
   readonly composer: ComposerFlow
   /** The composer's branch picker and New session's pending branch. */
   readonly branches: BranchFlow
+  readonly worktrees: WorktreeFlow
   readonly sidebar = new ViewStore<SidebarView>({ sessions: [], projects: [], readAtMs: {} })
   readonly frame = new ViewStore<FrameView>({
     selectionPending: true,
@@ -219,6 +221,7 @@ export class SessionController {
     this.source = source
     this.platform = platform
     this.composer = new ComposerFlow(source, this.composerContext)
+    this.worktrees = new WorktreeFlow(source.worktrees)
     this.branches = new BranchFlow(source.branches, (target, checkout) => {
       // The draft's checkout arrives with its next snapshot. Files and Changes of every
       // Session in the switched worktree follow the engine's `checkoutSwitched` event.
@@ -1334,6 +1337,7 @@ export class SessionController {
     this.clearHistory()
     this.composer.close()
     this.branches.close()
+    this.worktrees.close()
     this.stopComposer?.()
     this.stopProviders?.()
     this.stopWorkControl?.()

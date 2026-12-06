@@ -412,9 +412,11 @@ export class SessionHistoryState {
       worktreeBefore !== 'ready' &&
       update.session.worktree?.state === 'ready'
     )
-      void this.control.refresh(() => this.reader.control(this.scope.sessionId)).catch((error: unknown) => {
-        if (!this.closed) this.failed(error)
-      })
+      void this.control
+        .refresh(() => this.reader.control(this.scope.sessionId))
+        .catch((error: unknown) => {
+          if (!this.closed) this.failed(error)
+        })
     if (this.stale) return
     if ('sessionId' in update && update.sessionId === this.scope.sessionId) this.invalidateChildren(update, sequence)
     // Retained append provenance and text must be ready before Item-page subscribers render it.

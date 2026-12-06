@@ -1,9 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { DeleteSessionDialog, type DeleteWorktreeView } from '@/components/session-list/delete-session-dialog'
 import type { SessionDeletionPreview, SessionSummary } from '@/generated/contracts'
-
-type Preview = { sessionId: string; worktree: DeleteWorktreeView | undefined }
 
 function worktreeView(preview: SessionDeletionPreview): DeleteWorktreeView | undefined {
   const worktree = preview.worktree
@@ -21,7 +19,8 @@ function worktreeView(preview: SessionDeletionPreview): DeleteWorktreeView | und
 }
 
 /**
- * Deleting a Session. For one in a worktree the app first reads what removal would delete and who
+ * Deleting a Session. Its opener starts the preview read (`controller.worktrees.previewDeletion`).
+ * For one in a worktree the app first reads what removal would delete and who
  * else uses it (GEN-74); a failed read still lets the user choose, and the engine checks again.
  */
 export function SessionDeletion({
@@ -33,44 +32,25 @@ export function SessionDeletion({
   session: SessionSummary | undefined
   onClose: () => void
 }) {
-  const [preview, setPreview] = useState<Preview>()
-  const source = controller.source.worktrees
-  const sessionId = session?.worktree ? session.id : undefined
-  const worktreeName = session?.worktree?.name
-  useEffect(() => {
-    if (!sessionId || !source) return
-    let current = true
-    source.previewDeletion(sessionId).then(
-      (read) => {
-        if (current) setPreview({ sessionId, worktree: worktreeView(read) })
-      },
-      (error: unknown) => {
-        if (!current) return
-        setPreview({
-          sessionId,
-          worktree: {
-            name: worktreeName ?? '',
-            sharedWith: [],
-            changed: 0,
-            untracked: 0,
-            locked: false,
-            missing: false,
-            unreadable: String(error)
-          }
-        })
-      }
-    )
-    return () => {
-      current = false
-    }
-  }, [sessionId, worktreeName, source])
-
-  const worktree =
-    !session?.worktree || !source
+  const flow = controller.worktrees
+  const state = useSyncExternalStore(flow.subscribe, flow.read)
+  const deletion = session?.worktree && state.deletion?.sessionId === session.id ? state.deletion : undefined
+  const worktree: DeleteWorktreeView | 'loading' | undefined =
+    !session?.worktree || !flow.available
       ? undefined
-      : preview?.sessionId === session.id
-        ? preview.worktree
-        : ('loading' as const)
+      : !deletion || deletion.status === 'loading'
+        ? 'loading'
+        : deletion.status === 'ready'
+          ? worktreeView(deletion.preview)
+          : {
+              name: session.worktree.name,
+              sharedWith: [],
+              changed: 0,
+              untracked: 0,
+              locked: false,
+              missing: false,
+              unreadable: deletion.error
+            }
   return (
     <DeleteSessionDialog
       open={session !== undefined}

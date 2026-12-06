@@ -201,7 +201,10 @@ export function SessionScreen({ controller }: { controller: SessionController })
       setCollapsed(false)
       setRenaming(row.id)
     },
-    onDelete: setDeleting
+    onDelete: (row) => {
+      if (row.worktree) controller.worktrees.previewDeletion(row.id)
+      setDeleting(row)
+    }
   })
   const modelLabelFor = useMemo(() => modelLabels(providers, setup), [providers, setup])
   const storagePath = frame.storage?.path

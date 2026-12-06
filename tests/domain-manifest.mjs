@@ -662,7 +662,8 @@ export const DOMAINS = [
       'apps/desktop/tests/changes-diff-mount.test.tsx',
       'apps/desktop/tests/turn-changes-line.test.tsx',
       'apps/desktop/tests/branch-picker.test.tsx',
-      'apps/desktop/tests/branch-flow.test.tsx'
+      'apps/desktop/tests/branch-flow.test.tsx',
+      'apps/desktop/tests/session-worktrees.test.tsx'
     ],
     toolingTests: [],
     engineSuites: [
@@ -671,7 +672,9 @@ export const DOMAINS = [
       'sphyrna-checkpoint::real_git',
       'sphyrna-checkpoint::turn_checkpoints',
       'sphyrna-checkpoint::working_changes',
-      'sphyrna-engine::turn_changes'
+      'sphyrna-checkpoint::worktrees',
+      'sphyrna-engine::turn_changes',
+      'sphyrna-engine::session_worktrees'
     ],
     nativeCases: [
       {

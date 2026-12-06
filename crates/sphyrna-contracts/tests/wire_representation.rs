@@ -21,7 +21,7 @@ fn serde_tags_and_sequence_stay_javascript_compatible() {
         json!({"kind":"renameSession","commandId":"6","sessionId":"s","title":"S"}),
         json!({"kind":"pinSession","commandId":"7","sessionId":"s","pinned":true}),
         json!({"kind":"markSession","commandId":"8","sessionId":"s","unread":true}),
-        json!({"kind":"deleteSession","commandId":"9","sessionId":"s"}),
+        json!({"kind":"deleteSession","commandId":"9","sessionId":"s","removeWorktree":false}),
         json!({"kind":"promoteFolder","commandId":"10","folder":"/w"}),
         json!({"kind":"selectSession","commandId":"11","sessionId":null}),
         json!({"kind":"saveSetting","commandId":"12","setting":{"key":"key","value":null}}),

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useRef, useSyncExternalStore } from 'react'
 import type { SessionController } from '@/app/session-controller'
 import { BranchSwitchConfirmation } from '@/components/composer/branch-picker'
 import type { GitCheckoutView, WorkspaceChoice as WorkspaceChoiceView } from '@/components/new-session/new-session-view'
@@ -55,16 +55,12 @@ export function ComposerWorkspaceMenu({
 }) {
   const flow = controller.branches
   const branchState = useSyncExternalStore(flow.subscribe, flow.read)
-  const [worktrees, setWorktrees] = useState<WorktreeList>()
-  const reads = useRef(0)
+  const worktreeFlow = controller.worktrees
+  const worktreeState = useSyncExternalStore(worktreeFlow.subscribe, worktreeFlow.read)
   const trigger = useRef<HTMLButtonElement>(null)
-  const source = controller.source.worktrees
   const choice = setup.workspaceChoice ?? undefined
   // A list read for another folder says nothing about this one.
-  useEffect(() => {
-    reads.current++
-    setWorktrees(undefined)
-  }, [setup.workspace])
+  const worktrees = worktreeState.list?.workspace === setup.workspace ? worktreeState.list.value : undefined
 
   const current = checkoutBranch(checkout, choice, worktrees)
   const list = branchState.open === 'draft' && branchState.list?.status === 'ready' ? branchState.list.list : undefined
@@ -101,17 +97,7 @@ export function ComposerWorkspaceMenu({
         }}
         onOpenChange={(open) => {
           flow.setOpen(draftTarget, open)
-          if (!open || !source) return
-          const read = ++reads.current
-          source.read().then(
-            (next) => {
-              if (read === reads.current) setWorktrees(next)
-            },
-            (error: unknown) => {
-              if (read === reads.current)
-                setWorktrees({ worktrees: [], checkoutBranch: null, unavailable: String(error) })
-            }
-          )
+          if (open) worktreeFlow.readWorktrees(setup.workspace)
         }}
         checkoutBranches={
           flow.available
