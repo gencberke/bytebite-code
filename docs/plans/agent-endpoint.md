@@ -49,7 +49,7 @@ an address and a token. No new edge crosses the existing boundaries.
 
 | Path | Owns | May depend on |
 | --- | --- | --- |
-| new crate `crates/sphyrna-agent-endpoint` | The loopback listener (hyper 1 and tokio, both already in the lockfile), `Host`/`Origin`/size checks, `405` for `GET` and `DELETE`, bearer extraction, MCP JSON-RPC, tool names, descriptions and input schemas, mapping a call to and from the contract types, and a handler trait `AgentCallHandler` it calls with the raw token, the client socket's address, the call and a drop-on-disconnect signal. It knows nothing about Sessions. | contracts |
+| new crate `crates/sphyrna-agent-endpoint` | The loopback listener (hyper 1 and tokio, both already in the lockfile), `Host`/`Origin`/size checks, `405` for `GET` and `DELETE`, bearer extraction, MCP JSON-RPC, tool names, descriptions and input schemas, mapping a call to and from the contract types, and a handler trait `AgentCallHandler` it calls with the raw token, the client socket's address and the call. The drop-on-disconnect signal `wait` needs is not built yet: `handle` has no such parameter, and slice 3a adds it. It knows nothing about Sessions. | contracts |
 | `sphyrna-contracts`, new module `agent_calls` | Serializable call and reply types, error codes and admission `reason` codes for the five tools. Not generated into TypeScript until a screen needs them. `SessionSummary` gains the creator attribution (user or agent with the creating Session), which is generated. | nothing of ours |
 | `sphyrna-engine`, new module `agent_credentials` | Issuing a `bbc_` token in `open_attachment`; a registration guard kept on the attachment record whose drop removes the hash from the index, so every path that ends an attachment revokes it; the hash-to-scope index behind its own lock, outside the engine lock; resolving a token to a caller with the attachment-generation check. | adds `sha2` and `getrandom` (both in the lockfile) |
 | `sphyrna-engine`, new module `agent_calls` | `Engine::agent_call`, the one entry that takes the blocking hop off the async runtime (the command dispatcher blocks its thread on the admission worker). The five operations: caller and Turn fences, permission and interaction-mode ceilings, request receipts, the history read, and Stop through the user's command. `wait` subscribes to the event broadcast before reading and reads again on lag. All changes go through `Engine::transition`. | existing engine modules |
@@ -134,7 +134,9 @@ Nothing here opens a window.
    - 3a, reads: `read_session` pages and cuts text within 16 KiB; `wait`
      returns on settlement, at its deadline with work untouched, at once for
      an idle Session, again correctly after falling behind the broadcast, ends
-     when the request is dropped, and refuses the caller's own Session.
+     when the request is dropped, and refuses the caller's own Session. The
+     drop-on-disconnect signal that last case needs is built here: the
+     handler trait gains it and the listener supplies it.
    - 3b, `stop_session`: the user's Stop, `no_active_turn`,
      `already_settled`, the permission ceiling, and the Turn fence when the
      caller's Turn settles between entry and commit.
@@ -212,16 +214,17 @@ Session, durable, with `replayed`.
 
 ## Implementation review
 
-- **State:** review required (slice 1 on `gen-300-agent-endpoint`: the
-  endpoint crate, `agent_credentials`, `agent_calls`, the attachment hook in
+- **State:** slice 1 is on `main` (since `3e2363f3`): the endpoint crate,
+  `agent_credentials`, `agent_calls`, the attachment hook in
   `provider_runtime`, Quit revocation in `lib.rs`, the host's
-  `agent_endpoint.rs`).
-- **Last review:** advisor review of the spec and plan at `a938b44b`,
-  reported through the lead on 2026-12-06: design sound, crate split right;
-  its required changes are applied here and in the spec.
-- **Open findings:** not assessed.
+  `agent_endpoint.rs`.
+- **Last review:** the strict review of the assembled M2 work on 2026-12-07.
+  Its only endpoint finding, clients without a credential holding every
+  connection slot, is fixed in GEN-309. Before it, Gemini 4 Neon High
+  reviewed slice 1 (fixes applied, listed under slice 1), and an advisor
+  reviewed the spec and plan at `a938b44b` on 2026-12-06.
+- **Open findings:** none for slice 1.
 
 ## Next step
 
-Review of slice 1, then slice 2 starting with Codex. The owner's two open
-questions still stand.
+Slice 2, starting with Codex. The owner's two open questions still stand.
