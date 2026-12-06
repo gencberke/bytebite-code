@@ -52,9 +52,20 @@ fn output(fields: &Value) -> Option<String> {
 }
 
 impl Subagents {
+    /// Whether `id` is a launch this Turn already recorded.
+    pub fn launched(&self, id: &str) -> bool {
+        self.launches.contains_key(id)
+    }
+
     /// An `invoke_subagent` call records its children instead of a tool row; `None` for any
-    /// other call. Its completion is not the children's: they work after it returns.
-    pub fn launch(&mut self, id: &str, fields: &Value) -> Option<Vec<ProviderEvent>> {
+    /// other call. Its completion is not the children's: they work after it returns. `parent`
+    /// is the child whose prefix the launching call carries.
+    pub fn launch(
+        &mut self,
+        id: &str,
+        fields: &Value,
+        parent: Option<String>,
+    ) -> Option<Vec<ProviderEvent>> {
         let known = self.launches.contains_key(id);
         if !known && fields["name"] != LAUNCH_TOOL {
             return None;
@@ -76,6 +87,7 @@ impl Subagents {
                     id.to_owned()
                 };
                 events.push(report(&reference, |event| {
+                    event.parent.clone_from(&parent);
                     event.title = text(&spec["Role"]).or_else(|| text(&spec["TypeName"]));
                     event.brief = text(&spec["Prompt"]);
                     event.state = Some(SubagentState::Running);
@@ -128,9 +140,11 @@ impl Subagents {
             self.prefixes.insert(prefix.into(), child.clone());
             return Some((child, None));
         }
+        // A launch that already failed or ended does no more work.
         let unclaimed: Vec<&String> = self
             .children
             .iter()
+            .filter(|(_, ended)| !*ended)
             .map(|(child, _)| child)
             .filter(|child| !self.prefixes.values().any(|claimed| claimed == *child))
             .collect();
@@ -168,5 +182,43 @@ impl Subagents {
                 report(reference, |event| event.state = Some(state))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn launch(name: &str) -> Value {
+        json!({"name": LAUNCH_TOOL, "rawInput": {"Role": name, "Prompt": "Look."}})
+    }
+
+    #[test]
+    fn a_failed_launch_claims_no_prefix() {
+        let mut subagents = Subagents::default();
+        subagents.launch("launch-1", &launch("First"), None);
+        let mut failed = launch("First");
+        failed["status"] = json!("failed");
+        subagents.launch("launch-1", &failed, None);
+        subagents.launch("launch-2", &launch("Second"), None);
+        let (child, recorded) = subagents.owner("worker:call-1").unwrap();
+        assert_eq!(
+            child, "launch-2",
+            "the only launch still working owns the prefix"
+        );
+        assert!(recorded.is_none(), "no spurious child is recorded");
+    }
+
+    #[test]
+    fn a_launch_names_the_child_that_made_it() {
+        let mut subagents = Subagents::default();
+        let events = subagents
+            .launch("nested", &launch("Inner"), Some("outer".into()))
+            .unwrap();
+        let ProviderEvent::Subagent { event } = &events[0] else {
+            panic!("a launch reports its child");
+        };
+        assert_eq!(event.parent.as_deref(), Some("outer"));
     }
 }

@@ -2,7 +2,7 @@ use crate::{
     AttachedRuntime,
     attached_input::prompt_blocks,
     request::{self, Normalized, Pending},
-    subagent::Subagents,
+    subagent::{self, Subagents},
     tool_item,
 };
 use serde_json::Value;
@@ -359,11 +359,22 @@ impl Turn<'_> {
                 if fields["name"] == STEPS_TOOL {
                     self.steps_tools.insert(id.into());
                 }
+                // A launch carrying a child's prefix is that child's own child.
+                let parent = (fields["name"] == subagent::LAUNCH_TOOL
+                    && !self.subagents.launched(id))
+                .then(|| self.subagents.owner(id))
+                .flatten()
+                .map(|(child, recorded)| {
+                    if let Some(event) = recorded {
+                        let _ = self.events.send(event);
+                    }
+                    child
+                });
                 if self.steps_tools.contains(id) {
                     if let Some(tasks) = tasks_from_steps_tool(fields) {
                         self.emit_tasks(tasks);
                     }
-                } else if let Some(launched) = self.subagents.launch(id, fields) {
+                } else if let Some(launched) = self.subagents.launch(id, fields, parent) {
                     self.streams.finish(self.events);
                     self.produced = true;
                     for event in launched {
@@ -432,7 +443,10 @@ impl Turn<'_> {
             }
             child
         });
-        self.streams.finish(self.events);
+        // A child's call does not end the parent's streaming message or thought.
+        if child.is_none() {
+            self.streams.finish(self.events);
+        }
         self.produced = true;
         let unchanged = self.tools.get(id).is_some_and(|known| {
             fields.as_object().is_some_and(|incoming| {
@@ -493,7 +507,13 @@ impl Turn<'_> {
                 self.pending.insert(reference, pending);
                 // A call carrying a child's prefix asks for that child.
                 let event = match self.subagents.owner(&request.tool_call_id) {
-                    Some((child, _)) => ProviderEvent::Child { child, event },
+                    Some((child, recorded)) => {
+                        // A question has no tool call before it: the child may be new here.
+                        if let Some(recorded) = recorded {
+                            let _ = self.events.send(recorded);
+                        }
+                        ProviderEvent::Child { child, event }
+                    }
                     None => *event,
                 };
                 let _ = self.events.send(event);
