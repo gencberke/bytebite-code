@@ -686,6 +686,7 @@ impl Provider for ClaudeProvider {
             prompt_guard: None,
             verified_settings: None,
             context_windows: self.context_windows.clone(),
+            lists: Default::default(),
         }))
     }
 }
@@ -705,6 +706,8 @@ struct AttachedRuntime {
     prompt_guard: Option<sphyrna_provider::execution::PromptGuard>,
     verified_settings: Option<(ModelSelection, Mode)>,
     context_windows: turn_progress::ContextWindows,
+    /// Lists Claude reports, read one at a time, latest first.
+    lists: sphyrna_provider::catalog_reports::CatalogReports,
 }
 
 #[async_trait]
@@ -736,15 +739,13 @@ impl ProviderRuntime for AttachedRuntime {
         };
         verify_mode(&init, self.launch_mode)?;
         // Each launch's list keeps the slash menu current at no extra cost.
-        let _ = events.send(ProviderEvent::CommandsChanged {
-            entries: Some(
-                command_catalog::entries_off_worker(
-                    init["commands"].take(),
-                    self.launch.workspace.clone(),
-                    self.config_dir.clone(),
-                )
-                .await,
-            ),
+        let (commands, workspace, config) = (
+            init["commands"].take(),
+            self.launch.workspace.clone(),
+            self.config_dir.clone(),
+        );
+        self.lists.report(events, move || {
+            command_catalog::entries(&commands, &workspace, config.as_deref())
         });
         self.catalog = init["models"].take();
         turn_settings::resolve(&self.catalog, &self.launch.model_selection)?;
@@ -1031,6 +1032,7 @@ async fn read_turn(
         catalog,
         verified_settings,
         context_windows,
+        lists,
         ..
     } = attached;
     let ClaudeTurn {
@@ -1423,14 +1425,13 @@ async fn read_turn(
                     continue;
                 }
                 if kind == "system" && frame["subtype"] == "commands_changed" {
-                    let entries = command_catalog::entries_off_worker(
+                    let (commands, workspace, config) = (
                         frame["commands"].clone(),
                         launch.workspace.clone(),
                         config_dir.clone(),
-                    )
-                    .await;
-                    let _ = events.send(ProviderEvent::CommandsChanged {
-                        entries: Some(entries),
+                    );
+                    lists.report(events, move || {
+                        command_catalog::entries(&commands, &workspace, config.as_deref())
                     });
                     continue;
                 }

@@ -49,20 +49,23 @@ struct Discovered {
     hidden_from_user: bool,
 }
 
-/// The install of a plugin that applies here: a user-wide one, or one made
-/// for this workspace, whose absolute folder exists.
+/// The install of a plugin that applies here, whose absolute folder exists:
+/// one made for this workspace before a user-wide one.
 fn applicable_install<'a>(installs: &'a Value, workspace: &Path) -> Option<&'a str> {
-    installs
-        .as_array()?
-        .iter()
-        .filter(|install| match install["scope"].as_str() {
-            Some("project" | "local") => {
-                install["projectPath"].as_str().map(Path::new) == Some(workspace)
-            }
-            _ => true,
-        })
-        .filter_map(|install| install["installPath"].as_str())
-        .find(|path| Path::new(path).is_absolute() && Path::new(path).is_dir())
+    let installs = installs.as_array()?;
+    let for_workspace = |install: &&Value| {
+        matches!(install["scope"].as_str(), Some("project" | "local"))
+            && install["projectPath"].as_str().map(Path::new) == Some(workspace)
+    };
+    let user_wide =
+        |install: &&Value| !matches!(install["scope"].as_str(), Some("project" | "local"));
+    fn usable(install: &Value) -> Option<&str> {
+        install["installPath"]
+            .as_str()
+            .filter(|path| Path::new(path).is_absolute() && Path::new(path).is_dir())
+    }
+    (installs.iter().filter(for_workspace).find_map(usable))
+        .or_else(|| installs.iter().filter(user_wide).find_map(usable))
 }
 
 /// Where Claude reads Skills: the configuration directory, the workspace's
@@ -104,7 +107,8 @@ fn discover(workspace: &Path, config: &Path) -> HashMap<String, Discovered> {
                 continue;
             };
             for skill in skill_files::skills_in(&Path::new(path).join("skills")) {
-                let name = if skill.name.contains(':') {
+                // A plugin names only its own Skills, never another plugin's.
+                let name = if skill.name.starts_with(&format!("{plugin}:")) {
                     skill.name.clone()
                 } else {
                     format!("{plugin}:{}", skill.name)
@@ -386,7 +390,8 @@ mod tests {
         let config = root.path().join("config");
         let other = root.path().join("other-install");
         let here = root.path().join("here-install");
-        for install in [&other, &here] {
+        let user = root.path().join("user-install");
+        for install in [&other, &here, &user] {
             std::fs::create_dir_all(install.join("skills/lint")).unwrap();
             std::fs::write(
                 install.join("skills/lint/SKILL.md"),
@@ -398,9 +403,10 @@ mod tests {
         std::fs::write(
             config.join("plugins/installed_plugins.json"),
             json!({"plugins": {"tools@market": [
+                {"scope": "user", "installPath": user},
                 {"scope": "project", "projectPath": "/elsewhere", "installPath": other},
-                {"scope": "project", "projectPath": workspace, "installPath": here},
-                {"scope": "user", "installPath": "relative/path"}
+                {"scope": "user", "installPath": "relative/path"},
+                {"scope": "local", "projectPath": workspace, "installPath": here}
             ]}})
             .to_string(),
         )

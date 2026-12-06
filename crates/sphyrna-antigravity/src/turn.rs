@@ -132,8 +132,8 @@ struct Turn<'a> {
     last_tasks: Option<TurnTasks>,
     /// Whether the agent replied or worked at all.
     produced: bool,
-    /// Lists reported so far; only the latest is sent once its folders are read.
-    reported_lists: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// The provider's list as the Turn reports it, latest first.
+    reported_lists: sphyrna_provider::catalog_reports::CatalogReports,
 }
 
 enum Event {

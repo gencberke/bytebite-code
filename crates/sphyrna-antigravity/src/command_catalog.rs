@@ -9,13 +9,12 @@ use sphyrna_acp::{
 use sphyrna_contracts::{
     ProviderCommand, ProviderCommandKind, ProviderCommandSource, SkillSelection,
 };
-use sphyrna_provider::{RuntimeRegistry, protocol::ProviderEvent, skill_files};
+use sphyrna_provider::{
+    RuntimeRegistry, catalog_reports::CatalogReports, protocol::ProviderEvent, skill_files,
+};
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::Arc,
     time::Duration,
 };
 use tokio::{sync::mpsc, time};
@@ -45,43 +44,33 @@ fn skill_roots(workspace: &Path) -> Vec<(PathBuf, ProviderCommandSource)> {
     roots
 }
 
-/// The menu entries for one `session/update` holding the list, with Skill
-/// discovery on a blocking thread so that reading folders holds up no Turn.
-pub(crate) async fn entries_of(params: Value, workspace: PathBuf) -> Vec<ProviderCommand> {
-    tokio::task::spawn_blocking(move || match session_update(&params) {
+/// The menu entries for one `session/update` holding the list.
+fn entries_for_update(params: &Value, workspace: &Path) -> Vec<ProviderCommand> {
+    match session_update(params) {
         Ok((_, SessionUpdate::AvailableCommands(commands))) => {
-            entries_with_roots(&commands, &skill_roots(&workspace))
+            entries_with_roots(&commands, &skill_roots(workspace))
         }
         _ => Vec::new(),
-    })
-    .await
-    .unwrap_or_default()
+    }
 }
 
-/// Report a running Turn's list without holding up the Turn. Antigravity
-/// repeats the list; only the latest update is reported once its folders
-/// are read.
+/// `entries_for_update` with Skill discovery on a blocking thread.
+pub(crate) async fn entries_of(params: Value, workspace: PathBuf) -> Vec<ProviderCommand> {
+    tokio::task::spawn_blocking(move || entries_for_update(&params, &workspace))
+        .await
+        .unwrap_or_default()
+}
+
+/// Report a running Turn's list without holding up the Turn; Antigravity
+/// repeats it, and only the latest waiting list is read.
 pub(crate) fn report(
     params: &Value,
     workspace: &Path,
     events: &mpsc::UnboundedSender<ProviderEvent>,
-    latest: &Arc<AtomicU64>,
+    reports: &CatalogReports,
 ) {
-    let update = latest.fetch_add(1, Ordering::SeqCst) + 1;
-    let (params, workspace, events, latest) = (
-        params.clone(),
-        workspace.to_owned(),
-        events.clone(),
-        latest.clone(),
-    );
-    tokio::spawn(async move {
-        let entries = entries_of(params, workspace).await;
-        if latest.load(Ordering::SeqCst) == update {
-            let _ = events.send(ProviderEvent::CommandsChanged {
-                entries: Some(entries),
-            });
-        }
-    });
+    let (params, workspace) = (params.clone(), workspace.to_owned());
+    reports.report(events, move || entries_for_update(&params, &workspace));
 }
 
 /// Whether the agent says it closes conversations: `true` or an object.
