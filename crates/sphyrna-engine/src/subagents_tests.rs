@@ -864,6 +864,11 @@ fn a_sessions_children_read_across_turns_after_restart_with_their_requests() {
     );
     start_live_turn(&engine, &session, "turn-next");
     engine.ingest(&session, "turn-next", observed("b", "Pong"));
+    engine.ingest(
+        &session,
+        "turn-next",
+        child("b", tool("call-1", "Pong tool")),
+    );
     drop(engine);
     let engine = reopen(&dir);
     let page = engine
@@ -897,6 +902,34 @@ fn a_sessions_children_read_across_turns_after_restart_with_their_requests() {
         Some(page.entries[0].id.as_str())
     );
     assert_eq!(request.child_title.as_deref(), Some("Ping"));
+    let activity = engine
+        .read_subagent_activity(&session, &page.entries[1].id, HistoryWindow::First)
+        .unwrap();
+    let texts: Vec<_> = activity
+        .entries
+        .iter()
+        .map(|item| item.text.preview.clone())
+        .collect();
+    assert_eq!(
+        texts,
+        ["Pong tool"],
+        "a child's own work reads by the child"
+    );
+    let parent = engine
+        .read_turn_items(
+            &session,
+            "turn-next",
+            HistoryItemCollection::All,
+            HistoryWindow::First,
+        )
+        .unwrap();
+    assert!(
+        parent
+            .entries
+            .iter()
+            .all(|item| item.child_item_id.is_none()),
+        "the parent's pages hold none of its children's work"
+    );
     drop(engine);
 }
 

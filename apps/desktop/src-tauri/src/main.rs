@@ -331,6 +331,35 @@ async fn read_turn_items(
     })
     .await
 }
+/// A Session's provider subagents across its Turns (GEN-68, GEN-308).
+#[tauri::command]
+async fn read_session_subagents(
+    engine: State<'_, Engine>,
+    session_id: String,
+    window: HistoryWindow,
+) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
+    let engine = engine.inner().clone();
+    let session = session_id.clone();
+    history_worker(session_id, move || {
+        engine.read_session_subagents(&session, window)
+    })
+    .await
+}
+/// One subagent's own Items (GEN-68, GEN-308).
+#[tauri::command]
+async fn read_subagent_activity(
+    engine: State<'_, Engine>,
+    session_id: String,
+    child_item_id: String,
+    window: HistoryWindow,
+) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
+    let engine = engine.inner().clone();
+    let session = session_id.clone();
+    history_worker(session_id, move || {
+        engine.read_subagent_activity(&session, &child_item_id, window)
+    })
+    .await
+}
 #[tauri::command]
 async fn read_turn_requests(
     engine: State<'_, Engine>,
@@ -587,6 +616,8 @@ fn main() {
             read_background_tasks,
             read_background_task_output,
             read_turn_items,
+            read_session_subagents,
+            read_subagent_activity,
             read_turn_requests,
             read_request_questions,
             read_question_selections,

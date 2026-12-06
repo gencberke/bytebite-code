@@ -290,6 +290,23 @@ impl Engine {
             })
         })
     }
+    /// One subagent's own Items, loaded or not, with their live text and output.
+    pub fn read_subagent_activity(
+        &self,
+        session_id: &str,
+        child_item_id: &str,
+        window: HistoryWindow,
+    ) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
+        self.history_read(session_id, |state, store| {
+            store.read_subagent_activity_with(
+                session_id,
+                child_item_id,
+                state.sequence,
+                window,
+                |item| live_item(state, session_id, item),
+            )
+        })
+    }
     pub fn read_turn_requests(
         &self,
         session_id: &str,

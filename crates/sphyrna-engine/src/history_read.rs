@@ -104,9 +104,13 @@ pub(super) trait VerifyProjection {
 impl VerifyProjection for HistoryItem {
     fn verify(&self, db: &Connection, row: &HistoryRow) -> Result<(), HistoryReadError> {
         let invalid = || HistoryStore::storage_error(&row.session_id, Some(&row.id));
+        // An Item's page is its Turn's, its Session's children (GEN-68) or one child's activity.
+        let parent = row.parent_id.as_deref();
         if self.id != row.id
             || self.session_id != row.session_id
-            || Some(self.turn_id.as_str()) != row.parent_id.as_deref()
+            || (parent != Some(self.turn_id.as_str())
+                && parent != Some(self.session_id.as_str())
+                && (parent.is_none() || parent != self.child_item_id.as_deref()))
             || self.position != row.position
             || row.completed != Some(self.completed)
             || row.kind.as_deref() != serde_json::to_string(&self.kind).ok().as_deref()
@@ -532,13 +536,10 @@ impl HistoryStore {
         }
         parsed.boundary.parse().map_err(|_| invalid())
     }
-    /// A collection with a parent column but no parent id spans every parent of the Session.
     fn query_filter(collection: &Collection<'_>) -> String {
-        match (collection.parent_column, collection.parent_id) {
-            (Some(column), Some(_)) => {
-                format!("session_id=?1 AND {column}=?2 {}", collection.filter)
-            }
-            _ => format!("session_id=?1 AND ?2=?2 {}", collection.filter),
+        match collection.parent_column {
+            Some(column) => format!("session_id=?1 AND {column}=?2 {}", collection.filter),
+            None => format!("session_id=?1 AND ?2=?2 {}", collection.filter),
         }
     }
     fn anchor(
@@ -745,11 +746,8 @@ impl HistoryStore {
                     Self::sql_read_error(error, Self::storage_error(session, collection.parent_id))
                 })?,
             };
-            // A collection spanning every parent checks each row's own parent in `verify`.
-            let spans_parents =
-                collection.parent_column.is_some() && collection.parent_id.is_none();
             if identity.session_id != session
-                || (!spans_parents && identity.parent_id.as_deref() != collection.parent_id)
+                || identity.parent_id.as_deref() != collection.parent_id
             {
                 return Err(Self::storage_error(session, Some(&identity.id)));
             }
@@ -1165,9 +1163,15 @@ impl HistoryStore {
     ) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
         self.require_parent(session, "paging_turns", turn)?;
         let (name, filter) = match which {
-            HistoryItemCollection::All => ("items", ""),
-            HistoryItemCollection::Notices => ("notices", "AND kind='\"notice\"'"),
-            HistoryItemCollection::Plans => ("plans", "AND kind='\"plan\"'"),
+            // A provider subagent's own Items read by the child, never page by page with the
+            // parent's work (GEN-308): a long child would otherwise fill the Turn's pages.
+            HistoryItemCollection::All => ("items", "AND child_item_id IS NULL"),
+            HistoryItemCollection::Notices => {
+                ("notices", "AND kind='\"notice\"' AND child_item_id IS NULL")
+            }
+            HistoryItemCollection::Plans => {
+                ("plans", "AND kind='\"plan\"' AND child_item_id IS NULL")
+            }
         };
         self.projected_page_map(
             session,
@@ -1199,9 +1203,34 @@ impl HistoryStore {
             Collection {
                 name: "subagents",
                 table: "paging_items",
-                parent_column: Some("turn_id"),
-                parent_id: None,
+                parent_column: Some("session_id"),
+                parent_id: Some(session),
                 filter: "AND kind='\"subagent\"'",
+                revision: None,
+            },
+            window,
+            overlay,
+        )
+    }
+    /// One provider subagent's own activity across pages, by its indexed `subagent` Item id.
+    pub(super) fn read_subagent_activity_with(
+        &self,
+        session: &str,
+        child_item_id: &str,
+        sequence: u32,
+        window: HistoryWindow,
+        overlay: impl FnMut(HistoryItem) -> Result<HistoryItem, HistoryReadError>,
+    ) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
+        self.require_parent(session, "paging_items", child_item_id)?;
+        self.projected_page_map(
+            session,
+            sequence,
+            Collection {
+                name: "subagent-activity",
+                table: "paging_items",
+                parent_column: Some("child_item_id"),
+                parent_id: Some(child_item_id),
+                filter: "",
                 revision: None,
             },
             window,
