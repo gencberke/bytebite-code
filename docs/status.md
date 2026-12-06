@@ -49,9 +49,14 @@ Use the affected revision and its issue when comparing a changed surface.
 - M2 planning started on 2026-12-06.
   [D-71](decisions.md#d-71-m2-scope-and-choices-settled-at-its-start) holds the
   owner's choices and the [roadmap](roadmap.md#m2-delivery-order) the proposed
-  order, which begins with research. The M2 specs are still drafts in the
-  [spec index](specs/README.md); their Open questions say what D-71 settled and
-  what the research has to answer. No M2 issue has been started since.
+  order. Its first step, research with no app change, was recorded the same
+  day in the four M2 findings documents of the
+  [reference index](reference/README.md), and the owner chose one local
+  endpoint for every provider
+  ([D-72](decisions.md#d-72-agents-reach-the-app-through-one-local-endpoint-for-every-provider)).
+  Nothing of M2 has been built since. The M2 specs are still drafts in the
+  [spec index](specs/README.md): each is revised from its findings and agreed
+  when its issue starts. Step 2 of the order is next and waits for the owner.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.
   [GEN-55](https://linear.app/gencberke/issue/GEN-55) indexes earlier structural work.

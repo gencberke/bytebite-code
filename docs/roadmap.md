@@ -101,7 +101,7 @@ says so where a provider cannot do it.
 
 | Step | Result | Issues |
 | --- | --- | --- |
-| 1 | Research with no app change, each ending in an agreed spec: how each provider accepts a tool the app provides and what that costs; what each provider reports about its own subagents; which provider commands work without a terminal; compaction and fork per provider. | [GEN-300](https://linear.app/gencberke/issue/GEN-300), [GEN-68](https://linear.app/gencberke/issue/GEN-68), [GEN-75](https://linear.app/gencberke/issue/GEN-75), [GEN-73](https://linear.app/gencberke/issue/GEN-73), [GEN-67](https://linear.app/gencberke/issue/GEN-67) |
+| 1 | Research with no app change, recorded as findings: how each provider accepts a tool the app provides and what that costs; what each provider reports about its own subagents; which provider commands work without a terminal; compaction and fork per provider. | [GEN-300](https://linear.app/gencberke/issue/GEN-300), [GEN-68](https://linear.app/gencberke/issue/GEN-68), [GEN-75](https://linear.app/gencberke/issue/GEN-75), [GEN-73](https://linear.app/gencberke/issue/GEN-73), [GEN-67](https://linear.app/gencberke/issue/GEN-67) |
 | 2 | Several Sessions stay apart and call for the user: a Session in its own Git worktree, macOS notifications, and resume after a usage limit. | [GEN-74](https://linear.app/gencberke/issue/GEN-74), [GEN-41](https://linear.app/gencberke/issue/GEN-41), [GEN-72](https://linear.app/gencberke/issue/GEN-72) |
 | 3 | The provider's own commands and Skills run from the slash menu. | [GEN-75](https://linear.app/gencberke/issue/GEN-75) |
 | 4 | A provider's own subagents show in the parent chat. This sets the presentation that delegated children reuse. | [GEN-68](https://linear.app/gencberke/issue/GEN-68) |
@@ -110,10 +110,19 @@ says so where a provider cannot do it.
 | 7 | Fork a Session, compact an idle one, and show resource use with Keep awake. | [GEN-67](https://linear.app/gencberke/issue/GEN-67), [GEN-73](https://linear.app/gencberke/issue/GEN-73), [GEN-44](https://linear.app/gencberke/issue/GEN-44) |
 | 8 | M2 acceptance: the assembled journeys in the installed app on every provider. | Package checklists: [GEN-70](https://linear.app/gencberke/issue/GEN-70), [GEN-76](https://linear.app/gencberke/issue/GEN-76), [GEN-77](https://linear.app/gencberke/issue/GEN-77), [GEN-75](https://linear.app/gencberke/issue/GEN-75) |
 
+Step 1 was recorded on 2026-12-06 in the four
+[M2 findings documents](reference/README.md), with real Turns on Codex, Claude
+Code and Antigravity, and the owner chose the interface
+([D-72](decisions.md#d-72-agents-reach-the-app-through-one-local-endpoint-for-every-provider)).
+Each findings document ends with what is still unprobed. The M2 specs are
+still drafts: each is revised from its findings and agreed with the owner when
+its issue starts, before anything is built, and visible work also needs its
+design first.
+
 Steps 2 to 4 need no new foundation and help as soon as several Sessions run.
 Step 5 carries the largest technical risk, the interface between an agent and
-the app, so its research starts in step 1 and the owner chooses the interface
-before anything is built. Steps 3 and 7 depend on nothing else and can move.
+the app, which is why its research and the owner's choice came first. Steps 3
+and 7 depend on nothing else and can move.
 The Activity view, Session archive and window close were delivered before this
 order was written.
 
