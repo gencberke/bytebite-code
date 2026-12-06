@@ -247,9 +247,12 @@ governs appearance; the owner settled the flow on 2026-12-06:
   `done`, and `failed`. Non-standard settled outcomes (`stopped`, `ended` with
   outcome not reported, or `unknown` after a restart) group visually under muted
   `done` on the row and are explained in the right side-panel detail.
-- **Unified icon language:** One subagent icon (`RobotIcon`) stays the same
-  across every state. Status is shown beside the icon and in text: a stepped
-  spinning ring while running, an orange dot while waiting, a red dot on
+- **Unified icon language:** One monochrome subagent icon (`RobotIcon`) stays
+  the same across every state, paired with the provider's harness mark tucked
+  into the bottom-right corner of its 16×16 frame (`RobotIcon` slightly smaller
+  top-left, harness mark slightly smaller bottom-right). Status sits beside the
+  frame and in text: the stationary dashed `WorkingRing` while running
+  (low-power, no spinning animation), an orange dot while waiting, a red dot on
   failure, and quiet when done.
 
 ## Differences from the reference

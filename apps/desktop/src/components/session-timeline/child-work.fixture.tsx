@@ -33,9 +33,20 @@ import { SessionTurn } from './session-turn'
 import { ToolRun } from './tool-run'
 import { UserMessage } from './user-message'
 
-const delegatedMark = (
-  <ProviderMark provider={{ name: 'Claude Code', mark: 'claude' }} className="text-chat-foreground-faint" />
+const codexMark = (
+  <ProviderMark provider={{ name: 'Codex', mark: 'codex' }} iconClassName="size-2" className="text-chat-foreground-faint" />
 )
+const claudeMark = (
+  <ProviderMark provider={{ name: 'Claude Code', mark: 'claude' }} iconClassName="size-2" className="text-chat-foreground-faint" />
+)
+const antigravityMark = (
+  <ProviderMark
+    provider={{ name: 'Antigravity', mark: 'antigravity' }}
+    iconClassName="size-2"
+    className="text-chat-foreground-faint"
+  />
+)
+const delegatedMark = claudeMark
 
 const noop = () => undefined
 
@@ -103,25 +114,28 @@ export const allStates = defineFixture({
   render: () => (
     <ChatFrame>
       <div className="flex flex-col gap-4">
-        <Labeled name="Active (running, waiting)">
-          <ChildWorkRow child={childWork.pingRunning} />
-          <ChildWorkRow child={childWork.exploreBackground} />
-          <ChildWorkRow child={childWork.pingWaiting} />
-          <ChildWorkRow child={childWork.exploreAsking} />
+        <Labeled name="Active (running with stationary WorkingRing, waiting with orange dot)">
+          <ChildWorkRow child={childWork.pingRunning} providerMark={codexMark} />
+          <ChildWorkRow child={childWork.exploreBackground} providerMark={claudeMark} />
+          <ChildWorkRow child={childWork.pingWaiting} providerMark={codexMark} />
+          <ChildWorkRow child={childWork.exploreAsking} providerMark={claudeMark} />
         </Labeled>
-        <Labeled name="Settled (done — completed, stopped, unreported, lost at restart; failed)">
-          <ChildWorkRow child={childWork.pingCompleted} />
-          <ChildWorkRow child={childWork.pingStopped} />
-          <ChildWorkRow child={childWork.researcherEnded} />
-          <ChildWorkRow child={childWork.pingUnknown} />
-          <ChildWorkRow child={childWork.pingFailed} />
+        <Labeled name="Settled (done — completed, stopped, unreported, lost at restart; failed with red dot)">
+          <ChildWorkRow child={childWork.pingCompleted} providerMark={codexMark} />
+          <ChildWorkRow child={childWork.pingStopped} providerMark={codexMark} />
+          <ChildWorkRow child={childWork.researcherEnded} providerMark={antigravityMark} />
+          <ChildWorkRow child={childWork.pingUnknown} providerMark={codexMark} />
+          <ChildWorkRow child={childWork.pingFailed} providerMark={codexMark} />
         </Labeled>
         <Labeled name="Selected (currently open in the right side panel)">
-          <ChildWorkRow child={childWork.exploreRunning} selected />
+          <ChildWorkRow child={childWork.exploreRunning} providerMark={claudeMark} selected />
         </Labeled>
         <Labeled name="Detached subagent end lines (never shown as background tasks)">
-          <ChildWorkEndLine child={childWork.exploreCompleted} />
-          <ChildWorkEndLine child={{ ...childWork.exploreCompleted, state: 'failed', elapsedLabel: '4m 2s' }} />
+          <ChildWorkEndLine child={childWork.exploreCompleted} providerMark={claudeMark} />
+          <ChildWorkEndLine
+            child={{ ...childWork.exploreCompleted, state: 'failed', elapsedLabel: '4m 2s' }}
+            providerMark={claudeMark}
+          />
         </Labeled>
       </div>
     </ChatFrame>
@@ -137,11 +151,17 @@ export const splitPanelRunning = defineFixture({
         <SessionTurn
           user={<UserMessage message={parentPrompts.claude} />}
           bar={parentBars.working}
-          work={<ChildWorkRow child={childWork.exploreRunning} selected onSelect={noop} />}
+          work={<ChildWorkRow child={childWork.exploreRunning} providerMark={claudeMark} selected onSelect={noop} />}
         />
       }
       panel={
-        <ChildWorkPanel child={childWork.exploreRunning} activity={exploreRunningActivity} onStop={noop} onBack={noop} />
+        <ChildWorkPanel
+          child={childWork.exploreRunning}
+          providerMark={claudeMark}
+          activity={exploreRunningActivity}
+          onStop={noop}
+          onBack={noop}
+        />
       }
     />
   )
@@ -156,12 +176,12 @@ export const splitPanelSettled = defineFixture({
         <SessionTurn
           user={<UserMessage message={parentPrompts.codex} />}
           bar={parentBars.codexSettled}
-          work={<ChildWorkRow child={childWork.pingCompleted} selected onSelect={noop} />}
+          work={<ChildWorkRow child={childWork.pingCompleted} providerMark={codexMark} selected onSelect={noop} />}
           answer={<AssistantMessage message={parentAnswers.codex} />}
           defaultExpanded
         />
       }
-      panel={<ChildWorkPanel child={childWork.pingCompleted} activity={pingDoneActivity} onBack={noop} />}
+      panel={<ChildWorkPanel child={childWork.pingCompleted} providerMark={codexMark} activity={pingDoneActivity} onBack={noop} />}
     />
   )
 })
@@ -176,12 +196,18 @@ export const splitPanelAfterTurn = defineFixture({
           user={<UserMessage message={parentPrompts.claude} />}
           bar={parentBars.claudeSettled}
           work={<ToolRun run={parentDocsRun} />}
-          kept={<ChildWorkRow child={childWork.exploreBackground} selected onSelect={noop} />}
+          kept={<ChildWorkRow child={childWork.exploreBackground} providerMark={claudeMark} selected onSelect={noop} />}
           answer={<AssistantMessage message={parentAnswers.claude} />}
         />
       }
       panel={
-        <ChildWorkPanel child={childWork.exploreBackground} activity={exploreRunningActivity} onStop={noop} />
+        <ChildWorkPanel
+          child={childWork.exploreBackground}
+          providerMark={claudeMark}
+          activity={exploreRunningActivity}
+          onStop={noop}
+          onBack={noop}
+        />
       }
     />
   )
@@ -196,7 +222,7 @@ export const splitPanelUnreported = defineFixture({
         <SessionTurn
           user={<UserMessage message={parentPrompts.antigravity} />}
           bar={parentBars.antigravitySettled}
-          work={<ChildWorkRow child={childWork.researcherEnded} selected onSelect={noop} />}
+          work={<ChildWorkRow child={childWork.researcherEnded} providerMark={antigravityMark} selected onSelect={noop} />}
           answer={<AssistantMessage message={parentAnswers.antigravity} />}
           defaultExpanded
         />
@@ -204,7 +230,9 @@ export const splitPanelUnreported = defineFixture({
       panel={
         <ChildWorkPanel
           child={childWork.researcherEnded}
+          providerMark={antigravityMark}
           activity={<ToolRun run={researcherActivity.done} defaultExpanded />}
+          onBack={noop}
         />
       }
     />
@@ -216,6 +244,7 @@ function InteractiveGroupSplit({ initialSelectedId }: { initialSelectedId?: stri
   const [selectedId, setSelectedId] = useState<string | undefined>(initialSelectedId)
   const entries: SubagentListEntry[] = severalLive.map((child) => ({
     child,
+    providerMark: codexMark,
     activity: child.state === 'running' ? pingRunningActivity : exploreDoneActivity,
     onStop: child.state === 'running' ? noop : undefined
   }))
@@ -230,6 +259,7 @@ function InteractiveGroupSplit({ initialSelectedId }: { initialSelectedId?: stri
               <ChildWorkGroup
                 items={severalLive.map((child) => ({
                   child,
+                  providerMark: codexMark,
                   selected: child.id === selectedId,
                   onSelect: () => setSelectedId(child.id)
                 }))}
@@ -263,14 +293,19 @@ export const subagentsTabAllDone = defineFixture({
         <SessionTurn
           user={<UserMessage message={parentPrompts.several} />}
           bar={parentBars.severalSettled}
-          work={<ChildWorkGroup items={severalSettled.map((child) => ({ child, onSelect: noop }))} defaultExpanded />}
+          work={
+            <ChildWorkGroup
+              items={severalSettled.map((child) => ({ child, providerMark: codexMark, onSelect: noop }))}
+              defaultExpanded
+            />
+          }
           answer={<AssistantMessage message={parentAnswers.several} />}
           defaultExpanded
         />
       }
       panel={
         <SubagentsPanel
-          entries={severalSettled.map((child) => ({ child, activity: exploreDoneActivity }))}
+          entries={severalSettled.map((child) => ({ child, providerMark: codexMark, activity: exploreDoneActivity }))}
           onSelect={noop}
           onBack={noop}
         />

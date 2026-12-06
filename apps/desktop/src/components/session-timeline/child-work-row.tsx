@@ -2,7 +2,7 @@ import { ChevronRightMdIcon, FollowupIcon, RobotIcon } from '@/components/ui/ico
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { RowButton } from '@/components/ui/row-button'
-import { Spinner } from '@/components/ui/spinner'
+import { WorkingRing } from '@/components/ui/spinner'
 import { cn } from '@/lib/class-names'
 import { ChatMarkdown } from './chat-markdown'
 import type { ChildWorkView } from './child-work-view'
@@ -28,21 +28,37 @@ import { useFold } from './timeline-detail'
 const nestedClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
 
 /**
- * The unified subagent mark (GEN-308): one subagent icon across every state, paired with a
- * status indicator beside it — stepped spinning ring while running, orange dot when waiting,
- * red dot on failure, and quiet when done.
+ * The unified subagent mark (GEN-308): one monochrome subagent icon across every state. When a
+ * provider mark is given, the subagent icon sits slightly smaller at the top-left of a 16×16
+ * frame and the provider's mark sits at the bottom-right so neither overwhelms the row. Status
+ * sits beside the frame: stationary dashed WorkingRing while running (low-power, GEN-264),
+ * orange dot when waiting, red dot on failure, and quiet when done.
  */
 export function ChildWorkMark({
   state,
+  providerMark,
   className
 }: {
   state: ChildWorkVisualState
+  /** Optional provider mark tucked into the bottom-right corner of the icon frame. */
+  providerMark?: ReactNode
   className?: string
 }) {
   return (
-    <span data-slot="child-work-mark" data-state={state} className={cn('inline-flex shrink-0 items-center gap-1.5', className)}>
-      <RobotIcon aria-hidden="true" className="size-3.5 shrink-0" />
-      {state === 'running' ? <Spinner className="h-3 w-3 text-agent-working" /> : null}
+    <span
+      data-slot="child-work-mark"
+      data-state={state}
+      className={cn('inline-flex shrink-0 items-center gap-1.5', className)}
+    >
+      {providerMark ? (
+        <span className="relative inline-block size-4 shrink-0">
+          <RobotIcon aria-hidden="true" className="absolute top-0 left-0 size-2.5" />
+          <span className="absolute right-0 bottom-0 flex items-center justify-center">{providerMark}</span>
+        </span>
+      ) : (
+        <RobotIcon aria-hidden="true" className="size-3.5 shrink-0" />
+      )}
+      {state === 'running' ? <WorkingRing className="size-3 text-agent-working" /> : null}
       {state === 'waiting' ? (
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-agent-question" />
       ) : null}
@@ -240,8 +256,8 @@ export function ChildWorkRow({
         )}
       >
         <span className="flex min-w-0 flex-1 items-center gap-2">
-          <ChildWorkMark state={visual} />
-          <ChildWorkLabel child={child} inGroup={inGroup} providerMark={providerMark} />
+          <ChildWorkMark state={visual} providerMark={providerMark} />
+          <ChildWorkLabel child={child} inGroup={inGroup} />
         </span>
         {child.state === 'running' && child.progress && !child.stop ? (
           <span className="hidden max-w-1/3 min-w-0 truncate text-xs @xl/child:block">
@@ -335,11 +351,13 @@ export function ChildWorkGroup({
 export function ChildWorkEndLine({
   child,
   selected = false,
-  onSelect
+  onSelect,
+  providerMark
 }: {
   child: ChildWorkView
   selected?: boolean
   onSelect?: () => void
+  providerMark?: ReactNode
   activity?: ReactNode
   defaultExpanded?: boolean
 }) {
@@ -357,7 +375,7 @@ export function ChildWorkEndLine({
           selected && 'rounded-md bg-accent text-chat-foreground'
         )}
       >
-        <ChildWorkMark state={visual} />
+        <ChildWorkMark state={visual} providerMark={providerMark} />
         <span className="min-w-0 flex-1 truncate">
           {childWorkKind(child)} <span className="text-chat-foreground">{child.title}</span>{' '}
           <span className={cn(visual === 'failed' && 'text-destructive')}>{phrase.verb}</span>
