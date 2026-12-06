@@ -791,3 +791,23 @@ async fn linked_subagent_threads_become_children_of_the_parent_turn() {
     assert_eq!(refusals.len(), 1, "{refusals:?}");
     assert_eq!(refusals[0]["id"], "child-unsupported");
 }
+
+/// Gemini round 2, 2.3: Stop refuses a child's open approval on the dedicated runtime, as the
+/// end of the parent's Turn does, rather than dropping it unanswered.
+#[tokio::test]
+async fn stop_refuses_a_childs_open_approval() {
+    let h = Harness::new("subagents");
+    h.start().await;
+    let waiting = h.wait(|snapshot| request_count(snapshot, 1)).await;
+    assert!(waiting.sessions[0].requests[0].child_item_id.is_some());
+    h.stop();
+    h.wait(ended).await;
+    h.engine.shutdown().await;
+    let refusals = h.journal("refusal");
+    assert!(
+        refusals
+            .iter()
+            .any(|refusal| refusal["id"] == "child-approval"),
+        "{refusals:?}"
+    );
+}

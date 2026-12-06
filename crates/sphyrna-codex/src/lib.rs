@@ -1178,6 +1178,12 @@ impl RunState {
                     .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
                     .await?;
             }
+            // A child's approval while its parent stops has no one to answer it (2.3).
+            (Some(id), _) if stopping => {
+                let _ = runtime
+                    .write(&json!({"id":id,"error":{"code":-32600,"message":"The parent Codex Turn ended"}}))
+                    .await;
+            }
             (Some(id), _) => {
                 if !id.is_string() && id.as_i64().is_none() {
                     return Err("Codex request id must be an integer or string".into());

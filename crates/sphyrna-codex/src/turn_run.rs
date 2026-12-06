@@ -570,6 +570,8 @@ impl TurnLoop<'_> {
     async fn interrupt(&mut self) {
         self.stop_queued = false;
         self.state.stop_deadline = Some(Instant::now() + Duration::from_secs(5));
+        // A child's open approval is refused before Stop forgets it (Gemini round 2, 2.3).
+        self.state.refuse_child_approvals(self.runtime).await;
         self.state.approvals.clear();
         self.state.questions.clear();
         let interrupt = json!({

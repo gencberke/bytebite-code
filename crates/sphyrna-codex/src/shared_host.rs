@@ -924,6 +924,12 @@ impl Router {
                 for (id, method) in rejected {
                     decline(runtime, &id, &method).await?;
                 }
+                // A Turn that ended before this reply leaves its children unlinked, as
+                // `turn/completed` does for one that ends later.
+                if live_turn.is_none() {
+                    self.child_threads
+                        .retain(|_, child_owner| *child_owner != owner);
+                }
             }
             ClientMethod::CleanTerminals => {
                 if let Some(route) = self.routes.get_mut(&owner)
@@ -1468,6 +1474,80 @@ mod tests {
         assert!(
             failed_rx.borrow().is_none(),
             "the parent's attachment lives on"
+        );
+    }
+
+    // Gemini round 2, partial #2: a Turn that ends before Codex answers its start leaves no
+    // child linked to the attachment, as a Turn that ends later does.
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_that_ends_before_its_start_reply_unlinks_its_children() {
+        let (frames_tx, frames_rx) = mpsc::channel(16);
+        let (writes_tx, mut writes_rx) = mpsc::unbounded_channel();
+        let (commands_tx, commands_rx) = mpsc::channel(16);
+        let (_stop_tx, closing_rx) = watch::channel(false);
+        let (status_tx, _status_rx) = watch::channel(Status::Running);
+        let _task = tokio::spawn(serve(
+            FakeRuntime {
+                frames: frames_rx,
+                writes: writes_tx,
+                exited: Arc::new(AtomicBool::new(false)),
+                exit_checks: Arc::new(AtomicUsize::new(0)),
+            },
+            commands_rx,
+            closing_rx,
+            status_tx,
+            RateLimits::default(),
+        ));
+        let owner = RuntimeGeneration::next();
+        let (route_frames_tx, mut route_frames_rx) = mpsc::channel(16);
+        let (failed_tx, _failed_rx) = watch::channel(None);
+        let (reply_tx, reply_rx) = oneshot::channel();
+        commands_tx
+            .send(Command::Register {
+                owner,
+                reference: Some("thread-a".into()),
+                frames: route_frames_tx,
+                failed: failed_tx,
+                reply: reply_tx,
+            })
+            .await
+            .unwrap();
+        reply_rx.await.unwrap().unwrap();
+        let (reply_tx, _reply_rx) = oneshot::channel();
+        commands_tx
+            .send(Command::Write {
+                owner,
+                message: json!({"id":"start","method":"turn/start","params":{"threadId":"thread-a"}}),
+                synchronous: false,
+                permit: None,
+                reply: reply_tx,
+            })
+            .await
+            .unwrap();
+        settle().await;
+        let start = writes_rx.recv().await.unwrap();
+        let frame = |value: Value| Ok((value, 64));
+        for message in [
+            json!({"method":"item/started","params":{"threadId":"thread-a","turnId":"turn-a",
+                "item":{"id":"spawn","type":"collabAgentToolCall","tool":"spawnAgent","receiverThreadIds":["child-a"]}}}),
+            json!({"method":"turn/completed","params":{"threadId":"thread-a",
+                "turn":{"id":"turn-a","status":"completed"}}}),
+            json!({"id":start["id"],"result":{"turn":{"id":"turn-a","status":"inProgress"}}}),
+            json!({"method":"item/started","params":{"threadId":"child-a","turnId":"turn-child",
+                "item":{"id":"late","type":"agentMessage","text":""}}}),
+        ] {
+            frames_tx.send(frame(message)).await.unwrap();
+        }
+        settle().await;
+        let mut delivered = vec![];
+        while let Ok(frame) = route_frames_rx.try_recv() {
+            delivered.push(frame.message);
+        }
+        assert!(
+            !delivered
+                .iter()
+                .any(|message| message["params"]["threadId"] == "child-a"),
+            "the ended Turn's child no longer reports to the attachment: {delivered:?}"
         );
     }
 
