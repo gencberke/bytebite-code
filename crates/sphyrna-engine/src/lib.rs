@@ -3616,7 +3616,12 @@ impl Engine {
                 std::mem::take(&mut state.finishing_check_jobs),
                 state.usage.take_jobs(),
                 // Asked to stop now; they wind down while the rest shuts down.
-                state.command_catalogs.take_jobs(),
+                state
+                    .command_catalogs
+                    .take_jobs()
+                    .into_iter()
+                    .map(AbortOnDrop)
+                    .collect::<Vec<_>>(),
                 std::mem::take(&mut state.finishing_title_jobs),
                 startup_check_waiter,
                 admissions,
@@ -3626,102 +3631,119 @@ impl Engine {
                 worktree_launches,
             )
         };
-        for mut admission in admissions {
-            while !*admission.finished.borrow_and_update() {
-                if admission.finished.changed().await.is_err() {
-                    break;
+        // Git and slash menu reads were asked to stop above. They wind down
+        // alongside the rest, so neither waits on the other nor on provider
+        // cleanup, and all of it stays within one Quit (GEN-309).
+        let git = async move {
+            // A `git worktree add` past its grace is left to startup recovery.
+            let deadline = tokio::time::Instant::now() + WORKTREE_STOP_WAIT;
+            for mut launch in worktree_launches {
+                let _ = tokio::time::timeout_at(deadline, launch.wait_for(|ended| *ended)).await;
+            }
+        };
+        let catalogs = async move {
+            // Their answers are not needed; each cleans up what it started
+            // (Antigravity closes its probe conversation). One still running at
+            // the grace, or when the host stops waiting for shutdown, is aborted.
+            let mut reads = catalog_reads;
+            let deadline = tokio::time::Instant::now() + CATALOG_READ_GRACE;
+            for read in &mut reads {
+                let _ = tokio::time::timeout_at(deadline, &mut read.0).await;
+            }
+        };
+        let rest = async move {
+            for mut admission in admissions {
+                while !*admission.finished.borrow_and_update() {
+                    if admission.finished.changed().await.is_err() {
+                        break;
+                    }
                 }
             }
-        }
-        for mut kick in queue_kicks {
-            while !*kick.borrow_and_update() {
-                if kick.changed().await.is_err() {
-                    break;
+            for mut kick in queue_kicks {
+                while !*kick.borrow_and_update() {
+                    if kick.changed().await.is_err() {
+                        break;
+                    }
                 }
             }
-        }
-        for job in check_jobs.into_values() {
-            let _ = job.await;
-        }
-        for job in finishing_check_jobs {
-            let _ = job.await;
-        }
-        for job in usage_jobs {
-            let _ = job.await;
-        }
-        if let Some(job) = startup_check_waiter {
-            let _ = job.await;
-        }
-        for job in title_jobs {
-            let _ = job.await;
-        }
-        for mut runtime in runtimes.into_values() {
-            if let Some(task) = runtime.task.take() {
+            for job in check_jobs.into_values() {
+                let _ = job.await;
+            }
+            for job in finishing_check_jobs {
+                let _ = job.await;
+            }
+            for job in usage_jobs {
+                let _ = job.await;
+            }
+            if let Some(job) = startup_check_waiter {
+                let _ = job.await;
+            }
+            for job in title_jobs {
+                let _ = job.await;
+            }
+            for mut runtime in runtimes.into_values() {
+                if let Some(task) = runtime.task.take() {
+                    let _ = task.await;
+                }
+            }
+            for task in shared_runtimes {
                 let _ = task.await;
             }
-        }
-        for task in shared_runtimes {
-            let _ = task.await;
-        }
-        for task in finishing_runtimes {
-            let _ = task.await;
-        }
-        for probe in update_probes {
-            let _ = probe.await;
-        }
-        for mut job in updater_jobs {
-            while !*job.borrow_and_update() {
-                if job.changed().await.is_err() {
-                    break;
+            for task in finishing_runtimes {
+                let _ = task.await;
+            }
+            for probe in update_probes {
+                let _ = probe.await;
+            }
+            for mut job in updater_jobs {
+                while !*job.borrow_and_update() {
+                    if job.changed().await.is_err() {
+                        break;
+                    }
                 }
             }
-        }
-        let recovery_worker = self
-            .0
-            .recovery_worker
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
-        if let Some(worker) = recovery_worker {
-            let _ = tokio::task::spawn_blocking(move || worker.join()).await;
-        }
-        if let Ok(mut state) = self.0.lock_state()
-            && !Self::storage_failed(&state)
-        {
-            let pending: Vec<_> = state
-                .sessions
-                .values()
-                .filter_map(|session| {
-                    let steer = session.summary.latest_steer.as_ref()?;
-                    (steer.status == SteerStatus::Submitting)
-                        .then(|| (session.summary.id.clone(), steer.turn_id.clone()))
-                })
-                .collect();
-            for (session, turn) in pending {
-                self.settle_interrupted_steer(&mut state, &session, &turn);
+            let recovery_worker = self
+                .0
+                .recovery_worker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(worker) = recovery_worker {
+                let _ = tokio::task::spawn_blocking(move || worker.join()).await;
             }
-        }
-        // Last, so provider cleanup and steers never wait on Git: each `git
-        // worktree add` was asked to stop above and has its grace period to
-        // exit, all within one deadline. One stuck past it is left to startup
-        // recovery.
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
-        for mut launch in worktree_launches {
-            let _ = tokio::time::timeout_at(deadline, launch.wait_for(|ended| *ended)).await;
-        }
-        // Slash menu reads were asked to stop at the start and clean up what
-        // they started (Antigravity closes its conversation); their answers
-        // are not needed. Waited for last and briefly, then aborted.
-        let deadline = tokio::time::Instant::now() + CATALOG_READ_GRACE;
-        for mut read in catalog_reads {
-            if tokio::time::timeout_at(deadline, &mut read).await.is_err() {
-                read.abort();
+            if let Ok(mut state) = self.0.lock_state()
+                && !Self::storage_failed(&state)
+            {
+                let pending: Vec<_> = state
+                    .sessions
+                    .values()
+                    .filter_map(|session| {
+                        let steer = session.summary.latest_steer.as_ref()?;
+                        (steer.status == SteerStatus::Submitting)
+                            .then(|| (session.summary.id.clone(), steer.turn_id.clone()))
+                    })
+                    .collect();
+                for (session, turn) in pending {
+                    self.settle_interrupted_steer(&mut state, &session, &turn);
+                }
             }
-        }
+        };
+        tokio::join!(rest, git, catalogs);
     }
 }
 /// How long shutdown waits for stopped slash menu reads to clean up.
 const CATALOG_READ_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long shutdown waits for a stopped `git worktree add` to exit; Git has a
+/// shorter grace of its own after it is asked to stop.
+const WORKTREE_STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+/// A task that is aborted when its handle is dropped, so work a cut-off
+/// shutdown stops waiting for is ended rather than left running.
+struct AbortOnDrop(JoinHandle<()>);
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 enum Effect {
     UpdateProviders {
         targets: Vec<provider_maintenance::UpdateTarget>,

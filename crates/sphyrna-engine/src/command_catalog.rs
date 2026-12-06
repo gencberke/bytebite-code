@@ -116,7 +116,7 @@ impl CommandCatalogs {
     /// read is asked to stop and ends early, but is not aborted: the provider
     /// process it started is cleaned up by the read itself, off the engine (and
     /// Antigravity's probe conversation is closed); its answer is ignored.
-    /// Shutdown waits for these reads last, briefly.
+    /// Shutdown waits for these reads briefly, then aborts any still running.
     fn cancel(&mut self, key: &Key) -> bool {
         let Some(entry) = self.entries.get_mut(key) else {
             return false;

@@ -116,8 +116,12 @@ text.
 - A message refused for its own reason (an archived Session, a draft that
   changed, a Turn that can no longer be steered, a queued entry that cannot
   steer) gets that reason and starts no catalog read.
-- Quitting asks running catalog reads to stop and waits for them last, at most
-  2 seconds; Antigravity still closes its probe conversation.
+- Quitting asks running catalog reads to stop and waits for them alongside the
+  rest of shutdown, at most 2 seconds, so a read that cleans up in time closes
+  what it started (Antigravity its probe conversation). A read still running
+  then, or when Quit's own limit ends shutdown first, is aborted: its provider
+  process ends with it, and an Antigravity probe conversation it had not
+  closed may stay in agy's history.
 - `CommandCatalogChanged(catalog)` is published on every change of state or
   entries, and `CommandCatalogRemoved(instance, folder)` when one is let go.
 - Send, queue and `EditQueuedMessage` carry the Skill selection beside the text

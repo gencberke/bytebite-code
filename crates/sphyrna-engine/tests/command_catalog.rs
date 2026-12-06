@@ -51,10 +51,22 @@ struct Peer {
     held: Arc<Mutex<std::collections::HashMap<String, Arc<Notify>>>>,
     /// Reads that ended because they were stopped.
     stopped: Arc<AtomicU32>,
+    /// A held read ignores its stop, as a provider slow to clean up would.
+    stubborn: Arc<AtomicBool>,
+    /// Reads whose future was dropped before they answered.
+    dropped: Arc<AtomicU32>,
     /// While set, a provider check waits here before answering.
     check_gate: Arc<Mutex<Option<Arc<Notify>>>>,
     /// While set, a "late" Turn's list waits here after the Turn ended.
     late_gate: Arc<Mutex<Option<Arc<Notify>>>>,
+}
+
+/// Counts a future dropped while it held this.
+struct DropCount(Arc<AtomicU32>);
+impl Drop for DropCount {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, SeqCst);
+    }
 }
 
 #[derive(Default)]
@@ -149,11 +161,17 @@ impl Provider for Peer {
             .get(&workspace.to_string_lossy().into_owned())
             .cloned();
         if let Some(held) = held {
-            tokio::select! {
-                () = held.notified() => {}
-                () = cancel.cancelled() => {
-                    self.stopped.fetch_add(1, SeqCst);
-                    return Err("stopped".into());
+            if self.stubborn.load(SeqCst) {
+                let dropped = DropCount(self.dropped.clone());
+                held.notified().await;
+                std::mem::forget(dropped);
+            } else {
+                tokio::select! {
+                    () = held.notified() => {}
+                    () = cancel.cancelled() => {
+                        self.stopped.fetch_add(1, SeqCst);
+                        return Err("stopped".into());
+                    }
                 }
             }
         }
@@ -1202,6 +1220,30 @@ async fn shutdown_stops_a_slash_menu_read_instead_of_waiting_for_it() {
         .await
         .expect("shutdown does not wait on a held slash menu read");
     assert_eq!(peer.stopped.load(SeqCst), 1, "the read was asked to stop");
+}
+
+/// A read still cleaning up when Quit stops waiting for shutdown is aborted,
+/// so the provider process it started ends with it instead of outliving Quit.
+#[tokio::test]
+async fn a_slash_menu_read_cut_off_by_the_quit_limit_is_aborted() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    peer.stubborn.store(true, SeqCst);
+    let _gate = hold(&peer, &folder);
+    show(&engine, &instance, &folder);
+    until("the held read", || peer.reads.load(SeqCst) == 1).await;
+    let finished = engine.shutdown_within(Duration::from_millis(200)).await;
+    assert!(!finished, "the read outlasts the limit");
+    until("the cut-off read is aborted", || {
+        peer.dropped.load(SeqCst) == 1
+    })
+    .await;
 }
 
 #[tokio::test]
