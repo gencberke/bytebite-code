@@ -165,7 +165,9 @@ function SlashOption({
     >
       <Icon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-mono text-chat-code font-medium">{item.token}</span>
+        <span data-slot="slash-option-token" className="block truncate font-mono text-chat-code font-medium">
+          {item.token}
+        </span>
         {item.description ? (
           <span className="block truncate text-xs text-muted-foreground">{item.description}</span>
         ) : null}

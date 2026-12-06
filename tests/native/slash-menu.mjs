@@ -16,15 +16,21 @@ export async function writeProjectSkill(workspace, folder, name = 'fixture-revie
 }
 
 const field = (app) => app.browser.$('textarea[aria-label="Message"]')
-const rows = (app) => app.browser.$$('[data-slot="slash-menu"] [role="option"]')
+// Each row's token from its own element. WebKit's WebDriver returns a row's text without the line
+// breaks between its block lines ("/fixture-reviewReview with the fixture checklistProject" on
+// 2026-12-06, while the page's innerText kept them), so a row's first line is not its token.
+const tokens = (app) =>
+  app.browser
+    .$$('[data-slot="slash-menu"] [role="option"] [data-slot="slash-option-token"]')
+    .map((token) => token.getText())
 
-/** The menu's rows as their first line (the token), waiting until `token` is listed. */
+/** The menu's row tokens, waiting until `token` is listed. */
 export async function slashRows(app, query, token) {
   await field(app).setValue(query)
   return until(
     async () => {
-      const tokens = await rows(app).map(async (row) => (await row.getText()).split('\n')[0].trim())
-      return tokens.includes(token) && tokens
+      const listed = (await tokens(app)).map((text) => text.trim())
+      return listed.includes(token) && listed
     },
     `${token} listed in the slash menu`,
     45000

@@ -834,6 +834,8 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
   await scenario('C9-skill', 'ordinary', async (app) => {
     await app.setup()
     await sendWithSkill(app, 'fixture-review', 'focus on errors', 'skill')
+    // The Turn shows before Codex receives turn/start; once it completes, the journal has it.
+    await app.terminal('completed')
     const journal = await peerJournal(app)
     const listed = journal.filter((r) => r.stage === 'received' && r.value.method === 'skills/list')
     assert.equal(listed.length, 1, 'the list was read once for the menu, not per key')
@@ -847,7 +849,6 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       },
       { type: 'text', text: 'focus on errors', text_elements: [] }
     ])
-    await app.terminal('completed')
     app.result.assertions.push(
       'Typing /fixture-review listed the Skill Codex reported for the workspace; Enter turned it into a pill, the sent Turn carried it as a skill input item with its path before the text, and the list was read once'
     )
