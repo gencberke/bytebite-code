@@ -667,6 +667,13 @@ async fn stop_app_while_creating(fixture: &Fixture, text: &str) -> SessionSummar
     sleep(Duration::from_millis(300)).await;
     engine.shutdown().await;
     drop(engine);
+    // Quit only stopped Git: the launch's branch is still there for startup.
+    assert!(
+        !git(&fixture.repo, &["branch", "--list", &branch_of(&started)])
+            .trim()
+            .is_empty(),
+        "quit leaves cleanup to startup recovery"
+    );
     started
 }
 
@@ -682,6 +689,8 @@ async fn a_launch_cut_off_by_restart_is_cleaned_only_where_it_matches() {
     .await;
     let restarted = summary_of(&engine, &started.id);
     assert_eq!(restarted.latest_turn_status, TurnStatus::Interrupted);
+    // What the composer reads: nothing says the Session cannot go on.
+    assert_eq!(restarted.continuation_unavailable_reason, None);
     assert!(fixture.inputs().is_empty(), "no provider Turn starts");
     assert_eq!(
         fixture.registered().len(),
@@ -697,40 +706,94 @@ async fn a_launch_cut_off_by_restart_is_cleaned_only_where_it_matches() {
     engine.shutdown().await;
 }
 
+/// Holds every Git command in the repository at its configuration read: an
+/// included config file that is a named pipe blocks until it is opened for
+/// writing. Opening the gate restores the config and lets waiting Git go on.
+struct GitGate {
+    config: PathBuf,
+    original: String,
+    fifo: PathBuf,
+}
+
+impl GitGate {
+    fn close(fixture: &Fixture) -> Self {
+        let fifo = fixture.root.join("git-gate");
+        let made = Process::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(made.success());
+        let config = fixture.repo.join(".git/config");
+        let original = fs::read_to_string(&config).unwrap();
+        fs::write(
+            &config,
+            format!("{original}[include]\n\tpath = {}\n", fifo.display()),
+        )
+        .unwrap();
+        Self {
+            config,
+            original,
+            fifo,
+        }
+    }
+
+    /// Restores the config, then answers every Git still waiting on the pipe
+    /// with an empty file for a while.
+    fn open(self) {
+        fs::write(&self.config, &self.original).unwrap();
+        let fifo = self.fifo;
+        std::thread::spawn(move || {
+            use std::os::unix::fs::OpenOptionsExt;
+            let until = std::time::Instant::now() + Duration::from_secs(3);
+            while std::time::Instant::now() < until {
+                // Fails while no Git is reading; each success ends one read.
+                let _ = fs::OpenOptions::new()
+                    .write(true)
+                    .custom_flags(libc::O_NONBLOCK)
+                    .open(&fifo);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+    }
+}
+
 #[tokio::test]
 async fn a_message_during_startup_cleanup_waits_for_it_then_makes_the_worktree_again() {
     let fixture = Fixture::new();
     let started = stop_app_while_creating(&fixture, "Cleanup apart").await;
     fixture.quick_checkout();
+    // Startup cleanup's Git waits at the gate until the message was sent.
+    let gate = GitGate::close(&fixture);
     let engine = fixture.engine();
-    // Sent at once: while startup cleans up the unfinished worktree, the
-    // message is refused with that reason; afterwards it makes a new one.
-    let mut refusals = Vec::new();
-    let mut attempt = 0;
-    let retried = timeout(Duration::from_secs(10), async {
-        loop {
-            attempt += 1;
-            let receipt = engine.dispatch(Command::SendMessage {
-                command_id: format!("again {attempt}"),
-                session_id: started.id.clone(),
-                text: "Again apart".into(),
-            });
-            if receipt.accepted {
-                return receipt;
-            }
-            refusals.push(receipt.error.unwrap_or_default());
-            sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .expect("the message is accepted once cleanup ends");
-    assert!(retried.accepted);
-    assert!(
-        refusals
-            .iter()
-            .all(|error| error == "This Session is still working or cleaning up"),
-        "{refusals:?}"
+    let refused = engine.dispatch(Command::SendMessage {
+        command_id: "during cleanup".into(),
+        session_id: started.id.clone(),
+        text: "Again apart".into(),
+    });
+    assert!(!refused.accepted, "{refused:?}");
+    assert_eq!(
+        refused.error.as_deref(),
+        Some("This Session is still working or cleaning up")
     );
+    assert_eq!(
+        summary_of(&engine, &started.id).worktree.unwrap().state,
+        SessionWorktreeState::Provisioning,
+        "cleanup has not run yet"
+    );
+    gate.open();
+    wait(|| {
+        summary_of(&engine, &started.id).worktree.unwrap().state == SessionWorktreeState::NotCreated
+    })
+    .await;
+    assert!(
+        git(&fixture.repo, &["branch", "--list", &branch_of(&started)])
+            .trim()
+            .is_empty(),
+        "startup cleanup removed the launch's branch"
+    );
+    let retried = engine.dispatch(Command::SendMessage {
+        command_id: "after cleanup".into(),
+        session_id: started.id.clone(),
+        text: "Again apart".into(),
+    });
+    assert!(retried.accepted, "{retried:?}");
     wait(|| fixture.input_cwd("Again apart").is_some()).await;
     let ready = summary_of(&engine, &started.id);
     let binding = ready.worktree.clone().unwrap();

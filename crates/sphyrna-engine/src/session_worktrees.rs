@@ -520,12 +520,16 @@ impl Engine {
         else {
             return;
         };
-        let working = !state.closing
-            && state
-                .sessions
-                .get(session_id)
-                .and_then(|session| session.detail.turns.last())
-                .is_some_and(|turn| turn.id == turn_id && turn.status == TurnStatus::Working);
+        // Quit only waits for Git to stop; what it left is startup recovery's
+        // to clean up, so no removal runs while the app closes.
+        if state.closing {
+            return;
+        }
+        let working = state
+            .sessions
+            .get(session_id)
+            .and_then(|session| session.detail.turns.last())
+            .is_some_and(|turn| turn.id == turn_id && turn.status == TurnStatus::Working);
         if result.is_ok()
             && working
             && let Some(session) = state.sessions.get(session_id)
@@ -734,6 +738,10 @@ impl Engine {
                     if let Some(worktree) = summary.worktree.as_mut() {
                         worktree.state = SessionWorktreeState::NotCreated;
                     }
+                    // As after any launch that made no worktree: the next Send
+                    // starts a new provider conversation in a new worktree, so
+                    // nothing tells the composer the Session cannot go on.
+                    summary.continuation_unavailable_reason = None;
                     // At startup the latest Turn is not loaded yet; read it from the store.
                     let latest = session.detail.turns.last().cloned().or_else(|| {
                         state.store.as_ref().and_then(|store| {
