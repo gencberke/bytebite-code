@@ -1,8 +1,8 @@
-use crate::connection::{CallFailure, Connection, Incoming, RpcError};
+use crate::connection::{CallFailure, Connection, Incoming};
 use serde_json::{Value, json};
 use sphyrna_provider::execution::{PromptGuard, PromptReadiness};
 use std::{path::Path, time::Duration};
-use tokio::time::{self, Instant};
+use tokio::time;
 
 /// The protocol version this client speaks.
 const PROTOCOL_VERSION: u64 = 1;
@@ -149,69 +149,68 @@ impl Connection {
             )
             .await?;
         let options = config_options(&reply);
-        let reported = options
-            .iter()
-            .find(|option| option.id == config_id)
-            .map(|option| option.current.as_str());
+        let reported = current_value(&options, config_id);
         if reported != Some(value) {
-            return Err(CallFailure::Refused(format!(
-                "{} did not apply {config_id}: requested {value}, reported {}",
-                self.agent(),
-                reported.unwrap_or("nothing")
-            )));
+            return Err(CallFailure::Refused(
+                self.unapplied(config_id, value, reported),
+            ));
         }
         Ok(options)
     }
 
     /// Change one setting and confirm the agent reports the requested value,
     /// either in the reply or in a `config_option_update` for this session
-    /// that arrives before the reply or within a short bound after it. OpenCode
-    /// sometimes reports a new effort only in that update (GEN-288). As in
-    /// `call`, other notifications are dropped and agent requests refused.
+    /// within `UPDATE_LIMIT` after the reply. OpenCode sometimes reports a new
+    /// effort only in that update (GEN-288). An update before the reply may be
+    /// left over from an earlier change, so it confirms nothing. As in `call`,
+    /// other frames are dropped and agent requests refused while waiting.
     pub async fn set_config_option_with_update(
         &mut self,
         session: &str,
         config_id: &str,
         value: &str,
     ) -> Result<Vec<ConfigOption>, CallFailure> {
-        let id = self
-            .request(
+        let reply = self
+            .call(
                 "session/set_config_option",
                 json!({"sessionId": session, "configId": config_id, "value": value}),
+                HANDSHAKE_LIMIT,
             )
-            .await
-            .map_err(CallFailure::Broken)?;
-        let mut wait = SettingWait::new(id, session, config_id, value);
-        let mut deadline = Instant::now() + HANDSHAKE_LIMIT;
-        loop {
-            let frame = match time::timeout_at(deadline, self.read()).await {
-                Ok(frame) => frame.map_err(CallFailure::Broken)?,
-                Err(_) => {
-                    return Err(match wait.reported() {
-                        Some(reported) => {
-                            CallFailure::Refused(self.unapplied(config_id, value, reported))
+            .await?;
+        let options = config_options(&reply);
+        let reported = current_value(&options, config_id).map(str::to_owned);
+        if reported.as_deref() == Some(value) {
+            return Ok(options);
+        }
+        // One bound from the reply: nothing that follows, a repeated reply
+        // included, extends it.
+        let update = time::timeout(UPDATE_LIMIT, async {
+            loop {
+                match self.read().await? {
+                    Incoming::Notification { method, params }
+                        if method == "session/update"
+                            && params["sessionId"] == session
+                            && params["update"]["sessionUpdate"] == "config_option_update" =>
+                    {
+                        let options = config_options(&params["update"]);
+                        if current_value(&options, config_id) == Some(value) {
+                            return Ok::<_, String>(options);
                         }
-                        None => CallFailure::Broken(format!(
-                            "{} did not answer session/set_config_option in time",
-                            self.agent()
-                        )),
-                    });
-                }
-            };
-            if let Incoming::Request { id, .. } = &frame {
-                self.refuse(id).await.map_err(CallFailure::Broken)?;
-                continue;
-            }
-            match wait.observe(frame) {
-                Step::Waiting => {}
-                Step::Stale => deadline = Instant::now() + UPDATE_LIMIT,
-                Step::Applied(options) => return Ok(options),
-                Step::Refused(error) => {
-                    return Err(CallFailure::Refused(
-                        self.refusal("session/set_config_option", error),
-                    ));
+                    }
+                    Incoming::Request { id, .. } => self.refuse(&id).await?,
+                    Incoming::Response { .. } | Incoming::Notification { .. } => {}
                 }
             }
+        })
+        .await;
+        match update {
+            Ok(Ok(options)) => Ok(options),
+            Ok(Err(error)) => Err(CallFailure::Broken(error)),
+            Err(_) => Err(CallFailure::Refused(self.unapplied(
+                config_id,
+                value,
+                reported.as_deref(),
+            ))),
         }
     }
 
@@ -251,95 +250,12 @@ impl Connection {
     }
 }
 
-/// Where `set_config_option_with_update` stands after each frame.
-#[derive(Debug, PartialEq)]
-enum Step {
-    Waiting,
-    /// The reply came without the requested value; an update may still bring
-    /// it. Reported once, so the bound after the reply starts once.
-    Stale,
-    Applied(Vec<ConfigOption>),
-    Refused(RpcError),
-}
-
-/// One setting change waiting to be reported by its reply or by the
-/// `config_option_update` around it.
-struct SettingWait<'a> {
-    request: u64,
-    session: &'a str,
-    config_id: &'a str,
-    value: &'a str,
-    /// The reply, once it came, as the value it reported.
-    replied: Option<Option<String>>,
-    /// The latest update's settings when they hold the requested value.
-    updated: Option<Vec<ConfigOption>>,
-}
-
-impl<'a> SettingWait<'a> {
-    fn new(request: u64, session: &'a str, config_id: &'a str, value: &'a str) -> Self {
-        Self {
-            request,
-            session,
-            config_id,
-            value,
-            replied: None,
-            updated: None,
-        }
-    }
-
-    /// What the reply reported, once there was one: `Some(None)` for a reply
-    /// without the setting.
-    fn reported(&self) -> Option<Option<&str>> {
-        self.replied.as_ref().map(Option::as_deref)
-    }
-
-    fn current<'o>(&self, options: &'o [ConfigOption]) -> Option<&'o str> {
-        options
-            .iter()
-            .find(|option| option.id == self.config_id)
-            .map(|option| option.current.as_str())
-    }
-
-    fn observe(&mut self, frame: Incoming) -> Step {
-        match frame {
-            Incoming::Response { id, result } if id == self.request => {
-                let reply = match result {
-                    Ok(reply) => reply,
-                    Err(error) => return Step::Refused(error),
-                };
-                let options = config_options(&reply);
-                if self.current(&options) == Some(self.value) {
-                    return Step::Applied(options);
-                }
-                self.replied = Some(self.current(&options).map(str::to_owned));
-                match self.updated.take() {
-                    Some(updated) => Step::Applied(updated),
-                    None => Step::Stale,
-                }
-            }
-            Incoming::Notification { method, params }
-                if method == "session/update"
-                    && params["sessionId"] == self.session
-                    && params["update"]["sessionUpdate"] == "config_option_update" =>
-            {
-                let options = config_options(&params["update"]);
-                let applied = self.current(&options) == Some(self.value);
-                match (applied, self.replied.is_some()) {
-                    (true, true) => Step::Applied(options),
-                    (true, false) => {
-                        self.updated = Some(options);
-                        Step::Waiting
-                    }
-                    // A later update reporting another value supersedes an earlier one.
-                    (false, _) => {
-                        self.updated = None;
-                        Step::Waiting
-                    }
-                }
-            }
-            _ => Step::Waiting,
-        }
-    }
+/// The current value of setting `id`, if the settings hold it.
+fn current_value<'o>(options: &'o [ConfigOption], id: &str) -> Option<&'o str> {
+    options
+        .iter()
+        .find(|option| option.id == id)
+        .map(|option| option.current.as_str())
 }
 
 /// The single-choice settings in a reply. Grouped choices are flattened and
@@ -408,98 +324,5 @@ mod tests {
         );
         assert_eq!(options[1].id, "mode");
         assert!(config_options(&json!(null)).is_empty());
-    }
-
-    fn effort(current: &str) -> Value {
-        json!({"configOptions": [
-            {"id": "effort", "category": "thought_level", "type": "select",
-             "currentValue": current,
-             "options": [{"value": "low", "name": "Low"}, {"value": "default", "name": "Default"}]}
-        ]})
-    }
-
-    fn reply(id: u64, current: &str) -> Incoming {
-        Incoming::Response {
-            id,
-            result: Ok(effort(current)),
-        }
-    }
-
-    fn update(session: &str, current: &str) -> Incoming {
-        let mut update = effort(current);
-        update["sessionUpdate"] = json!("config_option_update");
-        Incoming::Notification {
-            method: "session/update".into(),
-            params: json!({"sessionId": session, "update": update}),
-        }
-    }
-
-    fn applied(step: Step) -> Option<String> {
-        match step {
-            Step::Applied(options) => Some(options[0].current.clone()),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn a_reply_reporting_the_value_applies_it() {
-        let mut wait = SettingWait::new(4, "s1", "effort", "low");
-        assert_eq!(
-            applied(wait.observe(reply(4, "low"))).as_deref(),
-            Some("low")
-        );
-    }
-
-    #[test]
-    fn a_stale_reply_is_applied_by_the_update_after_it() {
-        // Observed with OpenCode 2.4.2: the reply still said `default` and the
-        // `config_option_update` that followed said `low` (GEN-288).
-        let mut wait = SettingWait::new(4, "s1", "effort", "low");
-        assert_eq!(wait.observe(reply(4, "default")), Step::Stale);
-        assert_eq!(wait.reported(), Some(Some("default")));
-        assert_eq!(wait.observe(update("s2", "low")), Step::Waiting);
-        assert_eq!(wait.observe(reply(3, "low")), Step::Waiting);
-        assert_eq!(
-            applied(wait.observe(update("s1", "low"))).as_deref(),
-            Some("low")
-        );
-    }
-
-    #[test]
-    fn an_update_before_the_reply_applies_when_the_reply_comes() {
-        let mut wait = SettingWait::new(4, "s1", "effort", "low");
-        assert_eq!(wait.observe(update("s1", "low")), Step::Waiting);
-        assert_eq!(
-            applied(wait.observe(reply(4, "default"))).as_deref(),
-            Some("low")
-        );
-
-        // A later update with another value replaces the earlier one.
-        let mut wait = SettingWait::new(4, "s1", "effort", "low");
-        wait.observe(update("s1", "low"));
-        wait.observe(update("s1", "default"));
-        assert_eq!(wait.observe(reply(4, "default")), Step::Stale);
-    }
-
-    #[test]
-    fn a_refused_change_and_an_unchanged_setting_are_not_applied() {
-        let mut wait = SettingWait::new(4, "s1", "effort", "max");
-        let error = RpcError {
-            code: -32602,
-            message: "Invalid params".into(),
-            data: Value::Null,
-        };
-        assert_eq!(
-            wait.observe(Incoming::Response {
-                id: 4,
-                result: Err(error.clone()),
-            }),
-            Step::Refused(error)
-        );
-
-        let mut wait = SettingWait::new(4, "s1", "effort", "low");
-        assert_eq!(wait.observe(reply(4, "default")), Step::Stale);
-        assert_eq!(wait.observe(update("s1", "default")), Step::Waiting);
-        assert_eq!(wait.reported(), Some(Some("default")));
     }
 }

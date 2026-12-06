@@ -234,7 +234,7 @@ impl Connection {
         }
     }
 
-    pub(crate) fn refusal(&self, method: &str, error: RpcError) -> String {
+    fn refusal(&self, method: &str, error: RpcError) -> String {
         let detail = error.data.as_str().map(str::trim).unwrap_or("");
         match (error.message.trim(), detail) {
             ("", "") => format!("{} refused {method} (code {})", self.agent, error.code),
