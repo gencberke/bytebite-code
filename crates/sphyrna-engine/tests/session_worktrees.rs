@@ -639,6 +639,7 @@ async fn an_existing_worktree_is_listed_used_and_left_as_it_is() {
     );
     assert_eq!(listed.worktrees[0].path, linked.to_string_lossy());
     assert_eq!(listed.worktrees[0].branch.as_deref(), Some("review"));
+    assert_eq!(listed.checkout_branch.as_deref(), Some("main"));
     let before = fixture.registered();
     let choice = WorkspaceChoice::ExistingWorktree {
         path: linked.to_string_lossy().into(),

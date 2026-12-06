@@ -649,6 +649,7 @@ impl Engine {
         if folder.is_empty() {
             return Ok(WorktreeList {
                 worktrees: Vec::new(),
+                checkout_branch: None,
                 unavailable: Some("There is no workspace folder.".into()),
             });
         }
@@ -666,10 +667,12 @@ impl Engine {
                         locked: worktree.locked,
                     })
                     .collect(),
+                checkout_branch: listing.checkout_branch,
                 unavailable: None,
             },
             Err(reason) => WorktreeList {
                 worktrees: Vec::new(),
+                checkout_branch: None,
                 unavailable: Some(reason),
             },
         };

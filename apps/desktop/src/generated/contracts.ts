@@ -504,7 +504,12 @@ branch: string | null,
  */
 commit: string, locked: boolean, };
 
-export type WorktreeList = { worktrees: Array<WorktreeEntry>, unavailable: string | null, };
+export type WorktreeList = { worktrees: Array<WorktreeEntry>, 
+/**
+ * The branch checked out in the draft folder's own checkout, which
+ * Current checkout works on; absent when HEAD is detached.
+ */
+checkoutBranch: string | null, unavailable: string | null, };
 
 export type SessionWorktreeState = "provisioning" | "ready" | "notCreated";
 

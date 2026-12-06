@@ -37,6 +37,9 @@ pub struct WorktreeEntry {
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeList {
     pub worktrees: Vec<WorktreeEntry>,
+    /// The branch checked out in the draft folder's own checkout, which
+    /// Current checkout works on; absent when HEAD is detached.
+    pub checkout_branch: Option<String>,
     pub unavailable: Option<String>,
 }
 

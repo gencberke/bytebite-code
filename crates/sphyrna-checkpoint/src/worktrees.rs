@@ -77,6 +77,9 @@ pub struct LinkedWorktree {
 pub struct WorktreeListing {
     pub repository: RepositoryLocation,
     pub worktrees: Vec<LinkedWorktree>,
+    /// The branch checked out in the workspace's own checkout; absent when
+    /// HEAD is detached.
+    pub checkout_branch: Option<String>,
 }
 
 /// A worktree a launch reserved: its branch, folder and base commit.
@@ -151,7 +154,16 @@ pub fn worktree_folder(
 /// The repository a workspace lies in and its registered linked worktrees.
 pub fn list_worktrees(workspace: &Path) -> Result<WorktreeListing, String> {
     let repository = locate(workspace)?;
-    let worktrees = registered(&repository.common_dir)?
+    let entries = registered(&repository.common_dir)?;
+    let checkout_branch = entries
+        .iter()
+        .find(|entry| {
+            !entry.bare
+                && std::fs::canonicalize(&entry.path).unwrap_or_else(|_| entry.path.clone())
+                    == repository.root
+        })
+        .and_then(|entry| entry.worktree.branch.clone());
+    let worktrees = entries
         .into_iter()
         .filter(|entry| Some(&entry.path) != repository.main.as_ref() && !entry.bare)
         .map(|entry| entry.worktree)
@@ -159,6 +171,7 @@ pub fn list_worktrees(workspace: &Path) -> Result<WorktreeListing, String> {
     Ok(WorktreeListing {
         repository,
         worktrees,
+        checkout_branch,
     })
 }
 
