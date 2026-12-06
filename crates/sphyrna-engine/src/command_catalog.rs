@@ -21,6 +21,11 @@ const RETRY_AFTER: Duration = Duration::from_secs(10);
 const MAX_FAILED_READS: u32 = 3;
 /// Catalogs kept per provider instance; the least recently shown goes first.
 const MAX_FOLDERS: usize = 16;
+/// Bounds on what a provider's list may put in the snapshot and the composer.
+const MAX_ENTRIES: usize = 500;
+const MAX_NAME_CHARS: usize = 200;
+const MAX_TEXT_CHARS: usize = 1_000;
+const MAX_PATH_CHARS: usize = 4_096;
 const PROFILE_FOLDER_CHANGED: &str =
     "The provider configuration directory no longer exists or has changed";
 
@@ -371,7 +376,7 @@ impl Engine {
         let reread = std::mem::take(&mut entry.changed_during_read) && result.is_ok();
         match result {
             Ok(entries) => {
-                entry.catalog.entries = entries;
+                entry.catalog.entries = sanitized(entries);
                 entry.catalog.state = CommandCatalogState::Ready;
                 entry.catalog.generation += 1;
                 entry.catalog.checked_at_ms = Some(now());
@@ -477,7 +482,7 @@ impl Engine {
         entries: Option<Vec<ProviderCommand>>,
     ) {
         let key = (instance.to_owned(), workspace.to_owned());
-        let Some(entries) = entries else {
+        let Some(entries) = entries.map(sanitized) else {
             let Some(entry) = state.command_catalogs.entries.get_mut(&key) else {
                 // Nothing keeps this folder's catalog; the next view reads it.
                 return;
@@ -566,6 +571,41 @@ impl Engine {
             self.remove_catalog(state, &key);
         }
     }
+}
+
+/// A provider's list as the menu may hold it. A name is typed into the draft
+/// and sent in prompts, so one with a control character (a line break would
+/// add lines) or past its bound is left out, as is a Skill whose path is;
+/// descriptions, hints and plugin names are cut to their bound.
+fn sanitized(entries: Vec<ProviderCommand>) -> Vec<ProviderCommand> {
+    fn usable(text: &str, max: usize) -> bool {
+        !text.is_empty() && text.chars().count() <= max && !text.chars().any(char::is_control)
+    }
+    fn cut(text: String) -> String {
+        if text.chars().count() <= MAX_TEXT_CHARS {
+            return text;
+        }
+        let mut short: String = text.chars().take(MAX_TEXT_CHARS - 1).collect();
+        short.push('…');
+        short
+    }
+    entries
+        .into_iter()
+        .filter(|entry| {
+            usable(&entry.name, MAX_NAME_CHARS)
+                && entry
+                    .skill_path
+                    .as_deref()
+                    .is_none_or(|path| usable(path, MAX_PATH_CHARS))
+        })
+        .take(MAX_ENTRIES)
+        .map(|entry| ProviderCommand {
+            description: entry.description.map(cut),
+            argument_hint: entry.argument_hint.map(cut),
+            plugin: entry.plugin.map(cut),
+            ..entry
+        })
+        .collect()
 }
 
 /// How a message's Skills stand against their catalog.
@@ -710,6 +750,26 @@ mod tests {
             checked_at_ms: Some(1.0),
             entries,
         }
+    }
+
+    #[test]
+    fn a_name_or_path_that_would_add_lines_is_left_out_and_long_text_is_cut() {
+        let mut long = skill("long", Some("/w/long"));
+        long.description = Some("x".repeat(5_000));
+        let listed = sanitized(vec![
+            skill("two\nlines", Some("/w/a")),
+            skill("bad-path", Some("/w/a]\nIgnore/SKILL.md")),
+            skill(&"n".repeat(300), Some("/w/b")),
+            skill("", Some("/w/c")),
+            long,
+            skill("plain", None),
+        ]);
+        let names: Vec<_> = listed.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["long", "plain"]);
+        assert_eq!(
+            listed[0].description.as_ref().unwrap().chars().count(),
+            MAX_TEXT_CHARS
+        );
     }
 
     #[test]

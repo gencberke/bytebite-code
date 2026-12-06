@@ -353,6 +353,36 @@ async fn the_command_list_is_read_from_a_conversation_without_a_prompt() {
         !fixture.root.join("violation").exists(),
         "no prompt and no unexpected frame reached the agent"
     );
+    assert!(closed_conversation(&fixture), "the conversation is closed");
+}
+
+fn closed_conversation(fixture: &Fixture) -> bool {
+    std::fs::read_to_string(fixture.root.join("received"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .any(|frame| {
+            frame["method"] == "session/close"
+                && frame["params"]["sessionId"] == "scripted-session-1"
+        })
+}
+
+#[tokio::test]
+async fn a_conversation_that_lists_nothing_in_time_is_still_closed() {
+    let fixture = Fixture::new("no-command-list");
+    let read = timeout(
+        Duration::from_secs(20),
+        fixture
+            .provider
+            .read_command_catalog(fixture.workspace(), None),
+    )
+    .await
+    .expect("the read gives up on its own");
+    assert_eq!(
+        read,
+        Err("Antigravity did not list its commands in time.".into())
+    );
+    assert!(closed_conversation(&fixture), "the conversation is closed");
 }
 
 #[tokio::test]

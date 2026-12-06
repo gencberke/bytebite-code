@@ -737,11 +737,14 @@ impl ProviderRuntime for AttachedRuntime {
         verify_mode(&init, self.launch_mode)?;
         // Each launch's list keeps the slash menu current at no extra cost.
         let _ = events.send(ProviderEvent::CommandsChanged {
-            entries: Some(command_catalog::entries(
-                &init["commands"],
-                &self.launch.workspace,
-                self.config_dir.as_deref(),
-            )),
+            entries: Some(
+                command_catalog::entries_off_worker(
+                    init["commands"].take(),
+                    self.launch.workspace.clone(),
+                    self.config_dir.clone(),
+                )
+                .await,
+            ),
         });
         self.catalog = init["models"].take();
         turn_settings::resolve(&self.catalog, &self.launch.model_selection)?;
@@ -1420,12 +1423,14 @@ async fn read_turn(
                     continue;
                 }
                 if kind == "system" && frame["subtype"] == "commands_changed" {
+                    let entries = command_catalog::entries_off_worker(
+                        frame["commands"].clone(),
+                        launch.workspace.clone(),
+                        config_dir.clone(),
+                    )
+                    .await;
                     let _ = events.send(ProviderEvent::CommandsChanged {
-                        entries: Some(command_catalog::entries(
-                            &frame["commands"],
-                            &launch.workspace,
-                            config_dir.as_deref(),
-                        )),
+                        entries: Some(entries),
                     });
                     continue;
                 }

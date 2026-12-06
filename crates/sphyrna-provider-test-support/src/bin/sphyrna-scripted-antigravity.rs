@@ -14,7 +14,8 @@
 //! answer forms, else as text in the chat. `question-interaction` asks through
 //! the permission method, as older runtimes are read to do. Launch scenarios: `old-protocol`,
 //! `no-load-session`, `missing-conversation`, `refused-setting`, `signed-out`
-//! and `old-version`; their prompts answer like `text`.
+//! and `old-version`; their prompts answer like `text`. `no-command-list`
+//! opens conversations without sending the command list (GEN-75).
 //!
 //! `SPHYRNA_ANTIGRAVITY_CONTROL_DIR` names an existing disposable directory.
 //! Every received line is appended to `received` there, a request answered
@@ -174,7 +175,8 @@ impl Peer {
                             "protocolVersion": if self.scenario == "old-protocol" { 0 } else { 1 },
                             "agentCapabilities": {
                                 "loadSession": self.scenario != "no-load-session",
-                                "promptCapabilities": {"image":true,"audio":false,"embeddedContext":true}
+                                "promptCapabilities": {"image":true,"audio":false,"embeddedContext":true},
+                                "sessionCapabilities": {"close": {}}
                             },
                             "agentInfo": {"name":"Antigravity ACP Server","version":"1.5.20"},
                             "authMethods": [{"id":"oauth-personal","name":"Personal"}]
@@ -185,12 +187,14 @@ impl Peer {
                     self.cwd = params["cwd"].as_str().map(PathBuf::from).unwrap();
                     // The agent talks before it answers; none of it belongs to a Turn.
                     // GEN-75: a project Skill's name, and Antigravity's own `plan` the app hides.
-                    notify(
-                        json!({"sessionUpdate":"available_commands_update","availableCommands":[
-                            {"name":"fixture-review","description":"Review with the fixture checklist"},
-                            {"name":"plan","description":"Plan before making changes"}
-                        ]}),
-                    );
+                    if self.scenario != "no-command-list" {
+                        notify(
+                            json!({"sessionUpdate":"available_commands_update","availableCommands":[
+                                {"name":"fixture-review","description":"Review with the fixture checklist"},
+                                {"name":"plan","description":"Plan before making changes"}
+                            ]}),
+                        );
+                    }
                     reply(
                         &id,
                         json!({"sessionId":SESSION,"configOptions":self.config_options()}),
@@ -227,6 +231,7 @@ impl Peer {
                                   "configOptions":self.config_options()}));
                 }
                 Some("session/prompt") => self.prompt(&id),
+                Some("session/close") => reply(&id, json!({})),
                 // A cancel with no running prompt has nothing to stop.
                 Some("session/cancel") => {}
                 other => self.violation(&format!("unexpected frame {other:?}: {frame}")),

@@ -104,6 +104,7 @@ pub(crate) async fn run_turn(
         steps_tools: HashSet::new(),
         last_tasks: None,
         produced: false,
+        reported_lists: Default::default(),
     };
     turn.read(&mut attached.connection, prompt, controls).await
 }
@@ -131,6 +132,8 @@ struct Turn<'a> {
     last_tasks: Option<TurnTasks>,
     /// Whether the agent replied or worked at all.
     produced: bool,
+    /// Lists reported so far; only the latest is sent once its folders are read.
+    reported_lists: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 enum Event {
@@ -385,10 +388,13 @@ impl Turn<'_> {
                     }),
                 });
             }
-            SessionUpdate::AvailableCommands(commands) => {
-                let _ = self.events.send(ProviderEvent::CommandsChanged {
-                    entries: Some(crate::command_catalog::entries(&commands, self.workspace)),
-                });
+            SessionUpdate::AvailableCommands(_) => {
+                crate::command_catalog::report(
+                    params,
+                    self.workspace,
+                    self.events,
+                    &self.reported_lists,
+                );
             }
             SessionUpdate::Other(_) => {}
         }
@@ -778,6 +784,7 @@ mod tests {
             steps_tools: HashSet::new(),
             last_tasks: None,
             produced: false,
+            reported_lists: Default::default(),
         };
 
         // Exact wire shape observed from `agy acp` 1.5.25 for `update_steps`.

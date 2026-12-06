@@ -36,22 +36,25 @@ pub fn skills_in(root: &Path) -> Vec<SkillFile> {
     skills
 }
 
-fn read_skill(path: &Path, folder: &str) -> Option<SkillFile> {
-    let metadata = std::fs::metadata(path).ok()?;
-    if !metadata.is_file() {
+/// At most `limit` bytes of a regular file, read from the one opened handle.
+pub fn read_bounded(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
         return None;
     }
-    let text = if metadata.len() > MAX_FRONT_MATTER_BYTES {
-        use std::io::Read;
-        let mut buffer = vec![0; MAX_FRONT_MATTER_BYTES as usize];
-        let read = std::fs::File::open(path).ok()?.read(&mut buffer).ok()?;
-        buffer.truncate(read);
-        String::from_utf8_lossy(&buffer).into_owned()
-    } else {
-        std::fs::read_to_string(path).ok()?
-    };
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+fn read_skill(path: &Path, folder: &str) -> Option<SkillFile> {
+    // A link is followed, as the providers follow it; the listed path stays
+    // the one inside the root.
+    let bytes = read_bounded(path, MAX_FRONT_MATTER_BYTES)?;
+    let text = String::from_utf8_lossy(&bytes);
     let front = front_matter(&text);
-    let field = |key: &str| front.and_then(|front| scalar(front, key));
+    let field = |key: &str| front.as_deref().and_then(|front| scalar(front, key));
     let name = field("name")
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| folder.to_owned());
@@ -66,26 +69,46 @@ fn read_skill(path: &Path, folder: &str) -> Option<SkillFile> {
     })
 }
 
-fn front_matter(text: &str) -> Option<&str> {
-    let rest = text.strip_prefix("---")?;
-    let rest = rest
-        .strip_prefix("\r\n")
-        .or_else(|| rest.strip_prefix('\n'))?;
-    let end = rest.find("\n---")?;
-    Some(&rest[..end])
+fn is_fence(line: &str) -> bool {
+    line.trim_end() == "---"
 }
 
-/// A top-level `key: value` line, unquoted.
+/// The lines between a first-line `---` and the next line that is only
+/// `---`; a byte order mark and trailing spaces are allowed.
+fn front_matter(text: &str) -> Option<String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut lines = text.lines();
+    if !is_fence(lines.next()?) {
+        return None;
+    }
+    let mut front = Vec::new();
+    for line in lines {
+        if is_fence(line) {
+            return Some(front.join("\n"));
+        }
+        front.push(line);
+    }
+    None
+}
+
+/// A top-level `key: value` line. A quoted value ends at its closing quote;
+/// an unquoted one at a ` #` comment.
 fn scalar(front: &str, key: &str) -> Option<String> {
     front.lines().find_map(|line| {
-        let value = line.strip_prefix(key)?.strip_prefix(':')?;
-        let value = value.split(" #").next().unwrap_or_default().trim();
-        let value = value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-            .unwrap_or(value);
-        Some(value.to_owned())
+        let value = line.strip_prefix(key)?.strip_prefix(':')?.trim();
+        for quote in ['"', '\''] {
+            if let Some(rest) = value.strip_prefix(quote) {
+                return Some(rest.split(quote).next().unwrap_or_default().to_owned());
+            }
+        }
+        Some(
+            value
+                .split(" #")
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+        )
     })
 }
 
@@ -123,5 +146,38 @@ mod tests {
         assert!(skills[0].hidden_from_user);
         assert!(!skills[2].user_invocation_only && !skills[2].hidden_from_user);
         assert!(skills_in(&root.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn front_matter_allows_a_mark_and_spaces_and_needs_its_own_closing_line() {
+        let read = |text: &str| front_matter(text).map(|front| scalar(&front, "name"));
+        assert_eq!(
+            read("\u{feff}---  \r\nname: marked\r\n---  \r\nBody"),
+            Some(Some("marked".into()))
+        );
+        // `---more` does not close the front matter, and a body rule is not
+        // front matter when the file does not open with one.
+        let front = front_matter("---\nname: a\n---more\nuser-invocable: false\n---\n");
+        assert_eq!(
+            front
+                .and_then(|front| scalar(&front, "user-invocable"))
+                .as_deref(),
+            Some("false")
+        );
+        assert_eq!(read("Body\n---\nname: rule\n---\n"), None);
+        assert_eq!(read("---\nname: open\n"), None);
+        // A quoted value keeps a ` #` inside its quotes.
+        let front = front_matter("---\nname: \"c# #1\" # comment\nflag: on # yes\n---\n").unwrap();
+        assert_eq!(scalar(&front, "name").as_deref(), Some("c# #1"));
+        assert_eq!(scalar(&front, "flag").as_deref(), Some("on"));
+    }
+
+    #[test]
+    fn a_long_skill_file_is_read_only_up_to_its_bound() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("SKILL.md");
+        std::fs::write(&path, vec![b'x'; 100_000]).unwrap();
+        assert_eq!(read_bounded(&path, 1_024).unwrap().len(), 1_024);
+        assert!(read_bounded(root.path(), 1_024).is_none());
     }
 }

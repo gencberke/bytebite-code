@@ -2,19 +2,23 @@
 //! with the entries its Skill folders hold marked as Skills, and `plan` left
 //! out (D-60). A Skill runs as `/name` text: Antigravity's model reads the
 //! Skill file itself (probed with agy 1.5.24).
+use serde_json::Value;
 use sphyrna_acp::{
     AvailableCommand, CallFailure, Connection, Incoming, SessionUpdate, session_update,
 };
 use sphyrna_contracts::{
     ProviderCommand, ProviderCommandKind, ProviderCommandSource, SkillSelection,
 };
-use sphyrna_provider::{RuntimeRegistry, skill_files};
+use sphyrna_provider::{RuntimeRegistry, protocol::ProviderEvent, skill_files};
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
-use tokio::time;
+use tokio::{sync::mpsc, time};
 
 /// D-60: the composer has no Plan command, and Antigravity's own may switch
 /// its permission mode behind the Session.
@@ -22,10 +26,14 @@ const HIDDEN: &[&str] = &["plan"];
 /// How long a fresh conversation may take to list its commands.
 const LIST_LIMIT: Duration = Duration::from_secs(8);
 
-/// Where Antigravity reads Skills: its two user folders and the workspace's
-/// `.agents/skills` (T3 Code's `AntigravitySkills.ts`).
+/// Where Antigravity reads Skills: the workspace's `.agents/skills` and its
+/// two user folders (T3 Code's `AntigravitySkills.ts`). A Project Skill comes
+/// first, so it wins over a User Skill of the same name.
 fn skill_roots(workspace: &Path) -> Vec<(PathBuf, ProviderCommandSource)> {
-    let mut roots = vec![];
+    let mut roots = vec![(
+        workspace.join(".agents/skills"),
+        ProviderCommandSource::Project,
+    )];
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         let gemini = home.join(".gemini");
         roots.push((gemini.join("config/skills"), ProviderCommandSource::User));
@@ -34,16 +42,54 @@ fn skill_roots(workspace: &Path) -> Vec<(PathBuf, ProviderCommandSource)> {
             ProviderCommandSource::User,
         ));
     }
-    roots.push((
-        workspace.join(".agents/skills"),
-        ProviderCommandSource::Project,
-    ));
     roots
 }
 
-/// The menu entries for one update in this workspace.
-pub(crate) fn entries(commands: &[AvailableCommand<'_>], workspace: &Path) -> Vec<ProviderCommand> {
-    entries_with_roots(commands, &skill_roots(workspace))
+/// The menu entries for one `session/update` holding the list, with Skill
+/// discovery on a blocking thread so that reading folders holds up no Turn.
+pub(crate) async fn entries_of(params: Value, workspace: PathBuf) -> Vec<ProviderCommand> {
+    tokio::task::spawn_blocking(move || match session_update(&params) {
+        Ok((_, SessionUpdate::AvailableCommands(commands))) => {
+            entries_with_roots(&commands, &skill_roots(&workspace))
+        }
+        _ => Vec::new(),
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Report a running Turn's list without holding up the Turn. Antigravity
+/// repeats the list; only the latest update is reported once its folders
+/// are read.
+pub(crate) fn report(
+    params: &Value,
+    workspace: &Path,
+    events: &mpsc::UnboundedSender<ProviderEvent>,
+    latest: &Arc<AtomicU64>,
+) {
+    let update = latest.fetch_add(1, Ordering::SeqCst) + 1;
+    let (params, workspace, events, latest) = (
+        params.clone(),
+        workspace.to_owned(),
+        events.clone(),
+        latest.clone(),
+    );
+    tokio::spawn(async move {
+        let entries = entries_of(params, workspace).await;
+        if latest.load(Ordering::SeqCst) == update {
+            let _ = events.send(ProviderEvent::CommandsChanged {
+                entries: Some(entries),
+            });
+        }
+    });
+}
+
+/// Whether the agent says it closes conversations: `true` or an object.
+fn closes_sessions(capabilities: &Value) -> bool {
+    matches!(
+        capabilities["sessionCapabilities"]["close"],
+        Value::Bool(true) | Value::Object(_)
+    )
 }
 
 fn entries_with_roots(
@@ -141,24 +187,21 @@ pub(crate) async fn read(
             .await
             .map_err(CallFailure::into_message)?;
         // Antigravity sends the list before it answers `session/new`, so the
-        // answer is awaited here, keeping the updates that come first.
+        // answer is awaited here, keeping the latest list of each conversation.
         let request = connection
             .request(
                 "session/new",
                 serde_json::json!({"cwd": workspace.to_string_lossy(), "mcpServers": []}),
             )
             .await?;
-        let mut early = Vec::new();
+        let mut session: Option<String> = None;
+        let mut latest: std::collections::HashMap<String, Value> = Default::default();
         let listed = time::timeout(LIST_LIMIT, async {
-            let mut session: Option<String> = None;
             loop {
                 if let Some(id) = &session
-                    && let Some((_, commands)) = early
-                        .iter()
-                        .rev()
-                        .find(|(update, _): &&(String, Vec<ProviderCommand>)| update == id)
+                    && let Some(params) = latest.remove(id)
                 {
-                    return Ok::<_, String>((id.clone(), commands.clone()));
+                    return Ok::<_, String>(params);
                 }
                 match connection.read().await? {
                     Incoming::Response { id, result } if id == request => {
@@ -172,10 +215,12 @@ pub(crate) async fn read(
                         session = Some(id.to_owned());
                     }
                     Incoming::Notification { method, params } if method == "session/update" => {
-                        if let Ok((id, SessionUpdate::AvailableCommands(commands))) =
-                            session_update(&params)
-                        {
-                            early.push((id.to_owned(), entries(&commands, workspace)));
+                        let listing = match session_update(&params) {
+                            Ok((id, SessionUpdate::AvailableCommands(_))) => Some(id.to_owned()),
+                            _ => None,
+                        };
+                        if let Some(id) = listing {
+                            latest.insert(id, params);
                         }
                     }
                     Incoming::Request { id, .. } => connection.refuse(&id).await?,
@@ -184,9 +229,12 @@ pub(crate) async fn read(
             }
         })
         .await
-        .map_err(|_| "Antigravity did not list its commands in time.".to_string())??;
-        let (session, listed) = listed;
-        if !agent.capabilities["sessionCapabilities"]["close"].is_null() {
+        .map_err(|_| "Antigravity did not list its commands in time.".to_string())
+        .and_then(|listed| listed);
+        // Once opened, the conversation is closed whatever became of the list.
+        if let Some(session) = &session
+            && closes_sessions(&agent.capabilities)
+        {
             let _ = connection
                 .call(
                     "session/close",
@@ -195,6 +243,7 @@ pub(crate) async fn read(
                 )
                 .await;
         }
+        let listed = entries_of(listed?, workspace.to_owned()).await;
         Ok(listed)
     }
     .await;
@@ -252,6 +301,36 @@ mod tests {
                 .unwrap()
                 .ends_with("probe-echo/SKILL.md")
         );
+    }
+
+    #[test]
+    fn a_project_skill_wins_over_a_user_skill_of_the_same_name() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path().join("w/.agents/skills");
+        let user = root.path().join("home/.gemini/config/skills");
+        for folder in [&project, &user] {
+            std::fs::create_dir_all(folder.join("review")).unwrap();
+            std::fs::write(folder.join("review/SKILL.md"), "---\nname: review\n---\n").unwrap();
+        }
+        // The workspace's folder is read first, as Antigravity reads it.
+        let roots = skill_roots(&root.path().join("w"));
+        assert_eq!(roots[0], (project.clone(), ProviderCommandSource::Project));
+        let listed = entries_with_roots(
+            &[command("review", None)],
+            &[roots[0].clone(), (user, ProviderCommandSource::User)],
+        );
+        assert_eq!(listed[0].source, ProviderCommandSource::Project);
+    }
+
+    #[test]
+    fn only_a_true_or_described_close_capability_closes() {
+        let closes = |close: Value| {
+            closes_sessions(&serde_json::json!({"sessionCapabilities": {"close": close}}))
+        };
+        assert!(closes(Value::Bool(true)));
+        assert!(closes(serde_json::json!({})));
+        assert!(!closes(Value::Bool(false)));
+        assert!(!closes(Value::Null));
     }
 
     #[test]

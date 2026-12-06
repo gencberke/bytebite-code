@@ -62,7 +62,10 @@ pub(crate) fn entries(listed: &Value) -> Vec<ProviderCommand> {
         .filter(|skill| skill["enabled"] != false)
         .filter_map(|skill| {
             let name = skill["name"].as_str()?.trim();
-            let path = skill["path"].as_str()?;
+            // A Skill is sent by its path, so one without a path is not offered.
+            let path = skill["path"]
+                .as_str()
+                .filter(|path| !path.trim().is_empty())?;
             (!name.is_empty() && seen.insert(name.to_owned())).then(|| {
                 let plugin = skill["pluginId"].as_str().map(str::to_owned);
                 let description = skill["shortDescription"]
@@ -146,6 +149,7 @@ mod tests {
              "path": "/w/.agents/skills/probe-echo/SKILL.md", "scope": "repo", "enabled": true, "pluginId": null},
             {"name": "off", "path": "/x/SKILL.md", "scope": "user", "enabled": false},
             {"name": "probe-echo", "path": "/u/SKILL.md", "scope": "user", "enabled": true},
+            {"name": "pathless", "path": "", "scope": "user", "enabled": true},
             {"name": "docs", "path": "/p/SKILL.md", "scope": "user", "enabled": true, "pluginId": "docs@market"}
         ]}]});
         let listed = entries(&listed);
