@@ -3,7 +3,7 @@
 Status: agreed
 
 Source: [GEN-251](https://linear.app/gencberke/issue/GEN-251),
-[consolidation, part 4](../plans/pre-m2-chat-runtime-panel.md#parts),
+[consolidation, part 4](../archive/pre-m2-chat-runtime-panel-2026-12-07.md#parts),
 [D-8](../decisions.md#d-8-sessions-can-run-without-git),
 [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior),
 [D-62](../decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2),

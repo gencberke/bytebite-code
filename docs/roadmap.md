@@ -145,9 +145,9 @@ closes only when the real app matches the approved design
 ([separate tracks](workflows/journey.md#design-and-engine-on-separate-tracks)).
 
 The real app at `e3ae7b6` (2026-11-20) includes the core M1 connections.
-Packaging and acceptance have separate criteria below. Follow the
-[M1 closeout](plans/m1-closeout.md) order and the linked issues for current
-delivery state.
+Packaging and acceptance have separate criteria below. The archived
+[M1 closeout](archive/m1-closeout-2026-12-07.md) records the order it followed;
+the linked issues hold delivery state.
 
 | Result | Issue |
 | --- | --- |

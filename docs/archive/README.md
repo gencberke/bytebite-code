@@ -11,6 +11,20 @@ checkout may need a transfer or rerun. The recorded result and build identity
 remain useful provenance; absence is never a fresh pass. A later correction is
 a dated annotation or successor link, not silent rewriting of an observation.
 
+## Plans archived 2026-12-07
+
+- [M1 closeout](m1-closeout-2026-12-07.md): the agreed order for connecting,
+  packaging and accepting M1, its starting gaps and the 2026-11-20 review.
+  GEN-29 closed on 2026-11-29; the [release plan](../plans/release-0.1.0.md)
+  and [hardening plan](../plans/structure-revision.md) carry what followed.
+- [One-session work consolidated before M2](pre-m2-chat-runtime-panel-2026-12-07.md):
+  runtime lifetime, timeline, changed files, Files panel and parallel
+  Sessions, with their reviews and checks (D-62). GEN-245 closed on
+  2026-12-05; behavior is in the
+  [runtime lifetime](../specs/provider-runtime-lifetime.md),
+  [changed files](../specs/turn-changes.md) and
+  [workspace files](../specs/workspace-files.md) specs.
+
 ## Plan archived 2026-11-28
 
 - [Paged history delivery brief](paged-history-brief.md): the original paging assignment, preview limits and verification matrix. The current behavior and read seam are in the [paging spec](../specs/paged-history.md) and [contract](../specs/paged-history-contract.md).

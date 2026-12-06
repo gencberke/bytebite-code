@@ -1,6 +1,16 @@
 # One-session work consolidated before M2: runtime lifetime, timeline and right panel
 
-Status: active
+> Archived 2026-12-07. Historical record, not a current plan or authority.
+> [GEN-245](https://linear.app/gencberke/issue/GEN-245) closed on 2026-12-05
+> after the owner accepted its visible parts; its leftovers are filed or listed
+> on [GEN-285](https://linear.app/gencberke/issue/GEN-285). The owner's choices
+> are [D-62](../decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2).
+> Current behavior is in [provider runtime lifetime](../specs/provider-runtime-lifetime.md),
+> [changed files per Turn](../specs/turn-changes.md),
+> [workspace files](../specs/workspace-files.md) and, for Sessions sharing a
+> folder, [Session lifecycle](../specs/session-lifecycle.md).
+
+Status: completed 2026-12-05 (was active)
 
 Tracked in [GEN-245](https://linear.app/gencberke/issue/GEN-245), which holds
 current acceptance, links to closed slices and a draft follow-up. The owner's choices are

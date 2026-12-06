@@ -23,8 +23,8 @@ Use the affected revision and its issue when comparing a changed surface.
 ## Now and next
 
 - M1 installed-app acceptance across both providers closed on 2026-11-29
-  ([GEN-29](https://linear.app/gencberke/issue/GEN-29)). The
-  [M1 plan](plans/m1-closeout.md) owns the technical order and check routes.
+  ([GEN-29](https://linear.app/gencberke/issue/GEN-29)). The archived
+  [M1 plan](archive/m1-closeout-2026-12-07.md) records its technical order and check routes.
 - The last pre-M2 pass closed on 2026-12-05 under
   [GEN-245](https://linear.app/gencberke/issue/GEN-245): queue, steer and Stop
   (GEN-292/293/294), the right panel (GEN-296), Settings and provider dead ends,

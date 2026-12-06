@@ -1058,7 +1058,7 @@ rules inside this frame.
 Status: accepted
 
 Owner, 2026-11-20, in the M1 assessment
-([M1 closeout](plans/m1-closeout.md)). Under D-28 and D-33 exactly one version
+([M1 closeout](archive/m1-closeout-2026-12-07.md)). Under D-28 and D-33 exactly one version
 of each provider counted as tested. Any other version asked for an
 acknowledgement on every app run and switched off steering and title
 generation. Both providers update often, so within days of daily use the
@@ -1322,7 +1322,7 @@ largest remaining streaming cost.
 Status: accepted
 
 Owner, 2026-11-24, after reviewing the draft
-[consolidation plan](plans/pre-m2-chat-runtime-panel.md). The phase starts now
+[consolidation plan](archive/pre-m2-chat-runtime-panel-2026-12-07.md). The phase starts now
 and M1 acceptance ([GEN-29](https://linear.app/gencberke/issue/GEN-29)) follows
 it, because the timeline it accepts would otherwise change afterwards.
 Packaging ([GEN-28](https://linear.app/gencberke/issue/GEN-28)) continues

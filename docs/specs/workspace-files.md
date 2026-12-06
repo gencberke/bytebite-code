@@ -7,7 +7,7 @@ Source: [GEN-253](https://linear.app/gencberke/issue/GEN-253),
 [D-45](../decisions.md#d-45-project-file-tree-and-composer-file-mentions-are-both-m3),
 [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior),
 [D-62 and its 2026-11-24 amendment](../decisions.md#d-62-daily-one-session-work-is-consolidated-before-m2),
-[consolidation, part 6](../plans/pre-m2-chat-runtime-panel.md#scope), and
+[consolidation, part 6](../archive/pre-m2-chat-runtime-panel-2026-12-07.md#scope), and
 [the file tree and viewer findings](../reference/runtime-lifetime-and-right-panel-findings.md#file-tree-and-file-viewer).
 The approved GEN-250 drawings at `7c427ac` are the visual contract.
 [Panel tabs](../../apps/desktop/src/components/side-panel/panel-tabs.fixture.tsx),
