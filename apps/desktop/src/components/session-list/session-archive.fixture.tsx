@@ -2,16 +2,14 @@
 // user is, and an archived Session opened to read, its composer waiting for a restore. Built from
 // the existing composites for the owner's review; the approved menu fixtures stay as they were.
 import { useState } from 'react'
-import { Composer } from '@/components/composer/composer'
+import { CardComposer } from '@/components/composer/card-composer'
+import { FixedModelPicker } from '@/components/composer/composer-demo'
 import { composerBlockText } from '@/components/composer/composer-availability'
-import { sessionOptionsFixedReason } from '@/components/composer/composer-view'
-import { codexModels } from '@/components/composer/composer-samples'
-import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { SidebarFrame } from '@/fixtures/sidebar-frame'
-import { providers, sessions } from './session-list-samples'
+import { sessions } from './session-list-samples'
 import { SessionMenuButton } from './session-menu'
 import { SessionRow } from './session-row'
 
@@ -56,7 +54,7 @@ export const archiveRefused = defineFixture({
 function ArchivedComposer() {
   const [draft, setDraft] = useState('')
   return (
-    <Composer
+    <CardComposer
       draft={draft}
       onDraftChange={setDraft}
       turn="idle"
@@ -64,20 +62,7 @@ function ArchivedComposer() {
       disabledReason={composerBlockText({ kind: 'archived' })}
       readOnly
       onRestore={() => undefined}
-      trailingControls={
-        <ModelOptionsPicker
-          provider={providers.codex}
-          models={codexModels}
-          modelId="codex-large"
-          effort={{ valueId: 'medium', defaultId: 'medium' }}
-          options={[]}
-          disabledReason={sessionOptionsFixedReason}
-          onModelChange={() => {}}
-          onEffortChange={() => {}}
-          onFastChange={() => {}}
-          onOptionChange={() => {}}
-        />
-      }
+      model={<FixedModelPicker />}
       onSend={() => undefined}
       onStop={() => undefined}
     />

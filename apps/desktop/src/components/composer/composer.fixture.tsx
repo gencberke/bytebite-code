@@ -2,12 +2,10 @@ import { useState, type CSSProperties, type ReactNode } from 'react'
 import { providers } from '@/components/session-list/session-list-samples'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { ComposerDemo } from './composer-demo'
+import { ComposerDemo, FixedModelPicker } from './composer-demo'
 import {
   attachments as sampleAttachments,
   codexModels,
-  contextUsage,
-  contextUsageCritical,
   draftImages,
   failedThumbnailAttachments,
   imageDraft,
@@ -17,7 +15,7 @@ import {
   queuedMessages
 } from './composer-samples'
 import { ModelOptionsPicker } from './model-options-picker'
-import { Composer } from './composer'
+import { CardComposer } from './card-composer'
 import { ProviderUpdatingNotice, ProviderVersionNotice } from '@/components/session-timeline/state-notices'
 import { sessionOptionsFixedReason, type ComposerTurnState, type SlashMenuView } from './composer-view'
 import { SlashMenuVariant, type SlashMenuDesign } from './slash-menu-variants-demo'
@@ -43,7 +41,7 @@ export const idleEmpty = defineFixture({
 export const idleMultilineDraft = defineFixture({
   render: () => (
     <ComposerFrame>
-      <ComposerDemo draft={multilineDraft} usage={contextUsage} />
+      <ComposerDemo draft={multilineDraft} />
     </ComposerFrame>
   )
 })
@@ -51,7 +49,7 @@ export const idleMultilineDraft = defineFixture({
 export const workingStop = defineFixture({
   render: () => (
     <ComposerFrame>
-      <ComposerDemo turn="working" usage={contextUsage} />
+      <ComposerDemo turn="working" />
     </ComposerFrame>
   )
 })
@@ -59,13 +57,7 @@ export const workingStop = defineFixture({
 export const workingQueueAndSteer = defineFixture({
   render: () => (
     <ComposerFrame>
-      <ComposerDemo
-        turn="working"
-        canSteer
-        queued={queuedMessages}
-        draft="Use the secondary token for counts."
-        usage={contextUsage}
-      />
+      <ComposerDemo turn="working" canSteer queued={queuedMessages} draft="Use the secondary token for counts." />
     </ComposerFrame>
   )
 })
@@ -73,7 +65,7 @@ export const workingQueueAndSteer = defineFixture({
 export const workingQueueWithoutSteer = defineFixture({
   render: () => (
     <ComposerFrame>
-      <ComposerDemo turn="working" queued={queuedMessages.slice(0, 1)} usage={contextUsage} />
+      <ComposerDemo turn="working" queued={queuedMessages.slice(0, 1)} />
     </ComposerFrame>
   )
 })
@@ -81,7 +73,7 @@ export const workingQueueWithoutSteer = defineFixture({
 export const stopping = defineFixture({
   render: () => (
     <ComposerFrame>
-      <ComposerDemo turn="stopping" usage={contextUsage} />
+      <ComposerDemo turn="stopping" />
     </ComposerFrame>
   )
 })
@@ -106,7 +98,7 @@ export const attachments = defineFixture({
 export const imageDraftThumbnails = defineFixture({
   render: () => (
     <ComposerFrame>
-      <ComposerDemo attachments={draftImages} draft={imageDraft} usage={contextUsage} />
+      <ComposerDemo attachments={draftImages} draft={imageDraft} />
     </ComposerFrame>
   )
 })
@@ -146,7 +138,7 @@ export const imageDraftSmallestText = defineFixture({
   render: () => (
     <TextSize px={13}>
       <ComposerFrame>
-        <ComposerDemo attachments={draftImages} draft={imageDraft} usage={contextUsage} />
+        <ComposerDemo attachments={draftImages} draft={imageDraft} />
       </ComposerFrame>
     </TextSize>
   )
@@ -156,7 +148,7 @@ export const imageDraftLargestText = defineFixture({
   render: () => (
     <TextSize px={16}>
       <ComposerFrame>
-        <ComposerDemo attachments={draftImages} draft={imageDraft} usage={contextUsage} />
+        <ComposerDemo attachments={draftImages} draft={imageDraft} />
       </ComposerFrame>
     </TextSize>
   )
@@ -166,7 +158,7 @@ export const singleLineSmallestText = defineFixture({
   render: () => (
     <TextSize px={13}>
       <ComposerFrame>
-        <ComposerDemo draft="Run the checks." usage={contextUsage} />
+        <ComposerDemo draft="Run the checks." />
       </ComposerFrame>
     </TextSize>
   )
@@ -176,7 +168,7 @@ export const singleLineLargestText = defineFixture({
   render: () => (
     <TextSize px={16}>
       <ComposerFrame>
-        <ComposerDemo draft="Run the checks." usage={contextUsage} />
+        <ComposerDemo draft="Run the checks." />
       </ComposerFrame>
     </TextSize>
   )
@@ -185,7 +177,7 @@ export const singleLineLargestText = defineFixture({
 export const fullAccess = defineFixture({
   render: () => (
     <ComposerFrame>
-      <ComposerDemo modeId="full" usage={contextUsageCritical} />
+      <ComposerDemo modeId="full" />
     </ComposerFrame>
   )
 })
@@ -201,7 +193,7 @@ export const runtimeModeMenuOpen = defineFixture({
 export const modelPickerOpen = defineFixture({
   render: () => (
     <ComposerFrame menuRoom>
-      <ComposerDemo open="models" usage={contextUsage} />
+      <ComposerDemo open="models" />
     </ComposerFrame>
   )
 })
@@ -209,7 +201,7 @@ export const modelPickerOpen = defineFixture({
 export const effortPanelOpen = defineFixture({
   render: () => (
     <ComposerFrame menuRoom>
-      <ComposerDemo open="effort" usage={contextUsage} />
+      <ComposerDemo open="effort" />
     </ComposerFrame>
   )
 })
@@ -244,7 +236,7 @@ export const frozenModelOptions = defineFixture({
 export const contextPopoverOpen = defineFixture({
   render: () => (
     <ComposerFrame menuRoom>
-      <ComposerDemo open="context" usage={contextUsageCritical} />
+      <ComposerDemo />
     </ComposerFrame>
   )
 })
@@ -380,7 +372,7 @@ function CodexSessionComposer({
 }) {
   const [draft, setDraft] = useState(initialDraft)
   return (
-    <Composer
+    <CardComposer
       draft={draft}
       onDraftChange={setDraft}
       turn={turn}
@@ -389,20 +381,7 @@ function CodexSessionComposer({
       pending={pending}
       readOnly={readOnly}
       onStartNewSession={newSession ? () => undefined : undefined}
-      trailingControls={
-        <ModelOptionsPicker
-          provider={providers.codex}
-          models={codexModels}
-          modelId="codex-large"
-          effort={{ valueId: 'medium', defaultId: 'medium' }}
-          options={[]}
-          disabledReason={sessionOptionsFixedReason}
-          onModelChange={() => {}}
-          onEffortChange={() => {}}
-          onFastChange={() => {}}
-          onOptionChange={() => {}}
-        />
-      }
+      model={<FixedModelPicker />}
       onSend={() => undefined}
       onStop={() => undefined}
     />

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { CardComposerDemo } from '@/components/composer/card-composer-demo'
+import { ComposerDemo } from '@/components/composer/composer-demo'
 import { SessionInspector } from '@/components/session-inspector/session-inspector'
 import type { SessionInspectorView } from '@/components/session-inspector/session-inspector-view'
 import { providers } from '@/components/session-list/session-list-samples'
@@ -25,7 +25,7 @@ function OnComposer({ children, codex }: { children: ReactNode; codex?: boolean 
   return (
     <div className="flex flex-col gap-2">
       {children}
-      <CardComposerDemo turn="working" codex={codex} />
+      <ComposerDemo turn="working" codex={codex} />
     </div>
   )
 }

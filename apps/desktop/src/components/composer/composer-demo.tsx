@@ -1,20 +1,20 @@
-// Fixture support: a composer wired to local state, so typing, pickers and the queue respond
-// in the gallery. Screens wire the real composer to the engine instead.
+// Fixture support: the app's composer, the card (GEN-290), wired to local state, so typing, Send
+// and Stop, the pickers and the queue respond in the gallery. Screens wire it to the engine instead.
+// Every fixture that shows a composer uses this one, so a change to the card reaches them all.
 import { useState, type ReactNode } from 'react'
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import { providers } from '@/components/session-list/session-list-samples'
-import { Composer } from './composer'
-import { runtimeModes, sessionOptions, slashMenu } from './composer-samples'
-import type {
-  AttachmentView,
-  ComposerTurnState,
-  ContextUsageView,
-  QueuedMessageView,
-  SessionOptionView,
-  SkillPillView,
-  SlashMenuView
+import { CardComposer } from './card-composer'
+import { codexModels, runtimeModes, sessionOptions, slashMenu } from './composer-samples'
+import {
+  sessionOptionsFixedReason,
+  type AttachmentView,
+  type ComposerTurnState,
+  type QueuedMessageView,
+  type SessionOptionView,
+  type SkillPillView,
+  type SlashMenuView
 } from './composer-view'
-import { ContextUsageRing } from './context-usage-ring'
 import { ModelOptionsPicker } from './model-options-picker'
 import { QueuedMessages } from './queued-messages'
 import { RuntimeModePicker } from './runtime-mode-picker'
@@ -24,21 +24,23 @@ export type ComposerDemoProps = {
   turn?: ComposerTurnState
   draft?: string
   placeholder?: string
-  locationControls?: ReactNode
-  /** New session: the harnesses the model picker offers. Without them the session keeps its provider. */
+  /** New session: the harnesses the model picker offers. Without them the Session keeps its provider. */
   instances?: ProviderInstanceView[]
   instanceId?: string
   canSteer?: boolean
   queued?: QueuedMessageView[]
   attachments?: AttachmentView[]
-  modeId?: string
-  usage?: ContextUsageView
-  disabledReason?: string
-  open?: 'modes' | 'models' | 'effort' | 'context'
-  codex?: boolean
   skills?: SkillPillView[]
+  codex?: boolean
+  /** The work mode the Session starts in (`runtimeModes`). */
+  modeId?: string
+  disabledReason?: string
+  /** Opens the work mode's menu, the model picker or its effort panel, for a fixture that shows it. */
+  open?: 'modes' | 'models' | 'effort'
   /** The `/` menu's rows and state, when not the samples. */
   slashMenu?: SlashMenuView
+  /** Pending (GEN-74, variant C): the workspace picker in the foot. */
+  place?: ReactNode
 }
 
 export function ComposerDemo(props: ComposerDemoProps) {
@@ -46,15 +48,15 @@ export function ComposerDemo(props: ComposerDemoProps) {
   const [draft, setDraft] = useState(props.draft ?? '')
   const [queued, setQueued] = useState(props.queued ?? [])
   const [attachments, setAttachments] = useState(props.attachments ?? [])
+  const [skills, setSkills] = useState(props.skills ?? [])
   const [modeId, setModeId] = useState(props.modeId ?? 'ask')
+  const [options, setOptions] = useState(sessionOptions)
   const choice = useDemoHarness({
     provider: props.codex ? providers.codex : providers.claude,
     instanceName: props.codex ? 'Work' : undefined,
     instances: props.instances,
     instanceId: props.instanceId
   })
-  const [options, setOptions] = useState(sessionOptions)
-  const [skills, setSkills] = useState(props.skills ?? [])
   const working = turn !== 'idle'
 
   const changeOption = (id: string, value: string | boolean) =>
@@ -73,11 +75,10 @@ export function ComposerDemo(props: ComposerDemoProps) {
         onSteer={(id) => setQueued((current) => current.filter((message) => message.id !== id))}
         onDelete={(id) => setQueued((current) => current.filter((message) => message.id !== id))}
       />
-      <Composer
+      <CardComposer
         draft={draft}
-        placeholder={props.placeholder}
-        locationControls={props.locationControls}
         onDraftChange={setDraft}
+        placeholder={props.placeholder}
         turn={turn}
         sendMode={working ? 'queue' : 'send'}
         alternateMode={working && props.canSteer ? 'steer' : undefined}
@@ -102,36 +103,53 @@ export function ComposerDemo(props: ComposerDemoProps) {
           setSkills([])
         }}
         onStop={() => setTurn('stopping')}
-        leadingControls={
+        place={props.place}
+        model={
+          <ModelOptionsPicker
+            provider={choice.provider}
+            harness={choice.harness}
+            models={choice.models}
+            modelId={choice.modelId}
+            effort={choice.effort}
+            fast={choice.fast}
+            options={options}
+            onModelChange={choice.onModelChange}
+            onEffortChange={choice.onEffortChange}
+            onFastChange={choice.onFastChange}
+            onOptionChange={changeOption}
+            defaultOpen={props.open === 'models' || props.open === 'effort' ? props.open : undefined}
+            align="start"
+          />
+        }
+        workMode={
           <RuntimeModePicker
             modes={runtimeModes}
             modeId={modeId}
             onModeChange={setModeId}
+            iconOnly
             defaultOpen={props.open === 'modes'}
           />
         }
-        trailingControls={
-          <>
-            <ModelOptionsPicker
-              provider={choice.provider}
-              harness={choice.harness}
-              models={choice.models}
-              modelId={choice.modelId}
-              effort={choice.effort}
-              fast={choice.fast}
-              options={options}
-              onModelChange={choice.onModelChange}
-              onEffortChange={choice.onEffortChange}
-              onFastChange={choice.onFastChange}
-              onOptionChange={changeOption}
-              defaultOpen={props.open === 'models' || props.open === 'effort' ? props.open : undefined}
-            />
-            {props.usage ? (
-              <ContextUsageRing usage={props.usage} showPercentage defaultOpen={props.open === 'context'} />
-            ) : null}
-          </>
-        }
       />
     </div>
+  )
+}
+
+/** A started Codex Session's model chip, for a fixture whose subject is elsewhere: options fixed. */
+export function FixedModelPicker() {
+  return (
+    <ModelOptionsPicker
+      provider={providers.codex}
+      models={codexModels}
+      modelId="codex-large"
+      effort={{ valueId: 'medium', defaultId: 'medium' }}
+      options={[]}
+      disabledReason={sessionOptionsFixedReason}
+      onModelChange={() => {}}
+      onEffortChange={() => {}}
+      onFastChange={() => {}}
+      onOptionChange={() => {}}
+      align="start"
+    />
   )
 }

@@ -1,13 +1,33 @@
-import { useState } from 'react'
-import { ComposerDemo } from './composer-demo'
-import { ChatFrame } from '@/fixtures/chat-frame'
+import { useState, type ReactNode } from 'react'
+import { SessionInspector } from '@/components/session-inspector/session-inspector'
+import { inspector } from '@/components/session-inspector/session-inspector-samples'
+import { SessionActions } from '@/components/session-view/session-actions'
 import { defineFixture } from '@/fixtures/define-fixture'
+import { WindowBarEnd } from '@/fixtures/window-bar-frame'
 import { BranchPicker } from './branch-picker'
 import { branches, mainCheckout, refusedMessage, workingSessions } from './branch-picker-samples'
 import { branchSwitchBlockedReason, type BranchListView } from './branch-picker-view'
-import { ComposerLocation } from './composer-location'
 
-// Pending owner review (GEN-263): the checkout label opens the branch picker.
+// The checkout label opens the branch picker (GEN-263). As in the app, an open Session's label sits
+// in the Session details, on its folder's row (GEN-290).
+const ignore = () => undefined
+
+/** The Session details open from the window bar, with the picker as the folder row's branch. */
+function Details({ children }: { children: ReactNode }) {
+  return (
+    <WindowBarEnd>
+      <SessionInspector
+        view={{ ...inspector, workspace: { ...inspector.workspace, git: { branch: mainCheckout.label } } }}
+        onOpenChanges={ignore}
+        onShowTask={ignore}
+        onStopTask={ignore}
+        branchControl={children}
+        defaultOpen
+      />
+      <SessionActions sidePanelOpen={false} onSidePanelOpenChange={ignore} onFork={ignore} />
+    </WindowBarEnd>
+  )
+}
 const ready: BranchListView = { status: 'ready', branches }
 
 function Frame({
@@ -26,32 +46,21 @@ function Frame({
   confirmation?: typeof workingSessions
 }) {
   return (
-    <ChatFrame>
-      {open ? <div className="h-80" /> : null}
-      <ComposerDemo
-        locationControls={
-          <ComposerLocation
-            workspace="/Users/me/code/sphyrna"
-            projectName="sphyrna"
-            checkoutControl={
-              <BranchPicker
-                checkout={mainCheckout}
-                list={open ? list : undefined}
-                open={open}
-                onOpenChange={() => {}}
-                onPick={() => {}}
-                disabledReason={disabledReason}
-                error={error}
-                confirmation={confirmation}
-                onConfirm={() => {}}
-                defaultQuery={defaultQuery}
-                pinned
-              />
-            }
-          />
-        }
+    <Details>
+      <BranchPicker
+        checkout={mainCheckout}
+        list={open ? list : undefined}
+        open={open}
+        onOpenChange={() => {}}
+        onPick={() => {}}
+        disabledReason={disabledReason}
+        error={error}
+        confirmation={confirmation}
+        onConfirm={() => {}}
+        defaultQuery={defaultQuery}
+        pinned
       />
-    </ChatFrame>
+    </Details>
   )
 }
 
@@ -73,30 +82,19 @@ function InteractiveFrame() {
   const [open, setOpen] = useState(false)
   const [checkout, setCheckout] = useState(mainCheckout)
   return (
-    <ChatFrame>
-      <div className="h-80" />
-      <ComposerDemo
-        locationControls={
-          <ComposerLocation
-            workspace="/Users/me/code/sphyrna"
-            projectName="sphyrna"
-            checkoutControl={
-              <BranchPicker
-                checkout={checkout}
-                list={open ? ready : undefined}
-                open={open}
-                onOpenChange={setOpen}
-                onPick={(branch) => {
-                  setCheckout({ ...checkout, label: branch })
-                  setOpen(false)
-                }}
-                onConfirm={() => {}}
-              />
-            }
-          />
-        }
+    <Details>
+      <BranchPicker
+        checkout={checkout}
+        list={open ? ready : undefined}
+        open={open}
+        onOpenChange={setOpen}
+        onPick={(branch) => {
+          setCheckout({ ...checkout, label: branch })
+          setOpen(false)
+        }}
+        onConfirm={() => {}}
       />
-    </ChatFrame>
+    </Details>
   )
 }
 

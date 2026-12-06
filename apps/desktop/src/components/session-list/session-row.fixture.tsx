@@ -54,8 +54,7 @@ export const longTitleAndBranch = defineFixture({
       <SessionRow
         session={{
           ...sessions.idempotency,
-          title: 'Add idempotency keys to every payment endpoint and the retry worker',
-          branch: { kind: 'branch', name: 'feat/idempotency-keys-for-payment-endpoints' }
+          title: 'Add idempotency keys to every payment endpoint and the retry worker'
         }}
       />
     </SidebarFrame>

@@ -37,6 +37,14 @@ if source investigation is needed. Check new capability scope against the invent
    revision/export/capture in the checkpoint. Record copied/adapted material in
    [third-party notices](../../THIRD_PARTY_NOTICES.md) and route residual work
    through the [issue policy](linear.md).
+6. Keep every fixture on today's design (GEN-307). A fixture that shows another
+   composite, such as the composer under a timeline, takes it from its shared
+   demo (`ComposerDemo`, `NewSessionDemo`, `PanelTabsDemo`, `StatusBarDemo`),
+   which composes it as the screens do, so a change reaches every fixture at
+   once. When the owner accepts a revision that replaces a design, move the
+   fixtures that show the old one onto it and retire the superseded states in
+   the same change; the checkpoint's commit pins keep the old pictures. A
+   design for something not built yet says so in its fixture's comment.
 
 Pending composites do not close design acceptance. The
 [journey reference chain](ui-parity.md#journey-reference-chain) keeps fixture

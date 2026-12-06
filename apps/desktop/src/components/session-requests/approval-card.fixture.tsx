@@ -6,7 +6,7 @@ import { commandApproval, describedCommandApproval, editApproval } from './reque
 export const fileEdit = defineFixture({
   render: () => (
     <ChatFrame>
-      <ApprovalCard request={editApproval} onCancel={() => {}} />
+      <ApprovalCard request={editApproval} />
     </ChatFrame>
   )
 })
@@ -14,7 +14,7 @@ export const fileEdit = defineFixture({
 export const commandWithReasonAndAccess = defineFixture({
   render: () => (
     <ChatFrame>
-      <ApprovalCard request={commandApproval} onCancel={() => {}} />
+      <ApprovalCard request={commandApproval} />
     </ChatFrame>
   )
 })
@@ -66,7 +66,7 @@ export const claudeMcpConnector = defineFixture({
 export const optionDescriptionsInDetails = defineFixture({
   render: () => (
     <ChatFrame>
-      <ApprovalCard request={describedCommandApproval} defaultDetailsOpen onCancel={() => {}} />
+      <ApprovalCard request={describedCommandApproval} defaultDetailsOpen />
     </ChatFrame>
   )
 })
@@ -74,12 +74,12 @@ export const optionDescriptionsInDetails = defineFixture({
 export const sendingAnswer = defineFixture({
   render: () => (
     <ChatFrame>
-      <ApprovalCard request={commandApproval} submittingOptionId="approve" onCancel={() => {}} />
+      <ApprovalCard request={commandApproval} submittingOptionId="approve" />
     </ChatFrame>
   )
 })
 
 export const narrow = defineFixture({
   width: 420,
-  render: () => <ApprovalCard request={commandApproval} onCancel={() => {}} />
+  render: () => <ApprovalCard request={commandApproval} />
 })

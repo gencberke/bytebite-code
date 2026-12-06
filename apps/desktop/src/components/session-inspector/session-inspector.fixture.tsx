@@ -1,9 +1,10 @@
 // Pending GEN-250 composite (D-62): the Session popover, open from the window bar's end. It lists
 // the Session's background tasks; nothing about them sits above the composer.
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { BranchPicker } from '@/components/composer/branch-picker'
 import { branches } from '@/components/composer/branch-picker-samples'
 import { defineFixture } from '@/fixtures/define-fixture'
+import { WindowBarEnd } from '@/fixtures/window-bar-frame'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { SessionInspector } from './session-inspector'
 import {
@@ -22,15 +23,6 @@ import type { SessionInspectorView } from './session-inspector-view'
 
 const ignore = () => undefined
 
-/** The right end of the window bar on the chrome, with room below for the popover. */
-function WindowBarEnd({ children }: { children: ReactNode }) {
-  return (
-    <div className="flex h-110 w-120 flex-col bg-sidebar">
-      <div className="flex h-bar items-center justify-end gap-0.5 pr-2">{children}</div>
-    </div>
-  )
-}
-
 const fixture = (view: SessionInspectorView, open = true) =>
   defineFixture({
     render: () => (
@@ -41,6 +33,10 @@ const fixture = (view: SessionInspectorView, open = true) =>
           onOpenSubagents={ignore}
           onShowTask={ignore}
           onStopTask={ignore}
+          // As the app: the branch is the switchable label wherever Git lists branches.
+          branchControl={
+            view.workspace.git === 'none' ? undefined : <BranchControl initial={view.workspace.git.branch} />
+          }
           defaultOpen={open}
         />
         <SessionActions sidePanelOpen={false} onSidePanelOpenChange={ignore} onFork={ignore} />
@@ -69,11 +65,11 @@ export const closed = fixture(inspector, false)
 export const closedQuiet = fixture(noTasksInspector, false)
 
 /**
- * Pending (GEN-290): an open Session's branch picker, which left the line under the composer.
+ * An open Session's branch picker (GEN-290), which left the line under the composer.
  * The folder's glyph leads the row and the branch is the checkout label that switches it.
  */
-function BranchControl({ open: pinned = false }: { open?: boolean }) {
-  const [branch, setBranch] = useState('main')
+function BranchControl({ open: pinned = false, initial = 'main' }: { open?: boolean; initial?: string }) {
+  const [branch, setBranch] = useState(initial)
   const [open, setOpen] = useState(pinned)
   return (
     <BranchPicker

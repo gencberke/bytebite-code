@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { ChatFrame } from '@/fixtures/chat-frame'
-import { ComposerDemo } from './composer-demo'
+import { ComposerDemo, FixedModelPicker } from './composer-demo'
 import { QueuedMessages } from './queued-messages'
 import { QueueTray } from './work-control-dock'
 import type { WorkControlView } from './work-control-view'
-import { Composer } from './composer'
+import { CardComposer } from './card-composer'
 import type { QueuedMessageView } from './composer-view'
 import {
   pausedQueue,
@@ -187,7 +187,8 @@ export const queueEditing = defineFixture({
       return (
         <div className="flex flex-col gap-2">
           <QueueTray view={working(queuedThree)} editing={editing} {...actions} />
-          <Composer
+          <CardComposer
+            model={<FixedModelPicker />}
             draft={draft}
             onDraftChange={setDraft}
             turn="working"
@@ -217,7 +218,8 @@ export const queueEditingSkills = defineFixture({
       return (
         <div className="flex flex-col gap-2">
           <QueueTray view={working(messages)} editing={editing} {...actions} />
-          <Composer
+          <CardComposer
+            model={<FixedModelPicker />}
             draft={draft}
             onDraftChange={setDraft}
             turn="working"

@@ -21,18 +21,25 @@ import { updateFailedWithAvailable, updateOutdatedNoCommand } from './status-bar
 // The sidebar's foot at the sidebar's width, with room above it so an open popover or menu fits.
 function Frame({ children, tall }: { children: ReactNode; tall?: boolean }) {
   return (
-    <div className={cn('flex overflow-hidden rounded-md border bg-sidebar text-sidebar-foreground', tall ? 'h-150' : 'h-96')}>
+    <div
+      className={cn(
+        'flex overflow-hidden rounded-md border bg-sidebar text-sidebar-foreground',
+        tall ? 'h-150' : 'h-96'
+      )}
+    >
       <div className="flex w-80 flex-col justify-end">{children}</div>
     </div>
   )
 }
+
+// Planned (GEN-44, M2): resource usage and Keep awake. The app's bar does not show them yet.
 
 /** An agent is working, so Agent mode keeps the computer awake: the cup carries its dot. */
 export const working = defineFixture({
   width: 800,
   render: () => (
     <Frame>
-      <StatusBarDemo />
+      <StatusBarDemo planned />
     </Frame>
   )
 })
@@ -41,12 +48,12 @@ export const idle = defineFixture({
   width: 800,
   render: () => (
     <Frame>
-      <StatusBarDemo resources={idleUsage} workingCount={0} />
+      <StatusBarDemo planned resources={idleUsage} workingCount={0} />
     </Frame>
   )
 })
 
-/** Pending design: no engine reads provider limits yet, so the real app leaves the icon out. */
+/** The provider usage readout's popover, as the app's bar shows it (usage limits). */
 export const usageOpen = defineFixture({
   width: 800,
   render: () => (
@@ -69,7 +76,7 @@ export const resourcesOpen = defineFixture({
   width: 800,
   render: () => (
     <Frame>
-      <StatusBarDemo resourcesOpen />
+      <StatusBarDemo planned resourcesOpen />
     </Frame>
   )
 })
@@ -78,7 +85,7 @@ export const keepAwakeOpen = defineFixture({
   width: 800,
   render: () => (
     <Frame>
-      <StatusBarDemo initialMode="on" keepAwakeOpen />
+      <StatusBarDemo planned initialMode="on" keepAwakeOpen />
     </Frame>
   )
 })
@@ -109,7 +116,10 @@ function Updates({ updates }: { updates: ProviderUpdatesView }) {
 export const updateAvailable = defineFixture({ width: 800, render: () => <Updates updates={updatesAvailable} /> })
 
 /** Claude Code's install is not one ByteBite Code can update, so it offers the command to copy. */
-export const updateAvailableManual = defineFixture({ width: 800, render: () => <Updates updates={updatesWithManual} /> })
+export const updateAvailableManual = defineFixture({
+  width: 800,
+  render: () => <Updates updates={updatesWithManual} />
+})
 
 /** The installer runs; its latest line is the progress. New messages to Codex wait. */
 export const updating = defineFixture({ width: 800, render: () => <Updates updates={updateRunning} /> })

@@ -1,4 +1,5 @@
 import type { ApplicationSettingsView, ErrorLogView } from './application-settings-view'
+import type { SettingsPageId } from './settings-view'
 export const applicationSettings = {
   keepRunning: false,
   autoContinue: false,
@@ -28,3 +29,13 @@ export const errorLog: ErrorLogView = {
   content:
     'Mock diagnostic record\nProvider check failed: temporary connection error.\nNo real application log was read.'
 }
+
+/** The Settings pages the app lists, in its order (`screens/settings-screen.tsx`). */
+export const appSettingsPages: SettingsPageId[] = [
+  'general',
+  'appearance',
+  'session-view',
+  'notifications',
+  'providers',
+  'usage'
+]

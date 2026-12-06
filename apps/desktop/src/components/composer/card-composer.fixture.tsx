@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { CardComposerDemo } from './card-composer-demo'
+import { ComposerDemo } from './composer-demo'
 import { draftImages, multilineDraft, queuedMessages } from './composer-samples'
 
 // The card composer's own states (GEN-290, owner 2026-12-03), on the chat canvas. The shell around
@@ -20,7 +20,7 @@ function Canvas({ children, menuRoom }: { children: ReactNode; menuRoom?: boolea
 export const empty = defineFixture({
   render: () => (
     <Canvas>
-      <CardComposerDemo />
+      <ComposerDemo />
     </Canvas>
   )
 })
@@ -29,7 +29,7 @@ export const empty = defineFixture({
 export const longDraft = defineFixture({
   render: () => (
     <Canvas>
-      <CardComposerDemo draft={multilineDraft} />
+      <ComposerDemo draft={multilineDraft} />
     </Canvas>
   )
 })
@@ -38,7 +38,7 @@ export const longDraft = defineFixture({
 export const draftWithAttachments = defineFixture({
   render: () => (
     <Canvas>
-      <CardComposerDemo
+      <ComposerDemo
         draft="Compare these three against the composer in the reference."
         attachments={draftImages}
         skills={[{ id: 'code-review', label: 'Code Review' }]}
@@ -51,7 +51,7 @@ export const draftWithAttachments = defineFixture({
 export const working = defineFixture({
   render: () => (
     <Canvas>
-      <CardComposerDemo turn="working" codex />
+      <ComposerDemo turn="working" codex />
     </Canvas>
   )
 })
@@ -60,7 +60,7 @@ export const working = defineFixture({
 export const workingWithQueue = defineFixture({
   render: () => (
     <Canvas>
-      <CardComposerDemo turn="working" canSteer queued={queuedMessages} />
+      <ComposerDemo turn="working" canSteer queued={queuedMessages} />
     </Canvas>
   )
 })
@@ -69,7 +69,7 @@ export const workingWithQueue = defineFixture({
 export const fullAccessMode = defineFixture({
   render: () => (
     <Canvas>
-      <CardComposerDemo modeId="full" />
+      <ComposerDemo modeId="full" />
     </Canvas>
   )
 })
@@ -78,7 +78,7 @@ export const fullAccessMode = defineFixture({
 export const workModeMenu = defineFixture({
   render: () => (
     <Canvas menuRoom>
-      <CardComposerDemo open="modes" />
+      <ComposerDemo open="modes" />
     </Canvas>
   )
 })
@@ -87,7 +87,7 @@ export const workModeMenu = defineFixture({
 export const modelMenu = defineFixture({
   render: () => (
     <Canvas menuRoom>
-      <CardComposerDemo open="models" />
+      <ComposerDemo open="models" />
     </Canvas>
   )
 })

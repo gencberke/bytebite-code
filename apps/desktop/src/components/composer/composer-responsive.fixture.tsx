@@ -1,6 +1,6 @@
 import { defineFixture } from '@/fixtures/define-fixture'
 import { providers } from '@/components/session-list/session-list-samples'
-import { Composer } from './composer'
+import { CardComposer } from './card-composer'
 import { RuntimeModePicker } from './runtime-mode-picker'
 import { ModelOptionsPicker } from './model-options-picker'
 
@@ -8,7 +8,7 @@ import { ModelOptionsPicker } from './model-options-picker'
 export const readOnlyPanel = defineFixture({
   render: () => (
     <div className="w-130 bg-chat-canvas p-3">
-      <Composer
+      <CardComposer
         draft="Keep this draft after Revert"
         turn="idle"
         sendMode="send"
@@ -19,7 +19,7 @@ export const readOnlyPanel = defineFixture({
         onStop={() => {}}
         onAttach={() => {}}
         onStartNewSession={() => {}}
-        leadingControls={
+        workMode={
           <RuntimeModePicker
             modes={[
               {
@@ -31,9 +31,10 @@ export const readOnlyPanel = defineFixture({
             ]}
             modeId="workspace-write"
             onModeChange={() => {}}
+            iconOnly
           />
         }
-        trailingControls={
+        model={
           <ModelOptionsPicker
             provider={providers.codex}
             models={[{ id: 'gpt-6-luna', label: 'GPT-6 Luna', effortLevels: [{ id: 'medium', label: 'Medium' }] }]}

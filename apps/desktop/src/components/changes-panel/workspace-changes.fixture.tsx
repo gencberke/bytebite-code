@@ -1,23 +1,17 @@
+import { PanelTabsDemo } from '@/components/side-panel/panel-tabs-demo'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { ChangesPanel } from './changes-panel'
+import { PanelFrame } from '@/fixtures/panel-frame'
 import type { ChangesState } from './changes-view'
 import { workspaceFiles as files } from './changes-samples'
 
-// Pending D-43 composites. The approved historical Turn/checkpoint fixtures stay intact.
-
-
+// The workspace's current changes (D-43), as the app shows them: the Changes tab of the side panel
+// (GEN-253), with Refresh in the tab bar.
 const fixture = (state: ChangesState) =>
   defineFixture({
     render: () => (
-      <div className="flex h-160 w-120 flex-col rounded-xl border bg-panel text-foreground">
-        <ChangesPanel
-          workspace
-          state={state}
-          onClose={() => undefined}
-          onRefresh={() => undefined}
-          onRetry={() => undefined}
-        />
-      </div>
+      <PanelFrame width={480}>
+        <PanelTabsDemo current="changes" changes={state} />
+      </PanelFrame>
     )
   })
 

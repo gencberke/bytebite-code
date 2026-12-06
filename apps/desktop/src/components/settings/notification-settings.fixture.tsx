@@ -1,4 +1,5 @@
 // Pending owner review (GEN-41): the Notifications page's states the approved page does not show.
+import { appSettingsPages } from './application-settings-samples'
 // The approved page is `settings/settings:notifications`. Each state below that the app uses is
 // marked "wired"; the others are alternatives of the same state for the owner to choose from.
 import type { ReactNode } from 'react'
@@ -18,12 +19,7 @@ import { SettingsGroup, SettingsNote, SettingsRow } from './settings-rows'
 function Page({ children }: { children: ReactNode }) {
   return (
     <div className="h-150 overflow-hidden rounded-md border">
-      <SettingsPage
-        pageId="notifications"
-        pages={['general', 'appearance', 'session-view', 'notifications', 'providers', 'usage']}
-        onPageChange={() => {}}
-        onClose={() => {}}
-      >
+      <SettingsPage pageId="notifications" pages={appSettingsPages} onPageChange={() => {}} onClose={() => {}}>
         {children}
       </SettingsPage>
     </div>

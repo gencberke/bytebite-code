@@ -17,7 +17,14 @@
 // 5. Composer: one card holding the draft and every control, instead of a pill with the controls
 //    beneath it.
 // 6. Window bar: with one Session open, its title instead of the tab strip.
-import { ChevronRightMdIcon, CompareIcon, ComposeEditSquareIcon, FolderIcon, FolderOpenIcon, PlusIcon } from '@/components/ui/icons'
+import {
+  ChevronRightMdIcon,
+  CompareIcon,
+  ComposeEditSquareIcon,
+  FolderIcon,
+  FolderOpenIcon,
+  PlusIcon
+} from '@/components/ui/icons'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { ComposerDemo } from '@/components/composer/composer-demo'
 import { contextUsage, runtimeModes, sessionOptions } from '@/components/composer/composer-samples'
@@ -577,7 +584,14 @@ function Screen({ proposal, working = false }: { proposal: boolean; working?: bo
                 <SidebarSearchButton onOpen={noop} />
               </>
             }
-            nav={<SidebarNavButton icon={ComposeEditSquareIcon} label="New session" shortcut="new-session" onSelect={noop} />}
+            nav={
+              <SidebarNavButton
+                icon={ComposeEditSquareIcon}
+                label="New session"
+                shortcut="new-session"
+                onSelect={noop}
+              />
+            }
           >
             {proposal ? <ProposalSidebar /> : <NowSidebar />}
           </SidebarContent>
@@ -596,13 +610,7 @@ function Screen({ proposal, working = false }: { proposal: boolean; working?: bo
               </>
             ) : undefined
           }
-          composer={
-            proposal ? (
-              <CardComposer turn={turn} />
-            ) : (
-              <ComposerDemo usage={contextUsage} turn={turn} canSteer={working} />
-            )
-          }
+          composer={proposal ? <CardComposer turn={turn} /> : <ComposerDemo turn={turn} canSteer={working} />}
         />
       </AppShell>
     </div>
@@ -680,8 +688,8 @@ export const composer = defineFixture({
     <div className="flex flex-col gap-6">
       <Labeled name="Now">
         <ChatFrame>
-          <ComposerDemo usage={contextUsage} />
-          <ComposerDemo usage={contextUsage} turn="working" canSteer />
+          <ComposerDemo />
+          <ComposerDemo turn="working" canSteer />
         </ChatFrame>
       </Labeled>
       <Labeled name="Proposal">

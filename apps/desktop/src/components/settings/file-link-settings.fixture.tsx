@@ -2,7 +2,7 @@
 // settings. This page shows the Editor group first so the picture includes it.
 import { defineFixture } from '@/fixtures/define-fixture'
 import { ApplicationSettings, SettingsSaveStatus } from './application-settings'
-import { applicationSettings } from './application-settings-samples'
+import { applicationSettings, appSettingsPages } from './application-settings-samples'
 import type { ApplicationSettingsView } from './application-settings-view'
 import { FileLinkSettings, type EditorSetting, type FileLinkTarget } from './file-link-settings'
 import { SettingsPage } from './settings-page'
@@ -14,12 +14,7 @@ const others: ApplicationSettingsView = { ...applicationSettings, editor: undefi
 function Sample({ openIn, editor }: { openIn: FileLinkTarget; editor: EditorSetting | null }) {
   return (
     <div className="h-190 w-275">
-      <SettingsPage
-        pageId="general"
-        pages={['general', 'session-view', 'providers']}
-        onPageChange={ignore}
-        onClose={ignore}
-      >
+      <SettingsPage pageId="general" pages={appSettingsPages} onPageChange={ignore} onClose={ignore}>
         <SettingsSaveStatus view={others.save} onRetry={ignore} />
         {/* First here so the picture shows it; in the page it keeps the Editor group's place, last. */}
         <FileLinkSettings openIn={openIn} editor={editor} onOpenIn={ignore} onEditor={ignore} />

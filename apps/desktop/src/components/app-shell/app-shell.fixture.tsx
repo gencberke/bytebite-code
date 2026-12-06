@@ -1,9 +1,9 @@
 // The session screen assembled from the composites, with fixed data. It checks how the pieces
 // sit together; wiring to the engine belongs to the screen layer.
 import { createContext, useContext, useState, type ReactNode } from 'react'
-import { CardComposerDemo } from '@/components/composer/card-composer-demo'
+import { SessionInspector } from '@/components/session-inspector/session-inspector'
+import { inspector } from '@/components/session-inspector/session-inspector-samples'
 import { ComposerDemo, type ComposerDemoProps } from '@/components/composer/composer-demo'
-import { contextUsage } from '@/components/composer/composer-samples'
 import {
   ActivityByAttentionSample,
   ActivityByLastActivitySample,
@@ -15,7 +15,6 @@ import { editApproval } from '@/components/session-requests/request-samples'
 import { SessionActions } from '@/components/session-view/session-actions'
 import { SessionView } from '@/components/session-view/session-view'
 import { AssistantMessage } from '@/components/session-timeline/assistant-message'
-import { manyFiles } from '@/components/session-timeline/diff-samples'
 import { ReasoningRow } from '@/components/session-timeline/reasoning-row'
 import { SessionTurn } from '@/components/session-timeline/session-turn'
 import {
@@ -32,12 +31,9 @@ import {
 } from '@/components/session-timeline/timeline-samples'
 import { DockedTaskList } from '@/components/session-timeline/docked-task-list'
 import { ToolRun } from '@/components/session-timeline/tool-run'
-import { TurnChangesCard } from '@/components/session-timeline/turn-changes-card'
+import { TurnChangesLine } from '@/components/session-timeline/turn-changes-line'
 import { UserMessage } from '@/components/session-timeline/user-message'
-import { ChangesPanel } from '@/components/changes-panel/changes-panel'
-import { workspaceFiles } from '@/components/changes-panel/changes-samples'
-import { PanelTools } from '@/components/side-panel/panel-tools'
-import { changesTool } from '@/components/side-panel/side-panel-samples'
+import { PanelTabsDemo } from '@/components/side-panel/panel-tabs-demo'
 import { showNewPanelTab, showPanelTool } from '@/components/side-panel/side-panels'
 import { useSidePanel } from '@/components/side-panel/use-side-panel'
 import { NewSessionDemo } from '@/components/new-session/new-session-demo'
@@ -67,8 +63,6 @@ type ScreenProps = {
   shortcuts?: boolean
   /** The window's transparency (D-59). In the browser a blurred desktop picture stands in for the material. */
   translucent?: boolean
-  /** Pending (GEN-290): the card composer, with the folder, the branch and the context under it. */
-  card?: boolean
 } & (
   | { timeline: ReactNode; dock?: ReactNode; composer: ComposerDemoProps; center?: never }
   | { center: ReactNode; timeline?: never; dock?: never; composer?: never }
@@ -85,8 +79,7 @@ function SessionScreen({
   newSessionOpen = false,
   sidePanel: initialPanel,
   shortcuts = false,
-  translucent = false,
-  card = false
+  translucent = false
 }: ScreenProps) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(collapsed)
   const [view, setView] = useState(initialView)
@@ -99,7 +92,7 @@ function SessionScreen({
           ? showNewPanelTab({}, 'fixture')
           : {}
   })
-  // A turn's changes card opens Changes, which shows the workspace's current changes (D-43).
+  // A Turn's changes line opens Changes, which shows the workspace's current changes (D-43).
   const openTurnChanges = () => panel.showTool('changes')
   useShortcuts(
     {
@@ -141,7 +134,8 @@ function SessionScreen({
                     setView('activity')
                   }}
                 />
-                <SidebarSearchButton onOpen={() => undefined} />
+                {/* As the app: Search holds its place, dimmed, until it is connected (GEN-49). */}
+                <SidebarSearchButton />
               </>
             }
             nav={
@@ -166,59 +160,49 @@ function SessionScreen({
         tabs={center && !newSessionOpen ? undefined : <SessionTabsDemo draft={newSessionOpen} />}
         titlebarActions={
           center ? undefined : (
-            // The Session's actions live on its tab's "···" (owner, 2026-11-20): the window bar
-            // keeps fork and the side panel only.
-            <SessionActions sidePanelOpen={panel.open} onSidePanelOpenChange={panel.toggle} onFork={() => undefined} />
+            // As the app: the Session's actions live on its tab's "···" (owner, 2026-11-20), and the
+            // window bar holds the Session details and the side panel. Fork is planned (GEN-67).
+            <SessionActions
+              inspector={
+                <SessionInspector
+                  view={inspector}
+                  onOpenChanges={openTurnChanges}
+                  onShowTask={() => undefined}
+                  onStopTask={() => undefined}
+                />
+              }
+              sidePanelOpen={panel.open}
+              onSidePanelOpenChange={panel.toggle}
+            />
           )
         }
         rightPanel={
-          !panel.open || center ? undefined : panel.activeTabId === 'changes' ? (
-            <ChangesPanel
-              workspace
-              state={{ kind: 'ready', files: workspaceFiles }}
-              onBack={panel.showNew}
-              onClose={panel.close}
-              onRefresh={() => undefined}
-              onRetry={() => undefined}
-            />
-          ) : (
-            <PanelTools
-              tools={[changesTool]}
-              onOpen={(tool) => {
-                if (tool === 'changes') panel.showTool(tool)
-              }}
-              onClose={panel.close}
+          !panel.open || center ? undefined : (
+            // As the app: one header bar of tabs over Changes, Files and opened files (GEN-253).
+            <PanelTabsDemo
+              key={panel.activeTabId}
+              tabs={panel.activeTabId === 'changes' ? undefined : []}
+              current={panel.activeTabId === 'changes' ? 'changes' : undefined}
+              onClosePanel={panel.close}
             />
           )
         }
         statusBar={<StatusBarDemo />}
       >
         <OpenTurnChanges.Provider value={openTurnChanges}>
-          {center ?? (
-            <SessionView
-              timeline={timeline}
-              dock={dock}
-              composer={
-                card ? (
-                  <CardComposerDemo turn={composer?.turn} canSteer={composer?.canSteer} />
-                ) : (
-                  <ComposerDemo usage={contextUsage} {...composer} />
-                )
-              }
-            />
-          )}
+          {center ?? <SessionView timeline={timeline} dock={dock} composer={<ComposerDemo {...composer} />} />}
         </OpenTurnChanges.Provider>
       </AppShell>
     </div>
   )
 }
 
-/** Fixture wiring: a turn's changes card opens the Changes panel. */
+/** Fixture wiring: a Turn's changes line opens the Changes panel. */
 const OpenTurnChanges = createContext<() => void>(() => undefined)
 
-function ScreenTurnChangesCard() {
+function ScreenTurnChangesLine() {
   const open = useContext(OpenTurnChanges)
-  return <TurnChangesCard files={manyFiles} onOpenDiff={open} />
+  return <TurnChangesLine changes={{ fileCount: 7, additions: 19, deletions: 6, kind: 'edited' }} onOpen={open} />
 }
 
 const settledTurns = (
@@ -239,12 +223,8 @@ const settledTurns = (
       user={<UserMessage message={longPrompt} />}
       bar={bars.completed}
       work={<ToolRun run={settledRun} />}
-      answer={
-        <>
-          <AssistantMessage message={richAnswer} showControls />
-          <ScreenTurnChangesCard />
-        </>
-      }
+      answer={<AssistantMessage message={richAnswer} showControls />}
+      changes={<ScreenTurnChangesLine />}
     />
   </>
 )
@@ -278,7 +258,7 @@ export const workingWithPendingApproval = defineFixture({
       dock={
         // As the session screen stacks them: the request above, the task list docked to the composer.
         <>
-          <ApprovalCard request={editApproval} onCancel={() => undefined} />
+          <ApprovalCard request={editApproval} />
           <DockedTaskList list={taskList} />
         </>
       }
@@ -310,7 +290,7 @@ export const changesOpen = defineFixture({
   )
 })
 
-/** The panel button opens the tool list; Changes is the only tool the app has. */
+/** The panel button opens the panel on its "+" page, which offers what can be opened (GEN-253). */
 export const sidePanelTools = defineFixture({
   width: 1280,
   render: () => (
@@ -318,7 +298,7 @@ export const sidePanelTools = defineFixture({
   )
 })
 
-/** The Glass composer setting on, at the default amount. */
+/** Transparency at its default level, 40% (D-66). */
 export const translucent = defineFixture({
   width: 1280,
   render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} translucent />
@@ -330,7 +310,7 @@ export const translucent = defineFixture({
 /** The card composer under two settled Turns, with nothing beneath it. */
 export const cardComposerSettled = defineFixture({
   width: 1280,
-  render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} card />
+  render: () => <SessionScreen sidebar={<ProjectViewSample />} timeline={settledTurns} composer={{}} />
 })
 
 /** A working Turn: the Request card and the task list stack above the card, which shows Stop. */
@@ -338,7 +318,6 @@ export const cardComposerWorking = defineFixture({
   width: 1280,
   render: () => (
     <SessionScreen
-      card
       sidebar={<ProjectViewSample />}
       timeline={
         <>
@@ -357,7 +336,7 @@ export const cardComposerWorking = defineFixture({
       }
       dock={
         <>
-          <ApprovalCard request={editApproval} onCancel={() => undefined} />
+          <ApprovalCard request={editApproval} />
           <DockedTaskList list={taskList} />
         </>
       }
@@ -372,7 +351,7 @@ export const cardComposerNewSession = defineFixture({
   render: () => (
     <SessionScreen
       sidebar={<ProjectViewSample withCurrent={false} />}
-      center={<NewSessionDemo location={gitProject} headline />}
+      center={<NewSessionDemo location={gitProject} />}
       newSessionOpen
     />
   )

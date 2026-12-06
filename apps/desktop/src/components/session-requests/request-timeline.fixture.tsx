@@ -25,7 +25,7 @@ export const pendingInPlaceOfComposer = defineFixture({
         <AwaitingRequestRow kind="approval" title="Allow edit? src/a.ts" />
       </div>
       <div className="pt-6">
-        <ApprovalCard request={editApproval} onCancel={() => {}} />
+        <ApprovalCard request={editApproval} />
       </div>
     </ChatFrame>
   )

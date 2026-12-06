@@ -12,7 +12,7 @@ import {
   unpricedHistory
 } from './usage-samples'
 
-// Pending design (GEN-210): the Settings Usage page in the Settings window at its largest size.
+// The Settings Usage page (GEN-210) in the Settings window at its largest size.
 function Frame({ history, tab }: { history: UsageHistoryPanelView; tab: UsageTab }) {
   const [period, setPeriod] = useState(history.period)
   return (

@@ -2,7 +2,6 @@
 // gallery. Screens wire it to the engine instead.
 import { useState, type ReactNode, type RefObject } from 'react'
 import { BranchPicker } from '@/components/composer/branch-picker'
-import { CardComposerDemo } from '@/components/composer/card-composer-demo'
 import { ComposerDemo } from '@/components/composer/composer-demo'
 import type { AttachmentView } from '@/components/composer/composer-view'
 import { NewSessionLaunch, newSessionPlaceholder } from './new-session-launch'
@@ -20,12 +19,6 @@ export type NewSessionDemoProps = {
   backdrop?: (quiet: RefObject<HTMLElement | null>) => ReactNode
   draft?: string
   attachments?: AttachmentView[]
-  /**
-   * The app's New session (GEN-290): the headline names the place and the branch and opens their
-   * pickers, and the card composer below holds no location controls. Without it, the composer of
-   * the earlier design holds the place in its capsules.
-   */
-  headline?: boolean
   /** Without a Project: a separate workspace for the Session, as the managed app offers. */
   managed?: boolean
   /**
@@ -39,12 +32,12 @@ export type NewSessionDemoProps = {
 export function NewSessionDemo(props: NewSessionDemoProps) {
   const [location, setLocation] = useState(props.location)
   const [workspace, setWorkspace] = useState<WorkspaceChoice>(props.workspace ?? { kind: 'checkout' })
-  const projectPicker = (appearance: 'control' | 'headline') => (
+  const projectPicker = (
     <ProjectPicker
       projects={projectList}
       location={location}
       managed={props.managed}
-      appearance={appearance}
+      appearance="headline"
       onProjectChange={(id) => {
         const project = projectList.find((candidate) => candidate.id === id)
         if (project)
@@ -103,59 +96,27 @@ export function NewSessionDemo(props: NewSessionDemoProps) {
     )
   const headlineLead = !git || !menu || menu === 'C' ? 'on' : menu === 'A' ? workspaceLead(workspace) : 'in'
 
-  if (props.headline)
-    return (
-      <NewSessionLaunch
-        location={location}
-        art={props.art}
-        backdrop={props.backdrop}
-        place={projectPicker('headline')}
-        checkout={headlineCheckout}
-        checkoutLead={headlineLead}
-        composer={
-          <CardComposerDemo
-            draft={props.draft}
-            attachments={props.attachments}
-            placeholder={newSessionPlaceholder}
-            instances={instances}
-            instanceId={props.instanceId ?? 'claude'}
-            open={props.open === 'provider' ? 'models' : undefined}
-            place={
-              git && menu === 'C' ? (
-                <WorkspacePicker git={git} choice={workspace} onChoiceChange={setWorkspace} defaultOpen={pinnedMenu} />
-              ) : undefined
-            }
-          />
-        }
-      />
-    )
-
   return (
     <NewSessionLaunch
       location={location}
       art={props.art}
       backdrop={props.backdrop}
+      place={projectPicker}
+      checkout={headlineCheckout}
+      checkoutLead={headlineLead}
       composer={
         <ComposerDemo
           draft={props.draft}
           attachments={props.attachments}
           placeholder={newSessionPlaceholder}
-          locationControls={
-            <>
-              {projectPicker('control')}
-              {location.git ? (
-                <WorkspacePicker
-                  git={location.git}
-                  choice={workspace}
-                  onChoiceChange={setWorkspace}
-                  defaultOpen={props.open === 'workspace' || props.open === 'base-branch' ? props.open : undefined}
-                />
-              ) : null}
-            </>
-          }
           instances={instances}
           instanceId={props.instanceId ?? 'claude'}
           open={props.open === 'provider' ? 'models' : undefined}
+          place={
+            git && menu === 'C' ? (
+              <WorkspacePicker git={git} choice={workspace} onChoiceChange={setWorkspace} defaultOpen={pinnedMenu} />
+            ) : undefined
+          }
         />
       }
     />

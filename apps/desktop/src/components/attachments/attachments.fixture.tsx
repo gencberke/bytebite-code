@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { Composer } from '@/components/composer/composer'
+import { CardComposer } from '@/components/composer/card-composer'
+import { FixedModelPicker } from '@/components/composer/composer-demo'
 import { UserMessage } from '@/components/session-timeline/user-message'
 import { AttachmentPicker } from './attachment-picker'
 import { AttachmentPreview, AttachmentFeedback, SavedAttachments, EditorAttemptNotice } from './attachment-details'
@@ -27,7 +28,8 @@ export const failed = defineFixture({
 export const preparing = defineFixture({
   render: () =>
     frame(
-      <Composer
+      <CardComposer
+        model={<FixedModelPicker />}
         draft="Inspect these files"
         turn="idle"
         sendMode="send"
@@ -58,7 +60,15 @@ export const drop = defineFixture({
   render: () =>
     frame(
       <AttachmentIntake preview onFiles={() => {}}>
-        <Composer draft="" turn="idle" sendMode="send" onDraftChange={() => {}} onSend={() => {}} onStop={() => {}} />
+        <CardComposer
+          model={<FixedModelPicker />}
+          draft=""
+          turn="idle"
+          sendMode="send"
+          onDraftChange={() => {}}
+          onSend={() => {}}
+          onStop={() => {}}
+        />
       </AttachmentIntake>
     )
 })

@@ -3,7 +3,7 @@ import { SettingsPage } from './settings-page'
 import { SessionViewSettings } from './settings-sections'
 import { ApplicationSettings, SettingsSaveStatus } from './application-settings'
 import { LocalErrorLog } from './local-error-log'
-import { applicationSettings, errorLog } from './application-settings-samples'
+import { applicationSettings, appSettingsPages, errorLog } from './application-settings-samples'
 import type { ApplicationSettingsView, ErrorLogView } from './application-settings-view'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { sidebarPreferenceFailed } from '@/components/session-list/session-list-wording'
@@ -22,7 +22,7 @@ function Sample({
     <div className="h-190 w-275">
       <SettingsPage
         pageId="general"
-        pages={['general', 'session-view', 'providers']}
+        pages={appSettingsPages}
         onPageChange={() => {}}
         onClose={() => {}}
         notice={notice}
@@ -74,7 +74,7 @@ function ConnectedSample({
     <SettingsPage
       className="h-dvh w-dvw"
       pageId={page}
-      pages={['general', 'appearance', 'session-view', 'providers']}
+      pages={appSettingsPages}
       onPageChange={() => {}}
       onClose={() => {}}
       responsive

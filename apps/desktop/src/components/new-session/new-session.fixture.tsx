@@ -111,7 +111,7 @@ export const recentFoldersPicker = defineFixture({
 export const headlineGitProject = defineFixture({
   render: () => (
     <Frame>
-      <NewSessionDemo location={gitProject} headline />
+      <NewSessionDemo location={gitProject} />
     </Frame>
   )
 })
@@ -119,7 +119,7 @@ export const headlineGitProject = defineFixture({
 export const headlineProjectPickerOpen = defineFixture({
   render: () => (
     <Frame>
-      <NewSessionDemo location={gitProject} headline open="project" />
+      <NewSessionDemo location={gitProject} open="project" />
     </Frame>
   )
 })
@@ -127,7 +127,7 @@ export const headlineProjectPickerOpen = defineFixture({
 export const headlineBranchPickerOpen = defineFixture({
   render: () => (
     <Frame>
-      <NewSessionDemo location={gitProject} headline open="branch" />
+      <NewSessionDemo location={gitProject} open="branch" />
     </Frame>
   )
 })
@@ -136,7 +136,7 @@ export const headlineBranchPickerOpen = defineFixture({
 export const headlineFolderWithoutGit = defineFixture({
   render: () => (
     <Frame>
-      <NewSessionDemo location={plainFolder} headline instanceId="codex-personal" />
+      <NewSessionDemo location={plainFolder} instanceId="codex-personal" />
     </Frame>
   )
 })
@@ -145,7 +145,7 @@ export const headlineFolderWithoutGit = defineFixture({
 export const headlineWithoutProject = defineFixture({
   render: () => (
     <Frame>
-      <NewSessionDemo location={{ kind: 'folder', path: '', managed: true }} managed headline />
+      <NewSessionDemo location={{ kind: 'folder', path: '', managed: true }} managed />
     </Frame>
   )
 })
@@ -154,7 +154,7 @@ export const headlineWithoutProject = defineFixture({
 export const headlineLongNames = defineFixture({
   render: () => (
     <Frame>
-      <NewSessionDemo location={longNamesProject} headline />
+      <NewSessionDemo location={longNamesProject} />
     </Frame>
   )
 })
@@ -166,7 +166,7 @@ const workspaceA = (props: Partial<Parameters<typeof NewSessionDemo>[0]>) =>
   defineFixture({
     render: () => (
       <Frame>
-        <NewSessionDemo location={gitProject} headline workspaceMenu="A" {...props} />
+        <NewSessionDemo location={gitProject} workspaceMenu="A" {...props} />
       </Frame>
     )
   })

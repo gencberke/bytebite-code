@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
-import { Composer } from './composer'
+import { CardComposer } from './card-composer'
 import type { RuntimeModeView } from './composer-view'
 import { ModelOptionsPicker } from './model-options-picker'
 import { RuntimeModePicker } from './runtime-mode-picker'
@@ -78,14 +78,14 @@ function WorkModeComposer({
 
   return (
     <ComposerFrame menuRoom={menuOpen}>
-      <Composer
+      <CardComposer
         draft={draft}
         onDraftChange={setDraft}
         turn="idle"
         sendMode="send"
         onSend={() => {}}
         onStop={() => {}}
-        leadingControls={
+        workMode={
           <RuntimeModePicker
             modes={provider === 'codex' ? codexModes : claudeModes}
             modeId={mode}
@@ -95,9 +95,10 @@ function WorkModeComposer({
               setPlanning(false)
             }}
             defaultOpen={menuOpen}
+            iconOnly
           />
         }
-        trailingControls={
+        model={
           <ModelOptionsPicker
             provider={provider === 'codex' ? { name: 'Codex', mark: 'codex' } : { name: 'Claude', mark: 'claude' }}
             models={[{ ...model, effortLevels: [{ id: 'medium', label: 'Medium' }] }]}

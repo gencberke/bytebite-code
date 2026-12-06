@@ -1,4 +1,5 @@
-import { ArrowUpIcon, PlusIcon, StopIcon } from './icons'
+import { SendButton } from '@/components/composer/send-button'
+import { PlusIcon } from './icons'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { Button } from './button'
 import { Spinner } from './spinner'
@@ -24,12 +25,16 @@ export const variantsAtEachSize = defineFixture({
 export const iconButtons = defineFixture({
   render: () => (
     <div className="flex items-center gap-2">
-      <Button size="icon-sm" className="rounded-full" aria-label="Send">
-        <ArrowUpIcon />
-      </Button>
-      <Button size="icon-sm" variant="secondary" className="rounded-full" aria-label="Stop">
-        <StopIcon className="size-5" />
-      </Button>
+      {/* The composer's own Send and Stop, as the card draws them. */}
+      <SendButton turn="idle" hasDraft sendMode="send" modifierHeld={false} onSend={() => {}} onStop={() => {}} />
+      <SendButton
+        turn="working"
+        hasDraft={false}
+        sendMode="queue"
+        modifierHeld={false}
+        onSend={() => {}}
+        onStop={() => {}}
+      />
       <Button size="icon-sm" variant="ghost" aria-label="Attach file">
         <PlusIcon />
       </Button>
