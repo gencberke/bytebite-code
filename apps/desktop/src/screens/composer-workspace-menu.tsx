@@ -62,26 +62,30 @@ export function ComposerWorkspaceMenu({
   const draftList = branchState.open === 'draft' ? branchState.list : undefined
   // Mapped once per read, not on every render of New session (a sidebar update re-renders it).
   const branchList = useMemo(() => branchListView(draftList), [draftList])
-  const git = useMemo((): GitCheckoutView => {
+  // Each list is mapped when its own read changes; picking a choice remaps neither.
+  const branches = useMemo(() => {
     const names = branchList.status === 'ready' ? branchList.branches.map((branch) => branch.name) : []
-    const listed =
+    return names.includes(current) || current === 'HEAD' ? names : [current, ...names]
+  }, [branchList, current])
+  const listed = useMemo(
+    () =>
       worktrees?.worktrees.map((worktree) => ({
         id: worktree.path,
         name: worktree.name,
         branch: worktree.branch ?? `detached at ${worktree.commit}`
-      })) ?? []
+      })) ?? [],
+    [worktrees]
+  )
+  const chosenPath = choice?.kind === 'existingWorktree' ? choice.path : undefined
+  const git = useMemo((): GitCheckoutView => {
     // The chosen worktree stays nameable before the list is read, or if it left the list.
-    const chosenPath = choice?.kind === 'existingWorktree' ? choice.path : undefined
-    const chosen =
-      chosenPath !== undefined && !listed.some((worktree) => worktree.id === chosenPath)
-        ? [{ id: chosenPath, name: folderName(chosenPath), branch: '' }]
-        : []
+    const unlisted = chosenPath !== undefined && !listed.some((worktree) => worktree.id === chosenPath)
     return {
       branch: current,
-      branches: names.includes(current) || current === 'HEAD' ? names : [current, ...names],
-      worktrees: [...chosen, ...listed]
+      branches,
+      worktrees: unlisted ? [{ id: chosenPath, name: folderName(chosenPath), branch: '' }, ...listed] : listed
     }
-  }, [branchList, worktrees, current, choice])
+  }, [current, branches, listed, chosenPath])
   const pending = branchState.draftChoice
   return (
     <>
