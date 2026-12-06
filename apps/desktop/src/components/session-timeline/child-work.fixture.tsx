@@ -11,7 +11,7 @@ import type { PanelTabView } from '@/components/side-panel/panel-tabs-view'
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
-import { ChildWorkPanel } from './child-work-panel'
+import { ChildWorkPanel, SubagentsPanel, type SubagentListEntry } from './child-work-panel'
 import { ChildWorkEndLine, ChildWorkGroup, ChildWorkMessage, ChildWorkRow } from './child-work-row'
 import {
   childApproval,
@@ -48,20 +48,19 @@ function Labeled({ name, children }: { name: string; children: ReactNode }) {
   )
 }
 
-/** Realistic split frame: chat conversation on the left, right side panel on the right. */
+/** Realistic split frame: chat conversation on the left, right side panel with one `Subagents` tab on the right. */
 function SplitSessionFrame({
   chat,
-  tabTitle,
   panel
 }: {
   chat: ReactNode
-  tabTitle: string
+  tabTitle?: string
   panel: ReactNode
 }) {
   const tabs: PanelTabView[] = [
     { id: 'changes', kind: 'changes', title: 'Changes', files: 3 },
     { id: 'files', kind: 'files', title: 'Files' },
-    { id: 'subagent', kind: 'subagent', title: tabTitle }
+    { id: 'subagents', kind: 'subagent', title: 'Subagents' }
   ]
   return (
     <div className="flex h-128 w-full max-w-5xl gap-2 rounded-xl bg-sidebar p-2">
@@ -71,7 +70,7 @@ function SplitSessionFrame({
       <div className="flex w-96 shrink-0 flex-col overflow-hidden rounded-xl bg-panel text-foreground">
         <PanelTabs
           tabs={tabs}
-          currentId="subagent"
+          currentId="subagents"
           onSelect={noop}
           onCloseTab={noop}
           onNewTab={noop}
@@ -142,7 +141,7 @@ export const splitPanelRunning = defineFixture({
         />
       }
       panel={
-        <ChildWorkPanel child={childWork.exploreRunning} activity={exploreRunningActivity} onStop={noop} />
+        <ChildWorkPanel child={childWork.exploreRunning} activity={exploreRunningActivity} onStop={noop} onBack={noop} />
       }
     />
   )
@@ -162,7 +161,7 @@ export const splitPanelSettled = defineFixture({
           defaultExpanded
         />
       }
-      panel={<ChildWorkPanel child={childWork.pingCompleted} activity={pingDoneActivity} />}
+      panel={<ChildWorkPanel child={childWork.pingCompleted} activity={pingDoneActivity} onBack={noop} />}
     />
   )
 })
@@ -212,13 +211,16 @@ export const splitPanelUnreported = defineFixture({
   )
 })
 
-/** Interactive split view: click any subagent row in the group to switch the right side panel tab. */
-function InteractiveGroupSplit() {
-  const [selectedId, setSelectedId] = useState(severalLive[0]!.id)
-  const selected = severalLive.find((child) => child.id === selectedId) ?? severalLive[0]!
+/** Interactive split view: `Subagents` tab list (`Active · 2` / `Done · 1`), clicking any row drills into detail with `←` back. */
+function InteractiveGroupSplit({ initialSelectedId }: { initialSelectedId?: string }) {
+  const [selectedId, setSelectedId] = useState<string | undefined>(initialSelectedId)
+  const entries: SubagentListEntry[] = severalLive.map((child) => ({
+    child,
+    activity: child.state === 'running' ? pingRunningActivity : exploreDoneActivity,
+    onStop: child.state === 'running' ? noop : undefined
+  }))
   return (
     <SplitSessionFrame
-      tabTitle={selected.title}
       chat={
         <div className="flex flex-col gap-6">
           <SessionTurn
@@ -234,34 +236,52 @@ function InteractiveGroupSplit() {
               />
             }
           />
-          <SessionTurn
-            user={<UserMessage message={parentPrompts.several} />}
-            bar={parentBars.severalSettled}
-            work={
-              <ChildWorkGroup
-                items={severalSettled.map((child) => ({
-                  child,
-                  onSelect: noop
-                }))}
-              />
-            }
-            defaultExpanded
-          />
         </div>
       }
       panel={
-        <ChildWorkPanel
-          child={selected}
-          activity={selected.state === 'running' ? pingRunningActivity : exploreDoneActivity}
-          onStop={selected.state === 'running' ? noop : undefined}
+        <SubagentsPanel
+          entries={entries}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          onBack={() => setSelectedId(undefined)}
         />
       }
     />
   )
 }
 
-export const severalChildren = defineFixture({
+/** Right panel `Subagents` tab showing `Active · 2` and `Done · 1` list alongside the chat Turn. */
+export const subagentsTabList = defineFixture({
   render: () => <InteractiveGroupSplit />
+})
+
+/** Right panel `Subagents` tab showing `Active · 0` ("No active subagents") and `Done · 3`. */
+export const subagentsTabAllDone = defineFixture({
+  render: () => (
+    <SplitSessionFrame
+      chat={
+        <SessionTurn
+          user={<UserMessage message={parentPrompts.several} />}
+          bar={parentBars.severalSettled}
+          work={<ChildWorkGroup items={severalSettled.map((child) => ({ child, onSelect: noop }))} defaultExpanded />}
+          answer={<AssistantMessage message={parentAnswers.several} />}
+          defaultExpanded
+        />
+      }
+      panel={
+        <SubagentsPanel
+          entries={severalSettled.map((child) => ({ child, activity: exploreDoneActivity }))}
+          onSelect={noop}
+          onBack={noop}
+        />
+      }
+    />
+  )
+})
+
+/** Drilled into a subagent from the group: `←` returns to the `Active` / `Done` list. */
+export const severalChildren = defineFixture({
+  render: () => <InteractiveGroupSplit initialSelectedId={severalLive[0]!.id} />
 })
 
 /** Waiting for approval: compact row with orange dot + shared approval card naming the child. */

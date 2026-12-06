@@ -231,11 +231,15 @@ side-panel detail tab), with view, wording, samples and fixture
 [GEN-308](https://linear.app/gencberke/issue/GEN-308)). The approved style guide
 governs appearance; the owner settled the flow on 2026-12-06:
 
-- **Compact timeline row, detail in the right side panel:** In the parent Turn,
-  a subagent appears as one quiet row (like a tool call showing the agent was
-  launched). It does not expand inline with brief, work, or result in the chat
-  timeline; clicking the row opens its detail as a tab in the right side panel
-  (`PanelTabs`, alongside Changes and Files).
+- **Compact timeline row, dedicated `Subagents` tab in the right side panel:**
+  In the parent Turn, a subagent appears as one quiet row (like a tool call
+  showing the agent was launched). It does not expand inline with brief, work,
+  or result in the chat timeline. The right side panel (`PanelTabs`, alongside
+  Changes and Files) has a single **`Subagents`** tab showing an `Active · N` /
+  `Done · N` list; clicking any row in the chat Turn or in that list drills
+  into that subagent's detail view with a `←` back button to return to the
+  list. The Session popover also shows a `Subagents` entry with live counts
+  that opens the `Subagents` tab.
 - **Always presented as subagent work:** Even when a provider or backend tracks
   a long-running/detached subagent as a background task, the UI presents it as
   subagent work (never as a generic background task).
