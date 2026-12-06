@@ -33,6 +33,8 @@ function tabFromSetting(value: unknown): SidePanelTab | undefined {
   const { kind, path } = tab
   if (kind === 'new') return newPanelTab
   if (kind === 'changes' || kind === 'files') return { id: kind, kind }
+  // The Subagents tab reopens on its list; the child it showed is this run's.
+  if (kind === 'subagents') return { id: kind, kind }
   if (
     kind !== 'file' ||
     typeof path !== 'string' ||

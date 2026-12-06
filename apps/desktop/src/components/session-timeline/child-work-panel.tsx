@@ -9,6 +9,8 @@ import { childWorkSettled, childWorkShowsElapsed, childWorkVisualState, childWor
 
 export type SubagentListEntry = {
   child: ChildWorkView
+  /** A running child's ticking clock, in place of `elapsedLabel`. */
+  elapsed?: ReactNode
   /** Live activity (tool calls, messages, awaiting requests) shown when opened in detail view. */
   activity?: ReactNode
   /** A delegated child's provider mark (GEN-69). */
@@ -17,23 +19,14 @@ export type SubagentListEntry = {
   onOpenSession?: () => void
 }
 
-function SubagentListRow({
-  entry,
-  onOpen
-}: {
-  entry: SubagentListEntry
-  onOpen: () => void
-}) {
+function SubagentListRow({ entry, onOpen }: { entry: SubagentListEntry; onOpen: () => void }) {
   const { child } = entry
   const visual = childWorkVisualState(child.state)
   return (
-    <RowButton
-      onClick={onOpen}
-      className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left"
-    >
+    <RowButton onClick={onOpen} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left">
       <ChildWorkMark state={visual} providerMark={entry.providerMark} className="text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate text-sm text-foreground">{child.title}</span>
-      <ChildWorkMeta child={child} className="text-muted-foreground" />
+      <ChildWorkMeta child={child} elapsed={entry.elapsed} className="text-muted-foreground" />
     </RowButton>
   )
 }
@@ -60,6 +53,7 @@ export function SubagentsPanel({
     return (
       <ChildWorkPanel
         child={selected.child}
+        elapsed={selected.elapsed}
         activity={selected.activity}
         providerMark={selected.providerMark}
         onStop={selected.onStop}
@@ -107,6 +101,7 @@ export function SubagentsPanel({
  */
 export function ChildWorkPanel({
   child,
+  elapsed,
   activity,
   providerMark,
   onStop,
@@ -114,6 +109,8 @@ export function ChildWorkPanel({
   onBack
 }: {
   child: ChildWorkView
+  /** A running child's ticking clock, in place of `elapsedLabel`. */
+  elapsed?: ReactNode
   /** The child's own Items (tool runs, messages, awaiting requests, nested subagents). */
   activity?: ReactNode
   /** A delegated child's provider mark (GEN-69). */
@@ -149,8 +146,8 @@ export function ChildWorkPanel({
         <div className="flex shrink-0 items-center gap-2">
           {child.usageLabel ? (
             <span className="truncate text-xs text-muted-foreground tabular-nums">{child.usageLabel}</span>
-          ) : child.elapsedLabel && childWorkShowsElapsed(child.state) ? (
-            <span className="text-xs text-muted-foreground tabular-nums">{child.elapsedLabel}</span>
+          ) : childWorkShowsElapsed(child.state) && (elapsed ?? child.elapsedLabel) ? (
+            <span className="text-xs text-muted-foreground tabular-nums">{elapsed ?? child.elapsedLabel}</span>
           ) : null}
           {onOpenSession ? (
             <Button variant="outline" size="xs" onClick={onOpenSession}>
@@ -166,7 +163,8 @@ export function ChildWorkPanel({
           ) : null}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+      {/* The child's own work reads page by page as the reader scrolls, as a Turn's does. */}
+      <div data-slot="history-scroll" className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
         <ChildWorkDetails child={child} activity={activity} />
       </div>
     </div>

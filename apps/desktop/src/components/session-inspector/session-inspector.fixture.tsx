@@ -14,7 +14,8 @@ import {
   noTasksInspector,
   severalTasksInspector,
   stopUnconfirmedInspector,
-  stoppingInspector
+  stoppingInspector,
+  subagentsInspector
 } from './session-inspector-samples'
 import type { SessionInspectorView } from './session-inspector-view'
 
@@ -36,6 +37,7 @@ const fixture = (view: SessionInspectorView, open = true) =>
         <SessionInspector
           view={view}
           onOpenChanges={ignore}
+          onOpenSubagents={ignore}
           onShowTask={ignore}
           onStopTask={ignore}
           defaultOpen={open}
@@ -56,6 +58,8 @@ export const tasksEnded = fixture(endedOnlyInspector)
 export const noTasks = fixture(noTasksInspector)
 export const noGit = fixture(noGitInspector)
 export const contextUnknown = fixture(contextUnknownInspector)
+/** The provider's own subagents next to Changes, with how many still run; never background tasks. */
+export const subagents = fixture(subagentsInspector)
 /** Closed with a task running: the trigger carries the ring and the count. */
 export const closed = fixture(inspector, false)
 /** Closed with nothing running: the plain trigger. */

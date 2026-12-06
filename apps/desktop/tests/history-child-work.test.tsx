@@ -1,40 +1,122 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
-import { setImmediate } from 'node:timers/promises'
+import { registerHooks } from 'node:module'
+import test, { type TestContext } from 'node:test'
 import { JSDOM } from 'jsdom'
+import React from 'react'
+import type { SessionController } from '../src/app/session-controller'
+import type { QuestionRequest } from '../src/app-source/conversation-source'
 import type {
   ApprovalRequest,
+  BackgroundTask,
   HistoryItem,
-  HistoryPage,
   HistoryTextValue,
+  SessionControl,
+  SessionSummary,
+  Snapshot,
   Subagent,
   TurnOverview
 } from '../src/generated/contracts'
-import type { HistoryReader } from '../src/app-source/history-reader'
 
 /**
- * A provider's own subagents in the parent's Turn (GEN-68): each is one line where it was
- * launched, children launched together share a header, and a child's own Items are its activity
- * under its line, never rows of the parent's work.
+ * A provider's own subagents through the real app (GEN-308): each child is one compact line in
+ * the Turn that launched it, its own work is read by the child in the side panel's Subagents tab,
+ * the Session popover counts them, and the provider task that carries one is never a background
+ * task.
  */
 
-const text = (id: string, preview: string): HistoryTextValue => ({
-  preview,
-  complete: true,
-  byteLength: String(preview.length),
-  textRef: { id, revision: '1' }
+const harnessUrl = new URL('../../../tests/app/scripted-engine-connection.ts', import.meta.url).href
+type CallArgs = { sessionId?: string; taskId?: string; childItemId?: string }
+type Engine = {
+  snapshot: Snapshot
+  addSession(
+    id: string,
+    options: { summary: Partial<SessionSummary>; turns?: number; status?: TurnOverview['status'] }
+  ): SessionSummary
+  latestTurn(id: string): TurnOverview | null
+  changeTurn(turn: TurnOverview): void
+  items: Map<string, HistoryItem[]>
+  handlers: Map<string, (args: CallArgs) => unknown>
+  calls: { name: string; args: CallArgs }[]
+}
+type Harness = {
+  ScriptedEngine: new (snapshot: Partial<Snapshot>) => Engine
+  openRealController(engine: Engine): Promise<{ controller: SessionController; close(): void }>
+  settle(): Promise<void>
+  historyItem(id: string, turnId: string, itemId: string, position: number, patch: Partial<HistoryItem>): HistoryItem
+  textValue(id: string, preview: string): HistoryTextValue
+}
+
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith('.svg')) return { format: 'module', source: 'export default ""', shortCircuit: true }
+    return nextLoad(url, context)
+  }
 })
 
-function row(position: number, fields: Partial<HistoryItem> & Pick<HistoryItem, 'id' | 'kind'>): HistoryItem {
+async function renderApp(t: TestContext) {
+  const { window } = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
+  window.HTMLElement.prototype.scrollTo = () => {}
+  window.HTMLElement.prototype.scrollIntoView = () => {}
+  window.matchMedia = (media) => ({
+    matches: false,
+    media,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => true
+  })
+  const globals = {
+    window,
+    document: window.document,
+    navigator: window.navigator,
+    HTMLElement: window.HTMLElement,
+    HTMLButtonElement: window.HTMLButtonElement,
+    HTMLInputElement: window.HTMLInputElement,
+    HTMLTextAreaElement: window.HTMLTextAreaElement,
+    KeyboardEvent: window.KeyboardEvent,
+    Element: window.Element,
+    Node: window.Node,
+    NodeFilter: window.NodeFilter,
+    DOMRect: window.DOMRect,
+    customElements: window.customElements,
+    MutationObserver: window.MutationObserver,
+    CustomEvent: window.CustomEvent,
+    getComputedStyle: window.getComputedStyle.bind(window),
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+    CSS: { escape: (value: string) => value.replaceAll('"', '\\"') },
+    IS_REACT_ACT_ENVIRONMENT: true
+  }
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of Object.entries(globals)) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  const { act } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const container = window.document.getElementById('root')!
+  const root = createRoot(container)
+  t.after(async () => {
+    await act(async () => root.unmount())
+    window.close()
+    for (const [name, original] of previous) {
+      if (original) Object.defineProperty(globalThis, name, original)
+      else Reflect.deleteProperty(globalThis, name)
+    }
+  })
   return {
-    sessionId: 'session',
-    turnId: 'turn',
-    position,
-    completed: true,
-    createdAtMs: position,
-    text: text(`${fields.id}:text`, ''),
-    work: null,
-    ...fields
+    document: window.document,
+    container,
+    act,
+    render: (body: React.ReactNode) => act(async () => root.render(<TooltipProvider>{body}</TooltipProvider>))
   }
 }
 
@@ -45,173 +127,189 @@ const subagent = (fields: Partial<Subagent> & Pick<Subagent, 'title' | 'state'>)
   ...fields
 })
 
-const entries: HistoryItem[] = [
-  row(0, { id: 'user', kind: 'userMessage', text: text('user:text', 'Look into the reader') }),
-  row(1, {
-    id: 'ping',
-    kind: 'subagent',
-    completed: false,
-    subagent: subagent({ title: 'Ping', role: 'Explore', state: 'running', progress: 'Reading reader.rs' })
-  }),
-  row(2, {
-    id: 'pong',
-    kind: 'subagent',
-    subagent: subagent({ title: 'Pong', state: 'failed', failure: 'Pong crashed.', endedAtMs: 4000 })
-  }),
-  row(3, {
-    id: 'ping-read',
-    kind: 'tool',
-    childItemId: 'ping',
-    work: {
-      title: text('ping-read:title', 'Read reader.rs'),
-      status: 'succeeded',
-      output: text('ping-read:output', ''),
-      outputDroppedBytes: 0,
-      changeCount: 0
-    }
-  }),
-  row(4, {
-    id: 'ping-text',
-    kind: 'assistantMessage',
-    childItemId: 'ping',
-    text: text('ping-text:text', 'The reader stops at line 88.')
-  })
-]
-
-async function openTurn(waiting: Map<string, 'approval' | 'answer'>, onSelectChild?: (id: string) => void) {
-  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
-  const window = dom.window
-  class ResizeObserverStub {
-    observe() {}
-    disconnect() {}
-  }
-  window.HTMLElement.prototype.scrollTo = function () {}
-  for (const [name, value] of new Map<string, unknown>([
-    ['window', window],
-    ['document', window.document],
-    ['navigator', window.navigator],
-    ['HTMLElement', window.HTMLElement],
-    ['DOMRect', window.DOMRect],
-    ['customElements', window.customElements],
-    ['MutationObserver', window.MutationObserver],
-    ['getComputedStyle', window.getComputedStyle.bind(window)],
-    ['ResizeObserver', ResizeObserverStub],
-    ['IS_REACT_ACT_ENVIRONMENT', true]
-  ]))
-    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
-
-  const React = await import('react')
-  const { createRoot } = await import('react-dom/client')
-  const { SessionView } = await import('../src/components/session-view/session-view')
-  const { HistoryWork } = await import('../src/screens/history-work')
-  const { ChildWorkContext } = await import('../src/screens/child-work-mapping')
-  const { SessionHistoryState } = await import('../src/app/session-history-state')
-  const { HistoryCacheBudget, HistoryReadPool } = await import('../src/app/history-cache-budget')
-
-  const page: HistoryPage<HistoryItem> = {
-    epoch: 'epoch',
-    sequence: 1,
-    sessionId: 'session',
-    parentId: 'turn',
-    collectionRevision: null,
-    entries,
-    beforeCursor: 'before:0',
-    afterCursor: `after:${entries.length}`,
-    hasOlder: false,
-    hasNewer: false
-  }
-  const reader = {
-    async items() {
-      await setImmediate()
-      return page
-    }
-  } as unknown as HistoryReader
-  const history = new SessionHistoryState(
-    reader,
-    'epoch',
-    'session',
-    new HistoryCacheBudget(),
-    new HistoryReadPool(),
-    () => {},
-    () => {},
-    () => {}
-  )
-  const turn = {
-    id: 'turn',
-    sessionId: 'session',
-    position: 0,
+test('a subagent is one line in its Turn and opens its own work in the Subagents tab', async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem, textValue } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({ backgroundTaskSessions: ['reader'] })
+  const session = engine.addSession('reader', {
     status: 'working',
-    finalAssistantMessage: null
-  } as unknown as TurnOverview
-  const container = window.document.getElementById('root')!
-  const root = createRoot(container)
-  await React.act(async () => {
-    root.render(
-      <ChildWorkContext.Provider value={{ waiting, providerName: 'Claude Code', onSelectChild }}>
-        <SessionView
-          composer={null}
-          timeline={
-            <div data-turn-id="turn">
-              <HistoryWork history={history} turn={turn} active />
-            </div>
-          }
-        />
-      </ChildWorkContext.Provider>
-    )
+    summary: { workspace: '/projects/reader', provider: 'Claude' }
   })
-  for (let round = 0; round < 20; round++)
-    await React.act(async () => {
-      await setImmediate()
-    })
-  return {
-    container,
-    async click(element: Element) {
-      await React.act(async () => {
-        ;(element as HTMLElement).click()
-        await setImmediate()
-      })
-    },
-    unmount: () => React.act(async () => root.unmount())
-  }
-}
-
-test("children launched together share one header, stay compact inline, and select into the side panel", async () => {
-  const selected: string[] = []
-  const view = await openTurn(new Map([['ping', 'approval']]), (id) => selected.push(id))
-  const { container } = view
-  const group = container.querySelector('[data-slot="child-work-group"]')
-  assert.ok(group, 'two adjacent children are one group')
-  assert.match(group.textContent ?? '', /2 subagents/)
-  assert.match(group.textContent ?? '', /1 awaiting approval/, 'a child with a pending Request waits')
-  assert.equal(container.querySelectorAll('[data-slot="child-work-row"]').length, 2)
-  assert.equal(
-    container.querySelector('[data-slot="tool-run"]'),
-    null,
-    "a child's tool call is not a row of the parent's work"
-  )
-  assert.doesNotMatch(container.textContent ?? '', /line 88/, "a child's text never joins the parent's work")
-
-  const ping = container.querySelector('[data-child-id="ping"]')!
-  assert.match(ping.textContent ?? '', /awaiting approval/)
-  assert.equal(ping.querySelector('button[aria-expanded]'), null, 'compact row never expands inline (GEN-308)')
-  await view.click(ping.querySelector('button')!)
-  assert.deepEqual(selected, ['ping'], 'clicking a subagent row selects it for the right side panel')
-  assert.doesNotMatch(ping.textContent ?? '', /line 88/, 'clicking does not expand brief/activity inline')
-  const pong = container.querySelector('[data-child-id="pong"]')!
-  assert.match(pong.textContent ?? '', /failed/)
-  await view.unmount()
-})
-
-test("a child's Request card names the child", async () => {
-  const { approvalView, awaitingTitle } = await import('../src/screens/request-mapping')
-  const request = {
+  const turn = engine.latestTurn(session.id)!
+  const item = (id: string, position: number, patch: Partial<HistoryItem>) =>
+    historyItem(session.id, turn.id, id, position, patch)
+  engine.items.set(turn.id, [
+    item('ping', 1, {
+      kind: 'subagent',
+      completed: false,
+      subagent: subagent({ title: 'Ping', role: 'Explore', state: 'running', background: true })
+    }),
+    item('pong', 2, {
+      kind: 'subagent',
+      subagent: subagent({ title: 'Pong', state: 'failed', failure: 'Pong crashed.', endedAtMs: Date.now() - 4000 })
+    }),
+    item('ping-read', 3, {
+      kind: 'tool',
+      childItemId: 'ping',
+      work: {
+        title: textValue('ping-read:title', 'Read reader.rs'),
+        status: 'succeeded',
+        output: textValue('ping-read:output', ''),
+        outputDroppedBytes: 0,
+        changeCount: 0
+      }
+    }),
+    item('ping-text', 4, { childItemId: 'ping', text: textValue('ping-text:text', 'The reader stops at line 88.') })
+  ])
+  const approval: ApprovalRequest = {
+    question: null,
+    id: 'child-approval',
+    turnId: turn.id,
+    providerReference: 'request-1',
+    itemId: null,
     title: 'Run this command?',
     subject: 'cargo test',
+    isCommand: true,
+    reason: '',
+    scope: '',
+    details: '',
+    options: [{ id: 'allow', label: 'Allow', detail: '' }],
+    status: 'pending',
+    selectedOption: null,
+    responseSubmitted: false,
+    uncertain: false,
     childItemId: 'ping',
     childTitle: 'Ping'
-  } as unknown as ApprovalRequest
-  assert.equal(approvalView({ ...request, options: [] } as ApprovalRequest).title, 'Ping: Run this command?')
-  assert.equal(awaitingTitle(request), 'Ping: Run this command? cargo test')
-  const parent = { ...request, childItemId: undefined, childTitle: undefined } as ApprovalRequest
-  assert.equal(awaitingTitle(parent), 'Run this command? cargo test')
+  }
+  engine.handlers.set(
+    'read_session_control',
+    ({ sessionId }) =>
+      ({
+        epoch: engine.snapshot.epoch,
+        sequence: engine.snapshot.sequence,
+        sessionId: sessionId!,
+        summary: engine.snapshot.sessions.find((row) => row.id === sessionId)!,
+        latestTurn: engine.latestTurn(sessionId!),
+        runtimePresent: true,
+        pendingRequests: sessionId === session.id ? [approval] : []
+      }) satisfies SessionControl
+  )
+  // Claude carries a background child as an agent task; it is the child, never a task of its own.
+  const carrier: BackgroundTask = {
+    id: 'carrier',
+    turnId: turn.id,
+    itemId: 'ping',
+    kind: 'agent',
+    label: 'Ping',
+    startedAtMs: Date.now() - 64_000,
+    state: { kind: 'running' },
+    outputRevision: 'running',
+    outputWhileRunning: false
+  }
+  engine.handlers.set('read_background_tasks', ({ sessionId }) => ({
+    epoch: engine.snapshot.epoch,
+    sequence: engine.snapshot.sequence,
+    sessionId,
+    tasks: sessionId === session.id ? [carrier] : []
+  }))
+
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(session.id)
+    await settle()
+  })
+  const click = (target: Element) =>
+    ui.act(async () => {
+      ;(target as HTMLElement).click()
+      await settle()
+    })
+  const turnElement = () => ui.container.querySelector(`[data-turn-id="${turn.id}"]`)!
+  const row = (id: string) => turnElement().querySelector(`[data-slot="child-work-row"][data-child-id="${id}"]`)!
+
+  const group = turnElement().querySelector('[data-slot="child-work-group"]')!
+  assert.ok(group, 'children launched together share one header')
+  assert.match(group.textContent!, /2 subagents/)
+  assert.match(group.textContent!, /1 awaiting approval/, 'a child with a pending Request waits')
+  assert.match(row('ping').textContent!, /awaiting approval/)
+  assert.match(row('pong').textContent!, /failed/)
+  assert.equal(row('ping').querySelector('[aria-expanded]'), null, 'a line never opens in place')
+  assert.doesNotMatch(turnElement().textContent!, /line 88|Read reader/, "a child's work is not the parent's")
+  assert.equal(turnElement().querySelector('[data-background-task-id]'), null, 'the carrier task is no task row')
+  assert.match(ui.container.textContent!, /Ping: Run this command\? cargo test/, "the child's Request names the child")
+  const activityReads = () => engine.calls.filter(({ name }) => name === 'read_subagent_activity')
+  assert.equal(activityReads().length, 0, 'no child work is read until a child opens')
+
+  await click(row('ping').querySelector('button')!)
+  const panel = () => ui.container.querySelector('[data-slot="side-panel"]')!
+  assert.ok(panel(), 'the line opens the side panel')
+  assert.match(panel().textContent!, /Subagents/, 'in its Subagents tab')
+  const detail = panel().querySelector('[data-slot="child-work-panel"][data-child-id="ping"]')!
+  assert.ok(detail, "on that child's detail")
+  assert.deepEqual(
+    activityReads().map(({ args }) => args.childItemId),
+    ['ping'],
+    "the child's own work is read by the child"
+  )
+  assert.match(detail.textContent!, /The reader stops at line 88\./)
+  assert.match(detail.textContent!, /Stop/, 'the carrier task stops the child')
+  assert.ok(row('ping').querySelector('[data-current]'), 'its line reads as the one open')
+
+  await click(detail.querySelector('button[aria-label="Back to subagents"]')!)
+  const list = panel().querySelector('[data-slot="subagents-panel"]')!
+  assert.match(list.textContent!, /Active · 1/)
+  assert.match(list.textContent!, /Done · 1/)
+  assert.equal(row('ping').querySelector('[data-current]'), null)
+  const pong = [...list.querySelectorAll('button')].find((button) => /Pong/.test(button.textContent!))!
+  await click(pong)
+  assert.match(panel().textContent!, /Pong crashed\./, 'a list row drills into its detail')
+
+  await click(ui.container.querySelector('button[aria-label^="Session details"]')!)
+  const inspector = ui.document.querySelector('[role="dialog"][aria-label="Session details"]')!
+  assert.doesNotMatch(inspector.textContent!, /Background tasks/, 'the carrier task is not a background task')
+  const counts = inspector.querySelector('button[aria-label="Open Subagents, 1 active · 1 done"]')!
+  assert.ok(counts, 'the popover counts the subagents next to Changes')
+  await click(counts)
+  assert.ok(panel().querySelector('[data-slot="subagents-panel"]'), 'and opens their list')
+
+  await ui.act(async () => {
+    engine.changeTurn({ ...engine.latestTurn(session.id)!, status: 'completed', settledAtMs: Date.now() })
+    await settle()
+  })
+  const kept = turnElement().querySelectorAll('[data-slot="child-work-row"][data-child-id="ping"]')
+  assert.equal(kept.length, 1, 'a child still running after its Turn shows once')
+  assert.equal(kept[0]!.closest('[data-slot="turn-work"]'), null, 'below the folded work')
+  assert.equal(ui.container.querySelector('[data-background-task-id]'), null, 'and never as a background task')
+})
+
+test("a child's question names the child on its card and its line", async () => {
+  const { awaitingQuestionTitle, questionCardQuestions } = await import('../src/screens/request-mapping')
+  const question = {
+    id: 'q',
+    sessionId: 'session',
+    turnId: 'turn',
+    questions: [
+      {
+        id: 'one',
+        prompt: 'Include test helpers?',
+        options: [],
+        multiSelect: false,
+        allowFreeText: true,
+        optional: false
+      }
+    ],
+    answers: [],
+    status: 'pending',
+    submitting: false,
+    uncertain: false,
+    canCancel: false,
+    childTitle: 'Explore'
+  } satisfies QuestionRequest
+  assert.equal(questionCardQuestions(question)[0]!.header, 'Explore')
+  assert.equal(awaitingQuestionTitle(question, 'Question'), 'Explore: Include test helpers?')
+  const parent = { ...question, childTitle: undefined }
+  assert.equal(questionCardQuestions(parent)[0]!.header, undefined)
+  assert.equal(awaitingQuestionTitle(parent, 'Question'), 'Include test helpers?')
 })

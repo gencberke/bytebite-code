@@ -19,11 +19,11 @@ export type ChildWorkView = {
   state: ChildWorkState
   /** What the child waits on while `waiting`. */
   waitingFor?: 'approval' | 'answer'
-  /** It outlived the Turn that launched it and runs as a background task, with Stop. */
+  /** It outlived the Turn that launched it, or its provider launched it in the background; still a subagent. */
   background?: boolean
-  /** A Stop was sent; `unconfirmed` once the provider has not confirmed it in time (as a background task). */
+  /** A Stop was sent; `unconfirmed` once the provider has not confirmed it in time. */
   stop?: 'sent' | 'unconfirmed'
-  /** Why an `unknown` child has no end: the app restarted, or its provider process ended. */
+  /** Why an `unknown` child has no end: the app restarted, its provider process ended, or its Turn did. */
   lostAt?: 'restart' | 'process' | 'turn'
   /** Running: time since it started, ticking ("1m 4s"). Settled: how long it ran. */
   elapsedLabel?: string

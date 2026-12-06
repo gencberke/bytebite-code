@@ -284,10 +284,34 @@ export class ScriptedHistoryReader implements HistoryReader {
   items(sessionId: string, turnId: string, collection: HistoryItemCollection, window: HistoryWindow) {
     return this.serve('items', [sessionId, turnId, collection, window], () => {
       this.turnOf(sessionId, turnId)
+      // A subagent's own Items are read by the child, as the host reads them.
       const items = (this.history.items.get(turnId) ?? []).filter(
-        (item) => collection === 'all' || item.kind === (collection === 'notices' ? 'notice' : 'plan')
+        (item) =>
+          !item.childItemId && (collection === 'all' || item.kind === (collection === 'notices' ? 'notice' : 'plan'))
       )
       return this.page(sessionId, turnId, null, items, window, 100)
+    })
+  }
+
+  subagents(sessionId: string, window: HistoryWindow) {
+    return this.serve('subagents', [sessionId, window], () => {
+      this.turnsOf(sessionId)
+      const children = [...this.history.items.values()]
+        .flat()
+        .filter((item) => item.sessionId === sessionId && item.kind === 'subagent')
+        .sort((a, b) => a.position - b.position)
+      return this.page(sessionId, sessionId, null, children, window, 100)
+    })
+  }
+
+  subagentActivity(sessionId: string, childItemId: string, window: HistoryWindow) {
+    return this.serve('subagentActivity', [sessionId, childItemId, window], () => {
+      this.item(childItemId)
+      const activity = [...this.history.items.values()]
+        .flat()
+        .filter((item) => item.sessionId === sessionId && item.childItemId === childItemId)
+        .sort((a, b) => a.position - b.position)
+      return this.page(sessionId, childItemId, null, activity, window, 100)
     })
   }
 

@@ -6,6 +6,7 @@ export const noGitSummary = 'No Git'
 export const changesUnavailableSummary = 'Changes unavailable'
 export const changesLoadingSummary = 'Loading changes…'
 export const newTabTitle = 'New tab'
+export const subagentsTitle = 'Subagents'
 
 export function changedFilesSummary(files: number) {
   return files === 0 ? 'No changes' : files === 1 ? '1 file' : `${files} files`

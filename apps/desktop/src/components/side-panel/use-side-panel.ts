@@ -9,6 +9,7 @@ import {
   showFileTab,
   showNewPanelTab,
   showPanelTool,
+  showSubagentTab,
   sidePanelOf,
   toggleSidePanel,
   togglePanelTool,
@@ -66,6 +67,10 @@ export function useSidePanel(
   )
   const showTool = useCallback((tool: PanelTool) => act((current, id) => showPanelTool(current, id, tool)), [act])
   const toggleTool = useCallback((tool: PanelTool) => act((current, id) => togglePanelTool(current, id, tool)), [act])
+  const showSubagent = useCallback(
+    (childId?: string) => act((current, id) => showSubagentTab(current, id, childId)),
+    [act]
+  )
   const showFile = useCallback(
     (target: FileTabTarget) => {
       const { sessionId: id, store: currentStore, local: currentLocal } = latest.current
@@ -92,6 +97,7 @@ export function useSidePanel(
     moveTab,
     showTool,
     toggleTool,
+    showSubagent,
     showFile
   }
 }

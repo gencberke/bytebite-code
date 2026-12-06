@@ -1,20 +1,27 @@
-import { createContext } from 'react'
+import { createContext, type ReactNode } from 'react'
 import type { ChildWorkView } from '@/components/session-timeline/child-work-view'
 import type { ApprovalRequest, BackgroundTask, HistoryItem } from '@/generated/contracts'
 import { elapsedLabel } from './background-task-mapping'
 
-/** What the open Session tells its children's lines: the Requests they wait on and its provider. */
-export type ChildWorkContextValue = {
+/**
+ * What the open Session tells its subagent lines (GEN-308): the Requests they wait on, their
+ * provider, which child the side panel shows, and how to open one there. The value changes only
+ * when one of those does, never with the clock.
+ */
+export type SubagentNavigationValue = {
   /** A child's `subagent` Item id to what it waits for: a pending approval or question. */
   waiting: ReadonlyMap<string, 'approval' | 'answer'>
-  providerName: string
-  /** Subagent currently open in the right side panel (GEN-308). */
+  /** The Session's provider, as the engine names it ("Claude"): its children run on it. */
+  provider: string
+  /** That provider's harness mark, which each line's state badge sits on. */
+  providerMark?: ReactNode
+  /** The child the Subagents tab shows, when it is open on one. */
   selectedChildId?: string
-  /** Opens or focuses a subagent's detail tab in the right side panel (GEN-308). */
-  onSelectChild?: (childItemId: string) => void
+  /** Opens the Subagents tab on a child, or on its list without one. */
+  open?: (childItemId?: string) => void
 }
 
-export const ChildWorkContext = createContext<ChildWorkContextValue>({ waiting: new Map(), providerName: '' })
+export const SubagentNavigation = createContext<SubagentNavigationValue>({ waiting: new Map(), provider: '' })
 
 /** The pending Requests by the child that asked them (GEN-68). One pass over the pending list. */
 export function childWaiting(requests: readonly ApprovalRequest[]): Map<string, 'approval' | 'answer'> {
@@ -28,17 +35,43 @@ export function childWaiting(requests: readonly ApprovalRequest[]): Map<string, 
   return waiting
 }
 
+/**
+ * `childWaiting` as a key that stays equal while what children wait on does, so an unrelated
+ * control update keeps the same map (`childWaitingOf`).
+ */
+export function childWaitingKey(requests: readonly ApprovalRequest[]) {
+  return JSON.stringify([...childWaiting(requests)])
+}
+export const childWaitingOf = (key: string): ReadonlyMap<string, 'approval' | 'answer'> => new Map(JSON.parse(key))
+
 const tokens = (count: number) => (count < 1000 ? `${count} tokens` : `${Math.round(count / 1000)}k tokens`)
 
-/** A provider's own subagent as its line in the parent's Turn; `undefined` for any other Item. */
+/** Whether a child still works: its clock ticks and it counts as active. */
+export const childRunning = (item: HistoryItem) => item.subagent?.state === 'running'
+
+/** The `Active · N` / `Done · N` counts of the Session's subagents. */
+export function subagentCounts(items: readonly HistoryItem[]) {
+  let active = 0
+  let done = 0
+  for (const item of items) {
+    if (!item.subagent) continue
+    if (childRunning(item)) active += 1
+    else done += 1
+  }
+  return { active, done }
+}
+
+/**
+ * A provider's own subagent as its line, its list row and its detail; `undefined` for any other
+ * Item. A running child's elapsed time is its clock's (`ChildElapsed`), not part of the view.
+ */
 export function childWorkView(
   item: HistoryItem,
   context: {
     waitingFor?: 'approval' | 'answer'
-    /** The background task it runs as once it outlived its Turn, for Stop. */
+    /** The provider task that carries it once it outlived its Turn, for Stop. */
     task?: BackgroundTask
     providerName: string
-    nowMs: number
   }
 ): ChildWorkView | undefined {
   const child = item.subagent
@@ -57,9 +90,9 @@ export function childWorkView(
     stop: taskState?.kind === 'stopping' ? (taskState.timedOut ? 'unconfirmed' : 'sent') : undefined,
     lostAt: child.lostAt,
     elapsedLabel:
-      state === 'ended' || state === 'unknown'
+      child.endedAtMs === undefined || state === 'ended' || state === 'unknown'
         ? undefined
-        : elapsedLabel(child.startedAtMs, child.endedAtMs ?? context.nowMs),
+        : elapsedLabel(child.startedAtMs, child.endedAtMs),
     progress: child.progress,
     brief: child.brief,
     result: child.result,

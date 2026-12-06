@@ -267,6 +267,12 @@ export function SessionScreen({ controller }: { controller: SessionController })
         : undefined,
     [savedSession, fileDestination, hasEditor, sidePanel.showFile, openInEditor]
   )
+  const subagentsTab = sidePanel.tabs.find((tab) => tab.kind === 'subagents')
+  // The child the Subagents tab shows while it is in front, so its line reads as selected.
+  const selectedSubagentId =
+    sidePanel.open && sidePanel.activeTabId === 'subagents' && subagentsTab?.kind === 'subagents'
+      ? subagentsTab.childId
+      : undefined
   const onOpenChanges = useMemo(
     () => (workspaceChanges ? () => sidePanel.showTool('changes') : undefined),
     [workspaceChanges, sidePanel.showTool]
@@ -336,6 +342,7 @@ export function SessionScreen({ controller }: { controller: SessionController })
                       })
                     }
                     onOpenChanges={onOpenChanges}
+                    onOpenSubagents={() => sidePanel.showSubagent()}
                   />
                 )
               }
@@ -345,7 +352,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
             />
           }
           rightPanel={
-            !sidePanel.open || !selected || !(workspaceChanges || workspaceFiles) ? undefined : (
+            !sidePanel.open ||
+            !selected ||
+            !(workspaceChanges || workspaceFiles || sidePanel.activeTabId === 'subagents') ? undefined : (
               <SidePanelPane controller={controller} selected={selected} sidePanel={sidePanel} />
             )
           }
@@ -435,6 +444,8 @@ export function SessionScreen({ controller }: { controller: SessionController })
                     notices={notices}
                     modelLabelFor={modelLabelFor}
                     onOpenChanges={onOpenChanges}
+                    onOpenSubagent={selected ? sidePanel.showSubagent : undefined}
+                    selectedSubagentId={selectedSubagentId}
                     savedMessageAttachments={inspection.savedMessageAttachments}
                     onInspect={inspection.inspect}
                     versionWarnings={versionWarnings}

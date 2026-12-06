@@ -540,10 +540,25 @@ export class ScriptedEngine implements EngineTransport {
           args.window.kind === 'before' || args.window.kind === 'after' ? 1 : 3
         )
       case 'read_turn_items': {
+        // A subagent's own Items are read by the child, as the host reads them (GEN-308).
         const items = (this.items.get(args.turnId) ?? []).filter(
-          (item) => args.collection === 'all' || item.kind === (args.collection === 'notices' ? 'notice' : 'plan')
+          (item) =>
+            !item.childItemId &&
+            (args.collection === 'all' || item.kind === (args.collection === 'notices' ? 'notice' : 'plan'))
         )
         return this.page(args.sessionId, args.turnId, items, args.window, 100)
+      }
+      case 'read_session_subagents': {
+        const children = [...this.items.values()]
+          .flat()
+          .filter((item) => item.sessionId === args.sessionId && item.kind === 'subagent')
+        return this.page(args.sessionId, args.sessionId, children, args.window, 100)
+      }
+      case 'read_subagent_activity': {
+        const activity = [...this.items.values()]
+          .flat()
+          .filter((item) => item.sessionId === args.sessionId && item.childItemId === args.childItemId)
+        return this.page(args.sessionId, args.childItemId as string, activity, args.window, 100)
       }
       case 'read_turn_requests':
         return this.page(args.sessionId, args.turnId, this.requests.get(args.turnId) ?? [], args.window, 100)
@@ -625,7 +640,10 @@ export class ScriptedEngine implements EngineTransport {
     } else if (command.kind === 'archiveSession') {
       const row = this.snapshot.sessions.find((session) => session.id === command.sessionId)
       if (row) {
-        const archivedAtMs = Math.max(Date.now(), ...[...this.archived.values()].map((s) => s.archive!.archivedAtMs + 1))
+        const archivedAtMs = Math.max(
+          Date.now(),
+          ...[...this.archived.values()].map((s) => s.archive!.archivedAtMs + 1)
+        )
         this.archived.set(row.id, { ...row, archive: { archivedAtMs, reason: 'manual' } })
         this.snapshot = { ...this.snapshot, sessions: this.snapshot.sessions.filter((session) => session !== row) }
         this.emit({ kind: 'sessionArchived', sessionId: row.id })

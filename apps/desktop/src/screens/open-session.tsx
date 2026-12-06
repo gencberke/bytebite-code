@@ -22,6 +22,8 @@ export const OpenSession = memo(function OpenSession({
   notices,
   modelLabelFor,
   onOpenChanges,
+  onOpenSubagent,
+  selectedSubagentId,
   savedMessageAttachments,
   onInspect,
   versionWarnings,
@@ -36,6 +38,9 @@ export const OpenSession = memo(function OpenSession({
   notices: ReactNode
   modelLabelFor: (defaultInstance?: string) => ModelLabel
   onOpenChanges?: () => void
+  /** Opens the side panel's Subagents tab on a child, or on its list (GEN-308). */
+  onOpenSubagent?: (childItemId?: string) => void
+  selectedSubagentId?: string
   savedMessageAttachments: (message: HistoryItem) => ReactNode
   onInspect: (target: AttachmentPreviewTarget) => void
   versionWarnings: VersionWarnings
@@ -65,6 +70,8 @@ export const OpenSession = memo(function OpenSession({
           questions={questions}
           block={block}
           onOpenChanges={onOpenChanges}
+          onOpenSubagent={onOpenSubagent}
+          selectedSubagentId={selectedSubagentId}
           savedMessageAttachments={savedMessageAttachments}
         />
       }

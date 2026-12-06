@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useContext, type ReactNode } from 'react'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import type { TurnOverview } from '@/generated/contracts'
 import { TurnChangesLine } from '@/components/session-timeline/turn-changes-line'
@@ -16,6 +16,7 @@ import { HistoryMessage, HistoryReply } from './history-messages'
 import { HistoryNotices, HistoryOpeningNotice, HistoryPlans, HistoryWork, KeptBackgroundTasks } from './history-work'
 import { SessionBackgroundTaskEnd, StandaloneBackgroundTaskEnds } from './session-background-tasks'
 import { HistoryReceipts } from './history-receipts'
+import { KeptSubagents, SessionSubagents, SubagentEndLine } from './subagent-lines'
 import { turnChangesView } from './turn-changes-mapping'
 
 const noContinuedTasks: ReadonlySet<string> = new Set()
@@ -66,6 +67,7 @@ export function HistoryTurn({
   creatingWorktree?: boolean
   onOpenChanges?: () => void
 }) {
+  const subagents = useContext(SessionSubagents).ids
   const sequence = history.turns.sequenceFor(turn.id) ?? 0
   const { status } = turn
   const unsettled = status === 'working' || status === 'stopping'
@@ -106,10 +108,17 @@ export function HistoryTurn({
                 {turn.limitContinuation?.automatic ? <PlainNotice>{limitAutomaticOpening}</PlainNotice> : null}
               </>
             ) : turn.origin === 'provider' && turn.backgroundTaskId ? (
-              <SessionBackgroundTaskEnd
+              // A child's end that woke the agent names the child, never a background task (GEN-308).
+              <SubagentEndLine
                 sessionId={history.scope.sessionId}
                 taskId={turn.backgroundTaskId}
-                fallback={openingNotice}
+                fallback={
+                  <SessionBackgroundTaskEnd
+                    sessionId={history.scope.sessionId}
+                    taskId={turn.backgroundTaskId}
+                    fallback={openingNotice}
+                  />
+                }
               />
             ) : (
               openingNotice
@@ -130,7 +139,12 @@ export function HistoryTurn({
           }
           kept={
             <>
-              {!active && <KeptBackgroundTasks sessionId={history.scope.sessionId} turnId={turn.id} />}
+              {!active && (
+                <>
+                  <KeptSubagents turnId={turn.id} />
+                  <KeptBackgroundTasks sessionId={history.scope.sessionId} turnId={turn.id} subagents={subagents} />
+                </>
+              )}
               {artifacts}
               <HistoryPlans history={history} turn={turn} />
               <HistoryNotices history={history} turn={turn} />
@@ -155,6 +169,7 @@ export function HistoryTurn({
                 sessionId={history.scope.sessionId}
                 turnId={turn.id}
                 continuedTasks={continuedTasks}
+                subagents={subagents}
               />
             )
           }

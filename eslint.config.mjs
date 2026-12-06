@@ -79,6 +79,8 @@ const screenStateAllowed = [
   `${screens}/session-sidebar.tsx`,
   // Paging and data wiring for a Session's history: pending, failed and edge-check state.
   `${screens}/use-session-paging.ts`,
+  // Reads a Session's subagent pages for its list and counts, with the failed read's retry (GEN-308).
+  `${screens}/use-session-subagents.ts`,
   // The frame's own UI state (Settings open, renaming, deleting, collapsed) and the Changes query lifetime.
   `${screens}/session-screen.tsx`,
   // An expanded task row holds its output watch; a provider-origin turn loads its task header.

@@ -1,4 +1,4 @@
-export type PanelTool = 'changes' | 'files'
+export type PanelTool = 'changes' | 'files' | 'subagents'
 export type FileTabTarget = {
   path: string
   line?: number
@@ -9,7 +9,11 @@ export type FileTabTarget = {
   transient?: boolean
 }
 export type SidePanelTab =
-  { id: PanelTool; kind: PanelTool } | ({ id: string; kind: 'file' } & FileTabTarget) | { id: 'new'; kind: 'new' }
+  | { id: 'changes' | 'files'; kind: 'changes' | 'files' }
+  /** The Session's subagents (GEN-308): the list, or one child's detail when `childId` is set. */
+  | { id: 'subagents'; kind: 'subagents'; childId?: string }
+  | ({ id: string; kind: 'file' } & FileTabTarget)
+  | { id: 'new'; kind: 'new' }
 
 export type SidePanel = { open: boolean; tabs: SidePanelTab[]; activeTabId: string; fileLimitReached?: boolean }
 export type SidePanels = Record<string, SidePanel>
@@ -75,7 +79,19 @@ function showContentTab(panels: SidePanels, sessionId: string, target: SidePanel
 }
 
 export function showPanelTool(panels: SidePanels, sessionId: string, tool: PanelTool): SidePanels {
-  return showContentTab(panels, sessionId, { id: tool, kind: tool })
+  return showContentTab(
+    panels,
+    sessionId,
+    tool === 'subagents' ? { id: 'subagents', kind: 'subagents' } : { id: tool, kind: tool }
+  )
+}
+
+/** Show the Subagents tab on one child's detail, or on its list when `childId` is absent. */
+export function showSubagentTab(panels: SidePanels, sessionId: string, childId?: string): SidePanels {
+  const shown = showPanelTool(panels, sessionId, 'subagents')
+  const panel = sidePanelOf(shown, sessionId)
+  const tabs = panel.tabs.map((tab) => (tab.kind === 'subagents' ? { ...tab, childId } : tab))
+  return set(shown, sessionId, { ...panel, tabs })
 }
 
 export function togglePanelTool(panels: SidePanels, sessionId: string, tool: PanelTool): SidePanels {

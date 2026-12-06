@@ -2,7 +2,8 @@ import type { WorkspaceChangesState } from '@/app-source/workspace-changes-sourc
 import type { ComposerView, SelectedSessionView } from '@/app/session-controller'
 import { effortLabel } from '@/components/composer/effort-wording'
 import type { SessionInspectorView } from '@/components/session-inspector/session-inspector-view'
-import type { BackgroundTask, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
+import type { BackgroundTask, HistoryItem, SessionSummary, WorkspaceCheckout } from '@/generated/contracts'
+import { subagentCounts } from './child-work-mapping'
 import { backgroundTaskView } from './background-task-mapping'
 import { contextUsageView } from './conversation-mapping'
 import type { ModelLabel } from './model-labels'
@@ -46,8 +47,14 @@ export function sessionInspectorView(
   changes: WorkspaceChangesState | undefined,
   tasks: BackgroundTask[],
   now: number,
-  modelLabelFor: (instance?: string) => ModelLabel
+  modelLabelFor: (instance?: string) => ModelLabel,
+  /** The Session's provider subagents (GEN-308). */
+  subagents: readonly HistoryItem[] = []
 ): SessionInspectorView {
+  // A provider task that carries a subagent is that child, never a background task (GEN-308).
+  const children = new Set(subagents.map((item) => item.id))
+  const background = tasks.filter((task) => !(task.itemId && children.has(task.itemId)))
+  const counts = subagentCounts(subagents)
   const { summary, checkout } = control
   const currentChanges = changes?.sessionId === summary.id ? changes : undefined
   const { model, effort } = summary.latestModelSelection
@@ -55,9 +62,10 @@ export function sessionInspectorView(
   return {
     workspace: workspaceView(summary, checkout),
     changes: workspaceChangesCounts(currentChanges) ?? { pending: !!currentChanges?.pending },
+    ...(subagents.length ? { subagents: counts } : {}),
     tasks: {
-      live: tasks.filter((task) => task.state.kind !== 'ended').map((task) => backgroundTaskView(task, now)),
-      ended: tasks.filter((task) => task.state.kind === 'ended').length
+      live: background.filter((task) => task.state.kind !== 'ended').map((task) => backgroundTaskView(task, now)),
+      ended: background.filter((task) => task.state.kind === 'ended').length
     },
     provider: providerMark(summary.provider),
     model: effort ? `${label} · ${effortLabel(effort)}` : label,

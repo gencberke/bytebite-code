@@ -52,4 +52,11 @@ export const noGitInspector: SessionInspectorView = {
   }
 }
 
+/** The provider's own subagents: one still running, three settled (GEN-308). */
+export const subagentsInspector: SessionInspectorView = {
+  ...inspector,
+  subagents: { active: 1, done: 3 },
+  tasks: { live: [], ended: 0 }
+}
+
 export const contextUnknownInspector: SessionInspectorView = { ...inspector, context: undefined }

@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import { useWorkspaceFiles } from '@/app-source/use-workspace-files'
 import { FileTree } from '@/components/files-panel/file-tree'
 import { FileViewer } from '@/components/files-panel/file-viewer'
@@ -13,10 +13,13 @@ import { PanelOpenPage } from '@/components/side-panel/panel-open-page'
 import { PanelTabs } from '@/components/side-panel/panel-tabs'
 import type { PanelTabView } from '@/components/side-panel/panel-tabs-view'
 import type { useSidePanel } from '@/components/side-panel/use-side-panel'
-import { newTabTitle } from '@/components/side-panel/panel-tool-wording'
+import { newTabTitle, subagentsTitle } from '@/components/side-panel/panel-tool-wording'
 import { changesOpenItem } from './side-panel-mapping'
 import { SessionEditorNotice } from './session-editor-notice'
 import { workspaceChangesCounts, workspaceChangesView } from './workspace-changes-mapping'
+import { childWaitingKey, childWaitingOf } from './child-work-mapping'
+import { SessionBackgroundTasks } from './session-background-tasks'
+import { SubagentsPane } from './subagents-pane'
 
 const unsubscribe = () => () => undefined
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
@@ -66,6 +69,21 @@ export function SidePanelPane({
       sidePanel.showFile({ path: row.id, deleted: row.change === 'deleted' })
     }
   }
+  // Only what the Subagents tab shows, so the rest of the Session's updates leave the panel be.
+  const selectedSession = controller.selectedSession
+  const history = useSyncExternalStore(selectedSession.subscribe, () => {
+    const timeline = selectedSession.read().timeline
+    return timeline?.scope.sessionId === selected ? timeline : undefined
+  })
+  const provider = useSyncExternalStore(
+    selectedSession.subscribe,
+    () => selectedSession.read().control?.summary.provider ?? ''
+  )
+  const waitingKey = useSyncExternalStore(selectedSession.subscribe, () => {
+    const view = selectedSession.read()
+    return childWaitingKey(view.workEndedUnsaved ? [] : (view.control?.pendingRequests ?? []))
+  })
+  const waiting = useMemo(() => childWaitingOf(waitingKey), [waitingKey])
   const item = changesOpenItem(current)
   const files = workspaceChangesCounts(current)?.files
   const showingChanges = sidePanel.activeTabId === 'changes'
@@ -75,6 +93,7 @@ export function SidePanelPane({
     if (tab.kind === 'new') return [{ ...tab, title: newTabTitle }]
     if (source && tab.kind === 'files') return [{ ...tab, kind: 'files', id: 'files', title: filesTitle }]
     if (source && tab.kind === 'file') return [{ ...tab, title: basename(tab.path) }]
+    if (tab.kind === 'subagents') return [{ id: 'subagents', kind: 'subagent', title: subagentsTitle }]
     return []
   })
   const currentId = tabs.some((tab) => tab.id === sidePanel.activeTabId) ? sidePanel.activeTabId : 'new'
@@ -118,7 +137,19 @@ export function SidePanelPane({
           />
         </div>
       ) : null}
-      {showingChanges && workspaceChanges ? (
+      {active?.kind === 'subagents' && history ? (
+        <SessionBackgroundTasks.Provider value={controller}>
+          <SubagentsPane
+            key={selected}
+            history={history}
+            provider={provider}
+            waiting={waiting}
+            selectedId={active.childId}
+            onSelect={sidePanel.showSubagent}
+            onBack={() => sidePanel.showSubagent()}
+          />
+        </SessionBackgroundTasks.Provider>
+      ) : showingChanges && workspaceChanges ? (
         <ChangesPanel
           key={selected}
           workspace

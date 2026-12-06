@@ -55,6 +55,9 @@ export class SessionHistoryState {
   private readonly changed: () => void
   private readonly failed: (error: unknown) => void
   private children = new Map<string, TurnCollections>()
+  /** The Session's provider subagents across its Turns, and each one's own work (GEN-308). */
+  private subagentPage?: HistoryPageState<HistoryItem>
+  private subagentWork = new Map<string, HistoryPageState<HistoryItem>>()
   private childrenRevision = 0
   private childrenListeners = new Set<() => void>()
   private textListeners = new Map<string, Set<() => void>>()
@@ -119,8 +122,10 @@ export class SessionHistoryState {
         turnId,
         (window) => this.reader.items(this.scope.sessionId, turnId, collection, window),
         (update, lookup) => {
+          // A subagent's own Items are its activity, read by the child (GEN-308).
           if (update.kind === 'itemChanged')
             return update.item.turnId === turnId &&
+              !update.item.childItemId &&
               (collection === 'all' || update.item.kind === (collection === 'notices' ? 'notice' : 'plan'))
               ? update.item
               : undefined
@@ -147,6 +152,59 @@ export class SessionHistoryState {
       children.items.set(collection, page)
     }
     return page
+  }
+
+  /** The Session's subagents, whichever Turn launched them and whether it is loaded (GEN-308). */
+  subagents() {
+    if (this.closed) throw new Error('History view is closed')
+    return (this.subagentPage ??= new HistoryPageState(
+      this.scope,
+      this.scope.sessionId,
+      (window) => this.reader.subagents(this.scope.sessionId, window),
+      (update) => (update.kind === 'itemChanged' && update.item.kind === 'subagent' ? update.item : undefined)
+    ))
+  }
+  releaseSubagents(expected?: HistoryPageState<HistoryItem>) {
+    if (!this.subagentPage || (expected && this.subagentPage !== expected)) return
+    this.subagentPage.close()
+    this.subagentPage = undefined
+  }
+
+  /** One subagent's own Items, read by the child rather than by the Turn's pages (GEN-308). */
+  subagentActivity(childItemId: string) {
+    if (this.closed) throw new Error('History view is closed')
+    let page = this.subagentWork.get(childItemId)
+    if (!page) {
+      page = new HistoryPageState(
+        this.scope,
+        childItemId,
+        (window) => this.reader.subagentActivity(this.scope.sessionId, childItemId, window),
+        (update, lookup) => {
+          if (update.kind === 'itemChanged') return update.item.childItemId === childItemId ? update.item : undefined
+          if (update.kind !== 'contentAppended') return undefined
+          const item = lookup(update.itemId)
+          if (!item) return undefined
+          if (update.field === 'text') return { ...item, text: update.value }
+          if (!item.work) return undefined
+          return {
+            ...item,
+            work: {
+              ...item.work,
+              output: update.value,
+              outputDroppedBytes: update.outputDroppedBytes ?? item.work.outputDroppedBytes
+            }
+          }
+        }
+      )
+      this.subagentWork.set(childItemId, page)
+    }
+    return page
+  }
+  releaseSubagentActivity(childItemId: string, expected?: HistoryPageState<HistoryItem>) {
+    const page = this.subagentWork.get(childItemId)
+    if (!page || (expected && page !== expected)) return
+    this.subagentWork.delete(childItemId)
+    page.close()
   }
 
   /** Resolve a displayed receipt entry through the frozen resident ranges. */
@@ -473,6 +531,10 @@ export class SessionHistoryState {
     this.control.close()
     for (const children of this.children.values()) this.closeChildren(children)
     this.children.clear()
+    this.subagentPage?.close()
+    this.subagentPage = undefined
+    for (const page of this.subagentWork.values()) page.close()
+    this.subagentWork.clear()
     this.childrenListeners.clear()
     this.turns.close()
     this.ordinaryText.close()

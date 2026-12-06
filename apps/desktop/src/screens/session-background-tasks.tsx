@@ -91,15 +91,20 @@ export function SessionBackgroundTaskEnd({
   )
 }
 
-/** End lines without a provider Turn to carry them stay with their owning Turn. */
+/**
+ * End lines without a provider Turn to carry them stay with their owning Turn. A task that
+ * carries a subagent (`subagents`) ends on that child's line instead (GEN-308).
+ */
 export function StandaloneBackgroundTaskEnds({
   sessionId,
   turnId,
-  continuedTasks
+  continuedTasks,
+  subagents
 }: {
   sessionId: string
   turnId: string
   continuedTasks: ReadonlySet<string>
+  subagents: ReadonlySet<string>
 }) {
   const source = useContext(SessionBackgroundTasks)?.source.backgroundTasks
   const tasks = useSyncExternalStore(
@@ -107,6 +112,12 @@ export function StandaloneBackgroundTaskEnds({
     () => source?.readSession(sessionId).tasks
   )
   return tasks
-    ?.filter((task) => task.turnId === turnId && task.state.kind === 'ended' && !continuedTasks.has(task.id))
+    ?.filter(
+      (task) =>
+        task.turnId === turnId &&
+        task.state.kind === 'ended' &&
+        !continuedTasks.has(task.id) &&
+        !(task.itemId && subagents.has(task.itemId))
+    )
     .map((task) => <SessionBackgroundTaskEnd key={task.id} sessionId={sessionId} taskId={task.id} />)
 }

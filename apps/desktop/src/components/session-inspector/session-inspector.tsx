@@ -1,4 +1,12 @@
-import { BranchIcon, CompareIcon, FolderGit2Icon, FolderIcon, InfoIcon, StopCircleIcon } from '@/components/ui/icons'
+import {
+  BranchIcon,
+  CompareIcon,
+  FolderGit2Icon,
+  FolderIcon,
+  InfoIcon,
+  RobotIcon,
+  StopCircleIcon
+} from '@/components/ui/icons'
 import { useRef, useState, type ReactNode } from 'react'
 import { ContextRingMark } from '@/components/composer/context-usage-ring'
 import { ProviderMark } from '@/components/session-list/provider-mark'
@@ -17,6 +25,8 @@ type SessionInspectorProps = {
   open?: boolean
   onOpenChange?: (open: boolean) => void
   onOpenChanges?: () => void
+  /** Opens the side panel's Subagents tab on its list (GEN-308). */
+  onOpenSubagents?: () => void
   /** Supplies the disclosure after its Turn has loaded, or reports an unavailable row. */
   onShowTask?: (id: string, finish: (disclosure?: HTMLButtonElement) => void) => void
   onStopTask?: (id: string) => void
@@ -46,6 +56,7 @@ export function SessionInspector({
   open,
   onOpenChange,
   onOpenChanges,
+  onOpenSubagents,
   onShowTask,
   onStopTask,
   branchControl,
@@ -98,6 +109,7 @@ export function SessionInspector({
         <Section label="Workspace">
           <Workspace view={view} branchControl={branchControl} worktreeRow={worktreeRow} />
           {view.workspace.git === 'none' ? null : <Changes view={view} onOpen={onOpenChanges} />}
+          {view.subagents ? <Subagents counts={view.subagents} onOpen={onOpenSubagents} /> : null}
         </Section>
         {running || view.tasks.ended ? (
           <Section label="Background tasks">
@@ -276,6 +288,27 @@ function Changes({ view, onOpen }: { view: SessionInspectorView; onOpen?: () => 
   )
   return onOpen ? (
     <RowButton variant="menu" aria-label={`Open Changes, ${filesLabel(files)}`} onClick={onOpen}>
+      {body}
+    </RowButton>
+  ) : (
+    <div className="menu-item select-text! text-foreground">{body}</div>
+  )
+}
+
+/** The Session's subagents with how many still run, opening their tab as Changes opens its own. */
+function Subagents({ counts, onOpen }: { counts: { active: number; done: number }; onOpen?: () => void }) {
+  const label = `${counts.active} active · ${counts.done} done`
+  const body = (
+    <>
+      <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+        <RobotIcon />
+      </span>
+      <span className="min-w-0 flex-1 truncate">Subagents</span>
+      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{label}</span>
+    </>
+  )
+  return onOpen ? (
+    <RowButton variant="menu" aria-label={`Open Subagents, ${label}`} onClick={onOpen}>
       {body}
     </RowButton>
   ) : (

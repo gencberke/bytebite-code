@@ -1,4 +1,4 @@
-import { ChevronRightMdIcon, FollowupIcon, RobotIcon } from '@/components/ui/icons'
+import { ChevronRightMdIcon, RobotIcon } from '@/components/ui/icons'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { RowButton } from '@/components/ui/row-button'
@@ -78,9 +78,18 @@ export function ChildWorkMark({
 
 /**
  * Quiet meta at the row's end: state label (4 states: running, awaiting approval/answer, done,
- * failed), then elapsed duration when meaningful.
+ * failed), then elapsed duration when meaningful. A running child's ticking clock comes in as
+ * `elapsed`, so only that label renders each second.
  */
-export function ChildWorkMeta({ child, className }: { child: ChildWorkView; className?: string }) {
+export function ChildWorkMeta({
+  child,
+  elapsed,
+  className
+}: {
+  child: ChildWorkView
+  elapsed?: ReactNode
+  className?: string
+}) {
   const visual = childWorkVisualState(child.state)
   return (
     <span className={cn('flex shrink-0 items-center gap-2 text-xs tabular-nums', className)}>
@@ -94,7 +103,9 @@ export function ChildWorkMeta({ child, className }: { child: ChildWorkView; clas
       >
         {childWorkStateLabel(child)}
       </span>
-      {child.elapsedLabel && childWorkShowsElapsed(child.state) ? <span>{child.elapsedLabel}</span> : null}
+      {childWorkShowsElapsed(child.state) && (elapsed ?? child.elapsedLabel) ? (
+        <span>{elapsed ?? child.elapsedLabel}</span>
+      ) : null}
     </span>
   )
 }
@@ -128,29 +139,23 @@ export function ChildWorkMessage({ text }: { text: string }) {
   return <ChatMarkdown text={text} className="px-1 text-sm text-chat-foreground" />
 }
 
-/** New work the parent gave a child that had settled; its earlier work and result stay above it. */
-export function ChildWorkNewInput({ text }: { text: string }) {
-  return (
-    <div className="flex min-h-control-sm min-w-0 items-center gap-1 px-1 text-sm text-chat-foreground-faint">
-      <span className="flex size-4 shrink-0 items-center justify-center">
-        <FollowupIcon aria-hidden="true" className="size-3.5" />
-      </span>
-      <span className="min-w-0 truncate">
-        <span className="text-chat-foreground">{childWorkWording.newWork}</span> {childWorkPlainLine(text)}
-      </span>
-    </div>
-  )
-}
-
 /** The brief, folded to three lines with a fade when longer, and a control to read all of it. */
 export function ChildWorkBrief({ text }: { text: string }) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const [overflows, setOverflows] = useState(false)
   const [unfolded, setUnfolded] = useState(false)
+  // Measured only while folded, where the height cut applies: unfolded, the body never overflows,
+  // and "Show less" must stay. A width change while folded measures again.
   useLayoutEffect(() => {
     const body = bodyRef.current
-    if (body) setOverflows(body.scrollHeight > body.clientHeight + 1)
-  }, [text])
+    if (!body || unfolded) return
+    const measure = () => setOverflows(body.scrollHeight > body.clientHeight + 1)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [text, unfolded])
   const folded = overflows && !unfolded
   return (
     <div className="flex flex-col items-start">
@@ -233,6 +238,7 @@ export function ChildWorkRow({
   selected = false,
   onSelect,
   providerMark,
+  elapsed,
   inGroup = false
 }: {
   child: ChildWorkView
@@ -240,15 +246,12 @@ export function ChildWorkRow({
   selected?: boolean
   /** Opens or focuses this subagent's detail tab in the right side panel. */
   onSelect?: () => void
-  /** A delegated child on another provider shows that provider's mark after its title. */
+  /** The provider's harness mark the state badge sits on. */
   providerMark?: ReactNode
+  /** A running child's ticking clock, in place of `elapsedLabel`. */
+  elapsed?: ReactNode
   /** A line under a group's header. */
   inGroup?: boolean
-  /** Retained for screen wiring compatibility until side-panel tab wiring lands. */
-  activity?: ReactNode
-  onStop?: () => void
-  onOpenSession?: () => void
-  defaultExpanded?: boolean
 }) {
   const visual = childWorkVisualState(child.state)
   return (
@@ -272,7 +275,7 @@ export function ChildWorkRow({
             {childWorkPlainLine(child.progress)}
           </span>
         ) : null}
-        <ChildWorkMeta child={child} />
+        <ChildWorkMeta child={child} elapsed={elapsed} />
         <ChevronRightMdIcon
           aria-hidden="true"
           className={cn(
@@ -292,10 +295,7 @@ export type ChildWorkGroupItem = {
   selected?: boolean
   onSelect?: () => void
   providerMark?: ReactNode
-  activity?: ReactNode
-  onStop?: () => void
-  onOpenSession?: () => void
-  defaultExpanded?: boolean
+  elapsed?: ReactNode
 }
 
 function groupVisualState(children: Pick<ChildWorkView, 'state'>[]): ChildWorkVisualState {
@@ -325,11 +325,7 @@ export function ChildWorkGroup({
   const visual = groupVisualState(children)
   return (
     <div data-slot="child-work-group" className="flex flex-col">
-      <DisclosureRow
-        inline
-        expanded={expanded}
-        onToggle={() => setExpanded(!expanded)}
-      >
+      <DisclosureRow inline expanded={expanded} onToggle={() => setExpanded(!expanded)}>
         <ChildWorkMark state={visual} />
         <span className={cn('shrink-0', live && 'text-chat-foreground')}>{childWorkGroupSummary(children)}</span>
         {counts ? <span className="min-w-0 truncate text-xs">· {counts}</span> : null}
@@ -343,6 +339,7 @@ export function ChildWorkGroup({
               selected={item.selected}
               onSelect={item.onSelect}
               providerMark={item.providerMark}
+              elapsed={item.elapsed}
               inGroup
             />
           ))}
@@ -366,8 +363,6 @@ export function ChildWorkEndLine({
   selected?: boolean
   onSelect?: () => void
   providerMark?: ReactNode
-  activity?: ReactNode
-  defaultExpanded?: boolean
 }) {
   const phrase = childWorkEndPhrase(child)
   const visual = childWorkVisualState(child.state)

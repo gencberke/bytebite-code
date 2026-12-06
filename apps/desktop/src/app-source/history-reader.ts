@@ -24,6 +24,10 @@ export interface HistoryReader {
     collection: HistoryItemCollection,
     window: HistoryWindow
   ): Promise<HistoryPage<HistoryItem>>
+  /** A Session's provider subagents across all its Turns, in launch order (GEN-308). */
+  subagents(sessionId: string, window: HistoryWindow): Promise<HistoryPage<HistoryItem>>
+  /** One subagent's own Items, by its `subagent` Item id (GEN-308). */
+  subagentActivity(sessionId: string, childItemId: string, window: HistoryWindow): Promise<HistoryPage<HistoryItem>>
   requests(sessionId: string, turnId: string, window: HistoryWindow): Promise<HistoryPage<HistoryRequest>>
   questions(sessionId: string, requestId: string, window: HistoryWindow): Promise<HistoryPage<HistoryQuestionAnswer>>
   selections(

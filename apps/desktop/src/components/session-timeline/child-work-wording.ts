@@ -51,9 +51,6 @@ export const childWorkSettled = (state: ChildWorkState) => state !== 'running' &
 /** Ended and unknown carry no duration: the provider never said when the child stopped. */
 export const childWorkShowsElapsed = (state: ChildWorkState) => state !== 'ended' && state !== 'unknown'
 
-/** A progress the provider gave as a bare tool name ("Bash") reads as what the child last used. */
-export const childWorkToolProgress = (toolName: string) => `Last used ${toolName}`
-
 const factWords = (settled: boolean): Record<ChildWorkUnreportedFact, string> => ({
   brief: 'its brief',
   messages: 'its messages',
@@ -142,17 +139,8 @@ export const childWorkPlainLine = (text: string) =>
 export const childRequestTitle = (childTitle: string, requestTitle: string) => `${childTitle}: ${requestTitle}`
 
 export const childWorkWording = {
-  stop: (title: string) => `Stop ${title}`,
-  stopAgain: (title: string) => `Stop ${title} again`,
-  openSession: (title: string) => `Open ${title} in its Session`,
-  open: (title: string) => `Open ${title}`,
-  newWork: 'New work:',
   showFullBrief: 'Show full brief',
   showLess: 'Show less',
-  runsOnItsOwn: 'Runs on its own',
-  backToParent: (parentTitle: string) => `Back to ${parentTitle}`,
-  showWork: 'Show work',
-  hideWork: 'Hide work',
   briefHeading: 'Brief',
   workHeading: 'Activity',
   resultHeading: 'Result',
