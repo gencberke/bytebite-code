@@ -72,23 +72,28 @@ three, all in `sphyrna-acp` and `sphyrna-runtime`:
 
 1. **Withdrawn requests.** `decode` already accepts `$/cancel_request` as an
    ordinary notification, so nothing fails today; the missing part is its
-   meaning. Add a parser `cancel_request(params) -> Option<Value>` returning
-   the withdrawn request id (exactly as the agent sent it) beside
-   `permission_request` and `form_elicitation`. Files:
+   meaning. Add a parser `withdrawn_request(params) -> Result<Value, &str>`
+   returning the withdrawn request id (exactly as the agent sent it), or an
+   error for a malformed withdrawal, beside `permission_request` and
+   `form_elicitation`; the caller matches the method. Files:
    `crates/sphyrna-acp/src/cancel_request.rs` (new), `crates/sphyrna-acp/src/lib.rs`.
 2. **A setting acknowledged by the following update.** `set_config_option`
    requires the reply to report the requested value and `call` drops every
    notification meanwhile. OpenCode once reported a new effort only in the
    following `config_option_update` (findings). Accept the value from the reply
    or from a `config_option_update` for that session that arrives within a
-   short bound after it; anything else is refused as today. Antigravity keeps
+   short bound (2 s) after it, started once at the reply; an update before the
+   reply may be left over from an earlier change and confirms nothing;
+   anything else is refused as today. Antigravity keeps
    its behavior because its reply already reports the value. File:
    `crates/sphyrna-acp/src/session.rs`.
 3. **A launch environment value.** `Connection::spawn` and `Job::spawn` take
    only `home_environment: Option<(&str, &Path)>`, a directory that must exist.
    `OPENCODE_CONFIG_CONTENT` is a JSON string. Add one entry point that also
    takes `&[(&str, &str)]` values set after the inherited environment, so
-   existing callers (Codex, Claude Code, Antigravity) do not change. Files:
+   existing callers (Codex, Claude Code, Antigravity) do not change. A name or
+   value the launcher cannot set, or one replacing the checked home variable,
+   is refused before launch. Files:
    `crates/sphyrna-runtime/src/lib.rs` (`spawn_mode` and the non-macOS stub),
    `crates/sphyrna-acp/src/connection.rs`.
 
@@ -222,13 +227,19 @@ Each slice ends with its checks passing and its evidence on GEN-302 (D-49).
 Rust builds wait until the lead says the machine has room. Native cases open
 windows: run only the named ones, after saying so.
 
-1. **Client additions** (built, `2685ae90`, unreviewed). The three additions in
-   [What the client needs](#what-the-client-needs), with unit tests in
-   `sphyrna-acp` (a `$/cancel_request` id kept as sent, number and string; a
-   setting acknowledged by a following update; a mismatch still refused) and a
-   runtime test that a value reaches the child's environment. Checks:
-   `pnpm test:engine --suite sphyrna-acp`, `pnpm test:engine --suite
-   sphyrna-runtime`, `pnpm test:engine --suite sphyrna-antigravity::process`
+1. **Client additions** (built and review findings fixed on branch
+   `gen-302-opencode`, rebased onto `main`; not merged). The three additions
+   in [What the client needs](#what-the-client-needs). Tests: in
+   `sphyrna-acp`, a `$/cancel_request` id kept as sent (number and string)
+   and a malformed one reported; `tests/setting_update.rs` driving
+   `set_config_option_with_update` through a shell peer (reply applies, stale
+   reply then update applies, an agent request refused meanwhile, an update
+   before the reply and repeated replies do not apply, an error reply named);
+   `tests/launch_environment.rs`, two values arriving as given, one replacing
+   the inherited `HOME`; in `sphyrna-runtime`, unusable values refused before
+   launch. Checks: `pnpm test:engine --suite sphyrna-acp`, `--suite
+   sphyrna-acp::setting_update`, `--suite sphyrna-acp::launch_environment`,
+   `--suite sphyrna-runtime`, `--suite sphyrna-antigravity::process`
    (Antigravity unchanged), `pnpm check:rust-boundaries`.
 2. **Provider, checks and registration** (after the hold). New crate with executable
    search, `opencode --version` parsing, compatibility, `opencode --standalone
@@ -595,32 +606,41 @@ afterwards, and `ps` showed no OpenCode process left.
 ## Next step
 
 GEN-68 and GEN-300 slice 1 are on `main` (2026-12-06), so the build can
-resume. Slice 1 is built on branch `gen-302-opencode` (`2685ae90`, worktree
-`../sphyrna-gen-302`) and is not on `main`: its review asked for changes
-(below). First fix those findings on the branch, rebase it onto `main` (the
-two docs commits there are already on `main` and drop out), run the slice's
-suites and one `pnpm check --quick`, and merge. Then slices 2 and 3. Open
-questions A and B wait for the owner.
+resume. Slice 1 is on branch `gen-302-opencode` (worktree
+`../sphyrna-gen-302`) with its review findings fixed and the branch rebased
+onto `main`; its focused suites pass there. Next: one `pnpm check --quick` on
+`main` after merging it, then slices 2 and 3. Open questions A and B wait for
+the owner.
 
 ## Implementation review
 
-- **State:** slice 1 reviewed, changes requested; not on `main`.
+- **State:** slice 1 reviewed; findings fixed or declined on the branch,
+  focused suites passing after the rebase; not yet on `main`.
 - **Last review:** Gemini 4 Neon High, 2026-12-06, on `2685ae90`; report in
   `artifacts/m2-night/gemini/gemini-gen302-slice1.md` (local). Antigravity's
   path was found unchanged.
-- **Open findings:**
-  - High: `SettingWait` buffers a `config_option_update` that arrives before
-    the reply; one left over from an earlier call can override a later reply
-    that disagrees and return stale options. Accept only an update that
-    arrives after this call's reply.
-  - Medium: a repeated reply resets the post-reply limit, and the loop's
-    per-iteration `timeout_at` plus the untimed refusal of a request can pass
-    both limits. Guard the reply arm with `replied.is_none()` and use one
-    pinned deadline around the whole loop.
-  - Medium: `Connection::set_config_option_with_update` has no end-to-end
-    test (only `SettingWait` alone); add one through a scripted peer.
-  - Medium: the launch-environment test does not cover replacing an
-    inherited variable, and its second test exercises no new code.
-  - Low: a malformed `$/cancel_request` is indistinguishable from an
-    unrelated notification; launch value keys and values are not validated
-    before launch, and a value can replace the checked home variable.
+- **Fixed (2026-12-07):**
+  - High, an update before the reply overriding a disagreeing reply:
+    `set_config_option_with_update` now waits for the reply through `call`,
+    like `set_config_option`, and only after a stale reply reads updates;
+    earlier ones confirm nothing. The `SettingWait` state machine is gone.
+  - Medium, the post-reply bound reset by a repeated reply and outrun by
+    buffered frames: the wait after the reply is one `timeout` around its
+    whole loop, started once; repeated replies are ignored. Not the suggested
+    `replied.is_none()` guard and pinned sleep: removing the state machine
+    makes both unnecessary.
+  - Medium, no end-to-end test: `tests/setting_update.rs` (five cases). The
+    update-before-reply and repeated-reply cases failed on `2685ae90`.
+  - Medium, the launch test: it now replaces the inherited `HOME` with two
+    values at once; keeping inherited values (`or_insert`) makes it fail. The
+    test that exercised only the unchanged `spawn` is removed.
+  - Low, a malformed `$/cancel_request`: `withdrawn_request` takes the params
+    after the caller matches the method and returns an error, like the other
+    parsers.
+  - Low, launch values: an empty name, `=` or NUL in a name, NUL in a value,
+    or a name equal to the home variable is refused before launch.
+- **Declined:** none. Left as known limits: ACP updates carry no request id,
+  so an update from an earlier change that arrives after this change's stale
+  reply still confirms it; the post-reply wait is bounded the same way as
+  `call` (a timeout around the loop), which relies on Tokio's cooperative
+  budget for a peer that floods frames.
