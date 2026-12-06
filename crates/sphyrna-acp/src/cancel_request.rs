@@ -4,17 +4,16 @@
 //! gets no response.
 use serde_json::Value;
 
-const METHOD: &str = "$/cancel_request";
-
-/// The id of the agent request a notification withdraws, exactly as the agent
-/// sent it (a string or a number). `None` for any other notification and for a
-/// withdrawal that names no usable id.
-pub fn withdrawn_request(method: &str, params: &Value) -> Option<Value> {
-    if method != METHOD {
-        return None;
-    }
+/// The id of the agent request a `$/cancel_request` notification withdraws,
+/// exactly as the agent sent it (a string or a number). The caller matches the
+/// method, as for the other agent messages; an error is a malformed withdrawal.
+pub fn withdrawn_request(params: &Value) -> Result<Value, &'static str> {
     let id = &params["requestId"];
-    (id.is_string() || id.is_number()).then(|| id.clone())
+    if id.is_string() || id.is_number() {
+        Ok(id.clone())
+    } else {
+        Err("request withdrawal names no request id")
+    }
 }
 
 #[cfg(test)]
@@ -26,26 +25,22 @@ mod tests {
     fn a_withdrawal_names_the_request_id_as_sent() {
         // OpenCode 2.4.2 numbered its permission request 0 (GEN-288).
         for id in [json!(0), json!(17), json!("permission-a")] {
-            assert_eq!(
-                withdrawn_request("$/cancel_request", &json!({"requestId": id})),
-                Some(id)
-            );
+            assert_eq!(withdrawn_request(&json!({"requestId": id})), Ok(id));
         }
     }
 
     #[test]
-    fn other_notifications_and_unusable_ids_withdraw_nothing() {
-        assert_eq!(
-            withdrawn_request("session/update", &json!({"requestId": 0})),
-            None
-        );
+    fn a_withdrawal_without_a_usable_id_is_malformed() {
         for params in [
             json!({}),
             json!({"requestId": null}),
             json!({"requestId": {"id": 1}}),
             json!(null),
         ] {
-            assert_eq!(withdrawn_request("$/cancel_request", &params), None);
+            assert_eq!(
+                withdrawn_request(&params),
+                Err("request withdrawal names no request id")
+            );
         }
     }
 }
