@@ -230,14 +230,17 @@ function Workspace({
       <span title={workspace.path} className={workspace.worktree ? 'min-w-0 truncate' : 'max-w-full shrink-0 truncate'}>
         {workspace.name}
       </span>
-      {git === 'none'
-        ? null
-        : (control ?? (
-            <span title={git.branch} className="min-w-0 truncate text-muted-foreground">
-              <span className="sr-only">on branch </span>
-              {git.branch}
-            </span>
-          ))}
+      {git === 'none' ? null : workspace.worktree && control ? (
+        // The worktree's branch ends where the values below it do: the ghost button's own inset pulled back.
+        <span className="-mr-1.5 ml-auto flex min-w-0 shrink-0">{control}</span>
+      ) : (
+        (control ?? (
+          <span title={git.branch} className="min-w-0 truncate text-muted-foreground">
+            <span className="sr-only">on branch </span>
+            {git.branch}
+          </span>
+        ))
+      )}
     </Row>
   )
 }

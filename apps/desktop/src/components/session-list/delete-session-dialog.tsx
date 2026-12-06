@@ -10,6 +10,8 @@ import {
   DialogTitle
 } from '@/components/ui/dialog'
 import { FolderGit2Icon, WarningIcon } from '@/components/ui/icons'
+import { Spinner } from '@/components/ui/spinner'
+import { cn } from '@/lib/class-names'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 
 /** The linked worktree a Session works in, as the delete dialog shows it. */
@@ -82,13 +84,16 @@ export function DeleteSessionDialog({
           </DialogDescription>
         </DialogHeader>
         {worktree === 'loading' ? (
-          <p data-slot="worktree-removal" className="text-sm text-muted-foreground">
+          // As tall as the unticked checkbox and worktree name it gives way to, so nothing jumps.
+          <p data-slot="worktree-removal" className="flex min-h-10 items-start gap-2 text-sm text-muted-foreground">
+            <Spinner className="mt-0.5" />
             Reading the worktree…
           </p>
         ) : view ? (
           <WorktreeRemoval view={view} layout={layout} remove={removing} onRemoveChange={setRemove} />
         ) : null}
-        <DialogFooter>
+        {/* Three buttons are wider than the dialog: they wrap rather than overflow it. */}
+        <DialogFooter className={layout === 'buttons' && removable ? 'sm:flex-wrap' : undefined}>
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
@@ -123,7 +128,13 @@ function WorktreeRemoval({
   remove: boolean
   onRemoveChange: (remove: boolean) => void
 }) {
-  const kept = view.branch ? `The branch ${view.branch} stays.` : 'Its branch stays.'
+  const kept = view.branch ? (
+    <>
+      The branch <span className="font-mono text-xs">{view.branch}</span> stays.
+    </>
+  ) : (
+    'Its branch stays.'
+  )
   const facts = removalFacts(view)
 
   if (view.sharedWith.length > 0) {
@@ -141,10 +152,16 @@ function WorktreeRemoval({
   return (
     <div data-slot="worktree-removal" className="flex flex-col gap-2 text-sm">
       {layout === 'checkbox' ? (
-        <label className="flex min-h-control-md items-center gap-2">
-          <Checkbox checked={remove} onCheckedChange={(checked) => onRemoveChange(checked === true)} />
-          <span className="min-w-0">
-            Also remove the worktree <WorktreeName name={view.name} inline />
+        <label className="flex items-start gap-2">
+          {/* On the label's first line, not centred on the block. */}
+          <Checkbox
+            className="mt-0.5"
+            checked={remove}
+            onCheckedChange={(checked) => onRemoveChange(checked === true)}
+          />
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="font-medium">Also remove the worktree</span>
+            <WorktreeName name={view.name} quiet />
           </span>
         </label>
       ) : (
@@ -163,14 +180,18 @@ function WorktreeRemoval({
           <ToggleGroupItem value="remove">Remove worktree</ToggleGroupItem>
         </ToggleGroup>
       ) : null}
-      <p className="text-muted-foreground">{kept}</p>
+      {/* With the checkbox the branch is news only once removal is chosen. */}
+      {layout !== 'checkbox' || remove ? <p className={indent(layout, 'text-muted-foreground')}>{kept}</p> : null}
       {facts
         // What removal would lose matters only once removal is chosen.
         .filter((fact) => !fact.warning || remove || layout === 'buttons')
         .map((fact) => (
           <p
             key={fact.text}
-            className={fact.warning ? 'flex items-start gap-1.5 text-status-warning-text' : 'text-muted-foreground'}
+            className={indent(
+              layout,
+              fact.warning ? 'flex items-start gap-1.5 text-status-warning-text' : 'text-muted-foreground'
+            )}
           >
             {fact.warning ? <WarningIcon className="mt-0.5 size-3.5 shrink-0" aria-hidden /> : null}
             {fact.text}
@@ -180,11 +201,17 @@ function WorktreeRemoval({
   )
 }
 
-function WorktreeName({ name, inline = false }: { name: string; inline?: boolean }) {
+/** Under a checkbox, lines start where its label does: the box's width plus the gap. */
+function indent(layout: WorktreeRemovalLayout, className: string): string {
+  return cn(layout === 'checkbox' && 'pl-6', className)
+}
+
+/** The worktree's folder name, literal and so in mono; `quiet` under a checkbox label that outranks it. */
+function WorktreeName({ name, quiet = false }: { name: string; quiet?: boolean }) {
   return (
-    <span className={inline ? 'inline-flex items-baseline gap-1 font-medium' : 'flex items-center gap-1.5 font-medium'}>
-      <FolderGit2Icon className="size-3.5 shrink-0 self-center text-muted-foreground" aria-hidden />
-      {name}
+    <span className={cn('flex min-w-0 items-center gap-1.5', quiet && 'text-muted-foreground')}>
+      <FolderGit2Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="break-all font-mono text-xs">{name}</span>
     </span>
   )
 }

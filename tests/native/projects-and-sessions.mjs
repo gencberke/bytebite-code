@@ -347,7 +347,7 @@ async function sessionWorktrees(app) {
   await until(async () => (await workspaceMenu(app).getText()) === 'a new worktree from main', 'new worktree chosen')
   await app.browser.keys('Escape')
   await until(async () => !(await app.browser.$('[role="menu"]').isExisting()), 'menu closed')
-  assert.match(await app.browser.$('[data-slot="new-session"] h1').getText(), /in a new worktree from main\?$/)
+  assert.match(await app.browser.$('[data-slot="new-session"] h1').getText(), /using a new worktree from main\?$/)
   let traffic = await app.records()
   await app.gate('continue')
   await app.send('Work in a new worktree')

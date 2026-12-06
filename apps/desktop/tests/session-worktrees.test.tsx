@@ -269,12 +269,16 @@ test('deleting a Session in a worktree removes the worktree only when the user t
     const box = dialog.querySelector<HTMLButtonElement>('[role="checkbox"]')
     assert.ok(box, 'removal is offered')
     assert.equal(box.getAttribute('aria-checked'), 'false', 'off by default')
-    assert.match(dialog.textContent ?? '', new RegExp(`Also remove the worktree ${worktree.name}`))
-    assert.match(dialog.textContent ?? '', /The branch bytebite\/3f9a2c1d stays\./)
-    assert.doesNotMatch(dialog.textContent ?? '', /will be lost/, 'no warning while removal is off')
+    assert.match(dialog.textContent ?? '', new RegExp(`Also remove the worktree${worktree.name}`))
+    assert.doesNotMatch(
+      dialog.textContent ?? '',
+      /will be lost|stays/,
+      'no warning or branch note while removal is off'
+    )
 
     await screen.act(() => box.click())
     assert.equal(box.getAttribute('aria-checked'), 'true')
+    assert.match(dialog.textContent ?? '', /The branch bytebite\/3f9a2c1d stays\./)
     assert.match(dialog.textContent ?? '', /3 changed files and 2 untracked files will be lost\./)
     await screen.act(() => screen.button('Delete and remove worktree').click())
     const deletes = engine.dispatched.filter((command) => command.kind === 'deleteSession')
@@ -393,7 +397,7 @@ test('the New session headline chooses an existing or a new worktree, and the dr
       choices().map((command) => command.kind === 'chooseDraftWorkspace' && command.choice),
       [{ kind: 'existingWorktree', path: '/work/ledger-review' }]
     )
-    assert.match(heading(), /in ledger-review\?$/)
+    assert.match(heading(), /using ledger-review\?$/)
 
     await openWorkspaceMenu()
     const newWorktree = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) =>
@@ -406,7 +410,7 @@ test('the New session headline chooses an existing or a new worktree, and the dr
       kind: 'newWorktree',
       base: 'main'
     })
-    assert.match(heading(), /in a new worktree from main\?$/)
+    assert.match(heading(), /using a new worktree from main\?$/)
   } finally {
     await screen.close()
   }

@@ -3,6 +3,7 @@ import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import { HammerheadArt } from '@/components/brand/hammerhead-art'
 import { OceanScene } from '@/components/brand/ocean-scene'
 import type { LaunchLocationView } from './new-session-view'
+import type { HeadlineLead } from './workspace-picker'
 
 type NewSessionLaunchProps = {
   location: LaunchLocationView
@@ -29,8 +30,8 @@ type NewSessionLaunchProps = {
   place?: ReactNode
   /** With `place`, in a Git folder: the branch picker's headline word, quieter, after the place. */
   checkout?: ReactNode
-  /** The word before `checkout`: "on main", or "in a new worktree from main" (GEN-74). */
-  checkoutLead?: 'on' | 'in'
+  /** The word before `checkout`: "on main", or "using a new worktree from main" (GEN-74). */
+  checkoutLead?: HeadlineLead
 }
 
 export const newSessionPlaceholder = 'Describe a task or ask a question'
@@ -125,7 +126,7 @@ function LaunchQuestion({
   location: LaunchLocationView
   place: ReactNode
   checkout?: ReactNode
-  checkoutLead: 'on' | 'in'
+  checkoutLead: HeadlineLead
 }) {
   if (location.kind === 'folder' && !location.managed && !location.path) return <>What should we work on? {place}</>
   return (

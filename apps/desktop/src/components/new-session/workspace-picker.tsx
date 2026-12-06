@@ -34,7 +34,7 @@ type WorkspacePickerProps = {
   /** Fixtures only: open the menu, or the menu and one of its submenus. */
   defaultOpen?: 'workspace' | 'base-branch' | 'checkout-branch'
   /**
-   * `headline` (pending, GEN-74): the words of New session's headline after "on" or "in" (see
+   * `headline` (pending, GEN-74): the words of New session's headline after its lead word (see
    * `workspaceLead`), opening the menu below them. `control` by default: the composer capsule's button.
    */
   appearance?: 'control' | 'headline'
@@ -48,10 +48,16 @@ type WorkspacePickerProps = {
   triggerRef?: Ref<HTMLButtonElement>
 }
 
-/** The headline's word before the workspace: "on main", "in a new worktree from main", "in ledger-api-review". */
-export function workspaceLead(choice: WorkspaceChoice): 'on' | 'in' {
-  return choice.kind === 'checkout' ? 'on' : 'in'
+/**
+ * The headline's word before the workspace: "on main", "using a new worktree from main", "using
+ * ledger-api-review". Not "in": the headline already says "in <project>".
+ */
+export function workspaceLead(choice: WorkspaceChoice): HeadlineLead {
+  return choice.kind === 'checkout' ? 'on' : 'using'
 }
+
+/** The word that leads into the workspace in New session's headline. */
+export type HeadlineLead = 'on' | 'in' | 'using'
 
 /**
  * In a Git folder: work in the checkout, in a new worktree from a chosen branch (answer 19),
@@ -92,18 +98,18 @@ export function WorkspacePicker({
   const checkoutItem = checkoutBranches ? (
     <DropdownMenuSub open={checkoutSubOpen} onOpenChange={(next) => setCheckoutSubOpen(pinCheckoutSubmenu || next)}>
       <DropdownMenuSubTrigger
-        className="relative items-start py-1.5 pl-8 [&>svg:last-child]:mt-0.5"
+        className="items-start py-1.5 [&>svg:last-child]:mt-0.5"
         // A click picks the checkout as it is; the submenu switches or creates its branch.
         onClick={() => {
           if (choice.kind !== 'checkout') onChoiceChange({ kind: 'checkout' })
         }}
       >
-        <SelectedMark selected={choice.kind === 'checkout'} />
         <BranchIcon className="mt-0.5" />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span>Current checkout</span>
           <span className="truncate text-xs text-muted-foreground">Work on {git.branch} in the project folder.</span>
         </span>
+        <SelectedMark selected={choice.kind === 'checkout'} />
       </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="w-72 p-0" onFocusOutside={stayOpen}>
         <div
@@ -170,14 +176,13 @@ export function WorkspacePicker({
         {checkoutItem}
         <DropdownMenuSub open={subOpen} onOpenChange={(open) => setSubOpen(pinSubmenu || open)}>
           <DropdownMenuSubTrigger
-            className="relative items-start py-1.5 pl-8 [&>svg:last-child]:mt-0.5"
+            className="items-start py-1.5 [&>svg:last-child]:mt-0.5"
             // A click picks the new worktree from the current branch; the submenu refines it.
             onClick={() => {
               if (choice.kind !== 'new-worktree') onChoiceChange({ kind: 'new-worktree', baseBranch: git.branch })
             }}
           >
-            <SelectedMark selected={choice.kind === 'new-worktree'} />
-            <BranchIcon className="mt-0.5" />
+            <FolderGit2Icon className="mt-0.5" />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span>New worktree</span>
               <span className="text-xs text-muted-foreground">
@@ -185,6 +190,7 @@ export function WorkspacePicker({
                 .
               </span>
             </span>
+            <SelectedMark selected={choice.kind === 'new-worktree'} />
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="w-64 p-0" onFocusOutside={stayOpen}>
             <BaseBranchList
@@ -235,32 +241,22 @@ function WorkspaceItem({
   onSelect: () => void
 }) {
   return (
-    <DropdownMenuItem
-      role="menuitemradio"
-      aria-checked={selected}
-      onSelect={onSelect}
-      className="relative items-start py-1.5 pl-8"
-    >
-      <SelectedMark selected={selected} />
+    <DropdownMenuItem role="menuitemradio" aria-checked={selected} onSelect={onSelect} className="items-start py-1.5">
       <Icon className="mt-0.5" />
-      <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="truncate">{title}</span>
         <span className={cn('truncate text-xs text-muted-foreground', monoDetail && 'font-mono')}>{detail}</span>
       </span>
+      <SelectedMark selected={selected} />
+      {/* Where the submenu rows have their chevron, so every check sits in one column. */}
+      <span aria-hidden="true" className="size-4 shrink-0" />
     </DropdownMenuItem>
   )
 }
 
-/** The radio dot of the shadcn radio item, so the checkout, new worktree and worktrees read as one choice. */
+/** The chosen row's trailing check, as in the branch lists beside it; the space stays when unchosen. */
 function SelectedMark({ selected }: { selected: boolean }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="pointer-events-none absolute left-2 flex size-3.5 items-center justify-center pt-1"
-    >
-      {selected ? <span className="size-2 rounded-full bg-current" /> : null}
-    </span>
-  )
+  return <CheckLgIcon aria-hidden="true" className={cn('mt-0.5 text-current', !selected && 'invisible')} />
 }
 
 /** Branches to start the new worktree from, with search. The checked-out branch comes first. */

@@ -73,7 +73,7 @@ administration (see Differences).
 | Draft, `checkout` or `existingWorktree` | First Send | As today: the Session is created in that workspace. An existing worktree is checked first: still registered in the same repository, folder present and not a link. Otherwise the first message is refused with the reason and the draft stays. The binding is saved `ready`, `reused`, with the Session. |
 | Draft, `newWorktree` | First Send | Check that the base still names a commit. Accept the Session, its first Turn and message durably with the binding `provisioning`, `created`, holding the reserved branch and folder, before Git runs. The Turn shows "Creating worktree". |
 | Provisioning | Git creates the branch at the base commit and adds the worktree at the reserved folder | Verify the folder is a registered worktree of the repository with the reserved branch checked out at the base commit. Save the binding `ready` before the provider is dispatched. The provider runtime starts in the Session workspace. |
-| Provisioning | Git refuses or fails | Remove only what this launch created, with Git, never by deleting a folder directly: the reserved folder when it is a registered worktree on the reserved branch at the base commit (forced `git worktree remove`), then the reserved branch when it still points at the base commit and no worktree has it checked out. The Turn fails with "The worktree could not be created: <Git's message>". The binding becomes `notCreated`; history and the message stay. See Open questions 2 for the next Send. |
+| Provisioning | Git refuses or fails | Remove only what this launch created, with Git, never by deleting a folder directly: the reserved folder when it is a registered worktree on the reserved branch at the base commit (forced `git worktree remove`), then the reserved branch when it still points at the base commit and no worktree has it checked out. The Turn fails with "The worktree could not be created." and Git's message as its failure detail, behind Details. The binding becomes `notCreated`; history and the message stay. See Open questions 2 for the next Send. |
 | Provisioning | Stop | No provider Turn starts. A running `git worktree add` is asked to stop (SIGTERM to its process group), never killed. Once Git exits, clean up as on failure. The Turn settles as stopped. |
 | Provisioning | The app stops before the binding is `ready` | Startup recovery interrupts the Turn as for any active Turn. See Open questions 4 for the worktree left behind. |
 | Ready | Send, queue head, restart, reopen | Before each start, the follow-up admission check every Session has applies: the Session workspace is still present and is the same folder. If not, refuse to start with "The Session workspace no longer exists or has changed: <path>". History stays readable. Work never moves to the Project folder. Git registration is checked at removal, not on each Send. |
@@ -158,8 +158,10 @@ keeps it.
 
 - New session headline: in a Git folder the checkout word opens the workspace
   menu (design A of the GEN-74 package, `new-session/new-session:workspaceMenuA*`).
-  It reads "on main" for the current checkout, "in a new worktree from main"
-  for a new one, and "in <folder name>" for an existing one. Current checkout
+  It reads "on main" for the current checkout, "using a new worktree from main"
+  for a new one, and "using <folder name>" for an existing one (not "in": the
+  headline already says "in <project>"). The chosen row carries a trailing
+  check and New worktree the worktree mark. Current checkout
   opens the checkout's branches as the branch picker does; New worktree opens
   the base branches, current first; existing worktrees follow with their
   branches.
@@ -170,14 +172,15 @@ keeps it.
 - The first Turn of a new worktree shows "Creating worktree" until the provider
   starts, and Stop is available.
 - Delete dialog: as today, plus, for a Session with a binding, the checkbox
-  "Also remove the worktree <folder name>" (off by default) and "The branch
-  <branch> stays." With removal ticked, a warning counts what will be lost
+  "Also remove the worktree" over the folder name (off by default). With
+  removal ticked, "The branch <branch> stays." appears and a warning counts what will be lost
   ("3 changed files and 2 untracked files will be lost.") and the button reads
   "Delete and remove worktree". A missing folder, a locked worktree or counts
   that could not be read each add one plain line. When another Session uses
   the worktree, the dialog names it ("“<title>” also uses this worktree, so it
   stays.") and offers no removal. While the preview is read, the dialog says
-  "Reading the worktree…" and Delete still deletes without removal.
+  "Reading the worktree…" with a spinner, in the space the checkbox will take,
+  and Delete still deletes without removal.
 
 ## Acceptance
 
@@ -188,7 +191,7 @@ Real disposable Git repositories in temporary folders; real store; scripted prov
 | WT1 | New worktree | First Send creates `bytebite/<hex>` at the base commit in the worktrees folder; the provider's working folder is the worktree; the current checkout's branch and uncommitted files are unchanged. |
 | WT2 | Existing worktree | The picker lists linked worktrees but not the main checkout or a missing one; the Session works there; Git topology is unchanged. |
 | WT3 | Concurrency and repeat | Two simultaneous launches get distinct branches and folders; a repeated command id creates nothing more. |
-| WT4 | Failure and Stop | A refused `git worktree add` fails the Turn with Git's message, leaves no branch or folder of that launch, and starts no provider. Stop during provisioning does the same and settles as stopped. |
+| WT4 | Failure and Stop | A refused `git worktree add` fails the Turn with a plain sentence and Git's message under Details, leaves no branch or folder of that launch, and starts no provider. Stop during provisioning does the same and settles as stopped. |
 | WT5 | Restart | A ready binding survives relaunch and the follow-up runs in the worktree; a missing worktree shows unavailable and refuses work; a launch interrupted while provisioning behaves as Open questions 4 decides. |
 | WT6 | Delete | Without removal the folder and branch stay. With removal a dirty worktree is removed after the dialog counted its changes and untracked files; the branch stays. A worktree another Session uses offers no removal. A locked worktree is reported kept with Git's reason. The main checkout is never offered. |
 
