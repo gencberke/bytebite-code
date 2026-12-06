@@ -166,8 +166,9 @@ const cases = {
     await app.capture('child-awaiting-approval')
     await app.choose('Allow once')
     await app.terminal('completed')
-    // GEN-308: an ended child reads "done" on its line; its detail says why.
-    await until(async () => /\bdone\b/.test(await child.getText()), 'the child ends with its Turn')
+    // GEN-308: an ended child reads "done" on its line; its detail says why. The driver joins
+    // the row's spans without spaces ("Researcherdone"), so the state is read at the end.
+    await until(async () => /done$/.test(await child.getText()), 'the child ends with its Turn')
     await child.$('button').click()
     const detail = app.browser.$('[data-slot="child-work-panel"]')
     await detail.waitForDisplayed()
