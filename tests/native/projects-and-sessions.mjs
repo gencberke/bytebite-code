@@ -4,7 +4,9 @@ import { basename, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import { CodexApp, exists, until } from './codex-app.mjs'
+import { ClaudeApp } from './claude-app.mjs'
 import { assertCodexTeardown, inspect, passiveStartup, currentHistorySchema } from './durable-history.mjs'
 
 const dbPath = (app) => join(app.dataDir, 'history.sqlite3')
@@ -298,6 +300,168 @@ async function managedLaunch(app) {
     'Two projectless Sessions have separate app-managed folders and appear under Recents',
     'Both histories survive relaunch and the follow-up resumes the original Codex conversation in its original folder',
     'Light and dark fixture and app captures cover the picker and saved workspace notice'
+  )
+}
+
+// GEN-74: a disposable Git repository whose checkout the New session draft targets.
+const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
+async function gitRepository() {
+  const path = await realpath(await mkdtemp(join(tmpdir(), 'sphyrna-worktree-repo-')))
+  git(path, 'init', '--quiet', '--initial-branch=main')
+  git(path, 'config', 'user.email', 'acceptance@example.invalid')
+  git(path, 'config', 'user.name', 'Acceptance')
+  await writeFile(join(path, 'fixture.txt'), 'SPHYRNA fixture 42\n')
+  await mkdir(join(path, '.codex'), { recursive: true })
+  await writeFile(join(path, '.git', 'info', 'exclude'), '.codex/\n')
+  git(path, 'add', 'fixture.txt')
+  git(path, 'commit', '--quiet', '-m', 'Fixture')
+  return path
+}
+const workspaceMenu = (app) => app.browser.$('[data-slot="headline-workspace"]')
+async function openWorkspaceMenu(app) {
+  // The embedded driver's click sends no pointerdown, which a Radix menu opens on; the
+  // keyboard opens it from the focused trigger, as `sessionAction` does.
+  await workspaceMenu(app).click()
+  await app.browser.keys('ArrowDown')
+  await app.browser.$('[role="menu"][data-state="open"]').waitForDisplayed()
+}
+async function provisionedCwd(app, before) {
+  const started = (await app.records())
+    .slice(before.length)
+    .filter((record) => record.direction === 'out' && record.message.method === 'thread/start')
+  assert.equal(started.length, 1, 'one provider conversation starts')
+  return started[0].message.params.cwd
+}
+
+async function sessionWorktrees(app) {
+  const repo = app.workspace
+  const linked = `${repo}-review`
+  git(repo, 'worktree', 'add', '--quiet', '-b', 'review', linked)
+  await setupTarget(app)
+
+  // New worktree: chosen in the headline, made on the first Send, and the provider works there.
+  assert.equal(await workspaceMenu(app).getText(), 'main')
+  await openWorkspaceMenu(app)
+  await managedCapture(app, 'workspace-menu', '[role="menu"][data-state="open"]')
+  await app.browser.$('//*[@role="menuitem" and starts-with(normalize-space(.), "New worktree")]').click()
+  await until(async () => (await workspaceMenu(app).getText()) === 'a new worktree from main', 'new worktree chosen')
+  await app.browser.keys('Escape')
+  await until(async () => !(await app.browser.$('[role="menu"]').isExisting()), 'menu closed')
+  assert.match(await app.browser.$('[data-slot="new-session"] h1').getText(), /in a new worktree from main\?$/)
+  let traffic = await app.records()
+  await app.gate('continue')
+  await app.send('Work in a new worktree')
+  await app.terminal('completed')
+  const createdId = (await app.identity()).session
+  const created = sessions(app).find((session) => session.id === createdId)
+  assert.equal(created.worktree?.state, 'ready')
+  assert.equal(created.worktree.provenance.kind, 'created')
+  assert.match(created.worktree.provenance.branch, /^bytebite\/[0-9a-f]{8}$/)
+  assert.equal(created.workspace, created.worktree.path)
+  assert.equal(await provisionedCwd(app, traffic), created.worktree.path)
+  assert.equal(git(created.worktree.path, 'branch', '--show-current'), created.worktree.provenance.branch)
+  assert.equal(git(repo, 'branch', '--show-current'), 'main', 'the project checkout keeps its branch')
+  await app.browser.$('button[aria-label^="Session details"]').click()
+  const details = app.browser.$('[role="dialog"][aria-label="Session details"]')
+  await details.waitForDisplayed()
+  assert.ok((await details.getText()).includes(created.worktree.name), 'Session details name the worktree')
+  await managedCapture(app, 'session-details', '[role="dialog"][aria-label="Session details"]')
+  await app.browser.keys('Escape')
+  await until(async () => !(await details.isExisting()), 'Session details closed')
+
+  // Existing worktree: listed in the menu, used as it is.
+  await app.newSession()
+  await setupTarget(app)
+  await openWorkspaceMenu(app)
+  const existing = app.browser.$(
+    `//*[@role="menuitemradio" and starts-with(normalize-space(.), "${basename(linked)}")]`
+  )
+  await existing.waitForDisplayed()
+  await existing.click()
+  await until(async () => (await workspaceMenu(app).getText()) === basename(linked), 'existing worktree chosen')
+  await setupTarget(app)
+  traffic = await app.records()
+  await app.gate('continue')
+  await app.send('Work in the review worktree')
+  await app.terminal('completed')
+  const reusedId = (await app.identity()).session
+  const reused = sessions(app).find((session) => session.id === reusedId)
+  assert.equal(reused.worktree?.provenance.kind, 'reused')
+  assert.equal(await provisionedCwd(app, traffic), linked)
+  await saved(app, 'both-worktrees')
+
+  // Deleting without removal keeps the folder and branch.
+  await sessionAction(app, reusedId, reused.title, 'Delete…')
+  const dialog = app.browser.$('[role="dialog"]')
+  await dialog.$('[role="checkbox"]').waitForDisplayed()
+  assert.equal(await dialog.$('[role="checkbox"]').getAttribute('aria-checked'), 'false')
+  await dialog.$('button=Delete').click()
+  await until(() => !sessions(app).some((session) => session.id === reusedId), 'reused Session deleted')
+  assert.ok(await exists(linked), 'a worktree kept on delete stays')
+
+  // Deleting with removal: the dialog counts what is lost; the folder goes and the branch stays.
+  await writeFile(join(created.worktree.path, 'notes.txt'), 'scratch\n')
+  await sessionAction(app, createdId, created.title, 'Delete…')
+  await dialog.$('[role="checkbox"]').waitForDisplayed()
+  await managedCapture(app, 'delete-dialog', '[role="dialog"]')
+  await dialog.$('[role="checkbox"]').click()
+  // The scripted Turn left its own file there too; the dialog counts what Git reports.
+  const status = git(created.worktree.path, 'status', '--porcelain', '--untracked-files=all').split('\n')
+  const untracked = status.filter((line) => line.startsWith('??')).length
+  assert.ok(untracked >= 1 && status.every((line) => line.startsWith('??')), 'only untracked files')
+  const loss = `${untracked} untracked ${untracked === 1 ? 'file' : 'files'} will be lost.`
+  await until(async () => (await dialog.getText()).includes(loss), 'loss counted')
+  await managedCapture(app, 'delete-dialog-remove', '[role="dialog"]')
+  await dialog.$('button=Delete and remove worktree').click()
+  await until(async () => !(await exists(created.worktree.path)), 'worktree removed', 30000)
+  assert.equal(
+    git(repo, 'branch', '--list', created.worktree.provenance.branch).replace('*', '').trim(),
+    created.worktree.provenance.branch
+  )
+  assert.equal(git(repo, 'branch', '--show-current'), 'main')
+  await saved(app, 'after-delete')
+  app.result.assertions.push(
+    'The headline chooses a new worktree; the first Send creates bytebite/<hex> at main and the provider starts there while the project checkout stays on main',
+    'Session details name the worktree',
+    'An existing linked worktree is listed and used as it is',
+    'Delete keeps a worktree by default; with removal ticked the dialog counts the untracked files, the folder is removed and the branch stays'
+  )
+}
+
+/**
+ * GEN-74, explicit live only: one short Turn in a worktree the app creates, on
+ * gpt-6-luna or Haiku 5.5 at medium (D-63), recording whether the provider asks
+ * to trust the new folder or otherwise behaves unlike the main checkout.
+ */
+async function liveWorktreeTurn(app) {
+  await app.setup()
+  await openWorkspaceMenu(app)
+  await app.browser.$('//*[@role="menuitem" and starts-with(normalize-space(.), "New worktree")]').click()
+  await until(async () => (await workspaceMenu(app).getText()) === 'a new worktree from main', 'new worktree chosen')
+  await app.browser.keys('Escape')
+  await app.send('Reply with the single word ready. Do not use any tools.')
+  const outcome = await until(
+    async () => {
+      if (await app.browser.$('[aria-label="Approval request"]').isExisting()) return 'approval'
+      const state = await app.state()
+      return ['completed', 'interrupted', 'failed'].includes(state) ? state : false
+    },
+    'live worktree Turn settles or asks',
+    180000
+  )
+  const id = (await app.identity()).session
+  const session = sessions(app).find((entry) => entry.id === id)
+  app.result.worktree = session.worktree
+  app.result.outcome = outcome
+  app.result.approval = outcome === 'approval' ? await app.browser.$('[aria-label="Approval request"]').getText() : null
+  app.result.finalText = await app.text()
+  app.result.alerts = await app.browser.$$('[role="alert"]').map((element) => element.getText())
+  await app.capture(`live-${outcome}`)
+  if (outcome === 'approval') await app.browser.$('button[aria-label="Stop"]').click()
+  assert.equal(session.worktree?.state, 'ready')
+  assert.equal(session.workspace, session.worktree.path)
+  app.result.assertions.push(
+    `Live Turn in an app-created worktree: ${outcome}${outcome === 'approval' ? ' (a trust or permission request appeared)' : ''}`
   )
 }
 
@@ -757,6 +921,26 @@ export async function runProjectsAcceptance({ service, binary, run, only }) {
     )
     if (process.env.SPHYRNA_MANUAL_PICKER !== '1') app.result.inputLimit = 'Native folder chooser was not exercised'
   })
+  await scenario('PJ7', sessionWorktrees, async (app) => {
+    app.workspace = await gitRepository()
+  })
+  // Live worktree Turns run only when named; never in the default run.
+  for (const [id, App] of [
+    ['PJL7-codex', CodexApp],
+    ['PJL7-claude', ClaudeApp]
+  ]) {
+    if (only !== id) continue
+    const app = new App(service, binary, run, id, 'ordinary', true)
+    app.workspace = await gitRepository()
+    try {
+      await app.run(liveWorktreeTurn)
+    } catch (error) {
+      failures.push(`${id}: ${error.message}`)
+    } finally {
+      results.push(app.result)
+      await writeFile(join(run, 'results.json'), JSON.stringify(results, null, 2))
+    }
+  }
   assert.ok(results.length, `No Projects case selected: ${only}`)
   if (failures.length) throw new Error(`Failed cases: ${failures.join('; ')}`)
   const limited = results.filter((r) => r.inputLimit)
