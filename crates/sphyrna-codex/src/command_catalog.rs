@@ -96,6 +96,34 @@ pub(crate) fn entries(listed: &Value) -> Vec<ProviderCommand> {
         .collect()
 }
 
+/// Codex's own operations, which the app reads from the text rather than
+/// sending them to the model (slash-menu.md, Codex operation table), and why
+/// each is refused for now. `/goal` follows in GEN-303.
+const OPERATIONS: &[(&str, &str)] = &[
+    (
+        "compact",
+        "/compact is not available in ByteBite Code yet. Codex compacts the conversation itself when it fills.",
+    ),
+    (
+        "feedback",
+        "/feedback is not available in ByteBite Code yet. Run codex and use /feedback there to send it.",
+    ),
+];
+
+/// The refusal for a message that starts with a Codex operation not built
+/// yet, so it never reaches the model as literal text.
+pub(crate) fn refusal(text: &str) -> Option<String> {
+    let name = text
+        .trim_start()
+        .strip_prefix('/')?
+        .split_whitespace()
+        .next()?;
+    OPERATIONS
+        .iter()
+        .find(|(operation, _)| *operation == name)
+        .map(|(_, sentence)| (*sentence).to_owned())
+}
+
 /// Each selected Skill as Codex's own `skill` input item, before the text.
 pub(crate) fn skill_items(skills: &[SkillSelection]) -> Vec<Value> {
     skills
@@ -127,6 +155,18 @@ mod tests {
         assert_eq!(listed[0].source, ProviderCommandSource::Project);
         assert_eq!(listed[1].source, ProviderCommandSource::Plugin);
         assert_eq!(listed[1].plugin.as_deref(), Some("docs@market"));
+    }
+
+    #[test]
+    fn codex_operations_not_built_yet_are_refused_with_the_reason() {
+        assert!(refusal("/compact").unwrap().contains("not available"));
+        assert!(
+            refusal("  /feedback the model looped")
+                .unwrap()
+                .contains("/feedback")
+        );
+        assert_eq!(refusal("/review"), None);
+        assert_eq!(refusal("please /compact"), None);
     }
 
     #[test]

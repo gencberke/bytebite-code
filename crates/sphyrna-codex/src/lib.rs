@@ -467,6 +467,9 @@ impl Provider for CodexProvider {
     ) -> Result<Vec<sphyrna_contracts::ProviderCommand>, String> {
         self.command_catalog(workspace, registry).await
     }
+    fn message_refusal(&self, text: &str) -> Option<String> {
+        command_catalog::refusal(text)
+    }
     async fn read_usage_limits(
         &self,
         workspace: PathBuf,
