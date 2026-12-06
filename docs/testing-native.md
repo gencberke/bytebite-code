@@ -287,6 +287,20 @@ and clicking a real notification are checked in the installed app by a person.
 Both need a visible session with Accessibility access; both passed on
 2026-12-06 on the acceptance build of `f50f9e6d`.
 
+The slash menu cases ([GEN-75](https://linear.app/gencberke/issue/GEN-75))
+type `/` in the real composer, choose the provider's project Skill
+`fixture-review` with Enter and send it after a pill:
+`pnpm test:native --codex --case C9-skill` checks that the scripted Codex peer
+was asked `skills/list` once and received the Skill as a `skill` input item
+with its path before the text; `pnpm test:native --claude --case CS11-skill`
+checks that `/context` is offered and `/model` hidden, that `/model haiku`
+typed by hand is refused at Send with the draft kept, and that the Skill
+reached Claude as the last text block `/fixture-review focus on errors`;
+`pnpm test:native --antigravity --case AG3-skill` checks that the list is read
+from a conversation without a prompt before any Turn, that Antigravity's
+`plan` is hidden and that the prompt began with `/fixture-review`. They have
+not been run yet.
+
 `pnpm test:native --ui-parity --case appearance` checks the Full default, the
 stationary working ring, the elapsed-time label in System, Full and Reduced, and the saved choice after
 Quit and restart. The native Motion run with macOS Reduce motion on is recorded
@@ -417,8 +431,8 @@ Run from the repository root:
 | `pnpm test:native --foundation` | Session foundation cases N1-completed, N1-pending, N1-failure, N2–N5 and N7-hidden-window (`--case N1` selects the three N1 cases). No live cases. |
 | `pnpm test:native --continuation` | Continuation cases T1–T8; `--live` adds LT1–LT2 (`--case LT1` or `LT2` implies live). |
 | `pnpm test:native --projects` | Project and session cases PJ1–PJ7, PJManaged, PJMigration-success and PJMigration-rollback (`--case PJMigration` selects both). No live cases. |
-| `pnpm test:native --claude` | Scripted Claude cases CS1–CS10, which run without a live model; `--claude --live` runs CL1–CL7 against installed Claude. |
-| `pnpm test:native --antigravity` | Scripted Antigravity cases AG1 (an edit approval answered Allow once) and AG2 (a two-question form answered on one card), GEN-287. `--antigravity --live` runs AL1–AL6 against the installed `agy`: first message, follow-up and restart (AL1), Allow once (AL2), Deny (AL3), Stop during an approval (AL4) and during a command (AL5), and a question (AL6). `--case AL<n>` implies both flags. Live cases use only Gemini 4 Hydrogen at low thinking, which the owner approved for them on 2026-11-30; any other model needs the owner's word (D-63). Their workspace sits outside the runner's temporary directory, where Antigravity writes without asking. |
+| `pnpm test:native --claude` | Scripted Claude cases CS1–CS11, which run without a live model; `--claude --live` runs CL1–CL7 against installed Claude. |
+| `pnpm test:native --antigravity` | Scripted Antigravity cases AG1 (an edit approval answered Allow once), AG2 (a two-question form answered on one card), GEN-287, and AG3-skill (a Skill from the slash menu), GEN-75. `--antigravity --live` runs AL1–AL6 against the installed `agy`: first message, follow-up and restart (AL1), Allow once (AL2), Deny (AL3), Stop during an approval (AL4) and during a command (AL5), and a question (AL6). `--case AL<n>` implies both flags. Live cases use only Gemini 4 Hydrogen at low thinking, which the owner approved for them on 2026-11-30; any other model needs the owner's word (D-63). Their workspace sits outside the runner's temporary directory, where Antigravity writes without asking. |
 | `pnpm test:native --work-modes` | Scripted WM-Codex and WM-Claude; `--live` runs WML-Codex, WML-Claude and, by `--case`, WML-Claude-restrictions. |
 | `pnpm test:native --paged-history` | Paged-history cases PH1–PH9. No live cases. |
 | `pnpm test:native --ui-focus` | Explicit F1–F6 native fixture inspection, isolated from provider work. `--built --case F5` reuses the acceptance binary and focuses the palette regression. Full physical-input prerequisites must pass; otherwise exits nonzero as `unverified`. |

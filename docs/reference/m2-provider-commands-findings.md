@@ -163,6 +163,16 @@ thread, read-only sandbox, approval policy `never`):
   tool call, which asked for no permission, and answered correctly. Antigravity
   does not expand a Skill itself; position and sigil make no difference.
 
+**Antigravity without a prompt** (verified; `agy acp`, `session/new` in a
+temporary folder, no prompt, then the agent stopped):
+
+- `available_commands_update` arrived for the new conversation without any
+  prompt.
+- The conversation did not appear in a later `session/list`, so it adds no
+  entry to the user's history. Antigravity still wrote its files under
+  `~/.gemini/antigravity-cli/conversations` and `brain`.
+- `initialize` advertised `session/close`.
+
 **OpenCode** (`opencode acp`, a session with no prompt, no model):
 
 - `available_commands_update` arrived once with 6 entries: `init`, `review`,
@@ -175,7 +185,5 @@ thread, read-only sandbox, approval policy `never`):
 - Claude Code: what a message starting with `/doctor` does, a bundled Skill or
   the terminal command.
 - Codex: when `skills/changed` arrives after a Skill file is added or edited.
-- Antigravity: whether a discovery-only `session/new` with no prompt leaves an
-  empty conversation in the user's Antigravity history; whether `/goal` starts
-  work the provider continues on its own.
+- Antigravity: whether `/goal` starts work the provider continues on its own.
 - OpenCode: where it reads Skills, and a command in a real Turn.

@@ -1,6 +1,6 @@
 # Provider commands and Skills in the slash menu
 
-Status: draft
+Status: draft; built with the recommendations under Open questions, owner review pending
 
 Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/web/src/components/chat/ComposerCommandMenu.tsx`, `apps/web/src/components/chat/useComposerMenuItems.ts`, `apps/web/src/components/chat/composerSlashCommandSearch.ts`, `apps/web/src/components/chat/ChatComposer.tsx` (menu selection), `apps/web/src/components/chat/useComposerSend.ts` (`/feedback`), `packages/client-runtime/src/providerSkills.ts`, `packages/client-runtime/src/state/threadFeedback.ts`, `apps/server/src/provider/CodexProvider.ts` (871-879), `apps/server/src/provider/ClaudeProvider.ts`, `apps/server/src/provider/AntigravityProvider.ts`, `apps/server/src/provider/ProviderRegistry.ts`, `apps/server/src/provider/Drivers/ClaudeSkills.ts`, `apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts`, `apps/server/src/provider/Drivers/AntigravitySkills.ts`, `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts` (Skill text, compaction, `/goal`), `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts` (Skill message blocks), `packages/contracts/src/orchestrationV2.ts` (`parseGoalCommand`, compaction message), `packages/provider-core/src/server/snapshotProbe.ts`. Probes: [provider commands findings](../reference/m2-provider-commands-findings.md).
 
@@ -75,9 +75,9 @@ text.
 | Editing, the caret at the start | Backspace | Remove the last Skill pill. |
 | Draft with Skills | Remove a pill | The Skill leaves the selection; the text is unchanged. |
 | New session draft | Change provider instance or folder | The menu shows that instance and folder's catalog. Pills selected for another instance or folder are removed. Replies for another key or an older generation are ignored. |
-| Composer shows an instance and folder | The catalog is missing or older than 5 minutes | Refresh it. A failed refresh is not retried within 10 seconds, and at most 3 times within 5 minutes. |
+| A `/query` is typed for an instance and folder | The catalog is missing or older than 5 minutes | Refresh it, once per opening of the menu and never per key. A failed refresh is not retried within 10 seconds, and at most 3 times within 5 minutes. |
 | Catalog `ready` | The provider reports a change (table above) | Replace the entries and raise the generation. |
-| Any catalog | The instance is checked again, signs in, updates or changes executable | Discard it; the next view refreshes it. |
+| Any catalog | The instance is checked again, signs in, updates or changes executable | A listed catalog goes stale and the next opening refreshes it. One without a list (loading, failed or blocked) is read again at once. A removed instance or changed profile drops its catalogs. |
 | Draft with Skills | Send | Resolve each Skill in the bound instance and folder's catalog, then dispatch as below. If one is missing, nothing is sent and the draft stays with "<Skill> is no longer available in <provider>." |
 | Draft with Skills or a command | Queue | The entry captures its text and Skill selection with its other settings. |
 | Queued entry with Skills | Dispatch | Resolve each Skill as on Send. If one is missing, pause the queue with the entry kept at the head and that sentence as the reason. Edit can remove the pill, and Delete removes the entry. |
@@ -155,6 +155,10 @@ text.
 - T3 Code's per-row "/skill:" prefix and source badges are presentation; the
   approved design decides the row.
 - Rich inline references to files and earlier replies stay later (O22).
+- T3 Code reads the list when the composer shows a provider and folder. Here
+  the menu's first `/` reads it, so opening a Session or New session starts no
+  provider process (D-39's passive startup stays the only one) and a quiet
+  window costs nothing.
 
 ## Open questions
 
@@ -165,33 +169,49 @@ text.
    screens (`color`, `focus`) and every name in `terminal_slash_commands`,
    matched by name and alias. This keeps the Session's model, title and
    continuation true to what the app shows.
+   *Built as recommended overnight; owner review pending (GEN-75).*
+
 2. **What happens when a hidden name is typed by hand?** T3 Code sends it.
    Recommend refusing at Send with the draft kept and one sentence naming the
    composer control, for the names in question 1 except terminal ones, which
    Claude answers harmlessly itself.
+   *Built as recommended overnight; owner review pending (GEN-75).*
+
 3. **Codex `goal` now or later?** It needs goal state, a first goal Turn with
    the Session's settings, Stop during activation and the Turns Codex then
    starts on its own (O15), which the [runtime spec](provider-runtime-lifetime.md)
    leaves out. Recommend shipping `compact` and `feedback` in GEN-75 and `goal`
-   as its own issue with O15's goal Turns.
+   as its own issue with O15's goal Turns
+   ([GEN-303](https://linear.app/gencberke/issue/GEN-303)).
+   *Built as recommended overnight; owner review pending (GEN-75).*
+
 4. **Codex Skill as `$name` text or as a Skill input item?** T3 Code sends
    `$name` text. Both work (probed). Recommend the Skill input item with the
    listed path: it names exactly the Skill the pill shows when two scopes share
    a name, and the model does not see a stray `$name`.
+   *Built as recommended overnight; owner review pending (GEN-75).*
+
 5. **A Skill found on disk that the provider does not list.** T3 Code shows it.
    Recommend showing only what the running provider lists, as D-71 asks;
    discovery only marks which listed entries are Skills and supplies path and
    source.
+   *Built as recommended overnight; owner review pending (GEN-75).*
+
 6. **Antigravity before its first Turn.** Its list arrives only in a
    conversation. Recommend opening a conversation with no prompt to read it, if
    a probe shows this leaves no empty conversation in the user's Antigravity
    history; otherwise the menu says commands appear after the first message,
    and the live runtime fills the catalog from then on.
+   *Built as recommended overnight; owner review pending (GEN-75).*
+
 7. **The `$` Skills menu.** T3 Code opens a Skills-only menu on `$` anywhere in
    the text. Recommend leaving it out for now: `/` already offers Skills
    everywhere, and a typed `$name` reaches Codex as Codex reads it.
+   *Built as recommended overnight; owner review pending (GEN-75).*
+
 8. **Antigravity's own `plan` entry.** D-60 says the composer has no `/plan`
    command, and Antigravity lists a `plan` entry of its own (Claude Code and
    Codex list none). Recommend hiding it, since it may switch Antigravity's
    permission mode behind the Session. No other Antigravity entry is known to
    change the Session's settings.
+   *Built as recommended overnight; owner review pending (GEN-75).*
