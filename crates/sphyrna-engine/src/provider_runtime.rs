@@ -62,6 +62,8 @@ pub(super) struct Attachment {
     pub(super) live_tasks: usize,
     pub(super) queue_waits_for_tasks: bool,
     capped: bool,
+    /// This attachment's agent endpoint credential; dropping it revokes it.
+    _agent_credential: Option<super::agent_credentials::CredentialRegistration>,
 }
 
 impl State {
@@ -203,12 +205,24 @@ impl Engine {
         &self,
         state: &mut State,
         session_id: String,
-        admitted: AdmittedTurn,
+        mut admitted: AdmittedTurn,
         turn: RuntimeTurn,
     ) {
         let generation = admitted.launch.generation;
         state.turn_changes.bind_generation(&turn.id, generation);
         let provider_instance = admitted.launch.provider_instance.clone();
+        let agent_credential = self
+            .0
+            .agent_credentials
+            .issue(super::agent_credentials::CallerScope {
+                session_id: session_id.clone(),
+                provider_instance: provider_instance.clone(),
+                generation,
+            })
+            .map(|(grant, registration)| {
+                admitted.launch.agent_endpoint = Some(grant);
+                registration
+            });
         let check_generation = admitted.check_generation;
         let wake = Arc::new(Notify::new());
         let (shutdown, close) = oneshot::channel();
@@ -259,6 +273,7 @@ impl Engine {
                     live_tasks: 0,
                     queue_waits_for_tasks: false,
                     capped,
+                    _agent_credential: agent_credential,
                 }),
             },
         );

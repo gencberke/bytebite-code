@@ -3679,6 +3679,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sphyrna-agent-endpoint"
+version = "0.1.16"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "sphyrna-contracts",
+ "tokio",
+]
+
+[[package]]
 name = "sphyrna-antigravity"
 version = "0.1.16"
 dependencies = [
@@ -3757,6 +3771,7 @@ dependencies = [
 name = "sphyrna-desktop"
 version = "0.1.16"
 dependencies = [
+ "async-trait",
  "block2",
  "libc",
  "objc2",
@@ -3765,6 +3780,7 @@ dependencies = [
  "objc2-user-notifications",
  "serde",
  "serde_json",
+ "sphyrna-agent-endpoint",
  "sphyrna-antigravity",
  "sphyrna-claude",
  "sphyrna-codex",
@@ -3787,6 +3803,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chrono",
+ "getrandom 0.3.4",
  "image",
  "libc",
  "lopdf",
@@ -3794,6 +3811,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sphyrna-checkpoint",
  "sphyrna-claude",
  "sphyrna-contracts",

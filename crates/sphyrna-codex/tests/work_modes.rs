@@ -239,6 +239,7 @@ async fn warm_turns(
         conversation_reference: None,
         model_selection: selection.clone(),
         work_modes: None,
+        agent_endpoint: None,
     };
     let mut runtime = provider.open_runtime(launch, &events).await.unwrap();
     assert!(matches!(

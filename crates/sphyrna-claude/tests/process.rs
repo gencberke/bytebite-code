@@ -112,6 +112,7 @@ exec {} "$@"
             workspace: self.root.join("workspace"),
             conversation_reference,
             runtime_registry: None,
+            agent_endpoint: None,
         };
         let request = TurnRequest {
             skills: Vec::new(),
@@ -531,6 +532,7 @@ async fn unsupported_effort_is_rejected_before_user_message() {
         workspace: f.root.join("workspace"),
         conversation_reference: None,
         runtime_registry: None,
+        agent_endpoint: None,
     };
     let request = TurnRequest {
         skills: Vec::new(),
@@ -637,6 +639,7 @@ async fn newer_version_starts_without_confirmation() {
         workspace: f.root.join("workspace"),
         conversation_reference: None,
         runtime_registry: None,
+        agent_endpoint: None,
     };
     let request = TurnRequest {
         skills: Vec::new(),
@@ -1335,6 +1338,7 @@ async fn a_cleanup_failure_joins_the_first_turn_error() {
         workspace: f.root.join("workspace"),
         conversation_reference: None,
         runtime_registry: Some(Arc::new(TurnCleanupFails::default())),
+        agent_endpoint: None,
     };
     let request = TurnRequest {
         skills: Vec::new(),
@@ -1636,6 +1640,7 @@ async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
             conversation_reference: None,
             model_selection: model_selection.clone(),
             work_modes: None,
+            agent_endpoint: None,
         };
         let mut runtime = provider.open_runtime(launch, &events).await.unwrap();
         assert!(matches!(
@@ -1726,6 +1731,7 @@ async fn first_settings_turn<'a>(
         conversation_reference: None,
         model_selection: request.model_selection.clone(),
         work_modes: request.work_modes.clone(),
+        agent_endpoint: None,
     };
     let mut runtime = fixture.provider.open_runtime(launch, events).await.unwrap();
     assert!(matches!(

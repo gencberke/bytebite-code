@@ -37,6 +37,7 @@ impl StartRequest {
             conversation_reference: self.conversation_reference,
             model_selection: self.model_selection.clone(),
             work_modes: self.work_modes.clone(),
+            agent_endpoint: None,
         };
         let turn = TurnRequest {
             skills: self.skills,

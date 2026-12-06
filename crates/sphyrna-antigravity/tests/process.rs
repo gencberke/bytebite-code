@@ -95,6 +95,7 @@ impl Fixture {
             workspace: self.workspace(),
             conversation_reference,
             runtime_registry: None,
+            agent_endpoint: None,
         };
         let request = TurnRequest {
             skills: Vec::new(),

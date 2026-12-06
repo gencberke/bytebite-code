@@ -33,6 +33,7 @@ use tokio::sync::Mutex;
 const SHUTDOWN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 mod acceptance;
+mod agent_endpoint;
 mod attachment_commands;
 mod background_worker;
 mod editor;
@@ -575,6 +576,11 @@ fn main() {
                     error,
                 ),
             };
+            // Bound before provider checks or any message can open an attachment.
+            app.manage(agent_endpoint::AgentEndpointHost::start(
+                &engine,
+                errors.as_ref(),
+            ));
             let checks_engine = engine.clone();
             if let Some(window) = app.get_webview_window("main") {
                 window_appearance::follow(engine.clone(), window);
@@ -670,6 +676,11 @@ fn main() {
             api.prevent_exit();
             if step == window_close::ExitStep::Start {
                 let app = app.clone();
+                // Quit begins: agents lose the endpoint at once, as the engine
+                // revokes every credential in `shutdown_within`.
+                if let Some(endpoint) = app.try_state::<agent_endpoint::AgentEndpointHost>() {
+                    endpoint.close();
+                }
                 let shutdown = app.state::<Engine>().shutdown_within(SHUTDOWN_LIMIT);
                 let errors = app.state::<Option<ErrorLog>>().inner().clone();
                 tauri::async_runtime::spawn(async move {

@@ -318,6 +318,7 @@ async fn drains_frames_outside_a_turn_and_reports_idle_exit() {
             conversation_reference: None,
             model_selection: model_selection.clone(),
             work_modes: None,
+            agent_endpoint: None,
         };
         let mut runtime = provider.open_runtime(launch, &events).await.unwrap();
         assert!(matches!(

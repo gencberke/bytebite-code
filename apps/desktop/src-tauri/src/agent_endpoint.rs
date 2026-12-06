@@ -1,0 +1,62 @@
+//! Running the agent endpoint (GEN-300): bound while the engine starts, so
+//! every attachment opened afterwards receives its address, answered by the
+//! engine, and closed as soon as Quit begins.
+use async_trait::async_trait;
+use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint};
+use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
+use sphyrna_engine::{Engine, ErrorLog, LocalError};
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+/// The running endpoint, or nothing when it could not bind.
+#[derive(Default)]
+pub struct AgentEndpointHost(Option<Arc<AgentEndpoint>>);
+
+struct EngineCalls(Engine);
+
+#[async_trait]
+impl AgentCallHandler for EngineCalls {
+    async fn handle(
+        &self,
+        token: &str,
+        client: SocketAddr,
+        call: Option<AgentCall>,
+    ) -> Result<Option<AgentReply>, AgentCallFailure> {
+        self.0.agent_call(token, client, call).await
+    }
+}
+
+impl AgentEndpointHost {
+    /// Bind before any work is admitted. A failure leaves the app working
+    /// without agent tools and is recorded in the local error log.
+    pub fn start(engine: &Engine, errors: Option<&ErrorLog>) -> Self {
+        let endpoint = match AgentEndpoint::bind() {
+            Ok(endpoint) => Arc::new(endpoint),
+            Err(_) => {
+                if let Some(log) = errors {
+                    log.record(LocalError::AgentEndpoint);
+                }
+                return Self(None);
+            }
+        };
+        engine.set_agent_endpoint(endpoint.url().to_string());
+        let serving = endpoint.clone();
+        let handler: Arc<dyn AgentCallHandler> = Arc::new(EngineCalls(engine.clone()));
+        let errors = errors.cloned();
+        tauri::async_runtime::spawn(async move {
+            if serving.serve(handler).await.is_err()
+                && let Some(log) = errors
+            {
+                log.record(LocalError::AgentEndpoint);
+            }
+        });
+        Self(Some(endpoint))
+    }
+
+    /// Quit: stop listening and drop every open call.
+    pub fn close(&self) {
+        if let Some(endpoint) = &self.0 {
+            endpoint.close();
+        }
+    }
+}

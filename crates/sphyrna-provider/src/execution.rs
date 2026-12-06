@@ -29,6 +29,30 @@ impl RuntimeGeneration {
     }
 }
 
+/// Every agent endpoint credential starts with this, so adapters can scrub
+/// one from provider text and checks can search for one by pattern.
+pub const AGENT_TOKEN_PREFIX: &str = "bbc_";
+
+/// The agent endpoint's address and one attachment's credential, handed to the
+/// provider when the attachment opens (GEN-300). The credential is the whole
+/// identity of its Session, so it never appears in debug output.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AgentEndpointGrant {
+    pub url: String,
+    /// The `Authorization` header value: `Bearer <token>`.
+    pub authorization: String,
+}
+
+impl std::fmt::Debug for AgentEndpointGrant {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AgentEndpointGrant")
+            .field("url", &self.url)
+            .field("authorization", &"[redacted]")
+            .finish()
+    }
+}
+
 pub struct RuntimeLaunch {
     pub provider_instance: String,
     pub generation: RuntimeGeneration,
@@ -38,6 +62,8 @@ pub struct RuntimeLaunch {
     // Settings available to the adapter as it opens and verifies the attachment.
     pub model_selection: ModelSelection,
     pub work_modes: Option<WorkModes>,
+    /// Present only when this launch opens an attachment and the endpoint runs.
+    pub agent_endpoint: Option<AgentEndpointGrant>,
 }
 
 /// Launch identity and process resources are separate from any Session's

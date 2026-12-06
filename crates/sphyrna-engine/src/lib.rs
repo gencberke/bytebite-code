@@ -1,4 +1,6 @@
 mod admission;
+mod agent_calls;
+mod agent_credentials;
 mod attachment_content;
 mod attachments;
 mod background_task_store;
@@ -471,6 +473,8 @@ const COMMAND_FAILED: &str = "An internal error stopped this command; try it aga
 const FOLDER_READ_ATTEMPTS: usize = 3;
 struct Inner {
     workspace_reads: workspace_files::WorkspaceReads,
+    /// Agent endpoint credentials, behind their own lock (GEN-300).
+    agent_credentials: Arc<agent_credentials::CredentialIndex>,
     turn_checkpoint_store: Option<sphyrna_checkpoint::TurnCheckpointStore>,
     state: measurement::EngineLock<State>,
     #[cfg(test)]
@@ -987,6 +991,7 @@ impl Engine {
             .and_then(|directory| sphyrna_checkpoint::TurnCheckpointStore::open(directory).ok());
         let engine = Self(Arc::new(Inner {
             workspace_reads: workspace_files::WorkspaceReads::default(),
+            agent_credentials: Arc::default(),
             turn_checkpoint_store,
             state: measurement::EngineLock::new(state),
             #[cfg(test)]
@@ -3506,6 +3511,7 @@ impl Engine {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .closing = true;
+        self.0.agent_credentials.close();
         let engine = self.clone();
         async move {
             let shutdown = engine.shutdown();
@@ -3543,6 +3549,7 @@ impl Engine {
                 Err(poisoned) => (poisoned.into_inner(), true),
             };
             state.closing = true;
+            self.0.agent_credentials.close();
             state.archive_sweep = None;
             state.turn_changes.cancel_all();
             // A `git worktree add` in flight is asked to stop (GEN-74), and
@@ -3882,6 +3889,8 @@ fn recovery(state: &State, notice: &str) -> Result<Vec<EntityUpdate>, String> {
     Ok(changes)
 }
 
+#[cfg(test)]
+mod agent_credentials_tests;
 #[cfg(test)]
 mod continuation_tests;
 #[cfg(test)]

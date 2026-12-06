@@ -51,6 +51,8 @@ impl ErrorProvider {
 pub enum LocalError {
     HostStartup,
     HostOperation,
+    /// The agent endpoint could not listen; agents get no app tools this run.
+    AgentEndpoint,
     StorageOpen,
     StorageRead,
     StorageWrite,
@@ -73,6 +75,10 @@ impl LocalError {
             Self::HostOperation => (
                 "host.operation",
                 "An application operation stopped unexpectedly. Retry it.",
+            ),
+            Self::AgentEndpoint => (
+                "host.agent_endpoint",
+                "Agents in your Sessions cannot reach ByteBite Code until the app is relaunched.",
             ),
             Self::StorageOpen => (
                 "storage.open",

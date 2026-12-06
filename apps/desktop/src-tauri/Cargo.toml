@@ -12,6 +12,7 @@ measure = ["sphyrna-engine/measure", "sphyrna-codex/measure"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+async-trait.workspace = true
 libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
@@ -20,6 +21,7 @@ sphyrna-claude = { path = "../../../crates/sphyrna-claude" }
 tauri = { version = "2", features = [] }
 tauri-plugin-wdio-webdriver = { version = "1", optional = true }
 
+sphyrna-agent-endpoint = { path = "../../../crates/sphyrna-agent-endpoint" }
 sphyrna-contracts = { path = "../../../crates/sphyrna-contracts" }
 sphyrna-engine = { path = "../../../crates/sphyrna-engine" }
 sphyrna-provider = { path = "../../../crates/sphyrna-provider" }

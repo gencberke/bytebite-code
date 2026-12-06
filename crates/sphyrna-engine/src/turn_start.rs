@@ -122,6 +122,7 @@ impl Engine {
                     Arc::downgrade(&self.0),
                     new.provider_instance,
                 ))),
+                agent_endpoint: None,
             }),
             request: TurnRequest {
                 attachments: new.attachment_input,
