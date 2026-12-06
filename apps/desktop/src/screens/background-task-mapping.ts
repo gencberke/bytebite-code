@@ -3,18 +3,22 @@ import { backgroundTaskOutputWording } from '@/components/session-timeline/backg
 import type { BackgroundTaskView } from '@/components/session-timeline/background-task-view'
 import type { BackgroundTask } from '@/generated/contracts'
 
-export function backgroundTaskView(task: BackgroundTask, now: number): BackgroundTaskView {
-  const { state } = task
-  const seconds = Math.max(0, Math.floor(((state.kind === 'ended' ? state.atMs : now) - task.startedAtMs) / 1000))
+/** How long work ran, as a background task says it: "45s", "1m 4s", "2h 3m". */
+export function elapsedLabel(startedAtMs: number, untilMs: number) {
+  const seconds = Math.max(0, Math.floor((untilMs - startedAtMs) / 1000))
   const hours = Math.floor(seconds / 3600)
   const minutes = Math.floor(seconds / 60)
-  const elapsedLabel = hours ? `${hours}h ${minutes % 60}m` : minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`
+  return hours ? `${hours}h ${minutes % 60}m` : minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`
+}
+
+export function backgroundTaskView(task: BackgroundTask, now: number): BackgroundTaskView {
+  const { state } = task
   return {
     id: task.id,
     kind: task.kind,
     label: task.label,
     state: state.kind,
-    elapsedLabel,
+    elapsedLabel: elapsedLabel(task.startedAtMs, state.kind === 'ended' ? state.atMs : now),
     stopUnconfirmed: state.kind === 'stopping' && state.timedOut,
     end: state.kind === 'ended' ? { reason: state.reason, exitCode: state.exitCode ?? undefined } : undefined
   }

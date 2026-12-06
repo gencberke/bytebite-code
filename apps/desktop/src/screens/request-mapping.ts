@@ -1,8 +1,9 @@
+import { childRequestTitle } from '@/components/session-timeline/child-work-wording'
 import type { ApprovalRequest } from '@/generated/contracts'
 import type { ApprovalRequestView, RequestReceiptView } from '@/components/session-requests/request-view'
 export function approvalView(request: ApprovalRequest): ApprovalRequestView {
   return {
-    title: request.title,
+    title: requestTitle(request),
     subject: request.subject,
     subjectIsCommand: request.isCommand,
     reason: request.reason,
@@ -24,5 +25,10 @@ export function requestReceipt(request: ApprovalRequest): RequestReceiptView {
 
 /** The timeline's one-line mark names the Request and what it is about, as the card does. */
 export function awaitingTitle(request: ApprovalRequest) {
-  return [request.title, request.subject].filter(Boolean).join(' ')
+  return [requestTitle(request), request.subject].filter(Boolean).join(' ')
+}
+
+/** A child's Request names the child: "Ping: Run this command?" (GEN-68). */
+function requestTitle(request: ApprovalRequest) {
+  return request.childTitle ? childRequestTitle(request.childTitle, request.title) : request.title
 }

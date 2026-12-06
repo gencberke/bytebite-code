@@ -1,6 +1,5 @@
 // View types for a child in the parent's conversation: a provider's own subagent (GEN-68) or,
 // later, a delegated task (GEN-69). They describe what the entry shows, not engine state.
-import type { ProviderView } from '@/components/session-list/session-list-view'
 
 /**
  * The spec's child states (docs/specs/provider-subagents.md). `ended`: the provider reports no
@@ -38,8 +37,6 @@ export type ChildWorkView = {
   failure?: string
   /** Model and usage when the provider reported them: "Haiku 5.5 · 18k tokens". */
   usageLabel?: string
-  /** A child on another provider than its parent (a delegated task) shows that provider's mark. */
-  provider?: ProviderView
   /** The facts its provider cannot report, named with the provider: "Antigravity". */
   unreported?: { providerName: string; facts: readonly ChildWorkUnreportedFact[] }
 }

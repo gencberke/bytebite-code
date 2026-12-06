@@ -23,6 +23,10 @@ import { HistoryCollection, useHistoryRow } from './history-collection'
 import { providerFileChange } from './timeline-mapping'
 import { SessionBackgroundTaskRow, SessionBackgroundTasks, subscribeToNothing } from './session-background-tasks'
 import { isSteerItem } from './steer-mapping'
+import { ChildWorkGroup, ChildWorkRow, type ChildWorkGroupItem } from '@/components/session-timeline/child-work-row'
+import { childWorkSettled } from '@/components/session-timeline/child-work-wording'
+import { usePresentationTime } from '@/lib/presentation-clock'
+import { ChildWorkContext, childWorkView } from './child-work-mapping'
 
 const hasToolInput = (kind: HistoryItem['kind']) => kind === 'mcpToolCall' || kind === 'webSearch'
 const groupedTool = (item: HistoryItem) =>
@@ -446,9 +450,27 @@ function WorkRows({
       .map(({ later }) => later.ids[0])
   )
   const groups: HistoryItem[][] = []
+  // A provider's own subagent's Items are its activity, under its line (GEN-68).
+  const activity = new Map<string, HistoryItem[]>()
   let adjacentTools = false
+  let adjacentChildren = false
   for (const item of rows) {
-    if (gaps.has(item.id)) adjacentTools = false
+    if (item.childItemId) {
+      const own = activity.get(item.childItemId)
+      if (own) own.push(item)
+      else activity.set(item.childItemId, [item])
+      continue
+    }
+    if (gaps.has(item.id)) adjacentTools = adjacentChildren = false
+    // Children launched together share one header, as a tool run's calls do.
+    if (item.kind === 'subagent') {
+      if (adjacentChildren) groups.at(-1)!.push(item)
+      else groups.push([item])
+      adjacentChildren = true
+      adjacentTools = false
+      continue
+    }
+    adjacentChildren = false
     if (
       item.kind === 'userMessage' ||
       (item.kind === 'notice' && !isSteerItem(item)) ||
@@ -483,6 +505,19 @@ function WorkRows({
   })
   return identified.map((group) => {
     const first = group.items[0]!
+    if (first.kind === 'subagent')
+      return (
+        <HistoryEntry key={group.key} id={first.id}>
+          <HistoryChildren
+            history={history}
+            page={page}
+            items={group.items}
+            activity={activity}
+            taskItems={taskItems}
+            active={active}
+          />
+        </HistoryEntry>
+      )
     if (first.kind === 'assistantMessage')
       return <LiveReply key={group.key} history={history} page={page} item={first} active={active} />
     const taskId = taskItems.get(first.id)
@@ -585,5 +620,106 @@ export function HistoryPlans({ history, turn }: { history: SessionHistoryState; 
         ))
       }
     </HistoryCollection>
+  )
+}
+
+/**
+ * A provider's own subagents launched together (GEN-68): one line each, or one group under a
+ * header, each opening to its brief, its own Items and its result. A child that outlived its
+ * Turn runs as a background task, whose Stop it offers.
+ */
+function HistoryChildren({
+  history,
+  page,
+  items,
+  activity,
+  taskItems,
+  active
+}: {
+  history: SessionHistoryState
+  page: HistoryPageState<HistoryItem>
+  items: HistoryItem[]
+  activity: ReadonlyMap<string, HistoryItem[]>
+  taskItems: ReadonlyMap<string, string>
+  active: boolean
+}) {
+  const context = useContext(ChildWorkContext)
+  const controller = useContext(SessionBackgroundTasks)
+  const source = controller?.source.backgroundTasks
+  const sessionId = items[0]!.sessionId
+  const tasks = useSyncExternalStore(
+    source?.subscribe ?? subscribeToNothing,
+    () => source?.readSession(sessionId).tasks
+  )
+  const live = items.some((item) => item.subagent && !childWorkSettled(item.subagent.state))
+  const nowMs = usePresentationTime('tick', live)
+  const members: ChildWorkGroupItem[] = items.flatMap((item) => {
+    const taskId = taskItems.get(item.id)
+    const task = taskId ? tasks?.find((known) => known.id === taskId) : undefined
+    const child = childWorkView(item, {
+      waitingFor: context.waiting.get(item.id),
+      task,
+      providerName: context.providerName,
+      nowMs
+    })
+    if (!child) return []
+    const own = activity.get(item.id)
+    return [
+      {
+        child,
+        activity: own?.length ? (
+          <ChildActivity
+            history={history}
+            page={page}
+            items={own}
+            activity={activity}
+            taskItems={taskItems}
+            active={active}
+          />
+        ) : undefined,
+        onStop:
+          task && controller && source
+            ? () => void controller.workAction(() => source.stopTask(sessionId, task.id, controller.commandId()))
+            : undefined
+      }
+    ]
+  })
+  if (members.length === 1) {
+    const [only] = members
+    return <ChildWorkRow child={only!.child} activity={only!.activity} onStop={only!.onStop} />
+  }
+  return <ChildWorkGroup items={members} />
+}
+
+/** A child's own Items, as the timeline shows the parent's; a child it launched is a line of its own. */
+function ChildActivity({
+  history,
+  page,
+  items,
+  activity,
+  taskItems,
+  active
+}: {
+  history: SessionHistoryState
+  page: HistoryPageState<HistoryItem>
+  items: HistoryItem[]
+  activity: ReadonlyMap<string, HistoryItem[]>
+  taskItems: ReadonlyMap<string, string>
+  active: boolean
+}) {
+  return items.map((item) =>
+    item.kind === 'subagent' ? (
+      <HistoryChildren
+        key={item.id}
+        history={history}
+        page={page}
+        items={[item]}
+        activity={activity}
+        taskItems={taskItems}
+        active={active}
+      />
+    ) : (
+      <LiveItem key={item.id} history={history} page={page} item={item} active={active} />
+    )
   )
 }

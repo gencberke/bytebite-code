@@ -1,6 +1,7 @@
 // Pending GEN-68 design: a provider's own subagent as a child line in the parent's Turn, opening
 // in place (the recommended variant; alternatives are in child-work-alternatives.fixture.tsx).
 import type { ReactNode } from 'react'
+import { ProviderMark } from '@/components/session-list/provider-mark'
 import { ApprovalCard } from '@/components/session-requests/approval-card'
 import { AwaitingRequestRow } from '@/components/session-requests/awaiting-request-row'
 import { ChatFrame } from '@/fixtures/chat-frame'
@@ -30,6 +31,9 @@ import { childRequestTitle } from './child-work-wording'
 import { SessionTurn } from './session-turn'
 import { ToolRun } from './tool-run'
 import { UserMessage } from './user-message'
+
+/** A delegated child's provider, drawn as the sidebar draws a harness. */
+const delegatedMark = <ProviderMark provider={{ name: 'Claude Code', mark: 'claude' }} className="text-chat-foreground-faint" />
 
 const noop = () => undefined
 
@@ -253,7 +257,7 @@ export const delegatedChild = defineFixture({
         bar={parentBars.working}
         work={
           <ChildWorkRow
-            child={childWork.delegatedReview}
+            child={childWork.delegatedReview} providerMark={delegatedMark}
             activity={<ToolRun run={reviewActivity} />}
             onOpenSession={noop}
             defaultExpanded
@@ -270,7 +274,7 @@ export const narrowColumn = defineFixture({
     <div className="w-115 bg-chat-canvas px-4 py-6 text-chat-foreground">
       <div className="flex flex-col gap-1">
         <ChildWorkRow child={childWork.pingLongNarrow} />
-        <ChildWorkRow child={childWork.delegatedLongNarrow} onOpenSession={noop} />
+        <ChildWorkRow child={childWork.delegatedLongNarrow} providerMark={delegatedMark} onOpenSession={noop} />
         <ChildWorkRow child={childWork.exploreBackground} onStop={noop} />
         <ChildWorkGroup items={groupItems(severalLive)} />
         <ChildWorkGroup items={groupItems(severalSettled)} defaultExpanded />
@@ -304,7 +308,7 @@ function FocusedActions() {
     <ChatFrame>
       <div ref={frame} className="flex flex-col gap-6">
         <ChildWorkRow child={childWork.exploreBackground} onStop={noop} />
-        <ChildWorkRow child={childWork.delegatedReview} onOpenSession={noop} />
+        <ChildWorkRow child={childWork.delegatedReview} providerMark={delegatedMark} onOpenSession={noop} />
       </div>
     </ChatFrame>
   )

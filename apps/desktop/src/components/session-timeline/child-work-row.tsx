@@ -7,7 +7,6 @@ import {
   StopCircleIcon
 } from '@/components/ui/icons'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ProviderMark } from '@/components/session-list/provider-mark'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
@@ -72,14 +71,23 @@ export function ChildWorkMeta({ child, className }: { child: ChildWorkView; clas
  * The muted kind, then the title, which keeps its room before any progress does; a child on
  * another provider ends with that provider's mark in the faint step, as the sidebar's harness mark.
  */
-export function ChildWorkLabel({ child, inGroup = false }: { child: ChildWorkView; inGroup?: boolean }) {
+export function ChildWorkLabel({
+  child,
+  inGroup = false,
+  providerMark
+}: {
+  child: ChildWorkView
+  inGroup?: boolean
+  /** A delegated child's provider mark (GEN-69), drawn by the caller in the faint step. */
+  providerMark?: ReactNode
+}) {
   // Under a group's "3 subagents" a child names its kind only when the provider gave one.
   const kind = inGroup && !child.role ? null : childWorkKind(child)
   return (
     <>
       {kind ? <span className="shrink-0">{kind}</span> : null}
       <span className="min-w-0 truncate text-chat-foreground">{child.title}</span>
-      {child.provider ? <ProviderMark provider={child.provider} className="text-chat-foreground-faint" /> : null}
+      {providerMark}
     </>
   )
 }
@@ -180,6 +188,7 @@ export function ChildWorkRow({
   activity,
   onStop,
   onOpenSession,
+  providerMark,
   inGroup = false,
   defaultExpanded = false
 }: {
@@ -188,6 +197,8 @@ export function ChildWorkRow({
   onStop?: () => void
   /** A delegated child is a Session of its own (GEN-69). */
   onOpenSession?: () => void
+  /** A delegated child on another provider shows that provider's mark after its title. */
+  providerMark?: ReactNode
   /** A line under a group's header. */
   inGroup?: boolean
   defaultExpanded?: boolean
@@ -220,7 +231,7 @@ export function ChildWorkRow({
           }
           className="min-w-0 flex-1"
         >
-          <ChildWorkLabel child={child} inGroup={inGroup} />
+          <ChildWorkLabel child={child} inGroup={inGroup} providerMark={providerMark} />
         </DisclosureRow>
         {hasActions ? (
           <span className="flex shrink-0 items-center can-hover:absolute can-hover:right-6 can-hover:opacity-0 can-hover:group-hover/child:opacity-100 can-hover:group-has-[:focus-visible]/child:opacity-100">

@@ -125,7 +125,6 @@ export const childWork = {
     elapsedLabel: '2m 15s',
     progress: 'Reading crates/sphyrna-queue/src/pause.rs',
     brief: 'Review the pause and resume change on this branch for missed restart cases. Report findings only.',
-    provider: { name: 'Claude Code', mark: 'claude' }
   },
   delegatedLongNarrow: {
     id: 'review-long',
@@ -134,7 +133,6 @@ export const childWork = {
     state: 'running',
     elapsedLabel: '2m 15s',
     progress: 'Reading crates/sphyrna-queue/src/pause_and_resume_after_restart.rs',
-    provider: { name: 'Claude Code', mark: 'claude' }
   }
 } satisfies Record<string, ChildWorkView>
 
