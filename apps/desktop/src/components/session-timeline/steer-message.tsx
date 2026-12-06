@@ -19,6 +19,7 @@ export function SteerMessage({ steer }: { steer: SteerMessageView }) {
       <UserMessage
         message={{
           text: steer.text,
+          skills: steer.skills,
           timeLabel: steer.timeLabel,
           delivery: delivery[steer.status],
           deliveryNote: steer.status === 'rejected' || steer.status === 'uncertain' ? steer.reason : undefined

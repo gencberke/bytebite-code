@@ -11,6 +11,7 @@ import type { RuntimeModeView } from '@/components/composer/composer-view'
 import type { WorkControlView } from '@/components/composer/work-control-view'
 import { fallbackRuntimeModes, planModeLabel } from '@/components/composer/work-mode-wording'
 import type { Turn, WorkModeCatalog } from '@/generated/contracts'
+import { skillPills } from './slash-menu-mapping'
 import { queuedAttachmentChip } from './attachment-mapping'
 
 export function providerWorkModes(catalog?: WorkModeCatalog): RuntimeModeView[] {
@@ -106,6 +107,7 @@ export function workControlView(
           // A provider or Turn that never steers offers no Steer; the note says why when Steer was chosen.
           ...(obstacle && !neverSteers(obstacle) ? { steerUnavailable: steerObstacleText(obstacle) } : {}),
           ...(obstacle && followUp === 'steer' ? { note: queuedInsteadOfSteerNote(obstacle) } : {}),
+          skills: message.skills?.length ? skillPills(message.skills) : undefined,
           attachments: message.attachments?.map((item) =>
             queuedAttachmentChip(item, item.kind === 'image' ? thumbnail?.(message.id, item.id) : undefined)
           ),

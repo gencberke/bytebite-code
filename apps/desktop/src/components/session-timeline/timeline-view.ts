@@ -9,11 +9,20 @@ export type UserMessageView = {
   delivery: 'sending' | 'sent' | 'failed' | 'uncertain'
   /** Why a message was not delivered or its delivery is uncertain, when the provider said. */
   deliveryNote?: string
+  /** The Skills the message ran, by name, from the slash menu (GEN-75). */
+  skills?: string[]
+  /**
+   * Pending (GEN-75), fixtures only: `b` writes the Skills as a mono `/name` before the text, `c`
+   * names them in a caption under the message. Absent, they are pills above it.
+   */
+  skillsDesign?: 'b' | 'c'
 }
 
 /** Guidance the user sent into a running Turn, shown as their message inside that Turn's work. */
 export type SteerMessageView = {
   text: string
+  /** The Skills the guidance carried (GEN-75). */
+  skills?: string[]
   timeLabel: string
   status: 'submitting' | 'applied' | 'rejected' | 'uncertain'
   reason?: string

@@ -1,12 +1,24 @@
 import { ToolsSkillsIcon, XIcon } from '@/components/ui/icons'
 import { IconButton } from '@/components/ui/icon-button'
+import { cn } from '@/lib/class-names'
 import type { SkillPillView } from './composer-view'
 
-/** Skills chosen from the `/` menu, at the start of the draft. */
-export function SkillPills({ skills, onRemove }: { skills: SkillPillView[]; onRemove?: (id: string) => void }) {
+/**
+ * Skills chosen from the `/` menu: at the start of the draft, removable; read-only on a queued or
+ * sent message.
+ */
+export function SkillPills({
+  skills,
+  onRemove,
+  className
+}: {
+  skills: SkillPillView[]
+  onRemove?: (id: string) => void
+  className?: string
+}) {
   if (skills.length === 0) return null
   return (
-    <ul className="flex flex-wrap gap-1.5 px-1 pt-1.5" aria-label="Skills">
+    <ul className={cn('flex flex-wrap gap-1.5 px-1 pt-1.5', className)} aria-label="Skills">
       {skills.map((skill) => (
         <li
           key={skill.id}

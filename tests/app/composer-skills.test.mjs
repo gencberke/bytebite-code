@@ -88,21 +88,80 @@ test('a refused message keeps its text and pills with the reason, and a Skill al
   flow.close()
 })
 
-test('a message with Skills queues with the next model and never steers', async () => {
+test('a message with Skills queues with the next model, or steers carrying them', async () => {
   const selection = { provider: 'Codex', model: 'gpt-6-luna', effort: 'medium' }
+  const steers = []
   const workControl = {
     read: () => ({ sessions: { s: { next: { selection } } } }),
-    steerCommand: () => assert.fail('a message with Skills must not steer'),
+    steerCommand: (sessionId, text, commandId, expectedTurnId, skills) => {
+      steers.push(skills)
+      return {
+        command: {
+          kind: 'steerTurn',
+          commandId,
+          sessionId,
+          text,
+          expectedTurnId,
+          expectedProviderInstance: 'codex',
+          ...(skills ? { skills } : {})
+        }
+      }
+    },
     queueCommand: () => assert.fail('a message with Skills queues with them')
   }
   const { flow, calls } = flowFor({ kind: 'session', id: 's' }, [], workControl)
   flow.setDraft('after this turn')
   flow.addSkill(skill('review'))
-  await flow.send('steer', 'turn')
-  assert.equal(calls.length, 0)
-  assert.equal(flow.status().error, 'Messages with Skills can be queued but cannot steer a Turn.')
   await flow.send('queue')
   assert.deepEqual(calls[0].target, { kind: 'queue', sessionId: 's', modelSelection: selection })
   assert.deepEqual(calls[0].skills, [skill('review')])
+
+  flow.setDraft('focus on errors')
+  flow.addSkill(skill('review'))
+  await flow.send('steer', 'turn')
+  assert.deepEqual(steers, [[skill('review')]])
+  assert.equal(calls[1].kind, 'steerTurn')
+  assert.deepEqual(calls[1].skills, [skill('review')])
+  assert.deepEqual(flow.readSkills(), [], 'the accepted steer leaves the pills')
   flow.close()
+})
+
+test('editing a queued message changes its Skills only when the pills change', async () => {
+  const edits = []
+  const workControl = {
+    read: () => ({ sessions: { s: { queue: [{ id: 'm' }] } } }),
+    editCommand: (sessionId, messageId, text, attachmentIds, commandId, skills) => {
+      edits.push(skills)
+      return { command: { kind: 'editQueuedMessage', commandId, sessionId, messageId, text, attachmentIds } }
+    }
+  }
+  const { flow } = flowFor({ kind: 'session', id: 's' }, [], workControl)
+  flow.beginEdit('s', { id: 'm', text: 'again', skills: [skill('review')] })
+  assert.deepEqual(
+    flow.editing().skills.map((chosen) => chosen.name),
+    ['review']
+  )
+  flow.setEditText('again, briefly')
+  await flow.saveEdit()
+  assert.deepEqual(edits, [undefined], "unchanged pills keep the message's Skills")
+
+  flow.beginEdit('s', { id: 'm', text: 'again', skills: [skill('review')] })
+  flow.addSkill(skill('ship'))
+  flow.removeSkill('review')
+  assert.deepEqual(flow.readSkills(), [], "the Session's own draft keeps no pill from the edit")
+  await flow.saveEdit()
+  assert.deepEqual(
+    edits[1].map((chosen) => chosen.name),
+    ['ship']
+  )
+  flow.close()
+})
+
+test('a menu without a list says why an instance cannot work instead of loading', async () => {
+  const { slashMenuStatus } = await import('../../apps/desktop/src/screens/slash-menu-mapping.ts')
+  assert.equal(slashMenuStatus(undefined, 'Codex'), 'Loading commands…')
+  assert.equal(
+    slashMenuStatus(undefined, 'Codex', 'Provider instance is unavailable.'),
+    'Provider instance is unavailable.'
+  )
 })

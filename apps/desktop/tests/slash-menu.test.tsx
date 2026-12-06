@@ -169,3 +169,40 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
     }
   }
 })
+
+// GEN-75: a sent or queued message shows the Skills it carries as the composer showed them, and a
+// message that is only a Skill shows its pill, not an empty bubble.
+test('sent and queued messages show their Skill pills', async () => {
+  const React = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { UserMessage } = await import('../src/components/session-timeline/user-message')
+  const { QueuedMessages } = await import('../src/components/composer/queued-messages')
+  const { TooltipProvider } = await import('../src/components/ui/tooltip')
+  const page = (node: React.ReactNode) =>
+    new JSDOM(renderToStaticMarkup(<TooltipProvider>{node}</TooltipProvider>)).window.document
+  const pills = (document: Document) =>
+    [...document.querySelectorAll('[aria-label="Skills"] li')].map((pill) => pill.textContent)
+
+  const onlySkill = page(
+    <UserMessage message={{ text: '', timeLabel: '3:53 PM', delivery: 'sent', skills: ['review'] }} />
+  )
+  assert.deepEqual(pills(onlySkill), ['review'])
+  assert.equal(onlySkill.querySelector('.bg-chat-user-surface'), null, 'no empty bubble')
+
+  const withText = page(
+    <UserMessage message={{ text: 'focus on errors', timeLabel: '3:53 PM', delivery: 'sent', skills: ['review'] }} />
+  )
+  assert.deepEqual(pills(withText), ['review'])
+  assert.match(withText.querySelector('.bg-chat-user-surface')?.textContent ?? '', /focus on errors/)
+
+  const queued = page(
+    <QueuedMessages
+      messages={[{ id: 'm', text: '', skills: [{ id: 'review', label: 'review' }] }]}
+      canSteer={false}
+      onSteer={() => {}}
+      onDelete={() => {}}
+    />
+  )
+  assert.deepEqual(pills(queued), ['review'])
+  assert.match(queued.body.textContent ?? '', /\/review/, 'a Skill-only queued message names it')
+})

@@ -96,6 +96,8 @@ export type QueuedMessageView = {
   id: string
   text: string
   attachments?: AttachmentView[]
+  /** The Skills captured with this message (GEN-75). */
+  skills?: SkillPillView[]
   /** The immutable choices captured when this message was accepted. */
   settingsLabel?: string
   /** A problem with this message, e.g. "Could not be sent. It stays queued." */

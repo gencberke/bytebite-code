@@ -11,6 +11,7 @@ import type {
   EngineEvent,
   ProviderCheck,
   SessionSummary,
+  SkillSelection,
   Snapshot
 } from '../generated/contracts'
 
@@ -46,6 +47,7 @@ function projectWork(
       text: entry.text,
       ...(entry.backgroundTaskId ? { backgroundTaskId: entry.backgroundTaskId } : {}),
       ...(entry.attachments?.length ? { attachments: entry.attachments } : {}),
+      ...(entry.skills?.length ? { skills: entry.skills } : {}),
       options: { selection: { ...entry.modelSelection }, runtimeMode: entry.runtimeMode, ...entry.workModes }
     })),
     paused: session.queue.paused,
@@ -153,7 +155,8 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
     sessionId: string,
     commandId: string,
     expectedTurnId: string,
-    input: { kind: 'steerTurn'; text: string } | { kind: 'steerQueuedMessage'; messageId: string }
+    input:
+      { kind: 'steerTurn'; text: string; skills?: SkillSelection[] } | { kind: 'steerQueuedMessage'; messageId: string }
   ): BuiltCommand {
     const error = unavailable(sessionId, commandId)
     if (error) return { refused: error }
@@ -252,15 +255,23 @@ export function createRealWorkControlSource(submit: (command: Command) => Promis
       )
     },
     queueCommand,
-    steerCommand: (sessionId, text, commandId, expectedTurnId) =>
-      steerCommand(sessionId, commandId, expectedTurnId, { kind: 'steerTurn', text }),
+    steerCommand: (sessionId, text, commandId, expectedTurnId, skills) =>
+      steerCommand(sessionId, commandId, expectedTurnId, { kind: 'steerTurn', text, ...(skills ? { skills } : {}) }),
     steerQueued: (sessionId, messageId, commandId, expectedTurnId) =>
       dispatch(steerCommand(sessionId, commandId, expectedTurnId, { kind: 'steerQueuedMessage', messageId })),
-    editCommand(sessionId, messageId, text, attachmentIds, commandId) {
+    editCommand(sessionId, messageId, text, attachmentIds, commandId, skills) {
       const error = unavailable(sessionId, commandId)
       if (error) return { refused: error }
       return {
-        command: { kind: 'editQueuedMessage', commandId, sessionId, messageId, text, attachmentIds: [...attachmentIds] }
+        command: {
+          kind: 'editQueuedMessage',
+          commandId,
+          sessionId,
+          messageId,
+          text,
+          attachmentIds: [...attachmentIds],
+          ...(skills ? { skills } : {})
+        }
       }
     },
     remove(sessionId, messageId, commandId) {

@@ -3,6 +3,7 @@ import type {
   CommandReceipt,
   MessageAttachment,
   ModelSelection,
+  SkillSelection,
   WorkModeCatalog
 } from '../generated/contracts'
 
@@ -25,6 +26,8 @@ export type QueuedWork = {
   text: string
   options: WorkControlOptions & { runtimeMode: string }
   attachments?: MessageAttachment[]
+  /** The Skills captured with the message (GEN-75). */
+  skills?: SkillSelection[]
 }
 export type SessionWorkControl = {
   catalog?: WorkModeCatalog
@@ -85,10 +88,18 @@ export interface WorkControlSource {
     messageId: string,
     text: string,
     attachmentIds: string[],
-    commandId: string
+    commandId: string,
+    /** The message's Skills after the edit; absent keeps them. */
+    skills?: SkillSelection[]
   ): BuiltCommand
   resume(sessionId: string, commandId: string): Promise<CommandReceipt>
   /** The steer command for `text`, built without dispatching it. */
-  steerCommand?(sessionId: string, text: string, commandId: string, expectedTurnId: string): BuiltCommand
+  steerCommand?(
+    sessionId: string,
+    text: string,
+    commandId: string,
+    expectedTurnId: string,
+    skills?: SkillSelection[]
+  ): BuiltCommand
   steerQueued?(sessionId: string, messageId: string, commandId: string, expectedTurnId: string): Promise<CommandReceipt>
 }

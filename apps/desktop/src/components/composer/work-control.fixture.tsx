@@ -122,6 +122,24 @@ export const queueThree = defineFixture({
     </ChatFrame>
   )
 })
+/** GEN-75: queued messages keep the Skills chosen for them, as pills; one is only a Skill. */
+export const queueSkills = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <OnComposer
+        view={working([
+          {
+            id: 'skill-text',
+            text: 'Focus on the parser change.',
+            skills: [{ id: 'code-review', label: 'code-review' }],
+            settingsLabel: 'GPT-6 Luna · Medium'
+          },
+          { id: 'skill-only', text: '', skills: [{ id: 'write-tests', label: 'write-tests' }] }
+        ])}
+      />
+    </ChatFrame>
+  )
+})
 /** More than fit: the list keeps its height and scrolls. */
 export const queueMany = defineFixture({
   render: () => (

@@ -79,7 +79,12 @@ export const HistoryMessage = memo(function HistoryMessage({
           if (item.kind === 'userMessage')
             return (
               <UserMessage
-                message={{ text, timeLabel: time(item.createdAtMs), delivery: 'sent' }}
+                message={{
+                  text,
+                  timeLabel: time(item.createdAtMs),
+                  delivery: 'sent',
+                  skills: item.skills?.map((skill) => skill.name)
+                }}
                 attachments={attachments}
               />
             )
@@ -99,6 +104,7 @@ export const HistoryMessage = memo(function HistoryMessage({
               <SteerMessage
                 steer={{
                   ...steer,
+                  skills: item.skills?.map((skill) => skill.name),
                   timeLabel: time(item.createdAtMs),
                   reason: latestSteer?.itemId === item.id ? latestSteer.reason : undefined
                 }}

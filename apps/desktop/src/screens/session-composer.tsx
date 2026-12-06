@@ -123,22 +123,25 @@ export function ComposerPane({
   )
   const menuItems = useMemo(() => slashItems(commandCatalog), [commandCatalog])
   const slashMenu =
-    providerSource?.readCommandCatalog && instanceId && workspace && !edit
-      ? slashMenuView(menuItems, commandCatalog, provider, {
-          // Read when the menu opens, never per key: showing a Session or New session starts no
-          // provider process, and the engine reads only a missing or old list.
-          onOpen: () => readCatalog(false),
-          onRetry: () => readCatalog(true)
-        })
+    providerSource?.readCommandCatalog && instanceId && workspace
+      ? slashMenuView(
+          menuItems,
+          commandCatalog,
+          provider,
+          {
+            // Read when the menu opens, never per key: showing a Session or New session starts no
+            // provider process, and the engine reads only a missing or old list.
+            onOpen: () => readCatalog(false),
+            onRetry: () => readCatalog(true)
+          },
+          providerSource.unavailableReason(instanceId)
+        )
       : undefined
-  const draftSkills = edit ? [] : controller.composer.readSkills()
+  // A queued message being edited shows and changes its own Skills.
+  const draftSkills = edit ? edit.skills : controller.composer.readSkills()
   const { sendMode, alternateMode } = edit
     ? { sendMode: 'save' as const, alternateMode: undefined }
-    : followUpModes(
-        followUp,
-        queueMode,
-        !attached.length && !draftSkills.length && !!workSource?.steerCommand && canSteerTurn(control, turn)
-      )
+    : followUpModes(followUp, queueMode, !attached.length && !!workSource?.steerCommand && canSteerTurn(control, turn))
   const block = shownBlock(view.block, !!control, queueMode)
   // An archived Session is read until restored: nothing can be attached and its mode and model stay as they are.
   const archived = restoreBeforeSending(block)
@@ -227,7 +230,7 @@ export function ComposerPane({
         if (skill) controller.composer.addSkill(skill)
       }}
       skills={skillPills(draftSkills)}
-      onRemoveSkill={composerStatus.sending ? undefined : controller.composer.removeSkill}
+      onRemoveSkill={composerStatus.sending || edit?.saving ? undefined : controller.composer.removeSkill}
       editing={
         edit
           ? {

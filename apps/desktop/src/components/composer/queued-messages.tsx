@@ -17,6 +17,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/class-names'
+import { SkillPills } from './skill-pills'
 import type { AttachmentView, QueuedMessageView } from './composer-view'
 
 export type HeldQueue = { reason?: string; onStopTasksAndSend: () => void; busy?: boolean }
@@ -53,7 +54,13 @@ type QueuedMessagesProps = {
   onCollapsedChange?: (collapsed: boolean) => void
 }
 
-const messageText = (message: QueuedMessageView) => message.text || (message.attachments?.length ? 'Attachments' : '')
+const messageText = (message: QueuedMessageView) =>
+  message.text ||
+  (message.skills?.length
+    ? message.skills.map((skill) => `/${skill.label}`).join(' ')
+    : message.attachments?.length
+      ? 'Attachments'
+      : '')
 
 /**
  * Messages waiting for the running Turn to end, as a tray on top of the composer (GEN-294). It
@@ -217,6 +224,7 @@ export function QueuedMessages({
                   )}
                 </div>
               </div>
+              {message.skills?.length ? <SkillPills skills={message.skills} className="px-0 pt-0" /> : null}
               {message.attachments?.length ? (
                 <QueuedAttachments
                   attachments={message.attachments}

@@ -33,8 +33,12 @@ export type QueuedMessageEdit = {
   text: string
   /** The message's attachments that the edit keeps, in order. */
   attachments: MessageAttachment[]
+  /** The message's Skills after the edit, in order (GEN-75). */
+  skills: SkillSelection[]
   /** Removing a saved attachment changes the message even when the text is unchanged. */
   removedAttachment?: boolean
+  /** A changed Skill selection changes the message even when the text is unchanged. */
+  changedSkills?: boolean
   saving?: boolean
 }
 /** The engine's refusal of an edit whose message started or was removed. */
@@ -192,6 +196,12 @@ export class ComposerFlow {
   /** Adds a Skill pill after the others; one already chosen is not added twice. */
   addSkill = (skill: SkillSelection) => {
     const key = attachmentTargetKey(this.target)
+    const edit = this.state.edits[key]
+    if (edit) {
+      if (!edit.saving && !edit.skills.some((chosen) => sameSkill(chosen, skill)))
+        this.setEdit(key, { ...edit, skills: [...edit.skills, skill], changedSkills: true })
+      return
+    }
     const skills = this.readSkills()
     if (this.closed || this.status().sending || skills.some((chosen) => sameSkill(chosen, skill))) return
     this.setSkills(key, [...skills, skill])
@@ -199,6 +209,16 @@ export class ComposerFlow {
 
   removeSkill = (name: string) => {
     const key = attachmentTargetKey(this.target)
+    const edit = this.state.edits[key]
+    if (edit) {
+      if (!edit.saving && edit.skills.some((skill) => skill.name === name))
+        this.setEdit(key, {
+          ...edit,
+          skills: edit.skills.filter((skill) => skill.name !== name),
+          changedSkills: true
+        })
+      return
+    }
     const skills = this.readSkills()
     if (this.closed || this.status().sending || !skills.some((skill) => skill.name === name)) return
     this.setSkills(
@@ -353,7 +373,10 @@ export class ComposerFlow {
   }
 
   /** Loads a queued message into its Session's composer; an edit of another message there ends. */
-  beginEdit = (sessionId: string, message: { id: string; text: string; attachments?: MessageAttachment[] }) => {
+  beginEdit = (
+    sessionId: string,
+    message: { id: string; text: string; attachments?: MessageAttachment[]; skills?: SkillSelection[] }
+  ) => {
     if (this.closed) return
     const key = attachmentTargetKey({ kind: 'session', id: sessionId })
     if (this.state.edits[key]?.saving) return
@@ -362,7 +385,8 @@ export class ComposerFlow {
       messageId: message.id,
       originalText: message.text,
       text: message.text,
-      attachments: message.attachments ?? []
+      attachments: message.attachments ?? [],
+      skills: message.skills ?? []
     })
     this.dismissError({ kind: 'session', id: sessionId })
   }
@@ -397,7 +421,8 @@ export class ComposerFlow {
     const key = attachmentTargetKey(target)
     const edit = this.state.edits[key]
     const work = this.source.workControl
-    if (this.closed || !edit || edit.saving || (!edit.text.trim() && !edit.attachments.length)) return
+    if (this.closed || !edit || edit.saving || (!edit.text.trim() && !edit.attachments.length && !edit.skills.length))
+      return
     const saving = { ...edit, saving: true }
     this.setEdit(key, saving)
     this.patch(key, { error: undefined })
@@ -409,7 +434,8 @@ export class ComposerFlow {
         edit.messageId,
         edit.text,
         edit.attachments.map((attachment) => attachment.id),
-        commandId
+        commandId,
+        edit.changedSkills ? edit.skills : undefined
       ) ?? {
         refused: {
           commandId,
@@ -466,7 +492,7 @@ export class ComposerFlow {
     const edit = this.state.edits[key]
     if (!edit) return
     this.setEdit(key, undefined)
-    const changed = edit.text !== edit.originalText || edit.removedAttachment
+    const changed = edit.text !== edit.originalText || edit.removedAttachment || edit.changedSkills
     if (!changed) return
     if (!edit.text.trim()) {
       this.patch(key, { error: `${noLongerQueued}. The edit was not saved.` })
@@ -530,10 +556,6 @@ export class ComposerFlow {
       fail('Messages with attachments can be queued but cannot steer a Turn.')
       return
     }
-    if (skills.length && mode === 'steer') {
-      fail('Messages with Skills can be queued but cannot steer a Turn.')
-      return
-    }
     if (!text.trim() && !attachments.length && !skills.length) return
     beforeSend(mode)
     this.patch(key, { sending: true, error: undefined })
@@ -569,8 +591,9 @@ export class ComposerFlow {
         this.rememberUnconfirmed(key, pending)
         return pending
       }
-      // Attachments and Skills ride beside the text through the same first, next and queued operations.
-      if ((native && attachments.length) || skills.length) {
+      // Attachments and Skills ride beside the text through the same first, next and queued
+      // operations; a steer carries its Skills itself.
+      if ((native && attachments.length) || (skills.length && mode !== 'steer')) {
         const modelSelection = selected ? work?.read().sessions[selected]?.next.selection : undefined
         const submission: AttachedMessageTarget =
           selected && mode === 'queue' && modelSelection
@@ -617,7 +640,7 @@ export class ComposerFlow {
         // the next model is unavailable by then. A local refusal dispatches nothing.
         const built =
           mode === 'steer'
-            ? work.steerCommand!(selected, text, commandId, steerTurnId!)
+            ? work.steerCommand!(selected, text, commandId, steerTurnId!, skills.length ? skills : undefined)
             : work.queueCommand(selected, text, commandId)
         if ('command' in built) {
           pending = dispatching(built.command)

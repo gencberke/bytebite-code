@@ -23,6 +23,37 @@ export const longMessageFolded = defineFixture({
   )
 })
 
+/** GEN-75, wired: the Skills a message ran as pills above it; a message that is only a Skill. */
+export const sentWithSkills = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <UserMessage message={{ ...prompt, text: 'Focus on the parser change.', skills: ['code-review'] }} />
+      <UserMessage message={{ ...prompt, text: '', skills: ['write-tests'] }} />
+      <SteerMessage
+        steer={{ text: 'Check this too.', skills: ['code-review'], timeLabel: '3:54 PM', status: 'applied' }}
+      />
+    </ChatFrame>
+  )
+})
+
+// Pending (GEN-75), for comparison: B, a mono `/name` before the text; C, a caption under it.
+export const sentWithSkillsB = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <UserMessage message={{ ...prompt, text: 'Focus on the parser change.', skills: ['code-review'], skillsDesign: 'b' }} />
+      <UserMessage message={{ ...prompt, text: '', skills: ['write-tests'], skillsDesign: 'b' }} />
+    </ChatFrame>
+  )
+})
+export const sentWithSkillsC = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <UserMessage message={{ ...prompt, text: 'Focus on the parser change.', skills: ['code-review'], skillsDesign: 'c' }} />
+      <UserMessage message={{ ...prompt, text: '', skills: ['write-tests'], skillsDesign: 'c' }} />
+    </ChatFrame>
+  )
+})
+
 /**
  * Guidance sent into a running Turn, as it reads among that Turn's work: sending, applied, refused
  * with the provider's reason and unconfirmed. The composer draws no receipt for it (2026-11-27).
