@@ -43,7 +43,7 @@ function session(limit?: SessionLimit): SessionSummary {
 }
 
 // GEN-72: the notice offers what the engine accepts, and the sidebar says the Session waits on a limit.
-test('a limited Turn offers Resume and Resume at reset, an armed one Resume now and Cancel, an earlier one nothing', async () => {
+test('a limited Turn offers Resume and Resume at reset, an armed one Resume now and Cancel, an earlier or archived one nothing', async (t) => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
   const window = dom.window
   const globals = new Map<string, unknown>([
@@ -62,28 +62,33 @@ test('a limited Turn offers Resume and Resume at reset, an armed one Resume now 
   try {
     const React = await import('react')
     const { createRoot } = await import('react-dom/client')
-    const { LimitNotice } = await import('../src/components/session-timeline/limit-notice')
+    const { LiveLimitNotice } = await import('../src/screens/history-turn')
+    const { PresentationClock } = await import('../src/lib/presentation-clock')
+    const { createSystemClock } = await import('../src/lib/clock')
     const { limitResetLabel } = await import('../src/components/session-timeline/limit-notice-wording')
     const { limitNoticeView } = await import('../src/screens/limit-notice-mapping')
     const { sessionRow } = await import('../src/screens/session-list-mapping')
 
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now })
+    const clock = createSystemClock()
     const container = document.getElementById('root')!
     const root = createRoot(container)
     const calls: string[] = []
-    const render = (row: TurnOverview, summary: SessionSummary) => {
-      const view = limitNoticeView(row, summary, now)
-      assert.ok(view)
-      return React.act(async () =>
+    const render = (row: TurnOverview, summary: SessionSummary) =>
+      React.act(async () =>
         root.render(
-          <LimitNotice
-            view={view}
-            onResume={() => calls.push('resume')}
-            onArm={() => calls.push('arm')}
-            onCancel={() => calls.push('cancel')}
-          />
+          <PresentationClock.Provider value={clock}>
+            <LiveLimitNotice
+              limit={{
+                view: (nowMs) => limitNoticeView(row, summary, nowMs),
+                onResume: () => calls.push('resume'),
+                onArm: () => calls.push('arm'),
+                onCancel: () => calls.push('cancel')
+              }}
+            />
+          </PresentationClock.Provider>
         )
       )
-    }
     const buttons = () => [...container.querySelectorAll('button')].map((button) => button.textContent)
     const click = (label: string) =>
       React.act(async () => [...container.querySelectorAll('button')].find((b) => b.textContent === label)!.click())
@@ -123,6 +128,23 @@ test('a limited Turn offers Resume and Resume at reset, an armed one Resume now 
       )
       assert.match(container.textContent!, /Could not resume automatically: Answer the waiting request first\./)
       assert.ok(buttons().includes('Resume'))
+      assert.ok(!buttons().includes('Resume at reset'), 'a passed reset is not offered again')
+
+      // An archived Session resumes nothing until restored: no actions, no "Resumes at".
+      await render(turn('t1', reset), {
+        ...session({ turnId: 't1', resetsAtMs: reset, autoResumeAtMs: reset }),
+        archive: { archivedAtMs: now }
+      } as unknown as SessionSummary)
+      assert.doesNotMatch(container.textContent!, /Resumes at/)
+      assert.ok(!buttons().some((label) => label?.startsWith('Resume') || label === 'Cancel'))
+
+      // The notice follows the clock: at the reset it no longer offers Resume at reset.
+      const soon = Date.now() + 60_000
+      await render(turn('t1', soon), session({ turnId: 't1', resetsAtMs: soon }))
+      assert.ok(buttons().includes('Resume at reset'))
+      await React.act(async () => t.mock.timers.tick(61_000))
+      assert.match(container.textContent!, /Reset at /)
+      assert.ok(!buttons().includes('Resume at reset'))
 
       // An earlier limited Turn is history: no actions.
       await render(turn('t0', reset), session({ turnId: 't1', resetsAtMs: reset }))

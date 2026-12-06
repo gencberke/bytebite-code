@@ -2,12 +2,10 @@ import type { LimitNoticeView } from '@/components/session-timeline/limit-notice
 import { limitResetLabel } from '@/components/session-timeline/limit-notice-wording'
 import type { SessionSummary, TurnOverview } from '@/generated/contracts'
 
-/** A reset further past than this cannot be armed (the engine's rule, limit recovery spec). */
-const maxOverdueMs = 24 * 60 * 60 * 1000
-
 /**
  * The limit notice of a Turn the provider stopped at a usage limit, or nothing for any other Turn.
- * Only the Session's current limit offers actions; an earlier one is history.
+ * Only the Session's current limit offers actions; an earlier one, or one in an archived Session,
+ * which resumes nothing until restored, only shows its reset.
  */
 export function limitNoticeView(
   turn: TurnOverview,
@@ -15,16 +13,18 @@ export function limitNoticeView(
   nowMs: number
 ): Omit<LimitNoticeView, 'details'> | undefined {
   if (turn.status !== 'failed' || !turn.limit) return undefined
-  const current = summary?.limit?.turnId === turn.id ? summary.limit : undefined
+  const current = summary?.limit?.turnId === turn.id && !summary.archive ? summary.limit : undefined
   const reset = current?.autoResumeAtMs ?? current?.resetsAtMs ?? turn.limit.resetsAtMs
   const resetLabel = reset === undefined ? undefined : limitResetLabel(reset, nowMs)
-  if (!current) return { resetLabel, autoResume: false, canArm: false, past: true }
+  const resetPassed = reset !== undefined && reset <= nowMs
+  if (!current) return { resetLabel, resetPassed, autoResume: false, canArm: false, past: true }
   const autoResume = current.autoResumeAtMs !== undefined
   const settledAtMs = turn.settledAtMs ?? turn.startedAtMs
-  const canArm = !autoResume && reset !== undefined && reset > settledAtMs && nowMs - reset <= maxOverdueMs
+  // Resume at reset waits for a reset still ahead; after it, Resume does the same at once.
+  const canArm = !autoResume && reset !== undefined && reset > settledAtMs && reset > nowMs
   return {
     resetLabel,
-    resetPassed: reset !== undefined && reset <= nowMs,
+    resetPassed,
     autoResume,
     canArm,
     obstacle: current.obstacle

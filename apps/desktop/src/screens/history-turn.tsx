@@ -3,7 +3,10 @@ import type { SessionHistoryState } from '@/app/session-history-state'
 import type { TurnOverview } from '@/generated/contracts'
 import { TurnChangesLine } from '@/components/session-timeline/turn-changes-line'
 import { SessionTurn } from '@/components/session-timeline/session-turn'
+import { PlainNotice } from '@/components/session-timeline/notice-row'
 import { TurnOutcomeNotice } from '@/components/session-timeline/state-notices'
+import { limitAutomaticOpening } from '@/components/session-timeline/limit-notice-wording'
+import { usePresentationTime } from '@/lib/presentation-clock'
 import { LimitNotice } from '@/components/session-timeline/limit-notice'
 import type { LimitNoticeActions, LimitNoticeView } from '@/components/session-timeline/limit-notice-view'
 import { HistoryContent } from '@/components/session-timeline/history-content'
@@ -16,6 +19,15 @@ import { HistoryReceipts } from './history-receipts'
 import { turnChangesView } from './turn-changes-mapping'
 
 const noContinuedTasks: ReadonlySet<string> = new Set()
+
+/** The limit notice's view at a given time, with its actions. */
+export type LimitSlot = { view(nowMs: number): Omit<LimitNoticeView, 'details'> | undefined } & LimitNoticeActions
+
+/** The limit notice follows the clock, so its wording and Resume at reset change at the reset. */
+export function LiveLimitNotice({ limit, details }: { limit: LimitSlot; details?: string }) {
+  const view = limit.view(usePresentationTime())
+  return view ? <LimitNotice {...limit} view={{ ...view, details }} /> : null
+}
 
 export function HistoryTurn({
   history,
@@ -43,7 +55,7 @@ export function HistoryTurn({
   artifacts?: ReactNode
   kept?: ReactNode
   /** A Turn stopped at a usage limit shows the limit notice in place of its failure notice. */
-  limit?: { view: Omit<LimitNoticeView, 'details'> } & LimitNoticeActions
+  limit?: LimitSlot
   /** The Session's new worktree is being made; the agent starts after it. */
   creatingWorktree?: boolean
   onOpenChanges?: () => void
@@ -77,13 +89,16 @@ export function HistoryTurn({
         <SessionTurn
           user={
             turn.userMessage ? (
-              <HistoryMessage
-                history={history}
-                item={turn.userMessage}
-                sequence={sequence}
-                active={active}
-                attachments={attachments}
-              />
+              <>
+                <HistoryMessage
+                  history={history}
+                  item={turn.userMessage}
+                  sequence={sequence}
+                  active={active}
+                  attachments={attachments}
+                />
+                {turn.limitContinuation?.automatic ? <PlainNotice>{limitAutomaticOpening}</PlainNotice> : null}
+              </>
             ) : turn.origin === 'provider' && turn.backgroundTaskId ? (
               <SessionBackgroundTaskEnd
                 sessionId={history.scope.sessionId}
@@ -123,9 +138,7 @@ export function HistoryTurn({
                     failureDetail={turn.failureDetail}
                     unsavedContent={turn.hasUnfinishedMessageContent}
                   />
-                  {limit ? (
-                    <LimitNotice {...limit} view={{ ...limit.view, details: turn.error ? error.text : undefined }} />
-                  ) : null}
+                  {limit ? <LiveLimitNotice limit={limit} details={turn.error ? error.text : undefined} /> : null}
                 </HistoryContent>
               ) : null}
             </>

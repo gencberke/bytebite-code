@@ -74,7 +74,6 @@ export function OpenSessionTimeline({
             : questions.filter((request) => request.turnId === row.id && request.status === 'pending')
           const artifacts = { tasks: active ? undefined : turnTaskList(row.progress?.tasks) }
           const recovery = restartContinuation?.turnId === row.id ? restartContinuation : undefined
-          const limit = limitNoticeView(row, session, Date.now())
           return (
             <HistoryTurn
               key={row.id}
@@ -107,12 +106,14 @@ export function OpenSessionTimeline({
               }
               artifacts={<ConversationArtifacts {...artifacts} />}
               limit={
-                limit && {
-                  view: limit,
-                  onResume: () => void controller.resumeLimited(row.sessionId, row.id),
-                  onArm: () => void controller.setLimitAutoResume(row.sessionId, row.id, true),
-                  onCancel: () => void controller.setLimitAutoResume(row.sessionId, row.id, false)
-                }
+                row.status === 'failed' && row.limit
+                  ? {
+                      view: (nowMs) => limitNoticeView(row, session, nowMs),
+                      onResume: () => void controller.resumeLimited(row.sessionId, row.id),
+                      onArm: () => void controller.setLimitAutoResume(row.sessionId, row.id, true),
+                      onCancel: () => void controller.setLimitAutoResume(row.sessionId, row.id, false)
+                    }
+                  : undefined
               }
               kept={
                 <>

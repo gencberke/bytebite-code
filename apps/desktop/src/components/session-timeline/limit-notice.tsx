@@ -16,7 +16,7 @@ function limitActions(view: LimitNoticeView, actions: LimitNoticeActions) {
     ]
   return [
     { label: 'Resume', primary: true, run: actions.onResume },
-    ...(view.canArm ? [{ label: 'Resume at reset', primary: false, run: actions.onArm }] : [])
+    ...(view.canArm ? [{ label: 'Resume at reset', primary: true, run: actions.onArm }] : [])
   ]
 }
 

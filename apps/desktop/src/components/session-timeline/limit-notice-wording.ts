@@ -1,12 +1,14 @@
 import type { LimitNoticeView } from './limit-notice-view'
 
 export const limitTitle = 'Usage limit reached'
+/** The opening of a continuation that started by itself at the reset. */
+export const limitAutomaticOpening = 'Resumed automatically after the usage limit reset.'
 
 /** The reset line: when the Session resumes or the limit resets, or that the time is unknown. */
 export function limitResetLine(view: LimitNoticeView): string {
   if (!view.resetLabel) return 'Reset time unknown.'
   if (view.autoResume) return `Resumes at ${view.resetLabel}.`
-  return view.resetPassed || view.past ? `Reset at ${view.resetLabel}.` : `Resets at ${view.resetLabel}.`
+  return view.resetPassed ? `Reset at ${view.resetLabel}.` : `Resets at ${view.resetLabel}.`
 }
 
 /** The obstacle line, when an automatic resume did not start. */

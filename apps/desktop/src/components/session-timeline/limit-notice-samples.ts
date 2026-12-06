@@ -16,5 +16,5 @@ export const limitNoticeSamples = {
     obstacle: 'The Session workspace no longer exists or has changed: ~/work/api',
     details
   },
-  past: { resetLabel: '2:30 PM', autoResume: false, canArm: false, past: true, details }
+  past: { resetLabel: '2:30 PM', resetPassed: true, autoResume: false, canArm: false, past: true, details }
 } satisfies Record<string, LimitNoticeView>
