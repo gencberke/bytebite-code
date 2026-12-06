@@ -1,9 +1,9 @@
 //! Real-Git Session worktrees (`docs/specs/session-worktrees.md`).
 #![cfg(unix)]
 use sphyrna_checkpoint::worktrees::{
-    Discard, NewWorktree, Removal, create_worktree, discard_created_worktree, list_worktrees,
-    locate, remove_worktree, resolve_base, verify_worktree, worktree_branch_name,
-    worktree_branch_names, worktree_dirt, worktree_folder,
+    Discard, NewWorktree, Removal, create_worktree, discard_created_worktree,
+    discard_leftover_worktree, list_worktrees, locate, remove_worktree, resolve_base,
+    verify_worktree, worktree_branch_name, worktree_branch_names, worktree_dirt, worktree_folder,
 };
 use std::{
     fs,
@@ -313,6 +313,51 @@ fn a_worktree_at_the_reserved_folder_without_the_launch_branch_is_named_not_clea
     assert!(plan.folder.join("apps/file.txt").exists());
     assert_eq!(list_worktrees(&repo.path).unwrap().worktrees.len(), 1);
     assert!(branch_exists(&repository.common_dir, "other").unwrap());
+}
+
+#[test]
+fn removing_a_gone_worktree_keeps_the_records_of_other_gone_ones() {
+    let repo = Repo::new();
+    let repository = locate(&repo.path).unwrap();
+    let gone = repo.create("13131313");
+    // Another worktree whose folder is away too, as on an unmounted volume.
+    let away = repo.create("14141414");
+    fs::remove_dir_all(&gone.folder).unwrap();
+    fs::remove_dir_all(&away.folder).unwrap();
+    assert_eq!(
+        remove_worktree(&repository.common_dir, &gone.folder).unwrap(),
+        Removal::Pruned
+    );
+    let kept: Vec<_> = list_worktrees(&repo.path)
+        .unwrap()
+        .worktrees
+        .into_iter()
+        .map(|worktree| worktree.path)
+        .collect();
+    assert_eq!(kept, [away.folder]);
+}
+
+#[test]
+fn a_leftover_worktree_with_new_files_is_kept_and_named() {
+    let repo = Repo::new();
+    let repository = locate(&repo.path).unwrap();
+    let plan = repo.create("15151515");
+    // Written there between Quit and the next launch.
+    fs::write(plan.folder.join("notes.txt"), "mine").unwrap();
+    let Discard::Left(reason) = discard_leftover_worktree(&repository.common_dir, &plan) else {
+        panic!("a leftover with the user's files is kept");
+    };
+    assert!(reason.contains(&*plan.folder.to_string_lossy()), "{reason}");
+    assert!(plan.folder.join("notes.txt").exists());
+    assert!(branch_exists(&repository.common_dir, &plan.branch).unwrap());
+    // A leftover as Git made it goes, with its branch.
+    let clean = repo.create("16161616");
+    assert_eq!(
+        discard_leftover_worktree(&repository.common_dir, &clean),
+        Discard::Cleaned
+    );
+    assert!(!clean.folder.exists());
+    assert!(!branch_exists(&repository.common_dir, &clean.branch).unwrap());
 }
 
 #[test]

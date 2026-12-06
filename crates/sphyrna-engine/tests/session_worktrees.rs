@@ -652,9 +652,17 @@ async fn stop_while_git_creates_the_worktree_starts_no_provider_and_leaves_nothi
 /// Starts a new worktree's first Turn on a slow checkout and stops the app
 /// while Git is still making the worktree.
 async fn stop_app_while_creating(fixture: &Fixture, text: &str) -> SessionSummary {
+    stop_app_while_creating_in(fixture, &fixture.repo, text).await
+}
+
+async fn stop_app_while_creating_in(
+    fixture: &Fixture,
+    project: &Path,
+    text: &str,
+) -> SessionSummary {
     fixture.slow_checkout();
     let engine = fixture.engine();
-    open_project(&engine, &fixture.repo);
+    open_project(&engine, project);
     ready(&engine).await;
     assert!(choose(&engine, "choose", new_worktree()).accepted);
     let session_id = accepted(&first(&engine, "first", text));
@@ -710,6 +718,29 @@ async fn a_launch_cut_off_by_restart_is_cleaned_only_where_it_matches() {
 /// Holds every Git command in the repository at its configuration read: an
 /// included config file that is a named pipe blocks until it is opened for
 /// writing. Opening the gate restores the config and lets waiting Git go on.
+#[tokio::test]
+async fn a_restart_with_the_project_folder_gone_still_removes_the_launch_branch() {
+    let fixture = Fixture::new();
+    let started =
+        stop_app_while_creating_in(&fixture, &fixture.repo.join("apps"), "Gone apart").await;
+    let binding = started.worktree.clone().unwrap();
+    // The Project's folder and the reserved folder are both gone at restart.
+    fs::remove_dir_all(fixture.repo.join("apps")).unwrap();
+    let _ = fs::remove_dir_all(&binding.path);
+    let engine = fixture.engine();
+    wait(|| {
+        summary_of(&engine, &started.id).worktree.unwrap().state == SessionWorktreeState::NotCreated
+    })
+    .await;
+    assert!(
+        git(&fixture.repo, &["branch", "--list", &branch_of(&started)])
+            .trim()
+            .is_empty(),
+        "the recorded repository still finds the launch's branch"
+    );
+    engine.shutdown().await;
+}
+
 struct GitGate {
     config: PathBuf,
     original: String,

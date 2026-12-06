@@ -201,10 +201,26 @@ pub fn locate(workspace: &Path) -> Result<RepositoryLocation, String> {
     locate_listed(workspace).map(|(repository, _)| repository)
 }
 
-/// The common Git directory of the repository a workspace lies in, without
-/// listing its worktrees.
-pub fn common_dir(workspace: &Path) -> Result<PathBuf, String> {
-    checkout_of(workspace).map(|(common_dir, _, _)| common_dir)
+/// `common_dir` itself when Git still names it a repository's common Git
+/// directory: a recorded repository confirmed without any of its checkouts.
+pub fn confirm_common_dir(common_dir: &Path) -> Result<PathBuf, String> {
+    let recorded = canonical(common_dir)?;
+    let output = probe(
+        None,
+        Some(&recorded),
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    if !output.status.success() {
+        return Err(message(&output.stderr));
+    }
+    let named = canonical(Path::new(utf8(output.stdout)?.trim()))?;
+    if named != recorded {
+        return Err(format!(
+            "{} is not a repository's Git directory.",
+            common_dir.display()
+        ));
+    }
+    Ok(recorded)
 }
 
 /// The linked worktree Git registers at `path` in the repository with this
@@ -429,6 +445,17 @@ pub fn discard_created_worktree(
     plan: &NewWorktree,
     branch_created: bool,
 ) -> Discard {
+    discard(common_dir, plan, branch_created, true)
+}
+
+/// [`discard_created_worktree`] for what a launch cut off by restart left:
+/// the worktree is removed without force, so Git keeps it, and it is named,
+/// when files changed or were added there since.
+pub fn discard_leftover_worktree(common_dir: &Path, plan: &NewWorktree) -> Discard {
+    discard(common_dir, plan, true, false)
+}
+
+fn discard(common_dir: &Path, plan: &NewWorktree, branch_created: bool, force: bool) -> Discard {
     let registered = match registered(common_dir) {
         Ok(registered) => registered,
         Err(error) => return Discard::Left(error),
@@ -451,8 +478,12 @@ pub fn discard_created_worktree(
             &plan.folder,
             entry.worktree.missing,
             entry.worktree.locked,
+            force,
         ) {
-            return Discard::Left(error);
+            return Discard::Left(format!(
+                "{} was left as it is: {error}",
+                plan.folder.display()
+            ));
         }
     } else if branch_created && std::fs::symlink_metadata(&plan.folder).is_ok() {
         // Without the branch Git never got to the folder: one there was
@@ -594,7 +625,7 @@ pub fn worktree_dirt(path: &Path) -> Result<WorktreeDirt, String> {
 
 /// Removes a registered linked worktree with forced `git worktree remove`
 /// (once forced, so Git still refuses a locked one). A worktree whose folder
-/// is already gone is pruned. The main checkout, a path that is not a
+/// is already gone loses only its own record. The main checkout, a path that is not a
 /// registered worktree of this repository, and a folder replaced by a link
 /// are refused before Git runs.
 pub fn remove_worktree(common_dir: &Path, path: &Path) -> Result<Removal, String> {
@@ -611,37 +642,31 @@ pub fn remove_worktree(common_dir: &Path, path: &Path) -> Result<Removal, String
         path,
         entry.1.worktree.missing,
         entry.1.worktree.locked,
+        true,
     )
 }
 
+/// `git worktree remove` of one registered worktree. Unforced, Git keeps a
+/// worktree with changed or untracked files. A folder already gone has
+/// nothing to lose, so only its record goes, never by `git worktree prune`,
+/// which would drop every other missing worktree's record too.
 fn remove_registered(
     common_dir: &Path,
     path: &Path,
     missing: bool,
     locked: bool,
+    force: bool,
 ) -> Result<Removal, String> {
-    if missing && std::fs::symlink_metadata(path).is_err() {
-        // `git worktree prune` skips a locked worktree and still succeeds.
-        if locked {
-            return Err(format!("{} is locked in Git; it was kept.", path.display()));
-        }
-        let output = probe(None, Some(common_dir), &["worktree", "prune"])?;
-        if !output.status.success() {
-            return Err(message(&output.stderr));
-        }
-        return if registered(common_dir)?
-            .iter()
-            .any(|entry| entry.path == path)
-        {
-            Err(format!("Git kept its record of {}.", path.display()))
-        } else {
-            Ok(Removal::Pruned)
-        };
+    let gone = missing && std::fs::symlink_metadata(path).is_err();
+    if gone && locked {
+        return Err(format!("{} is locked in Git; it was kept.", path.display()));
     }
-    plain_directory(path)
-        .ok()
-        .filter(|folder| folder == path)
-        .ok_or_else(|| format!("{} was replaced; it was left as it is.", path.display()))?;
+    if !gone {
+        plain_directory(path)
+            .ok()
+            .filter(|folder| folder == path)
+            .ok_or_else(|| format!("{} was replaced; it was left as it is.", path.display()))?;
+    }
     let target = path.to_string_lossy();
     let mut command = git(None, Some(common_dir));
     command.args([
@@ -649,10 +674,12 @@ fn remove_registered(
         "status.showUntrackedFiles=normal",
         "worktree",
         "remove",
-        "--force",
-        "--",
-        &target,
     ]);
+    // Once only: Git refuses a locked worktree unless forced twice.
+    if force || gone {
+        command.arg("--force");
+    }
+    command.args(["--", &target]);
     let output = supervised(command, None, REMOVE_LIMIT).map_err(Unfinished::message)?;
     if output.stopped {
         return Err(format!(
@@ -660,10 +687,19 @@ fn remove_registered(
             REMOVE_LIMIT.as_secs() / 60
         ));
     }
-    if output.status.success() {
-        Ok(Removal::Removed)
+    if !output.status.success() {
+        return Err(message(&output.stderr));
+    }
+    if !gone {
+        return Ok(Removal::Removed);
+    }
+    if registered(common_dir)?
+        .iter()
+        .any(|entry| entry.path == path)
+    {
+        Err(format!("Git kept its record of {}.", path.display()))
     } else {
-        Err(message(&output.stderr))
+        Ok(Removal::Pruned)
     }
 }
 

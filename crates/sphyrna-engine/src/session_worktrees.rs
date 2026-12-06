@@ -789,7 +789,9 @@ impl Engine {
         else {
             return None;
         };
-        let common_dir = match worktrees::common_dir(Path::new(&binding.checkout_folder)) {
+        // The recorded repository is asked directly, so a Project folder gone
+        // too still finds the launch's branch.
+        let common_dir = match worktrees::confirm_common_dir(Path::new(&binding.common_dir)) {
             Ok(common_dir) => common_dir,
             // Without the repository nothing is removed; a folder left is named.
             Err(error) => {
@@ -798,22 +800,16 @@ impl Engine {
                 });
             }
         };
-        if common_dir != Path::new(&binding.common_dir) {
-            return Some(Discard::Left(format!(
-                "{} was left as it is: its repository moved.",
-                binding.path
-            )));
-        }
         // The branch was free in Git when it was reserved, so a branch of
-        // this name still at the base commit is the launch's own.
-        Some(worktrees::discard_created_worktree(
+        // this name still at the base commit is the launch's own. Files
+        // written in the folder since Quit keep it.
+        Some(worktrees::discard_leftover_worktree(
             &common_dir,
             &NewWorktree {
                 branch: branch.clone(),
                 folder: PathBuf::from(&binding.path),
                 base_commit: base_commit.clone(),
             },
-            true,
         ))
     }
 
