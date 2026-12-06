@@ -1,51 +1,221 @@
 # Optional Session worktrees
 
 Status: draft
-
-Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/server/src/{worktreesDirectory,vcs/worktreeRemoval,orchestration-v2/ThreadLaunchService}.ts` and `docs/orchestration-v2/orchestrator-mcp-server.md`.
+Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`:
+`apps/server/src/worktreesDirectory.ts`, `apps/server/src/vcs/worktreeRemoval.ts`,
+`apps/server/src/vcs/GitVcsDriverCore.ts` (`createWorktree`, `removeWorktree`,
+`deleteLocalBranch`), `apps/server/src/orchestration-v2/ThreadLaunchService.ts`,
+`apps/server/src/orchestration-v2/ThreadDeletion.ts`, `apps/server/src/project/threadWorkspaceRoot.ts`,
+`packages/shared/src/git.ts`, `packages/client-runtime/src/operations/commands.ts`
+(`startThreadTurn`), `apps/web/src/components/BranchToolbar.logic.ts`,
+`BranchToolbar.tsx`, `BranchToolbarEnvModeSelector.tsx`,
+`apps/web/src/components/chat/useComposerSend.ts`, `apps/web/src/hooks/useThreadActions.ts`
+(`deleteThread`) and `apps/web/src/worktreeCleanup.ts`. Decisions D-30, D-50, D-65 and D-71 item 3.
 
 ## Purpose
 
-GEN-74 (G2) lets a user start a Session in the current checkout, select an existing linked worktree or create a separate checkout from a local base branch on first Send. Deleting the Session offers a separate cleanup choice where safe. This also supplies a workspace choice to delegated tasks.
+In a Git project the user chooses where a new Session works: the current
+checkout, an existing linked worktree of the repository, or a new worktree that
+the app creates on first Send from a chosen local base branch. The Session shows
+the checkout it works in. Deleting a Session that works in a linked worktree
+offers to remove that worktree as well.
+
+Not here: creating a new branch in the current checkout, which is the
+[branch switching](branch-switching.md) path (D-65); moving an existing Session
+into another checkout; setup scripts, remote bases and other worktree
+administration (see Differences).
 
 ## Entities
 
-A draft holds Project/folder and checkout choice. An existing selection identifies its owning repository and registered worktree. A new selection holds a base branch. A launch receipt identifies the request, resolved base commit, reserved path and new branch, provisioning state and eventual Session. The binding records repository identity, registered checkout identity and canonical path, any Session workdir beneath it, current branch observation and creation provenance. Many Sessions can use one tree.
+- **Workspace choice** of the New session draft, one of: `checkout` (the
+  Project's folder as it is), `newWorktree` with a `base` (a local branch, or
+  the current commit when HEAD is detached), or `existingWorktree` with the
+  worktree's canonical path. A folder that is not in a Git repository has only
+  `checkout`. The choice is part of the draft, so changing it changes the
+  draft revision a first message is checked against.
+- **Worktree list** for the draft's repository: every registered linked
+  worktree whose folder exists, excluding the main checkout. Each entry has its
+  canonical path, its folder name, its branch (absent when detached, then its
+  short commit), and whether it is locked. The local branch list for `base`
+  comes from the branch switching list: current first, then most recently
+  committed.
+- **Worktree binding** of a Session, saved with the Session. It records the
+  repository's common Git directory, the worktree's canonical path, the
+  Session's workspace inside it, and its provenance: `created` (the app made
+  it, with the base name, the base commit and the branch it made) or `reused`
+  (the user chose an existing one). Its state is `provisioning`, `ready` or
+  `notCreated` (provisioning failed or was cancelled; nothing of it is in use).
+  A Session in the current checkout has no binding. Many Sessions can bind the
+  same worktree.
+- **New worktree names.** The branch is `bytebite/<8 lowercase hex digits>`,
+  or `bytebite-<8 hex>` when a branch named `bytebite` exists. The folder is
+  `<application data>/worktrees/<repository folder name>/<branch with "/" as
+  "-", at most 23 bytes>-<first 16 hex digits of SHA-256 of the common Git
+  directory, a NUL byte and the branch>`. The application data directory is the
+  one that holds managed workspaces ([Projects and Sessions](projects-and-sessions.md#managed-workspaces)).
+- **Session workspace in a worktree.** For a Project whose root is the top of
+  its checkout, the worktree's top folder. For a Project rooted in a subfolder,
+  see Open questions 3.
+- **Deletion preview** for one Session: whether it has a worktree binding, the
+  worktree's path and folder name, the titles of other Sessions (archived ones
+  included) bound to the same worktree, and, when no other Session uses it, the
+  number of changed tracked files and untracked files Git reports there and
+  whether the worktree is locked or its folder is missing.
 
 ## States and transitions
 
 | State | Trigger | Result |
 | --- | --- | --- |
-| Draft | Open location picker | Inspect the selected folder. For a Git repository offer current, existing registered usable checkouts and new worktree with a local base. A non-repository retains ordinary folder launch. |
-| Draft | Change/cancel selection | Update draft only. New branch in the current checkout follows the separate branch-switching spec. |
-| Selected | First Send | Revalidate repository, checkout and branch. For new, resolve base, reserve unique path and branch and persist launch intent before Git creates them. Base is the selected committed revision. Uncommitted files stay in their original checkout. |
-| Provisioning | Git succeeds | Verify registered worktree and branch at expected path. Commit binding before dispatch. Runtime starts in the bound workspace. Show actual checkout in Session controls. |
-| Provisioning | Failure or cancellation | Before creation retain the draft. After possible creation, reconcile and show the path and outcome before retry or cleanup. A cancelled send starts no provider Turn if dispatch has not begun. |
-| Bound | Restart/open | Recheck identity and resolve current Git state. If missing, moved ambiguously or substituted, show unavailable and preserve history. Never silently redirect a Turn to the Project root. |
-| Bound | Delete Session | Preview affected checkout and separate removal choice. Cancel leaves both. Keeping files deletes only Session data through normal deletion. Removal rechecks eligibility and claims the checkout against concurrent launch/use. |
-| Removing | Git finishes | Complete the recorded deletion. On refusal show the concrete reason and retain a recoverable Session with keep-files or retry choice. Preserve branch and other checkouts. |
+| Draft in a Git folder | Open the workspace picker | Read the worktree list and the local branches outside the engine lock. Offer Current checkout, New worktree (base defaults to the current branch) and each existing worktree. |
+| Draft | Pick a choice or a base | The draft records it; nothing changes on disk. Choosing another Project or folder resets the choice to `checkout`. |
+| Draft, `existingWorktree` | Picked | The draft's workspace becomes the worktree's Session workspace; the branch label and branch picker act on that worktree (D-65 applies to it unchanged). |
+| Draft, `newWorktree` | Picked | The branch label shows the base. Branch switching does not apply to the draft: the current checkout keeps its branch. |
+| Draft, `checkout` or `existingWorktree` | First Send | As today: the Session is created in that workspace. An existing worktree is checked first: still registered in the same repository, folder present and not a link. Otherwise the first message is refused with the reason and the draft stays. The binding is saved `ready`, `reused`, with the Session. |
+| Draft, `newWorktree` | First Send | Check that the base still names a commit. Accept the Session, its first Turn and message durably with the binding `provisioning`, `created`, holding the reserved branch and folder, before Git runs. The Turn shows "Creating worktree". |
+| Provisioning | Git creates the branch at the base commit and adds the worktree at the reserved folder | Verify the folder is a registered worktree of the repository with the reserved branch checked out at the base commit. Save the binding `ready` before the provider is dispatched. The provider runtime starts in the Session workspace. |
+| Provisioning | Git refuses or fails | Remove what this launch created (the worktree with forced `git worktree remove`, then the branch with `git branch -D`), never by deleting a folder directly. The Turn fails with Git's message. The binding becomes `notCreated`; history and the message stay. See Open questions 2 for the next Send. |
+| Provisioning | Stop | No provider Turn starts. A running `git worktree add` is asked to stop (SIGTERM to its process group), never killed. Once Git exits, clean up as on failure. The Turn settles as stopped. |
+| Provisioning | The app stops before the binding is `ready` | Startup recovery interrupts the Turn as for any active Turn. See Open questions 4 for the worktree left behind. |
+| Ready | Send, queue head, restart, reopen | Before each start, check the worktree folder is present, not a link and still a registered worktree of the recorded repository. If not, refuse to start with "Worktree folder is unavailable: <path>". History stays readable. Work never moves to the Project folder. |
+| Ready | Branch switch in the Session | As [branch switching](branch-switching.md), keyed by the worktree's root. The binding keeps its path; the Session shows the new branch. |
+| Session with a binding, no active Turn or runtime | Delete | Show the deletion preview. Cancel changes nothing. |
+| Preview, another Session uses the worktree | Confirm | Delete the Session only. The dialog names the other Sessions and says the worktree stays; it offers no removal. |
+| Preview, no other Session uses it | Confirm without removal | Delete the Session only; the worktree and its branch stay. |
+| Preview, no other Session uses it | Confirm with "Also remove the worktree" | Delete the Session as today, then remove the worktree. When the preview counted changes or untracked files, the dialog says how many will be lost before the user confirms. The branch stays. |
+| Removing | Recheck passes | Run forced `git worktree remove -- <path>` (once forced, so a locked worktree is refused) with untracked files counted regardless of `status.showUntrackedFiles`. Report removal. |
+| Removing | Recheck fails or Git refuses | The worktree stays. Report "Could not remove <folder name>." with the reason. The Session is already deleted. |
+| Removing | The folder is already missing and Git still registers it | Prune the registration (`git worktree prune`) and report removal. |
+
+The recheck at removal requires: the path is a registered linked worktree of
+the recorded repository (never the main checkout), the folder is not a link,
+no remaining Session binds it, and no Turn, runtime, background task or branch
+switch is in it. A Session that began using the worktree after the preview
+keeps it.
 
 ## Commands and events
 
-List checkout choices by draft folder, select by checkout identity or base branch, launch with stable request ID, inspect binding, preview deletion and confirm with a removal disposition. Events identify draft/Session, resolved path and branch, provisioning result, failure and cleanup outcome. Check a stale preview again at execution. Agent launch follows the same admission and recovery rules.
+- **Read worktrees** for the draft: the worktree list or the reason it is
+  unavailable. A picker that closes drops a read in flight.
+- **Choose workspace** for the draft: the choice and the expected draft
+  revision. A different draft refuses. The reply is the updated draft.
+- **Start Session** is unchanged on the wire: it carries the draft revision,
+  and the engine takes the workspace choice from that draft. A repeated command
+  id returns the saved receipt and creates no second worktree, branch, Session
+  or message.
+- **Preview deletion** for a Session: the deletion preview.
+- **Delete Session** gains `removeWorktree` (true or false). The engine reads
+  the binding itself; the client sends no path.
+- Events: the Session summary carries the binding's state, path, folder name
+  and provenance and the current checkout label. A Turn update carries the
+  "Creating worktree" phase. A worktree removal outcome names the folder and
+  says removed or kept, with the reason.
 
 ## Invariants
 
-- Two simultaneous new requests never reuse each other's branch or path. A repeated request yields one checkout, one Session and one initial message. An occupied name cannot replace files.
-- Current and reused selections leave Git topology unchanged. Separate trees have distinct working files. Sessions sharing one tree retain independent Stop and queues. Apply D-30 as amended and the overlap rules in turn-changes to the canonical working tree.
-- A main checkout, another repository, a path replacement, a locked or still-used tree cannot be removed. Check saved bindings as well as active Turns, runtime attachments and background tasks. A clean status must account for ignored files before any removal that would discard them.
-- Opening a picker or deleting a Session with keep-files never removes files or branches. Ordinary worktree creation needs no provider-specific capability.
+1. Two concurrent new-worktree launches never share a branch or a folder. An
+   occupied branch name or folder is never overwritten or reused; the launch
+   picks a new name or fails without touching it.
+2. A repeated Start Session command yields one Session, one first message and
+   at most one worktree and branch.
+3. The binding is saved `ready` before any provider work starts in it. A Turn
+   never runs in the Project folder for a Session bound to a worktree.
+4. Choosing `checkout` or an existing worktree changes no Git state. Creating a
+   worktree changes only the new branch and the new folder; the current
+   checkout's files and branch are unchanged, and its uncommitted changes are
+   not copied.
+5. Opening a picker, cancelling, or deleting without removal removes no file,
+   folder or branch.
+6. The app never removes the main checkout, a path that is not a registered
+   worktree of the recorded repository, a folder replaced by a link, or a
+   worktree another Session binds. It never deletes a folder recursively in
+   place of a Git command, as compensation or otherwise. It never deletes a
+   branch the user did not get from this launch.
+7. Removal is never automatic: only a Session deletion the user confirmed with
+   removal chosen removes a worktree.
+8. Sessions in different worktrees measure Turn changes independently; Sessions
+   sharing one worktree follow D-30 as amended and the
+   [shared working tree rules](turn-changes.md#shared-working-trees-and-background-work).
+9. Worktree creation and removal need no provider capability; every provider
+   only receives the Session workspace as its working folder.
 
 ## Failure modes
 
-If the base vanishes before provisioning, retain the user's draft and ask for a valid base. If Git creation succeeds and Session persistence fails, reconcile the journal against actual registration and branch before resuming. If provider startup fails after binding, retry within the same checkout. After a crash during deletion distinguish an already removed checkout from a changed or ambiguous path. Withhold destructive retry when identity is uncertain. Never recursively delete a directory as compensation for a Git refusal.
+- **Base vanished before Send:** the first message is refused ("Branch <base>
+  no longer exists. Pick another base.") and the draft stays.
+- **Base vanished after acceptance:** Git refuses; handled as provisioning failure.
+- **Store write fails after Git created the worktree:** clean up as on failure
+  when the binding was never saved `ready`.
+- **Provider start fails after binding:** the Turn fails as today; the next
+  Send starts in the same worktree.
+- **Worktree removed, moved or replaced outside the app:** the Session shows it
+  unavailable and refuses work; deletion still works and offers removal only
+  while Git still registers the path (then pruning it).
+- **Crash during removal:** Git may leave a registered worktree with part of its
+  files. The app does not retry; the folder stays visible to Git.
 
-## Existing foundation and differences from the reference
+## UI
 
-The engine's draft already reads checkout data. Branch switching claims worktree roots and refreshes affected Sessions. The checkpoint crate resolves repository identity. The real new-session screen has a branch picker and still passes `gitKnown={false}` to the workspace picker. Its existing fixture supports current/new/existing selection. Add enumeration, provisioning, durable ownership, deletion preview and real binding. Local branch creation in the current checkout is already covered by D-65.
+- New session headline: in a Git folder the checkout word opens the workspace
+  menu (see the design proposal in the GEN-74 package). It reads "on main" for
+  the current checkout, "in a new worktree from main" for a new one, and the
+  worktree's folder name and branch for an existing one.
+- Open Session: the Session details' Workspace row shows the worktree mark, its
+  folder name and its branch for a bound Session; the plain folder and branch
+  otherwise. An unavailable worktree shows its path and the reason.
+- The first Turn of a new worktree shows "Creating worktree" until the provider
+  starts, and Stop is available.
+- Delete dialog: as today, plus, for a Session with a binding, the worktree's
+  folder name, the removal choice (off by default), the count of uncommitted
+  changes and untracked files that removal would delete, and that the branch
+  stays. When another Session uses the worktree, it says so instead of offering
+  removal.
 
-T3 exposes setup scripts, branch synchronization and force-removal paths. G2 keeps start-time creation/reuse and user-selected removal. Automatic retention, setup-script execution and general worktree administration have no assignment here. Verify creation, reuse, dirty cleanup refusal, restart and two concurrent Sessions in a disposable repository.
+## Acceptance
+
+Real disposable Git repositories in temporary folders; real store; scripted providers.
+
+| Id | Scenario | Required evidence |
+| --- | --- | --- |
+| WT1 | New worktree | First Send creates `bytebite/<hex>` at the base commit in the worktrees folder; the provider's working folder is the worktree; the current checkout's branch and uncommitted files are unchanged. |
+| WT2 | Existing worktree | The picker lists linked worktrees but not the main checkout or a missing one; the Session works there; Git topology is unchanged. |
+| WT3 | Concurrency and repeat | Two simultaneous launches get distinct branches and folders; a repeated command id creates nothing more. |
+| WT4 | Failure and Stop | A refused `git worktree add` fails the Turn with Git's message, leaves no branch or folder of that launch, and starts no provider. Stop during provisioning does the same and settles as stopped. |
+| WT5 | Restart | A ready binding survives relaunch and the follow-up runs in the worktree; a missing worktree shows unavailable and refuses work; a launch interrupted while provisioning behaves as Open questions 4 decides. |
+| WT6 | Delete | Without removal the folder and branch stay. With removal a dirty worktree is removed after the dialog counted its changes and untracked files; the branch stays. A worktree another Session uses offers no removal. A locked worktree is reported kept with Git's reason. The main checkout is never offered. |
+
+## Differences from the reference
+
+- T3 can start a worktree from a remote branch (`startFromOrigin`), runs project
+  setup scripts, initializes submodules, offers a "previous worktree" shortcut,
+  lets the user set the worktrees folder, removes worktrees automatically on
+  delete as a setting, retains settled worktrees for a period (inventory S6) and
+  exposes worktree tools to agents. None of these are in G2's Keep row; the base
+  is a local branch (D-65 lists remote branches as later).
+- T3 lets a thread without a worktree move into a new worktree on a later send.
+  G2 keeps the choice to the start of a Session.
+- T3 asks about removal in a second confirmation after the deletion is
+  confirmed; the app shows both in one dialog and adds the uncommitted-changes
+  count (D-71 item 3). Like T3, it removes with force, keeps the branch, and
+  offers nothing when another Session shares the worktree.
+- T3 renames the temporary branch in the background to a generated name (see
+  Open questions 1).
 
 ## Open questions
 
-None. The owner decided on 2026-12-06 (D-71) that the app does not restrict which worktree the user removes with a Session: an app-created or reused checkout, clean or not. Removal stays an explicit choice when deleting the Session, and the app says when uncommitted changes would be lost instead of refusing. The dirty-cleanup refusal named above no longer applies; the rest of this draft still describes the earlier, narrower proposal and is revised when [GEN-74](https://linear.app/gencberke/issue/GEN-74) starts.
+1. **Branch name.** T3 creates `t3/<8 hex>` and then renames it in the
+   background to a name a text model generates from the first message.
+   Recommendation: create `bytebite/<8 hex>` and leave out the rename in GEN-74;
+   file generated names (with the global title model) as a follow-up.
+2. **Next Send after a failed or stopped provisioning.** T3 clears the thread's
+   worktree, so its next send goes to the project's current checkout unless the
+   user picks New worktree again. Recommendation: the Session keeps
+   "New worktree from <base>" and its next Send provisions again, so work never
+   lands in the shared checkout without the user choosing it.
+3. **Project rooted in a subfolder of its repository.** T3 runs the thread at
+   the worktree's top folder. Recommendation: use the same subfolder inside the
+   worktree, so the Session sees the part of the repository its Project names.
+4. **Restart while provisioning.** T3 has no answer. Recommendation: treat it as
+   a stopped launch: when the reserved folder is a registered worktree of the
+   repository on the reserved branch, remove it and the branch with Git; when
+   anything differs, leave it and name the path in the interrupted Turn. The
+   binding becomes `notCreated`.
