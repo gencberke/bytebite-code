@@ -3,9 +3,9 @@ import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
-import { ChildWorkDetails, ChildWorkMark, ChildWorkStateIndicator } from './child-work-row'
+import { ChildWorkDetails, ChildWorkMark, ChildWorkMeta } from './child-work-row'
 import type { ChildWorkView } from './child-work-view'
-import { childWorkSettled, childWorkShowsElapsed, childWorkWording } from './child-work-wording'
+import { childWorkSettled, childWorkShowsElapsed, childWorkVisualState, childWorkWording } from './child-work-wording'
 
 export type SubagentListEntry = {
   child: ChildWorkView
@@ -25,17 +25,15 @@ function SubagentListRow({
   onOpen: () => void
 }) {
   const { child } = entry
+  const visual = childWorkVisualState(child.state)
   return (
     <RowButton
       onClick={onOpen}
       className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left"
     >
-      <ChildWorkMark providerMark={entry.providerMark} className="text-muted-foreground" />
+      <ChildWorkMark state={visual} providerMark={entry.providerMark} className="text-muted-foreground" />
       <span className="min-w-0 flex-1 truncate text-sm text-foreground">{child.title}</span>
-      <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
-        <ChildWorkStateIndicator child={child} />
-        {child.elapsedLabel && childWorkShowsElapsed(child.state) ? <span>{child.elapsedLabel}</span> : null}
-      </span>
+      <ChildWorkMeta child={child} className="text-muted-foreground" />
     </RowButton>
   )
 }
@@ -127,6 +125,7 @@ export function ChildWorkPanel({
   /** Return to the `Active` / `Done` list inside the `Subagents` tab. */
   onBack?: () => void
 }) {
+  const visual = childWorkVisualState(child.state)
   const live = !childWorkSettled(child.state)
   const canStop = Boolean(onStop && live && child.stop !== 'sent')
   return (
@@ -144,11 +143,10 @@ export function ChildWorkPanel({
               <ArrowLeftIcon />
             </IconButton>
           ) : null}
-          <ChildWorkMark providerMark={providerMark} className="text-muted-foreground" />
+          <ChildWorkMark state={visual} providerMark={providerMark} className="text-muted-foreground" />
           <h3 className="min-w-0 truncate text-sm font-medium text-foreground">{child.title}</h3>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <ChildWorkStateIndicator child={child} />
           {child.usageLabel ? (
             <span className="truncate text-xs text-muted-foreground tabular-nums">{child.usageLabel}</span>
           ) : child.elapsedLabel && childWorkShowsElapsed(child.state) ? (

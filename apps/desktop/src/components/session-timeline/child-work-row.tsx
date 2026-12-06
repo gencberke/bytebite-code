@@ -28,10 +28,12 @@ import { useFold } from './timeline-detail'
 const nestedClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
 
 /**
- * The leading subagent icon (GEN-308): the provider's monochrome harness icon directly
- * (falling back to RobotIcon when no provider mark applies, such as a group header).
+ * The leading subagent icon (GEN-308): full-size monochrome harness icon (or RobotIcon fallback)
+ * with a small overlapping state badge anchored at the bottom-right corner (`bg-panel` halo so
+ * it stays crisp over the harness mark in light and dark).
  */
 export function ChildWorkMark({
+  state,
   providerMark,
   className
 }: {
@@ -41,54 +43,57 @@ export function ChildWorkMark({
   className?: string
 }) {
   return (
-    <span data-slot="child-work-mark" className={cn('inline-flex shrink-0 items-center', className)}>
-      {providerMark ?? <RobotIcon aria-hidden="true" className="size-3.5 shrink-0" />}
-    </span>
-  )
-}
-
-/**
- * Icon-only state indicator placed on the trailing side of a subagent row (GEN-308), replacing
- * inline state text ("running", "done", "failed"): stationary dashed WorkingRing while running,
- * orange dot when waiting, red dot on failure, and quiet when done. Screen readers still read
- * the exact state label via sr-only.
- */
-export function ChildWorkStateIndicator({
-  child,
-  className
-}: {
-  child: Pick<ChildWorkView, 'state' | 'waitingFor' | 'background' | 'stop'>
-  className?: string
-}) {
-  const visual = childWorkVisualState(child.state)
-  const label = childWorkStateLabel(child)
-  return (
     <span
-      data-slot="child-work-state"
-      data-state={visual}
-      title={label}
-      className={cn('inline-flex shrink-0 items-center', className)}
+      data-slot="child-work-mark"
+      data-state={state}
+      className={cn('relative inline-flex size-4 shrink-0 items-center justify-center', className)}
     >
-      {visual === 'running' ? <WorkingRing className="size-3 text-agent-working" /> : null}
-      {visual === 'waiting' ? (
-        <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full bg-agent-question', !child.stop && 'pulse-once')} />
+      {providerMark ?? <RobotIcon aria-hidden="true" className="size-3.5 shrink-0" />}
+      {state === 'running' ? (
+        <span className="absolute -right-0.5 -bottom-0.5 flex size-2.5 items-center justify-center rounded-full bg-panel">
+          <WorkingRing className="size-2 text-agent-working" />
+        </span>
       ) : null}
-      {visual === 'failed' ? (
-        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-destructive" />
+      {state === 'waiting' ? (
+        <span
+          aria-hidden="true"
+          className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-agent-question ring-2 ring-panel"
+        />
       ) : null}
-      <span className="sr-only">{label}</span>
+      {state === 'failed' ? (
+        <span
+          aria-hidden="true"
+          className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-destructive ring-2 ring-panel"
+        />
+      ) : null}
+      {state === 'done' ? (
+        <span
+          aria-hidden="true"
+          className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-status-success ring-2 ring-panel"
+        />
+      ) : null}
     </span>
   )
 }
 
 /**
- * Quiet meta at the row's end: the icon-only state indicator (replacing inline state text),
- * then elapsed duration when meaningful.
+ * Quiet meta at the row's end: state label (4 states: running, awaiting approval/answer, done,
+ * failed), then elapsed duration when meaningful.
  */
 export function ChildWorkMeta({ child, className }: { child: ChildWorkView; className?: string }) {
+  const visual = childWorkVisualState(child.state)
   return (
     <span className={cn('flex shrink-0 items-center gap-2 text-xs tabular-nums', className)}>
-      <ChildWorkStateIndicator child={child} />
+      <span
+        data-slot="child-work-state"
+        data-state={visual}
+        className={cn(
+          visual === 'waiting' && !child.stop && 'text-agent-question-text pulse-once',
+          visual === 'failed' && 'text-destructive'
+        )}
+      >
+        {childWorkStateLabel(child)}
+      </span>
       {child.elapsedLabel && childWorkShowsElapsed(child.state) ? <span>{child.elapsedLabel}</span> : null}
     </span>
   )

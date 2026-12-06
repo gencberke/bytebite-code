@@ -247,14 +247,16 @@ governs appearance; the owner settled the flow on 2026-12-06:
   `done`, and `failed`. Non-standard settled outcomes (`stopped`, `ended` with
   outcome not reported, or `unknown` after a restart) group visually under muted
   `done` on the row and are explained in the right side-panel detail.
-- **Unified icon language:** Each subagent uses its provider's monochrome
-  harness mark (`ProviderMark`) directly on the leading side (falling back to
-  `RobotIcon` only where no provider mark applies, such as a mixed group
-  header). Inline state text ("running", "done", "failed") is replaced by the
-  icon-only state indicator on the trailing side beside the duration: the
-  stationary dashed `WorkingRing` while running (low-power, no spinning
-  animation), an orange dot while waiting, a red dot on failure, and quiet when
-  done (exact state label stays available to assistive technology).
+- **Unified icon language:** Each subagent uses its provider's full-size
+  monochrome harness mark (`ProviderMark`) on the leading side (falling back to
+  `RobotIcon` only where no provider mark applies, such as a group header),
+  with a small overlapping state badge anchored at the bottom-right corner
+  (`bg-panel` cutout): stationary dashed `WorkingRing` while running
+  (low-power, no spinning animation), orange dot (`agent-question`) while
+  waiting, green dot (`status-success`) when done, and red dot (`destructive`)
+  on failure. The trailing side shows the 4-state label (`running`,
+  `awaiting approval` / `awaiting answer`, `done`, `failed`) beside the
+  elapsed duration.
 
 ## Differences from the reference
 
