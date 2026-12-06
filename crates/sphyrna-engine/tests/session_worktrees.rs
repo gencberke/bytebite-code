@@ -877,6 +877,86 @@ async fn deletion_previews_and_removes_only_when_chosen_and_unshared() {
 }
 
 #[tokio::test]
+async fn a_gone_or_replaced_worktree_folder_previews_only_what_removal_can_do() {
+    let fixture = Fixture::new();
+    let linked = |name: &str| {
+        let path = fixture.root.join(format!("ledger-{name}"));
+        git(
+            &fixture.repo,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                name,
+                path.to_str().unwrap(),
+            ],
+        );
+        path
+    };
+    let (locked, unregistered, linked_away) = (linked("locked"), linked("plain"), linked("link"));
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo);
+    ready(&engine).await;
+    let mut sessions = Vec::new();
+    for (index, path) in [&locked, &unregistered, &linked_away]
+        .into_iter()
+        .enumerate()
+    {
+        let choice = WorkspaceChoice::ExistingWorktree {
+            path: path.to_string_lossy().into(),
+        };
+        assert!(choose(&engine, &format!("choose {index}"), choice).accepted);
+        let text = format!("Gone {index}");
+        let session_id = accepted(&first(&engine, &format!("first {index}"), &text));
+        wait(|| fixture.input_cwd(&text).is_some()).await;
+        complete(&fixture, &engine, &session_id, &text).await;
+        sessions.push(session_id);
+    }
+
+    // Gone but still registered and locked: removal prunes Git's record, and
+    // the dialog still names the branch and the lock.
+    git(
+        &fixture.repo,
+        &["worktree", "lock", locked.to_str().unwrap()],
+    );
+    fs::remove_dir_all(&locked).unwrap();
+    let gone = engine
+        .preview_session_deletion(sessions[0].clone())
+        .unwrap()
+        .worktree
+        .unwrap();
+    assert!(gone.missing);
+    assert!(gone.locked);
+    assert_eq!(gone.branch.as_deref(), Some("locked"));
+
+    // No longer a worktree, a plain folder in its place: nothing to remove.
+    git(
+        &fixture.repo,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            unregistered.to_str().unwrap(),
+        ],
+    );
+    fs::create_dir(&unregistered).unwrap();
+    let preview = engine
+        .preview_session_deletion(sessions[1].clone())
+        .unwrap();
+    assert_eq!(preview.worktree, None, "{preview:?}");
+
+    // Still registered, but its folder replaced by a link: never removed.
+    fs::remove_dir_all(&linked_away).unwrap();
+    std::os::unix::fs::symlink(&fixture.repo, &linked_away).unwrap();
+    let preview = engine
+        .preview_session_deletion(sessions[2].clone())
+        .unwrap();
+    assert_eq!(preview.worktree, None, "{preview:?}");
+    engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_shared_worktree_offers_no_removal_and_is_kept() {
     let fixture = Fixture::new();
     let linked = fixture.root.join("ledger-shared");

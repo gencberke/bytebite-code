@@ -935,25 +935,29 @@ impl Engine {
                     }
                 }
             }
-            Err(reason) => {
-                let missing = std::fs::symlink_metadata(&path).is_err();
-                let registered = worktrees::list_worktrees(Path::new(&binding.checkout_folder))
-                    .map(|listing| listing.worktrees.iter().any(|w| w.path == path))
-                    .unwrap_or(false);
-                if missing && registered {
-                    preview.missing = true;
-                } else {
-                    // Neither present nor registered: there is nothing to remove.
+            // Removal can only prune a folder that is gone while Git still
+            // registers it. A folder no longer registered, or replaced (by a
+            // link or anything else), is never removed, so none is offered.
+            Err(_) => {
+                let gone = std::fs::symlink_metadata(&path)
+                    .is_err()
+                    .then(|| worktrees::list_worktrees(Path::new(&binding.checkout_folder)).ok())
+                    .flatten()
+                    .and_then(|listing| {
+                        listing
+                            .worktrees
+                            .into_iter()
+                            .find(|worktree| worktree.path == path)
+                    });
+                let Some(gone) = gone else {
                     return Ok(SessionDeletionPreview {
                         session_id,
-                        worktree: if missing {
-                            None
-                        } else {
-                            preview.unreadable = Some(reason);
-                            Some(preview)
-                        },
+                        worktree: None,
                     });
-                }
+                };
+                preview.missing = true;
+                preview.branch = gone.branch;
+                preview.locked = gone.locked;
             }
         }
         Ok(SessionDeletionPreview {
