@@ -7,6 +7,7 @@ import { partialWire } from './wire-fixture.ts'
 /** @import { EngineEvent, SessionSummary, Snapshot, TurnOverview, TurnStatus } from '../../apps/desktop/src/generated/contracts.ts' */
 /** @import { NotificationHost, NotificationPreferences, SessionNotification } from '../../apps/desktop/src/app-source/notifications-source.ts' */
 
+/** The engine time of the connection's snapshot: a settled Session's last activity. */
 const CONNECTED_AT = 1_000
 
 /** A host that records deliveries and removals and answers as `answer` says. */
@@ -33,12 +34,13 @@ function host(answer = () => 'shown') {
   return { port, delivered, removed }
 }
 
-/** @type {(id: string, status: TurnStatus, extra?: { title?: string, queued?: number, paused?: boolean }) => SessionSummary} */
+/** @type {(id: string, status: TurnStatus, extra?: { title?: string, queued?: number, paused?: boolean, activity?: number }) => SessionSummary} */
 const summary = (id, status, extra = {}) =>
   partialWire({
     id,
     title: extra.title ?? `Title of ${id}`,
     latestTurnStatus: status,
+    lastActivityAtMs: extra.activity ?? CONNECTED_AT,
     queue: {
       entries: Array.from({ length: extra.queued ?? 0 }, (_, index) => ({ id: `q${index}` })),
       paused: !!extra.paused
@@ -53,16 +55,32 @@ let sequence = 1
 const event = (update) => ({ sequence: ++sequence, update })
 /** @type {(id: string, status: TurnStatus, extra?: object) => EngineEvent} */
 const sessionChanged = (id, status, extra) => event({ kind: 'sessionChanged', session: summary(id, status, extra) })
-/** @type {(sessionId: string, id: string, position: number, status: TurnStatus, settledAtMs?: number | null) => EngineEvent} */
-const turnChanged = (sessionId, id, position, status, settledAtMs = null) =>
-  event({ kind: 'turnChanged', sessionId, turn: partialWire({ id, sessionId, position, status, settledAtMs }) })
-/** @type {(sessionId: string, id: string, question?: boolean, responseSubmitted?: boolean) => EngineEvent} */
-const requestPending = (sessionId, id, question = false, responseSubmitted = false) =>
+/** @type {(sessionId: string, id: string, position: number, status: TurnStatus, settledAtMs?: number | null, patch?: Partial<TurnOverview>) => EngineEvent} */
+const turnChanged = (sessionId, id, position, status, settledAtMs = null, patch = {}) =>
+  event({
+    kind: 'turnChanged',
+    sessionId,
+    turn: partialWire({ id, sessionId, position, status, settledAtMs, ...patch })
+  })
+/**
+ * A pending Request; `answer` is what the user chose before the provider acknowledged it.
+ * @type {(sessionId: string, id: string, question?: boolean, responseSubmitted?: boolean, answer?: string) => EngineEvent}
+ */
+const requestPending = (sessionId, id, question = false, responseSubmitted = false, answer = undefined) =>
   event(
     partialWire({
       kind: 'requestChanged',
       sessionId,
-      request: { id, turnId: 't', status: 'pending', responseSubmitted, question: question ? { questions: [] } : null },
+      request: {
+        id,
+        turnId: 't',
+        status: 'pending',
+        responseSubmitted,
+        selectedOption: !question && answer ? answer : null,
+        question: question
+          ? { questions: [], answers: answer ? [{ questionId: 'q', optionIds: [], text: answer }] : null }
+          : null
+      },
       history: { id }
     })
   )
@@ -75,11 +93,7 @@ const requestPending = (sessionId, id, question = false, responseSubmitted = fal
 function observe(sessions, options = {}) {
   const recorded = host(options.answer)
   let preferences = options.preferences ?? { enabled: true, workCompletes: true, inputNeeded: true }
-  const gate = new SessionNotifications(
-    recorded.port,
-    () => preferences,
-    () => CONNECTED_AT
-  )
+  const gate = new SessionNotifications(recorded.port, () => preferences)
   gate.connected(snapshot(sessions))
   return {
     ...recorded,
@@ -129,8 +143,8 @@ test('the first observation never notifies, also for a Turn that settled before 
   // A late update of a Turn that settled before the observation started.
   send(turnChanged('a', 'old', 3, 'completed', CONNECTED_AT - 10), sessionChanged('a', 'completed'))
   send(turnChanged('b', 'old', 4, 'failed', CONNECTED_AT - 10), sessionChanged('b', 'failed'))
-  // A Session first seen after the observation started, already settled.
-  send(sessionChanged('c', 'completed'), turnChanged('c', 'old', 1, 'completed', CONNECTED_AT - 5))
+  // A Session restored from the archive reports only itself.
+  send(sessionChanged('c', 'completed'))
   // A Request event for a Session never observed.
   send(requestPending('unknown', 'r1'))
   assert.deepEqual(delivered, [])
@@ -148,6 +162,53 @@ test('a Turn the user stopped never notifies, even when the provider completes i
   )
   send(...settles('b', 't1', 1, 2_000, 'interrupted'))
   assert.deepEqual(delivered, [])
+})
+
+test('a Turn stopping when the connection started never notifies completion', () => {
+  const { send, delivered } = observe([summary('a', 'stopping')])
+  send(sessionChanged('a', 'completed'), turnChanged('a', 't1', 1, 'completed', 2_000))
+  assert.deepEqual(delivered, [])
+  send(...settles('a', 't2', 2, 3_000))
+  assert.equal(delivered.length, 1, 'the next Turn notifies again')
+})
+
+test('settlements committed after the snapshot notify, whenever they arrive', () => {
+  // Changes buffered while the connection started may settle before the window receives the
+  // snapshot; a new Session's first Turn can fail at admission in the same change as its creation.
+  const { send, delivered } = observe([summary('a', 'working', { activity: 400 })])
+  send(turnChanged('a', 't1', 1, 'completed', 500), sessionChanged('a', 'completed'))
+  send(sessionChanged('n', 'failed'), turnChanged('n', 'n1', 1, 'failed', 600))
+  assert.deepEqual(
+    delivered.map(({ sessionId, kind }) => ({ sessionId, kind })),
+    [
+      { sessionId: 'a', kind: 'completion' },
+      { sessionId: 'n', kind: 'failure' }
+    ]
+  )
+})
+
+test('a Turn a usage limit stopped notifies usage limit, and again when its resumed work completes', () => {
+  const { send, delivered } = observe([summary('a', 'completed')])
+  send(
+    turnChanged('a', 't1', 1, 'working'),
+    sessionChanged('a', 'working'),
+    turnChanged('a', 't1', 1, 'failed', 2_000, { limit: { resetsAtMs: 9_000 } }),
+    sessionChanged('a', 'failed')
+  )
+  assert.deepEqual(
+    delivered.map(({ kind, title, body }) => ({ kind, title, body })),
+    [{ kind: 'usageLimit', title: 'Usage limit reached', body: 'Title of a' }]
+  )
+  send(
+    turnChanged('a', 't1', 1, 'working'),
+    sessionChanged('a', 'working'),
+    turnChanged('a', 't1', 1, 'completed', 4_000),
+    sessionChanged('a', 'completed')
+  )
+  assert.deepEqual(
+    delivered.map(({ kind }) => kind),
+    ['usageLimit', 'completion']
+  )
 })
 
 test('a failed Turn notifies failure, not completion', () => {
@@ -181,6 +242,8 @@ test('each new approval or question notifies once; an answered one does not', ()
   send(requestPending('a', 'r1'), requestPending('a', 'r1'), sessionChanged('a', 'working'))
   send(requestPending('a', 'r2', true))
   send(requestPending('a', 'r3', false, true))
+  // Answered in the window: the engine keeps it pending until the provider acknowledges it.
+  send(requestPending('a', 'r4', false, false, 'approve'), requestPending('a', 'r5', true, false, 'Yes'))
   assert.deepEqual(
     delivered.map(({ kind, title, body }) => ({ kind, title, body })),
     [
@@ -188,6 +251,14 @@ test('each new approval or question notifies once; an answered one does not', ()
       { kind: 'question', title: 'Input needed', body: 'Title of a' }
     ]
   )
+})
+
+test('a Request handled before its Turn was first seen does not notify again', () => {
+  const { send, delivered } = observe([summary('a', 'working')])
+  send(requestPending('a', 'r1'), turnChanged('a', 't1', 1, 'working'), requestPending('a', 'r1'))
+  assert.equal(delivered.length, 1)
+  send(turnChanged('a', 't2', 2, 'working'), requestPending('a', 'r1'))
+  assert.equal(delivered.length, 2, 'a newer Turn starts its own Requests')
 })
 
 test('an archived or deleted Session never notifies and its shown notification goes', () => {
@@ -233,7 +304,10 @@ test('a reconnect starts a fresh observation', () => {
   gate.resync()
   send(...settles('a', 't1'))
   assert.deepEqual(delivered, [], 'events between a gap and its snapshot are not observed')
-  gate.connected(snapshot([summary('a', 'completed')]))
+  gate.connected(snapshot([summary('a', 'completed', { activity: 2_000 })]))
+  // A late update of the Turn that settled during the gap is part of the new snapshot.
+  send(turnChanged('a', 't1', 1, 'completed', 2_000), sessionChanged('a', 'completed', { activity: 2_000 }))
+  assert.deepEqual(delivered, [])
   send(...settles('a', 't2', 2, 3_000))
   assert.equal(delivered.length, 1)
 })
@@ -242,6 +316,8 @@ test('a reconnect starts a fresh observation', () => {
 function settingsWith(/** @type {string} */ initial, granted = 'authorized') {
   let permission = initial
   let asks = 0
+  /** Whether the page said it was asking macOS while macOS was asked. */
+  let askingShown = false
   /** @type {(string | undefined)[]} */
   const removed = []
   /** @type {import('../../apps/desktop/src/generated/contracts.ts').Command[]} */
@@ -252,6 +328,7 @@ function settingsWith(/** @type {string} */ initial, granted = 'authorized') {
     permission: async () => /** @type {any} */ (permission),
     requestPermission: async () => {
       asks++
+      askingShown = settings.read().asking
       permission = granted
       return /** @type {any} */ (permission)
     },
@@ -283,6 +360,7 @@ function settingsWith(/** @type {string} */ initial, granted = 'authorized') {
     saves,
     removed,
     asks: () => asks,
+    askingShown: () => askingShown,
     refuse: () => {
       refuse = true
     },
@@ -296,10 +374,9 @@ test('turning notifications on asks macOS once and saves only when allowed', asy
   const allowed = settingsWith('notDetermined')
   await setImmediate()
   assert.equal(allowed.settings.read().permission, 'notDetermined')
-  const asking = allowed.settings.setEnabled(true)
-  assert.equal(allowed.settings.read().asking, true)
-  assert.equal((await asking)?.accepted, true)
+  assert.equal((await allowed.settings.setEnabled(true)).accepted, true)
   assert.equal(allowed.asks(), 1)
+  assert.equal(allowed.askingShown(), true, 'the page says it is asking while macOS asks')
   assert.deepEqual(allowed.settings.read(), {
     preferences: { enabled: true, workCompletes: true, inputNeeded: true },
     permission: 'authorized',
@@ -339,4 +416,38 @@ test('turning notifications off saves and removes shown notifications; a refused
   const refused = await source.settings.setCategories({ workCompletes: true })
   assert.equal(refused.accepted, false)
   assert.deepEqual(source.settings.read().preferences, { enabled: false, workCompletes: false, inputNeeded: true })
+})
+
+test('an older permission read never replaces a newer answer', async () => {
+  /** @type {((permission: string) => void)[]} */
+  const reads = []
+  /** @type {NotificationHost} */
+  const port = {
+    permission: () => new Promise((resolve) => reads.push(/** @type {any} */ (resolve))),
+    requestPermission: async () => 'authorized',
+    deliver: async () => 'shown',
+    remove: async () => {},
+    onClick: () => () => {},
+    onForeground: () => () => {}
+  }
+  const settings = new RealNotificationSettings(
+    async (command) => ({
+      commandId: command.commandId,
+      accepted: true,
+      sessionId: null,
+      turnId: null,
+      projectId: null,
+      error: null
+    }),
+    () => 'c',
+    port
+  )
+  // The startup read is still out when turning on reads and asks macOS.
+  const enabling = settings.setEnabled(true)
+  reads[1]('notDetermined')
+  await enabling
+  assert.equal(settings.read().permission, 'authorized')
+  reads[0]('notDetermined')
+  await setImmediate()
+  assert.equal(settings.read().permission, 'authorized')
 })

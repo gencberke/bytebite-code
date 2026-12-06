@@ -13,7 +13,16 @@ export const notificationTitles: Record<NotificationKind, string> = {
 const category = (kind: NotificationKind): 'workCompletes' | 'inputNeeded' =>
   kind === 'approval' || kind === 'question' ? 'inputNeeded' : 'workCompletes'
 
-type LatestTurn = { id: string; position: number; status: TurnStatus; settledAtMs: number | null; stopping: boolean }
+type LatestTurn = {
+  id: string
+  position: number
+  status: TurnStatus
+  settledAtMs: number | null
+  stopping: boolean
+  limited: boolean
+}
+
+const settled = (status: TurnStatus) => status !== 'working' && status !== 'stopping'
 
 /** What one Session's notifications depend on, and what already notified. */
 type Observed = {
@@ -23,23 +32,36 @@ type Observed = {
   idleAfterCompletion: boolean
   turn?: LatestTurn
   /**
-   * The settle time of the newest Turn already notified or deliberately skipped. The first
-   * observation counts every Turn settled before it as handled.
+   * Settlements up to this engine time came before the observation began. A Session settled in
+   * the connection's snapshot sets it to its last activity, which its latest settlement is part
+   * of; an active Session, or one seen first in an event, has none.
    */
-  completionMark: number
+  baseline: number
+  /** The latest settlement already notified or deliberately skipped: the Turn and when it settled. */
+  handledSettlement?: string
+  /** The Session reported stopping before its Turn was seen, as after a reconnect. */
+  stoppingUnseenTurn: boolean
   /** The Requests of the latest Turn that already notified. */
   handled: Set<string>
 }
 
-function observed(summary: SessionSummary, prior: Observed | undefined, nowMs: number): Observed {
-  return {
+function observed(summary: SessionSummary, prior: Observed | undefined, baseline: number): Observed {
+  const next: Observed = {
     title: summary.title,
     status: summary.latestTurnStatus,
     idleAfterCompletion: summary.queue.entries.length === 0 || summary.queue.paused,
     turn: prior?.turn,
-    completionMark: prior?.completionMark ?? nowMs,
+    baseline: prior?.baseline ?? baseline,
+    handledSettlement: prior?.handledSettlement,
+    stoppingUnseenTurn: prior?.stoppingUnseenTurn ?? false,
     handled: prior?.handled ?? new Set()
   }
+  if (summary.latestTurnStatus === 'stopping') {
+    // A Turn the user stopped never notifies completion, even when the provider completes it first.
+    if (next.turn && next.turn.settledAtMs === null) next.turn.stopping = true
+    else next.stoppingUnseenTurn = true
+  }
+  return next
 }
 
 /**
@@ -55,18 +77,24 @@ export class SessionNotifications {
   private observing = false
   private readonly host: NotificationHost
   private readonly preferences: () => NotificationPreferences
-  private readonly now: () => number
 
-  constructor(host: NotificationHost, preferences: () => NotificationPreferences, now: () => number = Date.now) {
+  constructor(host: NotificationHost, preferences: () => NotificationPreferences) {
     this.host = host
     this.preferences = preferences
-    this.now = now
   }
 
-  /** The first observation after startup or a reconnect: it never notifies. */
+  /**
+   * The first observation after startup or a reconnect: it never notifies, and a settlement it
+   * already contains never notifies later. Judged by the snapshot's own state, not by when it
+   * arrived, so changes committed after it and delivered with it still notify.
+   */
   connected(snapshot: Snapshot) {
-    const now = this.now()
-    this.sessions = new Map(snapshot.sessions.map((summary) => [summary.id, observed(summary, undefined, now)]))
+    this.sessions = new Map(
+      snapshot.sessions.map((summary) => [
+        summary.id,
+        observed(summary, undefined, settled(summary.latestTurnStatus) ? summary.lastActivityAtMs : -Infinity)
+      ])
+    )
     this.observing = true
   }
 
@@ -81,10 +109,11 @@ export class SessionNotifications {
     switch (update.kind) {
       case 'sessionChanged': {
         const prior = this.sessions.get(update.session.id)
-        const next = observed(update.session, prior, this.now())
+        // A Session seen first after the observation began is new, or restored from the archive,
+        // which changes no Turn: each of its settlements belongs to the observation.
+        const next = observed(update.session, prior, -Infinity)
         this.sessions.set(update.session.id, next)
-        // A Session seen for the first time only starts its observation.
-        if (prior) this.settle(update.session.id, next)
+        this.settle(update.session.id, next)
         return
       }
       case 'turnChanged': {
@@ -96,6 +125,8 @@ export class SessionNotifications {
         const session = this.sessions.get(update.sessionId)
         const request = update.request
         if (!session || !request || request.status !== 'pending' || request.responseSubmitted) return
+        // An answer the provider has not acknowledged yet is still an answer.
+        if (request.selectedOption !== null || (request.question?.answers ?? null) !== null) return
         this.notify(update.sessionId, session, `request:${request.id}`, request.question ? 'question' : 'approval')
         return
       }
@@ -112,31 +143,35 @@ export class SessionNotifications {
     const current = session.turn
     if (current && turn.position < current.position) return false
     const same = current?.id === turn.id
-    if (!same) session.handled.clear()
+    // A newer Turn starts its own Requests; the first Turn seen keeps the ones already handled.
+    if (current && !same) session.handled.clear()
+    const stoppedUnseen = !same && session.stoppingUnseenTurn && (!current || current.settledAtMs !== null)
+    if (!same) session.stoppingUnseenTurn = false
     session.turn = {
       id: turn.id,
       position: turn.position,
       status: turn.status,
       settledAtMs: turn.settledAtMs,
-      // A Turn the user stopped never notifies completion, even when the provider completes it first.
-      stopping: turn.status === 'stopping' || (same && current?.stopping === true)
+      stopping: turn.status === 'stopping' || stoppedUnseen || (same && current?.stopping === true),
+      limited: Boolean(turn.limit)
     }
     return true
   }
 
   /**
    * The Session and its latest Turn agree on how the Turn settled. A completed Turn notifies once
-   * the Session is idle; a failed one notifies failure, never completion; a stopped one notifies
-   * nothing. Each settled Turn is handled once, by its settle time.
+   * the Session is idle; a failed one notifies failure, or usage limit when a limit stopped it,
+   * never completion; a stopped or interrupted one notifies nothing. Each settlement is handled
+   * once; a Turn resumed after a limit or restart settles again.
    */
   private settle(sessionId: string, session: Observed) {
     const turn = session.turn
     if (!turn || turn.status !== session.status || turn.settledAtMs === null) return
-    if (turn.settledAtMs <= session.completionMark) return
+    const settlement = `${turn.id}@${turn.settledAtMs}`
+    if (settlement === session.handledSettlement || turn.settledAtMs <= session.baseline) return
     if (turn.status === 'completed' && !session.idleAfterCompletion) return
-    session.completionMark = turn.settledAtMs
-    // Usage limit is a distinct cause of failure that the engine does not report yet (GEN-72).
-    if (turn.status === 'failed') this.deliver(sessionId, session, 'failure')
+    session.handledSettlement = settlement
+    if (turn.status === 'failed') this.deliver(sessionId, session, turn.limited ? 'usageLimit' : 'failure')
     else if (turn.status === 'completed' && !turn.stopping) this.deliver(sessionId, session, 'completion')
   }
 
