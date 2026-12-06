@@ -57,10 +57,10 @@ Completed, failed, stopped, ended and unknown are terminal.
 | running or waiting | Progress, a child Item or a status the provider reports | Update the child in place. Keep fields an update omits. |
 | running | A child Request arrives | Waiting. Answering or expiring the last pending one returns it to running. |
 | running or waiting | The provider reports completion, failure or stopping | Record the terminal state, result or reason and end time. The parent Turn is unchanged and keeps waiting for its own terminal signal. |
-| running or waiting | The parent Turn settles while the provider still reports the child working | The child stays running, marked as background. Its later evidence is routed by its reference to its original Turn (D-64). It is a background task of the Session while it runs (below). |
+| running or waiting | The parent Turn settles while the provider still reports the child working | The child stays running, marked as background. Its later evidence is routed by its reference to its original Turn (D-64). While it runs it keeps the runtime as a background task does (below). |
 | running or waiting, background | It ends | Record the outcome as above. A provider-origin Turn the provider starts because of it begins with the child's end line in place of a user message ([runtime lifetime](provider-runtime-lifetime.md)). |
 | terminal (not unknown) | The provider starts new work on the same reference: a Codex `sendInput`, `resumeAgent` or `followupTask` that starts a new child Turn, or a Claude `task_started` for a known task | The child returns to running in place, with its earlier activity and result kept above the new work. Any other late frame, progress or status cannot reopen a terminal child. |
-| running or waiting | The parent's Stop | Stop interrupts the parent's active Turn as today. Codex: the app also interrupts each running child of that Turn, including a child Turn that starts after the Stop. Claude Code: foreground children end with the parent's Turn as the provider reports; a background child keeps running until it ends or is stopped as a background task (D-64). Antigravity: the cancel reaches the parent session the child shares. Each child shows stopped only when the provider confirms it, unknown if the Turn settles without a word. |
+| running or waiting | The parent's Stop | Stop interrupts the parent's active Turn as today. Codex: the app also interrupts each running child of that Turn, including a child Turn that starts after the Stop. Claude Code: foreground children end with the parent's Turn as the provider reports; a background child keeps running until it ends (D-64); the app has no separate Stop for it (owner, 2026-12-06). Antigravity: the cancel reaches the parent session the child shares. Each child shows stopped only when the provider confirms it, unknown if the Turn settles without a word. |
 | running or waiting | The runtime ends, the generation is fenced, or the app quits | Unknown. Pending child Requests expire as today. |
 | any | Restart | Restore children and activity from history. Children recorded running or waiting become unknown before any work is admitted. Nothing is resumed for them. |
 
@@ -72,13 +72,14 @@ parent's prompt. A child's `turn/completed`, `task_updated`,
 completes, fails or interrupts the parent Turn and never answers a sibling's
 Request.
 
-**A background child is a background task.** A Claude Code child launched in
-the background, or any child still working when its Turn settles, is a
-background task of kind `agent` for as long as it runs: it pins the runtime,
-holds queued messages that need a new runtime, appears in the Session popover
-with Stop, and gives the sidebar row its working ring
-([runtime lifetime](provider-runtime-lifetime.md)). The conversation shows it
-once, as its child entry, not also as a background task row.
+**A background child keeps the runtime as a background task does.** A Claude
+Code child launched in the background, or any child still working when its Turn
+settles, is carried by a background task of kind `agent` for as long as it
+runs: it pins the runtime, holds queued messages that need a new runtime, and
+gives the sidebar row and the Session popover's trigger their working ring
+([runtime lifetime](provider-runtime-lifetime.md)). The app shows it only as
+its child, never as a background task row, end line or popover entry, and
+offers no Stop of its own (owner decisions below).
 
 ### Per provider
 
@@ -154,8 +155,8 @@ its detail; the app never derives it from a title, a guess or a private file.
   not, by `read_session_subagents` (GEN-308).
 - Answering a child Request uses the existing answer command; the response
   goes to the provider's original request identity.
-- Stop of the parent addresses the parent's Turn as above. Stop of a
-  background child is the background task Stop.
+- Stop of the parent addresses the parent's Turn as above. A child has no
+  Stop of its own in the app (owner, 2026-12-06).
 - The child's id, state and fields are contract types in the engine; their
   TypeScript types are generated. Adapters report provider facts through the
   provider interface; the engine owns ids, order and persistence and depends
@@ -212,9 +213,8 @@ What the build (GEN-68) does where the rules above leave a choice:
   parent's last completed message.
 - Claude Code: a child's frames between Turns become its activity through the
   runtime's background channel. The background task of a backgrounded child
-  links to the child's entry, so Stop in the child's detail is the background
-  task Stop and the app shows the child once: never as a background task row,
-  end line or popover entry.
+  links to the child's entry, so the app shows the child once: never as a
+  background task row, end line or popover entry.
 - Codex: a child thread is linked when `spawnAgent` or `subAgentActivity`
   names it, in the turn reader and in the shared host. A child's
   `requestUserInput` and MCP elicitation are refused, as before, because the
@@ -298,16 +298,35 @@ governs appearance; the owner settled the flow on 2026-12-06:
   `done`, and `failed`. Non-standard settled outcomes (`stopped`, `ended` with
   outcome not reported, or `unknown` after a restart) group visually under muted
   `done` on the row and are explained in the right side-panel detail.
-- **Unified icon language:** Each subagent uses its provider's full-size
-  monochrome harness mark (`ProviderMark`) on the leading side (falling back to
-  `RobotIcon` only where no provider mark applies, such as a group header),
-  with a small overlapping state badge anchored at the bottom-right corner
-  (`bg-panel` cutout): stationary dashed `WorkingRing` while running
+- **Unified icon language:** Each subagent, and a group's header, uses its
+  provider's full-size monochrome harness mark (`ProviderMark`) on the leading
+  side (`RobotIcon` only where a provider has no mark), with a small state
+  badge at the bottom-right corner, cut out of the mark (`badge-cutout`) so it
+  reads on translucent surfaces: stationary dashed `WorkingRing` while running
   (low-power, no spinning animation), orange dot (`agent-question`) while
-  waiting, green dot (`status-success`) when done, and red dot (`destructive`)
-  on failure. The trailing side shows the 4-state label (`running`,
+  waiting, green dot (`status-success`) when completed, a neutral dot when it
+  stopped, ended unreported or was lost (its label stays `done`), and red dot
+  (`destructive`) on failure. The trailing side shows the 4-state label (`running`,
   `awaiting approval` / `awaiting answer`, `done`, `failed`) beside the
   elapsed duration.
+
+### Owner decisions (2026-12-06, GEN-308)
+
+- **Badge colors:** the green dot is for a completed child only. A stopped,
+  ended-unreported or lost child has a neutral dot; its label stays `done`.
+- **Group header mark:** a group's header carries its children's harness mark,
+  not the robot glyph.
+- **No separate Stop:** the owner asked to remove the separate Stop and make it
+  work as in the providers' native agents. A subagent has no Stop in the timeline, the Subagents tab or the
+  popover, background-carried children included; it stops through its parent's
+  Stop, as in the providers' own apps. A Claude background child still running
+  after its Turn has no direct control: it runs until it ends, unless a queued
+  message that waits for the runtime's background tasks is sent with "Stop
+  tasks and send" (which stops every background task of the Session), or the
+  runtime ends (archive, delete, quit).
+- **Popover trigger:** a subagent still running after its Turn lights the
+  Session popover trigger's working ring and count, named as a subagent, as
+  background tasks do, without being listed as a background task.
 
 ## Differences from the reference
 

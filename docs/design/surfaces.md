@@ -83,11 +83,13 @@ and [GEN-308](https://linear.app/gencberke/issue/GEN-308)
 ([spec](../specs/provider-subagents.md)): its provider's mark with a state
 badge, its kind and title, then its state and time. It never opens in place:
 it opens the side panel's single Subagents tab on its detail (brief, work,
-result, what its provider does not report, Stop), with Back to the
+result, what its provider does not report; no Stop of its own, as in the
+providers' apps), with Back to the
 `Active · N` / `Done · N` list. Children launched together share one header
 with their counts; a child that outlives its Turn stays in view under the
 folded Turn as a subagent line, never as a background task. The Session
-popover counts the subagents next to Changes and opens the tab. A child's
+popover counts the subagents next to Changes and opens the tab; one running
+after its Turn lights the popover trigger. A child's
 approval or question takes the shared card in the composer's place with the
 child's name. Fixtures: `session-timeline/child-work`, and
 `session-inspector/session-inspector` (`subagents`).
