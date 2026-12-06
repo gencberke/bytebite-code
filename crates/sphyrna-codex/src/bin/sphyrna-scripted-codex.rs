@@ -1090,10 +1090,10 @@ async fn main() {
                     },
                     Some("turn/interrupt")=>{
                         let thread = p["threadId"].as_str().unwrap();
-                        let thread_state = threads.get_mut(thread).expect("known thread");
-                        thread_state.interrupted=true;
+                        // A linked child's own thread is no conversation of this peer.
+                        if let Some(thread_state) = threads.get_mut(thread) { thread_state.interrupted=true; }
                         send(json!({"id":id,"result":{}})).await;
-                        journal(&dir,"interrupt",json!({}));
+                        journal(&dir,"interrupt",json!({"threadId":thread}));
                     },
                     None if message.get("error").is_some()=>{
                         let (thread, _) = &requests.owners[&id.to_string()];

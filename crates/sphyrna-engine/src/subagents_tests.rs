@@ -714,13 +714,25 @@ fn child_names_are_one_plain_line() {
 fn progress_is_live_only_and_never_written_per_tick() {
     let (dir, engine, session, turn) = live_engine_fixture();
     engine.ingest(&session, &turn, observed("a", "Ping"));
-    engine.ingest(
-        &session,
-        &turn,
-        update("a", |event| {
-            event.progress = Some("Running cargo test".into())
-        }),
-    );
+    // Another connection sees `data_version` change only when a write commits.
+    let watcher = Connection::open(dir.path().join("history.sqlite3")).unwrap();
+    let version = || -> i64 {
+        watcher
+            .pragma_query_value(None, "data_version", |row| row.get(0))
+            .unwrap()
+    };
+    let before = version();
+    for (progress, tokens) in [("Reading reader.rs", 400), ("Running cargo test", 900)] {
+        engine.ingest(
+            &session,
+            &turn,
+            update("a", |event| {
+                event.progress = Some(progress.into());
+                event.total_tokens = Some(tokens);
+            }),
+        );
+    }
+    assert_eq!(version(), before, "a progress or usage tick wrote history");
     assert!(
         subagents(&dir, &turn)[0].0["subagent"]
             .get("progress")

@@ -800,6 +800,7 @@ async fn stop_refuses_a_childs_open_approval() {
     h.start().await;
     let waiting = h.wait(|snapshot| request_count(snapshot, 1)).await;
     assert!(waiting.sessions[0].requests[0].child_item_id.is_some());
+    std::fs::write(h.dir.path().join("interrupt-terminal"), "").unwrap();
     h.stop();
     h.wait(ended).await;
     h.engine.shutdown().await;
@@ -809,5 +810,13 @@ async fn stop_refuses_a_childs_open_approval() {
             .iter()
             .any(|refusal| refusal["id"] == "child-approval"),
         "{refusals:?}"
+    );
+    // Stop reaches the running child's own Turn, which it followed from `turn/started`.
+    let interrupts = h.journal("interrupt");
+    assert!(
+        interrupts
+            .iter()
+            .any(|interrupt| interrupt["threadId"] == "child-a"),
+        "{interrupts:?}"
     );
 }
