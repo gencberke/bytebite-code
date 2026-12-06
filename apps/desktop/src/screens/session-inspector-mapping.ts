@@ -53,7 +53,8 @@ export function sessionInspectorView(
 ): SessionInspectorView {
   // A provider task that carries a subagent is that child, never a background task (GEN-308).
   const children = new Set(subagents.map((item) => item.id))
-  const background = tasks.filter((task) => !(task.itemId && children.has(task.itemId)))
+  // A provider task that carries a child is that child, linked to it yet or not (GEN-308).
+  const background = tasks.filter((task) => task.kind !== 'agent' && !(task.itemId && children.has(task.itemId)))
   const counts = subagentCounts(subagents)
   const latest = control.latestTurn
   const working = latest?.status === 'working' || latest?.status === 'stopping'

@@ -431,3 +431,59 @@ test("a child's question names the child on its card and its line", async () => 
   assert.equal(questionCardQuestions(parent)[0]!.prompt, 'Include test helpers?')
   assert.equal(awaitingQuestionTitle(parent, 'Question'), 'Include test helpers?')
 })
+
+test('an agent task the provider never linked to its child is still no background task', async (t) => {
+  // Gemini round 2, 3.9: Claude can report a background child's task before, or without,
+  // naming its launch; the app shows the child, never the task.
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({ backgroundTaskSessions: ['unlinked'] })
+  const session = engine.addSession('unlinked', {
+    status: 'working',
+    summary: { workspace: '/projects/unlinked', provider: 'Claude' }
+  })
+  const turn = engine.latestTurn(session.id)!
+  const pong = historyItem(session.id, turn.id, 'pong', 1, {
+    kind: 'subagent',
+    completed: false,
+    subagent: subagent({ title: 'Pong', state: 'running', background: true })
+  })
+  engine.items.set(turn.id, [pong])
+  const task = (id: string, state: BackgroundTask['state']): BackgroundTask => ({
+    id,
+    turnId: turn.id,
+    itemId: null,
+    kind: 'agent',
+    label: 'Pong',
+    startedAtMs: Date.now() - 1000,
+    state,
+    outputRevision: id,
+    outputWhileRunning: true
+  })
+  const tasks = [task('carrier', { kind: 'running' })]
+  engine.handlers.set('read_background_tasks', ({ sessionId }) => ({
+    epoch: engine.snapshot.epoch,
+    sequence: engine.snapshot.sequence,
+    sessionId,
+    tasks: sessionId === session.id ? tasks : []
+  }))
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(session.id)
+    await settle()
+  })
+  await ui.act(async () => {
+    engine.changeTurn({ ...engine.latestTurn(session.id)!, status: 'completed', settledAtMs: Date.now() })
+    await settle()
+  })
+  assert.ok(ui.container.querySelector('[data-slot="child-work-row"][data-child-id="pong"]'), 'the child shows')
+  assert.equal(ui.container.querySelector('[data-slot="background-task-row"]'), null, 'its task is no row')
+  assert.equal(
+    ui.container.querySelector('button[aria-label*="background task"]'),
+    null,
+    'the popover trigger counts no background task'
+  )
+})

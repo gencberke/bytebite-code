@@ -81,7 +81,8 @@ export function SessionBackgroundTaskEnd({
   useEffect(() => {
     if (!task) void source?.ensureForTask(sessionId, taskId)
   }, [source, sessionId, taskId, task])
-  if (!source || task?.state.kind !== 'ended') return fallback
+  // A provider task that carries a child ends on that child's line, never as a task (GEN-308).
+  if (!source || task?.state.kind !== 'ended' || task.kind === 'agent') return fallback
   return (
     <BackgroundTaskEndLine
       key={taskId}
@@ -117,6 +118,7 @@ export function StandaloneBackgroundTaskEnds({
         task.turnId === turnId &&
         task.state.kind === 'ended' &&
         !continuedTasks.has(task.id) &&
+        task.kind !== 'agent' &&
         !(task.itemId && subagents.has(task.itemId))
     )
     .map((task) => <SessionBackgroundTaskEnd key={task.id} sessionId={sessionId} taskId={task.id} />)

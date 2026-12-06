@@ -349,7 +349,7 @@ function useBackgroundTaskItems(sessionId: string, turnId: string, live: boolean
       previousTasks = tasks
       const next = new Map<string, string>()
       for (const task of tasks ?? []) {
-        if (task.turnId === turnId && task.itemId && (!live || task.state.kind !== 'ended'))
+        if (task.turnId === turnId && task.itemId && task.kind !== 'agent' && (!live || task.state.kind !== 'ended'))
           next.set(task.itemId, task.id)
       }
       if (next.size !== previous.size || [...next].some(([item, task]) => previous.get(item) !== task)) previous = next
