@@ -183,3 +183,16 @@ async fn a_rate_limit_codex_retries_is_not_a_usage_limit() {
     assert_eq!(control.summary.limit, None);
     engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_fatal_error_that_is_not_a_limit_decides_the_failure() {
+    let root = TempDir::new().unwrap();
+    let (engine, _) = fixture(root.path(), "usage-limit-superseded");
+    let session = start(&engine).await;
+    let control = settled(&engine, &session, 1).await;
+    let turn = control.latest_turn.unwrap();
+    assert_eq!(turn.status, TurnStatus::Failed);
+    assert_eq!(turn.limit, None);
+    assert_eq!(control.summary.limit, None);
+    engine.shutdown().await;
+}

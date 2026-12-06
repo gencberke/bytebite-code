@@ -123,6 +123,17 @@ pub(crate) fn update(params: &Value) -> Option<ProviderEvent> {
 
 /// Keep the latest `codex` bucket a runtime reported: a sparse update replaces
 /// only the parts it carries (GEN-72).
+/// The connection's latest `codex` usage snapshot, shared by every Turn on it
+/// (GEN-72): the update is account-wide and may arrive between Turns.
+pub(crate) type RateLimits = Arc<std::sync::Mutex<Value>>;
+
+/// Merge an update into the shared snapshot.
+pub(crate) fn record_snapshot(known: &RateLimits, params: &Value) {
+    if let Ok(mut known) = known.lock() {
+        merge_snapshot(&mut known, params);
+    }
+}
+
 pub(crate) fn merge_snapshot(known: &mut Value, params: &Value) {
     let update = &params["rateLimits"];
     if !is_codex(update) {
@@ -229,6 +240,8 @@ fn epoch_seconds_ms(value: &Value) -> Option<f64> {
         .as_f64()
         .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
         .map(|seconds| seconds * 1000.0)
+        // Beyond the representable date range counts as none.
+        .filter(|ms| *ms < 8.64e15)
 }
 
 #[cfg(test)]
@@ -325,6 +338,13 @@ mod tests {
             &json!({"rateLimits":{"primary":{"usedPercent":99,"resetsAt":5}}}),
         );
         assert_eq!(exhausted_reset(&other), None);
+        // A reset beyond the representable date range counts as none.
+        let mut far = Value::Null;
+        merge_snapshot(
+            &mut far,
+            &json!({"rateLimits":{"limitId":"codex","primary":{"usedPercent":100,"resetsAt":1e13}}}),
+        );
+        assert_eq!(exhausted_reset(&far), None);
     }
 
     #[test]

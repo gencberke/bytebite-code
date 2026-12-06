@@ -28,7 +28,7 @@ pub(crate) struct TurnConnection {
     early_bytes: usize,
     pub prompt_guard: Option<PromptGuard>,
     /// The latest `codex` usage bucket this runtime reported, for a limit's reset (GEN-72).
-    pub rate_limits: Value,
+    pub rate_limits: crate::usage_limits::RateLimits,
 }
 
 impl From<Runtime> for TurnConnection {
@@ -39,7 +39,10 @@ impl From<Runtime> for TurnConnection {
 
 impl From<Endpoint> for TurnConnection {
     fn from(endpoint: Endpoint) -> Self {
-        Self::new(Transport::Shared(endpoint))
+        let rate_limits = endpoint.rate_limits();
+        let mut connection = Self::new(Transport::Shared(endpoint));
+        connection.rate_limits = rate_limits;
+        connection
     }
 }
 
@@ -51,7 +54,7 @@ impl TurnConnection {
             early: VecDeque::new(),
             early_bytes: 0,
             prompt_guard: None,
-            rate_limits: Value::Null,
+            rate_limits: Default::default(),
         }
     }
 

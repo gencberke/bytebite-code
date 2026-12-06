@@ -917,7 +917,7 @@ impl RunState {
         };
         // Account-wide, so it carries no thread to correlate.
         if message.get("id").is_none() && method == usage_limits::UPDATED_METHOD {
-            usage_limits::merge_snapshot(&mut runtime.rate_limits, params);
+            usage_limits::record_snapshot(&runtime.rate_limits, params);
             if let Some(update) = usage_limits::update(params) {
                 let _ = events.send(update);
             }
@@ -950,7 +950,11 @@ impl RunState {
                         message,
                         detail,
                         limit: Some(TurnLimit {
-                            resets_at_ms: usage_limits::exhausted_reset(&runtime.rate_limits),
+                            resets_at_ms: runtime
+                                .rate_limits
+                                .lock()
+                                .ok()
+                                .and_then(|known| usage_limits::exhausted_reset(&known)),
                         }),
                     },
                     outcome => outcome,
@@ -1205,9 +1209,9 @@ impl RunState {
             "turn/completed" => return self.on_turn_completed(events, params).map(Some),
             "error" if params["willRetry"] == false => {
                 let error = &params["error"];
-                if usage_limits::is_limit_error(&error["codexErrorInfo"]) {
-                    self.limit_message = Some(limit_message(error));
-                }
+                // The last error that will not retry decides (GEN-72).
+                self.limit_message = usage_limits::is_limit_error(&error["codexErrorInfo"])
+                    .then(|| limit_message(error));
                 self.fail_control(
                     error["message"]
                         .as_str()

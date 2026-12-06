@@ -1,5 +1,8 @@
 //! One Codex JSON-RPC connection multiplexed by owned conversation.
-use crate::{AttachedRuntime, ModePolicy, default_modes, mcp_approval, runtime::Runtime};
+use crate::{
+    AttachedRuntime, ModePolicy, default_modes, mcp_approval, runtime::Runtime,
+    usage_limits::RateLimits,
+};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use sphyrna_provider::{
@@ -102,9 +105,14 @@ pub(crate) struct Endpoint {
     frames: mpsc::Receiver<Frame>,
     failed: watch::Receiver<Option<String>>,
     status: watch::Receiver<Status>,
+    rate_limits: RateLimits,
 }
 
 impl Endpoint {
+    pub fn rate_limits(&self) -> RateLimits {
+        self.rate_limits.clone()
+    }
+
     pub async fn write(
         &self,
         message: Value,
@@ -221,6 +229,7 @@ pub(crate) struct Host {
     status: watch::Receiver<Status>,
     stop: watch::Sender<bool>,
     version: String,
+    rate_limits: RateLimits,
 }
 
 impl Host {
@@ -228,12 +237,20 @@ impl Host {
         let (commands, receive) = mpsc::channel(64);
         let (stop, closing) = watch::channel(false);
         let (status, current) = watch::channel(Status::Running);
-        tokio::spawn(serve(runtime, receive, closing, status));
+        let rate_limits = RateLimits::default();
+        tokio::spawn(serve(
+            runtime,
+            receive,
+            closing,
+            status,
+            rate_limits.clone(),
+        ));
         Self {
             commands,
             status: current,
             stop,
             version,
+            rate_limits,
         }
     }
 }
@@ -254,6 +271,7 @@ impl SharedProviderRuntime for Host {
             failed: failure,
             owner,
             status: self.status.clone(),
+            rate_limits: self.rate_limits.clone(),
         };
         let modes = launch.work_modes.clone().unwrap_or_else(default_modes);
         let policy = ModePolicy::for_id(&modes.runtime_mode)?;
@@ -342,6 +360,7 @@ struct Router {
     client: HashMap<String, ClientRequest>,
     server: HashMap<String, ServerRequest>,
     next_rpc: u64,
+    rate_limits: RateLimits,
 }
 
 #[async_trait]
@@ -386,8 +405,12 @@ async fn serve(
     mut commands: mpsc::Receiver<Command>,
     mut closing: watch::Receiver<bool>,
     status: watch::Sender<Status>,
+    rate_limits: RateLimits,
 ) {
-    let mut router = Router::default();
+    let mut router = Router {
+        rate_limits,
+        ..Router::default()
+    };
     let monitor = sleep_until(Instant::now() + ACTIVE_POLL);
     tokio::pin!(monitor);
     let result = loop {
@@ -697,7 +720,9 @@ impl Router {
             return Ok(());
         }
         if method == crate::usage_limits::UPDATED_METHOD && message.get("id").is_none() {
-            // A connection-wide update needs one live consumer.
+            // Every attachment reads the host's snapshot for a limit's reset,
+            // also between Turns; one live consumer publishes the update.
+            crate::usage_limits::record_snapshot(&self.rate_limits, params);
             if let Some(owner) = self
                 .routes
                 .iter()
@@ -1143,6 +1168,7 @@ mod tests {
             commands_rx,
             closing_rx,
             status_tx,
+            RateLimits::default(),
         ));
 
         let owner = RuntimeGeneration::next();
@@ -1213,6 +1239,59 @@ mod tests {
         task.await.unwrap();
     }
 
+    // GEN-72: an account-wide usage update that arrives while no attachment has a
+    // Turn still gives every attachment the reset of an exhausted window.
+    #[tokio::test(start_paused = true)]
+    async fn a_usage_update_between_turns_reaches_every_attachment() {
+        let (frames_tx, frames_rx) = mpsc::channel(16);
+        let (writes_tx, _writes_rx) = mpsc::unbounded_channel();
+        let (commands_tx, commands_rx) = mpsc::channel(16);
+        let (_stop_tx, closing_rx) = watch::channel(false);
+        let (status_tx, _status_rx) = watch::channel(Status::Running);
+        let rate_limits = RateLimits::default();
+        let _task = tokio::spawn(serve(
+            FakeRuntime {
+                frames: frames_rx,
+                writes: writes_tx,
+                exited: Arc::new(AtomicBool::new(false)),
+                exit_checks: Arc::new(AtomicUsize::new(0)),
+            },
+            commands_rx,
+            closing_rx,
+            status_tx,
+            rate_limits.clone(),
+        ));
+        let mut routes = Vec::new();
+        for thread in ["thread-a", "thread-b"] {
+            let (route_frames_tx, route_frames_rx) = mpsc::channel(16);
+            let (failed_tx, _failed_rx) = watch::channel(None);
+            let (reply_tx, reply_rx) = oneshot::channel();
+            commands_tx
+                .send(Command::Register {
+                    owner: RuntimeGeneration::next(),
+                    reference: Some(thread.into()),
+                    frames: route_frames_tx,
+                    failed: failed_tx,
+                    reply: reply_tx,
+                })
+                .await
+                .unwrap();
+            reply_rx.await.unwrap().unwrap();
+            routes.push((route_frames_rx, _failed_rx));
+        }
+        let update = json!({"method": crate::usage_limits::UPDATED_METHOD, "params": {"rateLimits": {
+            "limitId": "codex",
+            "primary": {"usedPercent": 100, "windowDurationMins": 300, "resetsAt": 1_800_000_000}
+        }}});
+        frames_tx.send(Ok((update, 64))).await.unwrap();
+        settle().await;
+        let known = rate_limits.lock().unwrap().clone();
+        assert_eq!(
+            crate::usage_limits::exhausted_reset(&known),
+            Some(1_800_000_000_000.0)
+        );
+    }
+
     #[tokio::test(start_paused = true)]
     async fn serve_does_not_starve_monitor_during_busy_streaming() {
         let (frames_tx, frames_rx) = mpsc::channel(32);
@@ -1233,6 +1312,7 @@ mod tests {
             commands_rx,
             closing_rx,
             status_tx,
+            RateLimits::default(),
         ));
 
         let owner = RuntimeGeneration::next();

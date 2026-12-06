@@ -1411,6 +1411,12 @@ async fn main() {
                         }
                         let error=json!({"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded","additionalDetails":"You've hit your usage limit. Try again later."});
                         notify("error",json!({"threadId":thread,"turnId":turn,"willRetry":false,"error":error})).await;
+                        // `usage-limit-superseded`: a later fatal error that is not a limit decides.
+                        let error=if scenario=="usage-limit-superseded" {
+                            let other=json!({"message":"Codex lost its sandbox.","codexErrorInfo":"sandboxError","additionalDetails":null});
+                            notify("error",json!({"threadId":thread,"turnId":turn,"willRetry":false,"error":other})).await;
+                            json!({"message":"Codex lost its sandbox.","codexErrorInfo":null,"additionalDetails":null})
+                        } else {error};
                         notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"failed","error":error,"items":[]}})).await;
                         thread_state.active=false;journal(&dir,"terminal",json!("usage-limit"));
                         continue;
@@ -1437,7 +1443,7 @@ async fn main() {
                         }
                         continue;
                     }
-                    let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"usage-limit"|"usage-limit-no-reset"|"rate-limit-retry"|"setup"|"running"|"closed-input"|"continuation-detached"|"older-version"|"newer-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
+                    let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"usage-limit"|"usage-limit-no-reset"|"usage-limit-superseded"|"rate-limit-retry"|"setup"|"running"|"closed-input"|"continuation-detached"|"older-version"|"newer-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
                     if requires_approval && !thread_state.approval_sent {
                         if approval_kind=="fileChange" {notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&thread_state.workspace,"inProgress")})).await;}
                         let mut params=json!({"threadId":thread,"turnId":turn,"itemId":if approval_kind=="fileChange"{"approval-work"}else{"work"},"startedAtMs":0,"reason":"Access requires a provider-native decision"});
