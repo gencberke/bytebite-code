@@ -14,7 +14,7 @@ Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb
 - **System permission:** not determined, authorized, denied or unavailable. It belongs to macOS and is read again when the app returns to the foreground.
 - **Notification kinds:** completion, failure, usage limit, approval and question. Completion, failure and usage limit belong to Work completes. Approval and question belong to Input is needed.
 - **Attention key:** the Session, its latest Turn and the kind. One key notifies at most once.
-- **Completion mark:** per Session, the settle time of the newest Turn already notified or deliberately skipped.
+- **Completion mark:** per Session, the newest settlement (the Turn and its settle time) already notified or deliberately skipped, and the observation's baseline: a Session settled in the connection's snapshot counts settlements up to its last activity as handled.
 - **Shown notification:** at most one per Session. It is tagged by Session, so a newer one replaces the older one.
 
 ## States and transitions
@@ -43,14 +43,15 @@ The app is in the background when its window is hidden, minimized or closed unde
 
 Observation uses the committed Session snapshot and event stream the UI already reads. It keeps running while the window is hidden or closed under the continue policy.
 
-The preferences are one saved value, `notifications`, with the three switches. The host owns permission, delivery, removal, the badge, clicks and the foreground: it shows nothing while its window is shown, not minimized and focused, and a click, a Dock reopen or the window gaining focus removes every shown notification. macOS's notification center is used only from an installed app bundle; an unbundled build reports notifications as unavailable, and acceptance builds record deliveries instead ([native testing](../testing-native.md)).
+The preferences are one saved value, `notifications`, with the three switches. The host owns permission, delivery, removal, the badge, clicks and the foreground: it shows nothing while its window is shown, not minimized and focused, and a click, a Dock reopen or the window gaining focus removes every shown notification, also ones an earlier run left. A delivery that waited on macOS while the app came forward or its notification was removed takes back what it showed. A click that starts the app waits in the host until the window takes it. macOS's notification center is used only from an installed app bundle; an unbundled build reports notifications as unavailable, and acceptance builds record deliveries instead ([native testing](../testing-native.md)).
 
 ## Invariants
 
 - The first observation of a Session after startup or reconnect never notifies. An event already handled before a restart is not delivered again.
 - A Turn stopped by the user and a silent maintenance Turn never notify completion. A failed Turn notifies failure, not completion.
 - An archived Session never notifies, and archiving removes its shown notification. A deleted Session's notification goes too.
-- Repeated snapshots with the same attention key notify once. A new approval or question in the same Turn has a new key. A settled Turn's key is its settle time: the first observation counts every Turn settled before it as handled, and a completed Turn notifies once the Session is idle, not while a queued message starts the next Turn.
+- Repeated snapshots with the same attention key notify once. A new approval or question in the same Turn has a new key. A settled Turn's key is the Turn and its settle time, so a Turn resumed after a limit or a restart can notify again. The first observation counts every settlement its snapshot already contains as handled, judged by the snapshot's state rather than when it arrived, so a settlement committed after it still notifies; a Session that first appears afterwards is new or restored, and restoring changes no Turn. A completed Turn notifies once the Session is idle, not while a queued message starts the next Turn.
+- An answered Request never notifies, also while the provider has not acknowledged the answer. A Session stopping when the observation starts never notifies completion for that Turn.
 - With the master off, a category off, or permission not authorized, nothing is delivered.
 - A notification shows the Session title and a fixed kind title, never prompt text, tool input or file content.
 - A Session that a delegating parent shows in its own chat does not notify for itself; the parent's state covers it.
@@ -58,9 +59,10 @@ The preferences are one saved value, `notifications`, with the three switches. T
 ## Failure modes
 
 - Permission denied: the page says that notifications are off for ByteBite Code in macOS and how to allow them in System Settings › Notifications. The master switch stays off.
+- Permission denied or unavailable while the saved master is on: the page says why as above, the master can still be turned off, and the category switches show their saved values, disabled. Turning the master on reads the permission; the page says it is asking macOS only while macOS will ask.
 - Permission unavailable, for example an unsigned development build: the page says notifications are unavailable in this build.
 - A failed delivery changes nothing else: the Session event and its sidebar state stay as they are.
-- Until the engine reports a usage limit as its own cause of failure ([limit recovery](limit-recovery.md), GEN-72), a Turn stopped on a limit notifies "Session failed". No silent maintenance Turn and no Session shown in a delegating parent's chat exist yet, so those rules have nothing to filter today.
+- No silent maintenance Turn and no Session shown in a delegating parent's chat exist yet, so those rules have nothing to filter today.
 - A click for a deleted or archived Session opens the app on New session and says that the Session no longer exists.
 
 ## Differences from the reference
