@@ -122,6 +122,12 @@ pub struct HistoryItem {
     pub created_at_ms: f64,
     pub text: HistoryTextValue,
     pub work: Option<HistoryWorkItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subagent: Option<super::Subagent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_item_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

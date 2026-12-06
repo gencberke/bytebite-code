@@ -325,6 +325,8 @@ fn pin_with_pending_request(engine: &Engine, pinned: &str) {
         selected_option: None,
         response_submitted: false,
         uncertain: false,
+        child_item_id: None,
+        child_title: None,
     };
     assert!(engine.transition(
         &mut state,

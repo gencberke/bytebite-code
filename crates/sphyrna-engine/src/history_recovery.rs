@@ -362,6 +362,28 @@ pub(super) fn startup_with_registry(
         .checked_add(u32::try_from(resolved).map_err(|_| "History sequence exhausted")?)
         .ok_or("History sequence exhausted")?;
     for mut item in unfinished {
+        // A subagent still running at the restart has no live runtime left to report its end.
+        if let Some(subagent) = &mut item.subagent {
+            subagent.state = sphyrna_contracts::SubagentState::Unknown;
+            subagent.lost_at = Some(sphyrna_contracts::SubagentLoss::Restart);
+            subagent.progress = None;
+            item.completed = true;
+            tx.execute(
+                "UPDATE paging_items SET completed=1, header=?2 WHERE id=?1",
+                params![
+                    item.id,
+                    serde_json::to_string(&item).map_err(|e| e.to_string())?
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            tx.execute(
+                "UPDATE paging_turns SET unfinished_count=unfinished_count-1 WHERE id=?1 AND session_id=?2",
+                params![item.turn_id, item.session_id],
+            )
+            .map_err(|e| e.to_string())?;
+            bump(&mut changes)?;
+            continue;
+        }
         if let Some(work) = &mut item.work
             && work.status != WorkStatus::Unconfirmed
         {

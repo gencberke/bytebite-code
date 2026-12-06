@@ -42,6 +42,8 @@ fn item(session: &str, turn_id: &str, position: u32, kind: ItemKind, text: Strin
         created_at_ms: f64::from(position),
         provider_reference: None,
         work: None,
+        subagent: None,
+        child_item_id: None,
     }
 }
 fn populated(store: &mut HistoryStore) -> (String, Item, String) {
@@ -330,6 +332,8 @@ fn submitted_question_receipts_are_bounded_and_keep_exact_answers() {
                 text: "free\ntext".into(),
             }]),
         }),
+        child_item_id: None,
+        child_title: None,
     };
     store
         .commit(
@@ -855,6 +859,8 @@ fn current_v6_fixture_migrates_atomically_and_preserves_original_records() {
                     text: String::new(),
                 }]),
             }),
+            child_item_id: None,
+            child_title: None,
         };
         db.execute(
             "INSERT INTO requests VALUES (?1,?2,?3,?4)",
@@ -1000,6 +1006,8 @@ fn review_question(
             ],
             answers,
         }),
+        child_item_id: None,
+        child_title: None,
     }
 }
 
@@ -1658,6 +1666,8 @@ fn normalized_item(store: &HistoryStore, session: &str, turn: &str, id: &str) ->
         text: complete_text(store, session, &value.text),
         provider_reference,
         work,
+        subagent: None,
+        child_item_id: None,
     }
 }
 
@@ -2922,7 +2932,7 @@ fn r5_j06_r4_pending_request_projection_mismatch_rolls_back_recovery() {
 }
 
 // No provider is started: these tests drive normalized engine input under the real store.
-fn live_engine_fixture() -> (tempfile::TempDir, Engine, String, String) {
+pub(crate) fn live_engine_fixture() -> (tempfile::TempDir, Engine, String, String) {
     let dir = tempfile::tempdir().unwrap();
     let mut store = HistoryStore::open(dir.path()).unwrap();
     let (session, _, _) = populated(&mut store);
@@ -4714,6 +4724,8 @@ fn b2_real_store_cold_start_bounded_reads_and_live_lock_measurement() {
             response_submitted: true,
             uncertain: false,
             question: None,
+            child_item_id: None,
+            child_title: None,
         },
     });
     // The browse snapshot excludes only the oversized measurement body and is

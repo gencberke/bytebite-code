@@ -942,7 +942,7 @@ impl HistoryStore {
             return Err(invalid());
         }
         let first_user:Option<String>=self.connection.query_row("SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"userMessage\"' ORDER BY position LIMIT 1",params![session,identity.id],|r| r.get(0)).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
-        let last_assistant:Option<String>=self.connection.query_row("SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"assistantMessage\"' AND completed=1 ORDER BY position DESC LIMIT 1",params![session,identity.id],|r| r.get(0)).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
+        let last_assistant:Option<String>=self.connection.query_row("SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"assistantMessage\"' AND completed=1 AND json_extract(header,'$.childItemId') IS NULL ORDER BY position DESC LIMIT 1",params![session,identity.id],|r| r.get(0)).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
         let plans: u32 = self.connection.query_row(
             "SELECT count(*) FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"plan\"'",
             params![session, identity.id], |row| row.get(0),

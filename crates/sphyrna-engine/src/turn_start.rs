@@ -105,6 +105,8 @@ impl Engine {
             created_at_ms: new.timestamp,
             provider_reference: None,
             work: None,
+            subagent: None,
+            child_item_id: None,
         };
         let effect = Effect::Start {
             session_id: new.session_id,

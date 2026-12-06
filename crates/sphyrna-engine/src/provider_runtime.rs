@@ -362,6 +362,10 @@ impl Engine {
                 ProviderEvent::CommandsChanged { entries } => {
                     Self(inner).ingest_idle_commands(&session_id, Some(generation), entries);
                 }
+                // A background child keeps reporting between Turns (D-64).
+                event @ (ProviderEvent::Subagent { .. } | ProviderEvent::Child { .. }) => {
+                    Self(inner).ingest_subagent(&session_id, None, Some(generation), event);
+                }
                 _ => {}
             }
         };
@@ -926,6 +930,7 @@ impl Engine {
             .map(|attachment| attachment.tasks.close_reason)
             .unwrap_or(sphyrna_contracts::BackgroundTaskEnd::Lost);
         engine.close_attachment(&mut state, id);
+        engine.lose_subagents(&mut state, id, generation);
         engine.finish_attachment_tasks(
             &mut state,
             id,

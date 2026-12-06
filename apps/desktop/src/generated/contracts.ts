@@ -273,7 +273,15 @@ export type QuestionRequest = { questions: Array<Question>, answers: Array<Quest
 
 export type RequestStatus = "pending" | "resolved" | "cancelled" | "expired";
 
-export type ApprovalRequest = { question: QuestionRequest | null, id: string, turnId: string, providerReference: string, itemId: string | null, title: string, subject: string, isCommand: boolean, reason: string, scope: string, details: string, options: Array<ApprovalOption>, status: RequestStatus, selectedOption: string | null, responseSubmitted: boolean, uncertain: boolean, };
+export type ApprovalRequest = { question: QuestionRequest | null, id: string, turnId: string, providerReference: string, itemId: string | null, title: string, subject: string, isCommand: boolean, reason: string, scope: string, details: string, options: Array<ApprovalOption>, status: RequestStatus, selectedOption: string | null, responseSubmitted: boolean, uncertain: boolean, 
+/**
+ * The `subagent` Item whose child asks; absent for the parent's own Requests.
+ */
+childItemId?: string, 
+/**
+ * That child's title when it asked, for the card that names it.
+ */
+childTitle?: string, };
 
 export type InteractionMode = "default" | "plan";
 
@@ -339,13 +347,33 @@ limit?: TurnLimit,
  */
 limitContinuation?: LimitContinuation, startedAtMs: number, settledAtMs: number | null, };
 
-export type ItemKind = "userMessage" | "assistantMessage" | "reasoning" | "commandExecution" | "fileChange" | "tool" | "mcpToolCall" | "webSearch" | "notice" | "plan";
+export type ItemKind = "userMessage" | "assistantMessage" | "reasoning" | "commandExecution" | "fileChange" | "tool" | "mcpToolCall" | "webSearch" | "notice" | "plan" | "subagent";
+
+export type SubagentState = "running" | "completed" | "failed" | "stopped" | "ended" | "unknown";
+
+export type SubagentFact = "brief" | "messages" | "outcome";
+
+export type SubagentLoss = "restart" | "process";
+
+export type Subagent = { state: SubagentState, title: string, role?: string, brief?: string, model?: string, progress?: string, result?: string, failure?: string, totalTokens?: number, 
+/**
+ * It outlived the Turn that launched it, or the provider launched it in the background.
+ */
+background: boolean, startedAtMs: number, endedAtMs?: number, unreported: Array<SubagentFact>, lostAt?: SubagentLoss, };
 
 export type Item = { attachments?: Array<MessageAttachment>, 
 /**
  * The Skills a user message was sent with (GEN-75).
  */
-skills?: Array<SkillSelection>, position: number, completed: boolean, id: string, sessionId: string, turnId: string, kind: ItemKind, text: string, createdAtMs: number, providerReference: string | null, work: WorkItem | null, };
+skills?: Array<SkillSelection>, position: number, completed: boolean, id: string, sessionId: string, turnId: string, kind: ItemKind, text: string, createdAtMs: number, providerReference: string | null, work: WorkItem | null, 
+/**
+ * Present on a `subagent` Item.
+ */
+subagent?: Subagent, 
+/**
+ * The `subagent` Item this Item is the child's own activity of.
+ */
+childItemId?: string, };
 
 export type Session = { providerConfigHome?: string, nextModelSelection?: ModelSelection, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, id: string, title: string, workspace: string, provider: string, turns: Array<Turn>, items: Array<Item>, requests: Array<ApprovalRequest>, };
 
@@ -453,7 +481,7 @@ export type HistoryTextChunk = { epoch: string, sequence: number, sessionId: str
 
 export type HistoryWorkItem = { title: HistoryTextValue, status: WorkStatus, output: HistoryTextValue, outputDroppedBytes: number, changeCount: number, action?: ToolAction, };
 
-export type HistoryItem = { attachments?: Array<MessageAttachment>, skills?: Array<SkillSelection>, id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, };
+export type HistoryItem = { attachments?: Array<MessageAttachment>, skills?: Array<SkillSelection>, id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, subagent?: Subagent, childItemId?: string, };
 
 export type TurnOverview = { changes?: TurnChanges, backgroundTaskId?: string, origin: TurnOrigin, progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, 
 /**

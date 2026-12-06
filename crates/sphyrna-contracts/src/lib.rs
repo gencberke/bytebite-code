@@ -268,6 +268,88 @@ pub enum ItemKind {
     WebSearch,
     Notice,
     Plan,
+    /// A provider's own subagent, recorded under the Turn that launched it (provider subagents spec).
+    Subagent,
+}
+
+/// A child's state (docs/specs/provider-subagents.md). Waiting is not stored: it is a running
+/// child with a pending Request whose `child_item_id` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SubagentState {
+    Running,
+    Completed,
+    Failed,
+    Stopped,
+    /// The provider gives no outcome and the child can no longer be working.
+    Ended,
+    /// Observation ended without an outcome.
+    Unknown,
+}
+
+impl SubagentState {
+    pub fn is_terminal(self) -> bool {
+        self != Self::Running
+    }
+}
+
+/// A fact a provider cannot report about its subagents, which the conversation says once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SubagentFact {
+    Brief,
+    Messages,
+    Outcome,
+}
+
+/// Why an unknown child has no end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SubagentLoss {
+    Restart,
+    Process,
+}
+
+/// A subagent as its parent Session records it. Every optional field is present only when the
+/// provider reported it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Subagent {
+    pub state: SubagentState,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub brief: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub progress: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub result: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub failure: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub total_tokens: Option<u64>,
+    /// It outlived the Turn that launched it, or the provider launched it in the background.
+    #[serde(default)]
+    pub background: bool,
+    pub started_at_ms: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub ended_at_ms: Option<f64>,
+    #[serde(default)]
+    pub unreported: Vec<SubagentFact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub lost_at: Option<SubagentLoss>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -292,6 +374,14 @@ pub struct Item {
     pub created_at_ms: f64,
     pub provider_reference: Option<String>,
     pub work: Option<WorkItem>,
+    /// Present on a `subagent` Item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub subagent: Option<Subagent>,
+    /// The `subagent` Item this Item is the child's own activity of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_item_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -1571,6 +1661,14 @@ pub struct ApprovalRequest {
     pub selected_option: Option<String>,
     pub response_submitted: bool,
     pub uncertain: bool,
+    /// The `subagent` Item whose child asks; absent for the parent's own Requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_item_id: Option<String>,
+    /// That child's title when it asked, for the card that names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_title: Option<String>,
 }
 
 pub fn typescript() -> String {
@@ -1684,6 +1782,10 @@ pub fn typescript() -> String {
         TurnChanges::decl(&config),
         Turn::decl(&config),
         ItemKind::decl(&config),
+        SubagentState::decl(&config),
+        SubagentFact::decl(&config),
+        SubagentLoss::decl(&config),
+        Subagent::decl(&config),
         Item::decl(&config),
         Session::decl(&config),
         Project::decl(&config),

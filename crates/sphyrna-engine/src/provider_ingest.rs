@@ -57,6 +57,35 @@ impl Engine {
             self.ingest_idle_commands(session_id, generation, entries);
             return;
         }
+        if matches!(
+            event,
+            ProviderEvent::Subagent { .. } | ProviderEvent::Child { .. }
+        ) {
+            self.ingest_subagent(session_id, Some(turn_id), generation, event);
+            return;
+        }
+        self.ingest_turn_event(
+            session_id,
+            turn_id,
+            generation,
+            event,
+            cessation_confirmed,
+            None,
+        );
+    }
+
+    /// One event of a Turn. With `child`, the event is a subagent's own work, already renamed
+    /// (see `subagents`): it reaches the child's Turn even after that Turn settled, and what it
+    /// creates carries the child's Item id.
+    pub(super) fn ingest_turn_event(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        generation: Option<RuntimeGeneration>,
+        event: ProviderEvent,
+        cessation_confirmed: bool,
+        child: Option<&str>,
+    ) {
         let Ok(mut state) = self.0.lock_state() else {
             return;
         };
@@ -65,7 +94,8 @@ impl Engine {
             || generation.is_some_and(|generation| {
                 state.runtime(session_id).is_none_or(|runtime| {
                     runtime.generation != generation
-                        || runtime.turn.as_ref().is_none_or(|turn| turn.id != turn_id)
+                        || (child.is_none()
+                            && runtime.turn.as_ref().is_none_or(|turn| turn.id != turn_id))
                 })
             })
         {
@@ -131,7 +161,7 @@ impl Engine {
         else {
             return;
         };
-        if !turn.status.is_active() {
+        if child.is_none() && !turn.status.is_active() {
             return;
         }
         if let ProviderEvent::UsageFinalized { usage } = &event {
@@ -235,9 +265,10 @@ impl Engine {
             // Handled before this match; nothing more to record.
             | ProviderEvent::SteerResult { .. }
             | ProviderEvent::UsageLimitsUpdated { .. } => return,
-            ProviderEvent::BackgroundTask { .. } | ProviderEvent::CommandsChanged { .. } => {
-                unreachable!("handled before Turn ingestion")
-            }
+            ProviderEvent::BackgroundTask { .. }
+            | ProviderEvent::CommandsChanged { .. }
+            | ProviderEvent::Subagent { .. }
+            | ProviderEvent::Child { .. } => unreachable!("handled before Turn ingestion"),
             ProviderEvent::TasksUpdated { tasks } => {
                 if !tasks.is_valid()
                     || turn
@@ -487,6 +518,8 @@ impl Engine {
                     selected_option: None,
                     response_submitted: false,
                     uncertain: false,
+                    child_item_id: None,
+                    child_title: None,
                 };
                 changes.push(EntityUpdate::RequestChanged {
                     session_id: session_id.into(),
@@ -549,6 +582,8 @@ impl Engine {
                         questions,
                         answers: None,
                     }),
+                    child_item_id: None,
+                    child_title: None,
                 };
                 changes.push(EntityUpdate::RequestChanged {
                     session_id: session_id.into(),
@@ -681,12 +716,29 @@ impl Engine {
                     turn,
                 });
                 close_requests(session, turn_id, RequestStatus::Expired, &mut changes);
+                changes.extend(Self::background_children(session, turn_id));
                 summary.pending_requests = 0;
                 summary.pending_questions = 0;
             }
         }
         if changes.is_empty() {
             return;
+        }
+        if let Some(child) = child {
+            let title = state.sessions.get(session_id).and_then(|session| {
+                let index = session.items.get(child)?;
+                Some(
+                    session
+                        .detail
+                        .items
+                        .get(*index)?
+                        .subagent
+                        .as_ref()?
+                        .title
+                        .clone(),
+                )
+            });
+            super::subagents::attribute_changes(&mut changes, child, title.as_deref());
         }
         // Appending beyond the sidebar's byte prefix cannot change its preview.
         let preview_may_change = !durable
@@ -844,6 +896,8 @@ fn referenced_item(
             } else {
                 None
             },
+            subagent: item.subagent.clone(),
+            child_item_id: item.child_item_id.clone(),
         }));
     }
     let Some(saved) = saved else { return Ok(None) };
@@ -866,6 +920,8 @@ fn referenced_item(
         created_at_ms: saved.created_at_ms,
         provider_reference: reference.map(str::to_string),
         work: None,
+        subagent: saved.subagent.clone(),
+        child_item_id: saved.child_item_id.clone(),
     }))
 }
 /// Returns whether a new Item's metadata must be stored. Existing deltas do no SQL.
@@ -953,5 +1009,7 @@ fn new_item(
         created_at_ms: now(),
         provider_reference,
         work: None,
+        subagent: None,
+        child_item_id: None,
     })
 }

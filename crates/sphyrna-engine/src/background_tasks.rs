@@ -784,9 +784,20 @@ fn observe(
     }
     let store = state.store.as_ref().ok_or("History is unavailable")?;
     let item = match turn.zip(described.item_reference.as_deref()) {
-        Some((turn, reference)) => store
+        Some((turn, reference)) => match store
             .item_by_reference(session, turn, Some(reference))
-            .map_err(|e| e.message)?,
+            .map_err(|e| e.message)?
+        {
+            // A provider's own subagent is its launching call's child entry (GEN-68).
+            None if described.kind == sphyrna_contracts::BackgroundTaskKind::Agent => store
+                .item_by_reference(
+                    session,
+                    turn,
+                    Some(&super::subagents::entry_reference(reference)),
+                )
+                .map_err(|e| e.message)?,
+            found => found,
+        },
         None => None,
     };
     if let Some(mut record) = native_record(

@@ -16,6 +16,8 @@ pub(super) struct SessionLive {
     pub(super) restart_offer: Option<Offer>,
     /// The automatic claim of this Session's limit arm (GEN-72).
     pub(super) limit_wake: Option<super::limit_recovery::Wake>,
+    /// The provider's own subagents this runtime reported, by the adapter's child reference.
+    pub(super) subagents: HashMap<String, super::subagents::LiveChild>,
 }
 
 impl SessionLive {
@@ -39,6 +41,7 @@ impl SessionLive {
             && self.title_job.is_none()
             && self.restart_offer.is_none()
             && self.limit_wake.is_none()
+            && self.subagents.is_empty()
     }
 
     /// Stop this Session's live work: abort its title job, revoke its answer

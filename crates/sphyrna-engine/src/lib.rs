@@ -49,6 +49,7 @@ mod session_title;
 mod session_worktrees;
 mod shared_runtime;
 mod steering;
+mod subagents;
 mod turn_changes;
 mod turn_start;
 mod usage_history;

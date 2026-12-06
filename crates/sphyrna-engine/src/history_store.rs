@@ -37,6 +37,8 @@ pub(super) fn saved_item(item: &Item) -> Cow<'_, Item> {
         text: String::new(),
         created_at_ms: item.created_at_ms,
         provider_reference: item.provider_reference.clone(),
+        subagent: item.subagent.clone(),
+        child_item_id: item.child_item_id.clone(),
         work: item.work.as_ref().map(|work| WorkItem {
             title: work.title.clone(),
             status: work.status,

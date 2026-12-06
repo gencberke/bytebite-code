@@ -682,6 +682,8 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         created_at_ms: item.created_at_ms,
         text: put_text(tx, session, owner, "text", &item.text)?,
         work,
+        subagent: item.subagent.clone(),
+        child_item_id: item.child_item_id.clone(),
     };
     let kind = json(&item.kind)?;
     tx.execute(
@@ -701,7 +703,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
     let changed = tx.execute(
         "UPDATE paging_turns SET item_count=item_count+?2, notice_count=notice_count+?3, unfinished_count=unfinished_count+?4, \
          user_item_id=(SELECT id FROM paging_items WHERE session_id=?5 AND turn_id=?1 AND kind='\"userMessage\"' ORDER BY position LIMIT 1), \
-         final_item_id=(SELECT id FROM paging_items WHERE session_id=?5 AND turn_id=?1 AND kind='\"assistantMessage\"' AND completed=1 ORDER BY position DESC LIMIT 1) WHERE id=?1 AND session_id=?5",
+         final_item_id=(SELECT id FROM paging_items WHERE session_id=?5 AND turn_id=?1 AND kind='\"assistantMessage\"' AND completed=1 AND json_extract(header,'$.childItemId') IS NULL ORDER BY position DESC LIMIT 1) WHERE id=?1 AND session_id=?5",
         params![item.turn_id,1-old_items,i64::from(item.kind == ItemKind::Notice)-old_notices,i64::from(!item.completed)-old_unfinished,session],
     ).map_err(|e| e.to_string())?;
     if changed == 0 {

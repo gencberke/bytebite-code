@@ -48,6 +48,16 @@ impl BackgroundChannel {
     pub fn emit(&self, event: BackgroundEvent) {
         let _ = self.events.send(ProviderEvent::BackgroundTask { event });
     }
+
+    /// A provider's own subagent reporting outside a Turn's reader, such as between Turns.
+    pub fn emit_subagent(&self, event: ProviderEvent) {
+        if matches!(
+            event,
+            ProviderEvent::Subagent { .. } | ProviderEvent::Child { .. }
+        ) {
+            let _ = self.events.send(event);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

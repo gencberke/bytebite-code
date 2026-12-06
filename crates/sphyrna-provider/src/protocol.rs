@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sphyrna_contracts::{
-    ApprovalOption, ItemKind, Question, TurnContextUsage, TurnTasks, TurnUsage, UsageWindow,
-    WorkItem,
+    ApprovalOption, ItemKind, Question, SubagentFact, SubagentState, TurnContextUsage, TurnTasks,
+    TurnUsage, UsageWindow, WorkItem,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -108,6 +108,55 @@ pub enum ProviderEvent {
     RequestCancelled {
         reference: String,
     },
+    /// A provider's own subagent was linked to this Turn, or reported a change
+    /// (docs/specs/provider-subagents.md). The first event for a reference records it.
+    Subagent {
+        event: SubagentEvent,
+    },
+    /// One event of a subagent's own work: an Item, its text or output, or a Request,
+    /// attributed to the child named by `child`. Other kinds are ignored.
+    Child {
+        child: String,
+        event: Box<ProviderEvent>,
+    },
+}
+
+/// What a provider reported about one of its subagents. Every optional field is a fact the
+/// provider reported; an absent field keeps what was known.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubagentEvent {
+    /// The adapter's stable reference for the child within one runtime generation.
+    pub reference: String,
+    /// The reference of the child that launched this one, for a child of a child.
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub brief: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub progress: Option<String>,
+    #[serde(default)]
+    pub result: Option<String>,
+    #[serde(default)]
+    pub failure: Option<String>,
+    #[serde(default)]
+    pub total_tokens: Option<u64>,
+    #[serde(default)]
+    pub state: Option<SubagentState>,
+    /// New work on the same reference: a terminal child returns to running.
+    #[serde(default)]
+    pub reopen: bool,
+    #[serde(default)]
+    pub background: Option<bool>,
+    /// Facts this provider never reports for its subagents.
+    #[serde(default)]
+    pub unreported: Vec<SubagentFact>,
 }
 
 /// Apply the head trim of an output delta before reserving for its retained tail.

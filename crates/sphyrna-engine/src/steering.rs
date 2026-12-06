@@ -157,6 +157,8 @@ impl Engine {
             attachments: None,
             provider_reference: None,
             work: None,
+            subagent: None,
+            child_item_id: None,
         };
         let control = ProviderControl::Steer {
             command_id: steer.command_id.clone(),

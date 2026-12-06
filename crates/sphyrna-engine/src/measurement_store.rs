@@ -155,6 +155,8 @@ pub fn generate_store(directory: &Path, spec: &StoreSpec) -> Result<StoreSummary
                     provider_reference: (item_index > 0)
                         .then(|| format!("generated-{session_index}-{turn_index}-{item_index}")),
                     work: None,
+                    subagent: None,
+                    child_item_id: None,
                 });
                 position += 1;
             }

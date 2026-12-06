@@ -190,6 +190,8 @@ impl Engine {
             attachments: None,
             provider_reference: None,
             work: None,
+            subagent: None,
+            child_item_id: None,
         };
         let mut summary = session.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;
