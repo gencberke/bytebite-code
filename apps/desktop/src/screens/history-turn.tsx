@@ -22,7 +22,7 @@ const noContinuedTasks: ReadonlySet<string> = new Set()
 
 /** The limit notice's view at a given time and when it next changes by itself, with its actions. */
 export type LimitSlot = {
-  view(nowMs: number): Omit<LimitNoticeView, 'details'> | undefined
+  view(nowMs: number): LimitNoticeView | undefined
   changesAtMs(nowMs: number): number | undefined
 } & LimitNoticeActions
 
@@ -30,9 +30,9 @@ export type LimitSlot = {
  * The limit notice follows the clock, so its wording and Resume at reset change at the reset. It
  * wakes only when its view changes, not every second: most notices stay mounted for hours.
  */
-export function LiveLimitNotice({ limit, details }: { limit: LimitSlot; details?: string }) {
+export function LiveLimitNotice({ limit }: { limit: LimitSlot }) {
   const view = limit.view(usePresentationTimeUntilChange(limit.changesAtMs))
-  return view ? <LimitNotice {...limit} view={{ ...view, details }} /> : null
+  return view ? <LimitNotice {...limit} view={view} /> : null
 }
 
 export function HistoryTurn({
@@ -144,7 +144,7 @@ export function HistoryTurn({
                     failureDetail={turn.failureDetail}
                     unsavedContent={turn.hasUnfinishedMessageContent}
                   />
-                  {limit ? <LiveLimitNotice limit={limit} details={turn.error ? error.text : undefined} /> : null}
+                  {limit ? <LiveLimitNotice limit={limit} /> : null}
                 </HistoryContent>
               ) : null}
             </>

@@ -11,7 +11,7 @@ export function limitNoticeView(
   turn: TurnOverview,
   summary: SessionSummary | undefined,
   nowMs: number
-): Omit<LimitNoticeView, 'details'> | undefined {
+): LimitNoticeView | undefined {
   if (turn.status !== 'failed' || !turn.limit) return undefined
   const current = currentLimit(turn, summary)
   const reset = shownReset(turn, current)

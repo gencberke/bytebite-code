@@ -123,16 +123,16 @@ the card and the latest Turn's context in the Session details compare with
 native pairs on 2026-12-05 ([GEN-290](https://linear.app/gencberke/issue/GEN-290)).
 
 **Usage limit (2026-12-06).** A Turn the provider stopped at a usage limit
-shows a warning notice in place of its failure notice, the Session row and
-card show the Usage glyph in the warning tone, and Settings → General adds
-"Resume after usage limits". None has an approved reference; all are pending
-owner review on [GEN-72](https://linear.app/gencberke/issue/GEN-72). The app
-compares with `session-timeline/limit-notice:noticeVariantA` (wired),
-variant 1 of `session-list/session-state-icon:limitedVariants`, and
-`settings/application-settings:resumeAfterLimits`. The pending alternatives
-`trayVariantB` (a tray on the composer, where T3 Code places it),
-`lineVariantC` (one faint line) and icon variants 2 and 3 are fixtures only.
-No independent design review has run yet.
+shows one faint line with inline actions in place of its failure notice, the
+Session row and card show the Usage glyph in the warning tone, and Settings →
+General adds "Resume after usage limits". In the fixture review of 2026-12-06
+the owner chose the line (variant C) over the warning notice and the composer
+tray, and approved the icon variants; variant 1 is wired
+([GEN-72](https://linear.app/gencberke/issue/GEN-72)). The app compares with
+`session-timeline/limit-notice:notice`, variant 1 of
+`session-list/session-state-icon:limitedVariants`, and
+`settings/application-settings:resumeAfterLimits`. No independent design
+review has run yet.
 
 **Session worktrees (2026-12-06).** The workspace menu in the New session
 headline, the worktree row in Session details, "Creating worktree" on the

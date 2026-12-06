@@ -10,8 +10,6 @@ export type LimitNoticeView = {
   canArm: boolean
   /** Why the last automatic resume did not start. */
   obstacle?: string
-  /** The provider's own message, behind Details. */
-  details?: string
   /** The notice belongs to an earlier Turn; it offers no actions. */
   past?: boolean
 }

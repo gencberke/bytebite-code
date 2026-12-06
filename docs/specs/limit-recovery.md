@@ -148,18 +148,20 @@ the reset reached and the current run's timer.
 
 ## Display
 
-- The limited Turn shows a notice where its failure notice would be, titled
-  "Usage limit reached". The body gives the reset in local time without a zone,
+- The limited Turn shows a notice where its failure notice would be: one faint
+  line with the Usage glyph in the warning tone, "Usage limit reached." and the
+  reset, with its actions inline (owner choice on 2026-12-06 of three compared
+  placements). The reset is given the reset in local time without a zone,
   as the app shows other times: the time alone today, else the short date and
   time, with the year when not this year. It reads "Resets at" before the reset,
   "Reset at" after it, and "Reset time unknown." when there is none. The
-  provider's message is behind Details. An earlier limited Turn, and the
+  provider's own message is not shown. An earlier limited Turn, and the
   limit of an archived Session until it is restored, keep the notice without
   actions. The notice follows the clock.
 - Actions: Resume; Resume at reset while the reset lies ahead and arming is
   possible. While armed the
   notice reads "Resumes at" the reset time and offers Resume now and Cancel.
-  Resume, Resume now and Resume at reset are outline buttons; Cancel is quiet.
+  All are small quiet buttons on the line.
   An obstacle is shown in the notice.
 - A continuation Turn started automatically says so in its opening: "Resumed
   automatically after the usage limit reset."
