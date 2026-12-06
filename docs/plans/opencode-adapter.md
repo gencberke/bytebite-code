@@ -32,12 +32,16 @@ Sessions, the slash menu's command list, the agent endpoint hook once GEN-300
 provides it, and the M2 capability answers below.
 **Not in scope:** several OpenCode accounts or config folders (named
 profiles), in-app install, sign-in or update, steering, fork, provider usage
-limits and usage history, title generation, OpenCode subagents as child work.
+limits and usage history, title generation. OpenCode subagents are in scope
+(owner, 2026-12-06; slice 4b).
 
 **Completion owner:** the implementer named on GEN-302. **Dependencies:**
-GEN-68 for slices 4 and 5 (see [Overlap](#overlap-with-gen-68-and-gen-300)),
-GEN-300 slice 2 for slice 7, the owner's answers to
-[Owner questions](#owner-questions) for slices 3, 8 and 9.
+the owner asked for fewer parallel agents on 2026-12-06, so the build waits
+until GEN-68 merges and GEN-300 slice 1 is reviewed. GEN-68 also supplies the
+subagent model slice 4b maps onto (see
+[Overlap](#overlap-with-gen-68-and-gen-300)); GEN-300 slice 2 precedes slice 7.
+The owner's answers are under
+[Owner answers and open questions](#owner-answers-and-open-questions).
 
 ## Code map
 
@@ -87,6 +91,9 @@ three, all in `sphyrna-acp` and `sphyrna-runtime`:
    existing callers (Codex, Claude Code, Antigravity) do not change. Files:
    `crates/sphyrna-runtime/src/lib.rs` (`spawn_mode` and the non-macOS stub),
    `crates/sphyrna-acp/src/connection.rs`.
+
+Subagents add a fourth, `initialize` carrying client capability `_meta`
+(slice 4b, [Subagents on OpenCode](#subagents-on-opencode)).
 
 GEN-300 slice 2 adds the HTTP `mcpServers` form to `new_session` and
 `load_session` in the same `session.rs`; see [Overlap](#overlap-with-gen-68-and-gen-300).
@@ -169,7 +176,9 @@ or `crates/sphyrna-runtime`. Files both branches would touch:
 | `docs/testing-native.md`, `tests/domain-manifest.mjs` | native and domain entries | OpenCode entries | trivial |
 | `crates/sphyrna-provider-test-support/src/bin/sphyrna-scripted-antigravity.rs` | subagent scenarios | none: OpenCode gets its own peer | none |
 
-**Recommendation: start now on the separate seam, and land slices 4 and 5
+*Superseded on 2026-12-06: the owner asked for fewer parallel agents, so the
+build waits for GEN-68 to merge and GEN-300 slice 1 to be reviewed. The
+analysis below still holds for ordering.* **Recommendation: start now on the separate seam, and land slices 4 and 5
 after GEN-68 merges.** Slices 1–3 touch the ACP client, the runtime
 environment, a new crate, the draft selection, registration and the UI unions,
 none of which GEN-68 changes beyond trivial hunks. Slice 4 (the Turn) wants
@@ -213,7 +222,7 @@ Each slice ends with its checks passing and its evidence on GEN-302 (D-49).
 Rust builds wait until the lead says the machine has room. Native cases open
 windows: run only the named ones, after saying so.
 
-1. **Client additions** (now). The three additions in
+1. **Client additions** (built, `2685ae90`, unreviewed). The three additions in
    [What the client needs](#what-the-client-needs), with unit tests in
    `sphyrna-acp` (a `$/cancel_request` id kept as sent, number and string; a
    setting acknowledged by a following update; a mismatch still refused) and a
@@ -221,7 +230,7 @@ windows: run only the named ones, after saying so.
    `pnpm test:engine --suite sphyrna-acp`, `pnpm test:engine --suite
    sphyrna-runtime`, `pnpm test:engine --suite sphyrna-antigravity::process`
    (Antigravity unchanged), `pnpm check:rust-boundaries`.
-2. **Provider, checks and registration** (now). New crate with executable
+2. **Provider, checks and registration** (after the hold). New crate with executable
    search, `opencode --version` parsing, compatibility, `opencode --standalone
    models` catalog, descriptor and work-mode catalog; `open_runtime` returns an
    error until slice 4. Scripted peer answers `--version` and `models`.
@@ -231,7 +240,7 @@ windows: run only the named ones, after saying so.
    conversation; missing executable names the folders; an older version
    warns), `pnpm test:engine --suite sphyrna-engine::provider_checks` and
    `sphyrna-engine::model_memory` for a model with no efforts.
-3. **Visible provider rows** (now; mark waits for Q1). UI unions, provider
+3. **Visible provider rows** (after the hold; mark as the owner chose). UI unions, provider
    order, onboarding wording (no install or sign-in command, as Antigravity),
    missing-check prefixes, `opencode` fallback command, mark. Checks: `tests/app/real-provider-source.test.mjs` through the repo's
    test runner, `pnpm
@@ -239,7 +248,10 @@ windows: run only the named ones, after saying so.
    check:ui`, then the [parity workflow](../workflows/ui-parity.md) against
    `settings/provider-management`, `new-session` (`providerPickerOpen`) and
    `onboarding` fixtures with an OpenCode row.
-4. **Turns** (after GEN-68). Launch with the rules for the mode, `initialize`
+4. **Turns** (after GEN-68). Launch per mode: Manual, Accept edits and Plan
+   with the app's asks and `agents.plan.permissions` repeating Plan's
+   read-only policy; Full access with no `OPENCODE_CONFIG_CONTENT` (owner,
+   2026-12-06), the reuse key telling the two launches apart. `initialize`
    with the form capability, verify version 1 and `loadSession`, `session/new`
    or `session/load` (updates before the reply dropped; a missing conversation
    fails without a new one), apply model, effort (or `default` when the Turn
@@ -255,6 +267,16 @@ windows: run only the named ones, after saying so.
    `pnpm test:engine --suite sphyrna-opencode::engine_sessions` (a Session
    keeps its runtime between Turns and reopens its conversation), and
    `sphyrna-antigravity::process` again if shared code moved.
+4b. **Subagents** (after GEN-68 and slice 4). See
+   [Subagents on OpenCode](#subagents-on-opencode). Checks: scripted peer
+   cases for a child created, running, completed, failed and interrupted by
+   Stop; a child's tool call, text and approval attributed to the child; a
+   child of a child; updates without the opt-in ignored; then
+   `sphyrna-opencode::engine_sessions` for the subagent list and a child's
+   own work across a restart, and the GEN-68 UI test
+   `pnpm --dir apps/desktop test:file tests/history-child-work.test.tsx`
+   only if the UI changes (it should not). Native: a scripted OC5 subagent
+   case on GEN-68's pattern, and live OL6.
 5. **Learned effort** (after GEN-68). When a Session's `configOptions` report
    an `effort` option for the current model, the adapter sends
    `ModelOptionsReported {model, efforts, default_effort, labels}`; the engine
@@ -283,21 +305,24 @@ windows: run only the named ones, after saying so.
    | --- | --- | --- |
    | Worktrees (GEN-74) | Works: provider-neutral; the worktree is the `cwd` | one `sphyrna-opencode::engine_sessions` case in a worktree (engine suites use fake providers, adapter crates hold the engine-plus-peer cases) |
    | Notifications (GEN-41) | Works: driven by Requests and Turn ends | covered by engine notifications cases with any provider; one native check optional |
-   | Usage-limit resume (GEN-72) | Unavailable: no limit signal observed over ACP; a quota error is an ordinary failure and offers no Resume | spec line in `limit-recovery.md`; probe P4 later |
+   | Usage-limit resume (GEN-72) | Unavailable for now: a failed prompt carries the provider's HTTP `status` and `retryAfterMs` (read from the 2.4.2 source), but no quota error was observed, so none is classified as a limit and no Resume is offered | spec line in `limit-recovery.md`; OL7 later if a quota error can be produced |
    | Slash menu (GEN-75) | Commands work (slice 6); Skills not listed | slice 6 |
-   | Subagents (GEN-68) | Unavailable: OpenCode's `subagent` tool shows as ordinary tool work; `opencode/child-session-updates` not examined | spec line in `provider-subagents.md`; probe P4 later |
+   | Subagents (GEN-68) | Works (owner, 2026-12-06): child sessions as GEN-68 shows subagents | slice 4b; OpenCode row in `provider-subagents.md` |
    | Activity, archive, window close (GEN-77, GEN-45, GEN-76) | Work: provider-neutral | none beyond slice 4 |
 
-   Whether "unavailable" also needs words on screen is Q4.
+   Whether "unavailable" needs words on screen for usage-limit resume is
+   open question B.
 9. **Native and live acceptance.** Scripted native cases (name, then run only
    these, after saying so): OC1 an edit approval answered Allow once; OC2 a
    question form answered on one card; OC3 Stop during an approval, with no
    answer written to the withdrawn request; OC4 a denial ending the Turn with
-   its notice. Live cases OL1–OL5 against the installed CLI, on the model the
-   owner allows (Q2): first message and follow-up; restart and resume
+   its notice; OC5 a subagent shown and opened. Live cases OL1–OL6 against the
+   installed CLI on `opencode/deepseek-v4.1-flash-free` at `low` (owner,
+   2026-12-06): first message and follow-up; restart and resume
    (`session/load` and a follow-up after it); one approval each way; Stop
-   during a command with process cleanup; one question. They also settle the
-   live unknowns in P4.
+   during a command with process cleanup; one question; one delegation to a
+   subagent, with Stop while it runs. They also settle the live unknowns in
+   P4. None was run for this plan.
 
 ### Scripted peer cases (`sphyrna-scripted-opencode`)
 
@@ -329,14 +354,41 @@ Settled today by the [probes](#probes-run-for-this-plan):
   opens a session and exits 0 when its input closes, starting no background
   service. (That the rules take effect was observed in the GEN-288 probes.)
 
-Still open, with the probe that would settle each (none sends a prompt):
+Settled by P1–P3 on 2026-12-06 (commands in
+[Probes run for this plan](#probes-run-for-this-plan), all with temp OpenCode
+folders):
+
+- **P1, rule ranking: the risk is real.** `debug config` lists the sources
+  global, then project, then `OPENCODE_CONFIG_CONTENT` last, and `debug agents`
+  shows `build`'s resolved rules in that order: base policy, the user's `shell
+  rm *` deny, the project's `edit secret/*` deny, then the app's `edit *` and
+  `shell *` asks. With the last match winning (docs), the app's asks override
+  the user's denies, and Full access would allow what the user denied. P1 also
+  found a second effect: `plan`'s own `edit *` deny comes *before* config
+  rules, so the app's `edit * ask` turns Plan from read-only into asking. An
+  inline value that repeats the user's denies after the asks and adds
+  `agents.plan.permissions` resolves with the denies last and Plan read-only
+  again (agent rules are appended after the inline global rules). The
+  resolved order was read; a live request under it was not.
+- **P2, no provider set up:** `opencode --standalone models` with empty
+  folders lists ten free `opencode/…` ids and exits 0, and `session/new`
+  succeeds without `authenticate`. So `models` does not prove a sign-in, and a
+  fresh install always has models; the "signed out" state cannot come from
+  the model check. A fresh setup also sent a `config_option_update` right
+  after `session/new` with no change asked.
+- **P3, MCP headers on disk:** `session/new` with an HTTP `mcpServers` entry
+  carrying a fake `Authorization` header made OpenCode call the local
+  listener (`server/discover`, header matching) before replying. A byte search
+  of the temp home, config, data (including `opencode.db` and its WAL and the
+  log), state and cache folders found no trace of the fake value. Not covered:
+  a server that accepts the connection (the listener answered 401) and
+  `session/load`.
+
+Still open (needs prompts):
 
 | # | Unknown | Why it matters | Probe |
 | --- | --- | --- | --- |
-| P1 | Where `OPENCODE_CONFIG_CONTENT` ranks against the user's global and project files | The docs say rules from all sources are appended in precedence order and the last match wins. If the inline value ranks above the user's files, the app's `ask` for every edit and command overrides the user's own `deny` rules, and in Full access the adapter would then allow what the user denied | `OPENCODE_CONFIG_CONTENT='<rules>' opencode --standalone debug config` in a temp folder with a throwaway project `opencode.json` holding one `deny` rule; read the source order |
-| P2 | What a machine with no provider set up lists; whether `models` proves a sign-in | The check's failure text and the "signed out" state | `opencode --standalone models` with `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` pointed at empty temp folders |
-| P3 | Whether OpenCode saves an MCP server's headers in its session data | GEN-300's credential must not land on disk | `session/new` with a dummy HTTP `mcpServers` entry to a local listener, then search OpenCode's data folder (from `opencode debug paths`) for the dummy value; delete the session |
-| P4 | Live only (needs the lead's and owner's word): answering a question form; a follow-up after `session/load`; editing an existing file (old text in the diff); how a denial cancels other pending requests (the docs say a reject rejects every pending request of the session); a quota error's shape; `opencode/child-session-updates` | Slice 4 details, GEN-72 and GEN-68 answers | Covered by OL1–OL5 and one subagent prompt |
+| P4 | Live only (the owner allows `opencode/deepseek-v4.1-flash-free` at `low`; each run still needs the lead's word): answering a question form; a follow-up after `session/load`; editing an existing file (old text in the diff); how a denial cancels other pending requests (the docs say a reject rejects every pending request of the session); a quota error's shape; the subagent points listed under [Subagents on OpenCode](#subagents-on-opencode) | Slices 4 and 4b, GEN-72 | OL1–OL6 |
 
 Other risks:
 
@@ -374,30 +426,102 @@ new layout:
 
 Missing:
 
-- **The OpenCode mark.** `provider-mark.tsx` uses model makers' marks, not
-  harnesses' (Orca answer 20), and OpenCode runs many makers' models. An
-  asset needs the owner's choice (Q1). Until then the mark id is absent and
-  `ProviderMark` shows the name to screen readers only, which is not parity.
+- **The OpenCode mark.** The owner chose OpenCode's own icon, drawn
+  monochrome like the other marks (2026-12-06). Slice 3 adds it as
+  `assets/provider-marks/opencode.svg` (a single-color shape the mask paints),
+  records its source in `THIRD_PARTY_NOTICES.md`, and checks it beside the
+  other marks in the provider fixtures.
 - **Effort appearing after a first Session.** No new surface: the effort
   control is absent, then present. No notice is planned.
-- **"Unavailable" words** for M2 capabilities, if Q4 wants any, would be new
-  copy on existing surfaces and need a fixture first.
+- **Subagents** reuse GEN-68's approved rows and panel with OpenCode's mark;
+  no new surface.
+- **"Unavailable" words** for usage-limit resume, if question B wants any,
+  would be new copy on an existing surface and need a fixture first.
 
-## Owner questions
+## Owner answers and open questions
 
-1. **Mark.** Which image marks OpenCode: OpenCode's own logo, a neutral
-   glyph, or none?
-2. **Live model.** May the live cases use `opencode/deepseek-v4.1-flash-free`
-   at `low`? It was allowed for the GEN-288 probes on 2026-11-30; that
-   permission does not renew.
-3. **If P1 shows the app's rules override the user's `deny` rules:** accept
-   that Manual and Accept edits ask where the user's config denies, while Full
-   access launches without the rules (so switching between Full access and
-   another mode starts a new runtime)? The alternative is merging the rules
-   so a user `deny` stays last, which needs reading the user's configuration.
-4. **Unavailable capabilities.** Is a line in the specs enough for
-   usage-limit resume and subagents on OpenCode, or should the app say so on
-   screen?
+Answered by the owner on 2026-12-06 (relayed by the coordinator), and recorded
+in the spec's Owner decisions 4–7:
+
+1. **Mark:** OpenCode's own icon, drawn monochrome like the other marks.
+2. **Live model:** `opencode/deepseek-v4.1-flash-free` at `low`.
+3. **Subagents:** "unavailable on OpenCode" rejected. OpenCode delegates to
+   child sessions, so subagents must work as GEN-68 shows them for the other
+   providers (slice 4b).
+4. **Full access:** plain full access, launched without the app's ask rules;
+   the owner accepts that it does not preserve the user's own deny rules.
+   Manual still passes the ask rules. (Without the app's rules OpenCode itself
+   still enforces the user's denies; the adapter answers what asks.)
+
+Still open:
+
+- **A. The user's denials in Manual.** P1 showed the app's asks come after the
+  user's own `deny` rules, so in Manual and Accept edits a denied action asks
+  instead (the user still decides). Keep that, or repeat the user's `deny`
+  rules after the app's asks (read at launch from `opencode --standalone
+  debug agents`; observed in P1 to resolve with the denies last)? The build
+  does the former unless the owner chooses the repeat.
+- **B. Usage-limit resume on OpenCode.** Is a line in the specs enough while
+  no quota error is observed, or should the app say on screen that Resume is
+  not offered for OpenCode?
+
+## Subagents on OpenCode
+
+Read on 2026-12-06 from the JavaScript embedded in the installed 2.4.2 binary
+(`strings` over `~/.opencode/bin/opencode`, searched for
+`child-session-updates`, `opencode/session/child_update` and
+`opencode/child-session`). Nothing here was observed live.
+
+**What OpenCode sends.**
+
+- A child is a session whose `parentID` is the client's session or a known
+  child; `depth` is 1 for a direct child, its title is the child session's.
+  The child is tracked from its `session.created` event.
+- **With the opt-in** (`clientCapabilities._meta["opencode/child-session-updates"]:
+  true`), every child reports through the extension notification
+  `opencode/session/child_update` with params `{rootSessionId,
+  childSessionId, parentSessionId, depth, title?, type, …}`:
+  `type: "status"` with `status` `created`, `running`, `completed`,
+  `interrupted` or `failed` (plus `error`); and `type: "update"` with
+  `update`, the child's own session update (message and thought chunks, tool
+  calls). In each update `_meta["opencode/child-session"]` is `{id, parentID,
+  depth, title?}`; tool call ids are `<childSessionId>:<toolCallId>` and
+  titles are `<child title>: <title>`.
+- **Without the opt-in**, only children started in the current Turn send
+  their updates, as ordinary `session/update`s of the parent with the same
+  `_meta` and prefixes, and no status changes arrive.
+- A child's `permission.asked` and question form are asked of the client
+  while the child is open, through the same `session/request_permission` and
+  `elicitation/create` as the parent's.
+- The Turn's state counts open children (`openChildren`), so a prompt may not
+  finish while a child runs; not confirmed.
+
+**What the build needs** (slice 4b, after GEN-68 merges, on GEN-68's
+`ProviderEvent::Subagent` and `ProviderEvent::Child`):
+
+1. A fourth client addition in `crates/sphyrna-acp/src/session.rs`: let
+   `initialize` carry extra client capability `_meta` (an additive method or
+   parameter; Antigravity unchanged). The adapter opts in.
+2. In `crates/sphyrna-opencode/src/subagent.rs` (new), parsing of
+   `opencode/session/child_update` in the Turn loop: `created` → a
+   `SubagentEvent` with `reference = childSessionId`, `parent =
+   parentSessionId` when it is not the root, `title`; later statuses → its
+   state (`completed`, `interrupted`, `failed` with the error as `failure`);
+   `update` → the ordinary item mapping wrapped in `ProviderEvent::Child`.
+   Facts OpenCode does not report go into `unreported`.
+3. The child's brief, role and result from the parent's delegating tool call
+   (OpenCode's `subagent` permission action names the target agent; the
+   tool's name and fields are not yet seen).
+4. Requests whose tool call id carries a child prefix are attributed to that
+   child, as GEN-68 does for Antigravity, and Stop cancels children with the
+   Turn.
+5. A scripted peer that emits these notifications, and OC5 and OL6.
+
+**Needs a live probe** (OL6, on the owner's model at `low`; not run): the
+delegating tool's name and fields; the exact params of each status and
+update; whether a child's request carries the prefix and the root
+`sessionId`; whether the prompt waits for open children; what Stop does to a
+running child; whether a child's work replays on `session/load`.
 
 ## Probes run for this plan
 
@@ -439,16 +563,44 @@ was sent and no model was called.
    with empty stderr; no background service ran afterwards and the folder
    stayed empty. The probe session was deleted by the probe itself.
 
-Not run: `opencode debug config`, `session list`, `service status` and
-anything that sends a prompt; they are P1–P4 above.
+Not run: `session list`, `service status` and anything that sends a prompt.
+
+P1–P3, approved by the lead and run the same day. Each ran under `env -i`
+with only `PATH=/usr/bin:/bin` and `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+`XDG_STATE_HOME` and `XDG_CACHE_HOME` pointed at a fresh `mktemp -d` folder
+under `/tmp`, so OpenCode read none of the user's configuration. No system
+configuration (`/Library/Application Support/opencode`) or managed preference
+exists on this machine (checked by name only). The folders were removed
+afterwards, and `ps` showed no OpenCode process left.
+
+5. P1: a fake global `opencode.json` with `{"action":"shell","resource":"rm
+   *","effect":"deny"}`, a fake project `opencode.json` in the workspace with
+   `{"action":"edit","resource":"secret/*","effect":"deny"}`, and
+   `OPENCODE_CONFIG_CONTENT` with the app's `edit *` and `shell *` asks. Ran
+   `opencode --standalone debug config` and `opencode --standalone debug
+   agents` (only the `build` and `plan` permission lists were printed). Then
+   `debug agents` again with a candidate value that repeats both denies after
+   the asks and adds `agents.plan.permissions` (`edit *` deny, `edit
+   ~/.opencode/plan/*` allow).
+6. P2: `opencode --standalone models`, then the no-prompt client sending
+   `initialize` and `session/new {cwd, mcpServers: []}` with empty folders.
+7. P3: a local Python listener on `127.0.0.1:47391` answering every POST with
+   401 and logging only the JSON-RPC method and whether the header matched;
+   the no-prompt client sent `initialize` and `session/new` with
+   `mcpServers: [{type: "http", name: "bytebite", url:
+   "http://127.0.0.1:47391/mcp", headers: [{name: "Authorization", value:
+   "Bearer <fake>"}]}]`; then `grep -rla` over the whole temp folder for the
+   fake value.
 
 ## Next step
 
-The lead assigns slice 1 and 2, and asks the owner Q1, Q2 and (after P1) Q3.
-Running P1–P3 needs the lead's word; they spend no quota.
+Slice 1 was built and committed on this branch (`2685ae90`) before the
+owner's hold reached this session; it is unreviewed and unmerged. The rest of
+the build waits until GEN-68 merges and GEN-300 slice 1 is reviewed (owner,
+2026-12-06). Open questions A and B go to the owner.
 
 ## Implementation review
 
-- **State:** not applicable: no implementation yet.
+- **State:** not reviewed (slice 1 built; self-checks only).
 - **Last review:** none.
 - **Open findings:** not assessed.

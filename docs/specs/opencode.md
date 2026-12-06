@@ -2,8 +2,8 @@
 
 Status: agreed, not built. The adapter is in M2 (D-71, D-74,
 [GEN-302](https://linear.app/gencberke/issue/GEN-302)); the owner settled its
-three questions on 2026-12-06 as recommended (see
-[Owner decisions](#owner-decisions)). The probe was
+three questions on 2026-12-06 as recommended and answered four more from the
+build plan the same day (see [Owner decisions](#owner-decisions)). The probe was
 [GEN-288](https://linear.app/gencberke/issue/GEN-288).
 Source: the installed `opencode` 2.4.2 and the live ACP probes recorded in
 [OpenCode protocol findings](../reference/opencode-protocol-findings.md).
@@ -82,6 +82,7 @@ OpenCode's shared background service during a Turn.
 | Steering a running Turn | later | Advertised in `initialize`; not tried |
 | Rollback | no | Not offered over ACP |
 | Fork | later | Advertised in `initialize`; not tried. Belongs to [Session fork](session-fork.md) |
+| Subagents | yes (owner, 2026-12-06) | OpenCode delegates to child sessions. Their updates reach the client as described in [Subagents](#subagents) (read from the 2.4.2 source; not yet observed live). Shown as [provider subagents](provider-subagents.md) shows them for the other providers |
 | Attachments | yes | `promptCapabilities.image` and `embeddedContext` (observed in `initialize`); mapping follows [message attachments](message-attachments.md) |
 
 ## Runtime modes
@@ -95,16 +96,52 @@ mapping (D-74):
 | --- | --- |
 | Manual (default) | Native mode `build`. The launch adds rules that ask before every edit and every shell command. Each request is shown. |
 | Accept edits | The same launch. The adapter answers edit requests with `allow_once` itself; command requests are shown. |
-| Full access | The same launch. The adapter answers every approval with `allow_once` itself. Questions still wait for the user. |
-| Plan (engine interaction mode only) | Native mode `plan`. The app offers no Plan control (D-60). |
+| Full access | Native mode `build`, launched **without** the app's rules (owner, 2026-12-06): OpenCode's own policy and the user's rules apply. The adapter answers any approval that still arrives with `allow_once` itself. Questions still wait for the user. |
+| Plan (engine interaction mode only) | Native mode `plan`, on Manual's launch. The app offers no Plan control (D-60). The launch value also carries `agents.plan.permissions` repeating Plan's own read-only policy (`edit *` deny, `edit ~/.opencode/plan/*` allow), because the app's `edit *` ask would otherwise come after Plan's denial and turn it into asking (P1, observed 2026-12-06 in the resolved rules; correction from the GEN-302 plan). |
 
 The rules are passed in the `OPENCODE_CONFIG_CONTENT` environment variable of
 the launched process (observed to work). No file of the user's is written.
-Because the three app modes share one launch, changing the mode on a live
-runtime needs no restart.
+Manual, Accept edits and Plan share one launch, so changing between them on a
+live runtime needs no restart. Full access is a different launch: changing to
+or from it starts a new runtime, which reopens the conversation with
+`session/load`. (Correction after the owner's answer of 2026-12-06; the agreed
+text said all modes share one launch.)
+
+Rule ranking (P1, observed 2026-12-06 with temp configuration): the launch
+value ranks after the user's global and project files, and the last matching
+rule wins. In Manual, Accept edits and Plan the app's asks therefore come after
+the user's own `deny` rules, so an action the user's configuration denies asks
+instead. The user still decides each request. Whether to keep those denials
+in Manual is an open owner question in the [plan](../plans/opencode-adapter.md#owner-answers-and-open-questions).
 
 The adapter never answers with the `allow_always` option and never shows it,
 so no permission rule is saved. An approval offers Allow once and Deny.
+
+## Subagents
+
+Read from the embedded source of OpenCode 2.4.2 on 2026-12-06; not observed
+live (see the [plan](../plans/opencode-adapter.md#subagents-on-opencode)).
+
+- A child is an OpenCode session whose parent is the client's session or one
+  of its children. Depth is 1 for a direct child.
+- The client opts in with `clientCapabilities._meta["opencode/child-session-updates"]: true`
+  in `initialize`. The adapter opts in. Every child then reports through the
+  extension notification `opencode/session/child_update` with
+  `{rootSessionId, childSessionId, parentSessionId, depth, title?, type, …}`:
+  - `type: "status"` with `status` `created`, `running`, `completed`,
+    `interrupted`, or `failed` with an `error`;
+  - `type: "update"` with `update`, an ordinary session update of the child
+    (message and thought chunks, tool calls), whose `_meta["opencode/child-session"]`
+    names the child, whose tool call ids are prefixed `<childSessionId>:` and
+    whose titles are prefixed with the child's title.
+- Without the opt-in, only children started in the current Turn report, as
+  ordinary `session/update`s of the parent with the same `_meta` and
+  prefixes, and with no status changes.
+- A child's permission request and question form are asked of the client like
+  the parent's, while the child is open.
+- The adapter maps a `created` status to a new subagent, later statuses to its
+  state, and each update to that child's own work, as
+  [provider subagents](provider-subagents.md) describes.
 
 ## Entities
 
@@ -184,7 +221,8 @@ Tool text is bounded as for the other adapters.
 | Failure | Required behavior |
 | --- | --- |
 | Executable missing or not runnable | The check names the path or folders searched. Sending is refused. |
-| Not signed in | Not yet observed. Show the agent's own error; never start a login. |
+| Not signed in | Not yet observed. Show the agent's own error; never start a login. The 2.4.2 source answers a prompt whose provider failed authentication with the ACP `authRequired` error "provider authentication required" (read 2026-12-06). With no provider set up, `models` still lists OpenCode's free models (P2), so the check cannot detect a missing sign-in. |
+| Provider error during a Turn | Read from the 2.4.2 source: the prompt fails with JSON-RPC internal error `-32603`, the provider's message, and `data` holding `service`, `errorName` and, when known, the HTTP `status` and `retryAfterMs`. The Turn fails with that message. Whether a quota error arrives this way, and with which status, is not observed; until it is, no usage limit is detected (see the plan). |
 | Older release | Dismissible warning; work proceeds under the protocol checks. |
 | Malformed or oversized frame | Protocol error; the Turn fails; the process is cleaned up. |
 | Process exits without a prompt result | The Turn fails ("ended without a result"); pending Requests expire. |
@@ -216,6 +254,30 @@ Settled by the owner on 2026-12-06 (D-74), each as recommended:
    the user's `deny` rules, and Full access would then allow what the user
    denied. The plan's probe P1 settles the ranking without a prompt; if it
    confirms the risk, the plan asks the owner how to keep the user's denials.
+   Observed 2026-12-06 (P1, temp configuration): the launch value ranks after
+   the user's global and project files, so the risk is real. It also comes
+   after the `plan` agent's own edit denial, so the same rules would make Plan
+   ask before edits instead of refusing them. The owner's answer 7 below
+   settles Full access; Plan repeats its own policy (see
+   [Runtime modes](#runtime-modes)).
 3. **Model list and effort.** The ids come from `opencode models`; effort is
    offered for a model only after a first Session has reported it. The
    provider check opens no throwaway session.
+
+Answered by the owner on 2026-12-06, after the GEN-302 build plan (relayed by
+the coordinator):
+
+4. **Mark.** OpenCode is shown with OpenCode's own icon, drawn monochrome like
+   the other provider marks.
+5. **Live model.** Live acceptance cases may use
+   `opencode/deepseek-v4.1-flash-free` at `low` effort.
+6. **Subagents.** The plan's "subagents unavailable on OpenCode" was rejected:
+   OpenCode delegates to child sessions, so subagents work on OpenCode as
+   [provider subagents](provider-subagents.md) shows them for the other
+   providers (see [Subagents](#subagents)).
+7. **Full access.** Full access is plain full access: it launches without the
+   app's ask rules, and the owner accepts that it does not preserve the user's
+   own deny rules. Manual still passes the ask rules. (As observed in P1, a
+   launch without the app's rules leaves OpenCode itself enforcing the user's
+   `deny` rules; what Full access gives up is the user's own `ask` rules, which
+   the adapter answers with Allow once.)
