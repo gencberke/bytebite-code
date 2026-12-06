@@ -649,7 +649,7 @@ impl Peer {
             }
             self.session.clone_from(reference);
         } else if self.prompt_count == 0 && self.options.persist {
-            fs::write(self.directory.join("session"), &self.session)
+            publish(&self.directory.join("session"), &self.session)
                 .map_err(|error| format!("save fixture session: {error}"))?;
         }
         if let Ok(old) = fs::read_to_string(self.directory.join("require-exited-before-prompt")) {
@@ -672,23 +672,23 @@ impl Peer {
         self.active = true;
         self.prompt = frame["uuid"].as_str().map(str::to_owned);
         if let Some(prompt) = &self.prompt {
-            fs::write(self.directory.join("prompt-uuid"), prompt).map_err(|e| e.to_string())?;
+            publish(&self.directory.join("prompt-uuid"), prompt).map_err(|e| e.to_string())?;
         }
-        fs::write(
-            self.directory.join("disallowed-tools"),
+        publish(
+            &self.directory.join("disallowed-tools"),
             &self.options.disallowed_tools,
         )
         .map_err(|e| e.to_string())?;
-        fs::write(
-            self.directory.join("effective-mode"),
+        publish(
+            &self.directory.join("effective-mode"),
             &self.options.permission_mode,
         )
         .map_err(|e| e.to_string())?;
-        fs::write(self.directory.join("user-received"), "received")
+        publish(&self.directory.join("user-received"), "received")
             .map_err(|error| format!("record user message: {error}"))?;
         if frame["message"]["content"].is_array() {
-            fs::write(
-                self.directory.join("attached-user-content"),
+            publish(
+                &self.directory.join("attached-user-content"),
                 frame["message"]["content"].to_string(),
             )
             .map_err(|error| format!("record attachment blocks: {error}"))?;
@@ -709,8 +709,8 @@ impl Peer {
                     .stderr(Stdio::inherit())
                     .spawn()
                     .unwrap();
-                fs::write(
-                    self.directory.join("stderr-child-pid"),
+                publish(
+                    &self.directory.join("stderr-child-pid"),
                     child.id().to_string(),
                 )
                 .unwrap();
@@ -767,7 +767,7 @@ impl Peer {
             Scenario::UsageLimit | Scenario::UsageLimitNoReset
                 if !self.directory.join("limit-spent").exists() =>
             {
-                fs::write(self.directory.join("limit-spent"), "").map_err(|e| e.to_string())?;
+                publish(&self.directory.join("limit-spent"), "").map_err(|e| e.to_string())?;
                 let mut info = json!({"status":"rejected","rateLimitType":"five_hour",
                     "utilization":1.0,"unifiedWindows":{"five_hour":{"utilization":1.0}}});
                 if self.scenario == Scenario::UsageLimit {
@@ -816,7 +816,7 @@ impl Peer {
                             json!({"type":"system","subtype":"task_notification","output":output}),
                         )?;
                     }
-                    fs::write(self.directory.join("idle-after-result"), "")
+                    publish(&self.directory.join("idle-after-result"), "")
                         .map_err(|e| e.to_string())?;
                     if self.directory.join("idle-oversized").exists() {
                         send(json!({"type":"system","output":"x".repeat(8 * 1024 * 1024)}))?;
@@ -1107,8 +1107,8 @@ impl Peer {
                         .stderr(Stdio::null())
                         .spawn()
                         .map_err(|error| error.to_string())?;
-                    fs::write(
-                        self.directory.join("descendant-pid"),
+                    publish(
+                        &self.directory.join("descendant-pid"),
                         child.id().to_string(),
                     )
                     .map_err(|error| error.to_string())?;
@@ -1172,7 +1172,7 @@ impl Peer {
             return Ok(());
         }
         if self.withdrawn {
-            fs::write(self.directory.join("late-answer-received"), "received")
+            publish(&self.directory.join("late-answer-received"), "received")
                 .map_err(|error| format!("record late answer: {error}"))?;
             return Ok(());
         }
@@ -1197,7 +1197,7 @@ impl Peer {
         let choice = &response["response"];
         let denied = choice["behavior"] == "deny";
         if matches!(self.scenario, Scenario::EnterPlan | Scenario::ExitPlan) {
-            fs::write(self.directory.join("mode-answer"), choice.to_string())
+            publish(&self.directory.join("mode-answer"), choice.to_string())
                 .map_err(|e| e.to_string())?;
             if !denied {
                 return Err("mode transition was not denied".into());
@@ -1231,7 +1231,7 @@ impl Peer {
             _ => return Err("invalid permission decision".into()),
         };
         if self.scenario == Scenario::QuestionCancel {
-            fs::write(self.directory.join("answer-received"), &content)
+            publish(&self.directory.join("answer-received"), &content)
                 .map_err(|error| format!("record answer: {error}"))?;
             return Ok(());
         }
@@ -1321,7 +1321,7 @@ impl Peer {
                         self.initialized = true;
                         let gate = self.directory.join("hold-initialize");
                         if self.options.persist && gate.exists() {
-                            fs::write(self.directory.join("initialize-waiting"), "")
+                            publish(&self.directory.join("initialize-waiting"), "")
                                 .map_err(|error| error.to_string())?;
                             while gate.exists() {
                                 std::thread::sleep(Duration::from_millis(10));
@@ -1362,7 +1362,7 @@ impl Peer {
                             send(
                                 json!({"type":"result","subtype":"success","session_id":self.session,"result":"outside a Turn"}),
                             )?;
-                            fs::write(self.directory.join("idle-before-prompt"), "")
+                            publish(&self.directory.join("idle-before-prompt"), "")
                                 .map_err(|e| e.to_string())?;
                         }
                     }
@@ -1574,8 +1574,8 @@ fn title_request(directory: &Path, arguments: &[String]) -> Result<(), String> {
     io::stdin()
         .read_to_string(&mut input)
         .map_err(|error| error.to_string())?;
-    fs::write(
-        directory.join("title-call"),
+    publish(
+        &directory.join("title-call"),
         json!({"arguments":arguments,"input":input,"workspace":workspace,
             "configHome":env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)})
         .to_string(),
@@ -1589,6 +1589,17 @@ fn title_request(directory: &Path, arguments: &[String]) -> Result<(), String> {
         json!({"type":"result","subtype":"success","is_error":false,"structured_output":{"title":"Generated Claude title"}})
     );
     Ok(())
+}
+
+/// Tests wait for a control file to exist and then read it, so each one appears
+/// whole: it is written beside its name and renamed into place. A file that
+/// `fs::write` has created may still be empty when a test reads it.
+fn publish(path: &Path, contents: impl AsRef<[u8]>) -> Result<(), String> {
+    let mut staged = path.as_os_str().to_owned();
+    staged.push(".staged");
+    fs::write(&staged, contents)
+        .and_then(|()| fs::rename(&staged, path))
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// Tests poll these journals while the fixture appends to them, so each entry
