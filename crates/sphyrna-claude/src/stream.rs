@@ -50,6 +50,23 @@ impl Streams {
             _ => return Err("Claude stream has invalid parent tool use id".into()),
         };
         let event = &frame["event"];
+        // A background child's message may have started in an earlier Turn, whose stream state
+        // is gone: its remaining frames are not this Turn's to judge, so they are skipped.
+        if parent.is_some()
+            && !self.messages.contains_key(&parent)
+            && matches!(
+                event["type"].as_str(),
+                Some(
+                    "content_block_start"
+                        | "content_block_delta"
+                        | "content_block_stop"
+                        | "message_delta"
+                        | "message_stop"
+                )
+            )
+        {
+            return Ok(());
+        }
         match event["type"].as_str() {
             Some("message_start") => {
                 let id = event["message"]["id"]

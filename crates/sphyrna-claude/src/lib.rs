@@ -1073,6 +1073,9 @@ async fn read_turn(
     let mut tools: HashMap<String, (String, String, Option<ToolAction>)> = HashMap::new();
     // A child's frames are read as the parent's are, then reported as that child's (GEN-68).
     let (child_events, mut child_reader) = mpsc::unbounded_channel::<ProviderEvent>();
+    // A child's open permission requests, denied when this Turn ends: a background child
+    // outlives it and would otherwise wait on a request no one can answer.
+    let mut child_requests: HashSet<String> = HashSet::new();
     let startup_deadline = Instant::now() + Duration::from_secs(15);
     // A descendant can keep Claude's output open after Claude itself exits, so
     // end of output alone may never arrive. Watch the process, as Codex does.
@@ -1256,6 +1259,7 @@ async fn read_turn(
                             continue;
                         }
                         prompt_result::Owner::OtherConversation if stopping => {
+                            deny_child_requests(rt, &pending, &child_requests).await?;
                             return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                         }
                         // A launch failure, such as a missing conversation, keeps its own message.
@@ -1275,6 +1279,7 @@ async fn read_turn(
                                     && completed
                                     && prompt_result::confirmed_completion(&frame))))
                     {
+                        deny_child_requests(rt, &pending, &child_requests).await?;
                         return Ok(Some(Outcome::Interrupted.into()));
                     }
                     let outcome = if completed {
@@ -1357,6 +1362,7 @@ async fn read_turn(
                             let _ = events.send(ProviderEvent::RequestExpired { reference });
                         }
                     }
+                    deny_child_requests(rt, &pending, &child_requests).await?;
                     return Ok(Some(TurnEnd {
                         cessation_confirmed: true,
                         outcome,
@@ -1365,6 +1371,16 @@ async fn read_turn(
                     }));
                 }
                 if stopping {
+                    // A background child keeps running past Stop; its request is denied, not
+                    // left waiting.
+                    if kind == "control_request"
+                        && frame["request"]["subtype"] == "can_use_tool"
+                        && (rt.subagents.child_of(&frame).is_some()
+                            || rt.subagents.request_owner(&frame["request"]).is_some())
+                        && let Some(id) = frame["request_id"].as_str()
+                    {
+                        rt.write(&request::response(id, child_denial())).await?;
+                    }
                     continue;
                 }
                 if matches!(kind, "assistant" | "stream_event" | "user")
@@ -1482,6 +1498,16 @@ async fn read_turn(
                     continue;
                 }
                 let child = rt.subagents.child_of(&frame);
+                // A frame naming a launching call this runtime does not know is a child's
+                // work the parent cannot attribute: it never joins the parent's reply.
+                if child.is_none()
+                    && matches!(kind, "assistant" | "user" | "stream_event")
+                    && frame["parent_tool_use_id"]
+                        .as_str()
+                        .is_some_and(|parent| !parent.is_empty())
+                {
+                    continue;
+                }
                 let root_events = events;
                 let events = if child.is_some() {
                     &child_events
@@ -1543,13 +1569,22 @@ async fn read_turn(
                             continue;
                         }
                         let (p, event) = request::normalize(&id, native)?;
-                        let event = match rt.subagents.request_owner(native) {
-                            Some(child) => ProviderEvent::Child {
-                                child,
+                        // A request on a child's frame is already that child's; otherwise its
+                        // `agent_id` may name the child it belongs to.
+                        let event = match child
+                            .is_none()
+                            .then(|| rt.subagents.request_owner(native))
+                            .flatten()
+                        {
+                            Some(owner) => ProviderEvent::Child {
+                                child: owner,
                                 event: Box::new(event),
                             },
                             None => event,
                         };
+                        if child.is_some() || matches!(event, ProviderEvent::Child { .. }) {
+                            child_requests.insert(id.clone());
+                        }
                         if let Some(tool_id) = p.tool_id() {
                             tools.entry(tool_id.to_owned()).or_insert_with(|| {
                                 let name = native["tool_name"].as_str().unwrap_or("Tool");
@@ -1777,6 +1812,22 @@ async fn read_turn(
             }
         }
     }
+}
+
+fn child_denial() -> Value {
+    json!({"behavior":"deny","message":"The parent Turn ended before this request was answered."})
+}
+
+/// Deny the child requests this Turn still holds open (GEN-68).
+async fn deny_child_requests(
+    rt: &mut runtime::Runtime,
+    pending: &request::Requests,
+    children: &HashSet<String>,
+) -> Result<(), String> {
+    for id in children.iter().filter(|id| pending.contains_key(*id)) {
+        rt.write(&request::response(id, child_denial())).await?;
+    }
+    Ok(())
 }
 
 /// Wall-clock milliseconds, for a reset a result words as a delay (GEN-72).

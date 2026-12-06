@@ -2426,9 +2426,33 @@ async fn claude_subagents_are_children_with_their_own_activity_and_requests() {
             .into_iter()
             .find_map(|item| item.subagent.filter(|child| child.title == title))
     };
-    wait(|| subagent("Pong").is_some_and(|child| child.state == SubagentState::Completed)).await;
     assert_eq!(control().latest_turn.unwrap().status, TurnStatus::Completed);
     let pong = child_id("Pong");
+    let child_texts = |owner: &str| {
+        items()
+            .into_iter()
+            .filter(|item| {
+                item.kind == ItemKind::AssistantMessage
+                    && item.child_item_id.as_deref() == Some(owner)
+            })
+            .count()
+    };
+    // Between Turns the background child still reports, and it keeps running.
+    wait(|| child_texts(&pong) == 2).await;
+    let running = subagent("Pong").unwrap();
+    assert_eq!(running.state, SubagentState::Running);
+    assert!(running.background);
+    let first_turn = control().latest_turn.unwrap().id;
+    // The next Turn starts while the background child still runs; its reports and its end
+    // still reach the Turn that launched it.
+    follow(&engine, &session_id, "next");
+    wait_turn(&engine, &session_id, 2).await;
+    wait(|| subagent("Pong").is_some_and(|child| child.state == SubagentState::Completed)).await;
+    let grep = items()
+        .into_iter()
+        .find(|item| item.kind == ItemKind::Tool && item.child_item_id.as_deref() == Some(&pong))
+        .expect("the background child's tool in the next Turn is its activity");
+    assert_eq!(grep.turn_id, first_turn);
 
     let ping_child = subagent("Ping").unwrap();
     assert_eq!(ping_child.state, SubagentState::Completed);
@@ -2462,8 +2486,12 @@ async fn claude_subagents_are_children_with_their_own_activity_and_requests() {
     };
     assert_eq!(
         texts(None),
-        ["Hello, world."],
-        "no child text joins the parent's reply"
+        ["Hello, world.", "Hello, world."],
+        "no child text, attributed or not, joins a parent's reply"
+    );
+    assert!(
+        !saved.iter().any(|item| item.text.contains("Orphan")),
+        "a frame of an unseen launch reaches no Turn"
     );
     assert_eq!(texts(Some(&ping)), ["A is reading."]);
     assert_eq!(
@@ -2479,7 +2507,7 @@ async fn claude_subagents_are_children_with_their_own_activity_and_requests() {
         !saved
             .iter()
             .any(|item| item.kind == ItemKind::Tool && item.child_item_id.is_none()),
-        "a launching Agent call is the child's line, not a tool row"
+        "a launching Agent call is the child's line, and an unseen launch's tool is no row"
     );
     assert_eq!(
         fs::read_to_string(fixture.control.join("child-answer")).unwrap(),

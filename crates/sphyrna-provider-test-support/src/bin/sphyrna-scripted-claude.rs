@@ -399,6 +399,8 @@ struct Peer {
     prompt_count: usize,
     settings_ack: Option<(String, String)>,
     background_live: bool,
+    /// The subagents scenario's background child still runs after its Turn (GEN-68).
+    subagent_b_live: bool,
     background_waking: bool,
     descendant: Option<Child>,
 }
@@ -769,7 +771,11 @@ impl Peer {
             return Ok(true);
         }
         if self.scenario == Scenario::Subagents {
-            self.subagents_turn()?;
+            if self.subagent_b_live {
+                self.subagents_next_turn()?;
+            } else {
+                self.subagents_turn()?;
+            }
             return Ok(true);
         }
         match self.scenario {
@@ -1484,6 +1490,11 @@ impl Peer {
     /// Both children's streams use the same message id and block index, as siblings can.
     fn subagents_turn(&mut self) -> Result<(), String> {
         let launch = |id: &str, input: Value| json!({"type":"tool_use","id":id,"name":"Agent","input":input});
+        // Frames naming a launch the runtime never saw belong to no child and no Turn.
+        self.child_frame("agent-unseen", json!({"type":"stream_event","uuid":"orphan-start","event":{"type":"message_start","message":{"id":"orphan-message","type":"message","role":"assistant","content":[]}}}))?;
+        self.child_frame("agent-unseen", json!({"type":"stream_event","uuid":"orphan-block","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}))?;
+        self.child_frame("agent-unseen", json!({"type":"stream_event","uuid":"orphan-delta","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Orphan text."}}}))?;
+        self.child_frame("agent-unseen", json!({"type":"assistant","uuid":"orphan-snapshot","message":{"id":"orphan-message","role":"assistant","model":self.options.model,"content":[{"type":"text","text":"Orphan text."},{"type":"tool_use","id":"orphan-tool","name":"Read","input":{"file_path":"orphan.rs"}}]}}))?;
         send(
             json!({"type":"assistant","uuid":MESSAGE,"session_id":self.session,"parent_tool_use_id":null,
             "message":{"id":"launch-message","role":"assistant","model":self.options.model,"content":[
@@ -1523,6 +1534,12 @@ impl Peer {
         )
         .map_err(|e| e.to_string())?;
         self.child_frame("agent-a", json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"child-bash","content":if denied {"Denied"} else {"2 passed"},"is_error":denied}]}}))?;
+        // Claude Code 2.1.330's order: the status patch settles the child first, then the
+        // notification carries its summary and usage, then the launching call returns.
+        self.task(
+            "task_updated",
+            json!({"task_id":"task-a","patch":{"status":"completed"}}),
+        )?;
         self.task("task_notification", json!({"task_id":"task-a","tool_use_id":"agent-a","status":"completed","summary":"The reader stops at line 88.","usage":{"total_tokens":1500}}))?;
         send(
             json!({"type":"user","session_id":self.session,"parent_tool_use_id":null,"message":{"role":"user","content":[
@@ -1535,7 +1552,29 @@ impl Peer {
         self.finished = true;
         // The backgrounded child keeps working after the Turn's result.
         self.child_frame("agent-b", json!({"type":"assistant","uuid":"late-snapshot","message":{"id":"late-message","role":"assistant","model":self.options.model,"content":[{"type":"text","text":"B found two flaky tests."}]}}))?;
-        self.task("task_notification", json!({"task_id":"task-b","tool_use_id":"agent-b","status":"completed","summary":"Two pause tests are flaky."}))
+        // Its next message starts between Turns and streams into the next one.
+        self.child_frame("agent-b", json!({"type":"stream_event","uuid":"cross-start","event":{"type":"message_start","message":{"id":"cross-message","type":"message","role":"assistant","content":[]}}}))?;
+        self.child_frame("agent-b", json!({"type":"stream_event","uuid":"cross-block","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}))?;
+        self.subagent_b_live = true;
+        Ok(())
+    }
+
+    /// The next Turn: the background child reports while it runs, and ends.
+    fn subagents_next_turn(&mut self) -> Result<(), String> {
+        self.subagent_b_live = false;
+        self.child_frame("agent-b", json!({"type":"stream_event","uuid":"cross-delta","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Still checking."}}}))?;
+        self.child_frame("agent-b", json!({"type":"stream_event","uuid":"cross-stop-block","event":{"type":"content_block_stop","index":0}}))?;
+        self.child_frame(
+            "agent-b",
+            json!({"type":"stream_event","uuid":"cross-stop","event":{"type":"message_stop"}}),
+        )?;
+        self.child_frame("agent-b", json!({"type":"assistant","uuid":"next-tool-use","message":{"id":"next-tool-message","role":"assistant","model":self.options.model,"content":[{"type":"tool_use","id":"b-grep","name":"Grep","input":{"pattern":"flaky"}}]}}))?;
+        self.child_frame("agent-b", json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b-grep","content":"pause.rs:12"}]}}))?;
+        self.task("task_notification", json!({"task_id":"task-b","tool_use_id":"agent-b","status":"completed","summary":"Two pause tests are flaky."}))?;
+        text_start(&self.session)?;
+        finish_text(&self.session, &self.options.model)?;
+        self.finished = true;
+        Ok(())
     }
 
     fn end_background(&mut self, status: &str) -> Result<(), String> {
@@ -1755,6 +1794,7 @@ fn run() -> Result<(), String> {
         prompt_count: 0,
         settings_ack: None,
         background_live: false,
+        subagent_b_live: false,
         background_waking: false,
         descendant: None,
     };

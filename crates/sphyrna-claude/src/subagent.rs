@@ -3,9 +3,14 @@
 //! `parent_tool_use_id` names a launching call are its activity.
 
 use serde_json::Value;
-use sphyrna_contracts::{ItemKind, SubagentState, WorkItem, WorkStatus};
+use sphyrna_contracts::{ItemKind, SubagentState, ToolAction, WorkItem, WorkStatus};
 use sphyrna_provider::protocol::{ProviderEvent, SubagentEvent};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+/// Tool calls a background child has open between Turns, bounded so a child that never
+/// returns its results cannot grow the map without end.
+const IDLE_TOOLS: usize = 256;
 
 /// Launching tool names: `Agent`, and `Task` in older releases.
 fn launches_child(name: &str) -> bool {
@@ -21,6 +26,8 @@ pub(crate) struct Subagents {
     /// `task_id` to launching call id.
     tasks: HashMap<String, String>,
     terminal: HashSet<String>,
+    /// A background child's open tool calls between Turns: title and action for the result.
+    idle_tools: HashMap<String, (String, Option<ToolAction>)>,
 }
 
 fn text_of(content: &Value) -> String {
@@ -81,6 +88,8 @@ impl Subagents {
             event.role = non_empty(&input["subagent_type"]);
             event.brief = non_empty(&input["prompt"]);
             event.model = non_empty(&input["model"]);
+            // A backgrounded child outlives its Turn; any other one ends with it.
+            event.background = background.then_some(true);
             event.state = Some(SubagentState::Running);
         }))
     }
@@ -177,12 +186,14 @@ impl Subagents {
         }
     }
 
-    /// A background child's frame between Turns, as child activity: its text and its tool
-    /// calls and results. The Turn's reader handles child frames while a Turn is active.
-    pub fn idle_frame(&self, frame: &Value) -> Vec<ProviderEvent> {
+    /// A background child's frame between Turns, as child activity: its text, its tool calls
+    /// and results, and the children it launches. The Turn's reader handles child frames while a
+    /// Turn is active.
+    pub fn idle_frame(&mut self, frame: &Value, workspace: &Path) -> Vec<ProviderEvent> {
         let Some(child) = self.child_of(frame) else {
             return vec![];
         };
+        let mut launches = vec![];
         let mut events = vec![];
         let content = frame["message"]["content"].as_array();
         match frame["type"].as_str() {
@@ -202,7 +213,26 @@ impl Subagents {
                                 continue;
                             };
                             let name = block["name"].as_str().unwrap_or("Tool");
-                            events.push(tool_event(tool_id, name, WorkStatus::Running, ""));
+                            let input = &block["input"];
+                            if let Some(launch) =
+                                self.launch(tool_id, name, input, Some(child.clone()))
+                            {
+                                launches.push(launch);
+                                continue;
+                            }
+                            let (title, action) =
+                                super::tool_action::describe(name, input, workspace);
+                            if self.idle_tools.len() < IDLE_TOOLS {
+                                self.idle_tools
+                                    .insert(tool_id.into(), (title.clone(), action.clone()));
+                            }
+                            events.push(tool_event(
+                                tool_id,
+                                input.to_string(),
+                                (title, action),
+                                WorkStatus::Running,
+                                "",
+                            ));
                         }
                         _ => {}
                     }
@@ -216,39 +246,60 @@ impl Subagents {
                     let Some(tool_id) = block["tool_use_id"].as_str() else {
                         continue;
                     };
-                    let status = if block["is_error"] == true {
+                    let failed = block["is_error"] == true;
+                    if let Some(settled) = self.launch_result(tool_id, failed, &block["content"]) {
+                        launches.extend(settled);
+                        continue;
+                    }
+                    let status = if failed {
                         WorkStatus::Failed
                     } else {
                         WorkStatus::Succeeded
                     };
+                    let described = self
+                        .idle_tools
+                        .remove(tool_id)
+                        .unwrap_or_else(|| ("Tool".into(), None));
                     let output = text_of(&block["content"]);
-                    events.push(tool_event(tool_id, "Tool result", status, &output));
+                    events.push(tool_event(
+                        tool_id,
+                        String::new(),
+                        described,
+                        status,
+                        &output,
+                    ));
                 }
             }
             _ => {}
         }
-        events
+        launches
             .into_iter()
-            .map(|event| ProviderEvent::Child {
+            .chain(events.into_iter().map(|event| ProviderEvent::Child {
                 child: child.clone(),
                 event: Box::new(event),
-            })
+            }))
             .collect()
     }
 }
 
-fn tool_event(tool_id: &str, title: &str, status: WorkStatus, output: &str) -> ProviderEvent {
+fn tool_event(
+    tool_id: &str,
+    text: String,
+    (title, action): (String, Option<ToolAction>),
+    status: WorkStatus,
+    output: &str,
+) -> ProviderEvent {
     ProviderEvent::ItemUpdated {
         completed: status != WorkStatus::Running,
         reference: tool_id.into(),
         item_kind: ItemKind::Tool,
-        text: String::new(),
+        text,
         work: Some(WorkItem {
-            title: title.into(),
+            title,
             status,
             output: output.into(),
             output_dropped_bytes: 0,
-            action: None,
+            action,
             changes: vec![],
         }),
     }

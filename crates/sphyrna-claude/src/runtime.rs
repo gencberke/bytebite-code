@@ -31,6 +31,8 @@ pub struct Runtime {
     stdout_closed: bool,
     pub tasks: TaskFrames,
     pub subagents: Subagents,
+    /// The runtime's folder, for naming a background child's tool calls between Turns.
+    workspace: std::path::PathBuf,
     pub task_origin_active: bool,
     pub playing_wake: bool,
     wake: Option<(String, Value, std::time::Instant)>,
@@ -53,6 +55,7 @@ impl Runtime {
             stdout_closed: false,
             tasks: TaskFrames::default(),
             subagents: Subagents::default(),
+            workspace: workspace.to_path_buf(),
             task_origin_active: false,
             playing_wake: false,
             wake: None,
@@ -133,6 +136,7 @@ impl Runtime {
         while self.wake.is_none() {
             let tasks = &mut self.tasks;
             let subagents = &mut self.subagents;
+            let workspace = &self.workspace;
             let wake = &mut self.wake;
             let mut idle_request = None;
             let mut invalid = None;
@@ -143,7 +147,7 @@ impl Runtime {
                         if tasks.observe(&frame, false) {
                             return false;
                         }
-                        emit_idle_child_frame(subagents, tasks, &frame);
+                        emit_idle_child_frame(subagents, tasks, workspace, &frame);
                         if let Some(task_id) = tasks.take_wake(&frame) {
                             *wake = Some((task_id, frame, std::time::Instant::now()));
                             return true;
@@ -207,7 +211,12 @@ impl Runtime {
                         if let Some(task_id) = self.tasks.take_wake(&frame) {
                             self.wake = Some((task_id, frame, std::time::Instant::now()));
                         } else {
-                            emit_idle_child_frame(&self.subagents, &self.tasks, &frame);
+                            emit_idle_child_frame(
+                                &mut self.subagents,
+                                &self.tasks,
+                                &self.workspace,
+                                &frame,
+                            );
                             if let Err(error) = self.refuse_idle_request(&frame).await {
                                 return RuntimeActivity::Exited(error);
                             }
@@ -294,6 +303,7 @@ impl Runtime {
                     self.wake = Some((task_id, frame, std::time::Instant::now()));
                     return Ok(SettingResponse::Wake);
                 }
+                emit_idle_child_frame(&mut self.subagents, &self.tasks, &self.workspace, &frame);
                 self.refuse_idle_request(&frame).await?;
                 let response = &frame["response"];
                 if frame["type"] == "control_response" && response["request_id"] == id {
@@ -352,10 +362,21 @@ fn observe_subagent_task(subagents: &mut Subagents, tasks: &TaskFrames, frame: &
     }
 }
 
-/// A background child's activity between Turns, which no Turn's reader sees.
-fn emit_idle_child_frame(subagents: &Subagents, tasks: &TaskFrames, frame: &Value) {
-    if let Some(channel) = &tasks.channel {
-        for event in subagents.idle_frame(frame) {
+/// A background child's activity of this conversation between Turns, which no Turn's reader
+/// sees.
+fn emit_idle_child_frame(
+    subagents: &mut Subagents,
+    tasks: &TaskFrames,
+    workspace: &std::path::Path,
+    frame: &Value,
+) {
+    if tasks
+        .conversation
+        .as_deref()
+        .is_some_and(|reference| frame["session_id"].as_str() == Some(reference))
+        && let Some(channel) = &tasks.channel
+    {
+        for event in subagents.idle_frame(frame, workspace) {
             channel.emit_subagent(event);
         }
     }
