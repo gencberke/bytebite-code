@@ -146,3 +146,13 @@ export const worktreeUnavailable = worktreeFixture({
     unavailable: 'Worktree folder is unavailable'
   }
 })
+/** Pending (GEN-74): Git is making the worktree; no branch is shown or offered until it is ready. */
+export const worktreeCreating = worktreeFixture({
+  ...worktreeInspector,
+  workspace: { ...worktreeInspector.workspace, git: 'none', unavailable: 'Creating worktree…' }
+})
+/** Pending (GEN-74): creation failed or was stopped; the next message makes the worktree again. */
+export const worktreeNotCreated = worktreeFixture({
+  ...worktreeInspector,
+  workspace: { ...worktreeInspector.workspace, git: 'none', unavailable: 'Worktree not created' }
+})

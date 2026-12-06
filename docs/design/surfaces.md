@@ -167,7 +167,8 @@ a warning counts the files that will be lost and the button reads "Delete and
 remove worktree"; a worktree another Session uses is named and kept (dialog A).
 Pending fixtures: `new-session/new-session:workspaceMenuA*` (B and C beside
 them for comparison), `session-inspector/session-inspector:worktreeInline`
-(`worktreeTwoLines` for comparison, `worktreeUnavailable`),
+(`worktreeTwoLines` for comparison, `worktreeUnavailable`, `worktreeCreating`,
+`worktreeNotCreated`),
 `session-timeline/session-turn:creatingWorktree` and `worktreeNotCreated`,
 and `session-list/session-menu:deleteWorktree*` (B and C for comparison). The model chip
 shows the whole effort; a long model name shortens first. The harness has no

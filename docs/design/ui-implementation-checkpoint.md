@@ -141,8 +141,8 @@ reference. They are pending composites, pending owner review on
 [GEN-74](https://linear.app/gencberke/issue/GEN-74), built from the existing
 picker, row, Turn line and dialog recipes. Wired:
 `new-session/new-session:workspaceMenuA` and its open states,
-`session-inspector/session-inspector:worktreeInline` and
-`worktreeUnavailable`, `session-timeline/session-turn:creatingWorktree` and
+`session-inspector/session-inspector:worktreeInline`,
+`worktreeUnavailable`, `worktreeCreating` and `worktreeNotCreated`, `session-timeline/session-turn:creatingWorktree` and
 `worktreeNotCreated`, and `session-list/session-menu:deleteWorktreeA`,
 `deleteWorktreeARemove`, `deleteWorktreeAClean`, `deleteWorktreeShared`,
 `deleteWorktreeMissing`, `deleteWorktreeLocked` and `deleteWorktreeLoading`.
