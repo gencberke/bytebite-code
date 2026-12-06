@@ -3569,15 +3569,6 @@ impl Engine {
                 }
             }
         }
-        // Git has its grace period to exit once asked; a launch stuck past it
-        // is left to startup recovery.
-        for mut launch in worktree_launches {
-            let _ = tokio::time::timeout(
-                std::time::Duration::from_secs(15),
-                launch.wait_for(|ended| *ended),
-            )
-            .await;
-        }
         for job in check_jobs.into_values() {
             let _ = job.await;
         }
@@ -3623,10 +3614,9 @@ impl Engine {
         if let Some(worker) = recovery_worker {
             let _ = tokio::task::spawn_blocking(move || worker.join()).await;
         }
-        let Ok(mut state) = self.0.lock_state() else {
-            return;
-        };
-        if !Self::storage_failed(&state) {
+        if let Ok(mut state) = self.0.lock_state()
+            && !Self::storage_failed(&state)
+        {
             let pending: Vec<_> = state
                 .sessions
                 .values()
@@ -3639,6 +3629,14 @@ impl Engine {
             for (session, turn) in pending {
                 self.settle_interrupted_steer(&mut state, &session, &turn);
             }
+        }
+        // Last, so provider cleanup and steers never wait on Git: each `git
+        // worktree add` was asked to stop above and has its grace period to
+        // exit, all within one deadline. One stuck past it is left to startup
+        // recovery.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+        for mut launch in worktree_launches {
+            let _ = tokio::time::timeout_at(deadline, launch.wait_for(|ended| *ended)).await;
         }
     }
 }
