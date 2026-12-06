@@ -167,23 +167,25 @@ fn an_occupied_branch_or_folder_is_never_overwritten() {
     let repository = locate(&repo.path).unwrap();
     // The same branch again: Git refuses and the first worktree is untouched.
     let error = create_worktree(&repository, &first, &AtomicBool::new(false)).unwrap_err();
-    assert!(error.contains("already exists"), "{error}");
+    assert!(error.message.contains("already exists"), "{error:?}");
+    assert!(!error.branch_created);
     assert!(first.folder.join("apps/file.txt").exists());
     // A folder holding files under a fresh branch name: refused, files kept.
     let mut occupied = repo.plan("bbbbbbbb");
     fs::create_dir_all(&occupied.folder).unwrap();
     fs::write(occupied.folder.join("keep.txt"), "mine").unwrap();
-    assert!(create_worktree(&repository, &occupied, &AtomicBool::new(false)).is_err());
+    let error = create_worktree(&repository, &occupied, &AtomicBool::new(false)).unwrap_err();
+    assert!(!error.branch_created);
     assert_eq!(
         fs::read_to_string(occupied.folder.join("keep.txt")).unwrap(),
         "mine"
     );
     // Cleaning up after that failed launch leaves the folder it did not create.
     occupied.base_commit = repo.head();
-    assert!(matches!(
-        discard_created_worktree(&repository, &occupied),
-        Discard::Left(_)
-    ));
+    assert_eq!(
+        discard_created_worktree(&repository, &occupied, error.branch_created),
+        Discard::Cleaned
+    );
     assert!(occupied.folder.join("keep.txt").exists());
     assert!(!branch_exists(&repository.common_dir, &occupied.branch).unwrap());
 }
@@ -221,7 +223,7 @@ fn discarding_a_launch_removes_only_what_it_created() {
     let repository = locate(&repo.path).unwrap();
     let plan = repo.create("dddddddd");
     assert_eq!(
-        discard_created_worktree(&repository, &plan),
+        discard_created_worktree(&repository, &plan, true),
         Discard::Cleaned
     );
     assert!(!plan.folder.exists());
@@ -232,16 +234,32 @@ fn discarding_a_launch_removes_only_what_it_created() {
     git_at(&plan.folder, &["add", "-A"]);
     git_at(&plan.folder, &["commit", "--quiet", "-m", "work"]);
     assert!(matches!(
-        discard_created_worktree(&repository, &plan),
+        discard_created_worktree(&repository, &plan, true),
         Discard::Left(_)
     ));
     assert!(plan.folder.join("apps/work.txt").exists());
     // Nothing created at all is already clean.
     let never = repo.plan("ffffffff");
     assert_eq!(
-        discard_created_worktree(&repository, &never),
+        discard_created_worktree(&repository, &never, true),
         Discard::Cleaned
     );
+}
+
+#[test]
+fn a_branch_that_existed_before_the_launch_is_never_deleted() {
+    let repo = Repo::new();
+    let repository = locate(&repo.path).unwrap();
+    let plan = repo.plan("cdcdcdcd");
+    // Kept from an earlier Session: same name, at the base, checked out nowhere.
+    repo.git(&["branch", &plan.branch, &plan.base_commit]);
+    let error = create_worktree(&repository, &plan, &AtomicBool::new(false)).unwrap_err();
+    assert!(!error.branch_created, "{error:?}");
+    assert_eq!(
+        discard_created_worktree(&repository, &plan, error.branch_created),
+        Discard::Cleaned
+    );
+    assert!(branch_exists(&repository.common_dir, &plan.branch).unwrap());
 }
 
 #[test]
@@ -250,13 +268,9 @@ fn a_stop_before_creation_creates_nothing() {
     let repository = locate(&repo.path).unwrap();
     let plan = repo.plan("abababab");
     let stop = AtomicBool::new(true);
-    // Git may finish this tiny checkout before the signal lands; either way
-    // cleanup leaves no trace.
-    let _ = create_worktree(&repository, &plan, &stop);
-    assert_eq!(
-        discard_created_worktree(&repository, &plan),
-        Discard::Cleaned
-    );
+    // An already stopped launch never starts Git, so there is nothing to clean.
+    let error = create_worktree(&repository, &plan, &stop).unwrap_err();
+    assert!(!error.branch_created, "{error:?}");
     assert!(!plan.folder.exists());
     assert!(!branch_exists(&repository.common_dir, &plan.branch).unwrap());
 }
@@ -349,6 +363,42 @@ fn a_worktree_already_gone_is_pruned_and_unavailable() {
         Removal::Pruned
     );
     assert!(list_worktrees(&repo.path).unwrap().worktrees.is_empty());
+}
+
+#[test]
+fn a_locked_worktree_already_gone_is_kept_not_reported_pruned() {
+    let repo = Repo::new();
+    let repository = locate(&repo.path).unwrap();
+    let plan = repo.create("89898989");
+    repo.git(&[
+        "worktree",
+        "lock",
+        "--reason",
+        "on a volume",
+        &plan.folder.to_string_lossy(),
+    ]);
+    fs::remove_dir_all(&plan.folder).unwrap();
+    let error = remove_worktree(&repository.common_dir, &plan.folder).unwrap_err();
+    assert!(error.contains("locked"), "{error}");
+    assert_eq!(list_worktrees(&repo.path).unwrap().worktrees.len(), 1);
+}
+
+#[test]
+fn a_registered_worktree_replaced_by_a_link_is_not_its_target() {
+    let repo = Repo::new();
+    let repository = locate(&repo.path).unwrap();
+    let plan = repo.create("9a9a9a9a");
+    let elsewhere = repo.path.parent().unwrap().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::rename(&plan.folder, repo.path.parent().unwrap().join("moved")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &plan.folder).unwrap();
+    let listed = list_worktrees(&repo.path).unwrap();
+    assert_eq!(
+        listed.worktrees[0].path, plan.folder,
+        "the link, not its target"
+    );
+    assert!(verify_worktree(&repository.common_dir, &plan.folder).is_err());
+    assert!(verify_worktree(&repository.common_dir, &elsewhere).is_err());
 }
 
 #[test]

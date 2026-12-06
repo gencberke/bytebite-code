@@ -26,6 +26,9 @@ const PROBE_LIMIT: Duration = Duration::from_secs(5);
 const REMOVE_LIMIT: Duration = Duration::from_secs(120);
 /// How long Git has to exit once asked to stop.
 const STOP_GRACE: Duration = Duration::from_secs(10);
+/// How long Git's output readers may run on after Git exits; a helper that
+/// keeps a pipe open cannot hold the caller.
+const READER_JOIN: Duration = Duration::from_secs(1);
 /// The branch prefix of a new worktree, after T3 Code's temporary `t3/<hex>`.
 pub const WORKTREE_BRANCH_PREFIX: &str = "bytebite";
 const OUTPUT_BYTES: usize = 4 * 1024 * 1024;
@@ -112,6 +115,18 @@ pub enum Discard {
     Cleaned,
     /// Something differs from what the launch reserved; it was left alone.
     Left(String),
+}
+
+/// Why a worktree was not created, and what of it may exist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CreateFailure {
+    pub message: String,
+    /// This launch's `git worktree add -b` created the branch, so cleanup
+    /// may delete it. A branch that existed before is never this launch's.
+    pub branch_created: bool,
+    /// Git did not exit when asked to stop; nothing may be cleaned up while
+    /// it can still write.
+    pub git_running: bool,
 }
 
 /// The new branch's name: `bytebite/<token>`, or `bytebite-<token>` when a
@@ -271,10 +286,37 @@ pub fn create_worktree(
     repository: &RepositoryLocation,
     plan: &NewWorktree,
     stop: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(), CreateFailure> {
+    let refused = |message: String| CreateFailure {
+        message,
+        branch_created: false,
+        git_running: false,
+    };
     if plan.branch.starts_with('-') {
-        return Err("The worktree branch name is not valid.".into());
+        return Err(refused("The worktree branch name is not valid.".into()));
     }
+    // An existing branch or folder is never taken over, so whatever exists
+    // after Git ran is this launch's own.
+    if branch_tip(&repository.common_dir, &plan.branch)
+        .map_err(refused)?
+        .is_some()
+    {
+        return Err(refused(format!("Branch {} already exists.", plan.branch)));
+    }
+    if std::fs::symlink_metadata(&plan.folder).is_ok() {
+        return Err(refused(format!(
+            "{} already exists.",
+            plan.folder.display()
+        )));
+    }
+    let created = |message: String| CreateFailure {
+        branch_created: matches!(
+            branch_tip(&repository.common_dir, &plan.branch),
+            Ok(Some(_))
+        ),
+        message,
+        git_running: false,
+    };
     let folder = plan.folder.to_string_lossy();
     let mut command = git(None, Some(&repository.common_dir));
     command.args([
@@ -287,16 +329,28 @@ pub fn create_worktree(
         &folder,
         &plan.base_commit,
     ]);
-    let output = supervised(command, Some(stop), None)?;
+    let output = match supervised(command, Some(stop), None) {
+        Ok(output) => output,
+        Err(Unfinished::Running(message)) => {
+            return Err(CreateFailure {
+                message,
+                branch_created: false,
+                git_running: true,
+            });
+        }
+        Err(Unfinished::Failed(message)) => return Err(created(message)),
+    };
     if output.stopped {
-        return Err("Creating the worktree was stopped.".into());
+        return Err(created("Creating the worktree was stopped.".into()));
     }
     if !output.status.success() {
-        return Err(message(&output.stderr));
+        return Err(created(message(&output.stderr)));
     }
-    let created = verify_worktree(&repository.common_dir, &plan.folder)?;
-    if created.branch.as_deref() != Some(plan.branch.as_str()) || created.head != plan.base_commit {
-        return Err("Git created a different worktree than was reserved.".into());
+    let made = verify_worktree(&repository.common_dir, &plan.folder).map_err(created)?;
+    if made.branch.as_deref() != Some(plan.branch.as_str()) || made.head != plan.base_commit {
+        return Err(created(
+            "Git created a different worktree than was reserved.".into(),
+        ));
     }
     Ok(())
 }
@@ -305,7 +359,16 @@ pub fn create_worktree(
 /// reserved: the folder registered as a worktree of this repository on the
 /// reserved branch, and the branch still at the base commit. Anything else
 /// is left alone and named.
-pub fn discard_created_worktree(repository: &RepositoryLocation, plan: &NewWorktree) -> Discard {
+pub fn discard_created_worktree(
+    repository: &RepositoryLocation,
+    plan: &NewWorktree,
+    branch_created: bool,
+) -> Discard {
+    // `worktree add -b` makes the branch first; without it, neither the branch
+    // nor a worktree on it is this launch's.
+    if !branch_created {
+        return Discard::Cleaned;
+    }
     let registered = match registered(&repository.common_dir) {
         Ok(registered) => registered,
         Err(error) => return Discard::Left(error),
@@ -319,9 +382,12 @@ pub fn discard_created_worktree(repository: &RepositoryLocation, plan: &NewWorkt
                 "{} is not the worktree this launch created; it was left as it is.",
                 plan.folder.display()
             ));
-        } else if let Err(error) =
-            remove_registered(&repository.common_dir, &plan.folder, entry.worktree.missing)
-        {
+        } else if let Err(error) = remove_registered(
+            &repository.common_dir,
+            &plan.folder,
+            entry.worktree.missing,
+            entry.worktree.locked,
+        ) {
             return Discard::Left(error);
         }
     } else if std::fs::symlink_metadata(&plan.folder).is_ok() {
@@ -411,6 +477,10 @@ pub fn worktree_dirt(path: &Path) -> Result<WorktreeDirt, String> {
     if !output.status.success() {
         return Err(message(&output.stderr));
     }
+    // A cut list would undercount what removal deletes.
+    if output.incomplete {
+        return Err("There are too many changed files to count.".into());
+    }
     let mut dirt = WorktreeDirt::default();
     let mut fields = output
         .stdout
@@ -444,16 +514,36 @@ pub fn remove_worktree(common_dir: &Path, path: &Path) -> Result<Removal, String
     if entry.0 == 0 || entry.1.bare {
         return Err("The repository's main checkout is never removed.".into());
     }
-    remove_registered(common_dir, path, entry.1.worktree.missing)
+    remove_registered(
+        common_dir,
+        path,
+        entry.1.worktree.missing,
+        entry.1.worktree.locked,
+    )
 }
 
-fn remove_registered(common_dir: &Path, path: &Path, missing: bool) -> Result<Removal, String> {
+fn remove_registered(
+    common_dir: &Path,
+    path: &Path,
+    missing: bool,
+    locked: bool,
+) -> Result<Removal, String> {
     if missing && std::fs::symlink_metadata(path).is_err() {
+        // `git worktree prune` skips a locked worktree and still succeeds.
+        if locked {
+            return Err(format!("{} is locked in Git; it was kept.", path.display()));
+        }
         let output = probe(None, Some(common_dir), &["worktree", "prune"])?;
-        return if output.status.success() {
-            Ok(Removal::Pruned)
+        if !output.status.success() {
+            return Err(message(&output.stderr));
+        }
+        return if registered(common_dir)?
+            .iter()
+            .any(|entry| entry.path == path)
+        {
+            Err(format!("Git kept its record of {}.", path.display()))
         } else {
-            Err(message(&output.stderr))
+            Ok(Removal::Pruned)
         };
     }
     plain_directory(path)
@@ -471,7 +561,7 @@ fn remove_registered(common_dir: &Path, path: &Path, missing: bool) -> Result<Re
         "--",
         &target,
     ]);
-    let output = supervised(command, None, Some(REMOVE_LIMIT))?;
+    let output = supervised(command, None, Some(REMOVE_LIMIT)).map_err(Unfinished::message)?;
     if output.stopped {
         return Err(format!(
             "Git did not finish removing the worktree in {} minutes and was stopped.",
@@ -501,6 +591,9 @@ fn registered(common_dir: &Path) -> Result<Vec<Registered>, String> {
     if !output.status.success() {
         return Err(message(&output.stderr));
     }
+    if output.incomplete {
+        return Err("Git listed more worktrees than could be read.".into());
+    }
     let mut entries = Vec::new();
     let mut current: Option<Registered> = None;
     for field in output.stdout.split(|byte| *byte == 0) {
@@ -511,8 +604,7 @@ fn registered(common_dir: &Path) -> Result<Vec<Registered>, String> {
         let text = String::from_utf8_lossy(field);
         if let Some(path) = text.strip_prefix("worktree ") {
             entries.extend(current.take());
-            let path = PathBuf::from(path);
-            let path = path.canonicalize().unwrap_or(path);
+            let path = registered_path(PathBuf::from(path));
             current = Some(Registered {
                 worktree: LinkedWorktree {
                     path: path.clone(),
@@ -550,6 +642,19 @@ fn registered(common_dir: &Path) -> Result<Vec<Registered>, String> {
         }
     }
     Ok(entries)
+}
+
+/// A registered folder with its parent resolved, its own name kept: a
+/// worktree folder replaced by a link stays a link, which is refused, never
+/// its target.
+fn registered_path(path: PathBuf) -> PathBuf {
+    match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => parent
+            .canonicalize()
+            .map(|parent| parent.join(name))
+            .unwrap_or(path),
+        _ => path,
+    }
 }
 
 fn branch_tip(common_dir: &Path, branch: &str) -> Result<Option<String>, String> {
@@ -610,6 +715,25 @@ struct Supervised {
     stderr: Vec<u8>,
     stdout: Vec<u8>,
     stopped: bool,
+    /// Output passed the cap or a reader outlived Git; it must not be parsed
+    /// as a whole.
+    incomplete: bool,
+}
+
+/// Why Git's run has no full result.
+enum Unfinished {
+    /// Git could not be started or waited for.
+    Failed(String),
+    /// Git did not exit after SIGTERM; it may still be writing.
+    Running(String),
+}
+
+impl Unfinished {
+    fn message(self) -> String {
+        match self {
+            Self::Failed(message) | Self::Running(message) => message,
+        }
+    }
 }
 
 fn probe(
@@ -619,7 +743,7 @@ fn probe(
 ) -> Result<Supervised, String> {
     let mut command = git(directory, git_dir);
     command.args(args);
-    let output = supervised(command, None, Some(PROBE_LIMIT))?;
+    let output = supervised(command, None, Some(PROBE_LIMIT)).map_err(Unfinished::message)?;
     if output.stopped {
         return Err("Git did not answer in time.".into());
     }
@@ -633,14 +757,25 @@ fn supervised(
     mut command: Command,
     stop: Option<&AtomicBool>,
     limit: Option<Duration>,
-) -> Result<Supervised, String> {
+) -> Result<Supervised, Unfinished> {
+    let asked = || stop.is_some_and(|stop| stop.load(Ordering::Acquire));
+    // A launch stopped before Git started never starts it.
+    if asked() {
+        return Ok(Supervised {
+            status: std::os::unix::process::ExitStatusExt::from_raw(0),
+            stderr: Vec::new(),
+            stdout: Vec::new(),
+            stopped: true,
+            incomplete: false,
+        });
+    }
     let mut child = command
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("Could not run Git: {error}"))?;
+        .map_err(|error| Unfinished::Failed(format!("Could not run Git: {error}")))?;
     let group = child.id() as libc::pid_t;
     let stdout = capture(child.stdout.take());
     let stderr = capture(child.stderr.take());
@@ -651,41 +786,65 @@ fn supervised(
     let deadline = limit.map(|limit| Instant::now() + limit);
     let mut stopped = false;
     let status = loop {
-        match exited.recv_timeout(Duration::from_millis(50)) {
-            Ok(status) => break status,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err("Could not wait for Git.".into());
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-        }
-        let asked = stop.is_some_and(|stop| stop.load(Ordering::Acquire));
         let late = deadline.is_some_and(|deadline| Instant::now() >= deadline);
-        if !stopped && (asked || late) {
+        if !stopped && (asked() || late) {
             // SAFETY: spawn made Git the leader of this fresh process group,
             // which never holds the caller. Git is not reaped before it exits.
             unsafe { libc::kill(-group, libc::SIGTERM) };
             stopped = true;
             match exited.recv_timeout(STOP_GRACE) {
                 Ok(status) => break status,
-                Err(_) => return Err("Git did not stop when asked; its state is unknown.".into()),
+                Err(_) => {
+                    return Err(Unfinished::Running(
+                        "Git did not stop when asked; its state is unknown.".into(),
+                    ));
+                }
             }
         }
+        match exited.recv_timeout(Duration::from_millis(50)) {
+            Ok(status) => break status,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(Unfinished::Failed("Could not wait for Git.".into()));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
     }
-    .map_err(|error| format!("Could not wait for Git: {error}"))?;
+    .map_err(|error| Unfinished::Failed(format!("Could not wait for Git: {error}")))?;
+    let until = Instant::now() + READER_JOIN;
+    let (stdout, stdout_incomplete) = collect(stdout, until);
+    let (stderr, stderr_incomplete) = collect(stderr, until);
     Ok(Supervised {
         status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
+        stdout,
+        stderr,
         stopped,
+        incomplete: stdout_incomplete || stderr_incomplete,
     })
 }
 
-fn capture(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
+type Captured = (thread::JoinHandle<Vec<u8>>, Arc<AtomicBool>);
+
+fn capture(pipe: Option<impl Read + Send + 'static>) -> Captured {
     let exceeded = Arc::new(AtomicBool::new(false));
-    thread::spawn(move || {
-        pipe.map(|pipe| crate::git_read::drain(pipe, OUTPUT_BYTES, exceeded).unwrap_or_default())
+    let flag = exceeded.clone();
+    let reader = thread::spawn(move || {
+        pipe.map(|pipe| crate::git_read::drain(pipe, OUTPUT_BYTES, flag).unwrap_or_default())
             .unwrap_or_default()
-    })
+    });
+    (reader, exceeded)
+}
+
+/// A reader's bytes, and whether they are incomplete: over the cap, or still
+/// open at `until` (then left to finish on its own).
+fn collect((reader, exceeded): Captured, until: Instant) -> (Vec<u8>, bool) {
+    while !reader.is_finished() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(5));
+    }
+    if !reader.is_finished() {
+        return (Vec::new(), true);
+    }
+    let bytes = reader.join().unwrap_or_default();
+    (bytes, exceeded.load(Ordering::Acquire))
 }
 
 fn message(stderr: &[u8]) -> String {
