@@ -15,7 +15,7 @@ import { AppearanceSettings, SessionViewSettings } from '@/components/settings/s
 import type { SettingsPageId } from '@/components/settings/settings-view'
 import { ActionErrorNotice } from '@/components/session-timeline/state-notices'
 import { providerEntry } from './provider-mapping'
-import { applicationSettingsView, titleChoiceId } from './settings-mapping'
+import { applicationSettingsView, notificationSettingsView, titleChoiceId } from './settings-mapping'
 import { appearanceSettingsValue, appearanceFromSettings } from './appearance-mapping'
 import { useAppearance } from './use-appearance'
 import { useProviders } from './use-providers'
@@ -30,6 +30,9 @@ import type { InactivityArchiveSource, SessionArchiveSource } from '@/app-source
 import { ArchivedSessionsGroup, AutomaticArchiveGroup } from '@/components/settings/session-archive-settings'
 import { automaticArchiveFailed } from '@/components/settings/session-archive-wording'
 import { archivedSessionsView } from './session-archive-mapping'
+import type { NotificationSettingsSource } from '@/app-source/notifications-source'
+import { NotificationSettings } from '@/components/settings/notification-settings'
+import { notificationSaveFailed } from '@/components/settings/notification-settings-wording'
 
 function useSettingsPart<State>(
   source: { read(): State; subscribe(listener: () => void): () => void } | undefined
@@ -56,6 +59,33 @@ function SettingsAutomaticArchive({
         void controller.workAction(async () => {
           const receipt = await source.choose(next)
           return receipt.accepted ? receipt : { ...receipt, error: automaticArchiveFailed(receipt.error) }
+        })
+      }
+    />
+  )
+}
+
+/** Notifications: a refused save shows the saved preferences again and says why where the user is. */
+function SettingsNotifications({
+  controller,
+  source
+}: {
+  controller: SessionController
+  source: NotificationSettingsSource
+}) {
+  const state = useSettingsPart(source)
+  if (!state) return null
+  return (
+    <NotificationSettings
+      view={notificationSettingsView(state)}
+      onOpen={source.refreshPermission}
+      onValueChange={(next) =>
+        void controller.workAction(async () => {
+          const receipt =
+            next.enabled !== state.preferences.enabled
+              ? await source.setEnabled(next.enabled)
+              : await source.setCategories({ workCompletes: next.workCompletes, inputNeeded: next.inputNeeded })
+          return receipt.accepted ? receipt : { ...receipt, error: notificationSaveFailed(receipt.error) }
         })
       }
     />
@@ -231,6 +261,7 @@ export function SettingsScreen({
     ...(settings ? (['general'] as const) : []),
     ...(appearance ? (['appearance'] as const) : []),
     ...(settings ? (['session-view'] as const) : []),
+    ...(controller.source.notifications ? (['notifications'] as const) : []),
     'providers',
     ...(controller.source.usageHistory ? (['usage'] as const) : [])
   ]
@@ -305,6 +336,9 @@ export function SettingsScreen({
             detail={settingsState.draft.detail}
             onDetailChange={(detail) => settings.update({ detail })}
           />
+        ) : null}
+        {shown === 'notifications' && controller.source.notifications ? (
+          <SettingsNotifications controller={controller} source={controller.source.notifications} />
         ) : null}
         {shown === 'providers' ? (
           <SettingsProviders

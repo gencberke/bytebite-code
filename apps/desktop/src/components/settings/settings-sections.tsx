@@ -1,11 +1,9 @@
 import type { DetailLevel, TimelineDetail } from '@/components/session-timeline/timeline-detail'
-import { Switch } from '@/components/ui/switch'
 import { shortcutLabel } from '@/lib/shortcuts'
 import { SettingsChoice, SettingsGroup, SettingsRow } from './settings-rows'
 import type { ChoiceView } from './settings-view'
 
 export type SidebarViewSetting = 'projects' | 'activity'
-
 
 const sidebarViewChoices: ChoiceView<SidebarViewSetting>[] = [
   { value: 'projects', label: 'Projects' },
@@ -245,49 +243,6 @@ export function SessionViewSettings({
           value={detail.commandOutput}
           choices={openChoices}
           onValueChange={(commandOutput) => onDetailChange({ ...detail, commandOutput })}
-        />
-      </SettingsRow>
-    </SettingsGroup>
-  )
-}
-
-export type NotificationSettingsValue = { enabled: boolean; workCompletes: boolean; inputNeeded: boolean }
-
-/** R6: desktop notifications while ByteBite Code is in the background. */
-export function NotificationSettings({
-  value,
-  onValueChange
-}: {
-  value: NotificationSettingsValue
-  onValueChange: (value: NotificationSettingsValue) => void
-}) {
-  return (
-    <SettingsGroup title="Desktop notifications" description="Shown only while ByteBite Code is in the background.">
-      <SettingsRow label="Notifications">
-        <Switch
-          aria-label="Notifications"
-          checked={value.enabled}
-          onCheckedChange={(enabled) => onValueChange({ ...value, enabled })}
-        />
-      </SettingsRow>
-      <SettingsRow label="Work completes" description="A turn finishes or fails." disabled={!value.enabled}>
-        <Switch
-          aria-label="Work completes"
-          checked={value.workCompletes}
-          disabled={!value.enabled}
-          onCheckedChange={(workCompletes) => onValueChange({ ...value, workCompletes })}
-        />
-      </SettingsRow>
-      <SettingsRow
-        label="Input is needed"
-        description="An agent asks for approval or an answer."
-        disabled={!value.enabled}
-      >
-        <Switch
-          aria-label="Input is needed"
-          checked={value.inputNeeded}
-          disabled={!value.enabled}
-          onCheckedChange={(inputNeeded) => onValueChange({ ...value, inputNeeded })}
         />
       </SettingsRow>
     </SettingsGroup>

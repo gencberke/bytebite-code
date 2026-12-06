@@ -221,7 +221,7 @@ export const DOMAINS = [
       'Native notifications while the app is in the background: the gate over Session changes, the Notifications page, permission, the Dock badge and opening a clicked Session.',
     tags: ['sessions', 'settings'],
     appTests: ['tests/app/session-notifications.test.mjs'],
-    componentTests: [],
+    componentTests: ['apps/desktop/tests/notification-settings.test.tsx'],
     toolingTests: [],
     engineSuites: [],
     nativeCases: [],

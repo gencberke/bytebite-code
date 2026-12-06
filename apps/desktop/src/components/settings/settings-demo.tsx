@@ -5,13 +5,9 @@ import { useState } from 'react'
 import { SettingsPage } from './settings-page'
 import { UsagePage } from '@/components/usage/usage-page'
 import { readyPanel, sampleLimits } from '@/components/usage/usage-samples'
-import {
-  AppearanceSettings,
-  NotificationSettings,
-  type AppearanceSettingsValue,
-  type NotificationSettingsValue,
-  SessionViewSettings
-} from './settings-sections'
+import { AppearanceSettings, type AppearanceSettingsValue, SessionViewSettings } from './settings-sections'
+import { NotificationSettings } from './notification-settings'
+import type { NotificationSettingsValue } from './notification-settings-view'
 import type { SettingsPageId } from './settings-view'
 
 /** General and Providers have their own fixtures on the connected composites; this demo shows the rest. */
@@ -41,7 +37,7 @@ export function SettingsDemo({ pageId: initialPage = 'appearance' }: { pageId?: 
       {pageId === 'appearance' ? <AppearanceSettings value={appearance} onValueChange={setAppearance} /> : null}
       {pageId === 'session-view' ? <SessionViewSettings detail={detail} onDetailChange={setDetail} /> : null}
       {pageId === 'notifications' ? (
-        <NotificationSettings value={notifications} onValueChange={setNotifications} />
+        <NotificationSettings view={{ value: notifications }} onValueChange={setNotifications} />
       ) : null}
       {pageId === 'usage' ? (
         <UsagePage

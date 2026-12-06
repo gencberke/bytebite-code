@@ -1,6 +1,8 @@
 import type { SettingsState, TitleModelSelection } from '@/app-source/settings-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { SidebarPreferences } from '@/app-source/sidebar-preferences-source'
+import type { NotificationSettingsState } from '@/app-source/notifications-source'
+import type { NotificationSettingsView } from '@/components/settings/notification-settings-view'
 import type { ApplicationSettingsView, DefaultPermissionView } from '@/components/settings/application-settings-view'
 import {
   permissionModesLine,
@@ -111,5 +113,15 @@ export function applicationSettingsView(
         : load?.status === 'error'
           ? { status: 'read-error', error: load.error }
           : { status: settings.status, error: settings.error ?? undefined }
+  }
+}
+
+/** The Notifications page from the saved preferences and macOS's permission. */
+export function notificationSettingsView(state: NotificationSettingsState): NotificationSettingsView {
+  const { permission } = state
+  return {
+    value: state.preferences,
+    block: permission === 'denied' || permission === 'unavailable' ? permission : undefined,
+    asking: state.asking
   }
 }
