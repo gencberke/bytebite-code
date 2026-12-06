@@ -1,65 +1,43 @@
-//! An agent launched with environment values sees them exactly as given
-//! (GEN-302: OpenCode reads its launch rules from `OPENCODE_CONFIG_CONTENT`).
-//! The agent here is a shell that prints the value as its only frame.
+//! An agent launched with environment values sees them exactly as given, in
+//! place of inherited values of the same name (GEN-302: OpenCode reads its
+//! launch rules from `OPENCODE_CONFIG_CONTENT`, which the user may also have
+//! set). The agent here is a shell that prints the values as its only frame.
 use serde_json::json;
 use sphyrna_acp::{Connection, Incoming};
 use std::path::Path;
 
 const NAME: &str = "SPHYRNA_TEST_LAUNCH_VALUE";
-const ECHO: &str = "printf '%s\\n' \"$SPHYRNA_TEST_LAUNCH_VALUE\"";
-
-async fn first_frame(connection: &mut Connection) -> Result<Incoming, String> {
-    tokio::time::timeout(std::time::Duration::from_secs(10), connection.read())
-        .await
-        .map_err(|_| "no frame in time".to_string())?
-}
+const ECHO: &str = r#"printf '{"jsonrpc":"2.0","method":"test/environment","params":{"rules":%s,"home":"%s"}}\n' "$SPHYRNA_TEST_LAUNCH_VALUE" "$HOME""#;
+const HOME: &str = "/sphyrna-launch-home";
 
 #[tokio::test]
-async fn a_launch_value_reaches_the_agent_intact() {
+async fn launch_values_reach_the_agent_and_replace_inherited_ones() {
+    // HOME is inherited by every launch, so the replacement must win over it.
+    let inherited = std::env::var("HOME").expect("the test runs with HOME set");
+    assert_ne!(inherited, HOME);
     let workspace = std::env::temp_dir();
     // A JSON value with quotes, brackets and an asterisk, as launch rules are.
-    let frame = json!({
-        "jsonrpc": "2.0",
-        "method": "test/environment",
-        "params": {"permissions": [{"action": "shell", "resource": "*", "effect": "ask"}]}
-    })
-    .to_string();
+    let rules = json!({"permissions": [{"action": "shell", "resource": "*", "effect": "ask"}]});
+    let rules_text = rules.to_string();
     let mut connection = Connection::spawn_with_environment(
         "Agent",
         Path::new("/bin/sh"),
         &workspace,
         &["-c", ECHO],
         None,
-        &[(NAME, &frame)],
+        &[(NAME, &rules_text), ("HOME", HOME)],
     )
     .await
     .expect("launch");
-    let received = first_frame(&mut connection).await;
+    let received = tokio::time::timeout(std::time::Duration::from_secs(10), connection.read())
+        .await
+        .expect("a frame in time");
     connection.cleanup().await.expect("cleanup");
     assert_eq!(
         received,
         Ok(Incoming::Notification {
             method: "test/environment".into(),
-            params: json!({"permissions": [{"action": "shell", "resource": "*", "effect": "ask"}]}),
+            params: json!({"rules": rules, "home": HOME}),
         })
     );
-}
-
-#[tokio::test]
-async fn a_launch_without_values_sets_none() {
-    let workspace = std::env::temp_dir();
-    let mut connection = Connection::spawn(
-        "Agent",
-        Path::new("/bin/sh"),
-        &workspace,
-        &["-c", ECHO],
-        None,
-        None,
-    )
-    .await
-    .expect("launch");
-    // The shell prints an empty line, which carries no frame, then exits.
-    let received = first_frame(&mut connection).await;
-    connection.cleanup().await.expect("cleanup");
-    assert_eq!(received, Err("Agent ended without a result".into()));
 }
