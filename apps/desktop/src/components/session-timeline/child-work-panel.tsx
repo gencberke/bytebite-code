@@ -3,16 +3,9 @@ import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { RowButton } from '@/components/ui/row-button'
-import { cn } from '@/lib/class-names'
-import { ChildWorkDetails, ChildWorkMark } from './child-work-row'
+import { ChildWorkDetails, ChildWorkMark, ChildWorkStateIndicator } from './child-work-row'
 import type { ChildWorkView } from './child-work-view'
-import {
-  childWorkSettled,
-  childWorkShowsElapsed,
-  childWorkStateLabel,
-  childWorkVisualState,
-  childWorkWording
-} from './child-work-wording'
+import { childWorkSettled, childWorkShowsElapsed, childWorkWording } from './child-work-wording'
 
 export type SubagentListEntry = {
   child: ChildWorkView
@@ -32,46 +25,17 @@ function SubagentListRow({
   onOpen: () => void
 }) {
   const { child } = entry
-  const visual = childWorkVisualState(child.state)
-  const active = visual === 'running' || visual === 'waiting'
-  const subtitle =
-    visual === 'running'
-      ? child.stop === 'sent'
-        ? 'Stopping'
-        : child.stop === 'unconfirmed'
-          ? 'Stop not confirmed'
-          : 'Working'
-      : visual === 'waiting'
-        ? child.waitingFor === 'answer'
-          ? 'Awaiting answer'
-          : 'Awaiting approval'
-        : visual === 'failed'
-          ? 'Failed'
-          : undefined
   return (
     <RowButton
       onClick={onOpen}
-      className="flex w-full items-start gap-2 rounded-md px-2 py-2 text-left"
+      className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left"
     >
-      <ChildWorkMark state={visual} providerMark={entry.providerMark} className="mt-0.5 text-muted-foreground" />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="min-w-0 truncate text-sm text-foreground">{child.title}</span>
-        {subtitle ? (
-          <span
-            className={cn(
-              'text-xs',
-              visual === 'waiting' && 'text-agent-question-text',
-              visual === 'failed' && 'text-destructive',
-              active && visual !== 'waiting' && 'text-muted-foreground'
-            )}
-          >
-            {subtitle}
-          </span>
-        ) : null}
+      <ChildWorkMark providerMark={entry.providerMark} className="text-muted-foreground" />
+      <span className="min-w-0 flex-1 truncate text-sm text-foreground">{child.title}</span>
+      <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
+        <ChildWorkStateIndicator child={child} />
+        {child.elapsedLabel && childWorkShowsElapsed(child.state) ? <span>{child.elapsedLabel}</span> : null}
       </span>
-      {child.elapsedLabel && childWorkShowsElapsed(child.state) ? (
-        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{child.elapsedLabel}</span>
-      ) : null}
     </RowButton>
   )
 }
@@ -163,7 +127,6 @@ export function ChildWorkPanel({
   /** Return to the `Active` / `Done` list inside the `Subagents` tab. */
   onBack?: () => void
 }) {
-  const visual = childWorkVisualState(child.state)
   const live = !childWorkSettled(child.state)
   const canStop = Boolean(onStop && live && child.stop !== 'sent')
   return (
@@ -181,25 +144,16 @@ export function ChildWorkPanel({
               <ArrowLeftIcon />
             </IconButton>
           ) : null}
-          <ChildWorkMark state={visual} providerMark={providerMark} className="text-muted-foreground" />
+          <ChildWorkMark providerMark={providerMark} className="text-muted-foreground" />
           <h3 className="min-w-0 truncate text-sm font-medium text-foreground">{child.title}</h3>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          <ChildWorkStateIndicator child={child} />
           {child.usageLabel ? (
             <span className="truncate text-xs text-muted-foreground tabular-nums">{child.usageLabel}</span>
-          ) : (
-            <span
-              className={cn(
-                'text-xs tabular-nums',
-                visual === 'waiting' && 'text-agent-question-text',
-                visual === 'failed' && 'text-destructive',
-                visual !== 'waiting' && visual !== 'failed' && 'text-muted-foreground'
-              )}
-            >
-              {childWorkStateLabel(child)}
-              {child.elapsedLabel && childWorkShowsElapsed(child.state) ? ` · ${child.elapsedLabel}` : ''}
-            </span>
-          )}
+          ) : child.elapsedLabel && childWorkShowsElapsed(child.state) ? (
+            <span className="text-xs text-muted-foreground tabular-nums">{child.elapsedLabel}</span>
+          ) : null}
           {onOpenSession ? (
             <Button variant="outline" size="xs" onClick={onOpenSession}>
               <ArrowCurvedRightIcon aria-hidden="true" className="size-3.5" />

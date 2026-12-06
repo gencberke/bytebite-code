@@ -28,56 +28,67 @@ import { useFold } from './timeline-detail'
 const nestedClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
 
 /**
- * The unified subagent mark (GEN-308): uses the provider's monochrome harness icon directly
- * (falling back to RobotIcon when no provider mark is supplied), paired with the status
- * indicator beside it — stationary dashed WorkingRing while running (low-power, GEN-264),
- * orange dot when waiting, red dot on failure, and quiet when done.
+ * The leading subagent icon (GEN-308): the provider's monochrome harness icon directly
+ * (falling back to RobotIcon when no provider mark applies, such as a group header).
  */
 export function ChildWorkMark({
-  state,
   providerMark,
   className
 }: {
-  state: ChildWorkVisualState
+  state?: ChildWorkVisualState
   /** The provider's monochrome harness icon (OpenAI / Claude / Antigravity). */
   providerMark?: ReactNode
   className?: string
 }) {
   return (
-    <span
-      data-slot="child-work-mark"
-      data-state={state}
-      className={cn('inline-flex shrink-0 items-center gap-1.5', className)}
-    >
+    <span data-slot="child-work-mark" className={cn('inline-flex shrink-0 items-center', className)}>
       {providerMark ?? <RobotIcon aria-hidden="true" className="size-3.5 shrink-0" />}
-      {state === 'running' ? <WorkingRing className="size-3 text-agent-working" /> : null}
-      {state === 'waiting' ? (
-        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-agent-question" />
-      ) : null}
-      {state === 'failed' ? (
-        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-destructive" />
-      ) : null}
     </span>
   )
 }
 
 /**
- * Quiet meta at the row's end: the state word (4 states: running, awaiting approval/answer,
- * done, failed), then elapsed duration when meaningful.
+ * Icon-only state indicator placed on the trailing side of a subagent row (GEN-308), replacing
+ * inline state text ("running", "done", "failed"): stationary dashed WorkingRing while running,
+ * orange dot when waiting, red dot on failure, and quiet when done. Screen readers still read
+ * the exact state label via sr-only.
+ */
+export function ChildWorkStateIndicator({
+  child,
+  className
+}: {
+  child: Pick<ChildWorkView, 'state' | 'waitingFor' | 'background' | 'stop'>
+  className?: string
+}) {
+  const visual = childWorkVisualState(child.state)
+  const label = childWorkStateLabel(child)
+  return (
+    <span
+      data-slot="child-work-state"
+      data-state={visual}
+      title={label}
+      className={cn('inline-flex shrink-0 items-center', className)}
+    >
+      {visual === 'running' ? <WorkingRing className="size-3 text-agent-working" /> : null}
+      {visual === 'waiting' ? (
+        <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full bg-agent-question', !child.stop && 'pulse-once')} />
+      ) : null}
+      {visual === 'failed' ? (
+        <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-destructive" />
+      ) : null}
+      <span className="sr-only">{label}</span>
+    </span>
+  )
+}
+
+/**
+ * Quiet meta at the row's end: the icon-only state indicator (replacing inline state text),
+ * then elapsed duration when meaningful.
  */
 export function ChildWorkMeta({ child, className }: { child: ChildWorkView; className?: string }) {
-  const visual = childWorkVisualState(child.state)
   return (
     <span className={cn('flex shrink-0 items-center gap-2 text-xs tabular-nums', className)}>
-      <span
-        data-slot="child-work-state"
-        className={cn(
-          visual === 'waiting' && !child.stop && 'text-agent-question-text pulse-once',
-          visual === 'failed' && 'text-destructive'
-        )}
-      >
-        {childWorkStateLabel(child)}
-      </span>
+      <ChildWorkStateIndicator child={child} />
       {child.elapsedLabel && childWorkShowsElapsed(child.state) ? <span>{child.elapsedLabel}</span> : null}
     </span>
   )

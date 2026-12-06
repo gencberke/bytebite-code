@@ -248,11 +248,13 @@ governs appearance; the owner settled the flow on 2026-12-06:
   outcome not reported, or `unknown` after a restart) group visually under muted
   `done` on the row and are explained in the right side-panel detail.
 - **Unified icon language:** Each subagent uses its provider's monochrome
-  harness mark (`ProviderMark`) directly across every state (falling back to
+  harness mark (`ProviderMark`) directly on the leading side (falling back to
   `RobotIcon` only where no provider mark applies, such as a mixed group
-  header). Status sits beside the icon and in text: the stationary dashed
-  `WorkingRing` while running (low-power, no spinning animation), an orange dot
-  while waiting, a red dot on failure, and quiet when done.
+  header). Inline state text ("running", "done", "failed") is replaced by the
+  icon-only state indicator on the trailing side beside the duration: the
+  stationary dashed `WorkingRing` while running (low-power, no spinning
+  animation), an orange dot while waiting, a red dot on failure, and quiet when
+  done (exact state label stays available to assistive technology).
 
 ## Differences from the reference
 
