@@ -64,3 +64,19 @@ test('rejects build dependencies across boundaries while allowing dev dependenci
     'sphyrna-codex -> sphyrna-queue'
   ])
 })
+
+test('keeps the agent endpoint and the engine apart in both directions', () => {
+  const metadata = workspace(['sphyrna-agent-endpoint', 'sphyrna-contracts'])
+  dependency(metadata, 'sphyrna-agent-endpoint', 'sphyrna-contracts')
+  dependency(metadata, 'sphyrna-engine', 'sphyrna-contracts')
+  dependency(metadata, 'sphyrna-agent-endpoint', 'sphyrna-engine', { kind: 'dev' })
+  assert.deepEqual(checkRustBoundaries(metadata), [])
+  dependency(metadata, 'sphyrna-agent-endpoint', 'bridge')
+  dependency(metadata, 'bridge', 'sphyrna-codex')
+  dependency(metadata, 'sphyrna-engine', 'sphyrna-agent-endpoint')
+  dependency(metadata, 'sphyrna-agent-endpoint', 'tauri', { path: null })
+  const violations = checkRustBoundaries(metadata)
+  assert.ok(violations.includes('sphyrna-agent-endpoint -> bridge -> sphyrna-codex'), violations.join('\n'))
+  assert.ok(violations.includes('sphyrna-engine -> sphyrna-agent-endpoint'), violations.join('\n'))
+  assert.ok(violations.includes('sphyrna-agent-endpoint -> tauri'), violations.join('\n'))
+})

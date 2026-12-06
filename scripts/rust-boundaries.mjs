@@ -91,6 +91,21 @@ export function checkRustBoundaries(metadata) {
     )
   }
   for (const root of adapters) traverse(root, (name) => engineRoots.includes(name))
+  // The agent endpoint is a door into the engine that the host wires up; the
+  // two never depend on each other, and the endpoint reaches no adapter or UI.
+  const endpoint = 'sphyrna-agent-endpoint'
+  if (byName.has(endpoint)) {
+    traverse(
+      endpoint,
+      (name) =>
+        engineRoots.includes(name) ||
+        adapters.has(name) ||
+        name === 'sphyrna-desktop' ||
+        name === 'tauri' ||
+        name.startsWith('tauri-')
+    )
+  }
+  for (const root of engineRoots) traverse(root, (name) => name === endpoint)
   return violations
 }
 

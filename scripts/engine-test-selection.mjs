@@ -1,5 +1,6 @@
 export const engineTestPackages = [
   'sphyrna-engine',
+  'sphyrna-agent-endpoint',
   'sphyrna-checkpoint',
   'sphyrna-contracts',
   'sphyrna-queue',
