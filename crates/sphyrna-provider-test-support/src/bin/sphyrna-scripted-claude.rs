@@ -485,12 +485,7 @@ impl Peer {
         if !valid {
             return Err(format!("invalid response for {id}: {choice}"));
         }
-        let mut answers = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.directory.join("mcp-answers.jsonl"))
-            .map_err(|error| error.to_string())?;
-        writeln!(answers, "{response}").map_err(|error| error.to_string())?;
+        append_journal(&self.directory.join("mcp-answers.jsonl"), response)?;
         match id {
             "mcp-url" => self.request_elicitation(
                 "mcp-input",
@@ -665,21 +660,14 @@ impl Peer {
                 ));
             }
         }
-        let mut prompts = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.directory.join("prompts.jsonl"))
-            .map_err(|error| error.to_string())?;
-        writeln!(
-            prompts,
-            "{}",
-            json!({
+        append_journal(
+            &self.directory.join("prompts.jsonl"),
+            &json!({
                 "pid": std::process::id(), "uuid": frame["uuid"],
                 "session": self.session, "model": self.options.model, "effort": self.options.effort,
                 "mode": self.options.permission_mode, "disallowedTools":self.options.disallowed_tools,
-            })
-        )
-        .map_err(|error| error.to_string())?;
+            }),
+        )?;
         self.prompt_count += 1;
         self.active = true;
         self.prompt = frame["uuid"].as_str().map(str::to_owned);
@@ -1262,12 +1250,7 @@ impl Peer {
 
     fn turn_wire(&self, mut entry: Value) -> Result<(), String> {
         entry["pid"] = json!(std::process::id());
-        let mut journal = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.directory.join("turn-wire.jsonl"))
-            .map_err(|e| e.to_string())?;
-        writeln!(journal, "{entry}").map_err(|e| e.to_string())
+        append_journal(&self.directory.join("turn-wire.jsonl"), &entry)
     }
 
     fn settings_control(&mut self, id: &str, request: &Value, kind: &str) -> Result<(), String> {
@@ -1608,20 +1591,27 @@ fn title_request(directory: &Path, arguments: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Tests poll these journals while the fixture appends to them, so each entry
+/// goes out as one whole line in a single write; `writeln!` on a `File` can
+/// split a line across writes and let a reader see half of it.
+fn append_journal(path: &Path, entry: &Value) -> Result<(), String> {
+    OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut file| file.write_all(format!("{entry}\n").as_bytes()))
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args().skip(1).collect();
     if args == ["--version"] {
         if let Some(dir) = env::var_os("SPHYRNA_CLAUDE_CONTROL_DIR") {
-            let mut probes = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(PathBuf::from(dir).join("version-probes.jsonl"))
-                .map_err(|error| error.to_string())?;
             let probe = json!({
                 "workspace": env::current_dir().map_err(|error| error.to_string())?,
                 "configHome": env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)
             });
-            writeln!(probes, "{probe}").map_err(|error| error.to_string())?;
+            append_journal(&PathBuf::from(dir).join("version-probes.jsonl"), &probe)?;
         }
         println!("2.1.311 (Claude Code)");
         return Ok(());

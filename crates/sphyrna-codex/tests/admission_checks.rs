@@ -80,8 +80,10 @@ fn pid_written(path: &Path) -> bool {
     std::fs::read_to_string(path).is_ok_and(|text| text.trim().parse::<u32>().is_ok())
 }
 
+/// Alone the fixture is ready in about a second; the deadline only has to
+/// outlast a machine busy with parallel builds, which once took over 10 s.
 async fn wait(mut condition: impl FnMut() -> bool) {
-    timeout(Duration::from_secs(10), async {
+    timeout(Duration::from_secs(30), async {
         while !condition() {
             sleep(Duration::from_millis(10)).await;
         }
