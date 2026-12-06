@@ -78,7 +78,8 @@ the app's own data.
 | Transport | MCP over Streamable HTTP, `POST http://127.0.0.1:<port>/mcp`. Each request carries one JSON-RPC message and gets one JSON response (no server-sent stream, no `Mcp-Session-Id`). A notification gets `202` with no body. `GET` and `DELETE` get `405` before any credential check; Claude Code and Antigravity send a `GET` (Antigravity without the header) and carry on. It answers `initialize`, `notifications/initialized`, `ping`, `tools/list` and `tools/call`; any other method, such as `server/discover`, gets JSON-RPC "method not found", and other notifications get `202`. `initialize` echoes the client's protocol version when supported, otherwise the newest supported. |
 | Name | Providers see the server as `bytebite-code`. Claude Code names its tools `mcp__bytebite-code__<tool>`, Codex `bytebite-code.<tool>`, Antigravity `mcp_bytebite-code_<tool>`. |
 | Address | IPv4 loopback only, on a port the OS chooses when the listener binds. The address changes with every app launch and is never saved. |
-| Request checks | The `Host` header must be `127.0.0.1:<port>` and a request carrying an `Origin` header is refused with `403`, so a web page or a DNS-rebound name cannot use it; no provider sends `Origin`. Bodies over 1 MiB get `413`. Then the credential is checked (below); a missing, malformed, unknown or revoked one gets `401` with `WWW-Authenticate: Bearer error="invalid_token"` and no detail about why. |
+| Request checks | Exactly one `Host` header, `127.0.0.1:<port>`, and no `Origin` header, or `403`, so a web page or a DNS-rebound name cannot use it; no provider sends `Origin`. Then the credential, from exactly one `Authorization` header, is looked up before any of the body is read; a missing, malformed, unknown or revoked one gets `401` with `WWW-Authenticate: Bearer error="invalid_token"` and no detail about why. Only then is the body read: over 1 MiB, declared or as it arrives, gets `413`; one not sent within 10 s gets `408`. Every refusal closes its connection. |
+| Bounds | At most 32 open connections; further clients wait in the listen backlog. Each connection serves one request at a time, so this also bounds calls in flight to the engine. A connection that sends no headers within 30 s, including an idle kept-alive one, is closed. A failed accept retries after 100 ms. |
 | Start | The host binds the listener while the engine starts, before admission opens, and gives the engine its address. If binding fails, the app works without it: attachments open with no endpoint, the failure goes to the local error log, and agents have no such tools. |
 | Quit | When Quit begins, every credential is revoked, open calls are dropped and the listener closes. Shutdown already records running Turns as interrupted and takes every runtime in one step, after which no call could pass the attachment check anyway. |
 | Restart | Nothing about the endpoint survives a relaunch: owned runtimes are reaped at launch, credentials lived only in memory, and the new listener has a new port. A resumed conversation (Codex `thread/resume`, Claude `--resume`, Antigravity `session/load`) receives the new address and a new credential. |
@@ -89,8 +90,10 @@ the app's own data.
   one runtime, opened once and reused by its later Turns. The engine issues it
   where it opens the attachment (`open_attachment`), not per Turn, because a
   `RuntimeLaunch` is built for every Turn. The attachment record holds the
-  credential's registration, so it ends on every path that ends the
-  attachment: quiet release, replacement, process loss and shutdown. A
+  credential's registration and revokes it as soon as the attachment's
+  teardown begins (every caller of the runtime's close request ends the
+  attachment), not when the provider has finished closing: quiet release,
+  replacement, process loss, a protocol violation and shutdown. A
   Session cannot be deleted while it holds a runtime, so a deleted Session's
   credential is already gone.
 - **Form.** `bbc_` followed by 43 base64url characters encoding 32 bytes from
@@ -243,7 +246,8 @@ get its own credential like any new attachment.
 | Quit | Credentials revoked, open calls dropped, listener closed; the provider reports a tool error to its model if its Turn is still alive. |
 | Provider ignores or rejects the injected server | The attachment still works without the tools; the adapter records the provider's reason, scrubbed, in the local error log. The Turn is not failed for it. |
 | Internal error | `endpoint_error`, retryable; the chat goes on. |
-| Malformed JSON-RPC or oversized body | JSON-RPC parse error or `413`; the connection stays usable. |
+| Malformed JSON-RPC, oversized or stalled body | JSON-RPC parse error, `413` or `408`; a size or time refusal closes the connection. |
+| A `tools/call` with no `id` | A notification: `202` and nothing runs. |
 
 Checkable invariants:
 

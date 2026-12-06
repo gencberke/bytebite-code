@@ -105,6 +105,14 @@ Nothing here opens a window.
      as a quiet release and has no test of its own.
    - `rust-boundaries`: the endpoint and the engine never depend on each
      other, tested in the tooling suite and probed with a forbidden edge.
+   - After the Gemini Neon High review (2026-12-06): a cap of 32 connections,
+     a 10 s body read limit and a 30 s header and idle limit, the credential
+     looked up before the body is read, refusals that close the connection,
+     an accept retry delay, a `tools/call` notification that runs nothing,
+     duplicate `Host` or `Authorization` refused, the credential revoked when
+     teardown begins, the attachment check also refusing a closing
+     attachment or failed storage, and the index closed if serving fails.
+     Each has a test that fails without it.
 2. **Injection and approvals, one adapter at a time** (Codex, Claude Code,
    Antigravity). Checks per adapter with its scripted peer: the peer receives
    the server entry in the spec's shape when an attachment opens and on a cold
