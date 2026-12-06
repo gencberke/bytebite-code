@@ -263,6 +263,13 @@ impl Turn<'_> {
                 }
                 Event::Frame(Err(error)) => return Err(error),
                 Event::Frame(Ok(Incoming::Response { id, result })) if id == prompt => {
+                    // A child's request still open when the prompt ends has no one left to
+                    // answer it; it is cancelled, as Stop cancels them (Gemini round 2, 2.3).
+                    for (_, request) in self.pending.drain() {
+                        let _ = connection
+                            .respond(&request.native_id, request.cancelled())
+                            .await;
+                    }
                     return self.finish(result, stopping).map(Some);
                 }
                 // A reply to an earlier exchange; nothing waits for it.
@@ -374,8 +381,12 @@ impl Turn<'_> {
                     if let Some(tasks) = tasks_from_steps_tool(fields) {
                         self.emit_tasks(tasks);
                     }
-                } else if let Some(launched) = self.subagents.launch(id, fields, parent) {
-                    self.streams.finish(self.events);
+                } else if let Some(launched) = self.subagents.launch(id, fields, parent.clone()) {
+                    // A child's own launch, like any call of a child, leaves the parent's
+                    // streaming reply open (Gemini round 2, partial #15).
+                    if parent.is_none() {
+                        self.streams.finish(self.events);
+                    }
                     self.produced = true;
                     for event in launched {
                         let _ = self.events.send(event);

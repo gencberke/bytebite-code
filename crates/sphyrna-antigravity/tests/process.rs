@@ -1087,3 +1087,69 @@ async fn checks_read_the_version_and_catalog_without_a_conversation() {
     // An older release warns and still lists its models.
     assert!(!availability.models.is_empty());
 }
+
+/// Gemini round 2, 2.3: a child's permission request still open when the prompt ends is
+/// answered as cancelled, never left waiting; its child ends with the Turn.
+#[tokio::test]
+async fn a_childs_open_request_is_cancelled_when_the_prompt_ends() {
+    let fixture = Fixture::new("subagent-outlives");
+    let (_controls, mut events, task) = fixture.start();
+    loop {
+        if let ProviderEvent::Terminal { outcome } = next(&mut events).await {
+            assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");
+            break;
+        }
+    }
+    task.await.unwrap().unwrap();
+    let answered = || {
+        fixture
+            .received()
+            .into_iter()
+            .find(|frame| frame["id"] == "child-permission")
+    };
+    let mut answer = answered();
+    for _ in 0..100 {
+        if answer.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        answer = answered();
+    }
+    let answer = answer.expect("the child's request was answered");
+    assert_eq!(
+        answer["result"]["outcome"]["outcome"], "cancelled",
+        "{answer}"
+    );
+}
+
+/// Gemini round 2, partial #15: a child launching its own child does not split the parent's
+/// streaming reply, as no other call of a child does.
+#[tokio::test]
+async fn a_childs_own_launch_never_splits_the_parents_reply() {
+    let fixture = Fixture::new("nested-launch");
+    let (_controls, mut events, task) = fixture.start();
+    let mut replies = vec![];
+    let mut nested = None;
+    loop {
+        match next(&mut events).await {
+            ProviderEvent::ItemUpdated {
+                completed: true,
+                item_kind: ItemKind::AssistantMessage,
+                text,
+                ..
+            } => replies.push(text),
+            ProviderEvent::Subagent { event } if event.reference == "child-7:launch-2" => {
+                nested = nested.or(event.parent);
+            }
+            ProviderEvent::Terminal { .. } => break,
+            _ => {}
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert_eq!(
+        nested.as_deref(),
+        Some("launch-1"),
+        "the launch is the child's own"
+    );
+    assert_eq!(replies, ["Part one and part two."]);
+}

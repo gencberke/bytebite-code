@@ -9,7 +9,10 @@
 //! `fragmented`, `progress`, `approval`, `approval-number-id`, `command`,
 //! `question`, `question-interaction`, `stop-command`, `stop-exit-on-cancel`,
 //! `exit-without-result`, `malformed`, `oversized`, `prompt-error`, `silent` or
-//! `quota` (the first prompt ends with `refusal`, as a used-up quota does). `question` asks as
+//! `quota` (the first prompt ends with `refusal`, as a used-up quota does).
+//! `subagents` runs one child that asks for permission; `subagent-outlives` ends
+//! the prompt while that child's request is still open, and in `nested-launch`
+//! a child launches its own child while the parent's reply streams. `question` asks as
 //! Antigravity 1.5.20 does: a form elicitation when the client offered to
 //! answer forms, else as text in the chat. `question-interaction` asks through
 //! the permission method, as older runtimes are read to do. Launch scenarios: `old-protocol`,
@@ -325,6 +328,50 @@ impl Peer {
                     }
                     _ => self.violation("the child's permission was not allowed"),
                 }
+            }
+            // GEN-68: the prompt ends while a child's permission request is still open.
+            "subagent-outlives" => {
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":"launch-1","name":"invoke_subagent",
+                              "title":"Invoke subagent","kind":"other","status":"completed",
+                              "rawInput":{"Prompt":"Map the pause tests.","Role":"Researcher","TypeName":"research"}}),
+                );
+                let call = json!({"toolCallId":"child-7:run-1","title":"Running run_command","kind":"execute",
+                                  "status":"pending","name":"run_command",
+                                  "rawInput":{"CommandLine":"cargo test pause","Cwd":self.cwd}});
+                let mut announced = call.clone();
+                announced["sessionUpdate"] = json!("tool_call");
+                notify(announced);
+                send(
+                    json!({"jsonrpc":"2.0","id":"child-permission","method":"session/request_permission",
+                            "params":{"sessionId":SESSION,"toolCall":call,"options":[
+                                {"optionId":"allow","name":"Allow","kind":"allow_once"},
+                                {"optionId":"deny","name":"Deny","kind":"reject_once"}]}}),
+                );
+                notify(text("agent_message_chunk", "The researcher keeps going."));
+                self.end(id, "end_turn");
+                // The open request's answer, if any, is in the received log.
+                while let Some(frame) = self.receive() {
+                    if frame["id"] == "child-permission" {
+                        break;
+                    }
+                }
+            }
+            // GEN-68: a child launches its own child while the parent's reply streams.
+            "nested-launch" => {
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":"launch-1","name":"invoke_subagent",
+                              "title":"Invoke subagent","kind":"other","status":"completed",
+                              "rawInput":{"Prompt":"Map the pause tests.","Role":"Researcher"}}),
+                );
+                notify(text("agent_message_chunk", "Part one"));
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":"child-7:launch-2","name":"invoke_subagent",
+                              "title":"Invoke subagent","kind":"other","status":"completed",
+                              "rawInput":{"Prompt":"Check one test.","Role":"Checker"}}),
+                );
+                notify(text("agent_message_chunk", " and part two."));
+                self.end(id, "end_turn");
             }
             "approval" => self.approval(id, json!("1")),
             "approval-number-id" => self.approval(id, json!(7)),
