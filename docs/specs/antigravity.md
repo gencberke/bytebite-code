@@ -159,7 +159,7 @@ replies. The adapter drops every update that arrives before the load reply.
 | `tool_call` / `tool_call_update` with kind `edit` | File change, with the `diff` content as the change: a block without old text shows the new file's body, any other a patch between its old and new text. Line numbers count from the start of the text the agent sent |
 | `tool_call` / `tool_call_update` with kind `execute` | Command, with its output from `rawOutput` |
 | Other tool calls | Tool activity, titled from `title` |
-| `plan` | Turn tasks under [Turn progress](turn-progress.md), shown in the composer tray (D-60) |
+| `plan`, or `tool_call` / `tool_call_update` named `update_steps` | Turn tasks under [Turn progress](turn-progress.md), shown in the composer tray (D-60). `update_steps` is not shown as a tool item |
 | `usage_update {used, size}` | Latest context usage |
 | Prompt result `usage` | Turn usage. Antigravity counts in Gemini's way (read from T3 Code): cached reads are added to input and thinking to output |
 | `available_commands_update` | Slash commands for the [Slash menu](slash-menu.md) when that lands |

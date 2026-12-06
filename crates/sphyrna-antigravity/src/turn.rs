@@ -37,6 +37,8 @@ const EXIT_DRAIN: Duration = Duration::from_secs(1);
 const QUESTION_PREFIX: &str = "interaction_";
 /// The tool Antigravity asks its questions with (observed with 1.5.20).
 const QUESTION_TOOL: &str = "ask_question";
+/// The tool Antigravity updates its step checklist with (observed with 1.5.25).
+const STEPS_TOOL: &str = "update_steps";
 
 pub(crate) async fn run_turn(
     attached: &mut AttachedRuntime,
@@ -98,6 +100,8 @@ pub(crate) async fn run_turn(
         submitted: HashMap::new(),
         denied: HashSet::new(),
         question_tools: HashSet::new(),
+        steps_tools: HashSet::new(),
+        last_tasks: None,
         produced: false,
     };
     turn.read(&mut attached.connection, prompt, controls).await
@@ -120,6 +124,10 @@ struct Turn<'a> {
     denied: HashSet<String>,
     /// Tool calls that asked a question and must not appear as tool work.
     question_tools: HashSet<String>,
+    /// Tool calls that updated the model's step checklist and map to Turn tasks.
+    steps_tools: HashSet<String>,
+    /// Most recent task list published for this Turn, to avoid duplicate updates.
+    last_tasks: Option<TurnTasks>,
     /// Whether the agent replied or worked at all.
     produced: bool,
 }
@@ -331,7 +339,17 @@ impl Turn<'_> {
                 if fields["name"] == QUESTION_TOOL {
                     self.question_tools.insert(id.into());
                 }
-                if !id.starts_with(QUESTION_PREFIX) && !self.question_tools.contains(id) {
+                // `update_steps` carries the model's step checklist as a tool call
+                // rather than an ACP `plan` update; map it to Turn tasks and keep it
+                // out of the work timeline.
+                if fields["name"] == STEPS_TOOL {
+                    self.steps_tools.insert(id.into());
+                }
+                if self.steps_tools.contains(id) {
+                    if let Some(tasks) = tasks_from_steps_tool(fields) {
+                        self.emit_tasks(tasks);
+                    }
+                } else if !id.starts_with(QUESTION_PREFIX) && !self.question_tools.contains(id) {
                     self.tool_call(id, fields);
                 }
             }
@@ -345,17 +363,15 @@ impl Turn<'_> {
                         id: format!("step-{index}"),
                         text: entry.content[..entry.content.floor_char_boundary(512)].into(),
                         status: match entry.status {
-                            "completed" => TaskStatus::Completed,
+                            "completed" | "done" => TaskStatus::Completed,
                             "in_progress" => TaskStatus::InProgress,
                             _ => TaskStatus::Pending,
                         },
                     })
                     .collect();
-                let _ = self.events.send(ProviderEvent::TasksUpdated {
-                    tasks: TurnTasks {
-                        explanation: None,
-                        steps,
-                    },
+                self.emit_tasks(TurnTasks {
+                    explanation: None,
+                    steps,
                 });
             }
             SessionUpdate::Usage { used, size } => {
@@ -371,6 +387,14 @@ impl Turn<'_> {
             SessionUpdate::Other(_) => {}
         }
         Ok(())
+    }
+
+    fn emit_tasks(&mut self, tasks: TurnTasks) {
+        if !tasks.is_valid() || self.last_tasks.as_ref() == Some(&tasks) {
+            return;
+        }
+        self.last_tasks = Some(tasks.clone());
+        let _ = self.events.send(ProviderEvent::TasksUpdated { tasks });
     }
 
     fn tool_call(&mut self, id: &str, fields: &Value) {
@@ -630,6 +654,41 @@ fn prompt_usage(usage: &Value) -> Option<TurnUsage> {
     usage.is_valid().then_some(usage)
 }
 
+fn tasks_from_steps_tool(fields: &Value) -> Option<TurnTasks> {
+    let raw_steps = fields["rawInput"]["steps"]
+        .as_array()
+        .or_else(|| fields["args"]["steps"].as_array())?;
+    let steps: Vec<TurnTask> = raw_steps
+        .iter()
+        .filter_map(|step| {
+            let text = step["title"]
+                .as_str()
+                .or_else(|| step["content"].as_str())
+                .filter(|text| !text.trim().is_empty())?;
+            let status = match step["status"].as_str().unwrap_or("pending") {
+                "done" | "completed" => TaskStatus::Completed,
+                "in_progress" => TaskStatus::InProgress,
+                _ => TaskStatus::Pending,
+            };
+            Some((text, status))
+        })
+        .take(TurnTasks::MAX_STEPS)
+        .enumerate()
+        .map(|(index, (text, status))| TurnTask {
+            id: format!("step-{index}"),
+            text: text[..text.floor_char_boundary(512)].into(),
+            status,
+        })
+        .collect();
+    if steps.is_empty() {
+        return None;
+    }
+    Some(TurnTasks {
+        explanation: None,
+        steps,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -690,6 +749,118 @@ mod tests {
                 "done message:2 Hello",
                 "delta message:3 Next",
                 "done message:3 Next",
+            ]
+        );
+    }
+
+    #[test]
+    fn update_steps_tool_calls_emit_tasks_updated_and_stay_out_of_work_items() {
+        let (events, mut received) = mpsc::unbounded_channel();
+        let workspace = Path::new("/tmp/workspace");
+        let mut turn = Turn {
+            session: "sess-1",
+            workspace,
+            full_access: false,
+            events: &events,
+            streams: Streams::default(),
+            tools: ToolCalls::default(),
+            pending: HashMap::new(),
+            seen: HashSet::new(),
+            submitted: HashMap::new(),
+            denied: HashSet::new(),
+            question_tools: HashSet::new(),
+            steps_tools: HashSet::new(),
+            last_tasks: None,
+            produced: false,
+        };
+
+        // Exact wire shape observed from `agy acp` 1.5.25 for `update_steps`.
+        turn.update(&json!({
+            "sessionId": "sess-1",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call_1",
+                "name": "update_steps",
+                "status": "in_progress",
+                "kind": "other",
+                "title": "Run update_steps",
+                "rawInput": {
+                    "steps": [
+                        {"status": "done", "title": "Initialize task setup"},
+                        {"status": "in_progress", "title": "Process main step"},
+                        {"status": "pending", "title": "Finalize output"}
+                    ]
+                }
+            }
+        }))
+        .unwrap();
+        // Partial completion update omitting `name` must neither duplicate tasks nor emit a tool item.
+        turn.update(&json!({
+            "sessionId": "sess-1",
+            "update": {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "call_1",
+                "status": "completed",
+                "rawInput": {
+                    "steps": [
+                        {"status": "done", "title": "Initialize task setup"},
+                        {"status": "in_progress", "title": "Process main step"},
+                        {"status": "pending", "title": "Finalize output"}
+                    ]
+                }
+            }
+        }))
+        .unwrap();
+        // Subsequent call using `args` fallback advances step 2 to done.
+        turn.update(&json!({
+            "sessionId": "sess-1",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "call_2",
+                "name": "update_steps",
+                "status": "in_progress",
+                "args": {
+                    "steps": [
+                        {"status": "done", "title": "Initialize task setup"},
+                        {"status": "done", "title": "Process main step"},
+                        {"status": "in_progress", "title": "Finalize output"}
+                    ]
+                }
+            }
+        }))
+        .unwrap();
+
+        drop(events);
+        let mut updates = vec![];
+        while let Some(event) = received.blocking_recv() {
+            match event {
+                ProviderEvent::TasksUpdated { tasks } => updates.push(tasks),
+                other => panic!("unexpected event for update_steps: {other:?}"),
+            }
+        }
+        assert_eq!(updates.len(), 2);
+        assert_eq!(
+            updates[0]
+                .steps
+                .iter()
+                .map(|step| (step.text.as_str(), step.status))
+                .collect::<Vec<_>>(),
+            [
+                ("Initialize task setup", TaskStatus::Completed),
+                ("Process main step", TaskStatus::InProgress),
+                ("Finalize output", TaskStatus::Pending),
+            ]
+        );
+        assert_eq!(
+            updates[1]
+                .steps
+                .iter()
+                .map(|step| (step.text.as_str(), step.status))
+                .collect::<Vec<_>>(),
+            [
+                ("Initialize task setup", TaskStatus::Completed),
+                ("Process main step", TaskStatus::Completed),
+                ("Finalize output", TaskStatus::InProgress),
             ]
         );
     }
