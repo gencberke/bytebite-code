@@ -1,14 +1,13 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/class-names'
-import { SkillPills } from '@/components/composer/skill-pills'
 import { ChatMarkdown } from './chat-markdown'
 import { CopyButton } from './copy-button'
 import type { UserMessageView } from './timeline-view'
 
 /**
  * The user's message: a right-aligned bubble. Long messages fold to a fixed height. Skills it ran
- * sit above it as the composer showed them; a message that is only Skills shows just its pills.
+ * open the bubble as a faint mono `/name` line before the text (GEN-75); Copy copies both.
  */
 export function UserMessage({ message, attachments }: { message: UserMessageView; attachments?: ReactNode }) {
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -21,21 +20,24 @@ export function UserMessage({ message, attachments }: { message: UserMessageView
   }, [message.text])
 
   const folded = overflows && !unfolded
+  const skillLine = message.skills?.length ? message.skills.map((name) => `/${name}`).join(' ') : ''
+  const copied = [skillLine, message.text].filter(Boolean).join('\n')
 
   return (
     <div data-slot="user-message" className="group/user flex flex-col items-end gap-1">
-      {message.skills?.length ? (
-        <SkillPills
-          skills={message.skills.map((name) => ({ id: name, label: name }))}
-          className="max-w-4/5 justify-end px-0 pt-0"
-        />
-      ) : null}
       {attachments}
-      {message.text || (!attachments && !message.skills?.length) ? (
+      {message.text || skillLine || !attachments ? (
         <div className="max-w-4/5 rounded-xl bg-chat-user-surface px-3 py-2 text-reading text-chat-foreground-strong">
-          <div ref={bodyRef} className={cn(!unfolded && 'max-h-44 overflow-hidden', folded && 'mask-b-from-70%')}>
-            <ChatMarkdown text={message.text} />
-          </div>
+          {skillLine ? (
+            <p data-slot="user-message-skills" className="font-mono text-chat-code break-words text-chat-foreground-faint">
+              {skillLine}
+            </p>
+          ) : null}
+          {message.text || !skillLine ? (
+            <div ref={bodyRef} className={cn(!unfolded && 'max-h-44 overflow-hidden', folded && 'mask-b-from-70%')}>
+              <ChatMarkdown text={message.text} />
+            </div>
+          ) : null}
           {overflows && (
             <Button
               variant="ghost"
@@ -68,7 +70,7 @@ export function UserMessage({ message, attachments }: { message: UserMessageView
               'can-hover:opacity-0 can-hover:group-focus-within/user:opacity-100 can-hover:group-hover/user:opacity-100'
           )}
         >
-          {message.delivery === 'sent' && <CopyButton text={message.text} label="Copy message" />}
+          {message.delivery === 'sent' && <CopyButton text={copied} label="Copy message" />}
           <span className="tabular-nums">{message.delivery === 'sending' ? 'Sending…' : message.timeLabel}</span>
         </div>
       )}

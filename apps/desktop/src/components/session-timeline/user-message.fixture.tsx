@@ -3,7 +3,6 @@ import { defineFixture } from '@/fixtures/define-fixture'
 import { SteerMessage } from './steer-message'
 import { longPrompt, prompt } from './timeline-samples'
 import { UserMessage } from './user-message'
-import { SentSkillsVariant } from './user-message-skills-demo'
 
 export const sentSendingFailed = defineFixture({
   render: () => (
@@ -24,34 +23,21 @@ export const longMessageFolded = defineFixture({
   )
 })
 
-/** GEN-75, wired: the Skills a message ran as pills above it; a message that is only a Skill. */
+/**
+ * GEN-75 (owner's choice B): the Skills a message ran as a faint mono `/name` line opening the
+ * bubble; a message that is only a Skill; two Skills; guidance with a Skill inside a Turn.
+ */
 export const sentWithSkills = defineFixture({
   render: () => (
     <ChatFrame>
       <UserMessage message={{ ...prompt, text: 'Focus on the parser change.', skills: ['code-review'] }} />
       <UserMessage message={{ ...prompt, text: '', skills: ['write-tests'] }} />
+      <UserMessage
+        message={{ ...prompt, text: 'Then open a pull request.', skills: ['code-review', 'superpowers:ship'] }}
+      />
       <SteerMessage
         steer={{ text: 'Check this too.', skills: ['code-review'], timeLabel: '3:54 PM', status: 'applied' }}
       />
-    </ChatFrame>
-  )
-})
-
-// Pending (GEN-75), for comparison, drawn by fixture support rather than the product message: B,
-// a mono `/name` before the text; C, a caption under it.
-export const sentWithSkillsB = defineFixture({
-  render: () => (
-    <ChatFrame>
-      <SentSkillsVariant text="Focus on the parser change." skills={['code-review']} variant="b" />
-      <SentSkillsVariant text="" skills={['write-tests']} variant="b" />
-    </ChatFrame>
-  )
-})
-export const sentWithSkillsC = defineFixture({
-  render: () => (
-    <ChatFrame>
-      <SentSkillsVariant text="Focus on the parser change." skills={['code-review']} variant="c" />
-      <SentSkillsVariant text="" skills={['write-tests']} variant="c" />
     </ChatFrame>
   )
 })
