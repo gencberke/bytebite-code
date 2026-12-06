@@ -16,7 +16,7 @@ import { HistoryMessage, HistoryReply } from './history-messages'
 import { HistoryNotices, HistoryOpeningNotice, HistoryPlans, HistoryWork, KeptBackgroundTasks } from './history-work'
 import { SessionBackgroundTaskEnd, StandaloneBackgroundTaskEnds } from './session-background-tasks'
 import { HistoryReceipts } from './history-receipts'
-import { KeptSubagents, SessionSubagents, SubagentEndLine } from './subagent-lines'
+import { KeptSubagents, SessionSubagentIds, SubagentEndLine } from './subagent-lines'
 import { turnChangesView } from './turn-changes-mapping'
 
 const noContinuedTasks: ReadonlySet<string> = new Set()
@@ -67,7 +67,7 @@ export function HistoryTurn({
   creatingWorktree?: boolean
   onOpenChanges?: () => void
 }) {
-  const subagents = useContext(SessionSubagents).ids
+  const subagents = useContext(SessionSubagentIds)
   const sequence = history.turns.sequenceFor(turn.id) ?? 0
   const { status } = turn
   const unsettled = status === 'working' || status === 'stopping'

@@ -36,19 +36,24 @@ export function useChildTasks(sessionId: string) {
 
 /**
  * The open Session's subagents, read once for its timeline: the running children kept below a
- * settled Turn, the lines that open a Turn a child's end woke, and the provider tasks that are
- * children rather than background tasks. Only those few read it, so a child's progress wakes
- * neither the Turns nor their lines.
+ * settled Turn and the lines that open a Turn a child's end woke. Only those few read them.
  */
-export const SessionSubagents = createContext<{ entries: readonly HistoryItem[]; ids: ReadonlySet<string> }>({
-  entries: [],
-  ids: new Set()
-})
+export const SessionSubagents = createContext<readonly HistoryItem[]>([])
+/**
+ * The children's ids, so the provider tasks that carry them are never background tasks. It
+ * changes only when a child is added, so a child's progress wakes no Turn (Gemini #20).
+ */
+export const SessionSubagentIds = createContext<ReadonlySet<string>>(new Set())
 
 export function SessionSubagentsProvider({ history, children }: { history: SessionHistoryState; children: ReactNode }) {
   const { entries } = useSessionSubagents(history)
-  const value = useMemo(() => ({ entries, ids: new Set(entries.map((item) => item.id)) }), [entries])
-  return <SessionSubagents.Provider value={value}>{children}</SessionSubagents.Provider>
+  const idsKey = entries.map((item) => item.id).join('\n')
+  const ids = useMemo(() => new Set(idsKey ? idsKey.split('\n') : []), [idsKey])
+  return (
+    <SessionSubagents.Provider value={entries}>
+      <SessionSubagentIds.Provider value={ids}>{children}</SessionSubagentIds.Provider>
+    </SessionSubagents.Provider>
+  )
 }
 
 /** Reads the Session's subagents for a screen that may have no timeline yet. */
@@ -107,7 +112,7 @@ export function SubagentLines({ items }: { items: HistoryItem[] }) {
 
 /** A settled Turn's children that still run stay in sight below it when its work folds. */
 export function KeptSubagents({ turnId }: { turnId: string }) {
-  const { entries } = useContext(SessionSubagents)
+  const entries = useContext(SessionSubagents)
   return entries
     .filter((item) => item.turnId === turnId && childRunning(item))
     .map((item) => (
@@ -131,7 +136,7 @@ export function SubagentEndLine({
   fallback?: ReactNode
 }) {
   const { navigation, mark, providerName } = useChildLine()
-  const { entries } = useContext(SessionSubagents)
+  const entries = useContext(SessionSubagents)
   const tasks = useChildTasks(sessionId)
   const childItemId = [...tasks].find(([, task]) => task.id === taskId)?.[0]
   const item = childItemId === undefined ? undefined : entries.find((entry) => entry.id === childItemId)

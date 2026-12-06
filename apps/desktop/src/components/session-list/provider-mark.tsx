@@ -26,7 +26,11 @@ export function ProviderMark({
   return (
     <span data-slot="provider-mark" title={provider.name} className={cn('flex shrink-0', className)}>
       {/* A mask paints the mark's shape in the current text color. */}
-      <span aria-hidden="true" className={cn('size-3.5 bg-current', iconClassName)} style={maskStyle(shape[provider.mark])} />
+      <span
+        aria-hidden="true"
+        className={cn('size-3.5 bg-current', iconClassName)}
+        style={maskStyle(shape[provider.mark])}
+      />
       <span className="sr-only">{provider.name}</span>
     </span>
   )
