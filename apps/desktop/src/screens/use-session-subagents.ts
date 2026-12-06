@@ -17,17 +17,27 @@ export function useSessionSubagents(history: SessionHistoryState) {
     (expected) => history.releaseSubagents(expected)
   )
   const entries = useSyncExternalStore(page.subscribe, page.entries)
+  // Edges change without new entries: an empty read or the latest page learns of a newer child.
+  useSyncExternalStore(page.subscribe, page.version)
   const [error, setError] = useState<string>()
   const [attempt, setAttempt] = useState(0)
   const windows = page.windows()
-  const earliest = windows.find((edge) => edge.hasOlder && edge.beforeCursor)
   const loaded = page.loaded()
+  const newer = windows.find((edge) => edge.hasNewer && edge.afterCursor)?.afterCursor
+  const older =
+    windows.length < SUBAGENT_PAGES ? windows.find((edge) => edge.hasOlder && edge.beforeCursor)?.beforeCursor : null
+  // A child launched after the list was read is read too: the newest children are always shown,
+  // and older pages are read up to the cap.
+  const next =
+    !loaded || page.hasNewerThanEmpty() ? 'latest' : newer ? `after:${newer}` : older ? `before:${older}` : undefined
   useEffect(() => {
-    if (loaded && (!earliest?.beforeCursor || windows.length >= SUBAGENT_PAGES)) return
+    if (!next) return
     const window =
-      loaded && earliest?.beforeCursor
-        ? { kind: 'before' as const, cursor: earliest.beforeCursor }
-        : { kind: 'latest' as const }
+      next === 'latest'
+        ? { kind: 'latest' as const }
+        : next.startsWith('after:')
+          ? { kind: 'after' as const, cursor: next.slice('after:'.length) }
+          : { kind: 'before' as const, cursor: next.slice('before:'.length) }
     let current = true
     page.request(window).then(
       () => current && setError(undefined),
@@ -36,7 +46,7 @@ export function useSessionSubagents(history: SessionHistoryState) {
     return () => {
       current = false
     }
-  }, [page, loaded, earliest?.beforeCursor, windows.length, attempt])
+  }, [page, next, attempt])
   const retry = useCallback(() => setAttempt((value) => value + 1), [])
   return { entries, error, retry }
 }

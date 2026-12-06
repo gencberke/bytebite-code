@@ -8,6 +8,7 @@ import type { QuestionRequest } from '../src/app-source/conversation-source'
 import type {
   ApprovalRequest,
   BackgroundTask,
+  EngineUpdate,
   HistoryItem,
   HistoryTextValue,
   SessionControl,
@@ -34,6 +35,7 @@ type Engine = {
   ): SessionSummary
   latestTurn(id: string): TurnOverview | null
   changeTurn(turn: TurnOverview): void
+  emit(update: EngineUpdate): void
   items: Map<string, HistoryItem[]>
   handlers: Map<string, (args: CallArgs) => unknown>
   calls: { name: string; args: CallArgs }[]
@@ -282,6 +284,66 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
   assert.equal(kept.length, 1, 'a child still running after its Turn shows once')
   assert.equal(kept[0]!.closest('[data-slot="turn-work"]'), null, 'below the folded work')
   assert.equal(ui.container.querySelector('[data-background-task-id]'), null, 'and never as a background task')
+})
+
+test('children launched after the Session opened join its list, and their carrier stays a child', async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({ backgroundTaskSessions: ['late'] })
+  const session = engine.addSession('late', {
+    status: 'working',
+    summary: { workspace: '/projects/late', provider: 'Claude' }
+  })
+  const turn = engine.latestTurn(session.id)!
+  let tasks: BackgroundTask[] = []
+  engine.handlers.set('read_background_tasks', ({ sessionId }) => ({
+    epoch: engine.snapshot.epoch,
+    sequence: engine.snapshot.sequence,
+    sessionId,
+    tasks: sessionId === session.id ? tasks : []
+  }))
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(session.id)
+    await settle()
+  })
+  assert.ok(
+    engine.calls.some(({ name }) => name === 'read_session_subagents'),
+    'the Session read its (still empty) subagents'
+  )
+  // The provider launches a background child only now, and carries it as an agent task.
+  const pong = historyItem(session.id, turn.id, 'pong', 1, {
+    kind: 'subagent',
+    completed: false,
+    subagent: subagent({ title: 'Pong', state: 'running', background: true })
+  })
+  const carrier: BackgroundTask = {
+    id: 'carrier',
+    turnId: turn.id,
+    itemId: 'pong',
+    kind: 'agent',
+    label: 'Pong',
+    startedAtMs: Date.now() - 1000,
+    state: { kind: 'running' },
+    outputRevision: 'running',
+    outputWhileRunning: true
+  }
+  await ui.act(async () => {
+    engine.items.set(turn.id, [pong])
+    engine.emit({ kind: 'itemChanged', sessionId: session.id, item: pong })
+    tasks = [carrier]
+    engine.emit({ kind: 'backgroundTaskChanged', sessionId: session.id, task: carrier })
+    engine.changeTurn({ ...engine.latestTurn(session.id)!, status: 'completed', settledAtMs: Date.now() })
+    await settle()
+  })
+  const turnElement = ui.container.querySelector(`[data-turn-id="${turn.id}"]`)!
+  const line = turnElement.querySelector('[data-slot="child-work-row"][data-child-id="pong"]')
+  assert.ok(line, 'the child that outlived its Turn shows as its line')
+  assert.equal(line.closest('[data-slot="turn-work"]'), null, 'below the folded work')
+  assert.equal(ui.container.querySelector('[data-background-task-id]'), null, 'its carrier is no background task')
 })
 
 test("a child's question names the child on its card and its line", async () => {
