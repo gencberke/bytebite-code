@@ -154,37 +154,24 @@ impl Engine {
         let Some(session) = state.sessions.get(session_id) else {
             return;
         };
-        let saved_turn;
-        let turn = match session
+        // Live state holds only the latest Turn. A background child's own Items still reach
+        // the earlier Turn that launched it (D-64) without rebuilding that Turn from history:
+        // the engine recorded the child under it, and an Item event never reads the Turn.
+        let turn = session
             .turns
             .get(turn_id)
-            .and_then(|index| session.detail.turns.get(*index))
-        {
-            Some(turn) => turn,
-            // Live state holds only the latest Turn; a background child's own work still
-            // reaches the earlier Turn that launched it (D-64).
-            None if child.is_some() => {
-                let loaded = state
-                    .store
-                    .as_ref()
-                    .ok_or_else(|| "History is unavailable".to_string())
-                    .and_then(|store| super::history_canonical::turn(&store.connection, turn_id));
-                match loaded {
-                    Ok(turn) if turn.session_id == session_id => {
-                        saved_turn = turn;
-                        &saved_turn
-                    }
-                    Ok(_) => return,
-                    Err(error) => {
-                        self.fail_storage_read(&mut state, &error);
-                        return;
-                    }
-                }
-            }
-            None => return,
-        };
-        if child.is_none() && !turn.status.is_active() {
-            return;
+            .and_then(|index| session.detail.turns.get(*index));
+        let child_item_event = child.is_some()
+            && matches!(
+                &event,
+                ProviderEvent::ItemDelta { .. }
+                    | ProviderEvent::OutputDelta { .. }
+                    | ProviderEvent::ItemUpdated { .. }
+            );
+        match turn {
+            Some(turn) if child.is_some() || turn.status.is_active() => {}
+            None if child_item_event => {}
+            _ => return,
         }
         if let ProviderEvent::UsageFinalized { usage } = &event {
             if usage.is_valid()
@@ -228,6 +215,9 @@ impl Engine {
                         .map_err(|error| error.message)
                 }) {
                 Ok(item) => item,
+                // A child's work is the child's, not the engine's: a failed read loses that
+                // one event and leaves every Session running (Gemini round 2, 2.2).
+                Err(_) if child.is_some() => return,
                 Err(error) => {
                     self.fail_storage_read(&mut state, &error);
                     return;
@@ -280,7 +270,7 @@ impl Engine {
             _ => None,
         };
         let verified_prompt = matches!(&event, ProviderEvent::ModelResolved { .. })
-            && turn.origin == TurnOrigin::User;
+            && turn.is_some_and(|turn| turn.origin == TurnOrigin::User);
         match event {
             ProviderEvent::VersionDetected { .. }
             | ProviderEvent::UsageFinalized { .. }
@@ -293,6 +283,7 @@ impl Engine {
             | ProviderEvent::Subagent { .. }
             | ProviderEvent::Child { .. } => unreachable!("handled before Turn ingestion"),
             ProviderEvent::TasksUpdated { tasks } => {
+                let Some(turn) = turn else { return };
                 if !tasks.is_valid()
                     || turn
                         .progress
@@ -312,6 +303,7 @@ impl Engine {
                 });
             }
             ProviderEvent::UsageUpdated { usage, context } => {
+                let Some(turn) = turn else { return };
                 let mut turn = turn.clone();
                 let mut progress = turn.progress.take().unwrap_or_default();
                 let previous = progress.clone();
@@ -333,6 +325,7 @@ impl Engine {
                 });
             }
             ProviderEvent::ModelResolved { model } => {
+                let Some(turn) = turn else { return };
                 if !valid_resolved_model(&model) || turn.resolved_model.is_some() {
                     return;
                 }
@@ -518,6 +511,7 @@ impl Engine {
                 details,
                 options,
             } => {
+                let Some(turn) = turn else { return };
                 if turn.status != TurnStatus::Working || duplicate_request {
                     return;
                 }
@@ -562,6 +556,7 @@ impl Engine {
                 title,
                 questions,
             } => {
+                let Some(turn) = turn else { return };
                 if turn.status != TurnStatus::Working || duplicate_request {
                     return;
                 }
@@ -670,6 +665,7 @@ impl Engine {
             }
             ProviderEvent::LeadingContinuation { .. } => unreachable!("handled before history ingestion"),
             ProviderEvent::Terminal { outcome } => {
+                let Some(turn) = turn else { return };
                 let stopped_by_user = turn.status == TurnStatus::Stopping;
                 let mut turn = turn.clone();
                 turn.status = match outcome {

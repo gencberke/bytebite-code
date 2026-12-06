@@ -390,12 +390,12 @@ impl Engine {
                     && turn.is_some_and(|turn| turn != known.turn_id))
             })
             .cloned();
-        let parent_item = event.parent.as_ref().and_then(|parent| {
+        let parent = event.parent.as_ref().and_then(|parent| {
             state
                 .live(session_id)
                 .and_then(|live| live.subagents.get(parent))
                 .filter(|known| known.generation == generation)
-                .map(|known| known.item_id.clone())
+                .cloned()
         });
         let Some(session) = state.sessions.get(session_id) else {
             return;
@@ -409,11 +409,8 @@ impl Engine {
                     store.item_by_reference(session_id, &known.turn_id, Some(&reference))
                 }) {
                     Some(Ok(saved)) => saved,
-                    Some(Err(error)) => {
-                        self.fail_storage_read(state, &error.message);
-                        return;
-                    }
-                    None => return,
+                    // A failed read loses this one report, never every Session (2.2).
+                    Some(Err(_)) | None => return,
                 }
             };
             let Some(item) = child_item(session, saved, &known.item_id) else {
@@ -421,22 +418,31 @@ impl Engine {
             };
             (known.turn_id.clone(), item)
         } else {
-            // A child is first recorded only under the runtime's active Turn.
-            let Some(turn_id) = turn else { return };
-            if state
-                .runtime_turn(session_id)
-                .is_some_and(|active| active.id != turn_id)
-            {
-                return;
-            }
-            let active = session
-                .turns
-                .get(turn_id)
-                .and_then(|index| session.detail.turns.get(*index))
-                .is_some_and(|turn| turn.status.is_active());
-            if !active {
-                return;
-            }
+            let turn_id = match parent.as_ref() {
+                // A running child's own child joins its parent's Turn, which for a background
+                // child may have settled or been followed by the next Turn.
+                Some(parent) if !parent.terminal => parent.turn_id.clone(),
+                Some(_) => return,
+                // Any other child is first recorded only under the runtime's active Turn.
+                None => {
+                    let Some(turn_id) = turn else { return };
+                    if state
+                        .runtime_turn(session_id)
+                        .is_some_and(|active| active.id != turn_id)
+                    {
+                        return;
+                    }
+                    let active = session
+                        .turns
+                        .get(turn_id)
+                        .and_then(|index| session.detail.turns.get(*index))
+                        .is_some_and(|turn| turn.status.is_active());
+                    if !active {
+                        return;
+                    }
+                    turn_id.to_string()
+                }
+            };
             let Ok(position) = u32::try_from(session.next_item) else {
                 return;
             };
@@ -447,7 +453,7 @@ impl Engine {
                 completed: false,
                 id: id(),
                 session_id: session_id.into(),
-                turn_id: turn_id.into(),
+                turn_id: turn_id.clone(),
                 position,
                 kind: ItemKind::Subagent,
                 text: String::new(),
@@ -470,9 +476,9 @@ impl Engine {
                     unreported: vec![],
                     lost_at: None,
                 }),
-                child_item_id: parent_item,
+                child_item_id: parent.map(|parent| parent.item_id),
             };
-            (turn_id.to_string(), item)
+            (turn_id, item)
         };
         let mut item = item;
         let child_reference = event.reference.clone();

@@ -976,3 +976,131 @@ fn a_reused_reference_in_a_later_turn_is_a_new_child_there() {
             .any(|(header, _)| header["kind"] == "tool" && header["childItemId"] == next[0].0["id"])
     );
 }
+
+/// Gemini round 2, 2.1: a background child that launches its own child between Turns, or
+/// after the next Turn started, records it under the Turn that launched the background child.
+#[test]
+fn a_background_childs_own_child_joins_its_parents_turn_between_and_after_turns() {
+    let (dir, engine, session, first) = live_engine_fixture();
+    engine.ingest(
+        &session,
+        &first,
+        update("bg", |event| {
+            event.title = Some("Explore".into());
+            event.background = Some(true);
+        }),
+    );
+    engine.ingest(
+        &session,
+        &first,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed,
+        },
+    );
+    engine.ingest_subagent(
+        &session,
+        None,
+        None,
+        update("between", |event| {
+            event.parent = Some("bg".into());
+            event.title = Some("Between".into());
+        }),
+    );
+    start_live_turn(&engine, &session, "turn-next");
+    engine.ingest_subagent(
+        &session,
+        Some("turn-next"),
+        None,
+        update("during", |event| {
+            event.parent = Some("bg".into());
+            event.title = Some("During".into());
+        }),
+    );
+    engine.ingest_subagent(
+        &session,
+        Some("turn-next"),
+        None,
+        child("during", tool("read-1", "Read reader.ts")),
+    );
+    let children = subagents(&dir, &first);
+    let parent = children
+        .iter()
+        .find(|(header, _)| header["subagent"]["title"] == "Explore")
+        .map(|(header, _)| header["id"].clone())
+        .unwrap();
+    for title in ["Between", "During"] {
+        assert!(
+            children.iter().any(|(header, _)| header["subagent"]["title"] == title
+                && header["childItemId"] == parent),
+            "{title} is a child of the background child, under its Turn: {children:?}"
+        );
+    }
+    assert!(
+        saved_items(&dir, &first)
+            .iter()
+            .any(|(header, _)| header["kind"] == "tool"
+                && header["text"]["preview"] == "Read reader.ts"),
+        "the grandchild's work follows it"
+    );
+    assert!(
+        subagents(&dir, "turn-next").is_empty(),
+        "and nothing lands under the active Turn"
+    );
+}
+
+/// Gemini round 2, 2.2: a background child streaming after the next Turn started reaches its
+/// own Turn without rebuilding that Turn from history on every delta. Once the child's message
+/// exists, the Turn's saved record (here its runtime mode text, gone) is never read again
+/// for the stream, so it cannot fault the engine.
+#[test]
+fn a_background_childs_stream_never_rebuilds_its_settled_turn() {
+    let (dir, engine, session, first) = live_engine_fixture();
+    engine.ingest(
+        &session,
+        &first,
+        update("bg", |event| {
+            event.title = Some("Explore".into());
+            event.background = Some(true);
+        }),
+    );
+    engine.ingest(
+        &session,
+        &first,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed,
+        },
+    );
+    start_live_turn(&engine, &session, "turn-next");
+    let delta = |text: &str| {
+        child(
+            "bg",
+            ProviderEvent::ItemDelta {
+                reference: "say-1".into(),
+                item_kind: ItemKind::AssistantMessage,
+                text: text.into(),
+            },
+        )
+    };
+    engine.ingest_subagent(&session, Some("turn-next"), None, delta("Reading"));
+    Connection::open(dir.path().join("history.sqlite3"))
+        .unwrap()
+        .execute(
+            "DELETE FROM paging_texts WHERE owner_id=?1 AND field='runtimeMode'",
+            [&first],
+        )
+        .unwrap();
+    for text in [" the", " reader"] {
+        engine.ingest_subagent(&session, Some("turn-next"), None, delta(text));
+    }
+    let storage = engine.subscribe().snapshot.storage.unwrap();
+    assert!(storage.error.is_none(), "the stream faulted the engine: {storage:?}");
+    let state = engine.0.state.lock().unwrap();
+    assert!(
+        state.sessions[&session]
+            .detail
+            .items
+            .iter()
+            .any(|item| item.turn_id == first && item.text == "Reading the reader"),
+        "the child's stream reached its own Turn"
+    );
+}
