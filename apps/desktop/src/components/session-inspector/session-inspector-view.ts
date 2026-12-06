@@ -6,8 +6,17 @@ import type { BackgroundTaskView } from '@/components/session-timeline/backgroun
 export type InspectorTaskView = Pick<BackgroundTaskView, 'id' | 'label' | 'state' | 'stopUnconfirmed' | 'elapsedLabel'>
 
 export type SessionInspectorView = {
-  /** Where the Session works: its folder, and its Git branch unless the folder has no Git. */
-  workspace: { name: string; path: string; git: { branch: string } | 'none' }
+  /**
+   * Where the Session works: its folder, and its Git branch unless the folder has no Git. A Session
+   * in a linked worktree names the worktree's folder (GEN-74); one whose worktree is gone says why.
+   */
+  workspace: {
+    name: string
+    path: string
+    git: { branch: string } | 'none'
+    worktree?: boolean
+    unavailable?: string
+  }
   /** Uncommitted changes in the workspace; line counts only when complete. */
   changes: { files: number; additions?: number; deletions?: number } | { pending: boolean }
   /** Background tasks: each one still running or stopping, and how many ended in this Session. */

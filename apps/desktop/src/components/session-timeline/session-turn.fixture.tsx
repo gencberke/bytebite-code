@@ -7,6 +7,7 @@ import { SessionTurn } from './session-turn'
 import { TimelineDetailContext, type TimelineDetail } from './timeline-detail'
 import type { TurnBarView } from './timeline-view'
 import { answer, bars, interimReply, liveRun, prompt, reasoning, settledRun } from './timeline-samples'
+import { TurnOutcomeNotice } from './state-notices'
 import { ToolRun } from './tool-run'
 import { TurnLine } from './turn-line'
 import { UserMessage } from './user-message'
@@ -67,6 +68,41 @@ export const failed = defineFixture({
   render: () => (
     <ChatFrame>
       <SessionTurn user={<UserMessage message={prompt} />} bar={bars.failed} work={work} />
+    </ChatFrame>
+  )
+})
+
+// Pending (GEN-74): the first Turn of a Session in a new worktree, before the agent starts. The
+// line says what the wait is; Stop stays where it always is.
+export const creatingWorktree = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={{ ...prompt, text: 'Add idempotency keys to the payout endpoint.' }} />}
+        bar={{ status: 'working', durationLabel: '3s', phase: 'creatingWorktree' }}
+        work={null}
+      />
+    </ChatFrame>
+  )
+})
+
+// Pending (GEN-74): Git could not create the worktree. The Turn fails with Git's reason; the next
+// message creates the worktree again.
+export const worktreeNotCreated = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={{ ...prompt, text: 'Add idempotency keys to the payout endpoint.' }} />}
+        bar={{ status: 'failed', durationLabel: '1s', model: 'Opus 5.5' }}
+        work={null}
+        kept={
+          <TurnOutcomeNotice
+            status="failed"
+            error="The worktree could not be created: fatal: could not create leading directories of '/Users/example/Library/Application Support/dev.sphyrna.desktop/worktrees/ledger-api/bytebite-1a2b3c4d-9f2e41c07b6d5a83/.git': Permission denied"
+            unsavedContent={false}
+          />
+        }
+      />
     </ChatFrame>
   )
 })

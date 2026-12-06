@@ -14,46 +14,156 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/class-names'
+import { BranchList } from '@/components/composer/branch-picker'
+import type { BranchListView } from '@/components/composer/branch-picker-view'
+import { HeadlineLink } from './headline-link'
 import type { GitCheckoutView, WorkspaceChoice } from './new-session-view'
+
+/** The current checkout's own branches (D-65), offered in its submenu: switch to one or create one. */
+export type CheckoutBranchesView = {
+  list: BranchListView
+  onPick: (branch: string, create: boolean) => void
+  /** Why the last pick was refused. */
+  error?: string
+}
 
 type WorkspacePickerProps = {
   git: GitCheckoutView
   choice: WorkspaceChoice
   onChoiceChange: (choice: WorkspaceChoice) => void
-  /** Fixtures only: open the menu, or the menu and its base-branch submenu. */
-  defaultOpen?: 'workspace' | 'base-branch'
+  /** Fixtures only: open the menu, or the menu and one of its submenus. */
+  defaultOpen?: 'workspace' | 'base-branch' | 'checkout-branch'
+  /**
+   * `headline` (pending, GEN-74): the words of New session's headline after "on" or "in" (see
+   * `workspaceLead`), opening the menu below them. `control` by default: the composer capsule's button.
+   */
+  appearance?: 'control' | 'headline'
+  /** With it, Current checkout opens a submenu of its branches, as the branch picker does. */
+  checkoutBranches?: CheckoutBranchesView
+  /** The headline's words for the current checkout; the checked-out branch by default. */
+  checkoutLabel?: string
+  /** Opening reads the worktrees and branches again. */
+  onOpenChange?: (open: boolean) => void
+}
+
+/** The headline's word before the workspace: "on main", "in a new worktree from main", "in ledger-api-review". */
+export function workspaceLead(choice: WorkspaceChoice): 'on' | 'in' {
+  return choice.kind === 'checkout' ? 'on' : 'in'
 }
 
 /**
  * In a Git folder: work in the checkout, in a new worktree from a chosen branch (answer 19),
  * or in an existing worktree (G2).
  */
-export function WorkspacePicker({ git, choice, onChoiceChange, defaultOpen }: WorkspacePickerProps) {
-  const worktree = choice.kind === 'worktree' ? git.worktrees.find((candidate) => candidate.id === choice.id) : undefined
+export function WorkspacePicker({
+  git,
+  choice,
+  onChoiceChange,
+  defaultOpen,
+  appearance = 'control',
+  checkoutBranches,
+  checkoutLabel,
+  onOpenChange
+}: WorkspacePickerProps) {
+  const worktree =
+    choice.kind === 'worktree' ? git.worktrees.find((candidate) => candidate.id === choice.id) : undefined
   const Icon = choice.kind === 'new-worktree' ? BranchIcon : worktree ? FolderGit2Icon : BranchIcon
   const stayOpen = defaultOpen ? (event: Event) => event.preventDefault() : undefined
   // The fixture pins the submenu open; Radix would close it when focus enters the parent menu.
   const pinSubmenu = defaultOpen === 'base-branch'
+  const pinCheckoutSubmenu = defaultOpen === 'checkout-branch'
   const [subOpen, setSubOpen] = useState(pinSubmenu)
-  const [open, setOpen] = useState(defaultOpen !== undefined)
+  const [checkoutSubOpen, setCheckoutSubOpen] = useState(pinCheckoutSubmenu)
+  const [open, setOpenState] = useState(defaultOpen !== undefined)
+  const setOpen = (next: boolean) => {
+    setOpenState(next)
+    onOpenChange?.(next)
+  }
+  const headline = appearance === 'headline'
+  const headlineWords =
+    choice.kind === 'new-worktree'
+      ? `a new worktree from ${choice.baseBranch}`
+      : worktree
+        ? worktree.name
+        : (checkoutLabel ?? git.branch)
+  const checkoutItem = checkoutBranches ? (
+    <DropdownMenuSub open={checkoutSubOpen} onOpenChange={(next) => setCheckoutSubOpen(pinCheckoutSubmenu || next)}>
+      <DropdownMenuSubTrigger
+        className="relative items-start py-1.5 pl-8 [&>svg:last-child]:mt-0.5"
+        // A click picks the checkout as it is; the submenu switches or creates its branch.
+        onClick={() => {
+          if (choice.kind !== 'checkout') onChoiceChange({ kind: 'checkout' })
+        }}
+      >
+        <SelectedMark selected={choice.kind === 'checkout'} />
+        <BranchIcon className="mt-0.5" />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span>Current checkout</span>
+          <span className="truncate text-xs text-muted-foreground">Work on {git.branch} in the project folder.</span>
+        </span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent className="w-72 p-0" onFocusOutside={stayOpen}>
+        <div
+          // Keep typing in the search box instead of the menu's own type-ahead; Esc still closes.
+          onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
+            if (event.key !== 'Escape' && event.key !== 'ArrowLeft') event.stopPropagation()
+          }}
+        >
+          <BranchList
+            list={checkoutBranches.list}
+            error={checkoutBranches.error}
+            onPick={(branch, create) => {
+              onChoiceChange({ kind: 'checkout' })
+              checkoutBranches.onPick(branch, create)
+              if (!pinCheckoutSubmenu) setOpen(false)
+            }}
+          />
+        </div>
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  ) : (
+    <WorkspaceItem
+      selected={choice.kind === 'checkout'}
+      icon={BranchIcon}
+      title="Current checkout"
+      detail={`Work on ${git.branch} in the project folder.`}
+      onSelect={() => onChoiceChange({ kind: 'checkout' })}
+    />
+  )
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen} modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm" className="max-w-72" aria-label="Workspace">
-          <Icon />
-          {choice.kind === 'new-worktree' ? (
-            <span className="truncate">
-              New worktree <span className="text-muted-foreground">from {choice.baseBranch}</span>
-            </span>
-          ) : (
-            <span className="truncate">{worktree ? worktree.name : git.branch}</span>
-          )}
-          <ChevronDownMdIcon className="text-muted-foreground" />
-        </Button>
+        {headline ? (
+          <HeadlineLink
+            data-slot="headline-workspace"
+            aria-label="Workspace"
+            title={headlineWords}
+            className="max-w-72"
+          >
+            {headlineWords}
+          </HeadlineLink>
+        ) : (
+          <Button variant="outline" size="sm" className="max-w-72" aria-label="Workspace">
+            <Icon />
+            {choice.kind === 'new-worktree' ? (
+              <span className="truncate">
+                New worktree <span className="text-muted-foreground">from {choice.baseBranch}</span>
+              </span>
+            ) : (
+              <span className="truncate">{worktree ? worktree.name : git.branch}</span>
+            )}
+            <ChevronDownMdIcon className="text-muted-foreground" />
+          </Button>
+        )}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-80" onFocusOutside={stayOpen}>
-        <WorkspaceItem selected={choice.kind === 'checkout'} icon={BranchIcon} title="Current checkout" detail={`Work on ${git.branch} in the project folder.`} onSelect={() => onChoiceChange({ kind: 'checkout' })} />
+      <DropdownMenuContent
+        align={headline ? 'center' : 'start'}
+        side={headline ? 'bottom' : undefined}
+        className="w-80"
+        onFocusOutside={stayOpen}
+      >
+        {checkoutItem}
         <DropdownMenuSub open={subOpen} onOpenChange={(open) => setSubOpen(pinSubmenu || open)}>
           <DropdownMenuSubTrigger
             className="relative items-start py-1.5 pl-8 [&>svg:last-child]:mt-0.5"
@@ -67,7 +177,8 @@ export function WorkspacePicker({ git, choice, onChoiceChange, defaultOpen }: Wo
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span>New worktree</span>
               <span className="text-xs text-muted-foreground">
-                A separate folder on a new branch from {choice.kind === 'new-worktree' ? choice.baseBranch : git.branch}.
+                A separate folder on a new branch from {choice.kind === 'new-worktree' ? choice.baseBranch : git.branch}
+                .
               </span>
             </span>
           </DropdownMenuSubTrigger>
@@ -120,7 +231,12 @@ function WorkspaceItem({
   onSelect: () => void
 }) {
   return (
-    <DropdownMenuItem role="menuitemradio" aria-checked={selected} onSelect={onSelect} className="relative items-start py-1.5 pl-8">
+    <DropdownMenuItem
+      role="menuitemradio"
+      aria-checked={selected}
+      onSelect={onSelect}
+      className="relative items-start py-1.5 pl-8"
+    >
       <SelectedMark selected={selected} />
       <Icon className="mt-0.5" />
       <span className="flex min-w-0 flex-col gap-0.5">
@@ -134,14 +250,25 @@ function WorkspaceItem({
 /** The radio dot of the shadcn radio item, so the checkout, new worktree and worktrees read as one choice. */
 function SelectedMark({ selected }: { selected: boolean }) {
   return (
-    <span aria-hidden="true" className="pointer-events-none absolute left-2 flex size-3.5 items-center justify-center pt-1">
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute left-2 flex size-3.5 items-center justify-center pt-1"
+    >
       {selected ? <span className="size-2 rounded-full bg-current" /> : null}
     </span>
   )
 }
 
 /** Branches to start the new worktree from, with search. The checked-out branch comes first. */
-function BaseBranchList({ git, selected, onSelect }: { git: GitCheckoutView; selected?: string; onSelect: (branch: string) => void }) {
+function BaseBranchList({
+  git,
+  selected,
+  onSelect
+}: {
+  git: GitCheckoutView
+  selected?: string
+  onSelect: (branch: string) => void
+}) {
   const branches = [git.branch, ...git.branches.filter((branch) => branch !== git.branch)]
   return (
     <Command

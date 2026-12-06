@@ -1,6 +1,6 @@
 // Fixture support: the card composer wired to local state, so typing, Send and Stop, the pickers
 // and the queue respond in the gallery. Screens wire it to the engine instead.
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ProviderInstanceView } from '@/components/new-session/new-session-view'
 import { providers } from '@/components/session-list/session-list-samples'
 import { runtimeModes, sessionOptions, slashMenu } from './composer-samples'
@@ -33,6 +33,8 @@ export type CardComposerDemoProps = {
   placeholder?: string
   /** Opens the work mode's menu or the model picker, for a fixture that shows it. */
   open?: 'modes' | 'models'
+  /** Pending (GEN-74, variant C): the workspace picker in the foot. */
+  place?: ReactNode
 }
 
 export function CardComposerDemo(props: CardComposerDemoProps) {
@@ -61,12 +63,12 @@ export function CardComposerDemo(props: CardComposerDemoProps) {
 
   return (
     <div className="flex flex-col gap-2">
-        <QueuedMessages
-          messages={queued}
-          canSteer={props.canSteer ?? false}
-          onSteer={(id) => setQueued((current) => current.filter((message) => message.id !== id))}
-          onDelete={(id) => setQueued((current) => current.filter((message) => message.id !== id))}
-        />
+      <QueuedMessages
+        messages={queued}
+        canSteer={props.canSteer ?? false}
+        onSteer={(id) => setQueued((current) => current.filter((message) => message.id !== id))}
+        onDelete={(id) => setQueued((current) => current.filter((message) => message.id !== id))}
+      />
       <CardComposer
         draft={draft}
         onDraftChange={setDraft}
@@ -94,6 +96,7 @@ export function CardComposerDemo(props: CardComposerDemoProps) {
           setSkills([])
         }}
         onStop={() => setTurn('stopping')}
+        place={props.place}
         model={
           <ModelOptionsPicker
             provider={choice.provider}

@@ -54,7 +54,11 @@ export function PillNewSession(props: PillNewSessionProps) {
                   onProjectChange={(id) => {
                     const project = projectList.find((candidate) => candidate.id === id)
                     if (project)
-                      setLocation({ kind: 'project', project, git: { branch: 'main', branches: ['main'], worktrees: [] } })
+                      setLocation({
+                        kind: 'project',
+                        project,
+                        git: { branch: 'main', branches: ['main'], worktrees: [] }
+                      })
                   }}
                   onChooseFolder={() => undefined}
                   onAddProject={() => undefined}
@@ -64,9 +68,7 @@ export function PillNewSession(props: PillNewSessionProps) {
                 ) : null}
               </>
             }
-            trailing={
-              <PillRunControls instances={instances} instanceId={props.instanceId ?? 'claude'} />
-            }
+            trailing={<PillRunControls instances={instances} instanceId={props.instanceId ?? 'claude'} />}
           />
           {location.git ? null : (
             <p className="flex items-center gap-1.5 px-4 text-xs text-chat-foreground-faint">

@@ -193,7 +193,7 @@ function visibleBranches(branches: readonly BranchRowView[], name: string) {
 }
 
 /** The search, the rows and the list's own states. Mounted per opening, so each opening starts unfiltered. */
-function BranchList({
+export function BranchList({
   list,
   switching,
   error,

@@ -67,6 +67,8 @@ export type TurnBarView = {
   /** Shown after the turn settles. */
   model?: string
   tokensLabel?: string
+  /** A working Turn that waits for its new worktree before the agent starts (GEN-74). */
+  phase?: 'creatingWorktree'
 }
 
 export type DiffLineView = {

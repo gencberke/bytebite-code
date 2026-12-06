@@ -14,6 +14,9 @@ const statusText: Record<TurnBarView['status'], readonly [label: string, beforeD
   failed: ['Failed', 'after']
 }
 
+/** A first Turn whose new worktree Git is still making (GEN-74). */
+const creatingWorktree = ['Creating worktree', 'for'] as const
+
 type TurnLineProps = {
   bar: TurnBarView
   /** Settled Turns fold their work behind the line. Omit both to render a static line. */
@@ -34,7 +37,8 @@ export function TurnLine({ bar, expanded = false, onToggle }: TurnLineProps) {
   const durationLabel = duration
     ? turnDurationLabel(Math.max(0, Math.floor(((duration.settledAtMs ?? now) - duration.startedAtMs) / 1000)))
     : bar.durationLabel
-  const [label, beforeDuration] = statusText[bar.status]
+  const [label, beforeDuration] =
+    bar.status === 'working' && bar.phase === 'creatingWorktree' ? creatingWorktree : statusText[bar.status]
   const parts = [durationLabel ? `${label} ${beforeDuration} ${durationLabel}` : label]
   if (!live && bar.model) parts.push(bar.model)
   if (!live && bar.tokensLabel) parts.push(bar.tokensLabel)

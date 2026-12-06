@@ -9,12 +9,12 @@ import { NewSessionLaunch, newSessionPlaceholder } from './new-session-launch'
 import { instances, projectList } from './new-session-samples'
 import type { GitCheckoutView, LaunchLocationView, WorkspaceChoice } from './new-session-view'
 import { ProjectPicker } from './project-picker'
-import { WorkspacePicker } from './workspace-picker'
+import { WorkspacePicker, workspaceLead } from './workspace-picker'
 
 export type NewSessionDemoProps = {
   location: LaunchLocationView
   instanceId?: string
-  open?: 'project' | 'provider' | 'workspace' | 'base-branch' | 'branch'
+  open?: 'project' | 'provider' | 'workspace' | 'base-branch' | 'branch' | 'checkout-branch'
   workspace?: WorkspaceChoice
   art?: ReactNode
   backdrop?: (quiet: RefObject<HTMLElement | null>) => ReactNode
@@ -28,6 +28,12 @@ export type NewSessionDemoProps = {
   headline?: boolean
   /** Without a Project: a separate workspace for the Session, as the managed app offers. */
   managed?: boolean
+  /**
+   * Pending (GEN-74), with `headline`: where the Session works. `A` makes the branch word open the
+   * workspace menu, with the checkout's branches in its submenu; `B` adds a workspace word before
+   * the branch; `C` puts the workspace picker in the composer's foot.
+   */
+  workspaceMenu?: 'A' | 'B' | 'C'
 }
 
 export function NewSessionDemo(props: NewSessionDemoProps) {
@@ -54,6 +60,49 @@ export function NewSessionDemo(props: NewSessionDemoProps) {
     />
   )
 
+  const pinnedMenu =
+    props.open === 'workspace' || props.open === 'base-branch' || props.open === 'checkout-branch'
+      ? props.open
+      : undefined
+  const menu = props.workspaceMenu
+  const git = location.git
+  const branchWord = git ? (
+    <HeadlineBranchPicker
+      key={location.kind === 'project' ? location.project.id : location.path}
+      git={git}
+      open={props.open === 'branch'}
+    />
+  ) : undefined
+  const headlineCheckout =
+    !git || !menu || menu === 'C' ? (
+      branchWord
+    ) : menu === 'A' ? (
+      <WorkspacePicker
+        appearance="headline"
+        git={git}
+        choice={workspace}
+        onChoiceChange={setWorkspace}
+        checkoutBranches={{
+          list: { status: 'ready', branches: git.branches.map((name) => ({ name, current: name === git.branch })) },
+          onPick: () => undefined
+        }}
+        defaultOpen={pinnedMenu}
+      />
+    ) : (
+      <>
+        <WorkspacePicker
+          appearance="headline"
+          git={git}
+          choice={workspace}
+          onChoiceChange={setWorkspace}
+          checkoutLabel="this checkout"
+          defaultOpen={pinnedMenu}
+        />
+        {workspace.kind === 'checkout' ? <>, on {branchWord}</> : null}
+      </>
+    )
+  const headlineLead = !git || !menu || menu === 'C' ? 'on' : menu === 'A' ? workspaceLead(workspace) : 'in'
+
   if (props.headline)
     return (
       <NewSessionLaunch
@@ -61,15 +110,8 @@ export function NewSessionDemo(props: NewSessionDemoProps) {
         art={props.art}
         backdrop={props.backdrop}
         place={projectPicker('headline')}
-        checkout={
-          location.git ? (
-            <HeadlineBranchPicker
-              key={location.kind === 'project' ? location.project.id : location.path}
-              git={location.git}
-              open={props.open === 'branch'}
-            />
-          ) : undefined
-        }
+        checkout={headlineCheckout}
+        checkoutLead={headlineLead}
         composer={
           <CardComposerDemo
             draft={props.draft}
@@ -78,6 +120,11 @@ export function NewSessionDemo(props: NewSessionDemoProps) {
             instances={instances}
             instanceId={props.instanceId ?? 'claude'}
             open={props.open === 'provider' ? 'models' : undefined}
+            place={
+              git && menu === 'C' ? (
+                <WorkspacePicker git={git} choice={workspace} onChoiceChange={setWorkspace} defaultOpen={pinnedMenu} />
+              ) : undefined
+            }
           />
         }
       />

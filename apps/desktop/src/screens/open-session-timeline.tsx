@@ -82,6 +82,7 @@ export function OpenSessionTimeline({
               turn={row}
               onOpenChanges={onOpenChanges}
               active={active}
+              creatingWorktree={active && row.id === latest?.id && session?.worktree?.state === 'provisioning'}
               continuedTasks={continuedTasks}
               modelLabel={modelLabel}
               tokensLabel={turnTokensLabel(row.progress?.usage)}

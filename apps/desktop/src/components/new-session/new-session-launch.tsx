@@ -29,6 +29,8 @@ type NewSessionLaunchProps = {
   place?: ReactNode
   /** With `place`, in a Git folder: the branch picker's headline word, quieter, after the place. */
   checkout?: ReactNode
+  /** The word before `checkout`: "on main", or "in a new worktree from main" (GEN-74). */
+  checkoutLead?: 'on' | 'in'
 }
 
 export const newSessionPlaceholder = 'Describe a task or ask a question'
@@ -46,7 +48,8 @@ export function NewSessionLaunch({
   art,
   backdrop,
   place,
-  checkout
+  checkout,
+  checkoutLead = 'on'
 }: NewSessionLaunchProps) {
   const quiet = useRef<HTMLDivElement>(null)
   // Where the scene cannot be drawn, the glow and the Turn sketch it replaced come back (D-68).
@@ -81,7 +84,7 @@ export function NewSessionLaunch({
             <p className="text-sm text-chat-foreground-faint">Welcome back</p>
             <h1 className="text-title font-medium text-balance text-chat-foreground-strong">
               {place ? (
-                <LaunchQuestion location={location} place={place} checkout={checkout} />
+                <LaunchQuestion location={location} place={place} checkout={checkout} checkoutLead={checkoutLead} />
               ) : (
                 'What should we work on?'
               )}
@@ -116,18 +119,26 @@ function hasFolder(location: LaunchLocationView) {
 function LaunchQuestion({
   location,
   place,
-  checkout
+  checkout,
+  checkoutLead
 }: {
   location: LaunchLocationView
   place: ReactNode
   checkout?: ReactNode
+  checkoutLead: 'on' | 'in'
 }) {
   if (location.kind === 'folder' && !location.managed && !location.path) return <>What should we work on? {place}</>
   return (
     <>
       What should we work on {location.kind === 'folder' && location.managed ? null : 'in '}
       {place}
-      {checkout ? <span className="font-normal text-chat-foreground-faint"> on {checkout}</span> : null}?
+      {checkout ? (
+        <span className="font-normal text-chat-foreground-faint">
+          {' '}
+          {checkoutLead} {checkout}
+        </span>
+      ) : null}
+      ?
     </>
   )
 }

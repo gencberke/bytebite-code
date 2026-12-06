@@ -11,6 +11,8 @@ type CardComposerProps = Omit<
   workMode?: ReactNode
   /** What runs the Session, after the work mode (`ModelOptionsPicker`). */
   model: ReactNode
+  /** Pending (GEN-74, variant C): where New session works, after the model. */
+  place?: ReactNode
 }
 
 /**
@@ -22,7 +24,7 @@ type CardComposerProps = Omit<
  * the track drops its labels to their icons when they no longer fit. An empty draft keeps two
  * lines' room (main.css).
  */
-export function CardComposer({ model, workMode, ...composer }: CardComposerProps) {
+export function CardComposer({ model, workMode, place, ...composer }: CardComposerProps) {
   return (
     <div data-slot="card-composer" className="flex min-w-0 flex-col">
       <Composer
@@ -33,6 +35,7 @@ export function CardComposer({ model, workMode, ...composer }: CardComposerProps
           <>
             {workMode}
             {model}
+            {place}
           </>
         }
       />

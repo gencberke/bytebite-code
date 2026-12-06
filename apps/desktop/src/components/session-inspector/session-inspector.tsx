@@ -1,4 +1,4 @@
-import { BranchIcon, CompareIcon, FolderIcon, InfoIcon, StopCircleIcon } from '@/components/ui/icons'
+import { BranchIcon, CompareIcon, FolderGit2Icon, FolderIcon, InfoIcon, StopCircleIcon } from '@/components/ui/icons'
 import { useRef, useState, type ReactNode } from 'react'
 import { ContextRingMark } from '@/components/composer/context-usage-ring'
 import { ProviderMark } from '@/components/session-list/provider-mark'
@@ -25,6 +25,11 @@ type SessionInspectorProps = {
    * open Session's composer holds no folder or branch of its own (GEN-290), so they are here.
    */
   branchControl?: ReactNode
+  /**
+   * Pending (GEN-74): how a Session in a worktree shows it. `inline`, recommended: the worktree's
+   * mark and folder with the branch on one row. `twoLines`: the folder, then "Worktree" and the branch.
+   */
+  worktreeRow?: 'inline' | 'twoLines'
   /** Fixtures only: render open and stay open when focus moves. */
   defaultOpen?: boolean
 }
@@ -44,6 +49,7 @@ export function SessionInspector({
   onShowTask,
   onStopTask,
   branchControl,
+  worktreeRow = 'inline',
   defaultOpen
 }: SessionInspectorProps) {
   const taskDisclosure = useRef<HTMLButtonElement | undefined>(undefined)
@@ -90,7 +96,7 @@ export function SessionInspector({
         onOpenAutoFocus={defaultOpen ? stayOpen : undefined}
       >
         <Section label="Workspace">
-          <Workspace view={view} branchControl={branchControl} />
+          <Workspace view={view} branchControl={branchControl} worktreeRow={worktreeRow} />
           {view.workspace.git === 'none' ? null : <Changes view={view} onOpen={onOpenChanges} />}
         </Section>
         {running || view.tasks.ended ? (
@@ -175,24 +181,62 @@ function Row({
 }
 
 /** The folder and its branch; with a branch control, the folder's glyph leads and the control carries the branch's. */
-function Workspace({ view, branchControl }: { view: SessionInspectorView; branchControl?: ReactNode }) {
+function Workspace({
+  view,
+  branchControl,
+  worktreeRow
+}: {
+  view: SessionInspectorView
+  branchControl?: ReactNode
+  worktreeRow: 'inline' | 'twoLines'
+}) {
   const { workspace } = view
   const git = workspace.git
   const control = git === 'none' ? undefined : branchControl
+  if (workspace.unavailable)
+    return (
+      <Row icon={<FolderGit2Icon />} className="text-muted-foreground">
+        <span title={workspace.path} className="min-w-0 truncate">
+          {workspace.unavailable}
+        </span>
+      </Row>
+    )
+  if (workspace.worktree && worktreeRow === 'twoLines')
+    return (
+      <>
+        <Row icon={<FolderIcon />}>
+          <span title={workspace.path} className="max-w-full truncate">
+            {workspace.name}
+          </span>
+        </Row>
+        <Row icon={<FolderGit2Icon />}>
+          <span className="shrink-0 text-muted-foreground">Worktree</span>
+          {git === 'none'
+            ? null
+            : (control ?? (
+                <span title={git.branch} className="min-w-0 truncate text-muted-foreground">
+                  {git.branch}
+                </span>
+              ))}
+        </Row>
+      </>
+    )
   return (
     <Row
-      icon={git === 'none' || control ? <FolderIcon /> : <BranchIcon />}
+      icon={workspace.worktree ? <FolderGit2Icon /> : git === 'none' || control ? <FolderIcon /> : <BranchIcon />}
       trailing={git === 'none' ? <span className="shrink-0 text-xs text-muted-foreground">No Git</span> : null}
     >
       <span title={workspace.path} className="max-w-full shrink-0 truncate">
         {workspace.name}
       </span>
-      {git === 'none' ? null : (control ?? (
-        <span title={git.branch} className="min-w-0 truncate text-muted-foreground">
-          <span className="sr-only">on branch </span>
-          {git.branch}
-        </span>
-      ))}
+      {git === 'none'
+        ? null
+        : (control ?? (
+            <span title={git.branch} className="min-w-0 truncate text-muted-foreground">
+              <span className="sr-only">on branch </span>
+              {git.branch}
+            </span>
+          ))}
     </Row>
   )
 }

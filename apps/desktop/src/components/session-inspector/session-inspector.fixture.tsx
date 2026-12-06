@@ -104,3 +104,45 @@ const branchFixture = (pickerOpen: boolean) =>
 export const branchControl = branchFixture(false)
 /** The branch's list open from the details, below its label. */
 export const branchControlOpen = branchFixture(true)
+
+const worktreeInspector: SessionInspectorView = {
+  ...inspector,
+  workspace: {
+    name: 'bytebite-1a2b3c4d-9f2e41c07b6d5a83',
+    path: '~/Library/Application Support/dev.sphyrna.desktop/worktrees/sphyrna-v2/bytebite-1a2b3c4d-9f2e41c07b6d5a83',
+    git: { branch: 'bytebite/1a2b3c4d' },
+    worktree: true
+  }
+}
+
+const worktreeFixture = (view: SessionInspectorView, worktreeRow?: 'inline' | 'twoLines') =>
+  defineFixture({
+    render: () => (
+      <WindowBarEnd>
+        <SessionInspector
+          view={view}
+          onOpenChanges={ignore}
+          onShowTask={ignore}
+          onStopTask={ignore}
+          branchControl={<BranchControl />}
+          worktreeRow={worktreeRow}
+          defaultOpen
+        />
+        <SessionActions sidePanelOpen={false} onSidePanelOpenChange={ignore} onFork={ignore} />
+      </WindowBarEnd>
+    )
+  })
+
+/** Pending (GEN-74), recommended (a): the worktree's mark and folder, with its branch, on one row. */
+export const worktreeInline = worktreeFixture(worktreeInspector)
+/** Pending (GEN-74), for comparison (b): the folder, then "Worktree" and its branch. */
+export const worktreeTwoLines = worktreeFixture(worktreeInspector, 'twoLines')
+/** Pending (GEN-74): the worktree's folder is gone; the Session refuses work and says where it was. */
+export const worktreeUnavailable = worktreeFixture({
+  ...worktreeInspector,
+  workspace: {
+    ...worktreeInspector.workspace,
+    git: 'none',
+    unavailable: 'Worktree folder is unavailable'
+  }
+})

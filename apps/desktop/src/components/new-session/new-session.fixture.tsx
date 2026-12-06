@@ -158,3 +158,37 @@ export const headlineLongNames = defineFixture({
     </Frame>
   )
 })
+
+// Pending (GEN-74): where the Session works, chosen from the headline. Variant A, recommended and
+// wired: the branch word opens the workspace menu; Current checkout opens its branches, New
+// worktree its base branches, and existing worktrees are listed under them.
+const workspaceA = (props: Partial<Parameters<typeof NewSessionDemo>[0]>) =>
+  defineFixture({
+    render: () => (
+      <Frame>
+        <NewSessionDemo location={gitProject} headline workspaceMenu="A" {...props} />
+      </Frame>
+    )
+  })
+
+export const workspaceMenuA = workspaceA({})
+export const workspaceMenuAOpen = workspaceA({ open: 'workspace' })
+export const workspaceMenuACheckoutBranches = workspaceA({ open: 'checkout-branch' })
+export const workspaceMenuABaseBranches = workspaceA({
+  open: 'base-branch',
+  workspace: { kind: 'new-worktree', baseBranch: 'develop' }
+})
+export const workspaceMenuANewWorktree = workspaceA({ workspace: { kind: 'new-worktree', baseBranch: 'develop' } })
+export const workspaceMenuAExistingWorktree = workspaceA({ workspace: { kind: 'worktree', id: 'wt-idempotency' } })
+
+// Pending (GEN-74), for comparison: variant B, a workspace word before the branch word.
+export const workspaceMenuB = workspaceA({ workspaceMenu: 'B' })
+export const workspaceMenuBOpen = workspaceA({ workspaceMenu: 'B', open: 'workspace' })
+export const workspaceMenuBNewWorktree = workspaceA({
+  workspaceMenu: 'B',
+  workspace: { kind: 'new-worktree', baseBranch: 'develop' }
+})
+
+// Pending (GEN-74), for comparison: variant C, the approved workspace picker in the composer's foot.
+export const workspaceMenuC = workspaceA({ workspaceMenu: 'C' })
+export const workspaceMenuCOpen = workspaceA({ workspaceMenu: 'C', open: 'workspace' })

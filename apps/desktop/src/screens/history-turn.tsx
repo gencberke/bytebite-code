@@ -29,6 +29,7 @@ export function HistoryTurn({
   artifacts,
   kept,
   limit,
+  creatingWorktree = false,
   onOpenChanges
 }: {
   history: SessionHistoryState
@@ -43,6 +44,8 @@ export function HistoryTurn({
   kept?: ReactNode
   /** A Turn stopped at a usage limit shows the limit notice in place of its failure notice. */
   limit?: { view: Omit<LimitNoticeView, 'details'> } & LimitNoticeActions
+  /** The Session's new worktree is being made; the agent starts after it. */
+  creatingWorktree?: boolean
   onOpenChanges?: () => void
 }) {
   const sequence = history.turns.sequenceFor(turn.id) ?? 0
@@ -95,7 +98,8 @@ export function HistoryTurn({
             status,
             duration,
             model: model.text === undefined ? undefined : modelLabel(model.text),
-            tokensLabel
+            tokensLabel,
+            ...(creatingWorktree ? { phase: 'creatingWorktree' as const } : {})
           }}
           work={
             <>
