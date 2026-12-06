@@ -68,19 +68,20 @@ administration (see Differences).
 
 | State | Trigger | Result |
 | --- | --- | --- |
-| Draft in a Git folder | Open the workspace picker | Read the worktree list and the local branches outside the engine lock. Offer Current checkout, New worktree (base defaults to the current branch) and each existing worktree. |
+| Draft in a Git folder | Open the workspace picker | Read the worktree list and the local branches outside the engine lock. Offer Current checkout, New worktree (base defaults to the current branch) and each existing worktree, except one a launch is still making or a binding not `ready` holds. |
 | Draft | Pick a choice or a base | The draft records it; nothing changes on disk. Choosing another Project or folder, or removing the draft's Project, resets the choice to `checkout`. |
 | Draft, `existingWorktree` | Picked | The headline names the worktree; the draft's checkout label stays the project's. The draft keeps its Project and folder; the Session workspace inside the worktree is set at first Send. The menu's branch list belongs to Current checkout: picking a branch there returns the choice to the checkout. |
 | Draft, `newWorktree` | Picked | The headline shows the base. A branch picked earlier for the current checkout is forgotten: the current checkout keeps its branch. |
-| Draft, `checkout` or `existingWorktree` | First Send | As today: the Session is created in that workspace. An existing worktree is checked first: still registered in the same repository, folder present and not a link. Otherwise the first message is refused with the reason and the draft stays. The binding is saved `ready`, `reused`, with the Session. |
+| Draft, `checkout` or `existingWorktree` | First Send | As today: the Session is created in that workspace. An existing worktree is checked first: still registered in the same repository, folder present and not a link, and not one another Session's launch is making or left unmade (refused, also when chosen, with "Another Session has not finished creating this worktree."). Otherwise the first message is refused with the reason and the draft stays. The binding is saved `ready`, `reused`, with the Session. |
 | Draft, `newWorktree` | First Send | Check that the base still names a commit. Accept the Session, its first Turn and message durably with the binding `provisioning`, `created`, holding the reserved branch and folder, before Git runs. The Turn shows "Creating worktree". |
 | Provisioning or `notCreated` | Queue a message | Refused: "Wait until the worktree is created to queue a message". A message queued then could not start if creation failed or stopped. Send works again once the Turn has settled. |
 | Provisioning | Git creates the branch at the base commit and adds the worktree at the reserved folder | Verify the folder is a registered worktree of the repository with the reserved branch checked out at the base commit. Save the binding `ready` before the provider is dispatched. The provider runtime starts in the Session workspace. |
 | Provisioning | Git refuses or fails | Remove only what this launch created, with Git, never by deleting a folder directly: the reserved folder when it is a registered worktree on the reserved branch at the base commit (forced `git worktree remove`), then the reserved branch when it still points at the base commit and no worktree has it checked out. What the launch made is proven by its reserved names, free in Git when reserved, and the branch still at the base commit: a branch Git refused as already existing is not the launch's, and a worktree at the reserved folder without the launch's branch is left and named in the Turn's error. The Turn fails with "The worktree could not be created." and Git's message as its failure detail, behind Details. The binding becomes `notCreated`; history and the message stay. See Open questions 2 for the next Send. |
 | Provisioning | Stop | No provider Turn starts. A running `git worktree add` is asked to stop (SIGTERM to its process group), never killed. Once Git exits, clean up as on failure. The Turn settles as stopped. |
 | Provisioning | Git runs for 10 minutes | Asked to stop as on Stop, then handled as a failure whose detail says Git did not finish in 10 minutes. |
-| Provisioning | The app quits | Git is asked to stop as on Stop, and quitting waits for it to exit (at most its grace period) so it writes nothing after the app is gone. The Turn is interrupted as for any active Turn. |
+| Provisioning | The app quits | Git is asked to stop as on Stop. After all other cleanup, quitting waits for it to exit (at most 15 s for all launches together) so it writes nothing after the app is gone; one still running is left to startup recovery. The Turn is interrupted as for any active Turn. |
 | Provisioning | The app stops before the binding is `ready` | Startup recovery interrupts the Turn as for any active Turn. See Open questions 4 for the worktree left behind. Until that cleanup ends, a message to the Session is refused with "This Session is still working or cleaning up", and Delete, Archive and a branch switch with "This Session is still cleaning up its worktree. Try again in a moment.", so nothing races its Git or drops what it says was left; afterwards a message makes a new worktree. |
+| Provisioning or `notCreated` | Branch switch in the Session | Refused: "Wait until the worktree is created to switch its branch." |
 | Ready | Send, queue head, restart, reopen | Before each start, the follow-up admission check every Session has applies: the Session workspace is still present and is the same folder. If not, refuse to start with "The Session workspace no longer exists or has changed: <path>". History stays readable. Work never moves to the Project folder. Git registration is checked at removal, not on each Send. |
 | Ready | Branch switch in the Session | As [branch switching](branch-switching.md), keyed by the worktree's root. The binding keeps its path; the Session shows the new branch. |
 | Session with a binding, no active Turn or runtime | Delete | Show the deletion preview. Cancel changes nothing. |
@@ -89,7 +90,7 @@ administration (see Differences).
 | Preview, no other Session uses it | Confirm with "Also remove the worktree" | Delete the Session as today, then remove the worktree. When the preview counted changes or untracked files, the dialog says how many will be lost before the user confirms. The branch stays. |
 | Removing | Recheck passes | Run forced `git worktree remove -- <path>` (once forced, so a locked worktree is refused) with untracked files counted regardless of `status.showUntrackedFiles`. Report removal. |
 | Removing | Recheck fails or Git refuses | The worktree stays. Report "Could not remove <folder name>." with the reason. The Session is already deleted. |
-| Removing | The folder is already missing and Git still registers it | Prune the registration (`git worktree prune`) and report removal. |
+| Removing | The folder is already missing and Git still registers it | Remove that registration alone (`git worktree remove --force -- <path>`, never the repository-wide `git worktree prune`, which would drop other missing worktrees' records) and report removal. |
 | Preview, folder present but not the registered worktree (unregistered, or replaced by a link or another folder) | Delete | No removal is offered; the dialog is the plain one. |
 
 The recheck at removal requires: the path is a registered linked worktree of
@@ -251,6 +252,9 @@ or approval request and no difference from the main checkout.
    a stopped launch: when the reserved folder is a registered worktree of the
    repository on the reserved branch, remove it and the branch with Git; when
    anything differs, leave it and name the path in the interrupted Turn. The
+   removal is not forced, so Git keeps a worktree with files changed or added
+   since Quit, and the Turn names it. The recorded repository is asked
+   directly, so a Project folder gone too still finds the branch. The
    binding becomes `notCreated`.
    Built as recommended overnight; owner review pending (GEN-74).
 5. **Removal when another Session uses the worktree.** D-71 item 3 says the
