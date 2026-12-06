@@ -275,7 +275,14 @@ impl TurnConnection {
 
     pub fn retain_early(&mut self, keep: impl FnMut(&Value) -> bool) {
         let mut keep = keep;
-        self.early.retain(|(message, _)| keep(message));
+        let rate_limits = &self.rate_limits;
+        self.early.retain(|(message, _)| {
+            // A usage update dropped before the Turn still counts for its reset.
+            if message["method"] == crate::usage_limits::UPDATED_METHOD {
+                crate::usage_limits::record_snapshot(rate_limits, &message["params"]);
+            }
+            keep(message)
+        });
         self.early_bytes = self.early.iter().map(|(_, bytes)| bytes).sum();
     }
 
@@ -296,11 +303,15 @@ impl TurnConnection {
 
     pub async fn drain_before_prompt(&mut self) -> Result<(), String> {
         let tasks = &mut self.tasks;
+        let rate_limits = &self.rate_limits;
         match &mut self.transport {
             Transport::Dedicated(runtime) => {
                 runtime
                     .drain_before_prompt(|bytes| {
-                        if let Ok(frame) = serde_json::from_slice(bytes) {
+                        if let Ok(frame) = serde_json::from_slice::<Value>(bytes) {
+                            if frame["method"] == crate::usage_limits::UPDATED_METHOD {
+                                crate::usage_limits::record_snapshot(rate_limits, &frame["params"]);
+                            }
                             tasks.observe(&frame);
                         }
                     })
