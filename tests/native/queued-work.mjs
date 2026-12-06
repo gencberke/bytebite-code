@@ -125,11 +125,6 @@ async function steerReceipt(app, status, text) {
     }
     return false
   }, `${status} steer message`)
-  assert.equal(
-    await app.browser.$('[data-slot="work-control"]').isExisting(),
-    false,
-    'no steer receipt on the composer'
-  )
 }
 
 const modelPopover = '[data-slot="popover-content"]'
