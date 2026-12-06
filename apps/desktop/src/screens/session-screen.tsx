@@ -95,6 +95,16 @@ export function SessionScreen({ controller }: { controller: SessionController })
     setSettingsOpen(false)
     requestAnimationFrame(() => document.querySelector<HTMLElement>(focusReturn.current)?.focus())
   }
+  // A clicked notification shows its Session, over whatever the window showed when it was hidden.
+  const notifications = controller.source.notifications
+  useEffect(
+    () =>
+      notifications?.onOpenSession((id) => {
+        setSettingsOpen(false)
+        void controller.openFromNotification(id)
+      }),
+    [controller, notifications]
+  )
   const storageError = frame.storage?.error
   const recoveryError = frame.runtimeRecoveryError
   const providerUpdates = providers?.updates

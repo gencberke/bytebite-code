@@ -143,6 +143,8 @@ function startEngine(specs) {
     },
     /** @param {string} name */
     listen(name, handler) {
+      // The notification host's events (GEN-41) are not this test's concern.
+      if (name === 'notification-clicked' || name === 'app-foreground') return () => {}
       assert.equal(name, 'message-attachment-drop')
       dropListeners.add(handler)
       return () => dropListeners.delete(handler)

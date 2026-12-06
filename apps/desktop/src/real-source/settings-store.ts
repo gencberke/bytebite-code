@@ -3,6 +3,8 @@ import { appearanceKey, RealAppearance } from './appearance-source.ts'
 import { firstRunKey, RealFirstRun } from './first-run-source.ts'
 import { RealInactivityArchive } from './inactivity-archive-setting.ts'
 import { MarkdownModeSetting, markdownModeKey } from './markdown-mode-setting.ts'
+import { notificationsKey, RealNotificationSettings } from './notification-settings.ts'
+import type { NotificationHost } from '../app-source/notifications-source.ts'
 import { RealSettings } from './settings-source.ts'
 import { RealSidePanels, sidePanelsKey, type ReadArchivedSessions } from './side-panel-source.ts'
 import { inactivityArchiveKey } from './session-archive-source.ts'
@@ -21,6 +23,8 @@ export class SettingsStore {
   readonly markdownMode: MarkdownModeSetting
   readonly firstRun: RealFirstRun
   readonly inactivityArchive: RealInactivityArchive
+  /** Absent without a host that can deliver notifications. */
+  readonly notifications?: RealNotificationSettings
   private generation = 0
   private latestRead?: Promise<number | undefined>
   private readonly readSettings: () => Promise<SettingsSnapshot>
@@ -29,7 +33,8 @@ export class SettingsStore {
     submit: (command: Command) => Promise<CommandReceipt>,
     readSettings: () => Promise<SettingsSnapshot>,
     commandId: () => string,
-    readArchived?: ReadArchivedSessions
+    readArchived?: ReadArchivedSessions,
+    notificationHost?: NotificationHost
   ) {
     this.readSettings = readSettings
     this.appearance = new RealAppearance(submit, commandId)
@@ -38,6 +43,7 @@ export class SettingsStore {
     this.markdownMode = new MarkdownModeSetting(submit, commandId)
     this.firstRun = new RealFirstRun(submit, commandId)
     this.inactivityArchive = new RealInactivityArchive(submit, commandId)
+    if (notificationHost) this.notifications = new RealNotificationSettings(submit, commandId, notificationHost)
     this.settings = new RealSettings(submit, readSettings, () => void this.load(), commandId)
   }
 
@@ -72,6 +78,7 @@ export class SettingsStore {
     this.sidebarPreferences.snapshot(snapshot)
     this.firstRun.snapshot(snapshot)
     this.inactivityArchive.snapshot(snapshot)
+    this.notifications?.snapshot(snapshot)
     this.markdownMode.setting(snapshot.sequence, snapshot.settings.find(({ key }) => key === markdownModeKey)?.value)
     if (generation === this.generation) this.settings.loaded(snapshot)
     return snapshot.sequence
@@ -88,11 +95,13 @@ export class SettingsStore {
     else if (key === firstRunKey) this.firstRun.setting(event.sequence, value)
     else if (key === markdownModeKey) this.markdownMode.setting(event.sequence, value)
     else if (key === inactivityArchiveKey) this.inactivityArchive.setting(event.sequence, value)
+    else if (key === notificationsKey) this.notifications?.setting(event.sequence, value)
     else this.settings.setting(key, event.sequence, value)
   }
 
   close() {
     this.latestRead = undefined
     this.settings.close()
+    this.notifications?.close()
   }
 }

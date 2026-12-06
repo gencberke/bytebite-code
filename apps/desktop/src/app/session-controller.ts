@@ -908,6 +908,16 @@ export class SessionController {
     return this.selectionQueue
   }
 
+  /**
+   * A clicked notification opens its Session as it is now. A Session deleted or archived since
+   * opens New session instead and says that it no longer exists.
+   */
+  openFromNotification = async (id: string) => {
+    if (this.state.snapshot?.sessions.some((session) => session.id === id)) return this.select(id)
+    await this.select()
+    if (!this.closed) this.setError('The session from this notification no longer exists.')
+  }
+
   /** Opens an archived Session to read its history; sending waits for a restore. */
   openArchived = (id: string) => {
     this.archivedSelection = id

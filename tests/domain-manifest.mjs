@@ -214,6 +214,21 @@ export const DOMAINS = [
   },
 
   {
+    id: 'notifications',
+    title: 'Native Session Notifications',
+    spec: 'docs/specs/notifications.md',
+    description:
+      'Native notifications while the app is in the background: the gate over Session changes, the Notifications page, permission, the Dock badge and opening a clicked Session.',
+    tags: ['sessions', 'settings'],
+    appTests: ['tests/app/session-notifications.test.mjs'],
+    componentTests: [],
+    toolingTests: [],
+    engineSuites: [],
+    nativeCases: [],
+    measureCases: [],
+    enabled: true
+  },
+  {
     id: 'streaming-and-history',
     title: 'Streaming Replies, Paged History & Durability',
     spec: 'docs/specs/durable-history.md',

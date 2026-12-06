@@ -19,6 +19,8 @@ import { RealUsageHistory } from './usage-history-source'
 import { createRealSessionArchive } from './session-archive-source'
 import { RealSessionCheckouts } from './session-checkouts-source'
 import { EditorAttempts } from '@/app/editor-attempts'
+import { SessionNotifications } from '@/app/session-notifications'
+import { tauriNotificationHost } from './notification-host'
 
 // The composer's message commands. A failed dispatch leaves their outcome unknown.
 const messageCommands = new Set<Command['kind']>([
@@ -112,8 +114,11 @@ export function createRealSessionSource(): SessionSource & {
     submit,
     () => invoke('read_settings'),
     () => crypto.randomUUID(),
-    (query) => invoke('read_archived_sessions', { query })
+    (query) => invoke('read_archived_sessions', { query }),
+    tauriNotificationHost
   )
+  const notificationSettings = settingsStore.notifications!
+  const notifications = new SessionNotifications(tauriNotificationHost, notificationSettings.preferences)
   const workspaceFiles = new RealWorkspaceFiles(
     (request) => invoke('read_workspace_directory', { request }),
     (request) => invoke('read_workspace_file', { request }),
@@ -170,6 +175,7 @@ export function createRealSessionSource(): SessionSource & {
     sidePanels: settingsStore.sidePanels,
     sidebarPreferences: settingsStore.sidebarPreferences,
     inactivityArchive: settingsStore.inactivityArchive,
+    notifications: notificationSettings,
     sessionArchive,
     historyReader: realHistoryReader,
     providers,
@@ -196,6 +202,8 @@ export function createRealSessionSource(): SessionSource & {
             synchronizeSettings = false
             void settingsStore.synchronize(snapshot.sequence)
           }
+          // A snapshot without a change is the first of a connection.
+          if (!change) notifications.connected(snapshot)
           fixtureFolder ??= Boolean(
             import.meta.env?.VITE_SPHYRNA_ACCEPTANCE === '1' && snapshot.draft?.workspace && !snapshot.draft.projectId
           )
@@ -226,6 +234,7 @@ export function createRealSessionSource(): SessionSource & {
           backgroundTasks.event(event)
           sessionArchive.event(event)
           sessionCheckouts.event(event)
+          notifications.event(event)
         },
         () => {
           synchronizeSettings = true
@@ -236,6 +245,7 @@ export function createRealSessionSource(): SessionSource & {
           backgroundTasks.resync()
           sessionArchive.resync()
           sessionCheckouts.resync()
+          notifications.resync()
           observer.resync()
         },
         observer.error

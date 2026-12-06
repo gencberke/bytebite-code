@@ -19,6 +19,7 @@ import type { FirstRunSource } from './first-run-source'
 import type { BranchSource } from './branch-source'
 import type { SessionCheckoutsSource } from './session-checkouts-source'
 import type { InactivityArchiveSource, SessionArchiveSource } from './session-archive-source'
+import type { NotificationSettingsSource } from './notifications-source'
 
 export type AttachedDraftDispatch = (
   command: Extract<Command, { kind: 'submitAttachedMessage' }>,
@@ -70,6 +71,7 @@ export interface SessionSource {
   readonly sidebarPreferences?: SidebarPreferencesSource
   readonly sessionArchive?: SessionArchiveSource
   readonly inactivityArchive?: InactivityArchiveSource
+  readonly notifications?: NotificationSettingsSource
   readonly firstRun?: FirstRunSource
   readonly diagnostics?: DiagnosticsSource
   readonly usageHistory?: UsageHistorySource
