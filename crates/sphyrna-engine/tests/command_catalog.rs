@@ -51,6 +51,10 @@ struct Peer {
     held: Arc<Mutex<std::collections::HashMap<String, Arc<Notify>>>>,
     /// Reads that ended because they were stopped.
     stopped: Arc<AtomicU32>,
+    /// While set, a provider check waits here before answering.
+    check_gate: Arc<Mutex<Option<Arc<Notify>>>>,
+    /// While set, a "late" Turn's list waits here after the Turn ended.
+    late_gate: Arc<Mutex<Option<Arc<Notify>>>>,
 }
 
 #[derive(Default)]
@@ -96,6 +100,10 @@ impl Provider for Peer {
         _: PathBuf,
         _: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<ProviderAvailability, String> {
+        let gate = self.check_gate.lock().unwrap().clone();
+        if let Some(gate) = gate {
+            gate.notified().await;
+        }
         if self.failing.load(SeqCst) {
             return Err("Signed out".into());
         }
@@ -209,6 +217,10 @@ impl Provider for Peer {
                     outcome: Outcome::Completed,
                 });
                 // A list whose folders were still being read when the Turn ended.
+                let late_gate = self.late_gate.lock().unwrap().clone();
+                if late && let Some(gate) = late_gate {
+                    gate.notified().await;
+                }
                 if late {
                     let _ = events.send(ProviderEvent::CommandsChanged {
                         entries: Some(self.entries.lock().unwrap().clone()),
@@ -1363,6 +1375,225 @@ async fn a_named_profile_whose_folder_is_gone_lists_nothing_and_says_why() {
         peer.reads.load(SeqCst),
         1,
         "nothing is read from a changed folder"
+    );
+    engine.shutdown().await;
+}
+
+// GEN-75 strict review: a listed catalog briefly unreadable (a check running)
+// and then failing to read keeps its list, so a queued Skill still resolves
+// instead of waiting on a read nothing starts.
+#[tokio::test]
+async fn a_queued_skill_resolves_in_kept_entries_after_a_check_and_a_failed_read() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    show(&engine, &instance, &folder);
+    until("the list", || {
+        catalog_of(&engine, &folder)
+            .is_some_and(|catalog| catalog.state == CommandCatalogState::Ready)
+    })
+    .await;
+
+    let gate = Arc::new(Notify::new());
+    *peer.check_gate.lock().unwrap() = Some(gate.clone());
+    let recheck = engine.dispatch(Command::RecheckProvider {
+        command_id: "recheck".into(),
+        provider_instance: instance.clone(),
+    });
+    assert!(recheck.accepted, "{recheck:?}");
+    until("the running check", || {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .iter()
+            .any(|check| check.checking)
+    })
+    .await;
+    show(&engine, &instance, &folder);
+    assert_eq!(
+        catalog_of(&engine, &folder).unwrap().entries,
+        vec![skill("review")],
+        "the list stays while the check runs"
+    );
+    peer.failing_reads.store(true, SeqCst);
+    *peer.check_gate.lock().unwrap() = None;
+    gate.notify_one();
+    until("the settled check", || {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .iter()
+            .all(|check| !check.checking && check.availability.is_some())
+    })
+    .await;
+    // A read now fails; the kept list stays usable.
+    show(&engine, &instance, &folder);
+    until("no read running", || {
+        catalog_of(&engine, &folder).is_some_and(|catalog| !catalog.refreshing)
+    })
+    .await;
+
+    let session_id = start_session(&engine, "start", "first");
+    until("the first Turn", || {
+        peer.requests.lock().unwrap().len() == 1
+    })
+    .await;
+    queue_with_skill(
+        &engine,
+        &session_id,
+        selection(&instance, &folder, "review"),
+    );
+    peer.finish.notify_one();
+    until("the queued Skill message", || {
+        peer.requests.lock().unwrap().len() == 2
+    })
+    .await;
+    peer.finish.notify_one();
+    engine.shutdown().await;
+}
+
+// GEN-75 strict review: a folder dropped while read and shown again reads
+// anew; the stopped read of the dropped catalog is never taken for the new one.
+#[tokio::test]
+async fn a_stopped_read_of_a_dropped_catalog_does_not_settle_its_successor() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        instance,
+        _directory,
+        ..
+    } = started(&peer).await;
+    let again = "/again".to_string();
+    let gate = hold(&peer, &again);
+    show(&engine, &instance, &again);
+    for n in 0..16 {
+        show(&engine, &instance, &format!("/other/{n}"));
+    }
+    assert!(
+        catalog_of(&engine, &again).is_none(),
+        "dropped, its read stopped"
+    );
+    show(&engine, &instance, &again);
+    until("the stopped read", || peer.stopped.load(SeqCst) == 1).await;
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    let catalog = catalog_of(&engine, &again).unwrap();
+    assert_eq!(catalog.state, CommandCatalogState::Loading, "{catalog:?}");
+    assert!(catalog.refreshing, "the new read still runs");
+    gate.notify_one();
+    until("the new read's list", || {
+        catalog_of(&engine, &again)
+            .is_some_and(|catalog| catalog.state == CommandCatalogState::Ready)
+    })
+    .await;
+    engine.shutdown().await;
+}
+
+// GEN-75 strict review: a list reported after the Session's profile changed
+// belongs to the old launch; it does not bring back the old profile's Skills.
+#[tokio::test]
+async fn a_list_reported_after_a_profile_change_is_dropped() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = directory.path().canonicalize().unwrap();
+    let home = workspace.join("home");
+    std::fs::create_dir(&home).unwrap();
+    // Another installation: the profile keeps its instance, its launch changes.
+    let other = workspace.join("codex");
+    std::fs::write(&other, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&other, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let registry = ProviderRegistry::new("default", Arc::new(peer.clone()))
+        .unwrap()
+        .with_named_provider_factory({
+            let peer = peer.clone();
+            move |_| Arc::new(peer.clone())
+        });
+    let engine = Engine::open_with_registry(workspace.clone(), registry, workspace.join("store"));
+    engine.start_provider_checks();
+    let config = |executable: Option<&std::path::Path>| ProviderProfileConfig {
+        driver: ProviderDriver::Codex,
+        display_name: "Named".into(),
+        config_home: home.to_string_lossy().into_owned(),
+        executable_path: executable.map(|path| path.to_string_lossy().into_owned()),
+    };
+    let add = engine.dispatch(Command::AddProviderProfile {
+        command_id: "add-profile".into(),
+        config: config(None),
+    });
+    assert!(add.accepted, "{add:?}");
+    let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
+    let select = engine.dispatch(Command::SelectProvider {
+        command_id: "select-profile".into(),
+        provider_instance: profile.provider_instance.clone(),
+    });
+    assert!(select.accepted, "{select:?}");
+    until("the named profile's draft", || {
+        engine.subscribe().snapshot.draft.is_some_and(|draft| {
+            draft.provider_instance == profile.provider_instance
+                && draft.selection.is_some()
+                && !draft.checking
+        })
+    })
+    .await;
+    let named_catalog = || {
+        engine
+            .subscribe()
+            .snapshot
+            .command_catalogs
+            .into_iter()
+            .find(|catalog| catalog.provider_instance == profile.provider_instance)
+    };
+
+    let gate = Arc::new(Notify::new());
+    *peer.late_gate.lock().unwrap() = Some(gate.clone());
+    let session_id = start_session(&engine, "late", "late");
+    until("the Turn ends", || {
+        engine.subscribe().snapshot.sessions.iter().any(|session| {
+            session.id == session_id
+                && session.latest_turn_status == sphyrna_contracts::TurnStatus::Completed
+        })
+    })
+    .await;
+    let edit = engine.dispatch(Command::EditProviderProfile {
+        command_id: "reinstall-profile".into(),
+        profile_id: profile.id.clone(),
+        expected_revision: profile.revision.clone(),
+        config: config(Some(&other)),
+    });
+    assert!(edit.accepted, "{edit:?}");
+    until("the reinstalled profile's check", || {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .iter()
+            .any(|check| {
+                check.provider_instance == profile.provider_instance
+                    && !check.checking
+                    && check.availability.is_some()
+            })
+    })
+    .await;
+    assert!(named_catalog().is_none());
+    gate.notify_one();
+    // The list is sent right after the gate; give it time to be taken.
+    for _ in 0..40 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(
+        named_catalog().is_none(),
+        "the old launch's list is not kept: {:?}",
+        named_catalog()
     );
     engine.shutdown().await;
 }

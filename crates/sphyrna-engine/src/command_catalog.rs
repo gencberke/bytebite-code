@@ -9,7 +9,7 @@ use sphyrna_contracts::{
     CommandCatalog, CommandCatalogState, EngineUpdate, ProviderCommand, SkillSelection,
 };
 use sphyrna_provider::{
-    Provider, RuntimeRegistry,
+    Provider, RuntimeGeneration, RuntimeRegistry,
     catalog_cancel::{CatalogCancel, CatalogStop},
 };
 use std::collections::HashMap;
@@ -38,6 +38,8 @@ struct Entry {
     read: Option<JoinHandle<()>>,
     /// Asks the running read to end early; it still cleans up what it started.
     stop: Option<CatalogStop>,
+    /// The number of the read whose answer applies, from `CommandCatalogs`'
+    /// counter, so a catalog dropped and made again never reuses one.
     read_generation: u64,
     /// When the current refresh period began; failures count within it.
     period_started: Option<Instant>,
@@ -82,6 +84,9 @@ impl Entry {
 pub(super) struct CommandCatalogs {
     entries: HashMap<Key, Entry>,
     shown: u64,
+    /// Read numbers, never reset: the latest read of each catalog has the
+    /// number its entry holds.
+    reads: u64,
     finishing: Vec<JoinHandle<()>>,
     /// The async runtime catalogs are read on, from where one was first kept:
     /// startup recovery settles on a plain thread and rechecks them through it.
@@ -116,7 +121,8 @@ impl CommandCatalogs {
         let Some(entry) = self.entries.get_mut(key) else {
             return false;
         };
-        entry.read_generation += 1;
+        self.reads += 1;
+        entry.read_generation = self.reads;
         entry.changed_during_read = false;
         if let Some(stop) = entry.stop.take() {
             stop.stop();
@@ -318,8 +324,16 @@ impl Engine {
         };
         let provider = match reader {
             Reader::Blocked(blocked) => {
+                let settled = !matches!(blocked, CommandCatalogState::Loading);
+                // Briefly unreadable (a check or update runs), a listed catalog
+                // stays listed: a queue head resolves in it instead of waiting
+                // on a read that may never start.
+                let blocked = if settled || entry.catalog.entries.is_empty() {
+                    blocked
+                } else {
+                    entry.catalog.state.clone()
+                };
                 if entry.catalog.state != blocked || publish {
-                    let settled = !matches!(blocked, CommandCatalogState::Loading);
                     // A provider that cannot list keeps no stale entries.
                     if settled {
                         entry.catalog.entries.clear();
@@ -367,8 +381,9 @@ impl Engine {
             }
             return;
         }
-        entry.read_generation += 1;
-        let generation = entry.read_generation;
+        state.command_catalogs.reads += 1;
+        let generation = state.command_catalogs.reads;
+        entry.read_generation = generation;
         if entry.catalog.entries.is_empty()
             && !matches!(entry.catalog.state, CommandCatalogState::Ready)
         {
@@ -452,9 +467,11 @@ impl Engine {
             Err(message) => {
                 entry.failed_reads += 1;
                 entry.retry_not_before = Some(Instant::now() + RETRY_AFTER);
-                // Earlier entries stay listed without an error.
+                // Earlier entries stay listed, and usable, without an error.
                 if entry.catalog.entries.is_empty() {
                     entry.catalog.state = CommandCatalogState::Failed { message };
+                } else {
+                    entry.catalog.state = CommandCatalogState::Ready;
                 }
             }
         }
@@ -599,12 +616,27 @@ impl Engine {
     pub(super) fn ingest_idle_commands(
         &self,
         session_id: &str,
+        generation: Option<RuntimeGeneration>,
         entries: Option<Vec<ProviderCommand>>,
     ) {
         let Ok(mut state) = self.0.lock_state() else {
             return;
         };
-        if state.closing {
+        if state.closing || Self::storage_failed(&state) {
+            return;
+        }
+        // Only the Session's current runtime speaks for its folder: one that was
+        // replaced, or went stale when its profile changed, reports the list of
+        // a launch that no longer applies.
+        if let Some(generation) = generation
+            && !state.runtime(session_id).is_some_and(|runtime| {
+                runtime.generation == generation
+                    && runtime
+                        .attachment
+                        .as_ref()
+                        .is_none_or(|attachment| !attachment.stale)
+            })
+        {
             return;
         }
         let Some((instance, workspace)) = state.sessions.get(session_id).map(|session| {

@@ -360,7 +360,7 @@ impl Engine {
                 }
                 // A list read while a Turn ran can arrive after it ended.
                 ProviderEvent::CommandsChanged { entries } => {
-                    Self(inner).ingest_idle_commands(&session_id, entries);
+                    Self(inner).ingest_idle_commands(&session_id, Some(generation), entries);
                 }
                 _ => {}
             }

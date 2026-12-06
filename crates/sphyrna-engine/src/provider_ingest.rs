@@ -54,7 +54,7 @@ impl Engine {
         // The provider's list belongs to the Session's folder, not the Turn: one
         // whose folders were still read when the Turn ended is kept too.
         if let ProviderEvent::CommandsChanged { entries } = event {
-            self.ingest_idle_commands(session_id, entries);
+            self.ingest_idle_commands(session_id, generation, entries);
             return;
         }
         let Ok(mut state) = self.0.lock_state() else {
