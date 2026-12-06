@@ -14,6 +14,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 libc = "0.2"
 serde.workspace = true
+serde_json.workspace = true
 sphyrna-antigravity = { path = "../../../crates/sphyrna-antigravity" }
 sphyrna-claude = { path = "../../../crates/sphyrna-claude" }
 tauri = { version = "2", features = [] }
@@ -30,7 +31,12 @@ sphyrna-codex = { path = "../../../crates/sphyrna-codex" }
 tauri-plugin-dialog = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSWindow"] }
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSColor", "NSDockTile", "NSResponder", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSError", "NSString"] }
+# Notifications from an installed bundle only (GEN-41).
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "bitflags", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

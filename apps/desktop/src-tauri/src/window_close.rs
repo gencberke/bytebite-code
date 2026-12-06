@@ -175,6 +175,8 @@ pub(crate) fn reopen(app: &AppHandle) {
             record_failure(app);
         }
     }
+    // The app is in front again, whether or not macOS reports the focus change.
+    crate::notifications::came_forward(app);
 }
 
 /// Routes AppKit's terminate (Dock Quit, a quit Apple event) into the awaited shutdown.

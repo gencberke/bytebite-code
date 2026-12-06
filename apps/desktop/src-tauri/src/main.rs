@@ -39,6 +39,7 @@ mod external_link;
 #[cfg(feature = "measure")]
 mod measurement;
 mod named_provider;
+mod notifications;
 mod renderer_events;
 mod window_appearance;
 mod window_close;
@@ -479,6 +480,7 @@ fn main() {
         .on_window_event(|window, event| {
             attachment_commands::on_window_event(window, event);
             window_close::on_window_event(window, event);
+            notifications::on_window_event(window, event);
         })
         .setup(move |app| {
             let directory = acceptance::data_directory()
@@ -515,6 +517,9 @@ fn main() {
             });
             #[cfg(target_os = "macos")]
             window_close::route_terminate_to_quit(app.handle());
+            // macOS's center gets its click delegate while the app finishes launching.
+            app.manage(notifications::Notifications::for_this_build());
+            notifications::report_clicks_to(app.handle());
             acceptance::record_host_started();
             Ok(())
         })
@@ -551,8 +556,14 @@ fn main() {
             external_link::open_external_link,
             connect,
             window_close::confirm_window_close,
+            notifications::notification_permission,
+            notifications::request_notification_permission,
+            notifications::deliver_notification,
+            notifications::remove_notifications,
             #[cfg(feature = "acceptance")]
             acceptance::quit_app,
+            #[cfg(feature = "acceptance")]
+            acceptance::click_notification,
             #[cfg(feature = "measure")]
             measurement::measure_take
         ]);

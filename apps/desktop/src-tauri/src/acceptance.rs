@@ -1,7 +1,7 @@
 //! Test-only acceptance wiring: scripted provider choice, the isolated data
 //! directory, control files, the renderer pause, the Quit command, the WebDriver
-//! plugin, window visibility and WebContent attribution. Ordinary builds get the
-//! no-op versions below and carry none of it.
+//! plugin, window visibility, recorded notifications and WebContent attribution.
+//! Ordinary builds get the no-op versions below and carry none of it.
 
 #[cfg(feature = "acceptance")]
 pub(crate) use enabled::*;
@@ -14,6 +14,13 @@ pub(crate) use disabled::*;
 #[tauri::command]
 pub(crate) fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
+}
+
+/// Native tests click a recorded notification through the same path as a click in macOS (GEN-41).
+#[cfg(feature = "acceptance")]
+#[tauri::command]
+pub(crate) fn click_notification(app: tauri::AppHandle, session_id: String) {
+    crate::notifications::clicked(&app, session_id);
 }
 
 #[cfg(not(feature = "acceptance"))]
@@ -55,6 +62,10 @@ mod disabled {
 
     #[cfg(target_os = "macos")]
     pub(crate) fn record_terminate_request() {}
+
+    pub(crate) fn notification_sink() -> Option<Box<dyn crate::notifications::NotificationSink>> {
+        None
+    }
 
     pub(crate) fn configure_builder(
         builder: tauri::Builder<tauri::Wry>,
@@ -282,6 +293,129 @@ mod enabled {
                 dir.join("terminate-request-pid"),
                 std::process::id().to_string(),
             );
+        }
+    }
+
+    /// Acceptance builds record what would be delivered instead of calling macOS, whose
+    /// notification center needs an installed bundle (GEN-41). `notifications.json` in the control
+    /// directory holds the permission, the requests made, every delivery, what is shown now and
+    /// the Dock badge. `SPHYRNA_NOTIFICATION_PERMISSION` sets the starting permission (default
+    /// not determined); asking grants it unless `SPHYRNA_NOTIFICATION_REQUEST` is `deny`.
+    pub(crate) fn notification_sink() -> Option<Box<dyn crate::notifications::NotificationSink>> {
+        use crate::notifications::Permission;
+        let permission = match std::env::var("SPHYRNA_NOTIFICATION_PERMISSION").as_deref() {
+            Ok("authorized") => Permission::Authorized,
+            Ok("denied") => Permission::Denied,
+            Ok("unavailable") => Permission::Unavailable,
+            _ => Permission::NotDetermined,
+        };
+        let grant = if std::env::var("SPHYRNA_NOTIFICATION_REQUEST").as_deref() == Ok("deny") {
+            Permission::Denied
+        } else {
+            Permission::Authorized
+        };
+        let sink = RecordingSink {
+            file: control_dir().map(|dir| dir.join("notifications.json")),
+            grant,
+            record: std::sync::Mutex::new(NotificationRecord {
+                permission,
+                ..NotificationRecord::default()
+            }),
+        };
+        sink.write(&sink.record.lock().unwrap());
+        Some(Box::new(sink))
+    }
+
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct NotificationRecord {
+        permission: crate::notifications::Permission,
+        requests: usize,
+        delivered: Vec<crate::notifications::Notification>,
+        shown: Vec<crate::notifications::Notification>,
+        badge: usize,
+    }
+
+    impl Default for NotificationRecord {
+        fn default() -> Self {
+            Self {
+                permission: crate::notifications::Permission::NotDetermined,
+                requests: 0,
+                delivered: Vec::new(),
+                shown: Vec::new(),
+                badge: 0,
+            }
+        }
+    }
+
+    struct RecordingSink {
+        file: Option<PathBuf>,
+        grant: crate::notifications::Permission,
+        record: std::sync::Mutex<NotificationRecord>,
+    }
+
+    impl RecordingSink {
+        fn write(&self, record: &NotificationRecord) {
+            if let Some(file) = &self.file
+                && let Ok(json) = serde_json::to_vec_pretty(record)
+            {
+                // Replace the file whole, so a reader never sees half of it.
+                let partial = file.with_extension("json.partial");
+                if std::fs::write(&partial, json).is_ok() {
+                    let _ = std::fs::rename(partial, file);
+                }
+            }
+        }
+
+        fn update(&self, change: impl FnOnce(&mut NotificationRecord)) {
+            if let Ok(mut record) = self.record.lock() {
+                change(&mut record);
+                self.write(&record);
+            }
+        }
+    }
+
+    impl crate::notifications::NotificationSink for RecordingSink {
+        fn permission(&self) -> crate::notifications::Permission {
+            self.record
+                .lock()
+                .map(|record| record.permission)
+                .unwrap_or(crate::notifications::Permission::Unavailable)
+        }
+
+        fn request_permission(&self) -> crate::notifications::Permission {
+            let mut answer = crate::notifications::Permission::Unavailable;
+            self.update(|record| {
+                record.requests += 1;
+                if record.permission == crate::notifications::Permission::NotDetermined {
+                    record.permission = self.grant;
+                }
+                answer = record.permission;
+            });
+            answer
+        }
+
+        fn show(&self, notification: &crate::notifications::Notification) -> Result<(), String> {
+            self.update(|record| {
+                record.delivered.push(notification.clone());
+                record
+                    .shown
+                    .retain(|shown| shown.session_id != notification.session_id);
+                record.shown.push(notification.clone());
+            });
+            Ok(())
+        }
+
+        fn remove(&self, session_ids: &[String]) {
+            self.update(|record| {
+                record
+                    .shown
+                    .retain(|shown| !session_ids.contains(&shown.session_id))
+            });
+        }
+
+        fn set_badge(&self, count: usize) {
+            self.update(|record| record.badge = count);
         }
     }
 
