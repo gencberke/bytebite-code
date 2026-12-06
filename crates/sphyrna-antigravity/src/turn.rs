@@ -2,6 +2,7 @@ use crate::{
     AttachedRuntime,
     attached_input::prompt_blocks,
     request::{self, Normalized, Pending},
+    subagent::Subagents,
     tool_item,
 };
 use serde_json::Value;
@@ -105,8 +106,15 @@ pub(crate) async fn run_turn(
         last_tasks: None,
         produced: false,
         reported_lists: Default::default(),
+        subagents: Subagents::default(),
     };
-    turn.read(&mut attached.connection, prompt, controls).await
+    let end = turn.read(&mut attached.connection, prompt, controls).await;
+    // agy reports no child's end: each ends with this Turn, before its terminal (GEN-68).
+    let completed = matches!(&end, Ok(Some(end)) if matches!(end.outcome, Outcome::Completed));
+    for event in turn.subagents.finish(completed) {
+        let _ = events.send(event);
+    }
+    end
 }
 
 /// The state of one running prompt.
@@ -134,6 +142,8 @@ struct Turn<'a> {
     produced: bool,
     /// The provider's list as the Turn reports it, latest first.
     reported_lists: sphyrna_provider::catalog_reports::CatalogReports,
+    /// The children this Turn launched (GEN-68).
+    subagents: Subagents,
 }
 
 enum Event {
@@ -353,6 +363,12 @@ impl Turn<'_> {
                     if let Some(tasks) = tasks_from_steps_tool(fields) {
                         self.emit_tasks(tasks);
                     }
+                } else if let Some(launched) = self.subagents.launch(id, fields) {
+                    self.streams.finish(self.events);
+                    self.produced = true;
+                    for event in launched {
+                        let _ = self.events.send(event);
+                    }
                 } else if !id.starts_with(QUESTION_PREFIX) && !self.question_tools.contains(id) {
                     self.tool_call(id, fields);
                 }
@@ -410,6 +426,12 @@ impl Turn<'_> {
     }
 
     fn tool_call(&mut self, id: &str, fields: &Value) {
+        let child = self.subagents.owner(id).map(|(child, recorded)| {
+            if let Some(event) = recorded {
+                let _ = self.events.send(event);
+            }
+            child
+        });
         self.streams.finish(self.events);
         self.produced = true;
         let unchanged = self.tools.get(id).is_some_and(|known| {
@@ -427,12 +449,19 @@ impl Turn<'_> {
         let (item_kind, text, work) =
             tool_item::item(call.fields(), self.workspace, self.denied.contains(id));
         let completed = call.ended();
-        let _ = self.events.send(ProviderEvent::ItemUpdated {
+        let event = ProviderEvent::ItemUpdated {
             completed,
             reference: id.into(),
             item_kind,
             text,
             work: Some(work),
+        };
+        let _ = self.events.send(match child {
+            Some(child) => ProviderEvent::Child {
+                child,
+                event: Box::new(event),
+            },
+            None => event,
         });
         if completed {
             self.tools.remove(id);
@@ -462,7 +491,12 @@ impl Turn<'_> {
                     self.tool_call(&request.tool_call_id, &request.tool_call);
                 }
                 self.pending.insert(reference, pending);
-                let _ = self.events.send(*event);
+                // A call carrying a child's prefix asks for that child.
+                let event = match self.subagents.owner(&request.tool_call_id) {
+                    Some((child, _)) => ProviderEvent::Child { child, event },
+                    None => *event,
+                };
+                let _ = self.events.send(event);
                 Ok(())
             }
         }
@@ -785,6 +819,7 @@ mod tests {
             last_tasks: None,
             produced: false,
             reported_lists: Default::default(),
+            subagents: Subagents::default(),
         };
 
         // Exact wire shape observed from `agy acp` 1.5.25 for `update_steps`.

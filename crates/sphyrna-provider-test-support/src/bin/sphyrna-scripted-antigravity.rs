@@ -291,6 +291,41 @@ impl Peer {
                 notify(json!({"sessionUpdate":"session_info_update","title":"Scripted"}));
                 self.end(id, "end_turn");
             }
+            // GEN-68: one `invoke_subagent` launch whose call completes at once, then the
+            // child's prefixed calls, one of which asks for permission.
+            "subagents" => {
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":"launch-1","name":"invoke_subagent",
+                              "title":"Invoke subagent","kind":"other","status":"pending",
+                              "rawInput":{"Prompt":"Map the pause tests.","Role":"Researcher","TypeName":"research"}}),
+                );
+                notify(
+                    json!({"sessionUpdate":"tool_call_update","toolCallId":"launch-1","status":"completed",
+                              "content":[{"type":"content","content":{"type":"text","text":"Subagent started"}}]}),
+                );
+                notify(
+                    json!({"sessionUpdate":"tool_call","toolCallId":"child-7:read-1","name":"view_file",
+                              "title":"Read pause.rs","kind":"read","status":"completed",
+                              "locations":[{"path":self.cwd.join("pause.rs")}]}),
+                );
+                let call = json!({"toolCallId":"child-7:run-1","title":"Running run_command","kind":"execute",
+                                  "status":"pending","name":"run_command",
+                                  "rawInput":{"CommandLine":"cargo test pause","Cwd":self.cwd}});
+                let mut announced = call.clone();
+                announced["sessionUpdate"] = json!("tool_call");
+                notify(announced);
+                match self.ask(json!("child-permission"), call, false) {
+                    Answer::Selected(option) if option == "allow" => {
+                        notify(
+                            json!({"sessionUpdate":"tool_call_update","toolCallId":"child-7:run-1",
+                                      "status":"completed","rawOutput":{"combinedOutput":"ok\n","exitCode":0}}),
+                        );
+                        notify(text("agent_message_chunk", "The researcher is done."));
+                        self.end(id, "end_turn");
+                    }
+                    _ => self.violation("the child's permission was not allowed"),
+                }
+            }
             "approval" => self.approval(id, json!("1")),
             "approval-number-id" => self.approval(id, json!(7)),
             "command" => {

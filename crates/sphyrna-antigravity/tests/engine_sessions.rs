@@ -27,6 +27,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_scenario("text")
+    }
+
+    fn with_scenario(scenario: &str) -> Self {
         let root = TempDir::new().unwrap();
         let workspace = root.path().join("workspace");
         let control = root.path().join("control");
@@ -50,7 +54,7 @@ impl Fixture {
             });
         let executable = control.join("agy");
         let script = format!(
-            "#!/bin/sh\nexport SPHYRNA_ANTIGRAVITY_SCENARIO=text\nexport SPHYRNA_ANTIGRAVITY_CONTROL_DIR={}\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
+            "#!/bin/sh\nexport SPHYRNA_ANTIGRAVITY_SCENARIO={scenario}\nexport SPHYRNA_ANTIGRAVITY_CONTROL_DIR={}\nprintf '%s\\n' \"$*\" >> {}\nexec {} \"$@\"\n",
             quote(&control),
             quote(&control.join("launches")),
             quote(&peer)
@@ -282,5 +286,88 @@ async fn a_session_keeps_its_runtime_between_turns_and_reopens_its_conversation(
         .find(|frame| frame["method"] == "session/load")
         .expect("the restarted runtime loads the conversation");
     assert_eq!(load["params"]["sessionId"], "scripted-session-1");
+    engine.shutdown().await;
+}
+
+/// GEN-68: an `invoke_subagent` launch is a child of the parent's Turn, not a tool row. The
+/// child's prefixed calls and its permission request are its own, and it ends with the Turn
+/// because agy reports no end of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_invoked_subagent_is_a_child_that_ends_with_its_turn() {
+    use sphyrna_contracts::{SubagentFact, SubagentState};
+
+    let fixture = Fixture::with_scenario("subagents");
+    let engine = fixture.open();
+    engine.start_provider_checks();
+    wait(|| engine.snapshot().draft.is_some_and(|setup| !setup.checking)).await;
+    let configured = engine.dispatch(Command::Configure {
+        command_id: "select-model".into(),
+        workspace: fixture.workspace.to_string_lossy().into_owned(),
+        model: Some("scripted-model".into()),
+        effort: Some("medium".into()),
+        project_id: None,
+    });
+    assert!(configured.accepted, "{configured:?}");
+    let started = engine.dispatch(Command::StartSession {
+        command_id: "first".into(),
+        text: "first message".into(),
+        expected_draft_revision: None,
+    });
+    let session = started.session_id.unwrap();
+    let control = || engine.read_session_control(&session).unwrap();
+    wait(|| control().pending_requests.len() == 1).await;
+    let child = || {
+        engine
+            .detail(&session)
+            .unwrap()
+            .session
+            .items
+            .into_iter()
+            .find(|item| item.kind == ItemKind::Subagent)
+            .unwrap()
+    };
+    let running = child();
+    let subagent = running.subagent.clone().unwrap();
+    assert_eq!(subagent.title, "Researcher");
+    assert_eq!(subagent.brief.as_deref(), Some("Map the pause tests."));
+    assert_eq!(
+        subagent.state,
+        SubagentState::Running,
+        "the launch's completion is not the child's"
+    );
+    assert_eq!(
+        subagent.unreported,
+        [SubagentFact::Messages, SubagentFact::Outcome]
+    );
+    let request = control().pending_requests[0].clone();
+    assert_eq!(request.child_item_id.as_deref(), Some(running.id.as_str()));
+    let answer = engine.dispatch(Command::AnswerRequest {
+        command_id: "allow-child".into(),
+        session_id: session.clone(),
+        request_id: request.id.clone(),
+        option_id: "allow".into(),
+    });
+    assert!(answer.accepted, "{answer:?}");
+    wait_turn(&engine, &session, 1).await;
+    let saved = engine.detail(&session).unwrap().session;
+    assert_eq!(saved.turns[0].status, TurnStatus::Completed);
+    let ended = child();
+    assert_eq!(ended.subagent.as_ref().unwrap().state, SubagentState::Ended);
+    assert!(
+        !ended.subagent.as_ref().unwrap().background,
+        "an ended child is no background work"
+    );
+    let tools: Vec<_> = saved
+        .items
+        .iter()
+        .filter(|item| item.work.is_some())
+        .map(|item| item.child_item_id.as_deref())
+        .collect();
+    assert_eq!(
+        tools,
+        [Some(running.id.as_str()); 2],
+        "the launch is no tool row; the child's calls are its own"
+    );
+    assert_eq!(replies(&engine, &session), ["The researcher is done."]);
     engine.shutdown().await;
 }

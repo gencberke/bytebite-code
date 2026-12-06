@@ -8,6 +8,7 @@ mod compatibility;
 mod edit_patch;
 mod permission_mode;
 mod request;
+mod subagent;
 mod tool_item;
 mod turn;
 
