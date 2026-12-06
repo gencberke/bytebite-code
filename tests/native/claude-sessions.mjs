@@ -104,7 +104,8 @@ const scripted = {
   CS8: 'descendant',
   CS9: 'approval-cancel',
   'CS10-background-continuation': 'text',
-  'CS11-skill': 'text'
+  'CS11-skill': 'text',
+  'CS11-subagents': 'subagents'
 }
 
 export async function runClaudeAcceptance({ service, binary, run, only, live }) {
@@ -539,6 +540,42 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           app.result.receipt = await receipt.getText()
           app.result.assertions.push(
             'A provider-withdrawn approval left the live controls with a Cancelled receipt, nothing was answered, and the Turn completed'
+          )
+        } else if (id === 'CS11-subagents') {
+          // GEN-68: two `Agent` children, one backgrounded; the foreground child asks to run a command.
+          await app.send('Explore the reader with two subagents.')
+          const card = await app.approval()
+          assert.match(card, /Ping: /, 'the card names the child that asks')
+          const group = app.browser.$('[data-slot="child-work-group"]')
+          await group.waitForDisplayed()
+          assert.match(await group.getText(), /2 subagents/)
+          assert.match(await group.getText(), /awaiting approval/)
+          await app.capture('child-awaiting-approval')
+          await app.choose('Allow once')
+          await app.terminal('completed')
+          assert.match(app.result.finalText, /Hello, world\./)
+          assert.doesNotMatch(app.result.finalText, /reading/, "no child text joins the parent's reply")
+          await until(
+            async () => !/running/.test(await group.getText()),
+            'the background child finished after its Turn'
+          )
+          const ping = group.$('[data-slot="child-work-row"]*=Ping')
+          await ping.$('button[aria-expanded="false"]').click()
+          await until(
+            async () => /line 88/.test(await ping.getText()),
+            "the child's own text and result under its line"
+          )
+          await app.capture('child-opened')
+          const { session } = await app.identity()
+          await app.reload()
+          await app.selectSession(session, { expand: true })
+          const restored = app.browser.$('[data-slot="child-work-group"]')
+          await restored.waitForDisplayed()
+          assert.match(await restored.getText(), /2 subagents/)
+          assert.doesNotMatch(await restored.getText(), /running|end not reported/, 'settled children restore settled')
+          await app.capture('children-restored')
+          app.result.assertions.push(
+            "Claude's own subagents showed as one group in the parent Turn; the child's request named it and was answered on its own id; the backgrounded child finished after the Turn; both restored settled"
           )
         } else if (id === 'CL7-background-continuation') {
           await installedClaudeBackgroundContinuation(app, answerApprovals)

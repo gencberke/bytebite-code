@@ -10,7 +10,8 @@ import { sendWithSkill, slashRows, writeProjectSkill } from './slash-menu.mjs'
 const scripted = {
   AG1: 'approval',
   AG2: 'question',
-  'AG3-skill': 'text'
+  'AG3-skill': 'text',
+  AG3: 'subagents'
 }
 // Live cases run the installed `agy` with the owner-approved model. The question
 // case is last: whether the model asks through its question tool is its choice.
@@ -152,6 +153,28 @@ const cases = {
     assert.equal(await exists(join(app.control, 'violation')), false, 'the peer saw no protocol violation')
     app.result.receipt = receipt
     return 'A two-question form was one card; the chosen answers reached the peer under its native keys and the receipt shows them'
+  },
+  async AG3(app) {
+    // GEN-68: one `invoke_subagent` launch; the child's prefixed command asks for permission.
+    await app.send('Map the pause tests with a researcher.')
+    const card = await app.approval()
+    assert.match(card, /Researcher: /, 'the card names the child that asks')
+    const child = app.browser.$('[data-slot="child-work-row"]')
+    await child.waitForDisplayed()
+    assert.match(await child.getText(), /Researcher/)
+    assert.match(await child.getText(), /awaiting approval/)
+    await app.capture('child-awaiting-approval')
+    await app.choose('Allow once')
+    await app.terminal('completed')
+    assert.match(await child.getText(), /ended, outcome not reported/, 'the child ends with its Turn')
+    await child.$('button[aria-expanded="false"]').click()
+    await until(
+      async () => /does not report/.test(await child.getText()),
+      'the child says what Antigravity cannot report'
+    )
+    assert.doesNotMatch(await app.browser.$('body').getText(), /Invoke subagent/, 'the launch is no tool row')
+    await app.capture('child-ended')
+    return 'An invoked subagent was one child line: its request named it, it ended with the Turn and said what Antigravity does not report'
   },
   async AL1(app) {
     const tag = 'AMBER-62'

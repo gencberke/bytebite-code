@@ -42,7 +42,8 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     'C7-window-close-confirm',
     'C8-notify-completed',
     'C8-notify-approval',
-    'C9-skill'
+    'C9-skill',
+    'C9-subagents'
   ].map((id) => ({ id, status: 'unverified' }))
   if (only && !results.some((r) => r.id === only)) throw new Error(`Unknown Codex native case: ${only}`)
   const failures = []
@@ -384,6 +385,27 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     assert.equal(await exists(join(app.workspace, 'approved.txt')), false)
     app.result.fileEffects = { deniedFileAbsent: true }
     app.result.assertions.push('String native id preserved; empty permission grant; provider continued after denial')
+  })
+  // GEN-68: two linked subagent threads; one child asks to run a command, the other fails.
+  await scenario('C9-subagents', 'subagents', async (app) => {
+    await app.setup()
+    await app.send()
+    const card = await app.approval()
+    assert.match(card, /Ping: /, 'the card names the child that asks')
+    const group = app.browser.$('[data-slot="child-work-group"]')
+    await group.waitForDisplayed()
+    assert.match(await group.getText(), /2 subagents/)
+    await app.capture('child-awaiting-approval')
+    await app.choose('Run once')
+    await app.terminal('completed')
+    assert.match(await group.getText(), /1 failed/, 'a settled group names what needs a look')
+    assert.doesNotMatch(await app.browser.$('body').getText(), /Codex activity/)
+    const answers = (await jsonLines(join(app.control, 'peer.jsonl'))).filter((r) => r.stage === 'answer')
+    assert.equal(answers.length, 1, "the child's approval was answered once, on its own id")
+    await app.capture('children-settled')
+    app.result.assertions.push(
+      "Codex's linked subagent threads showed as children of the parent Turn; the child's approval named it and was answered; the failed child shows its failure"
+    )
   })
   await scenario('C4-background-tasks', 'multiplexed-background', backgroundTasks)
   await scenario('C4', 'approval-command', async (app) => {

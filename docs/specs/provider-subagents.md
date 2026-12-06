@@ -195,7 +195,32 @@ frame without an identity cannot create a child. A child event from a stale
 runtime generation is fenced. A malformed child Item becomes a notice on the
 child, not on the parent's reply. Runtime death makes running children unknown
 and expires their Requests. A child that never reports an end while the
-runtime lives stays running; Antigravity children end with their Turn.
+runtime lives stays running; Antigravity children end with their Turn, and
+when that Turn is stopped or fails their end is unknown.
+
+## Implementation notes
+
+What the build (GEN-68) does where the rules above leave a choice:
+
+- A child's Request is answered through the runtime's running Turn, whichever
+  Turn launched the child. With no Turn running, a background child's Request
+  is refused, as any request between Turns is today; it has no answer path.
+- A child's own text never becomes its Turn's final reply: the reply is the
+  parent's last completed message.
+- Claude Code: a child's frames between Turns become its activity through the
+  runtime's background channel. The background task of a backgrounded child
+  links to the child's entry, so Stop on the line is the background task Stop
+  and the conversation shows the child once.
+- Codex: a child thread is linked when `spawnAgent` or `subAgentActivity`
+  names it, in the turn reader and in the shared host. A child's
+  `requestUserInput` and MCP elicitation are refused, as before, because the
+  question path answers only the parent's thread; its command and file
+  approvals are child Requests. Codex children report only while their
+  parent's Turn runs; their events after it settles are not routed.
+- Antigravity: one `invoke_subagent` may launch several children
+  (`rawInput.Subagents`); each is its own child. Prefixed calls are matched as
+  [open question 4](#open-questions) recommends, and only in a Turn that
+  launched a child.
 
 ## Presentation
 
@@ -248,6 +273,9 @@ Each is built as recommended unless the lead or owner decides otherwise.
    with "outcome not reported", as T3 Code settles it idle with the Turn.
 6. **Unprobed cases.** A Codex child that outlives its Turn, children that
    start children on Codex and Antigravity, and what a failed or stopped
-   Antigravity child looks like were not observed. Recommendation: apply the
-   rules above, which follow T3 Code, and record the first observation in the
-   findings before claiming them supported.
+   Antigravity child looks like were not observed. Nor were Claude's
+   `--forward-subagent-text` frames, `agent_id` on a child's `can_use_tool`,
+   or several Antigravity children reporting at once: the build follows the
+   provider sections above and is proven only against scripted peers.
+   Recommendation: apply the rules above, which follow T3 Code, and record the
+   first observation in the findings before claiming them supported.
