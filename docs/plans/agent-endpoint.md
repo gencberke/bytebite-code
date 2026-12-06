@@ -113,6 +113,12 @@ Nothing here opens a window.
      teardown begins, the attachment check also refusing a closing
      attachment or failed storage, and the index closed if serving fails.
      Each has a test that fails without it.
+   - After the strict review of the assembled M2 work (2026-12-07, GEN-309):
+     when every slot is taken, a new connection closes the oldest one that
+     never presented an admitted credential, so clients without one cannot
+     keep agents waiting in the listen backlog
+     (`clients_without_a_credential_cannot_keep_an_agent_out`); admitted
+     connections keep their slots.
 2. **Injection and approvals, one adapter at a time** (Codex, Claude Code,
    Antigravity). Checks per adapter with its scripted peer: the peer receives
    the server entry in the spec's shape when an attachment opens and on a cold

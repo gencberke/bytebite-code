@@ -303,22 +303,27 @@ async fn a_stalled_body_is_dropped_after_the_body_read_limit() {
 }
 
 #[tokio::test]
-async fn connections_over_the_cap_wait_for_a_free_slot() {
+async fn admitted_connections_over_the_cap_keep_their_slots_and_new_clients_wait() {
+    let hold = Arc::new(Notify::new());
     let running = start_with(
-        Handler::default(),
+        Handler {
+            hold: Some(hold.clone()),
+            ..Handler::default()
+        },
         EndpointLimits {
             connections: 1,
             ..EndpointLimits::default()
         },
     );
-    // The only slot, held by a client that sends nothing yet.
-    let holder = TcpStream::connect(running.host()).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
     let raw = running.request(
         "POST",
         &[("Authorization", &format!("Bearer {FIRST}"))],
         &call(1, "capabilities").to_string(),
     );
+    // The only slot, held by an admitted agent whose call is still running.
+    let mut holder = TcpStream::connect(running.host()).await.unwrap();
+    holder.write_all(raw.as_bytes()).await.unwrap();
+    running.handler.entered.notified().await;
     let mut waiting = TcpStream::connect(running.host()).await.unwrap();
     waiting.write_all(raw.as_bytes()).await.unwrap();
     let mut response = Vec::new();
@@ -328,12 +333,55 @@ async fn connections_over_the_cap_wait_for_a_free_slot() {
     )
     .await;
     assert!(early.is_err(), "answered over the cap: {response:?}");
-    drop(holder);
+    // The holder finishes and closes; the waiting client is answered then.
+    hold.notify_one();
+    let mut held = Vec::new();
+    holder.read_to_end(&mut held).await.unwrap();
+    assert_eq!(parse(&held).0, 200);
+    running.handler.entered.notified().await;
+    hold.notify_one();
     tokio::time::timeout(Duration::from_secs(5), waiting.read_to_end(&mut response))
         .await
         .expect("answered once the slot freed")
         .unwrap();
     assert_eq!(parse(&response).0, 200);
+}
+
+/// Connections that never present an admitted credential cannot keep an agent
+/// waiting: a new client takes the slot of the oldest of them (GEN-309).
+#[tokio::test]
+async fn clients_without_a_credential_cannot_keep_an_agent_out() {
+    let running = start_with(
+        Handler::default(),
+        EndpointLimits {
+            connections: 2,
+            ..EndpointLimits::default()
+        },
+    );
+    // Every slot, held by clients that trickle their headers and never finish.
+    let mut stalled = Vec::new();
+    for _ in 0..2 {
+        let mut stream = TcpStream::connect(running.host()).await.unwrap();
+        stream.write_all(b"POST /mcp HTTP/1.1\r\n").await.unwrap();
+        stalled.push(stream);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let (code, _, reply) = tokio::time::timeout(
+        Duration::from_secs(2),
+        running.rpc(FIRST, call(1, "capabilities")),
+    )
+    .await
+    .expect("the agent is answered without waiting for a slot");
+    assert_eq!(code, 200);
+    assert!(reply.is_some());
+    // The oldest stalled connection gave up its slot; the newer one still waits.
+    let mut byte = [0; 1];
+    let oldest = tokio::time::timeout(Duration::from_secs(1), stalled[0].read(&mut byte))
+        .await
+        .expect("the oldest stalled connection was closed");
+    assert!(matches!(oldest, Ok(0) | Err(_)), "{oldest:?}");
+    let newer = tokio::time::timeout(Duration::from_millis(300), stalled[1].read(&mut byte)).await;
+    assert!(newer.is_err(), "the newer stalled connection stays open");
 }
 
 #[tokio::test]
