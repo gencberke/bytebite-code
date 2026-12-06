@@ -5,9 +5,10 @@ Observations, not acceptance. Installed versions: codex-cli 0.172.0, Claude
 Code 2.1.330, agy 1.5.24, opencode 2.4.2. T3 Code at
 `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`.
 
-Each statement is marked **verified** (the lead session ran the probe or read
-the primary source itself) or **reported** (from a read-only subagent, not
-repeated).
+Each statement is marked **verified** (the lead session or the GEN-75
+implementer session ran the probe or read the primary source itself) or
+**reported** (from a read-only subagent, not repeated). The
+[probes in real Turns](#probes-in-real-turns) were added the same day.
 
 ## Discovery and invocation
 
@@ -46,12 +47,14 @@ Verified details:
 
 Reported, not verified:
 
-- Claude Code leaves commands that need a terminal out of the list, answers a
-  known terminal-only command with "isn't available in this environment"
-  without a model turn, and expands a slash only at the start of the message.
+- Claude Code answers a known terminal-only command with "isn't available in
+  this environment" without a model turn. (The report also said Claude leaves
+  terminal commands out of its list; the probes below found `color`, `focus`
+  and `reload-plugins` in it, and that a slash expands only at the start of
+  the last text block.)
 - A Claude Skill with `user-invocable: false` is absent from both lists.
-- OpenCode lists the folder's commands, the built-in `compact` and the folder's
-  Skills.
+- OpenCode lists the folder's Skills. (The probe below found the folder's
+  commands and `compact`, but not a Skill in `.agents/skills`.)
 
 ## Three kinds of entry
 
@@ -91,11 +94,88 @@ kind of `skill` or `command`, a token, a label, a description and a scope, with
 one loading flag for Skills. It has no argument hint and no field for where an
 entry comes from.
 
+## Probes in real Turns
+
+All verified by the GEN-75 implementer session on 2026-12-06, one short Turn
+each in a fresh `mktemp -d` folder outside any repository. Each folder held a
+project Skill `probe-echo` whose body asks for one line, a code word followed by
+the arguments. A reply could only contain the code word if the Skill's body
+reached the model. Models: Claude Haiku 5.5, GPT-6 Luna and Gemini 4 Hydrogen,
+all at medium.
+
+**Claude Code** (`claude -p`, stream-JSON input and output, Skill in
+`.claude/skills/`):
+
+| Message content | Result |
+| --- | --- |
+| One text block `/probe-echo alpha` | Expanded by Claude: one model turn, no tool call, correct reply. |
+| Two text blocks: context, then `/probe-echo beta` | Expanded the same way. A slash at the start of the last block counts. |
+| One block `Please handle this: /probe-echo gamma` | Not expanded. The model called its Skill tool itself (three model turns) and then answered correctly. |
+| Two blocks: `/probe-echo delta`, then more text | Not expanded. The model called its Skill tool with both blocks joined, with no space, as the arguments. |
+
+So only a slash that starts the last text block expands. Anywhere else the
+Skill runs only if the model decides to call its Skill tool. This matches T3
+Code's dispatch, which puts `/name` plus the arguments in the last text block
+(`apps/server/src/provider/Drivers/ClaudeSkillDispatch.ts`).
+
+Also seen on Claude Code:
+
+- `initialize` has no separate Skills array. Skills are in `commands` without
+  `builtin`; the project Skill's description ended in "(project)" and 13
+  synced entries ended in "(claude.ai sync)". Only the `system/init` frame of a
+  Turn names Skills apart, in `skills`.
+- `initialize` also lists `color`, `focus` and `reload-plugins`, which
+  `system/init` names in `terminal_slash_commands`. `doctor` is in both, and in
+  `initialize` it is a bundled Skill with that name.
+- Aliases: `clear` has `reset` and `new`, `rename` has `name`, `config` has
+  `settings`, `usage` has `cost` and `stats`. `agents` is described as
+  "(removed)".
+- A `system/commands_changed` frame arrived during the Turn with the whole list
+  in the `initialize` shape: 96 entries against 91 from `initialize`. The
+  additions were MCP prompts named like
+  `plugin:<plugin>:<server>:<prompt> (MCP)`, with a space in the name. The list
+  can therefore change inside a running runtime, and this frame says so.
+
+**Codex** (`codex app-server` driven by a small JSON-RPC script; ephemeral
+thread, read-only sandbox, approval policy `never`):
+
+- `skills/list {cwds, forceReload: true}` found Skills in both `.agents/skills`
+  and `.codex/skills` of a folder that is not a repository, each with scope
+  `repo`. Each entry has `name`, `description`, `shortDescription`,
+  `interface`, `path`, `scope`, `enabled` and `pluginId`.
+- Input `[{type: "skill", name, path}, {type: "text", text: "alpha"}]`: the
+  Skill applied with no file read, and the reply was correct. The echoed user
+  message keeps the `skill` item.
+- Input text `$probe-echo beta`: the Skill also applied with no file read.
+  Codex parses `$name` as a Skill mention, and the model still sees the
+  `$probe-echo` text itself.
+- Input text `/probe-echo gamma`: not a Skill mention. The model read
+  `SKILL.md` with a shell command and then followed it.
+
+**Antigravity** (`agy acp`, ACP JSON-RPC script, Skill in `.agents/skills/`):
+
+- The project Skill appeared in `available_commands_update` beside the 16
+  entries listed earlier, as name and description only; no entry had `input`.
+  The update was sent again, unchanged, after each `session/set_config_option`
+  and when the prompt started.
+- `/probe-echo alpha`, `Please handle this: /probe-echo beta` and
+  `$probe-echo gamma` behaved alike: the model read `SKILL.md` with a read
+  tool call, which asked for no permission, and answered correctly. Antigravity
+  does not expand a Skill itself; position and sigil make no difference.
+
+**OpenCode** (`opencode acp`, a session with no prompt, no model):
+
+- `available_commands_update` arrived once with 6 entries: `init`, `review`,
+  `goal`, `automation`, the folder's `.opencode/command/probe-cmd.md` and
+  `compact`, each name and description only. The Skill in `.agents/skills` was
+  not listed.
+
 ## Still to probe
 
-- Claude Code: a Skill in a real Turn; whether a slash in a later text block
-  is expanded.
-- Codex: a `skill` input item against `$name` text in a real Turn.
-- Antigravity: a prompt-like entry such as `/goal` or a user Skill in a real
-  Turn.
-- OpenCode: the list from a real session.
+- Claude Code: what a message starting with `/doctor` does, a bundled Skill or
+  the terminal command.
+- Codex: when `skills/changed` arrives after a Skill file is added or edited.
+- Antigravity: whether a discovery-only `session/new` with no prompt leaves an
+  empty conversation in the user's Antigravity history; whether `/goal` starts
+  work the provider continues on its own.
+- OpenCode: where it reads Skills, and a command in a real Turn.
