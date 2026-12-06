@@ -67,8 +67,8 @@ administration (see Differences).
 | State | Trigger | Result |
 | --- | --- | --- |
 | Draft in a Git folder | Open the workspace picker | Read the worktree list and the local branches outside the engine lock. Offer Current checkout, New worktree (base defaults to the current branch) and each existing worktree. |
-| Draft | Pick a choice or a base | The draft records it; nothing changes on disk. Choosing another Project or folder resets the choice to `checkout`. |
-| Draft, `existingWorktree` | Picked | The headline names the worktree and the draft's checkout label is the worktree's. The draft keeps its Project and folder; the Session workspace inside the worktree is set at first Send. The menu's branch list belongs to Current checkout: picking a branch there returns the choice to the checkout. |
+| Draft | Pick a choice or a base | The draft records it; nothing changes on disk. Choosing another Project or folder, or removing the draft's Project, resets the choice to `checkout`. |
+| Draft, `existingWorktree` | Picked | The headline names the worktree; the draft's checkout label stays the project's. The draft keeps its Project and folder; the Session workspace inside the worktree is set at first Send. The menu's branch list belongs to Current checkout: picking a branch there returns the choice to the checkout. |
 | Draft, `newWorktree` | Picked | The headline shows the base. A branch picked earlier for the current checkout is forgotten: the current checkout keeps its branch. |
 | Draft, `checkout` or `existingWorktree` | First Send | As today: the Session is created in that workspace. An existing worktree is checked first: still registered in the same repository, folder present and not a link. Otherwise the first message is refused with the reason and the draft stays. The binding is saved `ready`, `reused`, with the Session. |
 | Draft, `newWorktree` | First Send | Check that the base still names a commit. Accept the Session, its first Turn and message durably with the binding `provisioning`, `created`, holding the reserved branch and folder, before Git runs. The Turn shows "Creating worktree". |
