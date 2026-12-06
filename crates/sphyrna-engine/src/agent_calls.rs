@@ -17,6 +17,19 @@ impl Engine {
         self.0.agent_credentials.set_endpoint(url);
     }
 
+    /// The endpoint stopped serving: revoke every credential and issue no
+    /// more, so attachments open without an address nobody answers.
+    pub fn stop_agent_endpoint(&self) {
+        self.0.agent_credentials.close();
+    }
+
+    /// The endpoint's cheap first gate, before it reads a request's body:
+    /// whether the token is a live credential. It takes no engine lock;
+    /// `agent_call` repeats the lookup with the attachment check.
+    pub fn admits_agent_credential(&self, token: &str, _client: SocketAddr) -> bool {
+        self.0.agent_credentials.resolve(token).is_some()
+    }
+
     /// Accept a request's credential and answer its call. `None` asks only
     /// whether the credential is accepted, for the protocol's own requests.
     /// `client` is the connection's peer address, for a later check of which
@@ -44,12 +57,13 @@ impl Engine {
         call: Option<AgentCall>,
     ) -> Result<Option<AgentReply>, AgentCallFailure> {
         let state = self.0.lock_state().map_err(|_| endpoint_error())?;
-        // The index drops a credential with its attachment; this also refuses
-        // one whose Session holds a newer attachment by then.
+        // The index drops a credential when its attachment's teardown begins;
+        // this also refuses one whose attachment is no longer that live one.
         if state.closing
-            || state
-                .runtime(&scope.session_id)
-                .is_none_or(|runtime| runtime.generation != scope.generation)
+            || Self::storage_failed(&state)
+            || state.runtime(&scope.session_id).is_none_or(|runtime| {
+                runtime.generation != scope.generation || runtime.shutdown.is_none()
+            })
         {
             return Err(AgentCallFailure::InvalidCredential);
         }

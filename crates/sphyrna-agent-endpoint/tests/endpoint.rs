@@ -2,7 +2,7 @@
 //! for the engine (GEN-300).
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint};
+use sphyrna_agent_endpoint::{AgentCallHandler, AgentEndpoint, EndpointLimits};
 use sphyrna_contracts::agent_calls::{
     AgentCall, AgentCallFailure, AgentCaller, AgentCapabilities, AgentReply,
 };
@@ -18,7 +18,9 @@ const SECOND: &str = "bbc_second";
 
 #[derive(Default)]
 struct Handler {
-    /// Every request that reached the handler: token and whether it carried a call.
+    /// Every token the first gate was asked about.
+    admitted: Mutex<Vec<String>>,
+    /// Every request that reached the full acceptance: token and whether it carried a call.
     seen: Mutex<Vec<(String, bool)>>,
     /// When set, a tool call waits here, as a slow engine would.
     hold: Option<Arc<Notify>>,
@@ -27,6 +29,11 @@ struct Handler {
 
 #[async_trait]
 impl AgentCallHandler for Handler {
+    fn admits(&self, token: &str, _client: SocketAddr) -> bool {
+        self.admitted.lock().unwrap().push(token.to_string());
+        token == FIRST || token == SECOND
+    }
+
     async fn handle(
         &self,
         token: &str,
@@ -72,7 +79,11 @@ struct Running {
 }
 
 fn start(handler: Handler) -> Running {
-    let endpoint = Arc::new(AgentEndpoint::bind().unwrap());
+    start_with(handler, EndpointLimits::default())
+}
+
+fn start_with(handler: Handler, limits: EndpointLimits) -> Running {
+    let endpoint = Arc::new(AgentEndpoint::bind_with(limits).unwrap());
     let handler = Arc::new(handler);
     let served = tokio::spawn({
         let endpoint = endpoint.clone();
@@ -97,6 +108,10 @@ impl Running {
 
     fn seen(&self) -> Vec<(String, bool)> {
         self.handler.seen.lock().unwrap().clone()
+    }
+
+    fn admitted(&self) -> Vec<String> {
+        self.handler.admitted.lock().unwrap().clone()
     }
 
     /// A request with the right Host, the given extra headers and body.
@@ -204,35 +219,157 @@ async fn a_missing_or_unknown_credential_gets_401_and_nothing_else() {
         )
         .await;
     assert_eq!(code, 401);
-    assert_eq!(
-        running.seen(),
-        [
-            ("bbc_unknown".to_string(), true),
-            ("bbc_unknown".to_string(), false)
-        ]
-    );
+    // Refused at the first gate: nothing reached the full acceptance.
+    assert_eq!(running.admitted(), ["bbc_unknown", "bbc_unknown"]);
+    assert!(running.seen().is_empty());
 }
 
 #[tokio::test]
-async fn an_oversized_body_gets_413_without_reaching_the_handler() {
+async fn an_oversized_body_is_refused_after_the_credential_and_never_reaches_the_handler() {
+    // One rule for declared and chunked bodies alike: the credential first
+    // (401 without one), then the size (413), before any call is made.
     let running = start(Handler::default());
     let bearer = format!("Bearer {FIRST}");
-    // Declared too long: refused from the header alone.
-    let declared = running
-        .request("POST", &[("Authorization", &bearer)], "{}")
-        .replace("Content-Length: 2", "Content-Length: 1048577");
-    assert_eq!(running.send(&declared).await.0, 413);
-    // Sent in chunks with no declared length: refused once it passes the limit.
-    let chunk = "x".repeat(64 * 1024);
-    let mut chunked = format!(
-        "POST /mcp HTTP/1.1\r\nHost: {}\r\nAuthorization: {bearer}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
-        running.host()
+    let declared = |headers: &[(&str, &str)]| {
+        running
+            .request("POST", headers, "{}")
+            .replace("Content-Length: 2", "Content-Length: 1048577")
+    };
+    assert_eq!(running.send(&declared(&[])).await.0, 401);
+    assert_eq!(
+        running
+            .send(&declared(&[("Authorization", &bearer)]))
+            .await
+            .0,
+        413
     );
-    for _ in 0..17 {
-        chunked.push_str(&format!("{:x}\r\n{chunk}\r\n", chunk.len()));
-    }
-    chunked.push_str("0\r\n\r\n");
-    assert_eq!(running.send(&chunked).await.0, 413);
+    let chunk = "x".repeat(64 * 1024);
+    let chunked = |authorization: &str| {
+        let mut text = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {}\r\n{authorization}Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+            running.host()
+        );
+        for _ in 0..17 {
+            text.push_str(&format!("{:x}\r\n{chunk}\r\n", chunk.len()));
+        }
+        text.push_str("0\r\n\r\n");
+        text
+    };
+    assert_eq!(running.send(&chunked("")).await.0, 401);
+    let authorized = format!("Authorization: {bearer}\r\n");
+    assert_eq!(running.send(&chunked(&authorized)).await.0, 413);
+    assert!(running.seen().is_empty());
+}
+
+#[tokio::test]
+async fn an_unknown_credential_is_refused_before_its_body_is_read() {
+    let running = start(Handler::default());
+    // A body is declared but never sent: only a refusal from the headers
+    // alone can answer before the body read limit.
+    let raw = running
+        .request("POST", &[("Authorization", "Bearer bbc_unknown")], "")
+        .replace("Content-Length: 0", "Content-Length: 100000");
+    let started = std::time::Instant::now();
+    let (code, head, _) = running.send(&raw).await;
+    assert_eq!(code, 401);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(
+        head.to_ascii_lowercase().contains("connection: close"),
+        "{head}"
+    );
+    assert_eq!(running.admitted(), ["bbc_unknown"]);
+    assert!(running.seen().is_empty());
+}
+
+#[tokio::test]
+async fn a_stalled_body_is_dropped_after_the_body_read_limit() {
+    let running = start_with(
+        Handler::default(),
+        EndpointLimits {
+            body_read: Duration::from_millis(200),
+            ..EndpointLimits::default()
+        },
+    );
+    let raw = running
+        .request(
+            "POST",
+            &[("Authorization", &format!("Bearer {FIRST}"))],
+            "{\"jsonrpc\"",
+        )
+        .replace("Content-Length: 10", "Content-Length: 100");
+    let (code, head, _) = running.send(&raw).await;
+    assert_eq!(code, 408, "{head}");
+    assert!(running.seen().is_empty());
+}
+
+#[tokio::test]
+async fn connections_over_the_cap_wait_for_a_free_slot() {
+    let running = start_with(
+        Handler::default(),
+        EndpointLimits {
+            connections: 1,
+            ..EndpointLimits::default()
+        },
+    );
+    // The only slot, held by a client that sends nothing yet.
+    let holder = TcpStream::connect(running.host()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let raw = running.request(
+        "POST",
+        &[("Authorization", &format!("Bearer {FIRST}"))],
+        &call(1, "capabilities").to_string(),
+    );
+    let mut waiting = TcpStream::connect(running.host()).await.unwrap();
+    waiting.write_all(raw.as_bytes()).await.unwrap();
+    let mut response = Vec::new();
+    let early = tokio::time::timeout(
+        Duration::from_millis(300),
+        waiting.read_to_end(&mut response),
+    )
+    .await;
+    assert!(early.is_err(), "answered over the cap: {response:?}");
+    drop(holder);
+    tokio::time::timeout(Duration::from_secs(5), waiting.read_to_end(&mut response))
+        .await
+        .expect("answered once the slot freed")
+        .unwrap();
+    assert_eq!(parse(&response).0, 200);
+}
+
+#[tokio::test]
+async fn a_tools_call_without_an_id_runs_nothing() {
+    let running = start(Handler::default());
+    let (code, _, reply) = running
+        .rpc(
+            FIRST,
+            json!({"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "capabilities"}}),
+        )
+        .await;
+    assert_eq!(code, 202);
+    assert_eq!(reply, None);
+    assert!(running.seen().is_empty(), "{:?}", running.seen());
+}
+
+#[tokio::test]
+async fn duplicate_host_or_authorization_headers_are_refused() {
+    let running = start(Handler::default());
+    let body = call(1, "capabilities").to_string();
+    let bearer = format!("Bearer {FIRST}");
+    let two_hosts = running.request(
+        "POST",
+        &[("Authorization", &bearer), ("Host", "evil.example")],
+        &body,
+    );
+    assert_eq!(running.send(&two_hosts).await.0, 403);
+    let two_credentials = running.request(
+        "POST",
+        &[
+            ("Authorization", &bearer),
+            ("Authorization", "Bearer bbc_second"),
+        ],
+        &body,
+    );
+    assert_eq!(running.send(&two_credentials).await.0, 401);
     assert!(running.seen().is_empty());
 }
 

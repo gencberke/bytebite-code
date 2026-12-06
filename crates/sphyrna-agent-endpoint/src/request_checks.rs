@@ -1,5 +1,6 @@
-//! What a request must look like before its credential is even read: the
-//! loopback `Host`, no browser `Origin`, `POST` to `/mcp`, a bounded body.
+//! What a request must look like before its credential is even read: one
+//! loopback `Host`, no browser `Origin`, `POST` to `/mcp`. The body is read
+//! only after the credential is admitted, and its size is bounded there.
 use bytes::Bytes;
 use http_body_util::Full;
 use hyper::header::{self, HeaderMap, HeaderValue};
@@ -19,11 +20,9 @@ pub(crate) fn refusal(
     port: u16,
 ) -> Option<Reply> {
     let expected_host = format!("127.0.0.1:{port}");
-    if headers
-        .get(header::HOST)
-        .and_then(|host| host.to_str().ok())
-        != Some(&expected_host)
-    {
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let host = hosts.next().and_then(|host| host.to_str().ok());
+    if host != Some(&expected_host) || hosts.next().is_some() {
         return Some(status(StatusCode::FORBIDDEN));
     }
     if headers.contains_key(header::ORIGIN) {
@@ -39,18 +38,27 @@ pub(crate) fn refusal(
             .insert(header::ALLOW, HeaderValue::from_static("POST"));
         return Some(reply);
     }
-    let declared = headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|length| length.to_str().ok()?.parse::<u64>().ok());
-    if declared.is_some_and(|length| length > MAX_BODY_BYTES as u64) {
-        return Some(status(StatusCode::PAYLOAD_TOO_LARGE));
-    }
     None
 }
 
-/// The bearer credential, or `None` for anything else.
+/// The body length a request declares, if it declares one.
+pub(crate) fn declared_length(headers: &HeaderMap) -> Option<u64> {
+    headers
+        .get(header::CONTENT_LENGTH)?
+        .to_str()
+        .ok()?
+        .parse()
+        .ok()
+}
+
+/// The bearer credential from the one `Authorization` header, or `None` for
+/// anything else.
 pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
-    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let mut values = headers.get_all(header::AUTHORIZATION).iter();
+    let value = values.next()?.to_str().ok()?;
+    if values.next().is_some() {
+        return None;
+    }
     let (scheme, token) = value.split_once(' ')?;
     let token = token.trim();
     (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
@@ -75,6 +83,15 @@ pub(crate) fn status(code: StatusCode) -> Reply {
     reply
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    reply
+}
+
+/// A refusal that also ends the connection, so a client that is refused
+/// cannot keep holding one of the endpoint's connection slots.
+pub(crate) fn closing(mut reply: Reply) -> Reply {
+    reply
+        .headers_mut()
+        .insert(header::CONNECTION, HeaderValue::from_static("close"));
     reply
 }
 

@@ -16,6 +16,10 @@ struct EngineCalls(Engine);
 
 #[async_trait]
 impl AgentCallHandler for EngineCalls {
+    fn admits(&self, token: &str, client: SocketAddr) -> bool {
+        self.0.admits_agent_credential(token, client)
+    }
+
     async fn handle(
         &self,
         token: &str,
@@ -43,11 +47,14 @@ impl AgentEndpointHost {
         let serving = endpoint.clone();
         let handler: Arc<dyn AgentCallHandler> = Arc::new(EngineCalls(engine.clone()));
         let errors = errors.cloned();
+        let engine = engine.clone();
         tauri::async_runtime::spawn(async move {
-            if serving.serve(handler).await.is_err()
-                && let Some(log) = errors
-            {
-                log.record(LocalError::AgentEndpoint);
+            if serving.serve(handler).await.is_err() {
+                // Nobody answers the address any more; stop handing it out.
+                engine.stop_agent_endpoint();
+                if let Some(log) = errors {
+                    log.record(LocalError::AgentEndpoint);
+                }
             }
         });
         Self(Some(endpoint))

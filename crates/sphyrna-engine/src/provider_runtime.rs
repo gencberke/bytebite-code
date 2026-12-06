@@ -63,7 +63,15 @@ pub(super) struct Attachment {
     pub(super) queue_waits_for_tasks: bool,
     capped: bool,
     /// This attachment's agent endpoint credential; dropping it revokes it.
-    _agent_credential: Option<super::agent_credentials::CredentialRegistration>,
+    agent_credential: Option<super::agent_credentials::CredentialRegistration>,
+}
+
+impl Attachment {
+    /// Teardown has begun: end the credential now, not when the runtime is
+    /// finally dropped, which can take as long as the provider's own close.
+    pub(super) fn revoke_agent_credential(&mut self) {
+        self.agent_credential = None;
+    }
 }
 
 impl State {
@@ -273,7 +281,7 @@ impl Engine {
                     live_tasks: 0,
                     queue_waits_for_tasks: false,
                     capped,
-                    _agent_credential: agent_credential,
+                    agent_credential,
                 }),
             },
         );

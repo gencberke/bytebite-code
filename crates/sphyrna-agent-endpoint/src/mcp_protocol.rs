@@ -2,7 +2,7 @@
 //! `ping`, `tools/list` and `tools/call`, notifications answered `202`, and
 //! the tool definitions the model sees.
 use crate::AgentCallHandler;
-use crate::request_checks::{Reply, json_reply, status, unauthorized};
+use crate::request_checks::{Reply, closing, json_reply, status, unauthorized};
 use bytes::Bytes;
 use hyper::StatusCode;
 use serde_json::{Value, json};
@@ -15,6 +15,7 @@ pub(crate) const SERVER_NAME: &str = "bytebite-code";
 /// Protocol versions answered as asked, oldest first; anything else gets the newest.
 const PROTOCOL_VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 
+/// Answer one request whose credential the handler has already admitted.
 pub(crate) async fn respond(
     handler: &dyn AgentCallHandler,
     token: &str,
@@ -26,30 +27,6 @@ pub(crate) async fn respond(
         .as_ref()
         .and_then(|message| message.get("method"))
         .and_then(Value::as_str);
-    let id = message
-        .as_ref()
-        .and_then(|message| message.get("id"))
-        .cloned();
-    let tool = (method == Some("tools/call"))
-        .then(|| {
-            message
-                .as_ref()
-                .and_then(|message| tool_call(&message["params"]))
-        })
-        .flatten();
-    // One acceptance per request: the tool call itself, or the credential alone.
-    let accepted = handler
-        .handle(
-            token,
-            client,
-            tool.as_ref().and_then(|tool| tool.clone().ok()),
-        )
-        .await;
-    let answer = match accepted {
-        Err(AgentCallFailure::InvalidCredential) => return unauthorized(),
-        Err(AgentCallFailure::Refused(error)) => Err(error),
-        Ok(reply) => Ok(reply),
-    };
     let (Some(message), Some(method)) = (message.as_ref(), method) else {
         let code = if message.is_some() { -32600 } else { -32700 };
         let text = if message.is_some() {
@@ -59,9 +36,27 @@ pub(crate) async fn respond(
         };
         return rpc(StatusCode::BAD_REQUEST, Value::Null, Err((code, text)));
     };
-    let Some(id) = id else {
-        // A notification, such as `notifications/initialized`.
+    let Some(id) = message.get("id").cloned() else {
+        // A notification runs nothing, even one naming `tools/call`: only a
+        // request with an id can carry a call and its answer.
         return status(StatusCode::ACCEPTED);
+    };
+    let tool = (method == "tools/call")
+        .then(|| tool_call(&message["params"]))
+        .flatten();
+    // The full acceptance, with the attachment check: the tool call itself,
+    // or the credential alone for the protocol's own requests.
+    let accepted = handler
+        .handle(
+            token,
+            client,
+            tool.as_ref().and_then(|tool| tool.clone().ok()),
+        )
+        .await;
+    let answer = match accepted {
+        Err(AgentCallFailure::InvalidCredential) => return closing(unauthorized()),
+        Err(AgentCallFailure::Refused(error)) => Err(error),
+        Ok(reply) => Ok(reply),
     };
     let result = match method {
         "initialize" => Ok(initialize(&message["params"])),

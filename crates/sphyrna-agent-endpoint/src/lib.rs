@@ -7,17 +7,22 @@ mod listener;
 mod mcp_protocol;
 mod request_checks;
 
-pub use listener::AgentEndpoint;
+pub use listener::{AgentEndpoint, EndpointLimits};
 
 use async_trait::async_trait;
 use sphyrna_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
 use std::net::SocketAddr;
 
-/// Where credentials are accepted and calls answered. The endpoint calls it
-/// once per request: with `None` for the protocol's own requests, which only
-/// need the credential accepted, and with the call for a tool.
+/// Where credentials are accepted and calls answered.
 #[async_trait]
 pub trait AgentCallHandler: Send + Sync + 'static {
+    /// A cheap first gate, before any of the body is read: whether the
+    /// credential is live at all. It must not block.
+    fn admits(&self, token: &str, client: SocketAddr) -> bool;
+
+    /// The full acceptance and the answer, for every request that carries an
+    /// id: with `None` for the protocol's own requests, which only need the
+    /// credential accepted, and with the call for a tool.
     async fn handle(
         &self,
         token: &str,

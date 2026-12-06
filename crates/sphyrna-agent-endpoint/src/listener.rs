@@ -1,9 +1,16 @@
 //! The loopback listener: bound synchronously so the address is known before
 //! any attachment opens, served on the async runtime, and closed in one step
 //! that drops every open connection with its in-flight call.
+//!
+//! A hostile local client, such as another Session's agent without a valid
+//! credential, can hold at most one connection slot for a header or body
+//! read limit: connections are capped, refusals close the connection, and the
+//! body is read only after the credential is admitted.
 use crate::AgentCallHandler;
 use crate::mcp_protocol::respond;
-use crate::request_checks::{MAX_BODY_BYTES, Reply, bearer, refusal, status, unauthorized};
+use crate::request_checks::{
+    MAX_BODY_BYTES, Reply, bearer, closing, declared_length, refusal, status, unauthorized,
+};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Limited};
 use hyper::body::Incoming;
@@ -17,29 +24,65 @@ use std::net::{Ipv4Addr, SocketAddr, TcpListener as StdListener};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
-/// How long a client may take to send a request's headers.
-const HEADER_READ_LIMIT: Duration = Duration::from_secs(10);
+/// How long the accept loop waits after a failed accept, such as when the
+/// process is out of file descriptors, before trying again.
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
+/// The endpoint's resource bounds.
+#[derive(Clone, Copy, Debug)]
+pub struct EndpointLimits {
+    /// Open connections at once. Further clients wait in the listen backlog
+    /// until a slot frees. Each connection serves one request at a time, so
+    /// this also bounds the calls in flight to the engine.
+    pub connections: usize,
+    /// How long a client may take to send a request's headers. It also ends
+    /// a kept-alive connection that sends no next request in that time.
+    pub header_read: Duration,
+    /// How long an admitted client may take to send a request's body.
+    pub body_read: Duration,
+}
+
+impl Default for EndpointLimits {
+    fn default() -> Self {
+        Self {
+            // Each provider keeps about one connection per Session using the
+            // endpoint (Claude Code and Antigravity one per process, Codex one
+            // per thread) plus a short-lived GET probe. 32 covers the Claude
+            // cap of five quiet runtimes and a dozen busy Sessions with room
+            // to spare, while a flood holds at most 32 MiB of bodies.
+            connections: 32,
+            header_read: Duration::from_secs(30),
+            body_read: Duration::from_secs(10),
+        }
+    }
+}
 
 pub struct AgentEndpoint {
     url: String,
     port: u16,
+    limits: EndpointLimits,
     listener: Mutex<Option<StdListener>>,
     closed: watch::Sender<bool>,
 }
 
 impl AgentEndpoint {
-    /// Bind `127.0.0.1` on a port the OS chooses. Nothing is served until
-    /// [`serve`](Self::serve) runs.
+    /// Bind `127.0.0.1` on a port the OS chooses, with the default limits.
+    /// Nothing is served until [`serve`](Self::serve) runs.
     pub fn bind() -> io::Result<Self> {
+        Self::bind_with(EndpointLimits::default())
+    }
+
+    pub fn bind_with(limits: EndpointLimits) -> io::Result<Self> {
         let listener = StdListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         Ok(Self {
             url: format!("http://127.0.0.1:{port}/mcp"),
             port,
+            limits,
             listener: Mutex::new(Some(listener)),
             closed: watch::channel(false).0,
         })
@@ -61,35 +104,46 @@ impl AgentEndpoint {
             return Ok(());
         };
         let listener = TcpListener::from_std(listener)?;
+        let slots = Arc::new(Semaphore::new(self.limits.connections));
         let mut closed = self.closed.subscribe();
         let mut connections = JoinSet::new();
-        loop {
-            if *closed.borrow_and_update() {
-                break;
-            }
-            tokio::select! {
-                _ = closed.changed() => {}
-                accepted = listener.accept() => {
-                    let Ok((stream, client)) = accepted else { continue };
-                    let handler = handler.clone();
-                    let port = self.port;
-                    connections.spawn(async move {
-                        let service = service_fn(move |request| {
-                            let handler = handler.clone();
-                            async move {
-                                Ok::<_, Infallible>(answer(request, &*handler, client, port).await)
-                            }
-                        });
-                        let _ = http1::Builder::new()
-                            .timer(TokioTimer::new())
-                            .header_read_timeout(HEADER_READ_LIMIT)
-                            .serve_connection(TokioIo::new(stream), service)
-                            .await;
-                    });
+        while !*closed.borrow_and_update() {
+            // Take a slot before accepting, so a client over the cap waits.
+            let slot = tokio::select! {
+                _ = closed.changed() => continue,
+                Some(_) = connections.join_next(), if !connections.is_empty() => continue,
+                slot = slots.clone().acquire_owned() => slot.expect("the slots are never closed"),
+            };
+            let accepted = tokio::select! {
+                _ = closed.changed() => continue,
+                accepted = listener.accept() => accepted,
+            };
+            let Ok((stream, client)) = accepted else {
+                drop(slot);
+                tokio::select! {
+                    _ = closed.changed() => {}
+                    _ = tokio::time::sleep(ACCEPT_RETRY) => {}
                 }
-                // Reap finished connections so the set does not grow.
-                Some(_) = connections.join_next(), if !connections.is_empty() => {}
-            }
+                continue;
+            };
+            let handler = handler.clone();
+            let (port, limits) = (self.port, self.limits);
+            connections.spawn(async move {
+                let _slot = slot;
+                let service = service_fn(move |request| {
+                    let handler = handler.clone();
+                    async move {
+                        Ok::<_, Infallible>(
+                            answer(request, &*handler, client, port, limits.body_read).await,
+                        )
+                    }
+                });
+                let _ = http1::Builder::new()
+                    .timer(TokioTimer::new())
+                    .header_read_timeout(limits.header_read)
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await;
+            });
         }
         drop(listener);
         connections.shutdown().await;
@@ -112,20 +166,29 @@ async fn answer(
     handler: &dyn AgentCallHandler,
     client: SocketAddr,
     port: u16,
+    body_read: Duration,
 ) -> Reply {
     let (parts, body) = request.into_parts();
     if let Some(refused) = refusal(&parts.method, parts.uri.path(), &parts.headers, port) {
-        return refused;
+        return closing(refused);
     }
-    let Some(token) = bearer(&parts.headers) else {
-        return unauthorized();
+    // Admitted before a byte of the body is read, let alone parsed.
+    let Some(token) = bearer(&parts.headers).filter(|token| handler.admits(token, client)) else {
+        return closing(unauthorized());
     };
-    let body: Bytes = match Limited::new(body, MAX_BODY_BYTES).collect().await {
-        Ok(collected) => collected.to_bytes(),
-        Err(error) if error.is::<http_body_util::LengthLimitError>() => {
-            return status(StatusCode::PAYLOAD_TOO_LARGE);
+    // A declared length over the limit is refused without waiting for it;
+    // a chunked body is cut off by the limit as it arrives.
+    if declared_length(&parts.headers).is_some_and(|length| length > MAX_BODY_BYTES as u64) {
+        return closing(status(StatusCode::PAYLOAD_TOO_LARGE));
+    }
+    let collected = tokio::time::timeout(body_read, Limited::new(body, MAX_BODY_BYTES).collect());
+    let body: Bytes = match collected.await {
+        Ok(Ok(collected)) => collected.to_bytes(),
+        Ok(Err(error)) if error.is::<http_body_util::LengthLimitError>() => {
+            return closing(status(StatusCode::PAYLOAD_TOO_LARGE));
         }
-        Err(_) => return status(StatusCode::BAD_REQUEST),
+        Ok(Err(_)) => return closing(status(StatusCode::BAD_REQUEST)),
+        Err(_) => return closing(status(StatusCode::REQUEST_TIMEOUT)),
     };
     respond(handler, token, client, &body).await
 }

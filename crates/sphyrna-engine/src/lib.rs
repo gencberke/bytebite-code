@@ -126,9 +126,14 @@ struct RuntimeTurn {
 }
 
 impl Runtime {
+    /// Begin this runtime's teardown. Every caller ends the attachment, so its
+    /// agent endpoint credential is revoked here, under the engine lock.
     fn request_close(&mut self) {
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(());
+        }
+        if let Some(attachment) = &mut self.attachment {
+            attachment.revoke_agent_credential();
         }
     }
 }
@@ -3506,12 +3511,12 @@ impl Engine {
         &self,
         limit: std::time::Duration,
     ) -> impl Future<Output = bool> + use<> {
-        self.0
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .closing = true;
-        self.0.agent_credentials.close();
+        {
+            let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.closing = true;
+            // Under the engine lock, so no call or issue lands in between.
+            self.0.agent_credentials.close();
+        }
         let engine = self.clone();
         async move {
             let shutdown = engine.shutdown();

@@ -24,6 +24,10 @@ struct Script {
     prompts: Mutex<Vec<(RuntimeGeneration, String)>>,
     exits: Mutex<HashMap<RuntimeGeneration, Arc<Notify>>>,
     closed: Mutex<Vec<RuntimeGeneration>>,
+    /// Teardowns that began; with `hold_close` set they wait for `release_close`.
+    closing: Mutex<Vec<RuntimeGeneration>>,
+    hold_close: std::sync::atomic::AtomicBool,
+    release_close: Notify,
 }
 
 impl Script {
@@ -54,6 +58,18 @@ impl Script {
 
     fn closed(&self, generation: RuntimeGeneration) -> bool {
         self.closed.lock().unwrap().contains(&generation)
+    }
+
+    fn closing(&self, generation: RuntimeGeneration) -> bool {
+        self.closing.lock().unwrap().contains(&generation)
+    }
+
+    fn hold_close(&self, hold: bool) {
+        self.hold_close
+            .store(hold, std::sync::atomic::Ordering::SeqCst);
+        if !hold {
+            self.release_close.notify_waiters();
+        }
     }
 
     fn connect(
@@ -189,6 +205,14 @@ impl ProviderRuntime for Connection {
     }
 
     async fn close(self: Box<Self>) -> Result<(), String> {
+        self.script.closing.lock().unwrap().push(self.generation);
+        while self
+            .script
+            .hold_close
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            self.script.release_close.notified().await;
+        }
         self.script.closed.lock().unwrap().push(self.generation);
         Ok(())
     }
@@ -433,5 +457,66 @@ async fn a_shared_process_revokes_only_the_attachment_that_ended() {
         caller(&engine, &second_token).await.as_deref(),
         Some(second.as_str())
     );
+    engine.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_credential_ends_when_teardown_begins_not_when_it_finishes() {
+    let workspace = tempfile::tempdir().unwrap();
+    let script = Arc::new(Script::default());
+    let engine = engine_with(workspace.path(), Arc::new(Peer(script.clone())), true);
+    let session = start(&engine, "first");
+    completed(&engine, &session, 0).await;
+    let (generation, grant) = script.launch("first");
+    let credential = token(&grant);
+    script.hold_close(true);
+    tokio::task::yield_now().await;
+    advance(provider_runtime::QUIET_LIMIT).await;
+    until(|| script.closing(generation)).await;
+    // The provider is still closing, and the credential is already gone.
+    assert!(!script.closed(generation));
+    assert_eq!(engine.0.agent_credentials.live_credentials(), 0);
+    assert!(refused(&engine, &credential).await);
+    script.hold_close(false);
+    until(|| script.closed(generation)).await;
+    engine.shutdown().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_credential_the_index_still_knows_is_refused_once_its_attachment_is_not_live() {
+    let workspace = tempfile::tempdir().unwrap();
+    let script = Arc::new(Script::default());
+    let engine = engine_with(workspace.path(), Arc::new(Peer(script.clone())), true);
+    let session = start(&engine, "first");
+    completed(&engine, &session, 0).await;
+    let (generation, _) = script.launch("first");
+    // Entries the attachment does not own, so only the attachment check in
+    // `agent_call` can refuse them.
+    let issue = |generation| {
+        engine
+            .0
+            .agent_credentials
+            .issue(agent_credentials::CallerScope {
+                session_id: session.clone(),
+                provider_instance: "default".into(),
+                generation,
+            })
+            .unwrap()
+    };
+    let (stale, _stale_registration) = issue(RuntimeGeneration::next());
+    let (current, _current_registration) = issue(generation);
+    assert!(refused(&engine, &token(&Some(stale))).await);
+    let current = token(&Some(current));
+    assert_eq!(
+        caller(&engine, &current).await.as_deref(),
+        Some(session.as_str())
+    );
+
+    script.hold_close(true);
+    tokio::task::yield_now().await;
+    advance(provider_runtime::QUIET_LIMIT).await;
+    until(|| script.closing(generation)).await;
+    assert!(refused(&engine, &current).await);
+    script.hold_close(false);
     engine.shutdown().await;
 }
