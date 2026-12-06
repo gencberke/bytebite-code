@@ -6,8 +6,8 @@
 use super::{Engine, State, draft};
 use sphyrna_checkpoint::{BranchCheckout, SwitchPreparation};
 use sphyrna_contracts::{
-    BranchList, BranchSwitchOutcome, BranchTarget, EngineUpdate, EntityUpdate, SwitchBranchRequest,
-    WorkspaceCheckout, WorkspaceCheckoutEntry,
+    BranchList, BranchSwitchOutcome, BranchTarget, EngineUpdate, EntityUpdate,
+    SessionWorktreeState, SwitchBranchRequest, WorkspaceCheckout, WorkspaceCheckoutEntry,
 };
 use std::{
     collections::BTreeSet,
@@ -20,6 +20,8 @@ const CHANGED: &str = "The workspace changed while reading branches. Try again."
 const SWITCH_CHANGED: &str =
     "The workspace changed while switching branch. Reopen the picker to see the current branch.";
 const ALREADY_SWITCHING: &str = "Another branch switch is changing this checkout.";
+/// A Session's worktree that is not made yet has no branch of its own (GEN-74).
+const WORKTREE_NOT_READY: &str = "Wait until the worktree is created to switch its branch.";
 /// A deleted Session's worktree that Git is removing takes no new work (GEN-74).
 pub(super) const REMOVING_WORKTREE: &str = "This worktree is being removed.";
 const DRAFT_CHANGED: &str =
@@ -233,6 +235,13 @@ impl Engine {
             }
             if own_session(&target).is_some_and(|own| state.recovering_worktrees.contains(own)) {
                 return refused(super::session_worktrees::CLEANING_UP_WORKTREE);
+            }
+            if own_session(&target)
+                .and_then(|own| state.sessions.get(own))
+                .and_then(|session| session.summary.worktree.as_ref())
+                .is_some_and(|worktree| worktree.state != SessionWorktreeState::Ready)
+            {
+                return refused(WORKTREE_NOT_READY);
             }
             (state.epoch.clone(), workspace)
         };

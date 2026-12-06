@@ -461,6 +461,22 @@ async fn a_failed_creation_fails_the_turn_and_the_next_send_makes_it_again() {
             .trim()
             .is_empty()
     );
+    // Not made, the worktree has no branch to switch.
+    let switched = engine.switch_branch(SwitchBranchRequest {
+        target: BranchTarget::Session {
+            session_id: session_id.clone(),
+        },
+        branch: "main".into(),
+        create: false,
+        confirmed: true,
+        expected_draft_revision: None,
+    });
+    assert_eq!(
+        switched,
+        Ok(BranchSwitchOutcome::Refused {
+            message: "Wait until the worktree is created to switch its branch.".into()
+        })
+    );
 
     fs::remove_file(fixture.worktrees()).unwrap();
     let retry = "Retry apart";
