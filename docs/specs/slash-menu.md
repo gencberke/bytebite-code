@@ -17,8 +17,8 @@ chosen follows T3 Code (D-50); appearance follows the approved composer design.
 ## Entities
 
 - **Catalog.** One per provider instance and workspace folder, owned by the
-  engine. Fields: generation, state (`loading`, `ready`, `failed`,
-  `unsupported`), checked time, entries, and the last failure. A refresh keeps
+  engine. Fields: state (`loading`, `ready`, `failed`, `unsupported`),
+  whether a refresh runs, checked time, entries, and the last failure. A refresh keeps
   the previous entries until the new list arrives. An instance keeps catalogs
   for at most 16 folders; the least recently used is dropped first.
 - **Entry.** Provider instance, kind (`command` or `skill`), name without the
@@ -83,9 +83,9 @@ text.
 | Menu open | Escape | Close the menu for this `/query` without changing the text. Typing a new `/` reopens it. |
 | Editing, the caret at the start | Backspace | Remove the last Skill pill. |
 | Draft with Skills | Remove a pill | The Skill leaves the selection; the text is unchanged. |
-| New session draft | Change provider instance or folder | The menu shows that instance and folder's catalog. Pills selected for another instance or folder are removed. Replies for another key or an older generation are ignored. |
+| New session draft | Change provider instance or folder | The menu shows that instance and folder's catalog. Pills selected for another instance or folder are removed. A read's answer applies only while it is that catalog's latest read. |
 | A `/query` is typed for an instance and folder | The catalog is missing or older than 5 minutes | Refresh it, once per opening of the menu and never per key. A failed refresh is not retried within 10 seconds, and at most 3 times within 5 minutes. |
-| Catalog `ready` | The provider reports a change (table above) | Replace the entries and raise the generation. |
+| Catalog `ready` | The provider reports a change (table above) | Replace the entries. |
 | Any catalog | The instance is checked again, signs in, updates or changes executable | A listed catalog goes stale and the next opening refreshes it. One without a list (loading, failed or blocked) is read again at once. A removed instance or changed profile drops its catalogs. |
 | Draft with Skills | Send | Resolve each Skill in the bound instance and folder's catalog, then dispatch as below. If one is missing, nothing is sent and the draft stays with "<Skill> is no longer available in <provider>." |
 | Draft with Skills, the catalog without a list (after a restart, or once the folder's catalog was let go) | Send | Start the catalog's read; nothing is sent and the draft stays with "Reading <provider>'s Skills. Send again in a moment." until it lists. A catalog that cannot be read refuses with its reason. |
@@ -105,11 +105,11 @@ text.
 
 ## Commands and events
 
-- `ReadCatalog(instance, folder)` returns the catalog and starts a refresh when
-  the rules above call for one.
-- `RefreshCatalog(instance, folder)` forces one, for Retry.
-- `CatalogChanged(instance, folder, generation)` is published on every change
-  of state or entries.
+- `read_command_catalog(instance, folder, force)` is a read, like the branch
+  list, not a saved command: opening the menu writes nothing. It starts a
+  refresh when the rules above call for one; `force` starts one now, for Retry.
+- `CommandCatalogChanged(catalog)` is published on every change of state or
+  entries, and `CommandCatalogRemoved(instance, folder)` when one is let go.
 - Send, queue and `EditQueuedMessage` carry the Skill selection beside the text
   and attachments. Edit replaces text, attachments and selection together.
 - Saved history records a user message's Skill selection, and the timeline

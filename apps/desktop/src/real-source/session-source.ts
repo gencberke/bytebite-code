@@ -93,6 +93,7 @@ export function createRealSessionSource(): SessionSource & {
       })
   }
   const providers = new RealProviders(submit, {
+    readCatalog: (request) => invoke('read_command_catalog', request),
     // The window's focus; a headless source has no window to watch.
     onFocus: (listener) => {
       globalThis.addEventListener?.('focus', listener)

@@ -245,15 +245,8 @@ async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path(
     .await;
     assert_eq!(peer.reads.load(SeqCst), 1);
 
-    let read = |id: &str| {
-        engine.dispatch(Command::ReadCommandCatalog {
-            command_id: id.into(),
-            provider_instance: instance.clone(),
-            workspace: folder_name.clone(),
-            force: false,
-        })
-    };
-    assert!(read("show").accepted);
+    let read = || engine.read_command_catalog(instance.clone(), folder_name.clone(), false);
+    read().unwrap();
     until("the catalog", || {
         engine
             .subscribe()
@@ -267,7 +260,7 @@ async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path(
     })
     .await;
     // Shown again while fresh, it is not read again.
-    assert!(read("show-again").accepted);
+    read().unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(peer.reads.load(SeqCst), 1);
 
@@ -395,16 +388,9 @@ async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path(
         Some("Choose the model in the composer's model picker.")
     );
     *peer.entries.lock().unwrap() = vec![];
-    assert!(
-        engine
-            .dispatch(Command::ReadCommandCatalog {
-                command_id: "retry".into(),
-                provider_instance: instance.clone(),
-                workspace: folder_name.clone(),
-                force: true,
-            })
-            .accepted
-    );
+    engine
+        .read_command_catalog(instance.clone(), folder_name.clone(), true)
+        .unwrap();
     until("the emptied catalog", || {
         engine
             .subscribe()
@@ -634,16 +620,9 @@ async fn a_list_that_goes_stale_during_a_read_is_read_again() {
     } = started(&peer).await;
     let gate = Arc::new(Notify::new());
     *peer.read_gate.lock().unwrap() = Some(gate.clone());
-    assert!(
-        engine
-            .dispatch(Command::ReadCommandCatalog {
-                command_id: "show".into(),
-                provider_instance: instance.clone(),
-                workspace: folder.clone(),
-                force: false,
-            })
-            .accepted
-    );
+    engine
+        .read_command_catalog(instance.clone(), folder.clone(), false)
+        .unwrap();
     until("the first read", || peer.reads.load(SeqCst) == 1).await;
     // The list changes after the read took it, and a Turn says so.
     *peer.entries.lock().unwrap() = vec![skill("review"), skill("ship")];
@@ -672,16 +651,9 @@ async fn a_failed_provider_check_replaces_a_listed_catalog_with_its_reason() {
         folder,
         _directory,
     } = started(&peer).await;
-    assert!(
-        engine
-            .dispatch(Command::ReadCommandCatalog {
-                command_id: "show".into(),
-                provider_instance: instance.clone(),
-                workspace: folder.clone(),
-                force: false,
-            })
-            .accepted
-    );
+    engine
+        .read_command_catalog(instance.clone(), folder.clone(), false)
+        .unwrap();
     until("the listed catalog", || {
         catalog_state(&engine).is_some_and(|(state, _, _)| state == CommandCatalogState::Ready)
     })
@@ -859,13 +831,9 @@ fn confirmed(engine: &Engine, session_id: &str) -> bool {
 }
 
 fn show(engine: &Engine, instance: &str, folder: &str) {
-    let receipt = engine.dispatch(Command::ReadCommandCatalog {
-        command_id: format!("show {folder}"),
-        provider_instance: instance.into(),
-        workspace: folder.into(),
-        force: false,
-    });
-    assert!(receipt.accepted, "{:?}", receipt.error);
+    engine
+        .read_command_catalog(instance.into(), folder.into(), false)
+        .unwrap();
 }
 
 fn catalog_of(engine: &Engine, folder: &str) -> Option<sphyrna_contracts::CommandCatalog> {

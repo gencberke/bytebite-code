@@ -892,15 +892,6 @@ pub enum Command {
         command_id: String,
         watching: bool,
     },
-    /// Show the slash menu catalog of this instance and folder, reading it when it
-    /// is missing or older than five minutes (`force` reads it now, for Retry).
-    ReadCommandCatalog {
-        command_id: String,
-        provider_instance: String,
-        workspace: String,
-        #[serde(default)]
-        force: bool,
-    },
     UpdateProviders {
         command_id: String,
         provider_instance: Option<String>,
@@ -1128,7 +1119,6 @@ impl Command {
             | Self::CancelProviderSignIn { command_id, .. }
             | Self::RefreshUsageLimits { command_id, .. }
             | Self::WatchUsageLimits { command_id, .. }
-            | Self::ReadCommandCatalog { command_id, .. }
             | Self::UpdateProviders { command_id, .. }
             | Self::DismissProviderUpdate { command_id, .. }
             | Self::SetProviderUpdateChecks { command_id, .. }
@@ -1208,7 +1198,6 @@ impl Command {
             | Self::CancelProviderSignIn { .. }
             | Self::RefreshUsageLimits { .. }
             | Self::WatchUsageLimits { .. }
-            | Self::ReadCommandCatalog { .. }
             | Self::UpdateProviders { .. }
             | Self::DismissProviderUpdate { .. }
             | Self::SetProviderUpdateChecks { .. }

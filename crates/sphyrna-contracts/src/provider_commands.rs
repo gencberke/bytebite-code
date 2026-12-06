@@ -77,8 +77,6 @@ pub enum CommandCatalogState {
 pub struct CommandCatalog {
     pub provider_instance: String,
     pub workspace: String,
-    /// Raised on every change of entries.
-    pub generation: u32,
     pub state: CommandCatalogState,
     /// A refresh is in flight; the entries stay until it settles.
     pub refreshing: bool,

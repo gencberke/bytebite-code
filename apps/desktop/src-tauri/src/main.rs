@@ -165,6 +165,22 @@ async fn read_branches(
     background_worker::run("Branch reader failed", move || engine.read_branches(target)).await?
 }
 
+/// A composer shows this instance and folder's slash menu catalog; it arrives
+/// as an update once read.
+#[tauri::command]
+async fn read_command_catalog(
+    engine: State<'_, Engine>,
+    provider_instance: String,
+    workspace: String,
+    force: bool,
+) -> Result<(), String> {
+    let engine = engine.inner().clone();
+    background_worker::run("Catalog reader failed", move || {
+        engine.read_command_catalog(provider_instance, workspace, force)
+    })
+    .await?
+}
+
 /// The branch of each active Session's workspace, for the activity cards.
 #[tauri::command]
 async fn read_session_checkouts(
@@ -558,6 +574,7 @@ fn main() {
             attachment_commands::read_queued_attachment,
             dispatch,
             read_branches,
+            read_command_catalog,
             read_session_checkouts,
             read_worktrees,
             preview_session_deletion,

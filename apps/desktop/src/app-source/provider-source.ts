@@ -76,9 +76,10 @@ export interface ProviderSource {
   watchUsageLimits?(watching: boolean, commandId: string): Promise<CommandReceipt>
   /**
    * A composer shows this instance and folder: the engine reads its commands and Skills when it has
-   * none or they are old; `force` reads them now (Retry).
+   * none or they are old; `force` reads them now (Retry). The catalog arrives through
+   * `readCommandCatalogs`; nothing is saved.
    */
-  readCommandCatalog?(instanceId: string, workspace: string, force: boolean, commandId: string): Promise<CommandReceipt>
+  readCommandCatalog?(instanceId: string, workspace: string, force: boolean): Promise<void>
   /**
    * Each provider instance and folder's own commands and Skills, as the engine last read them
    * (GEN-75). Apart from `read`, so that a list changing re-renders only the composer.

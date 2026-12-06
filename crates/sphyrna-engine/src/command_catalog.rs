@@ -6,8 +6,7 @@
 //! while a read runs. Nothing is saved.
 use super::{Engine, State, StoreRuntimeRegistry, now};
 use sphyrna_contracts::{
-    CommandCatalog, CommandCatalogState, CommandReceipt, EngineUpdate, ProviderCommand,
-    SkillSelection,
+    CommandCatalog, CommandCatalogState, EngineUpdate, ProviderCommand, SkillSelection,
 };
 use sphyrna_provider::{Provider, RuntimeRegistry};
 use std::collections::HashMap;
@@ -52,7 +51,6 @@ impl Entry {
             catalog: CommandCatalog {
                 provider_instance: instance.to_owned(),
                 workspace: workspace.to_owned(),
-                generation: 0,
                 state: CommandCatalogState::Loading,
                 refreshing: false,
                 checked_at_ms: None,
@@ -188,38 +186,46 @@ impl Engine {
         self.publish_projection(state, EngineUpdate::CommandCatalogChanged { catalog });
     }
 
-    /// `ReadCommandCatalog`: show this catalog, reading it when it is missing,
-    /// stale or `force`d.
-    pub(super) fn read_command_catalog(
+    /// A composer shows this instance and folder's catalog: read it when it is
+    /// missing, stale or `force`d (Retry). A read, like the branch list, so
+    /// opening the menu saves nothing; the catalog arrives as an update.
+    pub fn read_command_catalog(
         &self,
-        state: &mut State,
-        receipt: &mut CommandReceipt,
         instance: String,
         workspace: String,
         force: bool,
-    ) {
+    ) -> Result<(), String> {
+        let mut state = self.0.lock_state()?;
+        self.show_command_catalog(&mut state, instance, workspace, force)
+    }
+
+    fn show_command_catalog(
+        &self,
+        state: &mut State,
+        instance: String,
+        workspace: String,
+        force: bool,
+    ) -> Result<(), String> {
         if !state.provider_checks.contains_key(&instance) {
-            receipt.error = Some("Provider instance not found".into());
-            return;
+            return Err("Provider instance not found".into());
         }
         if workspace.trim().is_empty() {
-            receipt.error = Some("Choose a folder first".into());
-            return;
+            return Err("Choose a folder first".into());
         }
-        receipt.accepted = true;
         state.command_catalogs.shown += 1;
         let shown = state.command_catalogs.shown;
         let key = (instance.clone(), workspace.clone());
+        let new = !state.command_catalogs.entries.contains_key(&key);
         let entry = state
             .command_catalogs
             .entries
             .entry(key.clone())
             .or_insert_with(|| Entry::new(&instance, &workspace));
         entry.last_shown = shown;
-        let new = entry.catalog.generation == 0 && entry.read.is_none();
         // Read first, so the catalog just shown is never the one let go.
         self.start_catalog_read(state, &key, force, new);
         self.drop_least_recent(state, &instance);
+        Ok(())
     }
 
     /// Keep at most `MAX_FOLDERS` catalogs for the instance, letting the least
@@ -391,7 +397,6 @@ impl Engine {
             Ok(entries) => {
                 entry.catalog.entries = sanitized(entries);
                 entry.catalog.state = CommandCatalogState::Ready;
-                entry.catalog.generation += 1;
                 entry.catalog.checked_at_ms = Some(now());
                 entry.confirmed_at = Some(Instant::now());
                 entry.failed_reads = 0;
@@ -457,22 +462,7 @@ impl Engine {
         instance: &str,
         workspace: &str,
     ) {
-        let mut receipt = CommandReceipt {
-            provider_profile_id: None,
-            project_id: None,
-            command_id: String::new(),
-            accepted: false,
-            session_id: None,
-            turn_id: None,
-            error: None,
-        };
-        self.read_command_catalog(
-            state,
-            &mut receipt,
-            instance.into(),
-            workspace.into(),
-            false,
-        );
+        let _ = self.show_command_catalog(state, instance.into(), workspace.into(), false);
     }
 
     /// Resolve Skills in their catalog, starting its read when it has no list
@@ -547,7 +537,6 @@ impl Engine {
             entry.catalog.entries = entries;
             entry.catalog.state = CommandCatalogState::Ready;
             entry.catalog.refreshing = false;
-            entry.catalog.generation += 1;
             entry.catalog.checked_at_ms = Some(now());
             let catalog = entry.catalog.clone();
             self.publish_catalog(state, catalog);
@@ -791,7 +780,6 @@ mod tests {
         CommandCatalog {
             provider_instance: "codex".into(),
             workspace: "/w".into(),
-            generation: 1,
             state: CommandCatalogState::Ready,
             refreshing: false,
             checked_at_ms: Some(1.0),

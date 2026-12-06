@@ -106,7 +106,16 @@ export const focusRecheckFloorMs = 10_000
 /** A check that ended here may change once the user acts outside the app: signs in, installs, updates. */
 const actionable = new Set<ProviderStatus>(['missing', 'signed-out', 'failed', 'incompatible'])
 
+/** The engine's catalog read: like the branch list, a read and not a saved command. */
+export type CommandCatalogReader = (request: {
+  providerInstance: string
+  workspace: string
+  force: boolean
+}) => Promise<void>
+
 type Options = {
+  /** Reads a slash menu catalog; without it the composer shows no slash menu. */
+  readCatalog?: CommandCatalogReader
   /** Window focus; a headless source has no window to watch. */
   onFocus?: (listener: () => void) => () => void
   now?: () => number
@@ -134,10 +143,20 @@ export class RealProviders implements ProviderSource {
    */
   private fallbackFrom?: string | null
 
-  constructor(submit: Submit, { onFocus, now = Date.now, commandId = () => crypto.randomUUID() }: Options = {}) {
+  readonly readCommandCatalog?: (instanceId: string, workspace: string, force: boolean) => Promise<void>
+
+  constructor(
+    submit: Submit,
+    { readCatalog, onFocus, now = Date.now, commandId = () => crypto.randomUUID() }: Options = {}
+  ) {
     this.submit = submit
     this.now = now
     this.commandId = commandId
+    if (readCatalog)
+      this.readCommandCatalog = async (providerInstance, workspace, force) => {
+        if (this.closed) throw new Error('Provider connection is closed.')
+        await readCatalog({ providerInstance, workspace, force })
+      }
     this.stopFocus = onFocus?.(() => this.recheckOnFocus())
   }
   /**
@@ -271,10 +290,6 @@ export class RealProviders implements ProviderSource {
   }
   private publishCommandCatalogs() {
     for (const listener of this.catalogListeners) listener()
-  }
-  async readCommandCatalog(instanceId: string, workspace: string, force: boolean, commandId: string) {
-    if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
-    return this.submit({ kind: 'readCommandCatalog', commandId, providerInstance: instanceId, workspace, force })
   }
   private publish() {
     for (const listener of this.listeners) listener()

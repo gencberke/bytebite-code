@@ -2055,20 +2055,6 @@ impl Engine {
                 Command::WatchUsageLimits { watching, .. } => {
                     self.watch_usage_limits(&mut state, &mut receipt, watching);
                 }
-                Command::ReadCommandCatalog {
-                    provider_instance,
-                    workspace,
-                    force,
-                    ..
-                } => {
-                    self.read_command_catalog(
-                        &mut state,
-                        &mut receipt,
-                        provider_instance,
-                        workspace,
-                        force,
-                    );
-                }
                 Command::RecheckProvider {
                     provider_instance, ..
                 } => {

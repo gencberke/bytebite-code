@@ -204,7 +204,6 @@ test('a catalog changing publishes only to its own readers, once', () => {
   const catalog = {
     providerInstance: 'codex',
     workspace: '/w',
-    generation: 1,
     state: { kind: 'ready' },
     refreshing: false,
     checkedAtMs: 1,

@@ -20,7 +20,7 @@ import { savingEditReason } from '@/components/composer/queue-wording'
 import { effortLabel } from '@/components/composer/effort-wording'
 import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
-import type { CommandCatalog, DraftState } from '@/generated/contracts'
+import type { DraftState } from '@/generated/contracts'
 import { attachmentChip, attachmentDetail, queuedAttachmentChip } from './attachment-mapping'
 import { ComposerDropOwner } from './composer-drop-owner'
 import { composerBlock, composerTurn } from './composer-mapping'
@@ -64,8 +64,6 @@ export function followUpModes(
 }
 
 const noSubscription = () => () => {}
-const noCommandCatalogs: CommandCatalog[] = []
-const noCatalogs = () => noCommandCatalogs
 
 /** The composer of the target in view: its draft, attachments, work modes and model. */
 export function ComposerPane({
@@ -114,21 +112,24 @@ export function ComposerPane({
   const providerSource = controller.source.providers
   // In an existing worktree, New session lists the worktree folder's own commands and Skills.
   const workspace = selected ? session?.workspace : (setup?.launchWorkspace ?? setup?.workspace)
-  const commandCatalogs = useSyncExternalStore(
-    providerSource?.subscribeCommandCatalogs ?? noSubscription,
-    providerSource?.readCommandCatalogs ?? noCatalogs
+  // Only this composer's own catalog: another folder's list changing renders nothing here.
+  const readOwnCatalog = useCallback(
+    () =>
+      providerSource
+        ?.readCommandCatalogs?.()
+        .find((entry) => entry.providerInstance === instanceId && entry.workspace === workspace),
+    [providerSource, instanceId, workspace]
   )
-  const commandCatalog = commandCatalogs.find(
-    (entry) => entry.providerInstance === instanceId && entry.workspace === workspace
+  const commandCatalog = useSyncExternalStore(
+    providerSource?.subscribeCommandCatalogs ?? noSubscription,
+    readOwnCatalog
   )
   const readCatalog = useCallback(
     (force: boolean) => {
       if (!instanceId || !workspace || !providerSource?.readCommandCatalog) return
-      void providerSource
-        .readCommandCatalog(instanceId, workspace, force, controller.commandId())
-        .catch(() => undefined)
+      void providerSource.readCommandCatalog(instanceId, workspace, force).catch(() => undefined)
     },
-    [controller, providerSource, instanceId, workspace]
+    [providerSource, instanceId, workspace]
   )
   const menuItems = useMemo(() => slashItems(commandCatalog), [commandCatalog])
   const slashMenu =
