@@ -967,16 +967,13 @@ impl Engine {
             // registers it. A folder no longer registered, or replaced (by a
             // link or anything else), is never removed, so none is offered.
             Err(_) => {
+                // Asked of the repository itself: the Session's checkout
+                // folder may be gone too.
                 let gone = std::fs::symlink_metadata(&path)
                     .is_err()
-                    .then(|| worktrees::list_worktrees(Path::new(&binding.checkout_folder)).ok())
+                    .then(|| worktrees::registered_worktree(common_dir, &path).ok())
                     .flatten()
-                    .and_then(|listing| {
-                        listing
-                            .worktrees
-                            .into_iter()
-                            .find(|worktree| worktree.path == path)
-                    });
+                    .flatten();
                 let Some(gone) = gone else {
                     return Ok(SessionDeletionPreview {
                         session_id,

@@ -1149,6 +1149,45 @@ async fn a_gone_or_replaced_worktree_folder_previews_only_what_removal_can_do() 
 }
 
 #[tokio::test]
+async fn a_gone_worktree_is_previewed_even_when_the_project_folder_is_gone_too() {
+    let fixture = Fixture::new();
+    let linked = fixture.root.join("ledger-sub");
+    git(
+        &fixture.repo,
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "sub",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let engine = fixture.engine();
+    open_project(&engine, &fixture.repo.join("apps"));
+    ready(&engine).await;
+    let choice = WorkspaceChoice::ExistingWorktree {
+        path: linked.to_string_lossy().into(),
+    };
+    assert!(choose(&engine, "choose", choice).accepted);
+    let session_id = accepted(&first(&engine, "first", "In sub"));
+    wait(|| fixture.input_cwd("In sub").is_some()).await;
+    complete(&fixture, &engine, &session_id, "In sub").await;
+    // The Project's folder and the worktree's are both gone; Git still
+    // registers the worktree, so removal can prune it.
+    fs::remove_dir_all(fixture.repo.join("apps")).unwrap();
+    fs::remove_dir_all(&linked).unwrap();
+    let gone = engine
+        .preview_session_deletion(session_id)
+        .unwrap()
+        .worktree
+        .expect("a registered worktree whose folder is gone is offered");
+    assert!(gone.missing);
+    assert_eq!(gone.branch.as_deref(), Some("sub"));
+    engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_shared_worktree_offers_no_removal_and_is_kept() {
     let fixture = Fixture::new();
     let linked = fixture.root.join("ledger-shared");
