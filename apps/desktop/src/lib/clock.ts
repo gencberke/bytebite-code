@@ -9,6 +9,8 @@ export interface Clock {
 }
 
 const MINUTE_MS = 60_000
+/** The longest delay `setTimeout` keeps; a longer one fires at once. */
+export const MAX_TIMER_DELAY_MS = 2_147_483_647
 
 /** Cache the observed tick so useSyncExternalStore always has a stable snapshot. */
 export function createSystemClock(): Clock {

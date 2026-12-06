@@ -4,6 +4,7 @@ import { CRITICAL_LEFT as CRITICAL, percent, UsageLimitProviders } from '@/compo
 import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { cn } from '@/lib/class-names'
+import { MAX_TIMER_DELAY_MS } from '@/lib/clock'
 import { StatusBarIcon } from './status-bar'
 import type { UsageView } from './status-bar-view'
 
@@ -45,7 +46,7 @@ export function ProviderUsageIndicator({
     }
     if (nextResetAtMs === undefined) return
     // The closed icon shows a quota percentage, which only changes on a read or a reset.
-    const timer = setTimeout(updateUsageTime, Math.min(nextResetAtMs - Date.now(), MAX_TIMEOUT_MS))
+    const timer = setTimeout(updateUsageTime, Math.min(nextResetAtMs - Date.now(), MAX_TIMER_DELAY_MS))
     return () => clearTimeout(timer)
   }, [open, timeDependent, nextResetAtMs, clockRevision])
   useEffect(() => (open ? onWatch?.() : undefined), [open, onWatch])
@@ -105,6 +106,5 @@ export function ProviderUsageIndicator({
 }
 
 const MINUTE = 60_000
-const MAX_TIMEOUT_MS = 2_147_483_647
 
 const stayOpen = (event: Event) => event.preventDefault()

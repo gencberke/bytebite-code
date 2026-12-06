@@ -12,7 +12,7 @@ import type { HistoryItem } from '@/generated/contracts'
 import { turnTaskList, turnTokensLabel } from './conversation-mapping'
 import { SessionBackgroundTasks } from './session-background-tasks'
 import { HistoryTurn } from './history-turn'
-import { limitNoticeView } from './limit-notice-mapping'
+import { limitNoticeChangesAtMs, limitNoticeView } from './limit-notice-mapping'
 import type { ModelLabel } from './model-labels'
 import { awaitingTitle } from './request-mapping'
 import { LatestSteer } from './steer-mapping'
@@ -109,6 +109,7 @@ export function OpenSessionTimeline({
                 row.status === 'failed' && row.limit
                   ? {
                       view: (nowMs) => limitNoticeView(row, session, nowMs),
+                      changesAtMs: (nowMs) => limitNoticeChangesAtMs(row, session, nowMs),
                       onResume: () => void controller.resumeLimited(row.sessionId, row.id),
                       onArm: () => void controller.setLimitAutoResume(row.sessionId, row.id, true),
                       onCancel: () => void controller.setLimitAutoResume(row.sessionId, row.id, false)

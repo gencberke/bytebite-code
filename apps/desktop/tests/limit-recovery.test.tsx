@@ -66,11 +66,20 @@ test('a limited Turn offers Resume and Resume at reset, an armed one Resume now 
     const { PresentationClock } = await import('../src/lib/presentation-clock')
     const { createSystemClock } = await import('../src/lib/clock')
     const { limitResetLabel } = await import('../src/components/session-timeline/limit-notice-wording')
-    const { limitNoticeView } = await import('../src/screens/limit-notice-mapping')
+    const { limitNoticeChangesAtMs, limitNoticeView } = await import('../src/screens/limit-notice-mapping')
     const { sessionRow } = await import('../src/screens/session-list-mapping')
 
-    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now })
-    const clock = createSystemClock()
+    t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now })
+    const systemClock = createSystemClock()
+    // A notice wakes only when its view changes, never on the every-second clock.
+    let tickSubscriptions = 0
+    const clock = {
+      ...systemClock,
+      subscribe(listener: () => void) {
+        tickSubscriptions++
+        return systemClock.subscribe(listener)
+      }
+    }
     const container = document.getElementById('root')!
     const root = createRoot(container)
     const calls: string[] = []
@@ -81,6 +90,7 @@ test('a limited Turn offers Resume and Resume at reset, an armed one Resume now 
             <LiveLimitNotice
               limit={{
                 view: (nowMs) => limitNoticeView(row, summary, nowMs),
+                changesAtMs: (nowMs) => limitNoticeChangesAtMs(row, summary, nowMs),
                 onResume: () => calls.push('resume'),
                 onArm: () => calls.push('arm'),
                 onCancel: () => calls.push('cancel')
@@ -145,6 +155,17 @@ test('a limited Turn offers Resume and Resume at reset, an armed one Resume now 
       await React.act(async () => t.mock.timers.tick(61_000))
       assert.match(container.textContent!, /Reset at /)
       assert.ok(!buttons().includes('Resume at reset'))
+
+      // A reset tomorrow shows its date until midnight, then the time alone.
+      const midnight = new Date(Date.now())
+      midnight.setHours(24, 0, 0, 0)
+      const tomorrow = midnight.getTime() + 2 * hour
+      await render(turn('t1', tomorrow), session({ turnId: 't1', resetsAtMs: tomorrow }))
+      assert.match(container.textContent!, new RegExp(`Resets at ${limitResetLabel(tomorrow, Date.now())}\\.`))
+      await React.act(async () => t.mock.timers.tick(midnight.getTime() - Date.now() + 1000))
+      assert.match(container.textContent!, new RegExp(`Resets at ${limitResetLabel(tomorrow, Date.now())}\\.`))
+      assert.notEqual(limitResetLabel(tomorrow, Date.now()), limitResetLabel(tomorrow, midnight.getTime() - 1))
+      assert.equal(tickSubscriptions, 0, 'no notice listens to the every-second clock')
 
       // An earlier limited Turn is history: no actions.
       await render(turn('t0', reset), session({ turnId: 't1', resetsAtMs: reset }))

@@ -6,7 +6,7 @@ import { SessionTurn } from '@/components/session-timeline/session-turn'
 import { PlainNotice } from '@/components/session-timeline/notice-row'
 import { TurnOutcomeNotice } from '@/components/session-timeline/state-notices'
 import { limitAutomaticOpening } from '@/components/session-timeline/limit-notice-wording'
-import { usePresentationTime } from '@/lib/presentation-clock'
+import { usePresentationTimeUntilChange } from '@/lib/presentation-clock'
 import { LimitNotice } from '@/components/session-timeline/limit-notice'
 import type { LimitNoticeActions, LimitNoticeView } from '@/components/session-timeline/limit-notice-view'
 import { HistoryContent } from '@/components/session-timeline/history-content'
@@ -20,12 +20,18 @@ import { turnChangesView } from './turn-changes-mapping'
 
 const noContinuedTasks: ReadonlySet<string> = new Set()
 
-/** The limit notice's view at a given time, with its actions. */
-export type LimitSlot = { view(nowMs: number): Omit<LimitNoticeView, 'details'> | undefined } & LimitNoticeActions
+/** The limit notice's view at a given time and when it next changes by itself, with its actions. */
+export type LimitSlot = {
+  view(nowMs: number): Omit<LimitNoticeView, 'details'> | undefined
+  changesAtMs(nowMs: number): number | undefined
+} & LimitNoticeActions
 
-/** The limit notice follows the clock, so its wording and Resume at reset change at the reset. */
+/**
+ * The limit notice follows the clock, so its wording and Resume at reset change at the reset. It
+ * wakes only when its view changes, not every second: most notices stay mounted for hours.
+ */
 export function LiveLimitNotice({ limit, details }: { limit: LimitSlot; details?: string }) {
-  const view = limit.view(usePresentationTime())
+  const view = limit.view(usePresentationTimeUntilChange(limit.changesAtMs))
   return view ? <LimitNotice {...limit} view={{ ...view, details }} /> : null
 }
 
