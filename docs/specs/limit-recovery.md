@@ -80,8 +80,8 @@ be a limit failure: an error the provider says it will retry is not.
 - The result is a limit failure when the Turn saw a rejected window or a
   rate-limited assistant message, the sign-in did not fail, the result is not
   a success with an API status other than 429, and its terminal reason is
-  absent, `api_error` or `blocking_limit`. A result with API status 429 is a
-  limit failure without a rejected window too.
+  absent, `api_error` or `blocking_limit`. A success result with API status
+  429 is a limit failure without a rejected window too, as in T3 Code.
 - The reset is the latest reset of the rejected windows when each of them has
   one, else none. A 429 whose text ends "(reset after 1h 2m 3s)" (an API-key
   or gateway account) resets that long after the result arrived.
@@ -105,7 +105,7 @@ lies beyond the representable range counts as none.
 
 | Current state | Trigger | Result |
 | --- | --- | --- |
-| Turn working or stopping | The adapter reports a limit failure | In one saved transition the Turn settles Failed with the provider's message and its limit, pending Requests expire as for any failed Turn, waiting queue entries are held with the reason "Usage limit reached", and the Session limit names the Turn and reset. |
+| Turn working or stopping | The adapter reports a limit failure | In one saved transition the Turn settles Failed with the provider's message and its limit, pending Requests expire as for any failed Turn, waiting queue entries are held with the reason "Usage limit reached", and the Session limit names the Turn and reset. Before the provider confirmed a conversation, only the Turn keeps its limit: the Session cannot continue, so it has no Session limit. |
 | Limited, not armed | The setting is on, the reset is later than the Turn's settlement time and at most 24 hours past now, the user did not stop the Turn, and the Session is not archived | Arm automatically for that reset. |
 | Limited, not armed | The user chooses Resume at reset, under the same conditions | Arm, whatever the setting. |
 | Limited with no reset, a reset at or before settlement, or one more than 24 hours past | Any | No arm. Resume is offered alone. |
@@ -113,7 +113,7 @@ lies beyond the representable range counts as none.
 | Limited or armed | The user chooses Resume | Claim the continuation manually, with or without a reset. An arm is consumed. |
 | Claiming | Eligibility holds | One saved transition creates the continuation Turn with the user message "Continue where you left off.", on the same provider instance and conversation, with the Session's next-message model, effort and work mode, and clears the Session limit. A manual Resume also releases the held queue; its entries follow FIFO after the continuation completes normally. An automatic start leaves them held. |
 | Claiming manually | Eligibility fails | Refused with the reason. The limit and any arm stay. |
-| Claiming automatically | Eligibility fails | The arm is cleared and its reason shown as the obstacle; Resume stays. While the provider updates, the claim waits instead and runs once the update ends. |
+| Claiming automatically | Eligibility fails | The arm is cleared and its reason shown as the obstacle; Resume stays. While the provider updates, the claim waits instead and runs once the update ends. Quitting, a deletion in progress, an update that finished during the check, and a wall clock that stepped back before the reset keep the arm; it claims after them. |
 | Armed | The user chooses Cancel | The arm is cleared. Resume and Resume at reset stay. |
 | Armed | The setting is turned off | The arm stays, as in T3 Code. See open question 3. |
 | Limited or armed | A newer Turn starts (a direct send, or queue Resume starting the head) | The Session limit and arm clear. The old Turn keeps its limit in history. |
@@ -153,19 +153,23 @@ the reset reached and the current run's timer.
   as the app shows other times: the time alone today, else the short date and
   time, with the year when not this year. It reads "Resets at" before the reset,
   "Reset at" after it, and "Reset time unknown." when there is none. The
-  provider's message is behind Details. An earlier limited Turn keeps the
-  notice without actions.
-- Actions: Resume; Resume at reset when arming is possible. While armed the
+  provider's message is behind Details. An earlier limited Turn, and the
+  limit of an archived Session until it is restored, keep the notice without
+  actions. The notice follows the clock.
+- Actions: Resume; Resume at reset while the reset lies ahead and arming is
+  possible. While armed the
   notice reads "Resumes at" the reset time and offers Resume now and Cancel.
+  Resume, Resume now and Resume at reset are outline buttons; Cancel is quiet.
   An obstacle is shown in the notice.
-- A continuation Turn started automatically says so in its opening.
+- A continuation Turn started automatically says so in its opening: "Resumed
+  automatically after the usage limit reset."
 - The Session row shows a Limited state, "Usage limit reached", as the Usage
   glyph in a warning tone, armed or not. In Activity a limited Session is in
   Needs you whether read or not, ranked with failures.
 - The held queue shows the reason "Usage limit reached".
 - Settings → General has the switch "Resume after usage limits": "Continue a
-  Session once when its usage limit resets. You can cancel it in each
-  Session."
+  session once when its usage limit resets. You can cancel it in each
+  session."
 
 ## Invariants
 

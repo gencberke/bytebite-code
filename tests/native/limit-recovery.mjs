@@ -63,11 +63,18 @@ export async function limitRecovery(app, capture) {
   await waitForContinuation(app, id, 2, (resetSeconds + 45) * 1000)
   await until(() => statuses(app, id).join() === 'failed,completed', 'automatic continuation completed')
   const continued = stored(app, id).turns.at(-1)
+  const actions = ['Resume', 'Resume now', 'Resume at reset', 'Cancel']
   await until(
-    async () => !(await first.$('button=Resume').isExisting()) && !(await first.$('button=Cancel').isExisting()),
+    async () => !(await first.$$('button').map((button) => button.getText())).some((label) => actions.includes(label)),
     'earlier limit notice offers no actions'
   )
-  assert.equal(await icon.isExisting(), true)
+  await until(
+    async () => !(await icon.isExisting()) || (await icon.getText()) !== 'Usage limit reached',
+    'row no longer marked limited'
+  )
+  // The automatic continuation says so in its opening.
+  const opening = browser.$(`[data-turn-id="${continued.id}"]`)
+  assert.match(await opening.getText(), /Resumed automatically after the usage limit reset\./)
   app.result.assertions.push(
     `Resume at reset continued once at the reported reset (${resetSeconds}s) with the fixed prompt; Turn ${continued.id} completed.`
   )
