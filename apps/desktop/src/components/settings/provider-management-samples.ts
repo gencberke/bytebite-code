@@ -27,5 +27,19 @@ export const providerEntries: ProviderEntryView[] = [
     catalogStale: false,
     identityLocked: false,
     capabilities: 'Questions · Plan · Steering unavailable'
+  },
+  {
+    id: 'antigravity',
+    provider: 'Antigravity',
+    name: 'Default',
+    command: 'agy',
+    configDirectory: '',
+    mark: { name: 'Antigravity', mark: 'antigravity' },
+    status: 'ready',
+    version: '1.5.20',
+    catalog: ['Gemini 4 Hydrogen'],
+    catalogStale: false,
+    identityLocked: false,
+    capabilities: 'Questions · Plan · Steering unavailable'
   }
 ]
