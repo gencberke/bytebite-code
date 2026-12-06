@@ -2516,6 +2516,52 @@ async fn claude_subagents_are_children_with_their_own_activity_and_requests() {
     engine.shutdown().await;
 }
 
+/// Gemini round 2, 2.3: Stop denies a child's open permission request, which would otherwise
+/// wait on an answer no one can give once the Turn ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stop_denies_a_childs_open_request() {
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("scenario"), "subagents").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session_id = start(&engine);
+    let control = || engine.read_session_control(&session_id).unwrap();
+    wait(|| control().pending_requests.len() == 1).await;
+    assert!(control().pending_requests[0].child_item_id.is_some());
+    let receipt = engine.dispatch(Command::Interrupt {
+        command_id: "stop-with-child-request".into(),
+        session_id: session_id.clone(),
+        turn_id: control().latest_turn.unwrap().id,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    wait(|| !control().latest_turn.unwrap().status.is_active()).await;
+    assert_eq!(
+        fs::read_to_string(fixture.control.join("child-answer"))
+            .ok()
+            .as_deref(),
+        Some("\"deny\""),
+        "the child's request was answered with a denial"
+    );
+    // The child's work through Stop's grace period is still its own (2.5).
+    wait(|| {
+        engine
+            .detail(&session_id)
+            .unwrap()
+            .session
+            .items
+            .iter()
+            .any(|item| {
+                item.child_item_id.is_some()
+                    && item.work.as_ref().is_some_and(|work| {
+                        work.title == "cargo test"
+                            && work.status != sphyrna_contracts::WorkStatus::Running
+                    })
+            })
+    })
+    .await;
+    engine.shutdown().await;
+}
+
 fn invocations(control: &Path) -> String {
     fs::read_to_string(control.join("invocations")).unwrap_or_default()
 }

@@ -11,7 +11,9 @@
 //! `model-mismatch`, `session-mismatch`, `oversized-output`, `fragmented-output`,
 //! `tool-error`, `interrupt-no-terminal`, `descendant`, `bad-auth`, and
 //! `catalog-failure`, `interleaved-streams`, `invalid-stream-order`,
-//! `early-permission`, and `orphan-tool-result`. Failure and interruption
+//! `early-permission`, `orphan-tool-result`, `child-plan` (a child proposes a
+//! plan before its sibling reports), and `child-malformed` (a child's reply
+//! arrives without content). Failure and interruption
 //! frames are synthetic fixtures. Result correlation: `result-only` answers
 //! with a result alone, `foreign-results` precedes this prompt's result with a
 //! task notification's and another prompt's, `foreign-session` reports another
@@ -85,6 +87,8 @@ enum Scenario {
     EarlyPermission,
     OrphanToolResult,
     SnapshotOnlyChild,
+    ChildPlan,
+    ChildMalformed,
     BlocksEmpty,
     BlocksThinking,
     EnterPlan,
@@ -137,6 +141,8 @@ impl Scenario {
             Ok("early-permission") => Ok(Self::EarlyPermission),
             Ok("orphan-tool-result") => Ok(Self::OrphanToolResult),
             Ok("snapshot-only-child") => Ok(Self::SnapshotOnlyChild),
+            Ok("child-plan") => Ok(Self::ChildPlan),
+            Ok("child-malformed") => Ok(Self::ChildMalformed),
             Ok("blocks-empty") => Ok(Self::BlocksEmpty),
             Ok("blocks-thinking") => Ok(Self::BlocksThinking),
             Ok("enter-plan") => Ok(Self::EnterPlan),
@@ -1072,6 +1078,30 @@ impl Peer {
                     send(frame)?;
                 }
                 result(&self.session, &self.options.model, "FirstSecond")?;
+                self.finished = true;
+            }
+            Scenario::ChildPlan => {
+                // Two children; the first proposes a plan, then the second reports (GEN-68).
+                let launch = |id: &str| json!({"type":"tool_use","id":id,"name":"Agent","input":{"description":id,"prompt":"Plan it"}});
+                send(
+                    json!({"type":"assistant","uuid":"launch-frame","session_id":self.session,"parent_tool_use_id":null,"message":{"id":"launch-message","role":"assistant","content":[launch("agent-a"),launch("agent-b")]}}),
+                )?;
+                self.child_frame(
+                    "agent-a",
+                    json!({"type":"control_request","request_id":"child-plan","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","tool_use_id":"plan-tool","input":{"plan":"Child plan"},"permission_suggestions":[]}}),
+                )?;
+                self.child_frame("agent-b", json!({"type":"assistant","uuid":"b-frame","message":{"id":"b-message","role":"assistant","model":self.options.model,"content":[{"type":"text","text":"B reports."}]}}))?;
+                result(&self.session, &self.options.model, "Done")?;
+                self.finished = true;
+            }
+            Scenario::ChildMalformed => {
+                // A child's reply without content, then its valid reply (GEN-68).
+                send(
+                    json!({"type":"assistant","uuid":"launch-frame","session_id":self.session,"parent_tool_use_id":null,"message":{"id":"launch-message","role":"assistant","content":[{"type":"tool_use","id":"agent-a","name":"Agent","input":{"description":"Child","prompt":"Say hello"}}]}}),
+                )?;
+                self.child_frame("agent-a", json!({"type":"assistant","uuid":"bad-frame","message":{"id":"bad-message","role":"assistant","model":self.options.model}}))?;
+                self.child_frame("agent-a", json!({"type":"assistant","uuid":"a-frame","message":{"id":"a-message","role":"assistant","model":self.options.model,"content":[{"type":"text","text":"A reports."}]}}))?;
+                result(&self.session, &self.options.model, "Done")?;
                 self.finished = true;
             }
             Scenario::OrphanToolResult => {

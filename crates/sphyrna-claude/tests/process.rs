@@ -988,6 +988,55 @@ async fn snapshot_only_child_blocks_keep_distinct_identity() {
         && text == "Second"));
 }
 
+/// Gemini round 2, 2.4: a child's refused plan transition reaches the child that proposed it,
+/// at once, never the sibling whose frame happens to come next.
+#[tokio::test]
+async fn a_childs_plan_proposal_stays_with_that_child() {
+    let f = Fixture::new("child-plan");
+    let (_controls, mut events, task) = f.start();
+    let mut plans = vec![];
+    loop {
+        match next(&mut events).await {
+            ProviderEvent::Child { child, event } => {
+                if let ProviderEvent::ItemUpdated {
+                    item_kind: sphyrna_contracts::ItemKind::Plan,
+                    text,
+                    ..
+                } = *event
+                {
+                    plans.push((child, text));
+                }
+            }
+            ProviderEvent::Terminal { .. } => break,
+            _ => {}
+        }
+    }
+    task.await.unwrap().unwrap();
+    assert_eq!(plans, [("agent-a".to_string(), "Child plan".to_string())]);
+}
+
+/// Gemini round 1 #8: a child's malformed frame loses that frame, never its parent's Turn.
+#[tokio::test]
+async fn a_childs_malformed_frame_never_fails_its_parent_turn() {
+    let f = Fixture::new("child-malformed");
+    let (_controls, mut events, task) = f.start();
+    let mut child_texts = vec![];
+    let outcome = loop {
+        match next(&mut events).await {
+            ProviderEvent::Child { event, .. } => {
+                if let ProviderEvent::ItemUpdated { text, .. } = *event {
+                    child_texts.push(text);
+                }
+            }
+            ProviderEvent::Terminal { outcome } => break outcome,
+            _ => {}
+        }
+    };
+    task.await.unwrap().unwrap();
+    assert!(matches!(outcome, Outcome::Completed), "{outcome:?}");
+    assert_eq!(child_texts, ["A reports."]);
+}
+
 #[tokio::test]
 async fn chosen_modes_are_verified_per_turn() {
     for (runtime, interaction, expected) in [

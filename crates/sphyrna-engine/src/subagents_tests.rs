@@ -1030,8 +1030,10 @@ fn a_background_childs_own_child_joins_its_parents_turn_between_and_after_turns(
         .unwrap();
     for title in ["Between", "During"] {
         assert!(
-            children.iter().any(|(header, _)| header["subagent"]["title"] == title
-                && header["childItemId"] == parent),
+            children
+                .iter()
+                .any(|(header, _)| header["subagent"]["title"] == title
+                    && header["childItemId"] == parent),
             "{title} is a child of the background child, under its Turn: {children:?}"
         );
     }
@@ -1093,7 +1095,10 @@ fn a_background_childs_stream_never_rebuilds_its_settled_turn() {
         engine.ingest_subagent(&session, Some("turn-next"), None, delta(text));
     }
     let storage = engine.subscribe().snapshot.storage.unwrap();
-    assert!(storage.error.is_none(), "the stream faulted the engine: {storage:?}");
+    assert!(
+        storage.error.is_none(),
+        "the stream faulted the engine: {storage:?}"
+    );
     let state = engine.0.state.lock().unwrap();
     assert!(
         state.sessions[&session]

@@ -1119,6 +1119,10 @@ async fn read_turn(
             }
             Incoming::Control(control) => match control {
                 Some(ProviderControl::Interrupt) => {
+                    // A child outlives Stop when it runs in the background; its open request
+                    // is denied now, since clearing it leaves nothing to deny when Stop settles.
+                    deny_child_requests(rt, &pending, &child_requests).await;
+                    child_requests.clear();
                     pending.clear();
                     stopping = true;
                     deadline = Some(Instant::now() + Duration::from_secs(3));
@@ -1259,7 +1263,7 @@ async fn read_turn(
                             continue;
                         }
                         prompt_result::Owner::OtherConversation if stopping => {
-                            deny_child_requests(rt, &pending, &child_requests).await?;
+                            deny_child_requests(rt, &pending, &child_requests).await;
                             return Ok(Some(TurnEnd::closing(Outcome::Interrupted)));
                         }
                         // A launch failure, such as a missing conversation, keeps its own message.
@@ -1279,7 +1283,7 @@ async fn read_turn(
                                     && completed
                                     && prompt_result::confirmed_completion(&frame))))
                     {
-                        deny_child_requests(rt, &pending, &child_requests).await?;
+                        deny_child_requests(rt, &pending, &child_requests).await;
                         return Ok(Some(Outcome::Interrupted.into()));
                     }
                     let outcome = if completed {
@@ -1362,7 +1366,7 @@ async fn read_turn(
                             let _ = events.send(ProviderEvent::RequestExpired { reference });
                         }
                     }
-                    deny_child_requests(rt, &pending, &child_requests).await?;
+                    deny_child_requests(rt, &pending, &child_requests).await;
                     return Ok(Some(TurnEnd {
                         cessation_confirmed: true,
                         outcome,
@@ -1379,9 +1383,16 @@ async fn read_turn(
                             || rt.subagents.request_owner(&frame["request"]).is_some())
                         && let Some(id) = frame["request_id"].as_str()
                     {
-                        rt.write(&request::response(id, child_denial())).await?;
+                        let _ = rt.write(&request::response(id, child_denial())).await;
+                        continue;
                     }
-                    continue;
+                    // A child's own work goes on through Stop's grace period; anything else of
+                    // the Turn being stopped is not shown (Gemini round 2, 2.5).
+                    if !(matches!(kind, "assistant" | "user" | "stream_event")
+                        && rt.subagents.child_of(&frame).is_some())
+                    {
+                        continue;
+                    }
                 }
                 if matches!(kind, "assistant" | "stream_event" | "user")
                     && turn_progress::root(&frame)
@@ -1417,6 +1428,8 @@ async fn read_turn(
                         for reference in seen.drain() {
                             let _ = events.send(ProviderEvent::RequestExpired { reference });
                         }
+                        deny_child_requests(rt, &pending, &child_requests).await;
+                        child_requests.clear();
                         pending.clear();
                         submitted.clear();
                         streams = stream::Streams::default();
@@ -1514,292 +1527,308 @@ async fn read_turn(
                 } else {
                     events
                 };
-                match kind {
-                    "control_request" => {
-                        let id = frame["request_id"]
-                            .as_str()
-                            .filter(|id| !id.is_empty())
-                            .ok_or("Claude request missing id")?
-                            .to_owned();
-                        if !seen.insert(id.clone()) {
-                            return Err("Duplicate Claude request id".into());
-                        }
-                        if is_elicitation {
-                            let approval = if verified {
-                                mcp_approval::normalize(&id, native)
-                            } else {
-                                Err("Claude has not finished verifying this Turn.")
-                            };
-                            match approval {
-                                Ok((request, event)) => {
-                                    pending.insert(id, request);
-                                    let _ = events.send(event);
-                                }
-                                Err(reason) => {
-                                    rt.write(&request::response(&id, json!({"action":"decline"})))
-                                        .await?;
-                                    let _ = events.send(ProviderEvent::ItemUpdated {
-                                        completed: true,
-                                        reference: format!("declined-elicitation:{id}"),
-                                        item_kind: ItemKind::Notice,
-                                        text: format!("MCP request declined. {reason}"),
-                                        work: None,
-                                    });
-                                }
+                // A child's malformed frame loses that frame, never its parent's Turn
+                // (Gemini round 1 #8); the parent's own frames still fail it.
+                let handled: Result<(), String> = async {
+                    match kind {
+                        // A child's request leaves this block, never the loop, so the child's
+                        // events below still go out under that child (Gemini round 2, 2.4).
+                        "control_request" => 'request: {
+                            let id = frame["request_id"]
+                                .as_str()
+                                .filter(|id| !id.is_empty())
+                                .ok_or("Claude request missing id")?
+                                .to_owned();
+                            if !seen.insert(id.clone()) {
+                                return Err("Duplicate Claude request id".into());
                             }
-                            continue;
-                        }
-                        if native["subtype"] != "can_use_tool" {
-                            return Err(format!(
-                                "Unsupported blocking Claude request: {}",
-                                native["subtype"]
-                            ));
-                        }
-                        if let Some(plan) = request::mode_transition(native)? {
-                            if let Some((reference, text)) = plan {
-                                let _ = events.send(ProviderEvent::ItemUpdated {
-                                    completed: true,
-                                    reference,
-                                    item_kind: ItemKind::Plan,
-                                    text,
-                                    work: None,
-                                });
-                            }
-                            rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"behavior":"deny","message":"Mode changes require an explicit selection in the next turn. Stop and wait for the user."}}})).await?;
-                            continue;
-                        }
-                        let (p, event) = request::normalize(&id, native)?;
-                        // A request on a child's frame is already that child's; otherwise its
-                        // `agent_id` may name the child it belongs to.
-                        let event = match child
-                            .is_none()
-                            .then(|| rt.subagents.request_owner(native))
-                            .flatten()
-                        {
-                            Some(owner) => ProviderEvent::Child {
-                                child: owner,
-                                event: Box::new(event),
-                            },
-                            None => event,
-                        };
-                        if child.is_some() || matches!(event, ProviderEvent::Child { .. }) {
-                            child_requests.insert(id.clone());
-                        }
-                        if let Some(tool_id) = p.tool_id() {
-                            tools.entry(tool_id.to_owned()).or_insert_with(|| {
-                                let name = native["tool_name"].as_str().unwrap_or("Tool");
-                                let (title, action) = tool_action::describe(
-                                    name,
-                                    &native["input"],
-                                    &launch.workspace,
-                                );
-                                (title, native["input"].to_string(), action)
-                            });
-                        }
-                        pending.insert(id, p);
-                        let _ = events.send(event);
-                    }
-                    "control_cancel_request" => {
-                        let id = frame["request_id"]
-                            .as_str()
-                            .ok_or("Claude cancellation missing id")?;
-                        if pending.remove(id).is_some() || submitted.remove(id).is_some() {
-                            let _ = events.send(ProviderEvent::RequestCancelled {
-                                reference: id.into(),
-                            });
-                        }
-                    }
-                    "stream_event" => streams.ingest(&frame, events)?,
-                    "assistant" => {
-                        let root = turn_progress::root(&frame);
-                        if root {
-                            limits.assistant(&frame);
-                        }
-                        let content = frame["message"]["content"]
-                            .as_array()
-                            .ok_or("Claude assistant missing content")?;
-                        let references = streams.snapshot_references(&frame)?;
-                        if root && let Some(event) = usage.assistant(&frame["message"]) {
-                            let _ = events.send(event);
-                        }
-                        for (reference, block) in references.into_iter().zip(content) {
-                            if root
-                                && matches!(
-                                    block["type"].as_str(),
-                                    Some("tool_use" | "server_tool_use")
-                                )
-                            {
-                                streams.root_tool_started();
-                            }
-                            match block["type"].as_str() {
-                                Some("text") => {
-                                    let text = block["text"].as_str().unwrap_or("");
-                                    if root {
-                                        streams.finish_root_text(&reference, text);
+                            if is_elicitation {
+                                let approval = if verified {
+                                    mcp_approval::normalize(&id, native)
+                                } else {
+                                    Err("Claude has not finished verifying this Turn.")
+                                };
+                                match approval {
+                                    Ok((request, event)) => {
+                                        if child.is_some() {
+                                            child_requests.insert(id.clone());
+                                        }
+                                        pending.insert(id, request);
+                                        let _ = events.send(event);
                                     }
-                                    let _ = events.send(ProviderEvent::ItemUpdated {
-                                        completed: true,
-                                        reference,
-                                        item_kind: ItemKind::AssistantMessage,
-                                        text: text.into(),
-                                        work: None,
-                                    });
-                                }
-                                Some("thinking") => {
-                                    let text = block["thinking"].as_str().unwrap_or("");
-                                    if !text.is_empty() {
+                                    Err(reason) => {
+                                        rt.write(&request::response(&id, json!({"action":"decline"})))
+                                            .await?;
                                         let _ = events.send(ProviderEvent::ItemUpdated {
                                             completed: true,
-                                            reference,
-                                            item_kind: ItemKind::Reasoning,
-                                            text: text.into(),
+                                            reference: format!("declined-elicitation:{id}"),
+                                            item_kind: ItemKind::Notice,
+                                            text: format!("MCP request declined. {reason}"),
                                             work: None,
                                         });
                                     }
                                 }
-                                Some("tool_use") => {
-                                    let tool_id = block["id"]
-                                        .as_str()
-                                        .ok_or("Claude tool missing id")?
-                                        .to_owned();
-                                    let name = block["name"]
-                                        .as_str()
-                                        .ok_or("Claude tool missing name")?
-                                        .to_owned();
-                                    if let Some(event) = rt.subagents.launch(
-                                        &tool_id,
-                                        &name,
-                                        &block["input"],
-                                        child.clone(),
-                                    ) {
-                                        let _ = root_events.send(event);
-                                        continue;
-                                    }
-                                    if root
-                                        && let Some(event) =
-                                            tasks.start(&tool_id, &name, &block["input"])
-                                    {
-                                        let _ = events.send(event);
-                                    }
-                                    let text = block["input"].to_string();
-                                    let (title, action) = tool_action::describe(
-                                        &name,
-                                        &block["input"],
-                                        &launch.workspace,
-                                    );
-                                    tools.insert(
-                                        tool_id.clone(),
-                                        (title.clone(), text.clone(), action.clone()),
-                                    );
+                                break 'request;
+                            }
+                            if native["subtype"] != "can_use_tool" {
+                                return Err(format!(
+                                    "Unsupported blocking Claude request: {}",
+                                    native["subtype"]
+                                ));
+                            }
+                            if let Some(plan) = request::mode_transition(native)? {
+                                if let Some((reference, text)) = plan {
                                     let _ = events.send(ProviderEvent::ItemUpdated {
-                                        completed: false,
-                                        reference: tool_id,
-                                        item_kind: ItemKind::Tool,
-                                        text: text.clone(),
-                                        work: Some(WorkItem {
-                                            title,
-                                            status: WorkStatus::Running,
-                                            output: String::new(),
-                                            output_dropped_bytes: 0,
-                                            action,
-                                            changes: vec![],
-                                        }),
+                                        completed: true,
+                                        reference,
+                                        item_kind: ItemKind::Plan,
+                                        text,
+                                        work: None,
                                     });
                                 }
-                                _ => {}
+                                rt.write(&json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"behavior":"deny","message":"Mode changes require an explicit selection in the next turn. Stop and wait for the user."}}})).await?;
+                                break 'request;
+                            }
+                            let (p, event) = request::normalize(&id, native)?;
+                            // A request on a child's frame is already that child's; otherwise its
+                            // `agent_id` may name the child it belongs to.
+                            let event = match child
+                                .is_none()
+                                .then(|| rt.subagents.request_owner(native))
+                                .flatten()
+                            {
+                                Some(owner) => ProviderEvent::Child {
+                                    child: owner,
+                                    event: Box::new(event),
+                                },
+                                None => event,
+                            };
+                            if child.is_some() || matches!(event, ProviderEvent::Child { .. }) {
+                                child_requests.insert(id.clone());
+                            }
+                            if let Some(tool_id) = p.tool_id() {
+                                tools.entry(tool_id.to_owned()).or_insert_with(|| {
+                                    let name = native["tool_name"].as_str().unwrap_or("Tool");
+                                    let (title, action) = tool_action::describe(
+                                        name,
+                                        &native["input"],
+                                        &launch.workspace,
+                                    );
+                                    (title, native["input"].to_string(), action)
+                                });
+                            }
+                            pending.insert(id, p);
+                            let _ = events.send(event);
+                        }
+                        "control_cancel_request" => {
+                            let id = frame["request_id"]
+                                .as_str()
+                                .ok_or("Claude cancellation missing id")?;
+                            if pending.remove(id).is_some() || submitted.remove(id).is_some() {
+                                let _ = events.send(ProviderEvent::RequestCancelled {
+                                    reference: id.into(),
+                                });
                             }
                         }
-                    }
-                    "user" => {
-                        if let Some(blocks) = frame["message"]["content"].as_array() {
-                            let structured = if blocks
-                                .iter()
-                                .filter(|block| block["type"] == "tool_result")
-                                .count()
-                                == 1
-                            {
-                                frame
-                                    .get("tool_use_result")
-                                    .filter(|value| !value.is_null())
-                            } else {
-                                None
-                            };
-                            for block in blocks {
-                                if block["type"] == "tool_result" {
-                                    let id = block["tool_use_id"]
-                                        .as_str()
-                                        .ok_or("Claude tool result missing id")?;
-                                    let mut denied = false;
-                                    submitted.retain(|request_id, response| {
-                                        if response.tool_id.as_deref() != Some(id) {
-                                            return true;
+                        "stream_event" => streams.ingest(&frame, events)?,
+                        "assistant" => {
+                            let root = turn_progress::root(&frame);
+                            if root {
+                                limits.assistant(&frame);
+                            }
+                            let content = frame["message"]["content"]
+                                .as_array()
+                                .ok_or("Claude assistant missing content")?;
+                            let references = streams.snapshot_references(&frame)?;
+                            if root && let Some(event) = usage.assistant(&frame["message"]) {
+                                let _ = events.send(event);
+                            }
+                            for (reference, block) in references.into_iter().zip(content) {
+                                if root
+                                    && matches!(
+                                        block["type"].as_str(),
+                                        Some("tool_use" | "server_tool_use")
+                                    )
+                                {
+                                    streams.root_tool_started();
+                                }
+                                match block["type"].as_str() {
+                                    Some("text") => {
+                                        let text = block["text"].as_str().unwrap_or("");
+                                        if root {
+                                            streams.finish_root_text(&reference, text);
                                         }
-                                        denied |= response.denied;
-                                        let _ = events.send(ProviderEvent::RequestResolved {
-                                            reference: request_id.clone(),
-                                        });
-                                        false
-                                    });
-                                    if let Some(settled) = rt.subagents.launch_result(
-                                        id,
-                                        block["is_error"] == true || denied,
-                                        &block["content"],
-                                    ) {
-                                        if let Some(event) = settled {
-                                            let _ = root_events.send(event);
-                                        }
-                                        continue;
-                                    }
-                                    if turn_progress::root(&frame)
-                                        && let Some(event) = tasks.result(
-                                            id,
-                                            block["is_error"] != true && !denied,
-                                            &block["content"],
-                                            structured,
-                                        )
-                                    {
-                                        let _ = events.send(event);
-                                    }
-                                    {
-                                        let fallback =
-                                            ("Tool result".to_string(), String::new(), None);
-                                        let (name, text, action) =
-                                            tools.get(id).unwrap_or(&fallback);
-                                        let output = match &block["content"] {
-                                            Value::String(s) => s.clone(),
-                                            v => v.to_string(),
-                                        };
-                                        let status = match (block["is_error"] == true, denied) {
-                                            (true, true) => WorkStatus::Declined,
-                                            (true, false) => WorkStatus::Failed,
-                                            (false, _) => WorkStatus::Succeeded,
-                                        };
                                         let _ = events.send(ProviderEvent::ItemUpdated {
                                             completed: true,
-                                            reference: id.into(),
+                                            reference,
+                                            item_kind: ItemKind::AssistantMessage,
+                                            text: text.into(),
+                                            work: None,
+                                        });
+                                    }
+                                    Some("thinking") => {
+                                        let text = block["thinking"].as_str().unwrap_or("");
+                                        if !text.is_empty() {
+                                            let _ = events.send(ProviderEvent::ItemUpdated {
+                                                completed: true,
+                                                reference,
+                                                item_kind: ItemKind::Reasoning,
+                                                text: text.into(),
+                                                work: None,
+                                            });
+                                        }
+                                    }
+                                    Some("tool_use") => {
+                                        let tool_id = block["id"]
+                                            .as_str()
+                                            .ok_or("Claude tool missing id")?
+                                            .to_owned();
+                                        let name = block["name"]
+                                            .as_str()
+                                            .ok_or("Claude tool missing name")?
+                                            .to_owned();
+                                        if let Some(event) = rt.subagents.launch(
+                                            &tool_id,
+                                            &name,
+                                            &block["input"],
+                                            child.clone(),
+                                        ) {
+                                            let _ = root_events.send(event);
+                                            continue;
+                                        }
+                                        if root
+                                            && let Some(event) =
+                                                tasks.start(&tool_id, &name, &block["input"])
+                                        {
+                                            let _ = events.send(event);
+                                        }
+                                        let text = block["input"].to_string();
+                                        let (title, action) = tool_action::describe(
+                                            &name,
+                                            &block["input"],
+                                            &launch.workspace,
+                                        );
+                                        tools.insert(
+                                            tool_id.clone(),
+                                            (title.clone(), text.clone(), action.clone()),
+                                        );
+                                        let _ = events.send(ProviderEvent::ItemUpdated {
+                                            completed: false,
+                                            reference: tool_id,
                                             item_kind: ItemKind::Tool,
                                             text: text.clone(),
                                             work: Some(WorkItem {
-                                                title: name.clone(),
-                                                status,
-                                                output,
+                                                title,
+                                                status: WorkStatus::Running,
+                                                output: String::new(),
                                                 output_dropped_bytes: 0,
-                                                action: tool_action::completed_action(
-                                                    name,
-                                                    action.clone(),
-                                                    structured.filter(|_| {
-                                                        status == WorkStatus::Succeeded && !denied
-                                                    }),
-                                                ),
+                                                action,
                                                 changes: vec![],
                                             }),
                                         });
                                     }
+                                    _ => {}
                                 }
                             }
                         }
+                        "user" => {
+                            if let Some(blocks) = frame["message"]["content"].as_array() {
+                                let structured = if blocks
+                                    .iter()
+                                    .filter(|block| block["type"] == "tool_result")
+                                    .count()
+                                    == 1
+                                {
+                                    frame
+                                        .get("tool_use_result")
+                                        .filter(|value| !value.is_null())
+                                } else {
+                                    None
+                                };
+                                for block in blocks {
+                                    if block["type"] == "tool_result" {
+                                        let id = block["tool_use_id"]
+                                            .as_str()
+                                            .ok_or("Claude tool result missing id")?;
+                                        let mut denied = false;
+                                        submitted.retain(|request_id, response| {
+                                            if response.tool_id.as_deref() != Some(id) {
+                                                return true;
+                                            }
+                                            denied |= response.denied;
+                                            let _ = events.send(ProviderEvent::RequestResolved {
+                                                reference: request_id.clone(),
+                                            });
+                                            false
+                                        });
+                                        if let Some(settled) = rt.subagents.launch_result(
+                                            id,
+                                            block["is_error"] == true || denied,
+                                            &block["content"],
+                                        ) {
+                                            if let Some(event) = settled {
+                                                let _ = root_events.send(event);
+                                            }
+                                            continue;
+                                        }
+                                        if turn_progress::root(&frame)
+                                            && let Some(event) = tasks.result(
+                                                id,
+                                                block["is_error"] != true && !denied,
+                                                &block["content"],
+                                                structured,
+                                            )
+                                        {
+                                            let _ = events.send(event);
+                                        }
+                                        {
+                                            let fallback =
+                                                ("Tool result".to_string(), String::new(), None);
+                                            let (name, text, action) =
+                                                tools.get(id).unwrap_or(&fallback);
+                                            let output = match &block["content"] {
+                                                Value::String(s) => s.clone(),
+                                                v => v.to_string(),
+                                            };
+                                            let status = match (block["is_error"] == true, denied) {
+                                                (true, true) => WorkStatus::Declined,
+                                                (true, false) => WorkStatus::Failed,
+                                                (false, _) => WorkStatus::Succeeded,
+                                            };
+                                            let _ = events.send(ProviderEvent::ItemUpdated {
+                                                completed: true,
+                                                reference: id.into(),
+                                                item_kind: ItemKind::Tool,
+                                                text: text.clone(),
+                                                work: Some(WorkItem {
+                                                    title: name.clone(),
+                                                    status,
+                                                    output,
+                                                    output_dropped_bytes: 0,
+                                                    action: tool_action::completed_action(
+                                                        name,
+                                                        action.clone(),
+                                                        structured.filter(|_| {
+                                                            status == WorkStatus::Succeeded && !denied
+                                                        }),
+                                                    ),
+                                                    changes: vec![],
+                                                }),
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
+                    Ok(())
+                }
+                .await;
+                if let Err(error) = handled
+                    && child.is_none()
+                {
+                    return Err(error);
                 }
                 if let Some(child) = child {
                     while let Ok(event) = child_reader.try_recv() {
@@ -1818,16 +1847,23 @@ fn child_denial() -> Value {
     json!({"behavior":"deny","message":"The parent Turn ended before this request was answered."})
 }
 
-/// Deny the child requests this Turn still holds open (GEN-68).
+/// Deny the child requests this Turn still holds open (GEN-68). A denial that cannot be
+/// written finds Claude gone, and its children with it; the Turn's own outcome stands.
 async fn deny_child_requests(
     rt: &mut runtime::Runtime,
     pending: &request::Requests,
     children: &HashSet<String>,
-) -> Result<(), String> {
-    for id in children.iter().filter(|id| pending.contains_key(*id)) {
-        rt.write(&request::response(id, child_denial())).await?;
+) {
+    for (id, request) in children
+        .iter()
+        .filter_map(|id| pending.get(id).map(|request| (id, request)))
+    {
+        let answer = match request {
+            request::Pending::McpApproval { .. } => json!({"action":"decline"}),
+            _ => child_denial(),
+        };
+        let _ = rt.write(&request::response(id, answer)).await;
     }
-    Ok(())
 }
 
 /// Wall-clock milliseconds, for a reset a result words as a delay (GEN-72).
