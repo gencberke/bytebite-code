@@ -122,6 +122,18 @@ the card and the latest Turn's context in the Session details compare with
 `session-timeline/reported-progress` at `1a6e6713`. The owner accepted these
 native pairs on 2026-12-05 ([GEN-290](https://linear.app/gencberke/issue/GEN-290)).
 
+**Usage limit (2026-12-06).** A Turn the provider stopped at a usage limit
+shows a warning notice in place of its failure notice, the Session row and
+card show the Usage glyph in the warning tone, and Settings → General adds
+"Resume after usage limits". None has an approved reference; all are pending
+owner review on [GEN-72](https://linear.app/gencberke/issue/GEN-72). The app
+compares with `session-timeline/limit-notice:noticeVariantA` (wired),
+variant 1 of `session-list/session-state-icon:limitedVariants`, and
+`settings/application-settings:resumeAfterLimits`. The pending alternatives
+`trayVariantB` (a tray on the composer, where T3 Code places it),
+`lineVariantC` (one faint line) and icon variants 2 and 3 are fixtures only.
+No independent design review has run yet.
+
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window
 (`app-shell/close-window-dialog:confirmation`), built from the dialog recipe.

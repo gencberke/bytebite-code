@@ -141,7 +141,8 @@ Checks never start a Turn, write a transcript or start a login.
 | Running or Waiting | Stop | Stopping | `session/cancel` sent. Each pending approval is answered `cancelled` and each pending form `cancel` |
 | Stopping | Prompt result `cancelled` | Ready | Turn settles Interrupted |
 | Stopping | 10 seconds pass without the result | Closing | Settle Interrupted, then end the process tree |
-| Running | Prompt result `end_turn`, `max_tokens`, `max_turn_requests` or `refusal` | Ready | The Turn completes, as in T3 Code, and usage is published. A reason other than `end_turn` adds a notice naming it |
+| Running | Prompt result `end_turn`, `max_tokens` or `max_turn_requests` | Ready | The Turn completes, as in T3 Code, and usage is published. A reason other than `end_turn` adds a notice naming it |
+| Running | Prompt result `refusal` | Ready | The agent's exhausted quota: the Turn fails as a limit failure with "You have reached your Antigravity quota for this period." and no reset, as T3 Code maps it ([limit recovery](limit-recovery.md#provider-detection), GEN-72) |
 | Running | Prompt answered with an error | Ready | The Turn fails with the agent's message |
 | Running | Protocol failure or process exit without a prompt result | Closing | Turn fails with the reason; Requests expire |
 | Closing | Owned process tree gone | Gone | Owned-runtime record removed |

@@ -27,6 +27,8 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Queued message | A message sent while a Turn works, kept in the Session's durable queue with its captured model, effort and work modes, and started as the next Turn in order. It can be edited or deleted until it starts. The queue tray above the composer shows the queue. | [Queued messages](specs/queued-messages-draft.md). T3 Code: queued runs. |
 | Paused queue | A queue holding its waiting messages after Stop, a failure or a restart until the user chooses Resume; the Session shows Queue paused. Also called a held queue. | [D-51](decisions.md#d-51-queued-work-pauses-on-stop-and-recovery). |
 | Steer | Send guidance into the working Turn instead of waiting for it to settle, where the provider supports it. | [Steer an active Turn](specs/session-continuation.md#steer-an-active-turn). |
+| Limited Session | A Session whose latest Turn the provider stopped because the account's usage allowance ran out (a limit failure). Its notice shows the reported reset and Resume. | [Limit recovery](specs/limit-recovery.md) (GEN-72). T3 Code: limited thread. |
+| Resume at reset | Arm a Limited Session to continue once, by itself, at the reset the provider reported. Cancel clears it; the setting Resume after usage limits arms every new limit. | [Limit recovery](specs/limit-recovery.md). T3 Code: auto-resume. |
 | Request        | Something the agent is waiting on from the user: an approval or a question. It is pending, resolved, expired or cancelled. | T3 Code: RuntimeRequest.                                             |
 
 ## Shell

@@ -133,6 +133,14 @@ it. Removal immediately clears the row, keeps the Session readable and leaves
 its composer with the reason it cannot continue. The add, validation failure,
 bound edit and removal dialogs have pending light and dark comparisons.
 
+`pnpm test:native --ui-parity --case limit-recovery` has the scripted Codex
+peer stop the first Turn at its usage limit with a reset 20 seconds ahead
+([limit recovery](specs/limit-recovery.md), GEN-72). It checks the notice and
+the Limited row, chooses Resume at reset and waits for the one automatic
+continuation with the fixed prompt, then has a second Turn hit the limit and
+continues it with Resume. It captures the notice, the armed notice and the
+continued Session.
+
 `pnpm test:native --built --ui-parity --case restart-continuation` interrupts
 scripted Codex work with actual app loss. It proves the manual offer, arming and
 disarming with the stored General preference, Cancel through the former

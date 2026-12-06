@@ -166,6 +166,13 @@ or enforce that restriction on arbitrary values.
   reads as `"queue"`. The window reads it; the engine does not apply it.
   Settings → General autosaves it like the other General settings. No secrets.
 
+- `general.autoResumeLimited` ([GEN-72](https://linear.app/gencberke/issue/GEN-72)):
+  whether each new eligible limit failure is armed to resume once at its
+  reported reset ([limit recovery](limit-recovery.md)). Only a saved `true`
+  turns it on. The engine reads it as each limited Turn settles; turning it
+  off keeps existing arms. Settings → General autosaves it as "Resume after
+  usage limits" like the other General settings. No secrets.
+
 - `general.keepRunning` ([GEN-76](https://linear.app/gencberke/issue/GEN-76)):
   whether work keeps running when the last window closes
   ([window close and Quit](window-close-and-quit.md)). Only a saved `false`

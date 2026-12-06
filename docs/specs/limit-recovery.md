@@ -1,6 +1,6 @@
 # Resume after a provider usage limit
 
-Status: draft
+Status: draft; built with the recommendations under Open questions, owner review pending
 
 Sources: [GEN-72](https://linear.app/gencberke/issue/GEN-72), inventory row O16,
 [D-50](../decisions.md#d-50-t3-code-is-the-default-for-unspecified-behavior) and
@@ -42,7 +42,7 @@ credits are not part of it.
 | Entity | Identity and fields |
 | --- | --- |
 | Turn limit | On a Turn that failed with a limit failure only: `resetsAtMs`, the provider's reset instant in epoch milliseconds, when it reported a usable one. Saved with the Turn. It never changes after settlement. |
-| Session limit | On the Session summary while its latest Turn has a limit failure: `turnId`, `resetsAtMs` as on the Turn, `autoResumeAt` while armed (equal to the reset), and `obstacle`, the reason the last automatic attempt was refused. Saved with the Session and published with every change. |
+| Session limit | On the Session summary while its latest Turn has a limit failure: `turnId`, `resetsAtMs` as on the Turn, `autoResumeAtMs` while armed (equal to the reset), and `obstacle`, the reason the last automatic attempt was refused. Saved with the Session and published with every change. |
 | Recovery identity | The Session, the limited Turn and its reset instant. An arm and a claim belong to one identity. |
 | Limit continuation provenance | On the continuation Turn: the limited Turn's id and whether the start was automatic. Saved with the Turn. |
 | Setting | `general.autoResumeLimited`, a boolean saved with the other settings, default off. On, it arms each new eligible limit failure. |
@@ -149,16 +149,19 @@ the reset reached and the current run's timer.
 ## Display
 
 - The limited Turn shows a notice where its failure notice would be, titled
-  "Usage limit reached". The body gives the reset as local time with the zone
-  name, and the date when not today; "Reset time unknown" when there is none.
-  The provider's message is behind Details.
+  "Usage limit reached". The body gives the reset in local time without a zone,
+  as the app shows other times: the time alone today, else the short date and
+  time, with the year when not this year. It reads "Resets at" before the reset,
+  "Reset at" after it, and "Reset time unknown." when there is none. The
+  provider's message is behind Details. An earlier limited Turn keeps the
+  notice without actions.
 - Actions: Resume; Resume at reset when arming is possible. While armed the
   notice reads "Resumes at" the reset time and offers Resume now and Cancel.
   An obstacle is shown in the notice.
 - A continuation Turn started automatically says so in its opening.
-- The Session row shows a Limited state, "Usage limit reached", in a warning
-  tone, and "Resumes at" the time while armed. In Activity a limited Session
-  is in Needs you whether read or not, ranked with failures.
+- The Session row shows a Limited state, "Usage limit reached", as the Usage
+  glyph in a warning tone, armed or not. In Activity a limited Session is in
+  Needs you whether read or not, ranked with failures.
 - The held queue shows the reason "Usage limit reached".
 - Settings → General has the switch "Resume after usage limits": "Continue a
   Session once when its usage limit resets. You can cancel it in each
@@ -232,6 +235,8 @@ at reset, the automatic continuation and the Limited row, light and dark.
   question 4.
 
 ## Open questions
+
+Each is built as recommended overnight; owner review pending (GEN-72).
 
 1. **Codex reset from the account snapshot.** O16's Keep text says automatic
    resume uses a reset "only when the provider's limit error reports one". The
