@@ -745,8 +745,9 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.gate('continue')
     const delivered = await until(async () => {
       const record = await notificationRecord(app)
-      return record.delivered.length > 0 && record
-    }, 'a notification is recorded for the completed Turn')
+      // The sink writes the delivery and then the badge.
+      return record.delivered.length > 0 && record.badge === 1 && record
+    }, 'a notification and the Dock badge are recorded for the completed Turn')
     const [control] = await app.browser.execute(
       async (sessionId) => [await window.__TAURI_INTERNALS__.invoke('read_session_control', { sessionId })],
       session
@@ -762,9 +763,8 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     assert.equal(reopen.requested.dock, true, 'the Dock tile was clicked')
     const forward = await until(async () => {
       const record = await notificationRecord(app)
-      return record.shown.length === 0 && record
-    }, 'coming to the foreground removes the shown notification')
-    assert.equal(forward.badge, 0, 'and clears the Dock badge')
+      return record.shown.length === 0 && record.badge === 0 && record
+    }, 'coming to the foreground removes the shown notification and clears the Dock badge')
     assert.equal(forward.delivered.length, 1, 'one delivery for the one completed Turn')
     app.result.afterForeground = forward
     app.result.assertions.push(
@@ -788,14 +788,19 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
     await app.gate('paging-approval')
     const delivered = await until(async () => {
       const record = await notificationRecord(app)
-      return record.delivered.length > 0 && record
-    }, 'a notification is recorded for the approval')
+      return record.delivered.length > 0 && record.badge === 1 && record
+    }, 'a notification and the Dock badge are recorded for the approval')
     assert.deepEqual(
       delivered.delivered.map(({ sessionId, kind, title }) => ({ sessionId, kind, title })),
       [{ sessionId: session, kind: 'approval', title: 'Approval needed' }]
     )
+    const [summary] = await app.browser.execute(
+      async (sessionId) => [(await window.__TAURI_INTERNALS__.invoke('read_session_control', { sessionId })).summary],
+      session
+    )
+    assert.equal(delivered.delivered[0].body, summary.title, 'the Session title')
+    assert.ok(summary.title, 'the Session has a title')
     assert.doesNotMatch(delivered.delivered[0].body, /deploy staging/, 'never the tool input')
-    assert.equal(delivered.badge, 1)
     app.result.whileClosed = delivered
     await app.browser.execute(
       (sessionId) => window.__TAURI_INTERNALS__.invoke('click_notification', { sessionId }),
@@ -811,9 +816,10 @@ export async function runCodexAcceptance({ service, binary, run, only }) {
       'the click opens the Session'
     )
     await app.browser.$('[aria-label="Approval request"]').waitForExist({ timeout: 15000 })
-    const cleared = await notificationRecord(app)
-    assert.deepEqual(cleared.shown, [], 'the clicked notification is removed')
-    assert.equal(cleared.badge, 0)
+    const cleared = await until(async () => {
+      const record = await notificationRecord(app)
+      return record.shown.length === 0 && record.badge === 0 && record
+    }, 'the clicked notification is removed and the Dock badge cleared')
     assert.equal(await app.state(), 'working', 'clicking answers nothing')
     app.result.afterClick = { record: cleared, window: await hostWindow(app.control) }
     await app.capture('clicked')
