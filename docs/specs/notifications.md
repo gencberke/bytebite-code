@@ -1,42 +1,68 @@
 # Native Session notifications
 
-Status: draft
+Status: agreed (no open questions; behavior from T3 Code under D-50)
 
-Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/web/src/components/ThreadNotificationCoordinator.logic.ts`, `apps/web/src/components/ThreadNotificationCoordinator.tsx`, `apps/web/src/components/settings/NotificationSettings.tsx`, `packages/contracts/src/settings.ts`.
+Upstream reference (read-only): T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`, `apps/web/src/components/ThreadNotificationCoordinator.logic.ts`, `apps/web/src/components/ThreadNotificationCoordinator.tsx`, `apps/web/src/threadNotifications.ts`, `apps/web/src/components/settings/NotificationSettings.tsx`, `packages/contracts/src/settings.ts`.
 
 ## Purpose
 
-GEN-77 / GEN-41 (R6) alerts the user when background work finishes or needs a reply. Existing Session settlement and Request events supply the triggers. The Notifications Settings fixture has master, Work completes and Input is needed switches. Native authorization, presentation and activation require host wiring.
+[GEN-41](https://linear.app/gencberke/issue/GEN-41) (R6) tells the user, while ByteBite Code is in the background, that a Session's work completed or failed or that it waits for an answer. Clicking the notification brings the app forward on that Session. The behavior follows T3 Code (D-50); the controls follow the approved Notifications page of Settings, which has a master switch and the Work completes and Input is needed switches.
 
 ## Entities
 
-Preferences are master (initially off) and two category switches (initially enabled). OS permission is independently undetermined, authorized, denied or unavailable. A delivery key identifies a Session and completed Turn or blocking Request.
+- **Preferences:** `enabled` (initially off), `workCompletes` (initially on) and `inputNeeded` (initially on). They are saved with the other desktop preferences ([settings storage](settings-storage.md)). The category switches keep their values while the master is off.
+- **System permission:** not determined, authorized, denied or unavailable. It belongs to macOS and is read again when the app returns to the foreground.
+- **Notification kinds:** completion, failure, usage limit, approval and question. Completion, failure and usage limit belong to Work completes. Approval and question belong to Input is needed.
+- **Attention key:** the Session, its latest Turn and the kind. One key notifies at most once.
+- **Completion mark:** per Session, the settle time of the newest Turn already notified or deliberately skipped.
+- **Shown notification:** at most one per Session. It is tagged by Session, so a newer one replaces the older one.
 
 ## States and transitions
 
 | Current state | Trigger | Result |
 | --- | --- | --- |
-| Master off | Enable | Check system permission. Ask once if undetermined. Enable delivery only when authorized. |
-| Enabled and app inactive, minimized or hidden | Turn settles successfully and Session becomes idle, or new pending approval/question appears | If its category is on, deliver once with Session title and reason. |
-| Enabled and app foreground | Same event | Consume the transition silently. Moving to background later never replays it. |
-| Delivered | Activate notification | Reopen or focus the app and navigate by Session ID. Show current Request state even if already resolved. |
-| Any | Master off, permission withdrawn, or authorization dismissed | Stop delivery. Keep category preferences and disable their controls while master is off. |
+| Master off | User turns it on | Read the system permission. If not determined, ask macOS once. Save `enabled` only when authorized. Denied or unavailable leaves the switch off and shows how to allow notifications in System Settings. |
+| Master on | User turns it off | Stop delivery and remove shown notifications and the Dock badge. The category switches show their saved values, disabled. |
+| Master on, app in background | A Session's latest Turn completes and the Session becomes idle | If Work completes is on and the completion mark is older, deliver "Session completed" with the Session title and update the mark. |
+| Master on, app in background | The latest Turn fails, or stops on a usage limit ([limit recovery](limit-recovery.md)) | If Work completes is on, deliver "Session failed" or "Usage limit reached" once for that attention key. |
+| Master on, app in background | A new approval or question waits in a Session | If Input is needed is on, deliver "Approval needed" or "Input needed" once for that attention key. |
+| Master on, app in foreground | Any of the events above | Deliver nothing and update the completion mark, so the event is not replayed later. In-app toasts are not part of R6. |
+| Notification shown | User clicks it | Reveal the window, reopening it if it was closed under the continue policy, focus it and open that Session. Show the Session's current state even if the request was already answered. Clicking never answers anything. |
+| Notifications shown | App comes to the foreground | Remove every shown notification and clear the Dock badge. |
+| Master on | macOS permission is withdrawn | Deliver nothing. When the app returns to the foreground it reads the permission again and the page shows that notifications are not allowed. |
+
+The app is in the background when its window is hidden, minimized or closed under the continue policy ([window close](window-close-and-quit.md)), or another app is in front. The Dock badge counts the notifications currently shown.
 
 ## Commands and events
 
-Set notification preferences(master, completion, input), read/request permission, deliver(event key, category, Session ID), activate(Session ID). The host observes committed events while the window is closed under the continue policy. A repeated delivery key replaces or suppresses the earlier notification.
+- Read and save notification preferences.
+- Read the system permission and request it.
+- Deliver a notification with its Session, kind, title and body.
+- Remove one Session's notification, or all of them, and set the Dock badge count.
+- A host event reports a clicked notification with its Session; another reports that the app came to the foreground.
+
+Observation uses the committed Session snapshot and event stream the UI already reads. It keeps running while the window is hidden or closed under the continue policy.
 
 ## Invariants
 
-A startup baseline, archive, failed or stopped Turn, and silent maintenance completion cannot generate a completion notification. Repeated Request snapshots cannot notify twice. Notification activation never answers a Request. No prompt or tool payload is needed on the lock screen.
+- The first observation of a Session after startup or reconnect never notifies. An event already handled before a restart is not delivered again.
+- A Turn stopped by the user and a silent maintenance Turn never notify completion. A failed Turn notifies failure, not completion.
+- An archived Session never notifies, and archiving removes its shown notification.
+- Repeated snapshots with the same attention key notify once. A new approval or question in the same Turn has a new key.
+- With the master off, a category off, or permission not authorized, nothing is delivered.
+- A notification shows the Session title and a fixed kind title, never prompt text, tool input or file content.
+- A Session that a delegating parent shows in its own chat does not notify for itself; the parent's state covers it.
 
 ## Failure modes
 
-Permission refusal explains how to enable notifications in macOS settings. Refresh status on return. Native delivery failure leaves the Session event and its unread state intact. Activation for a deleted Session opens a valid app view with an explanation.
+- Permission denied: the page says that notifications are off for ByteBite Code in macOS and how to allow them in System Settings › Notifications. The master switch stays off.
+- Permission unavailable, for example an unsigned development build: the page says notifications are unavailable in this build.
+- A failed delivery changes nothing else: the Session event and its sidebar state stay as they are.
+- A click for a deleted or archived Session opens the app on New session and says that the Session no longer exists.
 
 ## Differences from the reference
 
-T3 includes additional attention kinds, sounds and in-app toasts. R6 and GEN-41 cover native background completion and input, including a blocking question. Delivery while the host has quit is outside the process lifetime.
+T3 Code offers a notification mode with sound, a separate in-app toast switch and a guest-request kind. R6 covers native notifications only, so sound, toasts and guest requests are out. T3 Code's single mode control is shown as the approved master and two category switches. T3 Code notifies only while its window exists; ByteBite Code also notifies while the window is closed under the continue policy, because work continues then. Nothing is delivered after Quit.
 
 ## Open questions
 
