@@ -47,7 +47,8 @@ pub(super) enum LaunchCheckout {
         base: String,
         base_commit: String,
         prefix_is_branch: bool,
-        /// Name tokens whose branch Git does not have.
+        /// Name tokens whose branch Git does not have and whose folder is
+        /// absent.
         free_tokens: Vec<String>,
     },
 }
@@ -56,6 +57,7 @@ pub(super) enum LaunchCheckout {
 pub(super) fn resolve_launch(
     folder: &Path,
     choice: &WorkspaceChoice,
+    worktree_root: Option<&Path>,
 ) -> Result<Option<LaunchCheckout>, String> {
     match choice {
         WorkspaceChoice::Checkout => Ok(None),
@@ -87,13 +89,19 @@ pub(super) fn resolve_launch(
             let repository = worktrees::locate(folder)?;
             let base_commit = worktrees::resolve_base(&repository, base)?;
             // One listing of the names a new branch could collide with, not a
-            // Git call per candidate.
+            // Git call per candidate; a folder left on disk is skipped here
+            // too, so the lock never waits on the disk.
             let taken = worktrees::worktree_branch_names(&repository.common_dir)?;
             let prefix_is_branch = taken.contains(worktrees::WORKTREE_BRANCH_PREFIX);
             let free_tokens = (0..8)
                 .map(|_| id().replace('-', "").chars().take(8).collect::<String>())
                 .filter(|token| {
-                    !taken.contains(&worktrees::worktree_branch_name(token, prefix_is_branch))
+                    let branch = worktrees::worktree_branch_name(token, prefix_is_branch);
+                    !taken.contains(&branch)
+                        && worktree_root.is_none_or(|root| {
+                            let folder = worktrees::worktree_folder(root, &repository, &branch);
+                            std::fs::symlink_metadata(folder).is_err()
+                        })
                 })
                 .collect();
             Ok(Some(LaunchCheckout::New {
@@ -378,7 +386,8 @@ impl Engine {
                     })
                 })
         };
-        // Tokens whose branch Git did not have; a folder left on disk is skipped too.
+        // Tokens free in Git and on disk when read; a folder that appeared
+        // since makes `create_worktree` refuse before Git runs.
         let (branch, folder) = free_tokens
             .iter()
             .map(|token| {
@@ -386,9 +395,7 @@ impl Engine {
                 let folder = worktrees::worktree_folder(root, &repository, &branch);
                 (branch, folder)
             })
-            .find(|(branch, folder)| {
-                !taken(branch, folder) && std::fs::symlink_metadata(folder).is_err()
-            })
+            .find(|(branch, folder)| !taken(branch, folder))
             .ok_or("Could not find a free name for the worktree. Try again.")?;
         let binding = SessionWorktree {
             name: folder_name(&folder),

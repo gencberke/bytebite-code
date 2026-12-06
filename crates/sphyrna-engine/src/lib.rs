@@ -1864,7 +1864,12 @@ impl Engine {
             if attempt == FOLDER_READ_ATTEMPTS {
                 break;
             }
-            reads = folder_reads::FolderReads::read(request, &managed_workspace, carried.as_ref());
+            reads = folder_reads::FolderReads::read(
+                request,
+                &managed_workspace,
+                self.0.worktree_root.as_deref(),
+                carried.as_ref(),
+            );
         }
         Self::refused(command.id().into(), folder_reads::FOLDERS_CHANGED)
     }

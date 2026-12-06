@@ -97,6 +97,7 @@ impl FolderReads {
     pub(super) fn read(
         request: FolderRequest,
         managed: &Option<ManagedWorkspace>,
+        worktree_root: Option<&Path>,
         carried: Option<&ResolvedLaunch>,
     ) -> Self {
         let FolderRequest { query, adapter } = request;
@@ -135,8 +136,9 @@ impl FolderReads {
                     }
                     _ => None,
                 });
-            reads.launch =
-                Some(carried.unwrap_or_else(|| session_worktrees::resolve_launch(folder, choice)));
+            reads.launch = Some(carried.unwrap_or_else(|| {
+                session_worktrees::resolve_launch(folder, choice, worktree_root)
+            }));
         }
         reads.query = Some(query);
         reads
