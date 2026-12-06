@@ -64,8 +64,10 @@ Use the affected revision and its issue when comparing a changed surface.
   each visible part has pending design variants. Their issues hold the review
   state, checks and gaps. Step 3, the slash menu
   ([GEN-75](https://linear.app/gencberke/issue/GEN-75)), has a rewritten spec
-  and paused build work in its own worktree. The other M2 specs are still
-  drafts in the [spec index](specs/README.md), revised when their issue starts.
+  and findings only on branch `gen-75-slash-menu` (worktree
+  `../sphyrna-gen-75`), not yet on `main`, with paused, uncommitted build work
+  there. The other M2 specs are still drafts in the
+  [spec index](specs/README.md), revised when their issue starts.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.
   [GEN-55](https://linear.app/gencberke/issue/GEN-55) indexes earlier structural work.
