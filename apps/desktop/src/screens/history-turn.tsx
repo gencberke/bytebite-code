@@ -110,7 +110,6 @@ export function HistoryTurn({
             ) : turn.origin === 'provider' && turn.backgroundTaskId ? (
               // A child's end that woke the agent names the child, never a background task (GEN-308).
               <SubagentEndLine
-                sessionId={history.scope.sessionId}
                 taskId={turn.backgroundTaskId}
                 fallback={
                   <SessionBackgroundTaskEnd

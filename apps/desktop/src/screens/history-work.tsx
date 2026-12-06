@@ -520,10 +520,10 @@ function WorkRows({
       continue
     }
     adjacentChildren = false
+    // A Turn's notices and plans have their own place; a child's are part of its work.
     if (
       item.kind === 'userMessage' ||
-      (item.kind === 'notice' && !isSteerItem(item)) ||
-      item.kind === 'plan' ||
+      (!owner.childItemId && ((item.kind === 'notice' && !isSteerItem(item)) || item.kind === 'plan')) ||
       (owner.finalId !== undefined && item.id === owner.finalId)
     ) {
       adjacentTools = false

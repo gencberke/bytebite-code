@@ -327,7 +327,6 @@
   --split-divider-hover: #71717a;
 }
 
-
 /* Geist, the earlier face, as an Appearance choice; it reads better with a little tracking. */
 :root[data-font='geist'] {
   --app-font-family: 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -840,6 +839,14 @@
   to {
     transform: rotate(360deg);
   }
+}
+
+/*
+ * A subagent's harness mark with its corner state badge cut out of it (GEN-308): the badge reads
+ * on any surface, translucent ones included, without a painted halo.
+ */
+@utility badge-cutout {
+  mask-image: radial-gradient(circle at calc(100% - 1px) calc(100% - 1px), transparent 5px, #000 5.5px);
 }
 
 /* Hover, focus, pressed and disabled feedback of any interactive element. */
@@ -1389,13 +1396,34 @@
  */
 [data-slot='history-scroll'] > div > :not([data-turn-id]),
 [data-slot='history-scroll'] [data-turn-id]:not([data-turn-status='working'], [data-turn-status='stopping']),
-[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='session-turn'] > :not([data-slot='turn-work']),
-[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='turn-work'] > :not(.contents),
-[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='turn-work'] [data-slot='tool-run'],
-[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='turn-work'] [data-slot='history-content'],
-[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='turn-work'] [data-item-id]:not(:has([data-slot='assistant-message'])),
-[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='chat-markdown'] > *,
-[data-slot='history-scroll'] :is([data-turn-status='working'], [data-turn-status='stopping']) [data-slot='assistant-message'] > :not([data-slot='chat-markdown']) {
+[data-slot='history-scroll']
+  :is([data-turn-status='working'], [data-turn-status='stopping'])
+  [data-slot='session-turn']
+  > :not([data-slot='turn-work']),
+[data-slot='history-scroll']
+  :is([data-turn-status='working'], [data-turn-status='stopping'])
+  [data-slot='turn-work']
+  > :not(.contents),
+[data-slot='history-scroll']
+  :is([data-turn-status='working'], [data-turn-status='stopping'])
+  [data-slot='turn-work']
+  [data-slot='tool-run'],
+[data-slot='history-scroll']
+  :is([data-turn-status='working'], [data-turn-status='stopping'])
+  [data-slot='turn-work']
+  [data-slot='history-content'],
+[data-slot='history-scroll']
+  :is([data-turn-status='working'], [data-turn-status='stopping'])
+  [data-slot='turn-work']
+  [data-item-id]:not(:has([data-slot='assistant-message'])),
+[data-slot='history-scroll']
+  :is([data-turn-status='working'], [data-turn-status='stopping'])
+  [data-slot='chat-markdown']
+  > *,
+[data-slot='history-scroll']
+  :is([data-turn-status='working'], [data-turn-status='stopping'])
+  [data-slot='assistant-message']
+  > :not([data-slot='chat-markdown']) {
   transform: translateZ(0);
 }
 

@@ -20,6 +20,7 @@ import { workspaceChangesCounts, workspaceChangesView } from './workspace-change
 import { childWaitingKey, childWaitingOf } from './child-work-mapping'
 import { SessionBackgroundTasks } from './session-background-tasks'
 import { SubagentsPane } from './subagents-pane'
+import { HistoryContent } from '@/components/session-timeline/history-content'
 
 const unsubscribe = () => () => undefined
 const basename = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path
@@ -137,18 +138,23 @@ export function SidePanelPane({
           />
         </div>
       ) : null}
-      {active?.kind === 'subagents' && history ? (
-        <SessionBackgroundTasks.Provider value={controller}>
-          <SubagentsPane
-            key={selected}
-            history={history}
-            provider={provider}
-            waiting={waiting}
-            selectedId={active.childId}
-            onSelect={sidePanel.showSubagent}
-            onBack={() => sidePanel.showSubagent()}
-          />
-        </SessionBackgroundTasks.Provider>
+      {active?.kind === 'subagents' ? (
+        // The tab waits for the Session's history rather than showing the Open page.
+        !history ? (
+          <HistoryContent view={{ pending: true }} onRetry={() => undefined} />
+        ) : (
+          <SessionBackgroundTasks.Provider value={controller}>
+            <SubagentsPane
+              key={selected}
+              history={history}
+              provider={provider}
+              waiting={waiting}
+              selectedId={active.childId}
+              onSelect={sidePanel.showSubagent}
+              onBack={() => sidePanel.showSubagent()}
+            />
+          </SessionBackgroundTasks.Provider>
+        )
       ) : showingChanges && workspaceChanges ? (
         <ChangesPanel
           key={selected}

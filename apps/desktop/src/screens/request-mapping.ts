@@ -29,14 +29,11 @@ export function awaitingTitle(request: ApprovalRequest) {
   return [requestTitle(request), request.subject].filter(Boolean).join(' ')
 }
 
-/** A child's question names the child in its card's header, as its approval's title does (GEN-68). */
+/** A child's question names the child in its card's title, as its approval's title does (GEN-68). */
 export function questionCardQuestions(request: QuestionRequest) {
   const { childTitle } = request
   if (!childTitle) return request.questions
-  return request.questions.map((question) => ({
-    ...question,
-    header: question.header ? childRequestTitle(childTitle, question.header) : childTitle
-  }))
+  return request.questions.map((question) => ({ ...question, prompt: childRequestTitle(childTitle, question.prompt) }))
 }
 
 /** The timeline's one-line mark for a pending question, naming the child that asked. */

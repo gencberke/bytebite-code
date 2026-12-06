@@ -55,6 +55,11 @@ export function sessionInspectorView(
   const children = new Set(subagents.map((item) => item.id))
   const background = tasks.filter((task) => !(task.itemId && children.has(task.itemId)))
   const counts = subagentCounts(subagents)
+  const latest = control.latestTurn
+  const working = latest?.status === 'working' || latest?.status === 'stopping'
+  const outliving = subagents.filter(
+    (item) => item.subagent?.state === 'running' && !(working && item.turnId === latest?.id)
+  ).length
   const { summary, checkout } = control
   const currentChanges = changes?.sessionId === summary.id ? changes : undefined
   const { model, effort } = summary.latestModelSelection
@@ -62,7 +67,7 @@ export function sessionInspectorView(
   return {
     workspace: workspaceView(summary, checkout),
     changes: workspaceChangesCounts(currentChanges) ?? { pending: !!currentChanges?.pending },
-    ...(subagents.length ? { subagents: counts } : {}),
+    ...(subagents.length ? { subagents: { ...counts, afterTurn: outliving } } : {}),
     tasks: {
       live: background.filter((task) => task.state.kind !== 'ended').map((task) => backgroundTaskView(task, now)),
       ended: background.filter((task) => task.state.kind === 'ended').length

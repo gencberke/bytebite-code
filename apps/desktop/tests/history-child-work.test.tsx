@@ -238,6 +238,11 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
   assert.match(row('ping').textContent!, /awaiting approval/)
   assert.match(row('pong').textContent!, /failed/)
   assert.equal(row('ping').querySelector('[aria-expanded]'), null, 'a line never opens in place')
+  assert.equal(
+    row('ping').querySelector('button')!.getAttribute('aria-label'),
+    null,
+    'a line is named by what it shows, its state included'
+  )
   assert.doesNotMatch(turnElement().textContent!, /line 88|Read reader/, "a child's work is not the parent's")
   assert.equal(turnElement().querySelector('[data-background-task-id]'), null, 'the carrier task is no task row')
   assert.match(ui.container.textContent!, /Ping: Run this command\? cargo test/, "the child's Request names the child")
@@ -256,7 +261,12 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
     "the child's own work is read by the child"
   )
   assert.match(detail.textContent!, /The reader stops at line 88\./)
-  assert.match(detail.textContent!, /Stop/, 'the carrier task stops the child')
+  assert.equal(
+    [...detail.querySelectorAll('button')].some((button) => /Stop/.test(button.textContent!)),
+    false,
+    "a subagent stops through its parent's Stop, as in its provider's app"
+  )
+  assert.match(detail.textContent!, /awaiting approval/, 'the detail says its state in words')
   assert.ok(row('ping').querySelector('[data-current]'), 'its line reads as the one open')
 
   await click(detail.querySelector('button[aria-label="Back to subagents"]')!)
@@ -267,6 +277,14 @@ test('a subagent is one line in its Turn and opens its own work in the Subagents
   const pong = [...list.querySelectorAll('button')].find((button) => /Pong/.test(button.textContent!))!
   await click(pong)
   assert.match(panel().textContent!, /Pong crashed\./, 'a list row drills into its detail')
+  const back = panel().querySelector<HTMLElement>('button[aria-label="Back to subagents"]')!
+  assert.equal(ui.document.activeElement, back, 'a detail opened from the list takes focus on Back')
+  await click(back)
+  assert.equal(
+    ui.document.activeElement?.getAttribute('data-child-id'),
+    'pong',
+    'Back returns focus to the row of the child it showed'
+  )
 
   await click(ui.container.querySelector('button[aria-label^="Session details"]')!)
   const inspector = ui.document.querySelector('[role="dialog"][aria-label="Session details"]')!
@@ -344,6 +362,44 @@ test('children launched after the Session opened join its list, and their carrie
   assert.ok(line, 'the child that outlived its Turn shows as its line')
   assert.equal(line.closest('[data-slot="turn-work"]'), null, 'below the folded work')
   assert.equal(ui.container.querySelector('[data-background-task-id]'), null, 'its carrier is no background task')
+  assert.ok(
+    ui.container.querySelector('button[aria-label="Session details, 1 subagent running"]'),
+    'a subagent running after its Turn lights the popover trigger'
+  )
+})
+
+test('the Session list reads its older children page by page up to its cap', async (t) => {
+  const ui = await renderApp(t)
+  const { SessionScreen } = await import('../src/screens/session-screen')
+  const { ScriptedEngine, openRealController, settle, historyItem } = (await import(harnessUrl)) as Harness
+  const engine = new ScriptedEngine({})
+  const session = engine.addSession('many', { summary: { workspace: '/projects/many', provider: 'Claude' } })
+  const turn = engine.latestTurn(session.id)!
+  engine.items.set(
+    turn.id,
+    Array.from({ length: 250 }, (_, index) =>
+      historyItem(session.id, turn.id, `child-${index}`, index + 1, {
+        kind: 'subagent',
+        subagent: subagent({ title: `Child ${index}`, state: 'completed', endedAtMs: Date.now() })
+      })
+    )
+  )
+  const app = await openRealController(engine)
+  t.after(() => app.close())
+  await ui.render(<SessionScreen controller={app.controller} />)
+  await ui.act(async () => {
+    await app.controller.select(session.id)
+    await settle()
+  })
+  for (let round = 0; round < 5; round++) await ui.act(() => settle())
+  const reads = engine.calls.filter(({ name }) => name === 'read_session_subagents')
+  await ui.act(async () => {
+    ui.container.querySelector<HTMLElement>('button[aria-label^="Session details"]')!.click()
+    await settle()
+  })
+  const counts = ui.document.querySelector('button[aria-label^="Open Subagents"]')!
+  assert.equal(counts.getAttribute('aria-label'), 'Open Subagents, 250 done', 'every page was read')
+  assert.equal(reads.length, 3, 'one read per page, none repeated')
 })
 
 test("a child's question names the child on its card and its line", async () => {
@@ -369,9 +425,9 @@ test("a child's question names the child on its card and its line", async () => 
     canCancel: false,
     childTitle: 'Explore'
   } satisfies QuestionRequest
-  assert.equal(questionCardQuestions(question)[0]!.header, 'Explore')
+  assert.equal(questionCardQuestions(question)[0]!.prompt, 'Explore: Include test helpers?')
   assert.equal(awaitingQuestionTitle(question, 'Question'), 'Explore: Include test helpers?')
   const parent = { ...question, childTitle: undefined }
-  assert.equal(questionCardQuestions(parent)[0]!.header, undefined)
+  assert.equal(questionCardQuestions(parent)[0]!.prompt, 'Include test helpers?')
   assert.equal(awaitingQuestionTitle(parent, 'Question'), 'Include test helpers?')
 })

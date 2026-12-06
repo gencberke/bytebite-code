@@ -15,6 +15,7 @@ import {
   severalTasksInspector,
   stopUnconfirmedInspector,
   stoppingInspector,
+  subagentAfterTurnInspector,
   subagentsInspector
 } from './session-inspector-samples'
 import type { SessionInspectorView } from './session-inspector-view'
@@ -60,6 +61,8 @@ export const noGit = fixture(noGitInspector)
 export const contextUnknown = fixture(contextUnknownInspector)
 /** The provider's own subagents next to Changes, with how many still run; never background tasks. */
 export const subagents = fixture(subagentsInspector)
+/** Closed while a subagent runs after its Turn: the trigger's ring and count, named as a subagent. */
+export const subagentRunningClosed = fixture(subagentAfterTurnInspector, false)
 /** Closed with a task running: the trigger carries the ring and the count. */
 export const closed = fixture(inspector, false)
 /** Closed with nothing running: the plain trigger. */

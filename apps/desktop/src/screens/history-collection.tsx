@@ -235,7 +235,7 @@ export function HistoryCollection<T extends { id: string; position: number }>({
     })
   }, [first, hasNewer, layout])
   useEffect(() => {
-    const root = content.current?.closest<HTMLElement>('[data-slot="history-scroll"]')
+    const root = content.current?.closest<HTMLElement>('[data-slot="history-scroll"], [data-history-scroll]')
     if (!root) return
     let previousTop = root.scrollTop
     const inspect = (direction: number, passive = false) => {

@@ -77,7 +77,7 @@ export function OpenSessionTimeline({
     () => ({
       waiting,
       provider,
-      providerMark: <ProviderMark provider={providerMark(provider)} className="text-chat-foreground-faint" />,
+      providerMark: <ProviderMark provider={providerMark(provider)} />,
       open: onOpenSubagent,
       selectedChildId: selectedSubagentId
     }),

@@ -16,6 +16,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RowButton } from '@/components/ui/row-button'
 import { cn } from '@/lib/class-names'
+import { subagentCountsLabel } from '@/components/session-timeline/child-work-wording'
 import type { InspectorTaskView, SessionInspectorView } from './session-inspector-view'
 
 const CRITICAL = 0.9
@@ -65,7 +66,13 @@ export function SessionInspector({
 }: SessionInspectorProps) {
   const taskDisclosure = useRef<HTMLButtonElement | undefined>(undefined)
   const [taskMessage, setTaskMessage] = useState<string>()
-  const running = view.tasks.live.length
+  const tasks = view.tasks.live.length
+  const outliving = view.subagents?.afterTurn ?? 0
+  // A subagent running after its Turn lights the trigger too, named as a subagent (owner, 2026-12-06).
+  const running = tasks + outliving
+  const runningLabel = [tasks ? tasksLabel(tasks) : '', outliving ? subagentsRunningLabel(outliving) : '']
+    .filter(Boolean)
+    .join(', ')
   return (
     <Popover
       open={open}
@@ -77,7 +84,7 @@ export function SessionInspector({
     >
       <PopoverTrigger asChild>
         <IconButton
-          label={running ? `Session details, ${tasksLabel(running)}` : 'Session details'}
+          label={running ? `Session details, ${runningLabel}` : 'Session details'}
           tooltip="Session details"
           className={cn('text-muted-foreground', running && 'w-auto gap-1.5 px-2 tabular-nums')}
         >
@@ -111,7 +118,7 @@ export function SessionInspector({
           {view.workspace.git === 'none' ? null : <Changes view={view} onOpen={onOpenChanges} />}
           {view.subagents ? <Subagents counts={view.subagents} onOpen={onOpenSubagents} /> : null}
         </Section>
-        {running || view.tasks.ended ? (
+        {tasks || view.tasks.ended ? (
           <Section label="Background tasks">
             {view.tasks.live.map((task) => (
               <TaskRow
@@ -297,7 +304,7 @@ function Changes({ view, onOpen }: { view: SessionInspectorView; onOpen?: () => 
 
 /** The Session's subagents with how many still run, opening their tab as Changes opens its own. */
 function Subagents({ counts, onOpen }: { counts: { active: number; done: number }; onOpen?: () => void }) {
-  const label = `${counts.active} active · ${counts.done} done`
+  const label = subagentCountsLabel(counts)
   const body = (
     <>
       <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
@@ -393,3 +400,4 @@ const filesLabel = (files: number) => (files === 1 ? '1 file' : `${files} files`
 const tasksLabel = (n: number) => (n === 1 ? '1 background task' : `${n} background tasks`)
 
 const stayOpen = (event: Event) => event.preventDefault()
+const subagentsRunningLabel = (n: number) => (n === 1 ? '1 subagent running' : `${n} subagents running`)

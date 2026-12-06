@@ -45,13 +45,22 @@ export const SessionSubagents = createContext<readonly HistoryItem[]>([])
  */
 export const SessionSubagentIds = createContext<ReadonlySet<string>>(new Set())
 
+/**
+ * The provider tasks that carry the Session's children, by child: one subscription for every
+ * line rather than one per line (Gemini round 2, 3.5).
+ */
+export const SessionChildTasks = createContext<ReadonlyMap<string, BackgroundTask>>(new Map())
+
 export function SessionSubagentsProvider({ history, children }: { history: SessionHistoryState; children: ReactNode }) {
   const { entries } = useSessionSubagents(history)
+  const tasks = useChildTasks(history.scope.sessionId)
   const idsKey = entries.map((item) => item.id).join('\n')
   const ids = useMemo(() => new Set(idsKey ? idsKey.split('\n') : []), [idsKey])
   return (
     <SessionSubagents.Provider value={entries}>
-      <SessionSubagentIds.Provider value={ids}>{children}</SessionSubagentIds.Provider>
+      <SessionSubagentIds.Provider value={ids}>
+        <SessionChildTasks.Provider value={tasks}>{children}</SessionChildTasks.Provider>
+      </SessionSubagentIds.Provider>
     </SessionSubagents.Provider>
   )
 }
@@ -88,7 +97,7 @@ function useChildLine() {
  */
 export function SubagentLines({ items }: { items: HistoryItem[] }) {
   const { navigation, mark, providerName } = useChildLine()
-  const tasks = useChildTasks(items[0]!.sessionId)
+  const tasks = useContext(SessionChildTasks)
   const members: ChildWorkGroupItem[] = items.flatMap((item) => {
     const child = childWorkView(item, {
       waitingFor: navigation.waiting.get(item.id),
@@ -126,18 +135,10 @@ export function KeptSubagents({ turnId }: { turnId: string }) {
  * The line that opens a provider Turn a child's end woke (GEN-308): it names the child and opens
  * it in the Subagents tab, or shows `fallback` while the task is no known child's.
  */
-export function SubagentEndLine({
-  sessionId,
-  taskId,
-  fallback = null
-}: {
-  sessionId: string
-  taskId: string
-  fallback?: ReactNode
-}) {
+export function SubagentEndLine({ taskId, fallback = null }: { taskId: string; fallback?: ReactNode }) {
   const { navigation, mark, providerName } = useChildLine()
   const entries = useContext(SessionSubagents)
-  const tasks = useChildTasks(sessionId)
+  const tasks = useContext(SessionChildTasks)
   const childItemId = [...tasks].find(([, task]) => task.id === taskId)?.[0]
   const item = childItemId === undefined ? undefined : entries.find((entry) => entry.id === childItemId)
   const child = item && childWorkView(item, { providerName })

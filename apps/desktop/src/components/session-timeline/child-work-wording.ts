@@ -6,6 +6,17 @@ export const childWorkKind = (child: Pick<ChildWorkView, 'role'>) => child.role 
 /** The four visible states shown on a subagent row (GEN-308). */
 export type ChildWorkVisualState = 'running' | 'waiting' | 'done' | 'failed'
 
+/**
+ * The badge on a child's mark: the visual state, except that only a completed child is green; a
+ * stopped, unreported or lost child reads "done" beside a neutral dot (owner, 2026-12-06).
+ */
+export type ChildWorkBadge = 'running' | 'waiting' | 'done' | 'neutral' | 'failed'
+
+export function childWorkBadge(state: ChildWorkState): ChildWorkBadge {
+  const visual = childWorkVisualState(state)
+  return visual === 'done' && state !== 'completed' ? 'neutral' : visual
+}
+
 export function childWorkVisualState(state: ChildWorkState): ChildWorkVisualState {
   if (state === 'running') return 'running'
   if (state === 'waiting') return 'waiting'
@@ -145,8 +156,15 @@ export const childWorkWording = {
   workHeading: 'Activity',
   resultHeading: 'Result',
   failureHeading: 'Failure',
-  openDetails: (title: string) => `Open ${title} details in side panel`,
-  stopLabel: 'Stop',
-  stopAgainLabel: 'Stop again',
-  openSessionLabel: 'Open Session'
+  openSessionLabel: 'Open Session',
+  backToList: 'Back to subagents',
+  activeHeading: (count: number) => `Active · ${count}`,
+  doneHeading: (count: number) => `Done · ${count}`,
+  noActive: 'No active subagents'
+}
+
+/** The Session popover's subagent counts: "1 active · 3 done", or "3 done" once none run. */
+export function subagentCountsLabel(counts: { active: number; done: number }): string {
+  if (!counts.active) return `${counts.done} done`
+  return counts.done ? `${counts.active} active · ${counts.done} done` : `${counts.active} active`
 }

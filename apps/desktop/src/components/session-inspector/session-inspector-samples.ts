@@ -59,4 +59,10 @@ export const subagentsInspector: SessionInspectorView = {
   tasks: { live: [], ended: 0 }
 }
 
+/** One of them still runs after its Turn settled: it lights the trigger, as a subagent. */
+export const subagentAfterTurnInspector: SessionInspectorView = {
+  ...subagentsInspector,
+  subagents: { active: 1, done: 3, afterTurn: 1 }
+}
+
 export const contextUnknownInspector: SessionInspectorView = { ...inspector, context: undefined }

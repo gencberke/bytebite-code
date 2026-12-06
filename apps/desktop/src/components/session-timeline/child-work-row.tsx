@@ -17,9 +17,10 @@ import {
   childWorkShowsElapsed,
   childWorkStateLabel,
   childWorkUnreportedNote,
+  childWorkBadge,
   childWorkVisualState,
   childWorkWording,
-  type ChildWorkVisualState
+  type ChildWorkBadge
 } from './child-work-wording'
 import { DisclosureRow } from './disclosure-row'
 import { useFold } from './timeline-detail'
@@ -28,16 +29,17 @@ import { useFold } from './timeline-detail'
 const nestedClass = 'ml-3 flex flex-col border-l border-chat-code-border pl-3'
 
 /**
- * The leading subagent icon (GEN-308): full-size monochrome harness icon (or RobotIcon fallback)
- * with a small overlapping state badge anchored at the bottom-right corner (`bg-panel` halo so
- * it stays crisp over the harness mark in light and dark).
+ * The leading subagent icon (GEN-308): the provider's monochrome harness mark (RobotIcon where
+ * there is none) with a small state badge at its bottom-right corner, cut out of the mark so it
+ * reads on any surface. Completed is green; a child that stopped, ended unreported or was lost
+ * has a neutral dot (owner, 2026-12-06).
  */
 export function ChildWorkMark({
   state,
   providerMark,
   className
 }: {
-  state?: ChildWorkVisualState
+  state?: ChildWorkBadge
   /** The provider's monochrome harness icon (OpenAI / Claude / Antigravity). */
   providerMark?: ReactNode
   className?: string
@@ -48,28 +50,23 @@ export function ChildWorkMark({
       data-state={state}
       className={cn('relative inline-flex size-4 shrink-0 items-center justify-center', className)}
     >
-      {providerMark ?? <RobotIcon aria-hidden="true" className="size-3.5 shrink-0" />}
+      <span className={cn('flex size-4 items-center justify-center', state && 'badge-cutout')}>
+        {providerMark ?? <RobotIcon aria-hidden="true" className="size-3.5 shrink-0" />}
+      </span>
       {state === 'running' ? (
-        <span className="absolute -right-0.5 -bottom-0.5 flex size-2.5 items-center justify-center rounded-full bg-panel">
+        <span className="absolute -right-0.5 -bottom-0.5 flex size-2.5 items-center justify-center">
           <WorkingRing className="size-2 text-agent-working" />
         </span>
-      ) : null}
-      {state === 'waiting' ? (
+      ) : state ? (
         <span
           aria-hidden="true"
-          className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-agent-question ring-2 ring-panel"
-        />
-      ) : null}
-      {state === 'failed' ? (
-        <span
-          aria-hidden="true"
-          className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-destructive ring-2 ring-panel"
-        />
-      ) : null}
-      {state === 'done' ? (
-        <span
-          aria-hidden="true"
-          className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-status-success ring-2 ring-panel"
+          className={cn(
+            'absolute -right-px -bottom-px size-1.5 rounded-full',
+            state === 'waiting' && 'bg-agent-question',
+            state === 'failed' && 'bg-destructive',
+            state === 'done' && 'bg-status-success',
+            state === 'neutral' && 'bg-muted-foreground'
+          )}
         />
       ) : null}
     </span>
@@ -214,7 +211,7 @@ export function ChildWorkDetails({
       {child.failure ? (
         <section className="flex flex-col gap-1">
           <h4 className="px-1 text-xs font-medium text-destructive">{childWorkWording.failureHeading}</h4>
-          <p className="px-1 text-sm whitespace-pre-wrap text-destructive">{child.failure}</p>
+          <p className="px-1 text-sm whitespace-pre-wrap text-chat-foreground">{child.failure}</p>
         </section>
       ) : null}
       {outcomeNote ? <p className="px-1 text-xs text-muted-foreground">{outcomeNote}</p> : null}
@@ -253,13 +250,11 @@ export function ChildWorkRow({
   /** A line under a group's header. */
   inGroup?: boolean
 }) {
-  const visual = childWorkVisualState(child.state)
   return (
     <div data-slot="child-work-row" data-child-id={child.id} className="@container/child flex flex-col">
       <RowButton
         variant="quiet"
         data-current={selected || undefined}
-        aria-label={childWorkWording.openDetails(child.title)}
         onClick={onSelect}
         className={cn(
           'group/child min-h-control-sm min-w-0 gap-2 px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground',
@@ -267,7 +262,7 @@ export function ChildWorkRow({
         )}
       >
         <span className="flex min-w-0 flex-1 items-center gap-2">
-          <ChildWorkMark state={visual} providerMark={providerMark} />
+          <ChildWorkMark state={childWorkBadge(child.state)} providerMark={providerMark} />
           <ChildWorkLabel child={child} inGroup={inGroup} />
         </span>
         {child.state === 'running' && child.progress && !child.stop ? (
@@ -298,11 +293,11 @@ export type ChildWorkGroupItem = {
   elapsed?: ReactNode
 }
 
-function groupVisualState(children: Pick<ChildWorkView, 'state'>[]): ChildWorkVisualState {
+function groupBadge(children: Pick<ChildWorkView, 'state'>[]): ChildWorkBadge {
   if (children.some((child) => child.state === 'waiting')) return 'waiting'
   if (children.some((child) => child.state === 'running')) return 'running'
   if (children.some((child) => child.state === 'failed')) return 'failed'
-  return 'done'
+  return children.every((child) => child.state === 'completed') ? 'done' : 'neutral'
 }
 
 /**
@@ -322,11 +317,12 @@ export function ChildWorkGroup({
   const [openAtMount] = useState(defaultExpanded ?? live)
   const [expanded, setExpanded] = useFold(openAtMount)
   const counts = childWorkGroupCounts(children)
-  const visual = groupVisualState(children)
+  const badge = groupBadge(children)
   return (
     <div data-slot="child-work-group" className="flex flex-col">
       <DisclosureRow inline expanded={expanded} onToggle={() => setExpanded(!expanded)}>
-        <ChildWorkMark state={visual} />
+        {/* The group's children run on one provider: its harness mark (owner, 2026-12-06). */}
+        <ChildWorkMark state={badge} providerMark={items[0]?.providerMark} />
         <span className={cn('shrink-0', live && 'text-chat-foreground')}>{childWorkGroupSummary(children)}</span>
         {counts ? <span className="min-w-0 truncate text-xs">· {counts}</span> : null}
       </DisclosureRow>
@@ -371,14 +367,13 @@ export function ChildWorkEndLine({
       <RowButton
         variant="quiet"
         data-current={selected || undefined}
-        aria-label={childWorkWording.openDetails(child.title)}
         onClick={onSelect}
         className={cn(
           'group/child min-h-control-sm min-w-0 gap-2 px-1 text-sm text-chat-foreground-faint hover:text-chat-foreground',
           selected && 'rounded-md bg-accent text-chat-foreground'
         )}
       >
-        <ChildWorkMark state={visual} providerMark={providerMark} />
+        <ChildWorkMark state={childWorkBadge(child.state)} providerMark={providerMark} />
         <span className="min-w-0 flex-1 truncate">
           {childWorkKind(child)} <span className="text-chat-foreground">{child.title}</span>{' '}
           <span className={cn(visual === 'failed' && 'text-destructive')}>{phrase.verb}</span>

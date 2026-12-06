@@ -19,8 +19,11 @@ export type SessionInspectorView = {
   }
   /** Uncommitted changes in the workspace; line counts only when complete. */
   changes: { files: number; additions?: number; deletions?: number } | { pending: boolean }
-  /** The provider's own subagents in this Session, when it has any (GEN-308). */
-  subagents?: { active: number; done: number }
+  /**
+   * The provider's own subagents in this Session, when it has any (GEN-308). `afterTurn`: those
+   * still running after their Turn settled, which light the trigger as background tasks do.
+   */
+  subagents?: { active: number; done: number; afterTurn?: number }
   /** Background tasks: each one still running or stopping, and how many ended in this Session. */
   tasks: { live: InspectorTaskView[]; ended: number }
   provider: ProviderView

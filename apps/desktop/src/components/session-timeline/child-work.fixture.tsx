@@ -33,9 +33,7 @@ import { SessionTurn } from './session-turn'
 import { ToolRun } from './tool-run'
 import { UserMessage } from './user-message'
 
-const codexMark = (
-  <ProviderMark provider={{ name: 'Codex', mark: 'codex' }} className="text-chat-foreground-faint" />
-)
+const codexMark = <ProviderMark provider={{ name: 'Codex', mark: 'codex' }} className="text-chat-foreground-faint" />
 const claudeMark = (
   <ProviderMark provider={{ name: 'Claude Code', mark: 'claude' }} className="text-chat-foreground-faint" />
 )
@@ -56,14 +54,7 @@ function Labeled({ name, children }: { name: string; children: ReactNode }) {
 }
 
 /** Realistic split frame: chat conversation on the left, right side panel with one `Subagents` tab on the right. */
-function SplitSessionFrame({
-  chat,
-  panel
-}: {
-  chat: ReactNode
-  tabTitle?: string
-  panel: ReactNode
-}) {
+function SplitSessionFrame({ chat, panel }: { chat: ReactNode; tabTitle?: string; panel: ReactNode }) {
   const tabs: PanelTabView[] = [
     { id: 'changes', kind: 'changes', title: 'Changes', files: 3 },
     { id: 'files', kind: 'files', title: 'Files' },
@@ -155,7 +146,6 @@ export const splitPanelRunning = defineFixture({
           child={childWork.exploreRunning}
           providerMark={claudeMark}
           activity={exploreRunningActivity}
-          onStop={noop}
           onBack={noop}
         />
       }
@@ -177,7 +167,14 @@ export const splitPanelSettled = defineFixture({
           defaultExpanded
         />
       }
-      panel={<ChildWorkPanel child={childWork.pingCompleted} providerMark={codexMark} activity={pingDoneActivity} onBack={noop} />}
+      panel={
+        <ChildWorkPanel
+          child={childWork.pingCompleted}
+          providerMark={codexMark}
+          activity={pingDoneActivity}
+          onBack={noop}
+        />
+      }
     />
   )
 })
@@ -201,7 +198,6 @@ export const splitPanelAfterTurn = defineFixture({
           child={childWork.exploreBackground}
           providerMark={claudeMark}
           activity={exploreRunningActivity}
-          onStop={noop}
           onBack={noop}
         />
       }
@@ -218,7 +214,9 @@ export const splitPanelUnreported = defineFixture({
         <SessionTurn
           user={<UserMessage message={parentPrompts.antigravity} />}
           bar={parentBars.antigravitySettled}
-          work={<ChildWorkRow child={childWork.researcherEnded} providerMark={antigravityMark} selected onSelect={noop} />}
+          work={
+            <ChildWorkRow child={childWork.researcherEnded} providerMark={antigravityMark} selected onSelect={noop} />
+          }
           answer={<AssistantMessage message={parentAnswers.antigravity} />}
           defaultExpanded
         />
@@ -241,8 +239,7 @@ function InteractiveGroupSplit({ initialSelectedId }: { initialSelectedId?: stri
   const entries: SubagentListEntry[] = severalLive.map((child) => ({
     child,
     providerMark: codexMark,
-    activity: child.state === 'running' ? pingRunningActivity : exploreDoneActivity,
-    onStop: child.state === 'running' ? noop : undefined
+    activity: child.state === 'running' ? pingRunningActivity : exploreDoneActivity
   }))
   return (
     <SplitSessionFrame
@@ -325,7 +322,7 @@ export const waitingForApproval = defineFixture({
           <SessionTurn
             user={<UserMessage message={parentPrompts.codex} />}
             bar={parentBars.waiting}
-            work={<ChildWorkRow child={childWork.pingWaiting} selected onSelect={noop} />}
+            work={<ChildWorkRow child={childWork.pingWaiting} providerMark={codexMark} selected onSelect={noop} />}
           />
           <ApprovalCard
             request={{ ...childApproval, title: childRequestTitle(childWork.pingWaiting.title, childApproval.title) }}
@@ -336,6 +333,8 @@ export const waitingForApproval = defineFixture({
       panel={
         <ChildWorkPanel
           child={childWork.pingWaiting}
+          providerMark={codexMark}
+          onBack={noop}
           activity={
             <>
               <ToolRun run={pingActivity.waiting} />
@@ -355,15 +354,15 @@ export const awaitingAnswer = defineFixture({
       <SessionTurn
         user={<UserMessage message={parentPrompts.claude} />}
         bar={parentBars.waiting}
-        work={<ChildWorkRow child={childWork.exploreAsking} onSelect={noop} />}
+        work={<ChildWorkRow child={childWork.exploreAsking} providerMark={claudeMark} onSelect={noop} />}
       />
       <div className="pt-6">
         <QuestionCard
           questions={[
             {
               id: 'req-child-q',
-              header: childWork.exploreAsking.title,
-              prompt: 'Include test helpers in the reader trace?',
+              // A child's question names the child in its title, as its approval does.
+              prompt: childRequestTitle(childWork.exploreAsking.title, 'Include test helpers in the reader trace?'),
               options: [
                 { id: 'prod', label: 'Production code only' },
                 { id: 'all', label: 'Include test helpers' }
@@ -391,12 +390,7 @@ export const delegatedChild = defineFixture({
           user={<UserMessage message={parentPrompts.codex} />}
           bar={parentBars.working}
           work={
-            <ChildWorkRow
-              child={childWork.delegatedReview}
-              providerMark={delegatedMark}
-              selected
-              onSelect={noop}
-            />
+            <ChildWorkRow child={childWork.delegatedReview} providerMark={delegatedMark} selected onSelect={noop} />
           }
         />
       }
@@ -412,18 +406,16 @@ export const delegatedChild = defineFixture({
   )
 })
 
-/** Narrow column: title keeps its room, progress drops cleanly. */
+/** Narrow column: a real narrow chat column, where the title keeps its room and progress drops. */
 export const narrowColumn = defineFixture({
   render: () => (
-    <div className="w-90">
-      <ChatFrame>
-        <div className="flex flex-col gap-2">
-          <ChildWorkRow child={childWork.pingLongNarrow} />
-          <ChildWorkRow child={childWork.delegatedLongNarrow} providerMark={delegatedMark} />
-          <ChildWorkRow child={childWork.pingWaiting} />
-          <ChildWorkRow child={childWork.pingFailed} />
-        </div>
-      </ChatFrame>
+    <div className="w-90 bg-chat-canvas px-4 py-6 text-chat-foreground">
+      <div className="flex flex-col gap-2">
+        <ChildWorkRow child={childWork.pingLongNarrow} providerMark={codexMark} />
+        <ChildWorkRow child={childWork.delegatedLongNarrow} providerMark={delegatedMark} />
+        <ChildWorkRow child={childWork.pingWaiting} providerMark={codexMark} />
+        <ChildWorkRow child={childWork.pingFailed} providerMark={codexMark} />
+      </div>
     </div>
   )
 })

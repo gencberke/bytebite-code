@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { SessionHistoryState } from '@/app/session-history-state'
+import { historyEdges } from '@/app/history-window'
 import { useHistoryChild } from './use-history-child'
 
-/** Pages of 100 children: a Session's whole list stays bounded (GEN-308). */
-const SUBAGENT_PAGES = 5
+/**
+ * How many of a Session's children the list reads (GEN-308): newer children are always read,
+ * older ones until this many are resident. A page holds up to 100 within its 256 KiB budget.
+ */
+const SUBAGENT_LIMIT = 500
 
 /**
  * The Session's subagents across its Turns, loaded or not (GEN-308): the Subagents tab's list,
@@ -21,11 +25,11 @@ export function useSessionSubagents(history: SessionHistoryState) {
   useSyncExternalStore(page.subscribe, page.version)
   const [error, setError] = useState<string>()
   const [attempt, setAttempt] = useState(0)
-  const windows = page.windows()
   const loaded = page.loaded()
-  const newer = windows.find((edge) => edge.hasNewer && edge.afterCursor)?.afterCursor
-  const older =
-    windows.length < SUBAGENT_PAGES ? windows.find((edge) => edge.hasOlder && edge.beforeCursor)?.beforeCursor : null
+  // Walk on from the newest window and back from the oldest, as a history collection does.
+  const { first, last } = historyEdges(page)
+  const newer = last?.hasNewer ? last.afterCursor : null
+  const older = first?.hasOlder && entries.length < SUBAGENT_LIMIT ? first.beforeCursor : null
   // A child launched after the list was read is read too: the newest children are always shown,
   // and older pages are read up to the cap.
   const next =
