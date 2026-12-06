@@ -28,6 +28,7 @@ CREATE TABLE paging_items (
     id TEXT PRIMARY KEY, session_id TEXT NOT NULL, turn_id TEXT NOT NULL,
     position INTEGER NOT NULL, kind TEXT NOT NULL, completed INTEGER NOT NULL,
     provider_reference TEXT, header TEXT NOT NULL, changes_revision TEXT,
+    child_item_id TEXT,
     UNIQUE(session_id,position)
 );
 CREATE INDEX paging_items_turn ON paging_items(session_id,turn_id,position);
@@ -682,14 +683,18 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         created_at_ms: item.created_at_ms,
         text: put_text(tx, session, owner, "text", &item.text)?,
         work,
-        subagent: item.subagent.clone(),
+        // Progress is live only (history_live): it is never written per tick.
+        subagent: item.subagent.clone().map(|mut subagent| {
+            subagent.progress = None;
+            subagent
+        }),
         child_item_id: item.child_item_id.clone(),
     };
     let kind = json(&item.kind)?;
     tx.execute(
-        "INSERT INTO paging_items VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) \
-         ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,completed=excluded.completed,provider_reference=excluded.provider_reference,header=excluded.header,changes_revision=excluded.changes_revision",
-        params![owner,session,item.turn_id,item.position,kind,item.completed,item.provider_reference,json(&header)?,changes_revision],
+        "INSERT INTO paging_items (id,session_id,turn_id,position,kind,completed,provider_reference,header,changes_revision,child_item_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) \
+         ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,completed=excluded.completed,provider_reference=excluded.provider_reference,header=excluded.header,changes_revision=excluded.changes_revision,child_item_id=excluded.child_item_id",
+        params![owner,session,item.turn_id,item.position,kind,item.completed,item.provider_reference,json(&header)?,changes_revision,item.child_item_id],
     ).map_err(|e| e.to_string())?;
     let (old_items, old_notices, old_unfinished) = existing
         .map(|(kind, completed, _, _, _, _)| {
@@ -703,7 +708,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
     let changed = tx.execute(
         "UPDATE paging_turns SET item_count=item_count+?2, notice_count=notice_count+?3, unfinished_count=unfinished_count+?4, \
          user_item_id=(SELECT id FROM paging_items WHERE session_id=?5 AND turn_id=?1 AND kind='\"userMessage\"' ORDER BY position LIMIT 1), \
-         final_item_id=(SELECT id FROM paging_items WHERE session_id=?5 AND turn_id=?1 AND kind='\"assistantMessage\"' AND completed=1 AND json_extract(header,'$.childItemId') IS NULL ORDER BY position DESC LIMIT 1) WHERE id=?1 AND session_id=?5",
+         final_item_id=(SELECT id FROM paging_items WHERE session_id=?5 AND turn_id=?1 AND kind='\"assistantMessage\"' AND completed=1 AND child_item_id IS NULL ORDER BY position DESC LIMIT 1) WHERE id=?1 AND session_id=?5",
         params![item.turn_id,1-old_items,i64::from(item.kind == ItemKind::Notice)-old_notices,i64::from(!item.completed)-old_unfinished,session],
     ).map_err(|e| e.to_string())?;
     if changed == 0 {
@@ -860,6 +865,8 @@ fn index_request(
             .as_ref()
             .and_then(|q| q.answers.as_ref())
             .is_some_and(|answers| !answers.is_empty()),
+        child_item_id: request.child_item_id.clone(),
+        child_title: request.child_title.clone(),
     };
     tx.execute("INSERT INTO paging_requests VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET status=excluded.status,header=excluded.header", params![request.id,session,request.turn_id,position,json(&request.status)?,request.provider_reference,json(&header)?]).map_err(|e| e.to_string())?;
     if existing.is_none() {

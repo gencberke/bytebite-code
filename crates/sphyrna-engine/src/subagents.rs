@@ -3,7 +3,8 @@
 //! A child is one `subagent` Item under the Turn that launched it; its own work is ordinary
 //! Items and Requests carrying the child's Item id. The live index maps an adapter's child
 //! reference to that Item for one runtime generation only, so a lookup is a hash probe, never a
-//! scan, and the index holds the children of the active Turn plus those still running.
+//! scan. The index keeps every child of the generation so new work can reopen a settled one in
+//! place; past `SETTLED_CHILDREN` settled entries the oldest are forgotten.
 use super::session_state::SessionState;
 use super::{Engine, State, id, now};
 use sphyrna_contracts::{
@@ -11,9 +12,13 @@ use sphyrna_contracts::{
 };
 use sphyrna_provider::RuntimeGeneration;
 use sphyrna_provider::protocol::{ProviderEvent, SubagentEvent};
+use std::collections::HashMap;
 
 /// Separates a child's reference from its own Item references, which may repeat across children.
+/// A provider reference containing it is refused, so the namespaces below cannot meet.
 const CHILD_SEPARATOR: char = '\u{1f}';
+/// Settled children the live index remembers per runtime generation.
+const SETTLED_CHILDREN: usize = 256;
 const TITLE_BYTES: usize = 200;
 const ROLE_BYTES: usize = 80;
 const MODEL_BYTES: usize = 120;
@@ -29,18 +34,38 @@ pub(super) struct LiveChild {
     pub item_id: String,
     pub generation: Option<RuntimeGeneration>,
     pub terminal: bool,
+    /// When the index last changed this child, for forgetting the oldest settled ones.
+    pub touched: u64,
 }
 
+/// The child's own entry. Its namespace starts with the separator, which no accepted provider
+/// reference contains, so it never meets a parent's or a child's activity reference.
 pub(super) fn entry_reference(child: &str) -> String {
-    format!("subagent{CHILD_SEPARATOR}{child}")
+    format!("{CHILD_SEPARATOR}subagent{CHILD_SEPARATOR}{child}")
 }
 
 fn activity_reference(child: &str, reference: &str) -> String {
-    format!("{child}{CHILD_SEPARATOR}{reference}")
+    format!("{CHILD_SEPARATOR}child{CHILD_SEPARATOR}{child}{CHILD_SEPARATOR}{reference}")
 }
 
-fn bounded(value: Option<String>, limit: usize) -> Option<String> {
-    let value = value?;
+fn accepted_reference(reference: &str) -> bool {
+    !reference.is_empty() && !reference.contains(CHILD_SEPARATOR)
+}
+
+/// Unicode format characters that reorder or hide text (bidirectional controls, zero-width
+/// marks): a provider string must not disguise a child's name or an approval heading.
+fn hidden_format(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}'
+    )
+}
+
+fn capped(value: String, limit: usize) -> Option<String> {
     let value = value.trim();
     if value.is_empty() {
         return None;
@@ -49,25 +74,51 @@ fn bounded(value: Option<String>, limit: usize) -> Option<String> {
         return Some(value.to_string());
     }
     let end = value.floor_char_boundary(limit.saturating_sub(3));
-    Some(format!("{}…", &value[..end]))
+    Some(format!("{}…", value[..end].trim_end()))
+}
+
+/// A name, role, model or progress: one plain line without control or hidden characters.
+fn line(value: Option<String>, limit: usize) -> Option<String> {
+    let mut plain = String::new();
+    let mut space = false;
+    for ch in value?.chars() {
+        if ch.is_whitespace() {
+            space = !plain.is_empty();
+        } else if !ch.is_control() && !hidden_format(ch) {
+            if space {
+                plain.push(' ');
+                space = false;
+            }
+            plain.push(ch);
+        }
+    }
+    capped(plain, limit)
+}
+
+/// A brief, result or failure: line breaks and tabs stay, other control and hidden characters go.
+fn body(value: Option<String>, limit: usize) -> Option<String> {
+    let plain: String = value?
+        .chars()
+        .filter(|ch| matches!(ch, '\n' | '\t') || (!ch.is_control() && !hidden_format(*ch)))
+        .collect();
+    capped(plain, limit)
 }
 
 /// An Item of the child's own work, renamed so it cannot meet the parent's or a sibling's
 /// references. Request references stay the provider's own: the answer goes back on them.
+/// Unreferenced text is refused: a child's messages need their own references to stay apart.
 fn attributed(child: &str, event: ProviderEvent) -> Option<ProviderEvent> {
+    let item_reference = match &event {
+        ProviderEvent::ItemDelta { reference, .. }
+        | ProviderEvent::OutputDelta { reference, .. }
+        | ProviderEvent::ItemUpdated { reference, .. } => Some(reference),
+        ProviderEvent::Approval { item_reference, .. } => Some(item_reference),
+        _ => None,
+    };
+    if item_reference.is_some_and(|reference| !accepted_reference(reference)) {
+        return None;
+    }
     Some(match event {
-        ProviderEvent::Text { text } => ProviderEvent::ItemDelta {
-            reference: activity_reference(child, "text"),
-            item_kind: ItemKind::AssistantMessage,
-            text,
-        },
-        ProviderEvent::TextCompleted { text } => ProviderEvent::ItemUpdated {
-            completed: true,
-            reference: activity_reference(child, "text"),
-            item_kind: ItemKind::AssistantMessage,
-            text,
-            work: None,
-        },
         ProviderEvent::ItemDelta {
             reference,
             item_kind,
@@ -169,12 +220,28 @@ fn child_item(session: &SessionState, saved: Option<HistoryItem>, item_id: &str)
     })
 }
 
-/// Merge a provider report into a child. Returns false when nothing may change: a terminal
-/// child takes no late report unless the provider gave it new work.
+/// Merge a provider report into a child. Returns false when nothing may change. A terminal
+/// child reopens only for new work and never from unknown; a late report of the same end may
+/// only fill a result or failure that end left out and give its final usage (Codex's `wait`
+/// result after the child's own Turn ended; Claude's notification after its status patch).
 fn merge(subagent: &mut Subagent, event: SubagentEvent) -> bool {
     if subagent.state.is_terminal() {
-        if !event.reopen {
-            return false;
+        if !event.reopen || subagent.state == SubagentState::Unknown {
+            if event.state.is_some_and(|state| state != subagent.state) {
+                return false;
+            }
+            let previous = subagent.clone();
+            if subagent.result.is_none() {
+                subagent.result = body(event.result, RESULT_BYTES);
+            }
+            if subagent.failure.is_none() {
+                subagent.failure = body(event.failure, FAILURE_BYTES);
+            }
+            // The end's own usage is the final count, past any progress tick's.
+            if event.total_tokens.is_some() {
+                subagent.total_tokens = event.total_tokens;
+            }
+            return *subagent != previous;
         }
         subagent.state = SubagentState::Running;
         subagent.ended_at_ms = None;
@@ -182,25 +249,25 @@ fn merge(subagent: &mut Subagent, event: SubagentEvent) -> bool {
         subagent.lost_at = None;
     }
     let previous = subagent.clone();
-    if let Some(title) = bounded(event.title, TITLE_BYTES) {
+    if let Some(title) = line(event.title, TITLE_BYTES) {
         subagent.title = title;
     }
-    if let Some(role) = bounded(event.role, ROLE_BYTES) {
+    if let Some(role) = line(event.role, ROLE_BYTES) {
         subagent.role = Some(role);
     }
-    if let Some(brief) = bounded(event.brief, BRIEF_BYTES) {
+    if let Some(brief) = body(event.brief, BRIEF_BYTES) {
         subagent.brief = Some(brief);
     }
-    if let Some(model) = bounded(event.model, MODEL_BYTES) {
+    if let Some(model) = line(event.model, MODEL_BYTES) {
         subagent.model = Some(model);
     }
-    if let Some(progress) = bounded(event.progress, PROGRESS_BYTES) {
+    if let Some(progress) = line(event.progress, PROGRESS_BYTES) {
         subagent.progress = Some(progress);
     }
-    if let Some(result) = bounded(event.result, RESULT_BYTES) {
+    if let Some(result) = body(event.result, RESULT_BYTES) {
         subagent.result = Some(result);
     }
-    if let Some(failure) = bounded(event.failure, FAILURE_BYTES) {
+    if let Some(failure) = body(event.failure, FAILURE_BYTES) {
         subagent.failure = Some(failure);
     }
     if let Some(tokens) = event.total_tokens {
@@ -251,6 +318,9 @@ impl Engine {
                     return;
                 }
                 ProviderEvent::Child { child, event } => {
+                    if !accepted_reference(&child) {
+                        return;
+                    }
                     let Some(known) = state
                         .live(session_id)
                         .and_then(|live| live.subagents.get(&child))
@@ -303,13 +373,22 @@ impl Engine {
         generation: Option<RuntimeGeneration>,
         event: SubagentEvent,
     ) {
-        if event.reference.is_empty() {
+        if !accepted_reference(&event.reference) {
             return;
         }
+        // A settled child of an earlier Turn takes late reports and new work on it; a child
+        // that starts running under its reference without new work is another child, which
+        // a provider that reuses references (Antigravity prefixes) launched in this Turn.
         let known = state
             .live(session_id)
             .and_then(|live| live.subagents.get(&event.reference))
             .filter(|known| known.generation == generation)
+            .filter(|known| {
+                !(known.terminal
+                    && !event.reopen
+                    && event.state == Some(SubagentState::Running)
+                    && turn.is_some_and(|turn| turn != known.turn_id))
+            })
             .cloned();
         let parent_item = event.parent.as_ref().and_then(|parent| {
             state
@@ -401,21 +480,19 @@ impl Engine {
         let Some(subagent) = item.subagent.as_mut() else {
             return;
         };
+        let before = subagent.clone();
         if !merge(subagent, event) && !created {
             return;
         }
+        // Progress and usage ticks are live only; anything else is history.
+        let durable = created || saved_fields(&before) != saved_fields(subagent);
         let terminal = subagent.state.is_terminal();
         item.completed = terminal;
         item.provider_reference = Some(reference);
         let item_id = item.id.clone();
-        let active_turn = state
-            .runtime_turn(session_id)
-            .map(|active| active.id.clone());
         let live = state.live_mut(session_id);
-        // Keep the active Turn's children (a terminal one can still take new work) and every
-        // child still running; forget settled children of Turns that ended.
-        live.subagents
-            .retain(|_, child| !child.terminal || Some(&child.turn_id) == active_turn.as_ref());
+        live.subagent_clock += 1;
+        let touched = live.subagent_clock;
         live.subagents.insert(
             child_reference,
             LiveChild {
@@ -423,8 +500,10 @@ impl Engine {
                 item_id,
                 generation,
                 terminal,
+                touched,
             },
         );
+        forget_oldest_settled(&mut live.subagents);
         self.transition(
             state,
             vec![EntityUpdate::ItemChanged {
@@ -432,32 +511,8 @@ impl Engine {
                 item,
             }],
             None,
-            true,
+            durable,
         );
-    }
-
-    /// Changes for a parent Turn that is settling: its children still running are now
-    /// background work. A child's end never settles the Turn; the Turn's end never ends a child.
-    pub(super) fn background_children(session: &SessionState, turn_id: &str) -> Vec<EntityUpdate> {
-        session
-            .detail
-            .items
-            .iter()
-            .filter(|item| item.turn_id == turn_id && !item.completed)
-            .filter_map(|item| {
-                let subagent = item.subagent.as_ref()?;
-                (subagent.state == SubagentState::Running && !subagent.background).then(|| {
-                    let mut item = item.clone();
-                    if let Some(subagent) = item.subagent.as_mut() {
-                        subagent.background = true;
-                    }
-                    EntityUpdate::ItemChanged {
-                        session_id: session.summary.id.clone(),
-                        item,
-                    }
-                })
-            })
-            .collect()
     }
 
     /// The runtime generation ended: its children that never reported an end are unknown.
@@ -509,6 +564,82 @@ impl Engine {
             self.transition(state, changes, None, true);
         }
     }
+}
+
+/// The fields of a child that are saved: everything but the live progress and usage.
+fn saved_fields(subagent: &Subagent) -> Subagent {
+    Subagent {
+        progress: None,
+        total_tokens: None,
+        ..subagent.clone()
+    }
+}
+
+fn forget_oldest_settled(children: &mut HashMap<String, LiveChild>) {
+    let settled = children.values().filter(|child| child.terminal).count();
+    if settled <= SETTLED_CHILDREN {
+        return;
+    }
+    let mut oldest: Vec<(u64, String)> = children
+        .iter()
+        .filter(|(_, child)| child.terminal)
+        .map(|(reference, child)| (child.touched, reference.clone()))
+        .collect();
+    oldest.sort_unstable();
+    for (_, reference) in oldest.into_iter().take(settled - SETTLED_CHILDREN) {
+        children.remove(&reference);
+    }
+}
+
+/// Changes for a parent Turn that is settling. A child the provider runs in the background
+/// keeps running (D-64); any other child still running ends unknown, since the provider never
+/// said how it ended. A child's end never settles the Turn. Returns the children it settled.
+pub(super) fn settle_children(
+    session: &SessionState,
+    turn_id: &str,
+    changes: &mut Vec<EntityUpdate>,
+) -> Vec<String> {
+    let mut settled = vec![];
+    for item in &session.detail.items {
+        if item.turn_id != turn_id || item.completed {
+            continue;
+        }
+        let Some(subagent) = item.subagent.as_ref() else {
+            continue;
+        };
+        if subagent.state.is_terminal() || subagent.background {
+            continue;
+        }
+        let mut item = item.clone();
+        if let Some(subagent) = item.subagent.as_mut() {
+            subagent.state = SubagentState::Unknown;
+            subagent.lost_at = Some(SubagentLoss::Turn);
+            subagent.progress = None;
+            subagent.ended_at_ms = Some(now());
+        }
+        item.completed = true;
+        settled.push(item.id.clone());
+        changes.push(EntityUpdate::ItemChanged {
+            session_id: session.summary.id.clone(),
+            item,
+        });
+    }
+    settled
+}
+
+/// The live index learns that children a settled Turn ended unknown are settled.
+pub(super) fn forget_settled(state: &mut State, session_id: &str, item_ids: &[String]) {
+    if item_ids.is_empty() {
+        return;
+    }
+    state.update_live(session_id, |live| {
+        for child in live.subagents.values_mut() {
+            if item_ids.contains(&child.item_id) {
+                child.terminal = true;
+            }
+        }
+        forget_oldest_settled(&mut live.subagents);
+    });
 }
 
 /// Give a child's new Items and Requests the child's Item id, as the pipeline built them for

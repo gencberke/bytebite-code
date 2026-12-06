@@ -86,7 +86,7 @@ impl From<String> for CommitError {
     }
 }
 
-const CURRENT_SCHEMA: u32 = 13;
+const CURRENT_SCHEMA: u32 = 14;
 
 const SCHEMA: &str = "
 CREATE TABLE metadata (id INTEGER PRIMARY KEY CHECK(id=1), sequence INTEGER NOT NULL);
@@ -129,6 +129,40 @@ fn migrate_session_worktrees(tx: &Transaction<'_>) -> Result<(), String> {
     // GEN-74: saved Sessions without a worktree binding work in their folder
     // as before. Publishing schema 13 prevents an older reader from starting
     // work in a Session whose worktree it does not know is still being made.
+    tx.pragma_update(None, "user_version", 13)
+        .map_err(|error| error.to_string())?;
+    migrate_subagents(tx)
+}
+
+fn migrate_subagents(tx: &Transaction<'_>) -> Result<(), String> {
+    // GEN-68: a child's activity names its `subagent` Item in an indexed column, so
+    // a child's work and a Session's children are read without scanning headers.
+    // Saved history without subagent Items reads as before. Publishing schema 14
+    // prevents an older reader from failing on a `subagent` Item or treating a
+    // child's own work as the parent's.
+    // Tables made by this build's history schema already have the column.
+    let has_column: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('paging_items') WHERE name='child_item_id')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|error| error.to_string())?;
+    if !has_column {
+        tx.execute_batch(
+            "ALTER TABLE paging_items ADD COLUMN child_item_id TEXT;
+             UPDATE paging_items SET child_item_id=json_extract(header,'$.childItemId')
+               WHERE json_valid(header) AND json_extract(header,'$.childItemId') IS NOT NULL;",
+        )
+        .map_err(|error| error.to_string())?;
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS paging_items_child
+           ON paging_items(session_id,child_item_id,position) WHERE child_item_id IS NOT NULL;
+         CREATE INDEX IF NOT EXISTS paging_items_subagents
+           ON paging_items(session_id,position) WHERE kind='\"subagent\"';",
+    )
+    .map_err(|error| error.to_string())?;
     tx.pragma_update(None, "user_version", CURRENT_SCHEMA)
         .map_err(|error| error.to_string())
 }
@@ -380,6 +414,10 @@ impl HistoryStore {
         } else if version == 12 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             migrate_session_worktrees(&tx)?;
+            tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 13 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            migrate_subagents(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         }
         // Existing stores have no changes field. Index only pending measurements

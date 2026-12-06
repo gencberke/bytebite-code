@@ -18,6 +18,8 @@ pub(super) struct SessionLive {
     pub(super) limit_wake: Option<super::limit_recovery::Wake>,
     /// The provider's own subagents this runtime reported, by the adapter's child reference.
     pub(super) subagents: HashMap<String, super::subagents::LiveChild>,
+    /// Orders the index's changes to `subagents`, to forget the oldest settled children first.
+    pub(super) subagent_clock: u64,
 }
 
 impl SessionLive {

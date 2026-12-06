@@ -308,6 +308,8 @@ pub enum SubagentFact {
 pub enum SubagentLoss {
     Restart,
     Process,
+    /// Its Turn settled and the provider never said how the child ended.
+    Turn,
 }
 
 /// A subagent as its parent Session records it. Every optional field is present only when the

@@ -1,9 +1,9 @@
-use super::super::history_paging_tests::live_engine_fixture;
+use super::super::history_paging_tests::{live_engine_fixture, start_live_turn};
 use super::super::{Engine, TurnStatus};
 use rusqlite::Connection;
 use serde_json::Value;
 use sphyrna_contracts::SubagentState;
-use sphyrna_contracts::{ItemKind, SubagentFact};
+use sphyrna_contracts::{HistoryItemCollection, HistoryWindow, ItemKind, Question, SubagentFact};
 use sphyrna_provider::protocol::{Outcome, ProviderEvent, SubagentEvent};
 
 fn observed(reference: &str, title: &str) -> ProviderEvent {
@@ -119,7 +119,9 @@ fn child_work_is_attributed_and_never_joins_the_parent_reply() {
         &turn,
         child(
             "a",
-            ProviderEvent::Text {
+            ProviderEvent::ItemDelta {
+                reference: "msg-1".into(),
+                item_kind: ItemKind::AssistantMessage,
                 text: "Child text".into(),
             },
         ),
@@ -153,8 +155,12 @@ fn child_work_is_attributed_and_never_joins_the_parent_reply() {
         &turn,
         child(
             "a",
-            ProviderEvent::TextCompleted {
+            ProviderEvent::ItemUpdated {
+                completed: true,
+                reference: "msg-1".into(),
+                item_kind: ItemKind::AssistantMessage,
                 text: "Child reply".into(),
+                work: None,
             },
         ),
     );
@@ -275,13 +281,21 @@ fn a_childs_request_is_a_request_of_the_parent_naming_the_child() {
         "answered on the provider's own id"
     );
     assert_eq!(request.child_item_id.as_deref(), Some(entry.id.as_str()));
+    assert_eq!(request.child_title.as_deref(), Some("Ping"));
     assert_eq!(request.turn_id, turn);
 }
 
 #[test]
 fn a_child_that_outlives_its_turn_keeps_reporting_to_that_turn() {
     let (dir, engine, session, turn) = live_engine_fixture();
-    engine.ingest(&session, &turn, observed("bg", "Explore"));
+    engine.ingest(
+        &session,
+        &turn,
+        update("bg", |event| {
+            event.title = Some("Explore".into());
+            event.background = Some(true);
+        }),
+    );
     engine.ingest(
         &session,
         &turn,
@@ -381,4 +395,551 @@ fn a_child_running_at_restart_is_saved_as_unknown() {
     );
     assert!(entry.1);
     drop(engine);
+}
+
+fn tool(reference: &str, text: &str) -> ProviderEvent {
+    ProviderEvent::ItemUpdated {
+        completed: true,
+        reference: reference.into(),
+        item_kind: ItemKind::Tool,
+        text: text.into(),
+        work: None,
+    }
+}
+
+fn session_preview(engine: &Engine) -> Option<String> {
+    engine
+        .subscribe()
+        .snapshot
+        .sessions
+        .remove(0)
+        .latest_turn_preview
+}
+
+#[test]
+fn a_background_child_keeps_reporting_to_its_turn_after_the_next_turn_starts() {
+    let (dir, engine, session, first) = live_engine_fixture();
+    engine.ingest(
+        &session,
+        &first,
+        update("bg", |event| {
+            event.title = Some("Explore".into());
+            event.background = Some(true);
+        }),
+    );
+    engine.ingest(
+        &session,
+        &first,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed,
+        },
+    );
+    start_live_turn(&engine, &session, "turn-next");
+    engine.ingest_subagent(
+        &session,
+        Some("turn-next"),
+        None,
+        child("bg", tool("read-1", "Read reader.ts")),
+    );
+    engine.ingest_subagent(
+        &session,
+        Some("turn-next"),
+        None,
+        update("bg", |event| {
+            event.state = Some(SubagentState::Completed);
+            event.result = Some("Found it.".into());
+        }),
+    );
+    let entry = &subagents(&dir, &first)[0];
+    assert_eq!(entry.0["subagent"]["state"], "completed");
+    assert!(
+        saved_items(&dir, &first)
+            .iter()
+            .any(|(header, _)| header["kind"] == "tool" && header["childItemId"] == entry.0["id"]),
+        "the child's work after the next Turn started is saved under its own Turn"
+    );
+    assert!(
+        !saved_items(&dir, "turn-next")
+            .iter()
+            .any(|(header, _)| header["kind"] == "tool"),
+        "and never under the active Turn"
+    );
+}
+
+#[test]
+fn a_turn_that_settles_without_word_of_its_foreground_children_leaves_them_unknown() {
+    let (dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(&session, &turn, observed("fg", "Foreground"));
+    engine.ingest(
+        &session,
+        &turn,
+        update("bg", |event| {
+            event.title = Some("Background".into());
+            event.background = Some(true);
+        }),
+    );
+    engine.ingest(
+        &session,
+        &turn,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Interrupted,
+        },
+    );
+    let children = subagents(&dir, &turn);
+    let foreground = &children[0];
+    assert_eq!(foreground.0["subagent"]["state"], "unknown");
+    assert_eq!(foreground.0["subagent"]["lostAt"], "turn");
+    assert_eq!(foreground.0["subagent"]["background"], false);
+    assert!(foreground.1, "an unknown child is settled history");
+    let background = &children[1];
+    assert_eq!(background.0["subagent"]["state"], "running");
+    assert!(!background.1);
+}
+
+#[test]
+fn a_late_report_of_the_same_end_fills_what_the_end_left_out() {
+    let (dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(&session, &turn, observed("a", "Ping"));
+    engine.ingest(
+        &session,
+        &turn,
+        update("a", |event| event.state = Some(SubagentState::Completed)),
+    );
+    engine.ingest(
+        &session,
+        &turn,
+        update("a", |event| {
+            event.state = Some(SubagentState::Completed);
+            event.result = Some("Two tests fail.".into());
+            event.total_tokens = Some(1200);
+        }),
+    );
+    // A report of a different end cannot rewrite the outcome.
+    engine.ingest(
+        &session,
+        &turn,
+        update("a", |event| {
+            event.state = Some(SubagentState::Failed);
+            event.failure = Some("late".into());
+        }),
+    );
+    let entry = &subagents(&dir, &turn)[0].0["subagent"];
+    assert_eq!(entry["state"], "completed");
+    assert_eq!(entry["result"], "Two tests fail.");
+    assert_eq!(entry["totalTokens"], 1200);
+    assert!(entry.get("failure").is_none());
+}
+
+#[test]
+fn an_unknown_child_cannot_be_reopened() {
+    let (dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(&session, &turn, observed("a", "Ping"));
+    engine.ingest(
+        &session,
+        &turn,
+        update("a", |event| event.state = Some(SubagentState::Unknown)),
+    );
+    engine.ingest(
+        &session,
+        &turn,
+        update("a", |event| {
+            event.reopen = true;
+            event.progress = Some("again".into());
+        }),
+    );
+    assert_eq!(subagents(&dir, &turn)[0].0["subagent"]["state"], "unknown");
+}
+
+#[test]
+fn an_invalid_child_question_never_fails_the_parent_turn() {
+    let (_dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(&session, &turn, observed("a", "Ping"));
+    engine.ingest(
+        &session,
+        &turn,
+        child(
+            "a",
+            ProviderEvent::Question {
+                reference: "q-1".into(),
+                title: "Pick".into(),
+                questions: Vec::<Question>::new(),
+            },
+        ),
+    );
+    assert_eq!(turn_status(&engine, &session, &turn), TurnStatus::Working);
+    assert!(
+        engine
+            .read_session_control(&session)
+            .unwrap()
+            .pending_requests
+            .is_empty()
+    );
+}
+
+#[test]
+fn child_text_never_becomes_the_sessions_preview_or_the_kept_reply() {
+    let (dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(&session, &turn, observed("a", "Ping"));
+    engine.ingest(
+        &session,
+        &turn,
+        ProviderEvent::Text {
+            text: "Parent streaming".into(),
+        },
+    );
+    engine.ingest(
+        &session,
+        &turn,
+        child(
+            "a",
+            ProviderEvent::ItemDelta {
+                reference: "m1".into(),
+                item_kind: ItemKind::AssistantMessage,
+                text: "Child streaming".into(),
+            },
+        ),
+    );
+    assert_eq!(
+        session_preview(&engine).as_deref(),
+        Some("Parent streaming")
+    );
+    // A child's finished message does not hide the parent's streaming one.
+    engine.ingest(
+        &session,
+        &turn,
+        child(
+            "a",
+            ProviderEvent::ItemUpdated {
+                completed: true,
+                reference: "m2".into(),
+                item_kind: ItemKind::AssistantMessage,
+                text: "Child done".into(),
+                work: None,
+            },
+        ),
+    );
+    engine.ingest(
+        &session,
+        &turn,
+        ProviderEvent::Text {
+            text: " more".into(),
+        },
+    );
+    assert_eq!(
+        session_preview(&engine).as_deref(),
+        Some("Parent streaming more")
+    );
+    engine.ingest(
+        &session,
+        &turn,
+        update("a", |event| event.background = Some(true)),
+    );
+    engine.ingest(
+        &session,
+        &turn,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Interrupted,
+        },
+    );
+    let streaming: Vec<_> = saved_items(&dir, &turn)
+        .into_iter()
+        .filter(|(header, _)| {
+            header["kind"] == "assistantMessage" && !header["childItemId"].is_null()
+        })
+        .filter(|(header, _)| header["text"]["preview"] == "Child streaming")
+        .collect();
+    assert!(
+        streaming.iter().all(|(_, completed)| !completed),
+        "a still-running child's message is not settled by its parent's Stop: {streaming:?}"
+    );
+}
+
+#[test]
+fn child_references_cannot_reach_another_childs_entry_and_bare_text_is_refused() {
+    let (dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(&session, &turn, observed("foo", "Foo"));
+    engine.ingest(&session, &turn, observed("subagent", "Sub"));
+    engine.ingest(&session, &turn, child("subagent", tool("foo", "Sub tool")));
+    engine.ingest(
+        &session,
+        &turn,
+        child(
+            "subagent",
+            ProviderEvent::Text {
+                text: "bare".into(),
+            },
+        ),
+    );
+    let items = saved_items(&dir, &turn);
+    let foo: Vec<_> = items
+        .iter()
+        .filter(|(header, _)| header["subagent"]["title"] == "Foo")
+        .collect();
+    assert_eq!(foo.len(), 1);
+    assert_eq!(foo[0].0["kind"], "subagent");
+    assert!(
+        items
+            .iter()
+            .any(|(header, _)| header["kind"] == "tool" && header["text"]["preview"] == "Sub tool")
+    );
+    assert!(
+        !items
+            .iter()
+            .any(|(header, _)| header["text"]["preview"] == "bare"),
+        "a child's text has its own Item reference"
+    );
+}
+
+#[test]
+fn child_names_are_one_plain_line() {
+    let (dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(
+        &session,
+        &turn,
+        update("a", |event| {
+            event.title = Some("\u{202e}Fix\nthe\u{0007} tests\u{2066}".into());
+            event.role = Some("re\u{200f}viewer\r".into());
+            event.model = Some("\u{1b}[31mhaiku".into());
+            event.brief = Some("line one\nline \u{202e}two".into());
+        }),
+    );
+    let entry = &subagents(&dir, &turn)[0].0["subagent"];
+    assert_eq!(entry["title"], "Fix the tests");
+    assert_eq!(entry["role"], "reviewer");
+    assert_eq!(entry["model"], "[31mhaiku");
+    assert_eq!(entry["brief"], "line one\nline two");
+}
+
+#[test]
+fn progress_is_live_only_and_never_written_per_tick() {
+    let (dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(&session, &turn, observed("a", "Ping"));
+    engine.ingest(
+        &session,
+        &turn,
+        update("a", |event| {
+            event.progress = Some("Running cargo test".into())
+        }),
+    );
+    assert!(
+        subagents(&dir, &turn)[0].0["subagent"]
+            .get("progress")
+            .is_none(),
+        "progress is not saved"
+    );
+    let page = engine
+        .read_turn_items(
+            &session,
+            &turn,
+            HistoryItemCollection::All,
+            HistoryWindow::First,
+        )
+        .unwrap();
+    let entry = page
+        .entries
+        .iter()
+        .find(|item| item.kind == ItemKind::Subagent)
+        .unwrap();
+    assert_eq!(
+        entry.subagent.as_ref().unwrap().progress.as_deref(),
+        Some("Running cargo test"),
+        "the running child shows its latest progress"
+    );
+}
+
+#[test]
+fn a_settled_child_of_an_ended_turn_reopens_in_place() {
+    let (dir, engine, session, first) = live_engine_fixture();
+    engine.ingest(&session, &first, observed("a", "Ping"));
+    engine.ingest(
+        &session,
+        &first,
+        update("a", |event| event.state = Some(SubagentState::Completed)),
+    );
+    engine.ingest(
+        &session,
+        &first,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed,
+        },
+    );
+    start_live_turn(&engine, &session, "turn-next");
+    // Another child's report in the next Turn must not make the index forget the first.
+    engine.ingest(&session, "turn-next", observed("b", "Other"));
+    engine.ingest(
+        &session,
+        "turn-next",
+        update("a", |event| {
+            event.reopen = true;
+            event.state = Some(SubagentState::Running);
+        }),
+    );
+    let entries = subagents(&dir, &first);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].0["subagent"]["state"], "running");
+    let next = subagents(&dir, "turn-next");
+    assert_eq!(next.len(), 1, "only the other child is the next Turn's");
+    assert_eq!(next[0].0["subagent"]["title"], "Other");
+}
+
+fn reopen(dir: &tempfile::TempDir) -> Engine {
+    Engine::open(
+        dir.path().into(),
+        std::sync::Arc::new(sphyrna_provider_test_support::ProcessProvider::new(
+            std::path::PathBuf::from("/missing-unused"),
+        )),
+        dir.path().into(),
+    )
+}
+
+#[test]
+fn schema_thirteen_stores_migrate_and_are_fenced_from_older_readers() {
+    let (dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(&session, &turn, observed("a", "Ping"));
+    engine.ingest(&session, &turn, child("a", tool("call-1", "Read")));
+    drop(engine);
+    let path = dir.path().join("history.sqlite3");
+    // A schema 13 store has no child column; its activity names the child in the header.
+    Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "DROP INDEX paging_items_child; DROP INDEX paging_items_subagents;
+             ALTER TABLE paging_items DROP COLUMN child_item_id; PRAGMA user_version=13;",
+        )
+        .unwrap();
+    let engine = reopen(&dir);
+    let db = Connection::open(&path).unwrap();
+    let version: u32 = db
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 14);
+    let linked: Vec<(String, String)> = db
+        .prepare("SELECT kind,child_item_id FROM paging_items WHERE child_item_id IS NOT NULL")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let entry = subagents(&dir, &turn)[0].0["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(linked, [("\"tool\"".to_string(), entry)]);
+    drop(engine);
+}
+
+#[test]
+fn a_sessions_children_read_across_turns_after_restart_with_their_requests() {
+    let (dir, engine, session, first) = live_engine_fixture();
+    engine.ingest(&session, &first, observed("a", "Ping"));
+    engine.ingest(
+        &session,
+        &first,
+        child(
+            "a",
+            ProviderEvent::Approval {
+                reference: "request-7".into(),
+                item_reference: "cmd-1".into(),
+                title: "Run this command?".into(),
+                subject: "cargo test".into(),
+                is_command: true,
+                reason: String::new(),
+                scope: String::new(),
+                details: String::new(),
+                options: vec![],
+            },
+        ),
+    );
+    engine.ingest(
+        &session,
+        &first,
+        update("a", |event| event.state = Some(SubagentState::Completed)),
+    );
+    engine.ingest(
+        &session,
+        &first,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed,
+        },
+    );
+    start_live_turn(&engine, &session, "turn-next");
+    engine.ingest(&session, "turn-next", observed("b", "Pong"));
+    drop(engine);
+    let engine = reopen(&dir);
+    let page = engine
+        .read_session_subagents(&session, HistoryWindow::Latest)
+        .unwrap();
+    let children: Vec<_> = page
+        .entries
+        .iter()
+        .map(|item| {
+            let child = item.subagent.as_ref().unwrap();
+            (item.turn_id.clone(), child.title.clone(), child.state)
+        })
+        .collect();
+    assert_eq!(
+        children,
+        [
+            (first.clone(), "Ping".to_string(), SubagentState::Completed),
+            (
+                "turn-next".to_string(),
+                "Pong".to_string(),
+                SubagentState::Unknown
+            ),
+        ]
+    );
+    let requests = engine
+        .read_turn_requests(&session, &first, HistoryWindow::First)
+        .unwrap();
+    let request = &requests.entries[0];
+    assert_eq!(
+        request.child_item_id.as_deref(),
+        Some(page.entries[0].id.as_str())
+    );
+    assert_eq!(request.child_title.as_deref(), Some("Ping"));
+    drop(engine);
+}
+
+#[test]
+fn a_reused_reference_in_a_later_turn_is_a_new_child_there() {
+    let (dir, engine, session, first) = live_engine_fixture();
+    engine.ingest(&session, &first, observed("p", "First"));
+    engine.ingest(
+        &session,
+        &first,
+        update("p", |event| event.state = Some(SubagentState::Ended)),
+    );
+    engine.ingest(
+        &session,
+        &first,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed,
+        },
+    );
+    start_live_turn(&engine, &session, "turn-next");
+    engine.ingest(
+        &session,
+        "turn-next",
+        update("p", |event| {
+            event.title = Some("Second".into());
+            event.state = Some(SubagentState::Running);
+        }),
+    );
+    engine.ingest(
+        &session,
+        "turn-next",
+        child("p", tool("call-1", "Second tool")),
+    );
+    let earlier = subagents(&dir, &first);
+    assert_eq!(earlier.len(), 1);
+    assert_eq!(earlier[0].0["subagent"]["title"], "First");
+    assert_eq!(earlier[0].0["subagent"]["state"], "ended");
+    let next = subagents(&dir, "turn-next");
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].0["subagent"]["title"], "Second");
+    assert!(
+        saved_items(&dir, "turn-next")
+            .iter()
+            .any(|(header, _)| header["kind"] == "tool" && header["childItemId"] == next[0].0["id"])
+    );
 }

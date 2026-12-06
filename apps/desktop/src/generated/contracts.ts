@@ -353,7 +353,7 @@ export type SubagentState = "running" | "completed" | "failed" | "stopped" | "en
 
 export type SubagentFact = "brief" | "messages" | "outcome";
 
-export type SubagentLoss = "restart" | "process";
+export type SubagentLoss = "restart" | "process" | "turn";
 
 export type Subagent = { state: SubagentState, title: string, role?: string, brief?: string, model?: string, progress?: string, result?: string, failure?: string, totalTokens?: number, 
 /**
@@ -499,7 +499,11 @@ limitContinuation?: LimitContinuation, userMessage: HistoryItem | null, openingN
 
 export type SessionControl = { restartContinuation?: RestartContinuation, checkout?: WorkspaceCheckout, epoch: string, sequence: number, sessionId: string, summary: SessionSummary, latestTurn: TurnOverview | null, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, pendingRequests: Array<ApprovalRequest>, };
 
-export type HistoryRequest = { id: string, turnId: string, itemId: string | null, position: number, status: RequestStatus, isQuestion: boolean, hasSelectedOption: boolean, responseSubmitted: boolean, uncertain: boolean, title: HistoryTextValue, subject: HistoryTextValue, selectedOptionLabel: HistoryTextValue | null, questionCount: number, hasAnswers: boolean, };
+export type HistoryRequest = { id: string, turnId: string, itemId: string | null, position: number, status: RequestStatus, isQuestion: boolean, hasSelectedOption: boolean, responseSubmitted: boolean, uncertain: boolean, title: HistoryTextValue, subject: HistoryTextValue, selectedOptionLabel: HistoryTextValue | null, questionCount: number, hasAnswers: boolean, 
+/**
+ * The `subagent` Item whose Request this is, and that child's name when it asked.
+ */
+childItemId?: string, childTitle?: string, };
 
 export type HistoryFileChange = { id: string, position: number, path: HistoryTextValue, change: HistoryTextValue, diff: HistoryTextValue, };
 

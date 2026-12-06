@@ -154,12 +154,34 @@ impl Engine {
         let Some(session) = state.sessions.get(session_id) else {
             return;
         };
-        let Some(turn) = session
+        let saved_turn;
+        let turn = match session
             .turns
             .get(turn_id)
             .and_then(|index| session.detail.turns.get(*index))
-        else {
-            return;
+        {
+            Some(turn) => turn,
+            // Live state holds only the latest Turn; a background child's own work still
+            // reaches the earlier Turn that launched it (D-64).
+            None if child.is_some() => {
+                let loaded = state
+                    .store
+                    .as_ref()
+                    .ok_or_else(|| "History is unavailable".to_string())
+                    .and_then(|store| super::history_canonical::turn(&store.connection, turn_id));
+                match loaded {
+                    Ok(turn) if turn.session_id == session_id => {
+                        saved_turn = turn;
+                        &saved_turn
+                    }
+                    Ok(_) => return,
+                    Err(error) => {
+                        self.fail_storage_read(&mut state, &error);
+                        return;
+                    }
+                }
+            }
+            None => return,
         };
         if child.is_none() && !turn.status.is_active() {
             return;
@@ -249,6 +271,7 @@ impl Engine {
         let mut durable = true;
         let mut summary = Cow::Borrowed(&session.summary);
         let mut revoke_request = None;
+        let mut settled_children = Vec::new();
         let terminal = matches!(&event, ProviderEvent::Terminal { .. });
         let settlement = match &event {
             ProviderEvent::RequestResolved { .. } => Some(RequestStatus::Resolved),
@@ -543,6 +566,11 @@ impl Engine {
                     return;
                 }
                 if reference.is_empty() || !question::valid_questions(&questions) {
+                    // A child's malformed Request is the child's problem, never the parent's
+                    // Turn: it has no answer path and is dropped.
+                    if child.is_some() {
+                        return;
+                    }
                     if let Some(runtime) = state.runtime_mut(session_id) {
                         runtime.request_close();
                     }
@@ -716,7 +744,7 @@ impl Engine {
                     turn,
                 });
                 close_requests(session, turn_id, RequestStatus::Expired, &mut changes);
-                changes.extend(Self::background_children(session, turn_id));
+                settled_children = super::subagents::settle_children(session, turn_id, &mut changes);
                 summary.pending_requests = 0;
                 summary.pending_questions = 0;
             }
@@ -758,6 +786,7 @@ impl Engine {
                     .and_then(|index| session.detail.items.get(*index))
                     .is_some_and(|item| {
                         item.kind == ItemKind::AssistantMessage
+                            && item.child_item_id.is_none()
                             && item.text.len() < session_preview::PREFIX_BYTES
                     })
             });
@@ -791,6 +820,7 @@ impl Engine {
                 );
             }
             if terminal {
+                super::subagents::forget_settled(&mut state, session_id, &settled_children);
                 revoke(&mut state, session_id);
                 self.finish_turn_changes(&mut state, turn_id, cessation_confirmed);
                 self.settle_runtime_turn(&mut state, session_id, turn_id);
@@ -840,9 +870,11 @@ fn adjust_pending(
 /// because the Turn is no longer active. Reasoning and plans stay unsaved.
 fn keep_shown_replies(session: &SessionState, turn_id: &str, changes: &mut Vec<EntityUpdate>) {
     for item in &session.detail.items {
+        // A child's message is its own: a background child may still be streaming it.
         if item.turn_id == turn_id
             && !item.completed
             && item.kind == ItemKind::AssistantMessage
+            && item.child_item_id.is_none()
             && item.work.is_none()
             && !item.text.is_empty()
         {

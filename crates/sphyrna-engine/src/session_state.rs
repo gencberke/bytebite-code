@@ -127,7 +127,9 @@ impl SessionState {
     }
     pub fn item(&mut self, item: &Item) {
         self.next_item = self.next_item.max(u64::from(item.position) + 1);
-        if item.completed && item.kind == ItemKind::AssistantMessage {
+        // A child's own reply is not the parent's: it never hides the parent's streaming one.
+        if item.completed && item.kind == ItemKind::AssistantMessage && item.child_item_id.is_none()
+        {
             self.completed_assistant_position =
                 self.completed_assistant_position.max(Some(item.position));
         }
@@ -192,6 +194,7 @@ impl SessionState {
                 item.turn_id == turn.id
                     && !item.completed
                     && item.kind == ItemKind::AssistantMessage
+                    && item.child_item_id.is_none()
                     && Some(item.position) > self.completed_assistant_position
             })
             .filter_map(|item| session_preview::line(&item.text).map(|line| (item.position, line)))

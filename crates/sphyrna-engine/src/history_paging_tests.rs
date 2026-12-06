@@ -901,7 +901,7 @@ fn current_v6_fixture_migrates_atomically_and_preserves_original_records() {
                 .connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 13);
+            assert_eq!(version, 14);
             for (id, payload) in payloads {
                 let original: Item = serde_json::from_str(&payload).unwrap();
                 assert_eq!(
@@ -1481,7 +1481,7 @@ fn genuine_runtime_v6_fixtures_preserve_records_and_question_receipts() {
                 .connection
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(actual_version, 13);
+            assert_eq!(actual_version, 14);
             let stored_summary: SessionSummary = serde_json::from_str(
                 &store
                     .connection
@@ -1925,7 +1925,7 @@ fn v8_canonical_migration_preserves_genuine_v6_records_and_request_foreign_key()
             .connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 13);
+        assert_eq!(version, 14);
         for table in ["turns", "items"] {
             let exists: bool = store
                 .connection
@@ -2649,7 +2649,7 @@ fn r5_j06_r3_existing_v8_recovery_refuses_corrupt_active_headers_atomically() {
             .connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 13);
+        assert_eq!(version, 14);
         let command: String = store
             .connection
             .query_row(
@@ -2945,6 +2945,14 @@ pub(crate) fn live_engine_fixture() -> (tempfile::TempDir, Engine, String, Strin
         dir.path().into(),
     );
     let turn_id = "turn-live".to_string();
+    start_live_turn(&engine, &session, &turn_id);
+    (dir, engine, session, turn_id)
+}
+
+/// Start a new Working Turn with its prompt, as acceptance would; the Session's latest Turn.
+pub(crate) fn start_live_turn(engine: &Engine, session: &str, turn_id: &str) {
+    let session = session.to_string();
+    let turn_id = turn_id.to_string();
     {
         let mut state = engine.0.state.lock().unwrap();
         let current = &state.sessions[&session];
@@ -2959,7 +2967,9 @@ pub(crate) fn live_engine_fixture() -> (tempfile::TempDir, Engine, String, Strin
             ItemKind::UserMessage,
             "next".into(),
         );
-        message.id = "live-user".into();
+        // "turn-live" keeps its prompt "live-user", which other tests address.
+        let name = turn_id.strip_prefix("turn-").unwrap_or(&turn_id);
+        message.id = format!("{name}-user");
         let mut summary = current.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;
         assert!(engine.transition(
@@ -2979,7 +2989,6 @@ pub(crate) fn live_engine_fixture() -> (tempfile::TempDir, Engine, String, Strin
             true
         ));
     }
-    (dir, engine, session, turn_id)
 }
 
 #[test]
@@ -6578,7 +6587,7 @@ fn v10_history_migrates_with_implicit_user_origin_and_preserves_missing_message_
         .connection
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 13);
+    assert_eq!(version, 14);
     let migrated: String = store
         .connection
         .query_row(

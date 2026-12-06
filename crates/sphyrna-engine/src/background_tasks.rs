@@ -783,12 +783,19 @@ fn observe(
         return Ok(None);
     }
     let store = state.store.as_ref().ok_or("History is unavailable")?;
-    let item = match turn.zip(described.item_reference.as_deref()) {
-        Some((turn, reference)) => match store
+    // A provider's own subagent is its child entry (GEN-68), wherever its Turn is: the live
+    // index knows it by the launching call, so a background child is never a task of its own.
+    let child = (described.kind == sphyrna_contracts::BackgroundTaskKind::Agent)
+        .then_some(described.item_reference.as_deref())
+        .flatten()
+        .and_then(|reference| state.live(session)?.subagents.get(reference))
+        .map(|child| (child.turn_id.clone(), child.item_id.clone()));
+    let item = match (child, turn.zip(described.item_reference.as_deref())) {
+        (Some(link), _) => Some(link),
+        (None, Some((turn, reference))) => match store
             .item_by_reference(session, turn, Some(reference))
             .map_err(|e| e.message)?
         {
-            // A provider's own subagent is its launching call's child entry (GEN-68).
             None if described.kind == sphyrna_contracts::BackgroundTaskKind::Agent => store
                 .item_by_reference(
                     session,
@@ -797,8 +804,9 @@ fn observe(
                 )
                 .map_err(|e| e.message)?,
             found => found,
-        },
-        None => None,
+        }
+        .map(|item| (item.turn_id, item.id)),
+        (None, None) => None,
     };
     if let Some(mut record) = native_record(
         state.store.as_ref().ok_or("History is unavailable")?,
@@ -807,10 +815,10 @@ fn observe(
         &described.id,
     )? {
         if record.task.item_id.is_none()
-            && let Some(item) = item
+            && let Some((turn_id, item_id)) = item
         {
-            record.task.turn_id = Some(item.turn_id);
-            record.task.item_id = Some(item.id);
+            record.task.turn_id = Some(turn_id);
+            record.task.item_id = Some(item_id);
             return Ok(Some(updated(session, record)));
         }
         return Ok(None);
@@ -826,8 +834,8 @@ fn observe(
         provider_id: described.id,
         task: BackgroundTask {
             id: id(),
-            turn_id: item.as_ref().map(|item| item.turn_id.clone()),
-            item_id: item.map(|item| item.id),
+            turn_id: item.as_ref().map(|(turn_id, _)| turn_id.clone()),
+            item_id: item.map(|(_, item_id)| item_id),
             kind: described.kind,
             label,
             started_at_ms: now() as u64,

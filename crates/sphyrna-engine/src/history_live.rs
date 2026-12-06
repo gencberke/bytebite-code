@@ -90,6 +90,10 @@ pub(super) fn project_live_item(
 ) -> Result<HistoryItem, HistoryReadError> {
     let invalid = || HistoryStore::storage_error(&item.session_id, Some(&item.id));
     header.text = live_value(&header.text, &item.text, epoch, &versions.text);
+    // A running child's latest progress and usage exist only in live state.
+    if header.subagent.is_some() {
+        header.subagent.clone_from(&item.subagent);
+    }
     match (&mut header.work, &item.work) {
         (Some(projected), Some(work)) => {
             projected.output = match output {
@@ -272,6 +276,18 @@ impl Engine {
                 window,
                 |item| live_item(state, session_id, item),
             )
+        })
+    }
+    /// The Session's subagents across every Turn, loaded or not, with live progress.
+    pub fn read_session_subagents(
+        &self,
+        session_id: &str,
+        window: HistoryWindow,
+    ) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
+        self.history_read(session_id, |state, store| {
+            store.read_subagents_with(session_id, state.sequence, window, |item| {
+                live_item(state, session_id, item)
+            })
         })
     }
     pub fn read_turn_requests(

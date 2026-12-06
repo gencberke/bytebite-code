@@ -532,10 +532,13 @@ impl HistoryStore {
         }
         parsed.boundary.parse().map_err(|_| invalid())
     }
+    /// A collection with a parent column but no parent id spans every parent of the Session.
     fn query_filter(collection: &Collection<'_>) -> String {
-        match collection.parent_column {
-            Some(column) => format!("session_id=?1 AND {column}=?2 {}", collection.filter),
-            None => format!("session_id=?1 AND ?2=?2 {}", collection.filter),
+        match (collection.parent_column, collection.parent_id) {
+            (Some(column), Some(_)) => {
+                format!("session_id=?1 AND {column}=?2 {}", collection.filter)
+            }
+            _ => format!("session_id=?1 AND ?2=?2 {}", collection.filter),
         }
     }
     fn anchor(
@@ -742,8 +745,11 @@ impl HistoryStore {
                     Self::sql_read_error(error, Self::storage_error(session, collection.parent_id))
                 })?,
             };
+            // A collection spanning every parent checks each row's own parent in `verify`.
+            let spans_parents =
+                collection.parent_column.is_some() && collection.parent_id.is_none();
             if identity.session_id != session
-                || identity.parent_id.as_deref() != collection.parent_id
+                || (!spans_parents && identity.parent_id.as_deref() != collection.parent_id)
             {
                 return Err(Self::storage_error(session, Some(&identity.id)));
             }
@@ -942,7 +948,7 @@ impl HistoryStore {
             return Err(invalid());
         }
         let first_user:Option<String>=self.connection.query_row("SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"userMessage\"' ORDER BY position LIMIT 1",params![session,identity.id],|r| r.get(0)).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
-        let last_assistant:Option<String>=self.connection.query_row("SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"assistantMessage\"' AND completed=1 AND json_extract(header,'$.childItemId') IS NULL ORDER BY position DESC LIMIT 1",params![session,identity.id],|r| r.get(0)).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
+        let last_assistant:Option<String>=self.connection.query_row("SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"assistantMessage\"' AND completed=1 AND child_item_id IS NULL ORDER BY position DESC LIMIT 1",params![session,identity.id],|r| r.get(0)).optional().map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
         let plans: u32 = self.connection.query_row(
             "SELECT count(*) FROM paging_items WHERE session_id=?1 AND turn_id=?2 AND kind='\"plan\"'",
             params![session, identity.id], |row| row.get(0),
@@ -1172,6 +1178,30 @@ impl HistoryStore {
                 parent_column: Some("turn_id"),
                 parent_id: Some(turn),
                 filter,
+                revision: None,
+            },
+            window,
+            overlay,
+        )
+    }
+    /// A Session's provider subagents across all its Turns, in launch order (GEN-68).
+    pub(super) fn read_subagents_with(
+        &self,
+        session: &str,
+        sequence: u32,
+        window: HistoryWindow,
+        overlay: impl FnMut(HistoryItem) -> Result<HistoryItem, HistoryReadError>,
+    ) -> Result<HistoryPage<HistoryItem>, HistoryReadError> {
+        self.require_session(session)?;
+        self.projected_page_map(
+            session,
+            sequence,
+            Collection {
+                name: "subagents",
+                table: "paging_items",
+                parent_column: Some("turn_id"),
+                parent_id: None,
+                filter: "AND kind='\"subagent\"'",
                 revision: None,
             },
             window,

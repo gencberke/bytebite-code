@@ -75,9 +75,9 @@ export function childWorkUnreportedNote(
 
 /** Why a child shows "end not reported". */
 export function childWorkLostNote(lostAt: NonNullable<ChildWorkView['lostAt']>): string {
-  return lostAt === 'restart'
-    ? 'The app lost track of this subagent at a restart, before it reported an end.'
-    : 'Its provider process ended before this subagent reported an end.'
+  if (lostAt === 'restart') return 'The app lost track of this subagent at a restart, before it reported an end.'
+  if (lostAt === 'turn') return 'Its Turn ended before this subagent reported an end.'
+  return 'Its provider process ended before this subagent reported an end.'
 }
 
 /**

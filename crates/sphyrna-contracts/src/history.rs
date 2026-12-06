@@ -227,6 +227,13 @@ pub struct HistoryRequest {
     pub question_count: u32,
     // True only when the saved question answer array has at least one entry.
     pub has_answers: bool,
+    /// The `subagent` Item whose Request this is, and that child's name when it asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_item_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_title: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

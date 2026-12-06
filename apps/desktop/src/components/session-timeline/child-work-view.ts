@@ -24,7 +24,7 @@ export type ChildWorkView = {
   /** A Stop was sent; `unconfirmed` once the provider has not confirmed it in time (as a background task). */
   stop?: 'sent' | 'unconfirmed'
   /** Why an `unknown` child has no end: the app restarted, or its provider process ended. */
-  lostAt?: 'restart' | 'process'
+  lostAt?: 'restart' | 'process' | 'turn'
   /** Running: time since it started, ticking ("1m 4s"). Settled: how long it ran. */
   elapsedLabel?: string
   /** The latest thing it reported doing, while it runs: "Reading src/pty/reader.ts". */
