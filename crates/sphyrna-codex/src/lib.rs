@@ -1246,10 +1246,15 @@ impl RunState {
     }
 
     /// Refuse the linked children's approvals still open when this Turn ends: a child cannot
-    /// be answered once its parent's Turn is over.
+    /// be answered once its parent's Turn is over. An approval already answered gets no
+    /// second answer.
     async fn refuse_child_approvals(&mut self, runtime: &mut TurnConnection) {
         for key in std::mem::take(&mut self.child_approvals) {
-            if let Some(approval) = self.approvals.remove(&key) {
+            // An answered approval keeps empty choices until serverRequest/resolved:
+            // it already has its one answer.
+            if let Some(approval) = self.approvals.remove(&key)
+                && !approval.choices.is_empty()
+            {
                 let _ = runtime
                     .write(&json!({"id":approval.id,"error":{"code":-32600,"message":"The parent Codex Turn ended"}}))
                     .await;

@@ -792,8 +792,10 @@ async fn linked_subagent_threads_become_children_of_the_parent_turn() {
     assert_eq!(refusals[0]["id"], "child-unsupported");
 }
 
-/// Gemini round 2, 2.3: Stop refuses a child's open approval on the dedicated runtime, as the
-/// end of the parent's Turn does, rather than dropping it unanswered.
+/// Gemini round 2, 2.3: Stop refuses a child's open approval in the Turn's own loop, as the
+/// end of the parent's Turn does, rather than dropping it unanswered. The shared host's own
+/// decline at `turn/completed` carries another message, so only the Turn's refusal passes
+/// (Gemini round 3, 6.1).
 #[tokio::test]
 async fn stop_refuses_a_childs_open_approval() {
     let h = Harness::new("subagents");
@@ -805,11 +807,13 @@ async fn stop_refuses_a_childs_open_approval() {
     h.wait(ended).await;
     h.engine.shutdown().await;
     let refusals = h.journal("refusal");
-    assert!(
-        refusals
-            .iter()
-            .any(|refusal| refusal["id"] == "child-approval"),
-        "{refusals:?}"
+    let refusal = refusals
+        .iter()
+        .find(|refusal| refusal["id"] == "child-approval")
+        .unwrap_or_else(|| panic!("{refusals:?}"));
+    assert_eq!(
+        refusal["error"]["message"], "The parent Codex Turn ended",
+        "Stop refuses it before the Turn ends: {refusals:?}"
     );
     // Stop reaches the running child's own Turn, which it followed from `turn/started`.
     let interrupts = h.journal("interrupt");
