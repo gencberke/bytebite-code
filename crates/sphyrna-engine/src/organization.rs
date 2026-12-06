@@ -30,6 +30,8 @@ impl Drop for DeletingSession {
     fn drop(&mut self) {
         if let Ok(mut state) = self.engine.0.lock_state() {
             state.deleting_sessions.remove(&self.id);
+            // A deletion that failed keeps the Session's arm.
+            self.engine.sync_limit_wakes(&mut state, [self.id.as_str()]);
             if state.sessions.contains_key(&self.id) && !state.runtime_blocks(&self.id) {
                 self.engine.schedule_queue(&mut state, self.id.clone());
             }

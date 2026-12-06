@@ -41,6 +41,10 @@ struct Controls {
     next: Mutex<Vec<Outcome>>,
     refuse_prepare: AtomicBool,
     release: Notify,
+    /// Holds the next version check until `proceed`, after signalling `checking`.
+    hold_prepare: AtomicBool,
+    checking: Notify,
+    proceed: Notify,
 }
 
 #[derive(Clone, Default)]
@@ -62,6 +66,7 @@ impl Peer {
 /// `limit:<offset ms>` fails limited with a reset that far from now; `limit:none`
 /// fails limited without one. A `wait-` prefix holds the Turn until released.
 fn scripted(text: &str) -> Option<(bool, Outcome)> {
+    let text = text.strip_prefix("unconfirmed-").unwrap_or(text);
     let (wait, text) = text
         .strip_prefix("wait-")
         .map_or((false, text), |rest| (true, rest));
@@ -107,7 +112,8 @@ impl ProviderRuntime for Runtime {
             .lock()
             .unwrap()
             .push((self.reference.clone(), request.text.clone()));
-        if self.reference.is_none() {
+        // `unconfirmed-` ends before the provider confirms a conversation.
+        if self.reference.is_none() && !request.text.starts_with("unconfirmed-") {
             events
                 .send(ProviderEvent::ConversationConfirmed {
                     reference: REFERENCE.into(),
@@ -172,6 +178,10 @@ impl Provider for Peer {
     ) -> Result<Option<ProviderVersion>, String> {
         if self.0.refuse_prepare.load(Ordering::SeqCst) {
             return Err("scripted admission refusal".into());
+        }
+        if self.0.hold_prepare.swap(false, Ordering::SeqCst) {
+            self.0.checking.notify_one();
+            self.0.proceed.notified().await;
         }
         Ok(None)
     }
@@ -392,25 +402,25 @@ async fn automatic_resume_runs_once_at_the_reset_and_leaves_the_queue_held() {
     assert_eq!(control.summary.queue.entries.len(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_wake_and_a_click_at_the_reset_start_one_continuation() {
     let f = Fixture::new();
     let engine = f.open();
     set_auto_resume(&engine, true);
     let (session, turn) = f.session(&engine, "limit:300").await;
-    let at = limit(&engine, &session).unwrap().auto_resume_at_ms.unwrap();
-    while now_ms() < at {
-        tokio::time::sleep(Duration::from_millis(2)).await;
-    }
+    f.peer.0.hold_prepare.store(true, Ordering::SeqCst);
+    // The wake's version check is off the lock while the click is admitted.
+    f.peer.0.checking.notified().await;
     let manual = resume(&engine, "click at the reset", &session, &turn);
+    assert!(manual.accepted, "{manual:?}");
+    f.peer.0.proceed.notify_one();
     wait(|| f.peer.prompts() >= 1).await;
     wait(|| !latest(&engine, &session).status.is_active()).await;
     settle_window().await;
     assert_eq!(f.peer.prompts(), 1);
     let all = turns(&engine, &session);
     assert_eq!(all.len(), 2);
-    let automatic = all[1].limit_continuation.as_ref().unwrap().automatic;
-    assert_eq!(manual.accepted, !automatic, "{manual:?}");
+    assert!(!all[1].limit_continuation.as_ref().unwrap().automatic);
 }
 
 #[tokio::test]
@@ -547,4 +557,49 @@ async fn an_archived_session_waits_until_restored() {
     });
     assert!(restored.accepted, "{restored:?}");
     wait(|| f.peer.prompts() == 1).await;
+}
+
+// Review fix: quitting while a due arm is admitted keeps the arm for the next run.
+#[tokio::test(flavor = "multi_thread")]
+async fn quitting_while_an_arm_is_admitted_keeps_it_for_the_next_run() {
+    let f = Fixture::new();
+    let engine = f.open();
+    set_auto_resume(&engine, true);
+    let (session, _) = f.session(&engine, "limit:300").await;
+    // Hold the wake's version check, not the first message's.
+    f.peer.0.hold_prepare.store(true, Ordering::SeqCst);
+    f.peer.0.checking.notified().await;
+    // The wake's version check is off the lock; the host starts quitting now.
+    let quitting = engine.shutdown_within(Duration::from_secs(5));
+    f.peer.0.proceed.notify_one();
+    settle_window().await;
+    let kept = limit(&engine, &session).unwrap();
+    assert_eq!(kept.obstacle, None);
+    assert!(kept.auto_resume_at_ms.is_some());
+    // The quit finishes; the next run starts from the saved store.
+    assert!(quitting.await);
+    drop(engine);
+
+    let engine = f.open();
+    wait(|| f.peer.prompts() == 1).await;
+    wait(|| !latest(&engine, &session).status.is_active()).await;
+    assert!(
+        turns(&engine, &session)[1]
+            .limit_continuation
+            .as_ref()
+            .unwrap()
+            .automatic
+    );
+}
+
+// Review fix: a Session whose conversation was never confirmed cannot continue,
+// so its limit offers neither Resume nor an arm.
+#[tokio::test]
+async fn a_limit_before_the_conversation_is_confirmed_offers_no_resume() {
+    let f = Fixture::new();
+    let engine = f.open();
+    set_auto_resume(&engine, true);
+    let (session, _) = f.session(&engine, "unconfirmed-limit:300").await;
+    assert!(latest(&engine, &session).limit.is_some());
+    assert_eq!(limit(&engine, &session), None);
 }

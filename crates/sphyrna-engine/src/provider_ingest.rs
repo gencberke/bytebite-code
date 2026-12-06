@@ -650,7 +650,12 @@ impl Engine {
                     };
                     summary.queue = sphyrna_queue::hold_waiting(&summary.queue, reason);
                 }
-                summary.limit = turn.limit.filter(|_| turn.status == TurnStatus::Failed).map(|limit| {
+                // Without a confirmed conversation nothing can continue it (GEN-72).
+                let continuable = summary.provider_conversation_reference.is_some();
+                summary.limit = turn
+                    .limit
+                    .filter(|_| turn.status == TurnStatus::Failed && continuable)
+                    .map(|limit| {
                     Box::new(state.settled_limit(
                         &turn.id,
                         limit,

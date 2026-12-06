@@ -5,7 +5,7 @@
 //! summary after every committed change. A claim is one follow-up that is
 //! admitted only while the limited Turn is still the latest, so a wake, a
 //! click and a restart start at most one continuation.
-use super::{Effect, Engine, State, continuation::FollowUp, now};
+use super::{Effect, Engine, State, admission::Obstacle, continuation::FollowUp, now};
 use sphyrna_contracts::{
     AUTO_RESUME_LIMITED_SETTING_KEY, Command, CommandReceipt, EntityUpdate, LimitContinuation,
     SessionLimit, TurnLimit, TurnStatus,
@@ -18,6 +18,8 @@ use tokio::task::JoinHandle;
 pub(super) const PROMPT: &str = "Continue where you left off.";
 /// Why waiting messages hold after a limited Turn.
 pub(super) const HOLD_REASON: &str = "Usage limit reached";
+/// A wake that found the wall clock before its reset, after a backward step.
+const NOT_DUE: &str = "Automatic resume is not due yet.";
 /// A reset further past than this is never newly armed.
 const MAX_OVERDUE_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 /// The monotonic clock stops while the computer sleeps, so a wake reads the
@@ -263,8 +265,12 @@ impl Engine {
                 .live(session_id)
                 .and_then(|live| live.limit_wake.as_ref())
                 .is_some_and(|wake| wake.ticket == ticket);
-            if !scheduled || limit.auto_resume_at_ms.is_none_or(|at| at > now()) {
+            if !scheduled || limit.auto_resume_at_ms.is_none() {
                 receipt.error = Some("Automatic resume is no longer scheduled.".into());
+                return None;
+            }
+            if limit.auto_resume_at_ms.is_some_and(|at| at > now()) {
+                receipt.error = Some(NOT_DUE.into());
                 return None;
             }
         }
@@ -305,8 +311,9 @@ impl Engine {
         Some(effect)
     }
 
-    /// After an automatic claim was refused: wait for a provider update to end,
-    /// otherwise clear the arm and show why. A stale wake changes nothing.
+    /// After an automatic claim was refused: keep the arm through shutdown,
+    /// deletion, a provider update and a clock step, otherwise clear it and
+    /// show why. A stale wake changes nothing.
     pub(super) fn finish_limit_claim(
         &self,
         state: &mut State,
@@ -328,8 +335,19 @@ impl Engine {
         let Some(session) = state.sessions.get(session_id) else {
             return;
         };
+        // The next run, or a deletion that fails, syncs the saved arm again.
+        if state.closing || state.deleting_sessions.contains(session_id) {
+            return;
+        }
         if state.provider_is_updating(&session.summary.provider_instance) {
             // The update's end syncs every arm again, which wakes this one at once.
+            return;
+        }
+        let error = receipt.error.as_deref();
+        if error == Some(NOT_DUE) || error == Some(Obstacle::UpdatedDuringCheck.sentence().as_str())
+        {
+            // Wait for the reset again, or retry on the updated provider.
+            self.sync_limit_wakes(state, [session_id]);
             return;
         }
         let Some(limit) = session.summary.limit.clone() else {
