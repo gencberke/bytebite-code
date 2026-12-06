@@ -28,7 +28,7 @@ committed archive state.
 | --- | --- | --- |
 | Unarchived | Archive from Session menu | Recheck eligibility, record archive and remove from active lists. A pinned Session may still be archived manually and keeps its pin. If selected, navigate to an available Session or the existing empty state. |
 | Unarchived | Inactivity exceeds configured interval | Skip pinned Sessions, as upstream does. Use the same guarded operation. Measure from the latest user message, Turn request/start/settlement or restore, falling back to creation. Archive once more than the period's 24-hour days have passed, as upstream compares. |
-| Busy or actionable | Manual action or inactivity scan | Explain the blocker for manual actions and skip automatic archive. Do not interrupt a Turn, Request, live task, accepted queue or armed recovery. |
+| Busy or actionable | Manual action or inactivity scan | Explain the blocker for manual actions and skip automatic archive. Do not interrupt a Turn, Request, live task, accepted queue or armed recovery (an interrupted Turn's countdown or a usage-limit resume). |
 | Archived | Open archive list | Show title, Project and archive time, newest archived first. History remains readable. Restore before sending. |
 | Archived | Restore | Clear archive state and reset the inactivity anchor. Return the original Session to both sidebar projections. Resuming a provider remains an explicit subsequent action. |
 | Pending action | Dismiss menu or abandon action before submission | Leave membership and selection intact. |
@@ -42,6 +42,7 @@ Blockers, in the order they are checked, with the refusal the user reads:
 | Live background task (or one whose result is still being delivered) | This Session has background tasks running. Stop them or wait for them to finish, then archive. |
 | Queued messages, paused or not | This Session has queued messages. Send or remove them, then archive. |
 | Automatic continuation counting down or being prepared | This Session is about to continue its interrupted Turn. Cancel the continuation, then archive. |
+| Usage-limit resume armed ([limit recovery](limit-recovery.md)); an archived Session never wakes, so archive would drop it | This Session will resume when its usage limit resets. Cancel the resume, then archive. |
 | Deletion in progress | This Session is being deleted. |
 | Startup cleanup of a worktree launch cut off by restart ([session worktrees](session-worktrees.md)) | This Session is still cleaning up its worktree. Try again in a moment. |
 
@@ -134,8 +135,9 @@ queued Turn start, and the strict "longer than the period" comparison.
 Engine tests in `crates/sphyrna-engine/src/session_archive_tests.rs` cover
 durable, idempotent archive and restore across restart (archiving an
 archived Session keeps it selected for reading), the blocker refusals in their
-order (deletion last), including a live background task and an armed
-automatic continuation, the inactivity sweep skipping pinned and busy Sessions, restore resetting the
+order (deletion last), including a live background task, an armed
+automatic continuation and an armed usage-limit resume that the sweep also
+skips, the inactivity sweep skipping pinned and busy Sessions, restore resetting the
 anchor, catch-up at startup, archive at the due time, list paging and order,
 and schema 11 migration. `tests/admission_races.rs` covers the Send race and
 `tests/app/session-archive-source.test.mjs` the renderer seam.

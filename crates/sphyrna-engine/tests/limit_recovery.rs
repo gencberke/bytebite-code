@@ -537,8 +537,10 @@ async fn a_refused_automatic_claim_clears_the_arm_and_shows_why() {
     wait(|| f.peer.prompts() == 1).await;
 }
 
+/// An archived Session never wakes, so archive refuses an armed one rather
+/// than drop the resume (GEN-309); the resume still runs at the reset.
 #[tokio::test]
-async fn an_archived_session_waits_until_restored() {
+async fn an_armed_session_refuses_archive_and_still_resumes() {
     let f = Fixture::new();
     let engine = f.open();
     set_auto_resume(&engine, true);
@@ -547,15 +549,13 @@ async fn an_archived_session_waits_until_restored() {
         command_id: "archive".into(),
         session_id: session.clone(),
     });
-    assert!(archived.accepted, "{archived:?}");
-    settle_window().await;
-    settle_window().await;
-    assert_eq!(f.peer.prompts(), 0);
-    let restored = engine.dispatch(Command::RestoreSession {
-        command_id: "restore".into(),
-        session_id: session.clone(),
-    });
-    assert!(restored.accepted, "{restored:?}");
+    assert!(!archived.accepted);
+    assert_eq!(
+        archived.error.as_deref(),
+        Some(
+            "This Session will resume when its usage limit resets. Cancel the resume, then archive."
+        )
+    );
     wait(|| f.peer.prompts() == 1).await;
 }
 

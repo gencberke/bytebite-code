@@ -122,6 +122,18 @@ impl State {
                 "This Session is about to continue its interrupted Turn. Cancel the continuation, then archive.",
             );
         }
+        // An archived Session never wakes, so archiving an armed one would drop
+        // the resume the user chose.
+        if session
+            .summary
+            .limit
+            .as_ref()
+            .is_some_and(|limit| limit.auto_resume_at_ms.is_some())
+        {
+            return Some(
+                "This Session will resume when its usage limit resets. Cancel the resume, then archive.",
+            );
+        }
         if self.deleting_sessions.contains(session_id) {
             return Some("This Session is being deleted.");
         }

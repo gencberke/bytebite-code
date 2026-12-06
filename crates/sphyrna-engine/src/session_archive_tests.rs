@@ -8,7 +8,8 @@ const WORKING: &str =
     "This Session has a working Turn. Stop it or wait for it to finish, then archive.";
 
 /// Completes each Turn at once, except one whose message starts with "hold":
-/// that one works until it is stopped.
+/// that one works until it is stopped, and one that starts with "limit": that
+/// one ends at a usage limit that resets in three days.
 #[derive(Clone)]
 struct Peer;
 #[async_trait]
@@ -26,6 +27,19 @@ impl Provider for Peer {
             move |request, mut controls, events| async move {
                 if request.text.starts_with("hold") {
                     let _ = controls.recv().await;
+                } else if request.text.starts_with("limit") {
+                    let _ = events.send(ProviderEvent::ConversationConfirmed {
+                        reference: "limited conversation".into(),
+                    });
+                    let _ = events.send(ProviderEvent::Terminal {
+                        outcome: Outcome::Failed {
+                            message: "You've hit your usage limit.".into(),
+                            detail: None,
+                            limit: Some(TurnLimit {
+                                resets_at_ms: Some(now() + 3.0 * DAY),
+                            }),
+                        },
+                    });
                 } else {
                     let _ = events.send(ProviderEvent::ConversationConfirmed {
                         reference: format!("conversation-{}", request.text),
@@ -855,5 +869,59 @@ async fn an_armed_automatic_continuation_refuses_archive_until_cancelled() {
     let archived = engine.dispatch(archive("archive-cancelled", &session));
     assert!(archived.accepted, "{archived:?}");
     assert!(active(&engine).is_empty());
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_armed_usage_limit_resume_refuses_archive_and_the_sweep_skips_it() {
+    let fixture = Fixture::new();
+    let engine = fixture.open();
+    ready(&engine).await;
+    let automatic = engine.dispatch(Command::SaveSetting {
+        command_id: "auto-resume".into(),
+        setting: Setting {
+            key: AUTO_RESUME_LIMITED_SETTING_KEY.into(),
+            value: true.into(),
+        },
+    });
+    assert!(automatic.accepted, "{automatic:?}");
+    let (session, turn) = start(&engine, "start", "limit reached").await;
+    let armed = |engine: &Engine| {
+        engine.0.state.lock().unwrap().sessions[&session]
+            .summary
+            .limit
+            .as_ref()
+            .and_then(|limit| limit.auto_resume_at_ms)
+    };
+    assert!(armed(&engine).is_some());
+
+    // The limit resets in three days; a one-day period has long run out.
+    age(&engine, 2.5 * DAY);
+    assert!(engine.dispatch(inactivity("one-day", Some(1))).accepted);
+    assert!(archived(&engine).is_empty());
+    assert_eq!(active(&engine), vec![session.clone()]);
+    let refused = engine.dispatch(archive("archive-armed", &session));
+    assert!(!refused.accepted);
+    assert_eq!(
+        refused.error.as_deref(),
+        Some(
+            "This Session will resume when its usage limit resets. Cancel the resume, then archive."
+        )
+    );
+    assert!(armed(&engine).is_some());
+
+    // After Cancel the Session is quiet, and the next sweep archives it.
+    let cancelled = engine.dispatch(Command::SetLimitAutoResume {
+        command_id: "cancel".into(),
+        session_id: session.clone(),
+        turn_id: turn,
+        enabled: false,
+    });
+    assert!(cancelled.accepted, "{cancelled:?}");
+    assert!(engine.dispatch(inactivity("two-days", Some(2))).accepted);
+    assert_eq!(
+        archived(&engine),
+        vec![(session, ArchiveReason::Inactivity)]
+    );
     engine.shutdown().await;
 }
