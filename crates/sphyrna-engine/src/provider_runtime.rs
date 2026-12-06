@@ -351,10 +351,18 @@ impl Engine {
         };
         runtime.set_background_channel(BackgroundChannel::new(task_controls, sender.clone()));
         let ingest_idle = |event| {
-            if let ProviderEvent::BackgroundTask { event } = event
-                && let Some(inner) = engine.upgrade()
-            {
-                Self(inner).ingest_background_task(&session_id, None, generation, event);
+            let Some(inner) = engine.upgrade() else {
+                return;
+            };
+            match event {
+                ProviderEvent::BackgroundTask { event } => {
+                    Self(inner).ingest_background_task(&session_id, None, generation, event);
+                }
+                // A list read while a Turn ran can arrive after it ended.
+                ProviderEvent::CommandsChanged { entries } => {
+                    Self(inner).ingest_idle_commands(&session_id, entries);
+                }
+                _ => {}
             }
         };
         let mut turn = (

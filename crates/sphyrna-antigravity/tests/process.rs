@@ -9,6 +9,7 @@ use sphyrna_contracts::{
 };
 use sphyrna_provider::{
     Provider, ProviderControl, ResponsePermit, RuntimeGeneration, RuntimeLaunch, TurnRequest,
+    catalog_cancel::CatalogCancel,
     execution::run_single_turn,
     protocol::{Outcome, ProviderEvent},
 };
@@ -334,7 +335,7 @@ async fn the_command_list_is_read_from_a_conversation_without_a_prompt() {
         Duration::from_secs(6),
         fixture
             .provider
-            .read_command_catalog(fixture.workspace(), None),
+            .read_command_catalog(fixture.workspace(), None, CatalogCancel::never()),
     )
     .await
     .expect("the list arrives with the conversation")
@@ -374,7 +375,7 @@ async fn a_conversation_that_lists_nothing_in_time_is_still_closed() {
         Duration::from_secs(20),
         fixture
             .provider
-            .read_command_catalog(fixture.workspace(), None),
+            .read_command_catalog(fixture.workspace(), None, CatalogCancel::never()),
     )
     .await
     .expect("the read gives up on its own");
@@ -382,6 +383,32 @@ async fn a_conversation_that_lists_nothing_in_time_is_still_closed() {
         read,
         Err("Antigravity did not list its commands in time.".into())
     );
+    assert!(closed_conversation(&fixture), "the conversation is closed");
+}
+
+// GEN-75: quitting stops a slash menu read; its probe conversation is still closed.
+#[tokio::test]
+async fn a_stopped_list_read_ends_promptly_and_still_closes_its_conversation() {
+    let fixture = Fixture::new("no-command-list");
+    let (stop, cancel) = CatalogCancel::new();
+    let read = fixture
+        .provider
+        .read_command_catalog(fixture.workspace(), None, cancel);
+    let stopping = async {
+        while !std::fs::read_to_string(fixture.root.join("received"))
+            .unwrap_or_default()
+            .contains("session/new")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        stop.stop();
+    };
+    let (read, ()) = timeout(Duration::from_secs(4), async {
+        tokio::join!(read, stopping)
+    })
+    .await
+    .expect("a stopped read does not wait out the list limit");
+    assert_eq!(read, Err("The slash menu read was stopped.".into()));
     assert!(closed_conversation(&fixture), "the conversation is closed");
 }
 

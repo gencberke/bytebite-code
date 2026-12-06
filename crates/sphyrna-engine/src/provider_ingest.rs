@@ -51,6 +51,12 @@ impl Engine {
             }
             return;
         }
+        // The provider's list belongs to the Session's folder, not the Turn: one
+        // whose folders were still read when the Turn ended is kept too.
+        if let ProviderEvent::CommandsChanged { entries } = event {
+            self.ingest_idle_commands(session_id, entries);
+            return;
+        }
         let Ok(mut state) = self.0.lock_state() else {
             return;
         };
@@ -104,22 +110,6 @@ impl Engine {
                     .map(|session| session.summary.provider_instance.clone())
                 {
                     self.apply_usage_update(&mut state, &instance, plan.clone(), windows.clone());
-                }
-                return;
-            }
-            ProviderEvent::CommandsChanged { entries } => {
-                if let Some((instance, workspace)) = state.sessions.get(session_id).map(|session| {
-                    (
-                        session.summary.provider_instance.clone(),
-                        session.summary.workspace.clone(),
-                    )
-                }) {
-                    self.apply_provider_commands(
-                        &mut state,
-                        &instance,
-                        &workspace,
-                        entries.clone(),
-                    );
                 }
                 return;
             }
@@ -244,9 +234,10 @@ impl Engine {
             | ProviderEvent::SteeringReady
             // Handled before this match; nothing more to record.
             | ProviderEvent::SteerResult { .. }
-            | ProviderEvent::UsageLimitsUpdated { .. }
-            | ProviderEvent::CommandsChanged { .. } => return,
-            ProviderEvent::BackgroundTask { .. } => unreachable!("handled before Turn ingestion"),
+            | ProviderEvent::UsageLimitsUpdated { .. } => return,
+            ProviderEvent::BackgroundTask { .. } | ProviderEvent::CommandsChanged { .. } => {
+                unreachable!("handled before Turn ingestion")
+            }
             ProviderEvent::TasksUpdated { tasks } => {
                 if !tasks.is_valid()
                     || turn

@@ -464,8 +464,9 @@ impl Provider for CodexProvider {
         &self,
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
+        cancel: sphyrna_provider::catalog_cancel::CatalogCancel,
     ) -> Result<Vec<sphyrna_contracts::ProviderCommand>, String> {
-        self.command_catalog(workspace, registry).await
+        self.command_catalog(workspace, registry, cancel).await
     }
     fn message_refusal(&self, text: &str, only_text: bool) -> Option<String> {
         only_text.then(|| command_catalog::refusal(text)).flatten()

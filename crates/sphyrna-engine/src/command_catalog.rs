@@ -8,7 +8,10 @@ use super::{Engine, State, StoreRuntimeRegistry, now};
 use sphyrna_contracts::{
     CommandCatalog, CommandCatalogState, EngineUpdate, ProviderCommand, SkillSelection,
 };
-use sphyrna_provider::{Provider, RuntimeRegistry};
+use sphyrna_provider::{
+    Provider, RuntimeRegistry,
+    catalog_cancel::{CatalogCancel, CatalogStop},
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,6 +36,8 @@ type Key = (String, String);
 struct Entry {
     catalog: CommandCatalog,
     read: Option<JoinHandle<()>>,
+    /// Asks the running read to end early; it still cleans up what it started.
+    stop: Option<CatalogStop>,
     read_generation: u64,
     /// When the current refresh period began; failures count within it.
     period_started: Option<Instant>,
@@ -57,6 +62,7 @@ impl Entry {
                 entries: Vec::new(),
             },
             read: None,
+            stop: None,
             read_generation: 0,
             period_started: None,
             confirmed_at: None,
@@ -77,6 +83,9 @@ pub(super) struct CommandCatalogs {
     entries: HashMap<Key, Entry>,
     shown: u64,
     finishing: Vec<JoinHandle<()>>,
+    /// The async runtime catalogs are read on, from where one was first kept:
+    /// startup recovery settles on a plain thread and rechecks them through it.
+    runtime: Option<tokio::runtime::Handle>,
 }
 
 impl CommandCatalogs {
@@ -98,17 +107,20 @@ impl CommandCatalogs {
             .map(|entry| &entry.catalog)
     }
 
-    /// Sets the key's read aside, if any; true when one was still running. A
-    /// read is never aborted: it runs to its end, bounded by the adapter's own
-    /// limits, so the provider process it started is cleaned up by the read
-    /// itself, off the engine (and Antigravity's probe conversation is closed);
-    /// its answer is ignored. Shutdown awaits these reads.
+    /// Sets the key's read aside, if any; true when one was still running. The
+    /// read is asked to stop and ends early, but is not aborted: the provider
+    /// process it started is cleaned up by the read itself, off the engine (and
+    /// Antigravity's probe conversation is closed); its answer is ignored.
+    /// Shutdown waits for these reads last, briefly.
     fn cancel(&mut self, key: &Key) -> bool {
         let Some(entry) = self.entries.get_mut(key) else {
             return false;
         };
         entry.read_generation += 1;
         entry.changed_during_read = false;
+        if let Some(stop) = entry.stop.take() {
+            stop.stop();
+        }
         let Some(job) = entry.read.take() else {
             return false;
         };
@@ -127,6 +139,17 @@ impl CommandCatalogs {
     pub(super) fn take_jobs(&mut self) -> Vec<JoinHandle<()>> {
         self.stop();
         std::mem::take(&mut self.finishing)
+    }
+
+    /// The runtime to read catalogs on, when the caller runs outside one.
+    pub(super) fn runtime(&self) -> Option<tokio::runtime::Handle> {
+        self.runtime.clone()
+    }
+
+    fn keep_runtime(&mut self) {
+        if self.runtime.is_none() {
+            self.runtime = tokio::runtime::Handle::try_current().ok();
+        }
     }
 }
 
@@ -212,6 +235,14 @@ impl Engine {
         if workspace.trim().is_empty() {
             return Err("Choose a folder first".into());
         }
+        // Nothing is kept or let go while the app closes or after storage failed.
+        if state.closing {
+            return Err("Application is shutting down".into());
+        }
+        if Self::storage_failed(state) {
+            return Err("History is unavailable".into());
+        }
+        state.command_catalogs.keep_runtime();
         state.command_catalogs.shown += 1;
         let shown = state.command_catalogs.shown;
         let key = (instance.clone(), workspace.clone());
@@ -229,8 +260,10 @@ impl Engine {
     }
 
     /// Keep at most `MAX_FOLDERS` catalogs for the instance, letting the least
-    /// recently shown go first. A catalog whose read runs is kept until it
-    /// settles, since a queue or a Send may wait on it.
+    /// recently shown go first, its read stopped. Never let go: the catalog
+    /// shown last (the one on screen) and one a queued message waits on, so
+    /// the catalogs, and the reads running for them, stay bounded by the
+    /// folders plus the waiting queues.
     fn drop_least_recent(&self, state: &mut State, instance: &str) {
         loop {
             let mut keys: Vec<_> = state
@@ -238,13 +271,18 @@ impl Engine {
                 .entries
                 .iter()
                 .filter(|(key, _)| key.0 == instance)
-                .map(|(key, entry)| (entry.reading(), entry.last_shown, key.clone()))
+                .map(|(key, entry)| (entry.last_shown, key.clone()))
                 .collect();
             if keys.len() <= MAX_FOLDERS {
                 return;
             }
             keys.sort();
-            let Some((false, _, key)) = keys.into_iter().next() else {
+            keys.pop();
+            let Some(key) = keys
+                .into_iter()
+                .map(|(_, key)| key)
+                .find(|key| Self::waiting_queues(state, key).is_empty())
+            else {
                 return;
             };
             self.remove_catalog(state, &key);
@@ -344,11 +382,12 @@ impl Engine {
         let job_key = key.clone();
         let workspace = PathBuf::from(&key.1);
         let folder = state.providers.profile_folder(&key.0);
+        let (stop, cancel) = CatalogCancel::new();
         let job = tokio::spawn(async move {
             // A changed profile folder reads nothing.
             let result = if folder.unchanged().await {
                 provider
-                    .read_command_catalog(workspace, Some(registry))
+                    .read_command_catalog(workspace, Some(registry), cancel)
                     .await
             } else {
                 Err(PROFILE_FOLDER_CHANGED.into())
@@ -373,6 +412,7 @@ impl Engine {
         });
         if let Some(entry) = state.command_catalogs.entries.get_mut(key) {
             entry.read = Some(job);
+            entry.stop = Some(stop);
         }
         self.publish_catalog(state, catalog);
     }
@@ -388,6 +428,7 @@ impl Engine {
         };
         // This read is the running job; it is done once settled.
         entry.read = None;
+        entry.stop = None;
         entry.catalog.refreshing = false;
         // The provider said its list changed while this read ran: its answer
         // may predate the change, so another read follows, and only that one
@@ -418,7 +459,10 @@ impl Engine {
             }
         }
         if reread {
+            // Its answer may predate the change: the list stays refreshing
+            // until the read that follows settles.
             entry.confirmed_at = None;
+            entry.catalog.refreshing = true;
         }
         let catalog = entry.catalog.clone();
         self.publish_catalog(state, catalog);
@@ -433,7 +477,14 @@ impl Engine {
 
     /// A queued message with Skills waits for its catalog's first list.
     fn kick_queues_waiting_for(&self, state: &mut State, key: &Key) {
-        let waiting: Vec<String> = state
+        for session_id in Self::waiting_queues(state, key) {
+            self.schedule_queue(state, session_id);
+        }
+    }
+
+    /// Sessions whose next queued message carries Skills of this catalog.
+    fn waiting_queues(state: &State, key: &Key) -> Vec<String> {
+        state
             .sessions
             .iter()
             .filter(|(_, session)| {
@@ -448,10 +499,7 @@ impl Engine {
                         .is_some_and(|entry| entry.skills.is_some())
             })
             .map(|(id, _)| id.clone())
-            .collect();
-        for session_id in waiting {
-            self.schedule_queue(state, session_id);
-        }
+            .collect()
     }
 
     /// Make sure a catalog exists and is being read, for a queued message
@@ -513,6 +561,7 @@ impl Engine {
             return;
         }
         let new = !state.command_catalogs.entries.contains_key(&key);
+        state.command_catalogs.keep_runtime();
         state.command_catalogs.cancel(&key);
         // A folder a Turn works in counts as just shown, so keeping its list
         // never drops the list itself.
@@ -541,10 +590,32 @@ impl Engine {
             let catalog = entry.catalog.clone();
             self.publish_catalog(state, catalog);
         }
-        if new {
-            self.drop_least_recent(state, instance);
-        }
+        // An existing catalog whose read the list replaced may also be over the bound.
+        self.drop_least_recent(state, instance);
         self.kick_queues_waiting_for(state, &key);
+    }
+
+    /// A Session's provider reported its list, during or after a Turn.
+    pub(super) fn ingest_idle_commands(
+        &self,
+        session_id: &str,
+        entries: Option<Vec<ProviderCommand>>,
+    ) {
+        let Ok(mut state) = self.0.lock_state() else {
+            return;
+        };
+        if state.closing {
+            return;
+        }
+        let Some((instance, workspace)) = state.sessions.get(session_id).map(|session| {
+            (
+                session.summary.provider_instance.clone(),
+                session.summary.workspace.clone(),
+            )
+        }) else {
+            return;
+        };
+        self.apply_provider_commands(&mut state, &instance, &workspace, entries);
     }
 
     /// A provider check settled: every catalog of the instance is read again
@@ -578,9 +649,21 @@ impl Engine {
         }
     }
 
+    /// Startup recovery settled, on its own plain thread: the catalogs that
+    /// waited on it are rechecked inside the runtime they are read on, since a
+    /// read or a queue it wakes is spawned there.
+    pub(super) fn recheck_command_catalogs_after_recovery(&self, state: &mut State) {
+        let Some(runtime) = state.command_catalogs.runtime() else {
+            // No catalog was ever kept, so none waits.
+            return;
+        };
+        let _inside = runtime.enter();
+        self.recheck_all_command_catalogs(state);
+    }
+
     /// Runtime recovery settled: catalogs that waited on it are read, or show why
     /// they cannot be.
-    pub(super) fn recheck_all_command_catalogs(&self, state: &mut State) {
+    fn recheck_all_command_catalogs(&self, state: &mut State) {
         let mut instances: Vec<String> = state
             .command_catalogs
             .entries
@@ -735,6 +818,10 @@ fn resolve_skills(
                         user_invocation_only: entry.user_invocation_only,
                     });
                 }
+            }
+            // A list being read again may hold it yet: wait for that read.
+            None if same_place && catalog.is_some_and(|catalog| catalog.refreshing) => {
+                return SkillResolution::Loading;
             }
             _ => {
                 return SkillResolution::Refused(format!(

@@ -7,7 +7,7 @@ use super::*;
 use sphyrna_contracts::{
     ProviderCommand, ProviderCommandKind, ProviderCommandSource, SkillSelection,
 };
-use sphyrna_provider::skill_files;
+use sphyrna_provider::{catalog_cancel::CatalogCancel, skill_files};
 
 /// Names that duplicate a composer control or change the conversation behind
 /// the Session, with the sentence that refuses them when typed by hand.
@@ -289,6 +289,7 @@ impl ClaudeProvider {
         &self,
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
+        mut cancel: CatalogCancel,
     ) -> Result<Vec<ProviderCommand>, String> {
         let path = self.resolve_executable().await?;
         // No prompt is ever written, so no model runs. Unlike setup it keeps the
@@ -313,7 +314,11 @@ impl ClaudeProvider {
             self.home_environment(),
         )
         .await?;
-        let result = rt.initialize().await;
+        // Stopped, the process is still cleaned up below.
+        let result = tokio::select! {
+            result = rt.initialize() => result,
+            () = cancel.cancelled() => Err("The slash menu read was stopped.".to_string()),
+        };
         let cleanup = rt.cleanup().await;
         let init = result.map_err(|error| with_cleanup_error(error, &cleanup))?;
         cleanup?;

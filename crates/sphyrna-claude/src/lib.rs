@@ -487,8 +487,9 @@ impl Provider for ClaudeProvider {
         &self,
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
+        cancel: sphyrna_provider::catalog_cancel::CatalogCancel,
     ) -> Result<Vec<sphyrna_contracts::ProviderCommand>, String> {
-        self.command_catalog(workspace, registry).await
+        self.command_catalog(workspace, registry, cancel).await
     }
     fn message_refusal(&self, text: &str, _only_text: bool) -> Option<String> {
         command_catalog::refusal(text)

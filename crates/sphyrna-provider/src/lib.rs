@@ -1,5 +1,6 @@
 pub mod attached_input;
 pub mod background_task;
+pub mod catalog_cancel;
 pub mod catalog_reports;
 pub mod compatibility;
 pub mod maintenance;
@@ -246,10 +247,12 @@ pub trait Provider: Send + Sync + 'static {
     /// Read the slash menu list for a workspace folder in a bounded, owned
     /// runtime that sends no prompt (GEN-75). Like `inspect`, a started process
     /// is registered durably and released when this future is dropped.
+    /// `cancel` asks the read to end early, cleaning up what it started.
     async fn read_command_catalog(
         &self,
         _workspace: PathBuf,
         _registry: Option<Arc<dyn RuntimeRegistry>>,
+        _cancel: catalog_cancel::CatalogCancel,
     ) -> Result<Vec<sphyrna_contracts::ProviderCommand>, String> {
         Err("Provider does not list commands".into())
     }

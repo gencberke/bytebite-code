@@ -10,7 +10,8 @@ use sphyrna_contracts::{
     ProviderCommand, ProviderCommandKind, ProviderCommandSource, SkillSelection,
 };
 use sphyrna_provider::{
-    RuntimeRegistry, catalog_reports::CatalogReports, protocol::ProviderEvent, skill_files,
+    RuntimeRegistry, catalog_cancel::CatalogCancel, catalog_reports::CatalogReports,
+    protocol::ProviderEvent, skill_files,
 };
 use std::{
     path::{Path, PathBuf},
@@ -24,6 +25,9 @@ use tokio::{sync::mpsc, time};
 const HIDDEN: &[&str] = &["plan"];
 /// How long a fresh conversation may take to list its commands.
 const LIST_LIMIT: Duration = Duration::from_secs(8);
+/// A stopped read still learns its conversation, to close it, within this.
+const STOPPING_LIMIT: Duration = Duration::from_secs(1);
+const STOPPED: &str = "The slash menu read was stopped.";
 
 /// Where Antigravity reads Skills: the workspace's `.agents/skills` and its
 /// two user folders (T3 Code's `AntigravitySkills.ts`). A Project Skill comes
@@ -150,11 +154,13 @@ pub(crate) fn prompt_text(text: &str, skills: &[SkillSelection]) -> String {
 
 /// Read the list from a fresh conversation that is sent no prompt. Such a
 /// conversation does not appear in Antigravity's `session/list` (probed with
-/// agy 1.5.24); it is closed when the agent supports closing.
+/// agy 1.5.24); it is closed when the agent supports closing, also when the
+/// read is stopped.
 pub(crate) async fn read(
     executable: &Path,
     workspace: &Path,
     registry: Option<Arc<dyn RuntimeRegistry>>,
+    mut cancel: CatalogCancel,
 ) -> Result<Vec<ProviderCommand>, String> {
     let mut connection = Connection::spawn(
         crate::AGENT,
@@ -166,15 +172,15 @@ pub(crate) async fn read(
     )
     .await?;
     let result: Result<Vec<ProviderCommand>, String> = async {
-        let agent = connection
-            .initialize(
+        let agent = tokio::select! {
+            agent = connection.initialize(
                 "bytebite-code",
                 "ByteBite Code",
                 env!("CARGO_PKG_VERSION"),
                 true,
-            )
-            .await
-            .map_err(CallFailure::into_message)?;
+            ) => agent.map_err(CallFailure::into_message)?,
+            () = cancel.cancelled() => return Err(STOPPED.to_string()),
+        };
         // Antigravity sends the list before it answers `session/new`, so the
         // answer is awaited here, keeping the latest list of each conversation.
         let request = connection
@@ -186,13 +192,28 @@ pub(crate) async fn read(
         let mut session: Option<String> = None;
         let mut latest: std::collections::HashMap<String, Value> = Default::default();
         let listed = time::timeout(LIST_LIMIT, async {
+            // Stopped, the read waits only to learn its conversation, so it can close it.
+            let mut stopping: Option<time::Instant> = None;
             loop {
                 if let Some(id) = &session
                     && let Some(params) = latest.remove(id)
                 {
                     return Ok::<_, String>(params);
                 }
-                match connection.read().await? {
+                if stopping.is_some() && session.is_some() {
+                    return Err(STOPPED.to_string());
+                }
+                let incoming = tokio::select! {
+                    incoming = connection.read() => incoming?,
+                    () = cancel.cancelled(), if stopping.is_none() => {
+                        stopping = Some(time::Instant::now() + STOPPING_LIMIT);
+                        continue;
+                    }
+                    () = time::sleep_until(stopping.unwrap_or_else(time::Instant::now)), if stopping.is_some() => {
+                        return Err(STOPPED.to_string());
+                    }
+                };
+                match incoming {
                     Incoming::Response { id, result } if id == request => {
                         let reply = result.map_err(|error| {
                             format!("Antigravity refused session/new: {}", error.message)
@@ -224,11 +245,16 @@ pub(crate) async fn read(
         if let Some(session) = &session
             && closes_sessions(&agent.capabilities)
         {
+            let limit = if cancel.is_cancelled() {
+                STOPPING_LIMIT
+            } else {
+                Duration::from_secs(5)
+            };
             let _ = connection
                 .call(
                     "session/close",
                     serde_json::json!({"sessionId": session}),
-                    Duration::from_secs(5),
+                    limit,
                 )
                 .await;
         }

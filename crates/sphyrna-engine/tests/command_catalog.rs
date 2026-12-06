@@ -10,11 +10,12 @@ use async_trait::async_trait;
 use sphyrna_contracts::{
     AttachedMessageTarget, Command, CommandCatalogState, ModelInfo, ProviderAvailability,
     ProviderCapabilities, ProviderCommand, ProviderCommandKind, ProviderCommandSource,
-    SkillSelection,
+    ProviderDriver, ProviderProfileConfig, SkillSelection,
 };
-use sphyrna_engine::Engine;
+use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider::{
     Provider, ProviderDescriptor, RuntimeRegistry,
+    catalog_cancel::CatalogCancel,
     protocol::{Outcome, ProviderEvent},
 };
 use sphyrna_provider_test_support::execution::StartRequest;
@@ -44,6 +45,21 @@ struct Peer {
     per_folder: Arc<AtomicBool>,
     /// Reads fail, as when the provider cannot list.
     failing_reads: Arc<AtomicBool>,
+    /// Startup recovery reaping a runtime waits here until released.
+    reap: Arc<ReapGate>,
+    /// A read of one of these folders waits for its gate, or until stopped.
+    held: Arc<Mutex<std::collections::HashMap<String, Arc<Notify>>>>,
+    /// Reads that ended because they were stopped.
+    stopped: Arc<AtomicU32>,
+}
+
+#[derive(Default)]
+struct ReapGate {
+    /// Reaping fails, so recovery ends with an error.
+    fails: AtomicBool,
+    entered: AtomicBool,
+    released: Mutex<bool>,
+    resume: std::sync::Condvar,
 }
 
 fn skill(name: &str) -> ProviderCommand {
@@ -100,12 +116,39 @@ impl Provider for Peer {
     fn lists_commands(&self) -> bool {
         !self.unlisted.load(SeqCst)
     }
+    fn reap_runtime(&self, _: &str) -> Result<(), String> {
+        self.reap.entered.store(true, SeqCst);
+        let mut released = self.reap.released.lock().unwrap();
+        while !*released {
+            released = self.reap.resume.wait(released).unwrap();
+        }
+        if self.reap.fails.load(SeqCst) {
+            return Err("the runtime would not stop".into());
+        }
+        Ok(())
+    }
     async fn read_command_catalog(
         &self,
         workspace: PathBuf,
         _: Option<Arc<dyn RuntimeRegistry>>,
+        mut cancel: CatalogCancel,
     ) -> Result<Vec<ProviderCommand>, String> {
         self.reads.fetch_add(1, SeqCst);
+        let held = self
+            .held
+            .lock()
+            .unwrap()
+            .get(&workspace.to_string_lossy().into_owned())
+            .cloned();
+        if let Some(held) = held {
+            tokio::select! {
+                () = held.notified() => {}
+                () = cancel.cancelled() => {
+                    self.stopped.fetch_add(1, SeqCst);
+                    return Err("stopped".into());
+                }
+            }
+        }
         let mut listed = self.entries.lock().unwrap().clone();
         if self.per_folder.load(SeqCst) {
             for entry in &mut listed {
@@ -146,6 +189,7 @@ impl Provider for Peer {
                 } else {
                     None
                 };
+                let late_text = request.text.clone();
                 self.requests.lock().unwrap().push(request);
                 // The report goes first: once the conversation shows as
                 // confirmed, the engine has taken the report.
@@ -157,10 +201,19 @@ impl Provider for Peer {
                         reference: "conversation".into(),
                     });
                 }
-                self.finish.notified().await;
+                let late = late_text.starts_with("late");
+                if !late {
+                    self.finish.notified().await;
+                }
                 let _ = events.send(ProviderEvent::Terminal {
                     outcome: Outcome::Completed,
                 });
+                // A list whose folders were still being read when the Turn ended.
+                if late {
+                    let _ = events.send(ProviderEvent::CommandsChanged {
+                        entries: Some(self.entries.lock().unwrap().clone()),
+                    });
+                }
                 Ok(())
             },
         ))
@@ -845,8 +898,17 @@ fn catalog_of(engine: &Engine, folder: &str) -> Option<sphyrna_contracts::Comman
         .find(|catalog| catalog.workspace == folder)
 }
 
+fn hold(peer: &Peer, folder: &str) -> Arc<Notify> {
+    let gate = Arc::new(Notify::new());
+    peer.held
+        .lock()
+        .unwrap()
+        .insert(folder.into(), gate.clone());
+    gate
+}
+
 #[tokio::test]
-async fn sixteen_folders_are_kept_and_a_list_in_use_is_never_dropped() {
+async fn sixteen_folders_are_kept_and_the_one_on_screen_is_never_dropped() {
     let peer = Peer::default();
     *peer.entries.lock().unwrap() = vec![skill("review")];
     let Started {
@@ -855,26 +917,34 @@ async fn sixteen_folders_are_kept_and_a_list_in_use_is_never_dropped() {
         folder,
         _directory,
     } = started(&peer).await;
+    // Every read waits, so which settles first decides nothing.
     let others: Vec<String> = (0..17).map(|n| format!("/other/{n}")).collect();
+    let gates: Vec<_> = others.iter().map(|other| hold(&peer, other)).collect();
     for other in &others {
         show(&engine, &instance, other);
     }
-    until("sixteen lists", || {
-        engine.subscribe().snapshot.command_catalogs.len() == 16
-            && engine
-                .subscribe()
-                .snapshot
-                .command_catalogs
-                .iter()
-                .all(|catalog| catalog.state == CommandCatalogState::Ready)
-    })
-    .await;
+    let kept = engine.subscribe().snapshot.command_catalogs;
+    assert_eq!(
+        kept.len(),
+        16,
+        "a read in progress does not hold a seventeenth"
+    );
     assert!(
         catalog_of(&engine, &others[0]).is_none(),
-        "the least recently shown goes"
+        "the least recently shown goes, its read stopped"
     );
+    until("the stopped read", || peer.stopped.load(SeqCst) == 1).await;
 
-    // A Turn's list in a seventeenth folder is kept; another goes instead.
+    // The folder on screen settles first and stays, though the others still read.
+    gates[16].notify_one();
+    until("the list on screen", || {
+        catalog_of(&engine, &others[16])
+            .is_some_and(|catalog| catalog.state == CommandCatalogState::Ready)
+    })
+    .await;
+    assert_eq!(engine.subscribe().snapshot.command_catalogs.len(), 16);
+
+    // A Turn's list in another folder is kept; the least recently shown goes instead.
     start_session(&engine, "announcing", "announce");
     until("the reported list", || {
         catalog_of(&engine, &folder)
@@ -882,12 +952,14 @@ async fn sixteen_folders_are_kept_and_a_list_in_use_is_never_dropped() {
     })
     .await;
     assert_eq!(engine.subscribe().snapshot.command_catalogs.len(), 16);
+    assert!(catalog_of(&engine, &others[1]).is_none());
+    assert!(catalog_of(&engine, &others[16]).is_some());
     peer.finish.notify_one();
     engine.shutdown().await;
 }
 
 #[tokio::test]
-async fn a_read_a_queue_waits_on_outlives_sixteen_other_folders() {
+async fn a_catalog_a_queue_waits_on_outlives_sixteen_other_folders() {
     let peer = Peer::default();
     *peer.entries.lock().unwrap() = vec![skill("review")];
     let Started {
@@ -902,18 +974,23 @@ async fn a_read_a_queue_waits_on_outlives_sixteen_other_folders() {
     })
     .await;
     queue_with_skill(&engine, &waiting, selection(&instance, &folder, "review"));
-    let gate = Arc::new(Notify::new());
-    *peer.read_gate.lock().unwrap() = Some(gate.clone());
+    let gate = hold(&peer, &folder);
     peer.finish.notify_one();
     until("the read the queue started", || {
         peer.reads.load(SeqCst) == 1
     })
     .await;
-    *peer.read_gate.lock().unwrap() = None;
     for n in 0..16 {
         show(&engine, &instance, &format!("/other/{n}"));
     }
-    until("the other lists", || peer.reads.load(SeqCst) == 17).await;
+    assert!(
+        catalog_of(&engine, &folder).is_some(),
+        "the catalog the queue waits on is kept"
+    );
+    assert!(
+        catalog_of(&engine, "/other/0").is_none(),
+        "another goes instead"
+    );
     gate.notify_one();
     until("the queued message", || {
         peer.requests
@@ -923,6 +1000,12 @@ async fn a_read_a_queue_waits_on_outlives_sixteen_other_folders() {
             .any(|request| request.text == "again")
     })
     .await;
+    assert_eq!(
+        peer.reads.load(SeqCst),
+        17,
+        "the waited-on list was read once"
+    );
+    assert_eq!(peer.stopped.load(SeqCst), 0);
     peer.finish.notify_one();
     engine.shutdown().await;
 }
@@ -1004,6 +1087,22 @@ async fn a_queue_waits_for_the_read_after_a_change_not_the_stale_one() {
         assert!(!paused(), "the stale list woke the queue");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+    // Meanwhile the stale list shows as refreshing, and a Send waits for the
+    // read after the change instead of being refused against it.
+    assert!(catalog_of(&engine, &folder).is_some_and(|catalog| catalog.refreshing));
+    let early = engine.dispatch(Command::SubmitAttachedMessage {
+        command_id: "during-reread".into(),
+        target: AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
+        text: "focus on errors".into(),
+        attachment_ids: vec![],
+        skills: Some(vec![selection(&instance, &folder, "review")]),
+    });
+    assert_eq!(
+        early.error.as_deref(),
+        Some("Reading Codex's Skills. Send again in a moment.")
+    );
     *peer.read_gate.lock().unwrap() = None;
     second.notify_one();
     until("the queued message", || {
@@ -1015,5 +1114,255 @@ async fn a_queue_waits_for_the_read_after_a_change_not_the_stale_one() {
     })
     .await;
     peer.finish.notify_waiters();
+    engine.shutdown().await;
+}
+
+/// Startup recovery settles on its own plain thread, where nothing can be
+/// spawned; a catalog shown while it cleaned up is rechecked inside the
+/// engine's runtime once it settles. Failed, the catalog says why, and the
+/// engine keeps working.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_catalog_shown_during_startup_recovery_says_why_once_recovery_fails() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    let store = _directory.path().join("store");
+    let workspace = _directory.path().canonicalize().unwrap();
+    engine.shutdown().await;
+    drop(engine);
+    let db = rusqlite::Connection::open(store.join("history.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO owned_runtimes (id,token,provider_instance) VALUES ('owned','token',?1)",
+        [&instance],
+    )
+    .unwrap();
+    drop(db);
+    peer.reap.fails.store(true, SeqCst);
+    let engine = Engine::open(workspace, Arc::new(peer.clone()), store);
+    until("recovery reaping", || peer.reap.entered.load(SeqCst)).await;
+    show(&engine, &instance, &folder);
+    assert_eq!(
+        catalog_of(&engine, &folder).map(|catalog| catalog.state),
+        Some(CommandCatalogState::Loading),
+        "nothing is read while recovery cleans up"
+    );
+    *peer.reap.released.lock().unwrap() = true;
+    peer.reap.resume.notify_one();
+    until("the catalog showing why it cannot be read", || {
+        catalog_of(&engine, &folder).is_some_and(|catalog| {
+            matches!(catalog.state, CommandCatalogState::Unavailable { ref reason } if reason.contains("would not stop"))
+        })
+    })
+    .await;
+    assert_eq!(
+        peer.reads.load(SeqCst),
+        0,
+        "a provider that cannot work is not read"
+    );
+    assert!(engine.read_command_catalog(instance, folder, true).is_ok());
+    engine.shutdown().await;
+}
+
+/// Quitting while a slash menu read waits on its provider stops the read and
+/// does not wait for its answer.
+#[tokio::test]
+async fn shutdown_stops_a_slash_menu_read_instead_of_waiting_for_it() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    peer.held
+        .lock()
+        .unwrap()
+        .insert(folder.clone(), Arc::new(Notify::new()));
+    show(&engine, &instance, &folder);
+    until("the held read", || peer.reads.load(SeqCst) == 1).await;
+    tokio::time::timeout(Duration::from_secs(5), engine.shutdown())
+        .await
+        .expect("shutdown does not wait on a held slash menu read");
+    assert_eq!(peer.stopped.load(SeqCst), 1, "the read was asked to stop");
+}
+
+#[tokio::test]
+async fn a_list_that_arrives_after_a_quick_turn_ends_is_kept() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        folder,
+        _directory,
+        ..
+    } = started(&peer).await;
+    start_session(&engine, "late", "late list");
+    until("the list reported after the Turn", || {
+        catalog_of(&engine, &folder).is_some_and(|catalog| {
+            catalog.state == CommandCatalogState::Ready && !catalog.entries.is_empty()
+        })
+    })
+    .await;
+    assert_eq!(
+        peer.reads.load(SeqCst),
+        0,
+        "taken from the report, not read"
+    );
+    engine.shutdown().await;
+}
+
+/// A message refused for its own reason says so, and its Skills start no read:
+/// a first message from a draft that changed meanwhile, and a hidden command
+/// or Skill sent to an archived Session.
+#[tokio::test]
+async fn a_message_refused_for_its_own_reason_starts_no_read() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let Started {
+        engine,
+        instance,
+        folder,
+        _directory,
+    } = started(&peer).await;
+    let stale = engine.dispatch(Command::SubmitAttachedMessage {
+        command_id: "stale-draft".into(),
+        target: AttachedMessageTarget::Draft {
+            expected_draft_revision: Some("an older draft".into()),
+        },
+        text: "focus on errors".into(),
+        attachment_ids: vec![],
+        skills: Some(vec![selection(&instance, &folder, "review")]),
+    });
+    assert_eq!(
+        stale.error.as_deref(),
+        Some(
+            "The draft changed before this message was sent. Send it again from the current draft."
+        )
+    );
+    assert_eq!(peer.reads.load(SeqCst), 0);
+
+    let session = start_session(&engine, "archived", "first");
+    until("the first Turn", || {
+        peer.requests.lock().unwrap().len() == 1
+    })
+    .await;
+    peer.finish.notify_one();
+    until("the Turn ends", || {
+        engine.subscribe().snapshot.sessions.iter().any(|summary| {
+            summary.id == session
+                && summary.latest_turn_status != sphyrna_contracts::TurnStatus::Working
+        })
+    })
+    .await;
+    let archived = engine.dispatch(Command::ArchiveSession {
+        command_id: "archive".into(),
+        session_id: session.clone(),
+    });
+    assert!(archived.accepted, "{:?}", archived.error);
+    let hidden = engine.dispatch(Command::SubmitAttachedMessage {
+        command_id: "hidden".into(),
+        target: AttachedMessageTarget::Session {
+            session_id: session.clone(),
+        },
+        text: "/model opus".into(),
+        attachment_ids: vec![],
+        skills: None,
+    });
+    let refusal = hidden.error.unwrap_or_default();
+    assert!(
+        !refusal.contains("model picker"),
+        "the archived Session's refusal comes first: {refusal}"
+    );
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_named_profile_whose_folder_is_gone_lists_nothing_and_says_why() {
+    let peer = Peer::default();
+    *peer.entries.lock().unwrap() = vec![skill("review")];
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = directory.path().canonicalize().unwrap();
+    let home = workspace.join("profile-home");
+    std::fs::create_dir(&home).unwrap();
+    let registry = ProviderRegistry::new("default", Arc::new(peer.clone()))
+        .unwrap()
+        .with_named_provider_factory({
+            let peer = peer.clone();
+            move |_| Arc::new(peer.clone())
+        });
+    let engine = Engine::open_with_registry(workspace.clone(), registry, workspace.join("store"));
+    engine.start_provider_checks();
+    let add = engine.dispatch(Command::AddProviderProfile {
+        command_id: "add-profile".into(),
+        config: ProviderProfileConfig {
+            driver: ProviderDriver::Codex,
+            display_name: "Named".into(),
+            config_home: home.to_string_lossy().into_owned(),
+            executable_path: None,
+        },
+    });
+    assert!(add.accepted, "{add:?}");
+    let named = engine.subscribe().snapshot.provider_profiles[0]
+        .provider_instance
+        .clone();
+    until("the named profile's check", || {
+        engine
+            .subscribe()
+            .snapshot
+            .provider_checks
+            .iter()
+            .any(|check| {
+                check.provider_instance == named && !check.checking && check.availability.is_some()
+            })
+    })
+    .await;
+    let folder = workspace.to_string_lossy().into_owned();
+    let named_catalog = || {
+        engine
+            .subscribe()
+            .snapshot
+            .command_catalogs
+            .into_iter()
+            .find(|catalog| catalog.provider_instance == named)
+    };
+    show(&engine, &named, &folder);
+    until("the named profile's list", || {
+        named_catalog().is_some_and(|catalog| catalog.state == CommandCatalogState::Ready)
+    })
+    .await;
+    assert_eq!(named_catalog().unwrap().entries, vec![skill("review")]);
+
+    std::fs::remove_dir(&home).unwrap();
+    engine
+        .read_command_catalog(named.clone(), folder.clone(), true)
+        .unwrap();
+    until("the read to settle", || {
+        named_catalog().is_some_and(|catalog| !catalog.refreshing)
+    })
+    .await;
+    let catalog = named_catalog().unwrap();
+    assert!(
+        matches!(
+            &catalog.state,
+            CommandCatalogState::Unavailable { reason } if reason.contains("configuration directory")
+        ),
+        "{:?}",
+        catalog.state
+    );
+    assert!(
+        catalog.entries.is_empty(),
+        "the old profile's list no longer applies"
+    );
+    assert_eq!(
+        peer.reads.load(SeqCst),
+        1,
+        "nothing is read from a changed folder"
+    );
     engine.shutdown().await;
 }

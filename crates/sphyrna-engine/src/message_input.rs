@@ -105,7 +105,59 @@ enum Checked {
     Unresolved(Unresolved),
 }
 
+/// Whether the operation is refused anyway, for a reason its own handling
+/// names: then its Skills start no read and its text is not judged.
+fn refused_anyway(state: &State, operation: &Command) -> bool {
+    let steerable = |session_id: &str, turn_id: &str| {
+        state.sessions.get(session_id).is_some_and(|session| {
+            session.summary.latest_turn_status == sphyrna_contracts::TurnStatus::Working
+                && session.summary.steerable_turn_id.as_deref() == Some(turn_id)
+        })
+    };
+    match operation {
+        Command::StartSession {
+            expected_draft_revision: Some(expected),
+            ..
+        } => state
+            .draft
+            .as_ref()
+            .is_none_or(|draft| draft.work_mode_revision != *expected),
+        Command::SteerTurn {
+            session_id,
+            expected_turn_id,
+            ..
+        } => !steerable(session_id, expected_turn_id),
+        Command::SteerQueuedMessage {
+            session_id,
+            expected_turn_id,
+            message_id,
+            ..
+        } => {
+            !steerable(session_id, expected_turn_id)
+                || state.sessions.get(session_id).is_none_or(|session| {
+                    session
+                        .summary
+                        .queue
+                        .entries
+                        .iter()
+                        .find(|entry| entry.id == *message_id)
+                        .is_none_or(|entry| {
+                            entry.background_task_id.is_some()
+                                || entry
+                                    .attachments
+                                    .as_ref()
+                                    .is_some_and(|inputs| !inputs.is_empty())
+                        })
+                })
+        }
+        _ => false,
+    }
+}
+
 fn check(state: &State, command: &Command, operation: &Command) -> Result<Checked, String> {
+    if refused_anyway(state, operation) {
+        return Ok(Checked::Ready(Vec::new()));
+    }
     let mut attached = match command {
         Command::SubmitAttachedMessage { attachment_ids, .. }
         | Command::EditQueuedMessage { attachment_ids, .. } => !attachment_ids.is_empty(),

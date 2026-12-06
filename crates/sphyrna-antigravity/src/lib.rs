@@ -238,9 +238,10 @@ impl Provider for AntigravityProvider {
         &self,
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
+        cancel: sphyrna_provider::catalog_cancel::CatalogCancel,
     ) -> Result<Vec<sphyrna_contracts::ProviderCommand>, String> {
         let path = self.resolve_executable().await?;
-        command_catalog::read(&path, &workspace, registry).await
+        command_catalog::read(&path, &workspace, registry, cancel).await
     }
     fn caps_quiet_runtimes(&self) -> bool {
         true

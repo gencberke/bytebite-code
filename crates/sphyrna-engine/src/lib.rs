@@ -1049,7 +1049,7 @@ impl Engine {
                                 )),
                             },
                         );
-                        engine.recheck_all_command_catalogs(&mut state);
+                        engine.recheck_command_catalogs_after_recovery(&mut state);
                         return;
                     }
                 }
@@ -1061,7 +1061,7 @@ impl Engine {
                     &mut state,
                     EntityUpdate::RuntimeRecoveryChanged { error: None },
                 );
-                engine.recheck_all_command_catalogs(&mut state);
+                engine.recheck_command_catalogs_after_recovery(&mut state);
             });
             *engine
                 .0
@@ -2039,10 +2039,11 @@ impl Engine {
         let was_inactivity_archive = state.inactivity_archive_days();
         match prepared_attachments {
             Err(error) => receipt.error = Some(error),
-            Ok(_) if message_skills.is_err() => receipt.error = message_skills.clone().err(),
             // Checked again after any provider check, so a Send that raced an
-            // archive is refused rather than starting hidden work.
+            // archive is refused rather than starting hidden work. It comes
+            // before the message's own checks: restore first, then send.
             Ok(_) if archived_refusal.is_some() => receipt.error = archived_refusal,
+            Ok(_) if message_skills.is_err() => receipt.error = message_skills.clone().err(),
             Ok(prepared_attachments) => match operation.as_ref().clone() {
                 Command::SubmitAttachedMessage { .. } => {
                     receipt.error = Some("Attached message was not prepared".into());
@@ -3520,6 +3521,7 @@ impl Engine {
             check_jobs,
             finishing_check_jobs,
             usage_jobs,
+            catalog_reads,
             title_jobs,
             startup_check_waiter,
             admissions,
@@ -3594,11 +3596,9 @@ impl Engine {
                 std::mem::take(&mut state.finishing_runtimes),
                 check_jobs,
                 std::mem::take(&mut state.finishing_check_jobs),
-                {
-                    let mut jobs = state.usage.take_jobs();
-                    jobs.extend(state.command_catalogs.take_jobs());
-                    jobs
-                },
+                state.usage.take_jobs(),
+                // Asked to stop now; they wind down while the rest shuts down.
+                state.command_catalogs.take_jobs(),
                 std::mem::take(&mut state.finishing_title_jobs),
                 startup_check_waiter,
                 admissions,
@@ -3691,8 +3691,19 @@ impl Engine {
         for mut launch in worktree_launches {
             let _ = tokio::time::timeout_at(deadline, launch.wait_for(|ended| *ended)).await;
         }
+        // Slash menu reads were asked to stop at the start and clean up what
+        // they started (Antigravity closes its conversation); their answers
+        // are not needed. Waited for last and briefly, then aborted.
+        let deadline = tokio::time::Instant::now() + CATALOG_READ_GRACE;
+        for mut read in catalog_reads {
+            if tokio::time::timeout_at(deadline, &mut read).await.is_err() {
+                read.abort();
+            }
+        }
     }
 }
+/// How long shutdown waits for stopped slash menu reads to clean up.
+const CATALOG_READ_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 enum Effect {
     UpdateProviders {
         targets: Vec<provider_maintenance::UpdateTarget>,
