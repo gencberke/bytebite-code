@@ -231,6 +231,9 @@ impl Engine {
             if own_turn_active(&state, &target) {
                 return refused(STOP_TO_SWITCH);
             }
+            if own_session(&target).is_some_and(|own| state.recovering_worktrees.contains(own)) {
+                return refused(super::session_worktrees::CLEANING_UP_WORKTREE);
+            }
             (state.epoch.clone(), workspace)
         };
         let unchanged = |state: &State| {

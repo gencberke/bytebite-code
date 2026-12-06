@@ -291,6 +291,10 @@ impl Engine {
             );
             return;
         }
+        if state.recovering_worktrees.contains(&session_id) {
+            receipt.error = Some(super::session_worktrees::CLEANING_UP_WORKTREE.into());
+            return;
+        }
         changes.push(EntityUpdate::SessionRemoved { session_id });
         receipt.accepted = true;
     }

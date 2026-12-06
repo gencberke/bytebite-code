@@ -4,8 +4,9 @@
 use async_trait::async_trait;
 use serde_json::Value;
 use sphyrna_contracts::{
-    Command, CommandReceipt, EngineUpdate, ModelInfo, ProviderAvailability, SessionSummary,
-    SessionWorktreeState, TurnStatus, WorkspaceChoice, WorktreeProvenance,
+    BranchSwitchOutcome, BranchTarget, Command, CommandReceipt, EngineUpdate, ModelInfo,
+    ProviderAvailability, SessionSummary, SessionWorktreeState, SwitchBranchRequest, TurnStatus,
+    WorkspaceChoice, WorktreeProvenance,
 };
 use sphyrna_engine::{Engine, ProviderRegistry};
 use sphyrna_provider::{Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry};
@@ -771,6 +772,33 @@ async fn a_message_during_startup_cleanup_waits_for_it_then_makes_the_worktree_a
     assert_eq!(
         refused.error.as_deref(),
         Some("This Session is still working or cleaning up")
+    );
+    // Nothing that could drop cleanup's word on what it left, or race its
+    // Git, runs meanwhile.
+    let cleaning = "This Session is still cleaning up its worktree. Try again in a moment.";
+    let deleted = engine
+        .dispatch_delete("delete during cleanup".into(), started.id.clone(), true)
+        .await;
+    assert_eq!(deleted.error.as_deref(), Some(cleaning), "{deleted:?}");
+    let archived = engine.dispatch(Command::ArchiveSession {
+        command_id: "archive during cleanup".into(),
+        session_id: started.id.clone(),
+    });
+    assert_eq!(archived.error.as_deref(), Some(cleaning), "{archived:?}");
+    let switched = engine.switch_branch(SwitchBranchRequest {
+        target: BranchTarget::Session {
+            session_id: started.id.clone(),
+        },
+        branch: "main".into(),
+        create: false,
+        confirmed: true,
+        expected_draft_revision: None,
+    });
+    assert_eq!(
+        switched,
+        Ok(BranchSwitchOutcome::Refused {
+            message: cleaning.into()
+        })
     );
     assert_eq!(
         summary_of(&engine, &started.id).worktree.unwrap().state,

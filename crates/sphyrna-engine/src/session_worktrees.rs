@@ -28,6 +28,11 @@ use tokio::sync::watch;
 
 const UNAVAILABLE: &str = "Worktrees need a Git project and the app's data folder.";
 const SHARED: &str = "Another Session uses this worktree, so it was kept.";
+/// Startup cleanup of a launch cut off by restart owns the Session until it
+/// has said what it left, so nothing that could drop that word or race its
+/// Git runs meanwhile.
+pub(super) const CLEANING_UP_WORKTREE: &str =
+    "This Session is still cleaning up its worktree. Try again in a moment.";
 
 /// What the draft's choice resolved to, read before the engine lock.
 #[derive(Clone, Debug)]

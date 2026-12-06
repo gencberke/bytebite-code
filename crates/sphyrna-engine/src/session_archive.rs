@@ -125,6 +125,9 @@ impl State {
         if self.deleting_sessions.contains(session_id) {
             return Some("This Session is being deleted.");
         }
+        if self.recovering_worktrees.contains(session_id) {
+            return Some(super::session_worktrees::CLEANING_UP_WORKTREE);
+        }
         None
     }
 
