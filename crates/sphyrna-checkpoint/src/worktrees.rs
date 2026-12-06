@@ -201,6 +201,25 @@ pub fn locate(workspace: &Path) -> Result<RepositoryLocation, String> {
     locate_listed(workspace).map(|(repository, _)| repository)
 }
 
+/// The common Git directory of the repository a workspace lies in, without
+/// listing its worktrees.
+pub fn common_dir(workspace: &Path) -> Result<PathBuf, String> {
+    checkout_of(workspace).map(|(common_dir, _, _)| common_dir)
+}
+
+/// The linked worktree Git registers at `path` in the repository with this
+/// common Git directory, whether or not its folder is present.
+pub fn registered_worktree(
+    common_dir: &Path,
+    path: &Path,
+) -> Result<Option<LinkedWorktree>, String> {
+    Ok(registered(common_dir)?
+        .into_iter()
+        .skip(1)
+        .find(|entry| entry.path == path && !entry.bare)
+        .map(|entry| entry.worktree))
+}
+
 /// [`locate`] with the registered worktrees it read, so a caller that needs
 /// them runs `git worktree list` once.
 fn locate_listed(workspace: &Path) -> Result<(RepositoryLocation, Vec<Registered>), String> {
@@ -314,17 +333,6 @@ pub fn worktree_branch_names(common_dir: &Path) -> Result<HashSet<String>, Strin
     Ok(utf8(output.stdout)?.lines().map(str::to_owned).collect())
 }
 
-/// Whether a local branch of this name exists.
-pub fn branch_exists(common_dir: &Path, name: &str) -> Result<bool, String> {
-    let reference = format!("refs/heads/{name}");
-    let output = probe(
-        None,
-        Some(common_dir),
-        &["show-ref", "--verify", "--quiet", &reference],
-    )?;
-    Ok(output.status.success())
-}
-
 /// Creates the reserved branch at the base commit and adds the worktree at the
 /// reserved folder (`git worktree add -b`). A set `stop` asks Git to stop
 /// (SIGTERM to its process group); Git is never killed. The caller cleans up
@@ -356,11 +364,15 @@ pub fn create_worktree(
             plan.folder.display()
         )));
     }
+    // A branch that appeared after the check above and made Git refuse is
+    // not this launch's, even at the base commit.
+    let refused_existing = format!("a branch named '{}' already exists", plan.branch);
     let created = |message: String| CreateFailure {
-        branch_created: matches!(
-            branch_tip(&repository.common_dir, &plan.branch),
-            Ok(Some(_))
-        ),
+        branch_created: !message.contains(&refused_existing)
+            && matches!(
+                branch_tip(&repository.common_dir, &plan.branch),
+                Ok(Some(_))
+            ),
         message,
         git_running: false,
     };
@@ -413,22 +425,21 @@ pub fn create_worktree(
 /// reserved branch, and the branch still at the base commit. Anything else
 /// is left alone and named.
 pub fn discard_created_worktree(
-    repository: &RepositoryLocation,
+    common_dir: &Path,
     plan: &NewWorktree,
     branch_created: bool,
 ) -> Discard {
-    // `worktree add -b` makes the branch first; without it, neither the branch
-    // nor a worktree on it is this launch's.
-    if !branch_created {
-        return Discard::Cleaned;
-    }
-    let registered = match registered(&repository.common_dir) {
+    let registered = match registered(common_dir) {
         Ok(registered) => registered,
         Err(error) => return Discard::Left(error),
     };
     let mut left = None;
     if let Some(entry) = registered.iter().find(|entry| entry.path == plan.folder) {
-        if entry.worktree.branch.as_deref() != Some(plan.branch.as_str())
+        // `worktree add -b` makes the branch first: a worktree there without
+        // this launch's branch is not one it can prove its own, so it is
+        // named, never removed.
+        if !branch_created
+            || entry.worktree.branch.as_deref() != Some(plan.branch.as_str())
             || entry.worktree.head != plan.base_commit
         {
             left = Some(format!(
@@ -436,21 +447,27 @@ pub fn discard_created_worktree(
                 plan.folder.display()
             ));
         } else if let Err(error) = remove_registered(
-            &repository.common_dir,
+            common_dir,
             &plan.folder,
             entry.worktree.missing,
             entry.worktree.locked,
         ) {
             return Discard::Left(error);
         }
-    } else if std::fs::symlink_metadata(&plan.folder).is_ok() {
+    } else if branch_created && std::fs::symlink_metadata(&plan.folder).is_ok() {
+        // Without the branch Git never got to the folder: one there was
+        // already there and refused before Git ran.
         left = Some(format!(
             "{} exists but is not a worktree of this repository; it was left as it is.",
             plan.folder.display()
         ));
     }
-    // The branch is this launch's own name; it goes only while no worktree
-    // has it checked out and it still points at the base commit.
+    // The branch is this launch's own name, reserved while Git had no branch
+    // of it; it goes only when this launch made it, no worktree has it
+    // checked out and it still points at the base commit.
+    if !branch_created {
+        return left.map_or(Discard::Cleaned, Discard::Left);
+    }
     let checked_out = registered.iter().any(|entry| {
         entry.path != plan.folder && entry.worktree.branch.as_deref() == Some(plan.branch.as_str())
     }) || left.is_some()
@@ -463,13 +480,13 @@ pub fn discard_created_worktree(
             plan.branch
         ))
     } else {
-        match branch_tip(&repository.common_dir, &plan.branch) {
+        match branch_tip(common_dir, &plan.branch) {
             Ok(None) => None,
             Ok(Some(tip)) if tip == plan.base_commit => {
                 let reference = format!("refs/heads/{}", plan.branch);
                 match probe(
                     None,
-                    Some(&repository.common_dir),
+                    Some(common_dir),
                     &["update-ref", "-d", &reference, &plan.base_commit],
                 ) {
                     Ok(output) if output.status.success() => None,
@@ -503,11 +520,33 @@ pub fn verify_worktree(common_dir: &Path, path: &Path) -> Result<LinkedWorktree,
     if entry.0 == 0 {
         return Err("This is the repository's main checkout.".into());
     }
-    let (located_common_dir, located_root, _) = checkout_of(&folder).map_err(|_| unavailable())?;
-    if located_common_dir != common_dir || located_root != folder {
-        return Err(unavailable());
-    }
+    checked_out_at(common_dir, &folder).map_err(|_| unavailable())?;
     Ok(entry.1.worktree)
+}
+
+/// [`verify_worktree`] against a listing already read, so the worktrees are
+/// not listed again.
+pub fn verify_listed(listing: &WorktreeListing, path: &Path) -> Result<LinkedWorktree, String> {
+    let unavailable = || format!("Worktree folder is unavailable: {}", path.display());
+    let folder = plain_directory(path).map_err(|_| unavailable())?;
+    // The listing leaves out the main checkout.
+    let worktree = listing
+        .worktrees
+        .iter()
+        .find(|worktree| worktree.path == folder && !worktree.missing)
+        .ok_or_else(unavailable)?;
+    checked_out_at(&listing.repository.common_dir, &folder).map_err(|_| unavailable())?;
+    Ok(worktree.clone())
+}
+
+/// Whether Git, asked inside `folder`, names it the top of a checkout of the
+/// repository with this common directory.
+fn checked_out_at(common_dir: &Path, folder: &Path) -> Result<(), String> {
+    let (located_common_dir, located_root, _) = checkout_of(folder)?;
+    if located_common_dir != common_dir || located_root != folder {
+        return Err("Not a checkout of this repository.".into());
+    }
+    Ok(())
 }
 
 /// Changed tracked files and untracked files in a worktree, counted whatever

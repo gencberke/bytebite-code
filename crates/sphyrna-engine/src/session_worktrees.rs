@@ -56,13 +56,8 @@ pub(super) fn resolve_launch(
         WorkspaceChoice::Checkout => Ok(None),
         WorkspaceChoice::ExistingWorktree { path } => {
             let listing = worktrees::list_worktrees(folder)?;
-            let worktree = listing
-                .worktrees
-                .into_iter()
-                .find(|worktree| worktree.path == Path::new(path) && !worktree.missing)
-                .ok_or_else(|| format!("Worktree folder is unavailable: {path}"))?;
             // Registered in this repository, its own top folder, and no link.
-            worktrees::verify_worktree(&listing.repository.common_dir, &worktree.path)?;
+            let worktree = worktrees::verify_listed(&listing, Path::new(path))?;
             // `join("")` would add a trailing separator, a different workspace path.
             let session_workspace = if listing.repository.subfolder.as_os_str().is_empty() {
                 worktree.path.clone()
@@ -548,7 +543,7 @@ impl Engine {
                 // The binding was never saved ready: clean up as on failure.
                 drop(state);
                 let left = match worktrees::discard_created_worktree(
-                    &launch.repository,
+                    &launch.repository.common_dir,
                     &launch.plan,
                     true,
                 ) {
@@ -601,7 +596,7 @@ impl Engine {
             ))
         } else {
             match worktrees::discard_created_worktree(
-                &launch.repository,
+                &launch.repository.common_dir,
                 &launch.plan,
                 branch_created,
             ) {
@@ -782,8 +777,8 @@ impl Engine {
         else {
             return None;
         };
-        let repository = match worktrees::locate(Path::new(&binding.checkout_folder)) {
-            Ok(repository) => repository,
+        let common_dir = match worktrees::common_dir(Path::new(&binding.checkout_folder)) {
+            Ok(common_dir) => common_dir,
             // Without the repository nothing is removed; a folder left is named.
             Err(error) => {
                 return std::fs::symlink_metadata(&binding.path).is_ok().then(|| {
@@ -791,16 +786,16 @@ impl Engine {
                 });
             }
         };
-        if repository.common_dir != Path::new(&binding.common_dir) {
+        if common_dir != Path::new(&binding.common_dir) {
             return Some(Discard::Left(format!(
                 "{} was left as it is: its repository moved.",
                 binding.path
             )));
         }
         // The branch was free in Git when it was reserved, so a branch of
-        // this name is the launch's own.
+        // this name still at the base commit is the launch's own.
         Some(worktrees::discard_created_worktree(
-            &repository,
+            &common_dir,
             &NewWorktree {
                 branch: branch.clone(),
                 folder: PathBuf::from(&binding.path),

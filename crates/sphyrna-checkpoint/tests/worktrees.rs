@@ -1,8 +1,8 @@
 //! Real-Git Session worktrees (`docs/specs/session-worktrees.md`).
 #![cfg(unix)]
 use sphyrna_checkpoint::worktrees::{
-    Discard, NewWorktree, Removal, branch_exists, create_worktree, discard_created_worktree,
-    list_worktrees, locate, remove_worktree, resolve_base, verify_worktree, worktree_branch_name,
+    Discard, NewWorktree, Removal, create_worktree, discard_created_worktree, list_worktrees,
+    locate, remove_worktree, resolve_base, verify_worktree, worktree_branch_name,
     worktree_branch_names, worktree_dirt, worktree_folder,
 };
 use std::{
@@ -63,6 +63,21 @@ impl Repo {
         create_worktree(&locate(&self.path).unwrap(), &plan, &AtomicBool::new(false)).unwrap();
         plan
     }
+}
+
+fn branch_exists(common_dir: &Path, name: &str) -> Result<bool, ()> {
+    Ok(Command::new("git")
+        .arg("--git-dir")
+        .arg(common_dir)
+        .args([
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{name}"),
+        ])
+        .status()
+        .unwrap()
+        .success())
 }
 
 fn git_at(path: &Path, args: &[&str]) -> String {
@@ -183,7 +198,7 @@ fn an_occupied_branch_or_folder_is_never_overwritten() {
     // Cleaning up after that failed launch leaves the folder it did not create.
     occupied.base_commit = repo.head();
     assert_eq!(
-        discard_created_worktree(&repository, &occupied, error.branch_created),
+        discard_created_worktree(&repository.common_dir, &occupied, error.branch_created),
         Discard::Cleaned
     );
     assert!(occupied.folder.join("keep.txt").exists());
@@ -219,6 +234,11 @@ fn the_names_a_new_branch_could_take_are_read_in_one_listing() {
     repo.git(&["branch", "bytebite/bbbbbbbb"]);
     let names = worktree_branch_names(&repository.common_dir).unwrap();
     assert_eq!(names, ["bytebite/bbbbbbbb".to_string()].into());
+    // A branch named the prefix itself is listed, so new names move beside it.
+    repo.git(&["branch", "-D", "bytebite/bbbbbbbb"]);
+    repo.git(&["branch", "bytebite"]);
+    let names = worktree_branch_names(&repository.common_dir).unwrap();
+    assert_eq!(names, ["bytebite".to_string()].into());
 }
 
 #[test]
@@ -238,7 +258,7 @@ fn discarding_a_launch_removes_only_what_it_created() {
     let repository = locate(&repo.path).unwrap();
     let plan = repo.create("dddddddd");
     assert_eq!(
-        discard_created_worktree(&repository, &plan, true),
+        discard_created_worktree(&repository.common_dir, &plan, true),
         Discard::Cleaned
     );
     assert!(!plan.folder.exists());
@@ -249,14 +269,14 @@ fn discarding_a_launch_removes_only_what_it_created() {
     git_at(&plan.folder, &["add", "-A"]);
     git_at(&plan.folder, &["commit", "--quiet", "-m", "work"]);
     assert!(matches!(
-        discard_created_worktree(&repository, &plan, true),
+        discard_created_worktree(&repository.common_dir, &plan, true),
         Discard::Left(_)
     ));
     assert!(plan.folder.join("apps/work.txt").exists());
     // Nothing created at all is already clean.
     let never = repo.plan("ffffffff");
     assert_eq!(
-        discard_created_worktree(&repository, &never, true),
+        discard_created_worktree(&repository.common_dir, &never, true),
         Discard::Cleaned
     );
 }
@@ -271,10 +291,28 @@ fn a_branch_that_existed_before_the_launch_is_never_deleted() {
     let error = create_worktree(&repository, &plan, &AtomicBool::new(false)).unwrap_err();
     assert!(!error.branch_created, "{error:?}");
     assert_eq!(
-        discard_created_worktree(&repository, &plan, error.branch_created),
+        discard_created_worktree(&repository.common_dir, &plan, error.branch_created),
         Discard::Cleaned
     );
     assert!(branch_exists(&repository.common_dir, &plan.branch).unwrap());
+}
+
+#[test]
+fn a_worktree_at_the_reserved_folder_without_the_launch_branch_is_named_not_cleaned() {
+    let repo = Repo::new();
+    let repository = locate(&repo.path).unwrap();
+    let plan = repo.plan("efefefef");
+    // Registered at the reserved folder, but on a branch the launch never made.
+    let folder = plan.folder.to_string_lossy().into_owned();
+    repo.git(&["worktree", "add", "--quiet", "-b", "other", &folder, "main"]);
+    let Discard::Left(reason) = discard_created_worktree(&repository.common_dir, &plan, false)
+    else {
+        panic!("a worktree the launch cannot prove its own is reported");
+    };
+    assert!(reason.contains(&folder), "{reason}");
+    assert!(plan.folder.join("apps/file.txt").exists());
+    assert_eq!(list_worktrees(&repo.path).unwrap().worktrees.len(), 1);
+    assert!(branch_exists(&repository.common_dir, "other").unwrap());
 }
 
 #[test]

@@ -1106,8 +1106,8 @@ async fn a_gone_or_replaced_worktree_folder_previews_only_what_removal_can_do() 
         sessions.push(session_id);
     }
 
-    // Gone but still registered and locked: removal prunes Git's record, and
-    // the dialog still names the branch and the lock.
+    // Gone but still registered and locked: removal refuses it, so the
+    // dialog names the branch and the lock.
     git(
         &fixture.repo,
         &["worktree", "lock", locked.to_str().unwrap()],
