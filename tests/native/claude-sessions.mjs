@@ -555,15 +555,27 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           await app.terminal('completed')
           assert.match(app.result.finalText, /Hello, world\./)
           assert.doesNotMatch(app.result.finalText, /reading/, "no child text joins the parent's reply")
-          await until(
-            async () => !/running/.test(await group.getText()),
-            'the background child finished after its Turn'
+          // GEN-308: the background child stays in sight below the settled Turn as its own line,
+          // never as a background task, then rejoins its group once it has finished.
+          const kept = app.browser.$('[data-slot="child-work-row"][data-child-id]*=Pong')
+          assert.equal(
+            await app.browser.$('[data-background-task-id]').isExisting(),
+            false,
+            'the carrier task is no background task row'
           )
-          const ping = group.$('[data-slot="child-work-row"]*=Ping')
-          await ping.$('button[aria-expanded="false"]').click()
+          await until(async () => {
+            const settled = app.browser.$('[data-slot="child-work-group"]')
+            return (await settled.isExisting()) && !/running/.test(await settled.getText())
+          }, 'the background child finished after its Turn')
+          assert.ok(await kept.isExisting(), 'the finished child is a line of its group')
+          // A line opens the child's detail in the side panel's Subagents tab.
+          const ping = app.browser.$('[data-slot="child-work-group"]').$('[data-slot="child-work-row"]*=Ping')
+          await ping.$('button').click()
+          const detail = app.browser.$('[data-slot="child-work-panel"]')
+          await detail.waitForDisplayed()
           await until(
-            async () => /line 88/.test(await ping.getText()),
-            "the child's own text and result under its line"
+            async () => /line 88/.test(await detail.getText()),
+            "the child's own text and result in its detail"
           )
           await app.capture('child-opened')
           const { session } = await app.identity()
@@ -575,7 +587,7 @@ export async function runClaudeAcceptance({ service, binary, run, only, live }) 
           assert.doesNotMatch(await restored.getText(), /running|end not reported/, 'settled children restore settled')
           await app.capture('children-restored')
           app.result.assertions.push(
-            "Claude's own subagents showed as one group in the parent Turn; the child's request named it and was answered on its own id; the backgrounded child finished after the Turn; both restored settled"
+            "Claude's own subagents showed as one group in the parent Turn; the child's request named it and was answered on its own id; the backgrounded child stayed a line below the settled Turn, never a background task, and finished; its detail opened in the Subagents tab; both restored settled"
           )
         } else if (id === 'CL7-background-continuation') {
           await installedClaudeBackgroundContinuation(app, answerApprovals)

@@ -166,15 +166,18 @@ const cases = {
     await app.capture('child-awaiting-approval')
     await app.choose('Allow once')
     await app.terminal('completed')
-    assert.match(await child.getText(), /ended, outcome not reported/, 'the child ends with its Turn')
-    await child.$('button[aria-expanded="false"]').click()
+    // GEN-308: an ended child reads "done" on its line; its detail says why.
+    await until(async () => /\bdone\b/.test(await child.getText()), 'the child ends with its Turn')
+    await child.$('button').click()
+    const detail = app.browser.$('[data-slot="child-work-panel"]')
+    await detail.waitForDisplayed()
     await until(
-      async () => /does not report/.test(await child.getText()),
+      async () => /does not report/.test(await detail.getText()),
       'the child says what Antigravity cannot report'
     )
     assert.doesNotMatch(await app.browser.$('body').getText(), /Invoke subagent/, 'the launch is no tool row')
     await app.capture('child-ended')
-    return 'An invoked subagent was one child line: its request named it, it ended with the Turn and said what Antigravity does not report'
+    return 'An invoked subagent was one child line: its request named it, it ended with the Turn and its detail in the Subagents tab said what Antigravity does not report'
   },
   async AL1(app) {
     const tag = 'AMBER-62'
