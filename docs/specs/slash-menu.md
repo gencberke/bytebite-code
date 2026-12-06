@@ -19,7 +19,9 @@ chosen follows T3 Code (D-50); appearance follows the approved composer design.
 - **Catalog.** One per provider instance and workspace folder, owned by the
   engine. Fields: state (`loading`, `ready`, `failed`, `unsupported`),
   whether a refresh runs, checked time, entries, and the last failure. A refresh keeps
-  the previous entries until the new list arrives. An instance keeps catalogs
+  the previous entries until the new list arrives; a listed catalog stays
+  listed, and usable, while its provider is briefly unreadable (a check or
+  update runs) and when a read fails. An instance keeps catalogs
   for at most 16 folders: the least recently shown is dropped first and its
   read stopped, but never the one shown last or one a queued message waits
   on. A list a Turn reports counts against the same limit.
@@ -87,7 +89,7 @@ text.
 | Draft with Skills | Remove a pill | The Skill leaves the selection; the text is unchanged and focus returns to the text field. |
 | New session draft | Change provider instance or folder | The menu shows that instance and folder's catalog. Pills selected for another instance or folder are removed. A read's answer applies only while it is that catalog's latest read. |
 | A `/query` is typed for an instance and folder | The catalog is missing or older than 5 minutes | Refresh it, once per opening of the menu and never per key. A failed refresh is not retried within 10 seconds, and at most 3 times within 5 minutes. |
-| Catalog `ready` | The provider reports a change (table above) | Replace the entries. A list reported during a Turn or just after it ends is kept; of several in quick succession only the latest applies. |
+| Catalog `ready` | The provider reports a change (table above) | Replace the entries. A list reported during a Turn or just after it ends is kept; of several in quick succession only the latest applies. A list from a runtime that was replaced, or went stale when its profile changed, is dropped. |
 | Any catalog | The instance is checked again, signs in, updates or changes executable | A listed catalog goes stale and the next opening refreshes it. One without a list (loading, failed or blocked) is read again at once. A removed instance or changed profile drops its catalogs. |
 | Draft with Skills | Send | Resolve each Skill in the bound instance and folder's catalog, then dispatch as below. If one is missing, nothing is sent and the draft stays with "<Skill> is no longer available in <provider>." |
 | Draft with Skills, the catalog without a list (after a restart, or once the folder's catalog was let go), or reading again after a reported change that the Skill is not yet listed in | Send | Start the catalog's read; nothing is sent and the draft stays with "Reading <provider>'s Skills. Send again in a moment." until it lists. A catalog that cannot be read refuses with its reason. |
