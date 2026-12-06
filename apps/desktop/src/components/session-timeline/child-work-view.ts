@@ -22,6 +22,10 @@ export type ChildWorkView = {
   waitingFor?: 'approval' | 'answer'
   /** It outlived the Turn that launched it and runs as a background task, with Stop. */
   background?: boolean
+  /** A Stop was sent; `unconfirmed` once the provider has not confirmed it in time (as a background task). */
+  stop?: 'sent' | 'unconfirmed'
+  /** Why an `unknown` child has no end: the app restarted, or its provider process ended. */
+  lostAt?: 'restart' | 'process'
   /** Running: time since it started, ticking ("1m 4s"). Settled: how long it ran. */
   elapsedLabel?: string
   /** The latest thing it reported doing, while it runs: "Reading src/pty/reader.ts". */

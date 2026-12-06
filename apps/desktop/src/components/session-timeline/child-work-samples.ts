@@ -48,7 +48,20 @@ export const childWork = {
     failure: 'The subagent stopped: You have hit your usage limit. Try again at 7:20 PM.'
   },
   pingStopped: { ...ping, state: 'stopped', elapsedLabel: '21s' },
-  pingUnknown: { ...ping, state: 'unknown', elapsedLabel: '40s' },
+  pingUnknown: { ...ping, state: 'unknown', lostAt: 'restart', elapsedLabel: '40s' },
+  pingReopened: {
+    ...ping,
+    state: 'running',
+    elapsedLabel: '1m 40s',
+    progress: 'Running cargo test -p sphyrna-engine'
+  },
+  pingLongNarrow: {
+    ...ping,
+    title: 'Check every restart path of the queue against the spec and list the ones without a test',
+    state: 'running',
+    elapsedLabel: '2m 4s',
+    progress: 'Reading crates/sphyrna-queue/tests/restart_after_pause_with_held_head.rs'
+  },
   exploreRunning: {
     ...explore,
     state: 'running',
@@ -62,6 +75,25 @@ export const childWork = {
     elapsedLabel: '3m 40s',
     progress: 'Searching for resume'
   },
+  exploreStopping: { ...explore, state: 'running', background: true, stop: 'sent', elapsedLabel: '3m 52s' },
+  exploreStopUnconfirmed: {
+    ...explore,
+    state: 'running',
+    background: true,
+    stop: 'unconfirmed',
+    elapsedLabel: '3m 58s'
+  },
+  exploreAsking: { ...explore, state: 'waiting', waitingFor: 'answer', elapsedLabel: '1m 10s' },
+  /** Launched from inside the Explore agent: a child of a child. */
+  exploreNested: {
+    id: 'explore-nested',
+    role: 'general-purpose',
+    title: 'Trace callers of resume()',
+    state: 'completed',
+    elapsedLabel: '48s',
+    brief: 'List every caller of resume() in src/pty and say whether any runs after an error.',
+    result: 'One caller, `Backpressure::drain` at backpressure.ts:40; it never runs after an error.'
+  },
   exploreCompleted: {
     ...explore,
     state: 'completed',
@@ -74,7 +106,7 @@ export const childWork = {
     ...researcher,
     state: 'running',
     elapsedLabel: '24s',
-    progress: 'Listing crates/sphyrna-queue/tests',
+    progress: 'Reading tests/pause.rs',
     unreported: antigravityUnreported
   },
   researcherEnded: { ...researcher, state: 'ended', unreported: antigravityUnreported },
@@ -93,6 +125,15 @@ export const childWork = {
     elapsedLabel: '2m 15s',
     progress: 'Reading crates/sphyrna-queue/src/pause.rs',
     brief: 'Review the pause and resume change on this branch for missed restart cases. Report findings only.',
+    provider: { name: 'Claude Code', mark: 'claude' }
+  },
+  delegatedLongNarrow: {
+    id: 'review-long',
+    role: 'Task',
+    title: 'Review the pause and resume change for missed restart cases',
+    state: 'running',
+    elapsedLabel: '2m 15s',
+    progress: 'Reading crates/sphyrna-queue/src/pause_and_resume_after_restart.rs',
     provider: { name: 'Claude Code', mark: 'claude' }
   }
 } satisfies Record<string, ChildWorkView>
@@ -171,6 +212,35 @@ export const exploreActivity = {
   }
 } satisfies Record<string, ToolRunView>
 
+/** The delegated review's own calls, matching its progress. */
+export const reviewActivity: ToolRunView = {
+  summary: 'Read 1 file, reading a file',
+  live: true,
+  calls: [
+    { id: 'v1', kind: 'read', verb: 'Read', target: 'crates/sphyrna-queue/src/lib.rs', status: 'succeeded' },
+    { id: 'v2', kind: 'read', verb: 'Reading', target: 'crates/sphyrna-queue/src/pause.rs', status: 'running' }
+  ]
+}
+
+/** Ping's second round, after the parent sent it new work. */
+export const pingFollowUp = {
+  input: 'Now run `cargo test -p sphyrna-engine` the same way.',
+  run: {
+    summary: 'Running a command',
+    live: true,
+    calls: [
+      {
+        id: 'engine-test',
+        kind: 'command',
+        verb: 'Running',
+        target: 'cargo test -p sphyrna-engine',
+        status: 'running',
+        command: 'cargo test -p sphyrna-engine'
+      }
+    ]
+  } satisfies ToolRunView
+}
+
 export const exploreText =
   'The loop at reader.ts:88 returns on the first error. Checking whether anything calls resume().'
 
@@ -223,7 +293,7 @@ export const parentPrompts = {
     delivery: 'sent'
   },
   several: {
-    text: 'Split the review: one subagent per crate (queue, engine, codex). Summarize their findings.',
+    text: 'Split the review: one subagent per crate (queue, engine, runtime). Summarize their findings.',
     timeLabel: '4:40 PM',
     delivery: 'sent'
   }
@@ -259,30 +329,30 @@ export const parentAnswers = {
     timeLabel: '4:32 PM'
   },
   several: {
-    text: 'Queue: two restart cases are missed. Engine: no findings. Codex: the subagent failed on a usage limit, so that crate is not reviewed.',
+    text: 'Queue: two restart cases are missed. Engine: no findings. Runtime: the subagent failed on a usage limit, so that crate is not reviewed.',
     timeLabel: '4:44 PM'
   }
 } satisfies Record<string, AssistantMessageView>
 
 /** Three children launched together on Codex, for the group states. */
 export const severalLive: ChildWorkView[] = [
-  { id: 'queue', title: 'Queue', state: 'waiting', waitingFor: 'approval', elapsedLabel: '1m 2s' },
-  { id: 'engine', title: 'Engine', state: 'running', elapsedLabel: '1m 2s', progress: 'Reading src/turn.rs' },
-  { id: 'codex', title: 'Codex', state: 'completed', elapsedLabel: '48s', result: 'No findings.' }
+  { id: 'queue', title: 'Queue crate', state: 'waiting', waitingFor: 'approval', elapsedLabel: '1m 2s' },
+  { id: 'engine', title: 'Engine crate', state: 'running', elapsedLabel: '1m 2s', progress: 'Reading src/turn.rs' },
+  { id: 'runtime', title: 'Runtime crate', state: 'completed', elapsedLabel: '48s', result: 'No findings.' }
 ]
 
 export const severalSettled: ChildWorkView[] = [
   {
     id: 'queue',
-    title: 'Queue',
+    title: 'Queue crate',
     state: 'completed',
     elapsedLabel: '2m 40s',
     result: 'Two restart cases are missed.'
   },
-  { id: 'engine', title: 'Engine', state: 'completed', elapsedLabel: '1m 55s', result: 'No findings.' },
+  { id: 'engine', title: 'Engine crate', state: 'completed', elapsedLabel: '1m 55s', result: 'No findings.' },
   {
-    id: 'codex',
-    title: 'Codex',
+    id: 'runtime',
+    title: 'Runtime crate',
     state: 'failed',
     elapsedLabel: '9s',
     failure: 'The subagent stopped: You have hit your usage limit. Try again at 7:20 PM.'

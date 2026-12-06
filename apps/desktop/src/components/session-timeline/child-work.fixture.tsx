@@ -6,7 +6,8 @@ import { AwaitingRequestRow } from '@/components/session-requests/awaiting-reque
 import { ChatFrame } from '@/fixtures/chat-frame'
 import { defineFixture } from '@/fixtures/define-fixture'
 import { AssistantMessage } from './assistant-message'
-import { ChildWorkEndLine, ChildWorkGroup, ChildWorkMessage, ChildWorkRow } from './child-work-row'
+import { useEffect, useRef } from 'react'
+import { ChildWorkEndLine, ChildWorkGroup, ChildWorkMessage, ChildWorkNewInput, ChildWorkRow } from './child-work-row'
 import {
   childApproval,
   childWork,
@@ -17,11 +18,14 @@ import {
   parentDocsRun,
   parentPrompts,
   pingActivity,
+  pingFollowUp,
+  reviewActivity,
   researcherActivity,
   severalLive,
   severalSettled
 } from './child-work-samples'
 import type { ChildWorkView } from './child-work-view'
+import type { ToolRunView } from './timeline-view'
 import { childRequestTitle } from './child-work-wording'
 import { SessionTurn } from './session-turn'
 import { ToolRun } from './tool-run'
@@ -218,7 +222,7 @@ export const allStates = defineFixture({
         <ChildWorkRow child={childWork.pingRunning} />
         <ChildWorkRow child={childWork.exploreBackground} onStop={noop} />
         <ChildWorkRow child={childWork.pingWaiting} />
-        <ChildWorkRow child={{ ...childWork.exploreRunning, state: 'waiting', waitingFor: 'answer' }} />
+        <ChildWorkRow child={childWork.exploreAsking} />
       </Labeled>
       <Labeled name="Settled">
         <ChildWorkRow child={childWork.pingCompleted} />
@@ -250,8 +254,179 @@ export const delegatedChild = defineFixture({
         work={
           <ChildWorkRow
             child={childWork.delegatedReview}
-            activity={<ToolRun run={exploreActivity.running} />}
+            activity={<ToolRun run={reviewActivity} />}
             onOpenSession={noop}
+            defaultExpanded
+          />
+        }
+      />
+    </ChatFrame>
+  )
+})
+
+/** The narrowest column (460px): a long title keeps its room, the progress gives way, the state word stays. */
+export const narrowColumn = defineFixture({
+  render: () => (
+    <div className="w-115 bg-chat-canvas px-4 py-6 text-chat-foreground">
+      <div className="flex flex-col gap-1">
+        <ChildWorkRow child={childWork.pingLongNarrow} />
+        <ChildWorkRow child={childWork.delegatedLongNarrow} onOpenSession={noop} />
+        <ChildWorkRow child={childWork.exploreBackground} onStop={noop} />
+        <ChildWorkGroup items={groupItems(severalLive)} />
+        <ChildWorkGroup items={groupItems(severalSettled)} defaultExpanded />
+      </div>
+    </div>
+  )
+})
+
+/** Stop on a background child: stopping leaves nothing to press; a stop the provider did not confirm can be sent again. */
+export const stopping = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <ChildWorkRow child={childWork.exploreBackground} onStop={noop} />
+      <ChildWorkRow child={childWork.exploreStopping} onStop={noop} />
+      <ChildWorkRow child={childWork.exploreStopUnconfirmed} onStop={noop} />
+    </ChatFrame>
+  )
+})
+
+/** The Stop action as hover and keyboard focus show it, in the meta's place; and Open Session on a delegated child. */
+export const actionsFocused = defineFixture({
+  render: () => <FocusedActions />
+})
+
+function FocusedActions() {
+  const frame = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    frame.current?.querySelector<HTMLButtonElement>('[data-child-id="explore"] button[aria-label^="Stop"]')?.focus()
+  }, [])
+  return (
+    <ChatFrame>
+      <div ref={frame} className="flex flex-col gap-6">
+        <ChildWorkRow child={childWork.exploreBackground} onStop={noop} />
+        <ChildWorkRow child={childWork.delegatedReview} onOpenSession={noop} />
+      </div>
+    </ChatFrame>
+  )
+}
+
+/** A settled child the parent gave new work: its earlier work and result stay above the new round. */
+export const reopenedWithNewWork = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={parentPrompts.codex} />}
+        bar={parentBars.working}
+        work={
+          <ChildWorkRow
+            child={childWork.pingReopened}
+            defaultExpanded
+            activity={
+              <>
+                <ToolRun run={pingActivity.done} />
+                <ChildWorkMessage text={childWork.pingCompleted.result} />
+                <ChildWorkNewInput text={pingFollowUp.input} />
+                <ToolRun run={pingFollowUp.run} />
+              </>
+            }
+          />
+        }
+      />
+    </ChatFrame>
+  )
+})
+
+/** A child launched from inside a child: its line sits in its parent child's work. */
+export const nestedChild = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={parentPrompts.claude} />}
+        bar={parentBars.working}
+        work={
+          <ChildWorkRow
+            child={childWork.exploreRunning}
+            defaultExpanded
+            activity={
+              <>
+                <ToolRun run={exploreActivity.running} />
+                <ChildWorkRow child={childWork.exploreNested} defaultExpanded />
+                <ChildWorkMessage text={exploreText} />
+              </>
+            }
+          />
+        }
+      />
+    </ChatFrame>
+  )
+})
+
+const engineActivity = {
+  summary: 'Read 1 file, reading a file',
+  live: true,
+  calls: [
+    { id: 'e1', kind: 'read', verb: 'Read', target: 'src/session.rs', status: 'succeeded' },
+    { id: 'e2', kind: 'read', verb: 'Reading', target: 'src/turn.rs', status: 'running' }
+  ]
+} satisfies ToolRunView
+
+/** A group with one child opened to its work. */
+export const groupOneOpened = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={parentPrompts.several} />}
+        bar={parentBars.severalWorking}
+        work={
+          <ChildWorkGroup
+            items={severalLive.map((child) =>
+              child.id === 'engine'
+                ? { child, defaultExpanded: true, activity: <ToolRun run={engineActivity} /> }
+                : { child }
+            )}
+          />
+        }
+      />
+    </ChatFrame>
+  )
+})
+
+/** The child asks a question: the question's mark and word, not the approval shield. */
+export const awaitingAnswer = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={parentPrompts.claude} />}
+        bar={parentBars.waiting}
+        work={
+          <ChildWorkRow
+            child={childWork.exploreAsking}
+            defaultExpanded
+            activity={
+              <>
+                <ToolRun run={exploreActivity.done} />
+                <AwaitingRequestRow kind="question" title="Should I include the test helpers in the search?" />
+              </>
+            }
+          />
+        }
+      />
+    </ChatFrame>
+  )
+})
+
+/** A child restored after a restart while it ran: end not reported, and why. */
+export const restoredAfterRestart = defineFixture({
+  render: () => (
+    <ChatFrame>
+      <SessionTurn
+        user={<UserMessage message={parentPrompts.codex} />}
+        bar={{ status: 'interrupted', durationLabel: '58s' }}
+        defaultExpanded
+        work={
+          <ChildWorkRow
+            child={childWork.pingUnknown}
+            activity={<ToolRun run={pingActivity.running} />}
             defaultExpanded
           />
         }

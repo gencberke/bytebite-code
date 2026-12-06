@@ -93,7 +93,7 @@ export function ChildWorkCard({
           </p>
         ) : null}
         {child.unreported ? (
-          <p className="text-xs text-chat-foreground-faint">{childWorkUnreportedNote(child.unreported)}</p>
+          <p className="text-xs text-chat-foreground-faint">{childWorkUnreportedNote(child.unreported, child.state)}</p>
         ) : null}
         {showWork && activity ? <div className="-mx-2 flex flex-col gap-1">{activity}</div> : null}
         {activity ? (
@@ -230,7 +230,7 @@ export function ChildWorkConversation({
       </header>
       {children}
       {child.unreported ? (
-        <p className="text-xs text-chat-foreground-faint">{childWorkUnreportedNote(child.unreported)}</p>
+        <p className="text-xs text-chat-foreground-faint">{childWorkUnreportedNote(child.unreported, child.state)}</p>
       ) : null}
       {child.result && childWorkSettled(child.state) ? <ChildWorkMessage text={child.result} /> : null}
     </section>
