@@ -110,6 +110,8 @@ pub enum ProviderControl {
     Steer {
         command_id: String,
         text: String,
+        /// The resolved Skills the guidance carries (GEN-75).
+        skills: Vec<sphyrna_contracts::SkillSelection>,
         permit: SteerPermit,
     },
     Interrupt,

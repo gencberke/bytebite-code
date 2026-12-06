@@ -848,6 +848,10 @@ pub enum Command {
         expected_turn_id: String,
         expected_provider_instance: String,
         text: String,
+        /// Skills chosen in the slash menu; they steer with the text (GEN-75).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        skills: Option<Vec<SkillSelection>>,
     },
     SteerQueuedMessage {
         command_id: String,

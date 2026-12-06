@@ -1,13 +1,15 @@
+use super::command_catalog::SkillResolution;
 use super::{Effect, Engine, State, history_canonical, id, now};
 use sphyrna_contracts::{
-    CommandReceipt, EntityUpdate, Item, ItemKind, SessionSummary, SteerReceipt, SteerStatus,
-    TurnStatus,
+    CommandReceipt, EntityUpdate, Item, ItemKind, SessionSummary, SkillSelection, SteerReceipt,
+    SteerStatus, TurnStatus,
 };
 use sphyrna_provider::protocol::SteerResult;
 use sphyrna_provider::{ProviderControl, SteerPermit};
 
 pub(super) enum SteerInput {
-    Draft(String),
+    /// Typed guidance with its resolved Skills.
+    Draft(String, Vec<SkillSelection>),
     Queued(String),
 }
 
@@ -68,8 +70,8 @@ impl Engine {
             receipt.error = Some("Wait for the current steering request to settle".into());
             return None;
         }
-        let (text, queue_message_id) = match input {
-            SteerInput::Draft(text) => (text, None),
+        let (text, skills, queue_message_id) = match input {
+            SteerInput::Draft(text, skills) => (text, skills, None),
             SteerInput::Queued(message_id) => {
                 let Some(entry) = session
                     .summary
@@ -97,10 +99,32 @@ impl Engine {
                     );
                     return None;
                 }
-                (entry.text.clone(), Some(message_id))
+                // Its Skills resolve in this Session's own instance and folder now.
+                let skills = match entry.skills.as_deref() {
+                    None | Some([]) => Vec::new(),
+                    Some(chosen) => match state.resolve_skills(
+                        &session.summary.provider_instance,
+                        &session.summary.workspace,
+                        chosen,
+                    ) {
+                        SkillResolution::Ready(skills) => skills,
+                        SkillResolution::Loading => {
+                            receipt.error = Some(
+                                "The provider's Skills are still loading. Steer again in a moment."
+                                    .into(),
+                            );
+                            return None;
+                        }
+                        SkillResolution::Refused(reason) => {
+                            receipt.error = Some(reason);
+                            return None;
+                        }
+                    },
+                };
+                (entry.text.clone(), skills, Some(message_id))
             }
         };
-        if text.trim().is_empty() {
+        if text.trim().is_empty() && skills.is_empty() {
             receipt.error = Some("Enter a message".into());
             return None;
         }
@@ -121,7 +145,7 @@ impl Engine {
         };
         let timestamp = now();
         let item = Item {
-            skills: None,
+            skills: (!skills.is_empty()).then(|| skills.clone()),
             id: item_id,
             session_id: session_id.clone(),
             turn_id: turn_id.clone(),
@@ -137,6 +161,7 @@ impl Engine {
         let control = ProviderControl::Steer {
             command_id: steer.command_id.clone(),
             text: steer.text.clone(),
+            skills,
             permit: SteerPermit::default(),
         };
         summary.last_activity_at_ms = timestamp;

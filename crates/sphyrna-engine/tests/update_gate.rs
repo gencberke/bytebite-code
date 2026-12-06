@@ -387,6 +387,7 @@ async fn every_guarded_command_waits_for_the_update_and_stop_does_not() {
         (
             "SteerTurn",
             Command::SteerTurn {
+                skills: None,
                 command_id: "steer".into(),
                 session_id: busy.clone(),
                 expected_turn_id: busy_turn.clone(),

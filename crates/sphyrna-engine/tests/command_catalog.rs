@@ -290,6 +290,22 @@ async fn skills_resolve_in_their_catalog_and_reach_the_provider_with_their_path(
         skills: Some(vec![selection(&instance, &folder_name, "review")]),
     });
     assert!(queued.accepted, "{:?}", queued.error);
+    // An edit may replace the Skills, but only with this Session's own.
+    let message_id = engine.subscribe().snapshot.sessions[0].queue.entries[0]
+        .id
+        .clone();
+    let edited = engine.dispatch(Command::EditQueuedMessage {
+        command_id: "edit-elsewhere".into(),
+        session_id: session_id.clone(),
+        message_id,
+        text: "again".into(),
+        attachment_ids: vec![],
+        skills: Some(vec![selection(&instance, "/another/folder", "review")]),
+    });
+    assert_eq!(
+        edited.error.as_deref(),
+        Some("review belongs to another provider or folder. Remove it and choose again.")
+    );
     *peer.entries.lock().unwrap() = vec![];
     assert!(
         engine

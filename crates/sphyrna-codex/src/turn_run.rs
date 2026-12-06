@@ -635,6 +635,7 @@ impl TurnLoop<'_> {
             Some(ProviderControl::Steer {
                 command_id,
                 text,
+                skills,
                 permit,
             }) => {
                 if !self.steering_ready || self.stopping || self.pending_steer.is_some() {
@@ -646,7 +647,7 @@ impl TurnLoop<'_> {
                         &self.state.thread_id,
                         &self.state.turn_id,
                         command_id,
-                        text,
+                        steering::steer_input(&text, &skills),
                         permit,
                     )
                     .await?;

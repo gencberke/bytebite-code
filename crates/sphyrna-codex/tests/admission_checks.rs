@@ -917,6 +917,7 @@ fn steer_summary(engine: &Engine, session: &str) -> sphyrna_contracts::SessionSu
 
 fn direct_steer(session: &str, turn: &str, instance: &str, command: &str) -> Command {
     Command::SteerTurn {
+        skills: None,
         command_id: command.into(),
         session_id: session.into(),
         expected_turn_id: turn.into(),
@@ -1066,6 +1067,94 @@ async fn codex_steers_once_and_promotes_only_the_acknowledged_queue_entry() {
         inputs,
         ["Start working", "First queued text", "Last queued text"]
     );
+    engine.shutdown().await;
+}
+
+/// GEN-75: guidance with a Skill steers as a first message carries it, the
+/// Skill as Codex's own `skill` item before the text, typed or queued.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_steers_with_the_skills_of_typed_and_queued_guidance() {
+    use sphyrna_contracts::{
+        AttachedMessageTarget, CommandCatalogState, ProviderCommandSource, SkillSelection,
+        SteerStatus,
+    };
+    let root = TempDir::new().unwrap();
+    let (engine, control, _) = fixture(root.path());
+    let (session, turn) = start_steerable(&engine).await;
+    let workspace = steer_summary(&engine, &session).workspace;
+    assert!(
+        engine
+            .dispatch(Command::ReadCommandCatalog {
+                command_id: "catalog".into(),
+                provider_instance: "default".into(),
+                workspace: workspace.clone(),
+                force: false,
+            })
+            .accepted
+    );
+    wait(|| {
+        engine
+            .subscribe()
+            .snapshot
+            .command_catalogs
+            .iter()
+            .any(|catalog| catalog.state == CommandCatalogState::Ready)
+    })
+    .await;
+    let path = format!("{workspace}/.agents/skills/fixture-review/SKILL.md");
+    let skill = SkillSelection {
+        provider_instance: "default".into(),
+        workspace: workspace.clone(),
+        name: "fixture-review".into(),
+        path: Some(path.clone()),
+        source: ProviderCommandSource::Project,
+        user_invocation_only: false,
+    };
+    let applied = || {
+        steer_summary(&engine, &session)
+            .latest_steer
+            .is_some_and(|s| s.status == SteerStatus::Applied)
+    };
+    let typed = engine.dispatch(Command::SteerTurn {
+        command_id: "typed".into(),
+        session_id: session.clone(),
+        expected_turn_id: turn.clone(),
+        expected_provider_instance: "default".into(),
+        text: "focus on errors".into(),
+        skills: Some(vec![skill.clone()]),
+    });
+    assert!(typed.accepted, "{typed:?}");
+    wait(applied).await;
+
+    let queued = engine.dispatch(Command::SubmitAttachedMessage {
+        command_id: "queued".into(),
+        target: AttachedMessageTarget::Queue {
+            session_id: session.clone(),
+            model_selection: ModelSelection {
+                provider: "Codex".into(),
+                model: "scripted-model".into(),
+                effort: Some("low".into()),
+            },
+        },
+        text: String::new(),
+        attachment_ids: vec![],
+        skills: Some(vec![skill]),
+    });
+    assert!(queued.accepted, "{queued:?}");
+    let message = steer_summary(&engine, &session).queue.entries[0].id.clone();
+    let promoted = engine.dispatch(promote(&session, &turn, &message, "promoted"));
+    assert!(promoted.accepted, "{promoted:?}");
+    wait(|| peer_requests(&control, "turn/steer").len() == 2 && applied()).await;
+
+    let item = serde_json::json!({"type": "skill", "name": "fixture-review", "path": path});
+    let wire = peer_requests(&control, "turn/steer");
+    assert_eq!(
+        wire[0]["params"]["input"],
+        serde_json::json!([item, {"type": "text", "text": "focus on errors", "text_elements": []}])
+    );
+    assert_eq!(wire[1]["params"]["input"], serde_json::json!([item]));
+    assert!(steer_summary(&engine, &session).queue.entries.is_empty());
+    std::fs::write(control.join("continue"), "").unwrap();
     engine.shutdown().await;
 }
 

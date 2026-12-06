@@ -14,7 +14,9 @@ pub(super) fn check(
     operation: &Command,
 ) -> Result<Vec<SkillSelection>, String> {
     let requested = match command {
-        Command::SubmitAttachedMessage { skills, .. } => skills.clone().unwrap_or_default(),
+        Command::SubmitAttachedMessage { skills, .. }
+        | Command::SteerTurn { skills, .. }
+        | Command::EditQueuedMessage { skills, .. } => skills.clone().unwrap_or_default(),
         _ => Vec::new(),
     };
     let (instance, workspace, text, dispatch_now) = match operation {
@@ -55,6 +57,20 @@ pub(super) fn check(
                 session.summary.workspace.clone(),
                 text,
                 true,
+            )
+        }
+        // An edit replaces a queued message's Skills; they resolve at dispatch.
+        Command::EditQueuedMessage {
+            session_id, text, ..
+        } => {
+            let Some(session) = state.sessions.get(session_id) else {
+                return Ok(Vec::new());
+            };
+            (
+                session.summary.provider_instance.clone(),
+                session.summary.workspace.clone(),
+                text,
+                false,
             )
         }
         Command::StartSession { text, .. } => {

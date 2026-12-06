@@ -2542,7 +2542,10 @@ impl Engine {
                             turn_id: expected_turn_id,
                             provider_instance: expected_provider_instance,
                         },
-                        steering::SteerInput::Draft(text),
+                        steering::SteerInput::Draft(
+                            text,
+                            message_skills.clone().unwrap_or_default(),
+                        ),
                     );
                 }
                 Command::SteerQueuedMessage {

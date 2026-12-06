@@ -234,6 +234,7 @@ impl Fixture {
 
     fn steer(&self, id: &str) -> Command {
         Command::SteerTurn {
+            skills: None,
             command_id: id.into(),
             session_id: self.session.clone(),
             expected_turn_id: self.turn.clone(),
