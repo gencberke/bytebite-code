@@ -69,7 +69,7 @@ A term listed here does not mean its capability is in scope. Scope is decided in
 | Runtime mode      | The session's permission policy: how much the agent may do without asking.                                                 |                                                                      |
 | Interaction mode  | How the agent approaches the task, such as planning first. Separate from permission policy.                               |                                                                      |
 | Work mode | The runtime permission mode and interaction mode selected for a message. | Both choices are captured when a Turn or queued message is accepted. |
-| Skill             | A named, reusable instruction set a provider offers, chosen from the composer's `/` menu and sent with a message (P18).   | Not one of Sphyrna's own commands, which share the `/` menu.         |
+| Skill             | A named, reusable instruction set a provider offers, chosen from the composer's `/` menu and sent with a message (P18).   | Not a provider command, and not one of ByteBite Code's: it adds none. |
 
 ## Engine
 

@@ -134,6 +134,20 @@ tray, and approved the icon variants; variant 1 is wired
 `settings/application-settings:resumeAfterLimits`. No independent design
 review has run yet.
 
+**Slash menu and Skills (2026-12-06).** The composer's `/` menu, Skill pills,
+queued and steered messages with Skills and a sent message's Skills have no
+approved reference. They compare with pending composites at `1cdd35b1`, for
+owner review on [GEN-75](https://linear.app/gencberke/issue/GEN-75):
+`composer/composer:providerMenuOpen`, `providerMenuSkillHint`,
+`providerMenuSkillsInText`, `providerMenuNoMatch`, `providerMenuLoading`,
+`providerMenuFailed`, `providerMenuUnavailable`, `providerMenuEmpty`,
+`providerCommandInserted` and `providerSkillPills`;
+`composer/work-control:queueSkills` and `queueEditingSkills`; and
+`session-timeline/user-message:sentWithSkills`, the owner's choice B of
+2026-12-06. The row, section and state alternatives (`providerMenuRowB` to
+`providerMenuStatesC`) wait for the owner. An independent design review ran on
+the menu before this revision.
+
 **Session worktrees (2026-12-06).** The workspace menu in the New session
 headline, the worktree row in Session details, "Creating worktree" on the
 first Turn and the removal choice in the delete dialog have no approved

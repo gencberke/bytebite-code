@@ -79,10 +79,10 @@ text.
 | Menu open, catalog `loading` with no earlier entries | Catalog becomes `ready` | Rows appear. A highlight on a row stays on that row. Codex's operation rows show from the start. |
 | Menu open | Arrow Up or Down | Move the highlight, wrapping at the ends. |
 | Menu open, a row highlighted | Enter, Tab or click | A command replaces the `/query` with `/name ` at the draft start and leaves the caret after the space for its arguments. A Skill removes the `/query` and adds a pill after the existing pills; a Skill already selected is not added twice. Focus stays in the text field. |
-| Menu open, no row | Enter | The composer does what Enter does without a menu. |
-| Menu open | Escape | Close the menu for this `/query` without changing the text. Typing a new `/` reopens it. |
+| Menu open, no row | Enter | The composer does what Enter does without a menu. Retry alone starts without a highlight, so Enter sends and Arrow Down reaches Retry. |
+| Menu open | Escape | Close the menu for this `/query` without changing the text. Typing on keeps it closed; a new `/`, or a query that no longer extends the dismissed one, reopens it. |
 | Editing, the caret at the start | Backspace | Remove the last Skill pill. |
-| Draft with Skills | Remove a pill | The Skill leaves the selection; the text is unchanged. |
+| Draft with Skills | Remove a pill | The Skill leaves the selection; the text is unchanged and focus returns to the text field. |
 | New session draft | Change provider instance or folder | The menu shows that instance and folder's catalog. Pills selected for another instance or folder are removed. A read's answer applies only while it is that catalog's latest read. |
 | A `/query` is typed for an instance and folder | The catalog is missing or older than 5 minutes | Refresh it, once per opening of the menu and never per key. A failed refresh is not retried within 10 seconds, and at most 3 times within 5 minutes. |
 | Catalog `ready` | The provider reports a change (table above) | Replace the entries. |
@@ -113,7 +113,12 @@ text.
 - Send, queue and `EditQueuedMessage` carry the Skill selection beside the text
   and attachments. Edit replaces text, attachments and selection together.
 - Saved history records a user message's Skill selection, and the timeline
-  shows it with the message.
+  shows it with the message: a faint mono line of `/name` tokens opens the
+  bubble before the text (the owner's choice B, 2026-12-06), and Copy copies
+  that line with the text. A queued message shows its pills; one that is only
+  Skills shows them in the text's place.
+- A queued edit whose message starts or leaves meanwhile puts the edited text
+  and Skills in the draft.
 - Feedback reports sending, sent with its reference, or failed with the reason.
 
 ## Invariants
