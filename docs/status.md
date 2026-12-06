@@ -54,9 +54,18 @@ Use the affected revision and its issue when comparing a changed surface.
   [reference index](reference/README.md), and the owner chose one local
   endpoint for every provider
   ([D-72](decisions.md#d-72-agents-reach-the-app-through-one-local-endpoint-for-every-provider)).
-  Nothing of M2 has been built since. The M2 specs are still drafts in the
-  [spec index](specs/README.md): each is revised from its findings and agreed
-  when its issue starts. Step 2 of the order is next and waits for the owner.
+  Step 2 was built on `main` overnight on 2026-12-06 at the owner's request:
+  a Session in its own Git worktree
+  ([GEN-74](https://linear.app/gencberke/issue/GEN-74)), macOS notifications
+  ([GEN-41](https://linear.app/gencberke/issue/GEN-41)) and resuming after a
+  usage limit ([GEN-72](https://linear.app/gencberke/issue/GEN-72)). Each spec
+  was revised from T3 Code; choices that depart from it or that it leaves open
+  are built as recommended and marked for the owner's review in the spec, and
+  each visible part has pending design variants. Their issues hold the review
+  state, checks and gaps. Step 3, the slash menu
+  ([GEN-75](https://linear.app/gencberke/issue/GEN-75)), has a rewritten spec
+  and paused build work in its own worktree. The other M2 specs are still
+  drafts in the [spec index](specs/README.md), revised when their issue starts.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.
   [GEN-55](https://linear.app/gencberke/issue/GEN-55) indexes earlier structural work.

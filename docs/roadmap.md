@@ -117,7 +117,9 @@ Code and Antigravity, and the owner chose the interface
 Each findings document ends with what is still unprobed. The M2 specs are
 still drafts: each is revised from its findings and agreed with the owner when
 its issue starts, before anything is built, and visible work also needs its
-design first.
+design first. Step 2 was built on 2026-12-06 with its specs revised from T3
+Code and its open choices built as recommended for the owner's review; step 3
+has its spec rewritten from new probes.
 
 Steps 2 to 4 need no new foundation and help as soon as several Sessions run.
 Step 5 carries the largest technical risk, the interface between an agent and
