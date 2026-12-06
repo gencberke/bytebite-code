@@ -48,6 +48,8 @@ export function NotificationSettings({
   ) : block === 'unavailable' ? (
     <BlockedReason>{labels.unavailable}</BlockedReason>
   ) : undefined
+  // Nothing is delivered while macOS blocks notifications, so the categories wait like the master off.
+  const categoriesOff = !value.enabled || block !== undefined
   return (
     <SettingsGroup title={labels.group} description={labels.groupDescription}>
       <SettingsRow label={labels.master} description={masterDescription}>
@@ -62,19 +64,19 @@ export function NotificationSettings({
           />
         </div>
       </SettingsRow>
-      <SettingsRow label={labels.workCompletes} description={labels.workCompletesDescription} disabled={!value.enabled}>
+      <SettingsRow label={labels.workCompletes} description={labels.workCompletesDescription} disabled={categoriesOff}>
         <Switch
           aria-label={labels.workCompletes}
           checked={value.workCompletes}
-          disabled={!value.enabled}
+          disabled={categoriesOff}
           onCheckedChange={(workCompletes) => onValueChange({ ...value, workCompletes })}
         />
       </SettingsRow>
-      <SettingsRow label={labels.inputNeeded} description={labels.inputNeededDescription} disabled={!value.enabled}>
+      <SettingsRow label={labels.inputNeeded} description={labels.inputNeededDescription} disabled={categoriesOff}>
         <Switch
           aria-label={labels.inputNeeded}
           checked={value.inputNeeded}
-          disabled={!value.enabled}
+          disabled={categoriesOff}
           onCheckedChange={(inputNeeded) => onValueChange({ ...value, inputNeeded })}
         />
       </SettingsRow>

@@ -100,7 +100,9 @@ export function SessionScreen({ controller }: { controller: SessionController })
   useEffect(
     () =>
       notifications?.onOpenSession((id) => {
+        controller.source.diagnostics?.closeLog()
         setSettingsOpen(false)
+        setDeleting(undefined)
         void controller.openFromNotification(id)
       }),
     [controller, notifications]

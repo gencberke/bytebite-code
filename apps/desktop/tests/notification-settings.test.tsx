@@ -308,23 +308,52 @@ test('a build that cannot notify offers no switch and says so', async () => {
   })
 })
 
-test('the real source delivers a completed Turn with the Session title and opens a clicked Session', async () => {
-  await withPage(async () => {
+test('saved on while macOS blocks notifications, the categories wait and nothing claims to ask macOS', async () => {
+  await withNotificationsPage(
+    { permission: 'denied', saved: { enabled: true, workCompletes: true, inputNeeded: false } },
+    async ({ body, act, flush, engine }) => {
+      assert.match(body.textContent ?? '', /off for ByteBite Code in macOS/)
+      assert.equal(checked(body, 'Work completes'), 'true', 'a category keeps its saved value')
+      assert.equal(switchFor(body, 'Work completes')?.disabled, true)
+      assert.equal(switchFor(body, 'Input is needed')?.disabled, true)
+      await act(() => switchFor(body, 'Notifications')!.click())
+      await flush()
+      assert.equal(checked(body, 'Notifications'), 'false')
+      const reading = engine.hold('notification_permission')
+      await act(() => switchFor(body, 'Notifications')!.click())
+      await flush()
+      assert.doesNotMatch(body.textContent ?? '', /Asking macOS/, 'macOS asks nothing once denied')
+      reading.release()
+      await flush()
+      assert.equal(checked(body, 'Notifications'), 'false')
+    }
+  )
+})
+
+test('the real source delivers a completed Turn with the Session title, and a click opens its Session', async () => {
+  await withPage(async ({ render, flush }) => {
     const { ScriptedEngine, openRealController, turnOverview, sessionSummary } = (await import(harnessUrl)) as Harness
+    const { SessionScreen } = await import('../src/screens/session-screen')
     const engine = new ScriptedEngine()
     const host = scripted(engine, {
       permission: 'authorized',
       saved: { enabled: true, workCompletes: true, inputNeeded: true }
     })
+    // The host keeps a click until the window takes it: this one came while the app started.
+    let clicked: string | null = 's1'
+    engine.handlers.set('take_notification_click', () => {
+      const sessionId = clicked
+      clicked = null
+      return sessionId
+    })
     engine.addSession('s1', { status: 'working', summary: { title: 'Refactor the parser' } })
     const app = await openRealController(engine)
     try {
       await app.source.settingsStore.load()
-      const settled = Date.now() + 1000
       engine.emit({
         kind: 'turnChanged',
         sessionId: 's1',
-        turn: turnOverview('s1', 's1-t1', 1, 'completed', { settledAtMs: settled })
+        turn: turnOverview('s1', 's1-t1', 1, 'completed', { settledAtMs: 500 })
       })
       engine.emit({
         kind: 'sessionChanged',
@@ -336,11 +365,34 @@ test('the real source delivers a completed Turn with the Session title and opens
         [{ sessionId: 's1', kind: 'completion', title: 'Session completed', body: 'Refactor the parser' }]
       )
       const { controller } = app
-      await controller.openFromNotification('s1')
-      assert.equal(controller.frame.read().selected, 's1')
-      await controller.openFromNotification('gone')
+      await render(<SessionScreen controller={controller} />)
+      await flush()
+      assert.equal(controller.frame.read().selected, 's1', 'a click before the window listened opens its Session')
+      clicked = 'gone'
+      host.hostEvent('notification-clicked')
+      await flush()
       assert.equal(controller.frame.read().selected, undefined, 'a Session that no longer exists opens New session')
       assert.equal(controller.actionError, 'The session from this notification no longer exists.')
+    } finally {
+      app.close()
+    }
+  })
+})
+
+test('a click that starts the app waits for the first snapshot', async () => {
+  await withPage(async () => {
+    const { ScriptedEngine, openRealController } = (await import(harnessUrl)) as Harness
+    const engine = new ScriptedEngine()
+    scripted(engine, { permission: 'authorized' })
+    engine.addSession('s1', { status: 'completed' })
+    const connecting = engine.hold('connect')
+    const app = await openRealController(engine)
+    try {
+      const opening = app.controller.openFromNotification('s1')
+      connecting.release()
+      await opening
+      assert.equal(app.controller.frame.read().selected, 's1')
+      assert.equal(app.controller.actionError, undefined)
     } finally {
       app.close()
     }

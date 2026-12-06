@@ -37,6 +37,9 @@ export class RealNotificationSettings implements NotificationSettingsSource {
   private sequence = -1
   private lastAttempt = 0
   private pending = 0
+  /** Counts permission reads; an older read's answer never replaces a newer one. */
+  private permissionRead = 0
+  private enabling = false
   private saveQueue: Promise<unknown> = Promise.resolve()
   private readonly listeners = new Set<() => void>()
   private readonly submit: (command: Command) => Promise<CommandReceipt>
@@ -80,10 +83,11 @@ export class RealNotificationSettings implements NotificationSettingsSource {
   }
 
   refreshPermission = () => {
-    void this.host.permission().then(
-      (permission) => this.publish({ permission }),
-      () => this.publish({ permission: 'unavailable' })
-    )
+    const read = ++this.permissionRead
+    const answer = (permission: NotificationPermission) => {
+      if (read === this.permissionRead) this.publish({ permission })
+    }
+    void this.host.permission().then(answer, () => answer('unavailable'))
   }
 
   setEnabled = async (enabled: boolean): Promise<CommandReceipt> => {
@@ -94,15 +98,23 @@ export class RealNotificationSettings implements NotificationSettingsSource {
       return saved
     }
     const commandId = this.commandId()
-    if (this.state.asking) return receipt(commandId, true, null)
-    this.publish({ asking: true })
+    if (this.enabling) return receipt(commandId, true, null)
+    this.enabling = true
+    ++this.permissionRead
     let permission: NotificationPermission
     try {
       permission = await this.host.permission()
-      if (permission === 'notDetermined') permission = await this.host.requestPermission()
+      // Only a permission never asked for shows the page asking macOS; otherwise macOS asks nothing.
+      if (permission === 'notDetermined') {
+        this.publish({ asking: true })
+        permission = await this.host.requestPermission()
+      }
     } catch {
       permission = 'unavailable'
+    } finally {
+      this.enabling = false
     }
+    ++this.permissionRead
     this.publish({ asking: false, permission })
     // Denied or unavailable leaves the switch off; the page says why.
     if (permission !== 'authorized') return receipt(commandId, true, null)

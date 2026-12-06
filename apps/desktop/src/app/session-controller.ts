@@ -918,12 +918,26 @@ export class SessionController {
 
   /**
    * A clicked notification opens its Session as it is now. A Session deleted or archived since
-   * opens New session instead and says that it no longer exists.
+   * opens New session instead and says that it no longer exists. A click that starts the app
+   * waits for the first snapshot.
    */
   openFromNotification = async (id: string) => {
+    await this.firstSnapshot()
+    if (this.closed) return
     if (this.state.snapshot?.sessions.some((session) => session.id === id)) return this.select(id)
     await this.select()
     if (!this.closed) this.setError('The session from this notification no longer exists.')
+  }
+
+  private firstSnapshot(): Promise<void> {
+    if (this.state.snapshot) return Promise.resolve()
+    return new Promise((resolve) => {
+      const stop = this.subscribe(() => {
+        if (!this.state.snapshot) return
+        stop()
+        resolve()
+      })
+    })
   }
 
   /** Opens an archived Session to read its history; sending waits for a restore. */
