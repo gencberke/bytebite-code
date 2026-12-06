@@ -47,7 +47,8 @@ export function createRealConversationSource(submit: (command: Command) => Promi
             status: request.status,
             submitting: request.question.answers !== null || request.responseSubmitted,
             uncertain: request.uncertain,
-            canCancel: false
+            canCancel: false,
+            ...(request.childTitle ? { childTitle: request.childTitle } : {})
           }
         ]
       })

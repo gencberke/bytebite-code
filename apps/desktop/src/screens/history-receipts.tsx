@@ -1,4 +1,5 @@
 import { useHistoryChild } from './use-history-child'
+import { childRequestTitle } from '@/components/session-timeline/child-work-wording'
 import { HistoryEntry } from '@/components/session-timeline/history-content'
 import type { SessionHistoryState } from '@/app/session-history-state'
 import type { HistoryQuestionAnswer, HistoryRequest, TurnOverview } from '@/generated/contracts'
@@ -115,7 +116,11 @@ function Receipt({
       <HistoryContent view={{ pending, error: failed?.error }} onRetry={() => parts.forEach((part) => part.retry())}>
         <RequestReceipt
           receipt={{
-            title: title.text ?? '',
+            // A child's Request names the child (GEN-68).
+            title:
+              request.childTitle && title.text !== undefined
+                ? childRequestTitle(request.childTitle, title.text)
+                : (title.text ?? ''),
             detail: request.isQuestion ? undefined : subject.text || undefined,
             answers: selected.text && request.selectedOptionLabel ? [selected.text] : [],
             status: sentWithoutConfirmation ? 'sent' : request.status,

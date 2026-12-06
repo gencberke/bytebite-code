@@ -11,7 +11,7 @@ import { providerDisplayName } from './provider-mapping'
 import { turnTaskList } from './conversation-mapping'
 import type { ModelLabel } from './model-labels'
 import type { SessionQuestions } from './open-session-timeline'
-import { approvalView } from './request-mapping'
+import { approvalView, questionCardQuestions } from './request-mapping'
 import { SessionEditorNotice } from './session-editor-notice'
 import { useFollowUpBehavior } from './session-composer'
 import { workControlView } from './work-control-mapping'
@@ -79,7 +79,7 @@ export function OpenSessionDock({
             .map((request) => (
               <div key={request.id} data-question-request={request.id} data-response-submitted={request.submitting}>
                 <QuestionCard
-                  questions={request.questions}
+                  questions={questionCardQuestions(request)}
                   submitting={request.submitting}
                   draft={controller.questionDraft(request)}
                   onDraftChange={(draft) => controller.setQuestionDraft(request.id, draft)}

@@ -11,6 +11,8 @@ export type QuestionRequest = {
   submitting: boolean
   uncertain: boolean
   canCancel: boolean
+  /** The provider subagent that asked, by name (GEN-68). */
+  childTitle?: string
 }
 export type ConversationState = {
   progress: Record<string, TurnProgress>

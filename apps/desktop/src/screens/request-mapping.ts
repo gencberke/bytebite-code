@@ -1,4 +1,5 @@
 import { childRequestTitle } from '@/components/session-timeline/child-work-wording'
+import type { QuestionRequest } from '@/app-source/conversation-source'
 import type { ApprovalRequest } from '@/generated/contracts'
 import type { ApprovalRequestView, RequestReceiptView } from '@/components/session-requests/request-view'
 export function approvalView(request: ApprovalRequest): ApprovalRequestView {
@@ -26,6 +27,22 @@ export function requestReceipt(request: ApprovalRequest): RequestReceiptView {
 /** The timeline's one-line mark names the Request and what it is about, as the card does. */
 export function awaitingTitle(request: ApprovalRequest) {
   return [requestTitle(request), request.subject].filter(Boolean).join(' ')
+}
+
+/** A child's question names the child in its card's header, as its approval's title does (GEN-68). */
+export function questionCardQuestions(request: QuestionRequest) {
+  const { childTitle } = request
+  if (!childTitle) return request.questions
+  return request.questions.map((question) => ({
+    ...question,
+    header: question.header ? childRequestTitle(childTitle, question.header) : childTitle
+  }))
+}
+
+/** The timeline's one-line mark for a pending question, naming the child that asked. */
+export function awaitingQuestionTitle(request: QuestionRequest, fallback: string) {
+  const prompt = request.questions[0]?.prompt ?? fallback
+  return request.childTitle ? childRequestTitle(request.childTitle, prompt) : prompt
 }
 
 /** A child's Request names the child: "Ping: Run this command?" (GEN-68). */
