@@ -357,6 +357,9 @@ struct ClientRequest {
 struct Router {
     routes: HashMap<AttachmentId, Route>,
     threads: HashMap<String, AttachmentId>,
+    /// Codex's own subagent threads, linked to the attachment whose Turn launched them
+    /// (GEN-68). Released with that attachment.
+    child_threads: HashMap<String, AttachmentId>,
     client: HashMap<String, ClientRequest>,
     server: HashMap<String, ServerRequest>,
     next_rpc: u64,
@@ -615,16 +618,23 @@ impl Router {
         let attaching =
             method == "thread/start" || (method == "thread/resume" && params.get("cwd").is_some());
         let thread = params["threadId"].as_str();
-        if (!attaching || method == "thread/resume") && thread != route.thread.as_deref() {
+        // Stop of the parent also interrupts its linked children's Turns.
+        let child_interrupt = method == "turn/interrupt"
+            && thread.is_some_and(|thread| self.child_threads.get(thread) == Some(&owner));
+        if (!attaching || method == "thread/resume")
+            && thread != route.thread.as_deref()
+            && !child_interrupt
+        {
             return Err("Codex RPC belongs to another attachment".into());
         }
         let turn = params["turnId"]
             .as_str()
             .or_else(|| params["expectedTurnId"].as_str())
             .map(str::to_owned);
-        if turn
-            .as_ref()
-            .is_some_and(|turn| route.turn.as_ref() != Some(turn))
+        if !child_interrupt
+            && turn
+                .as_ref()
+                .is_some_and(|turn| route.turn.as_ref() != Some(turn))
         {
             return Ok(None);
         }
@@ -706,7 +716,22 @@ impl Router {
         };
         let params = &message["params"];
         let thread = params["threadId"].as_str();
-        let owner = thread.and_then(|thread| self.threads.get(thread)).copied();
+        let child_owner = thread
+            .and_then(|thread| self.child_threads.get(thread))
+            .copied();
+        let owner = thread
+            .and_then(|thread| self.threads.get(thread))
+            .copied()
+            .or(child_owner);
+        if let Some(owner) = owner
+            && matches!(method, "item/started" | "item/completed")
+        {
+            for child in linked_children(&params["item"]) {
+                if !self.threads.contains_key(&child) {
+                    self.child_threads.insert(child, owner);
+                }
+            }
+        }
         if method == "thread/closed" {
             if let Some(owner) = owner {
                 let route = &self.routes[&owner];
@@ -770,8 +795,13 @@ impl Router {
                     Ok(())
                 };
             };
-            let turn = params["turnId"].as_str().map(str::to_owned);
-            if let Some(active) = &self.routes[&owner].turn
+            // A child's request names the child's own Turn; it lives while the parent's does.
+            let turn = params["turnId"]
+                .as_str()
+                .filter(|_| child_owner.is_none())
+                .map(str::to_owned);
+            if child_owner.is_none()
+                && let Some(active) = &self.routes[&owner].turn
                 && turn.as_ref() != Some(active)
             {
                 return if key.is_some() {
@@ -810,6 +840,7 @@ impl Router {
         }
         if let Some(owner) = owner {
             if method == "turn/completed"
+                && child_owner.is_none()
                 && let Some(turn) = params["turn"]["id"].as_str()
             {
                 let route = self.routes.get_mut(&owner).expect("frame owner");
@@ -1015,6 +1046,8 @@ impl Router {
             if let Some(thread) = route.thread {
                 self.threads.remove(&thread);
             }
+            self.child_threads
+                .retain(|_, child_owner| *child_owner != owner);
             self.client.retain(|_, pending| pending.owner != owner);
             self.server.retain(|_, request| request.owner != owner);
             if let Some(release) = route.release {
@@ -1096,6 +1129,24 @@ async fn decline(runtime: &mut impl HostRuntime, id: &Value, method: &str) -> Re
         json!({"id":id,"error":{"code":-32600,"message":"No matching live Codex Turn for this request"}})
     };
     runtime.write(&response).await
+}
+
+/// The child threads a collaboration Item links: a `subAgentActivity`'s thread or a
+/// `spawnAgent` call's receivers.
+fn linked_children(item: &Value) -> Vec<String> {
+    match item["type"].as_str() {
+        Some("subAgentActivity") => item["agentThreadId"]
+            .as_str()
+            .map(|thread| vec![thread.to_owned()])
+            .unwrap_or_default(),
+        Some("collabAgentToolCall") if item["tool"] == "spawnAgent" => item["receiverThreadIds"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|thread| thread.as_str().map(str::to_owned))
+            .collect(),
+        _ => vec![],
+    }
 }
 
 #[cfg(test)]

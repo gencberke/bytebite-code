@@ -14,6 +14,7 @@ mod compatibility;
 mod runtime;
 mod shared_host;
 mod steering;
+mod subagent;
 mod title;
 mod title_configuration;
 mod tool_activity;
@@ -833,6 +834,8 @@ struct RunState {
     stop_deadline: Option<Instant>,
     /// A fatal limit error's message, until the Turn completes (GEN-72).
     limit_message: Option<String>,
+    /// Codex's own subagents linked to this Turn (GEN-68).
+    subagents: subagent::Subagents,
 }
 
 /// A limit error's words: its additional details when present, else its message.
@@ -925,7 +928,12 @@ impl RunState {
             return Ok(None);
         }
         let Some(method) = method else {
-            if message.get("id").is_some() && message.get("error").is_some() {
+            if message.get("id").is_some()
+                && message.get("error").is_some()
+                && !message["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with(subagent_interrupt::PREFIX))
+            {
                 self.fail_control(format!("Codex control response: {}", message["error"]));
             }
             return Ok(None);
@@ -950,6 +958,28 @@ impl RunState {
             return Ok(None);
         }
         if !self.route(runtime, &message, method).await? {
+            return Ok(None);
+        }
+        let carrier = params["threadId"]
+            .as_str()
+            .filter(|thread| *thread != self.thread_id)
+            .map(str::to_owned);
+        if message.get("id").is_none()
+            && matches!(method, "item/started" | "item/completed")
+            && let Some(reported) = self.subagents.observe(
+                &params["item"],
+                method == "item/completed",
+                carrier.as_deref(),
+            )
+        {
+            for event in reported {
+                let _ = events.send(event);
+            }
+            return Ok(None);
+        }
+        if let Some(child) = carrier {
+            self.handle_child(runtime, events, &message, method, &child, stopping)
+                .await?;
             return Ok(None);
         }
         match message.get("id") {
@@ -1048,6 +1078,10 @@ impl RunState {
         if let Some(thread) = params.get("threadId").and_then(Value::as_str)
             && thread != self.thread_id
         {
+            // A linked child's thread is the child's activity (GEN-68).
+            if self.subagents.owns(thread) {
+                return Ok(true);
+            }
             if let Some(id) = message.get("id") {
                 let error = "The request belongs to another Codex thread";
                 runtime
@@ -1075,6 +1109,73 @@ impl RunState {
             return Ok(false);
         }
         Ok(true)
+    }
+
+    /// A message on a linked child's thread: its Items, Requests and own Turn's end, reported
+    /// as that child's. Its Turn never settles the parent's.
+    async fn handle_child(
+        &mut self,
+        runtime: &mut TurnConnection,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+        message: &Value,
+        method: &str,
+        child: &str,
+        stopping: bool,
+    ) -> Result<(), String> {
+        let params = subagent::child_params(child, &message["params"]);
+        let turn = params["turnId"]
+            .as_str()
+            .or_else(|| params["turn"]["id"].as_str());
+        if let Some(turn) = self.subagents.note_turn(child, turn)
+            && stopping
+        {
+            subagent_interrupt::send(runtime, child, &turn).await;
+        }
+        let (child_events, mut reported) = mpsc::unbounded_channel();
+        match (message.get("id"), method) {
+            (Some(id), "item/tool/requestUserInput") => {
+                // A child's question has no answer path here yet; it is refused, as before.
+                let error = "Sphyrna cannot answer a Codex subagent's question";
+                runtime
+                    .write(&json!({"id":id,"error":{"code":-32600,"message":error}}))
+                    .await?;
+            }
+            (Some(id), _) => {
+                if !id.is_string() && id.as_i64().is_none() {
+                    return Err("Codex request id must be an integer or string".into());
+                }
+                self.on_approval(runtime, &child_events, method, id, &params, stopping)
+                    .await?;
+            }
+            (None, "turn/completed") => {
+                if let Some(status) = params["turn"]["status"].as_str()
+                    && let Some(event) = self.subagents.child_turn_completed(child, status)
+                {
+                    let _ = events.send(event);
+                }
+            }
+            (None, "serverRequest/resolved") => self.on_request_resolved(&child_events, &params),
+            (
+                None,
+                "item/agentMessage/delta"
+                | "item/reasoning/summaryTextDelta"
+                | "item/reasoning/textDelta",
+            ) => self.on_text_delta(&child_events, method, &params)?,
+            (None, "item/commandExecution/outputDelta") => {
+                self.on_output_delta(&child_events, &params)?
+            }
+            (None, "item/started" | "item/completed") => {
+                self.on_item(&child_events, method, &params)?
+            }
+            _ => {}
+        }
+        while let Ok(event) = reported.try_recv() {
+            let _ = events.send(ProviderEvent::Child {
+                child: child.into(),
+                event: Box::new(event),
+            });
+        }
+        Ok(())
     }
 
     /// A blocking request of this Turn: a question or an approval.
@@ -1752,6 +1853,25 @@ fn normalize_item(
         "sleep" => None,
         _ => Some((ItemKind::Notice, format!("Codex activity: {kind}"), None)),
     })
+}
+
+/// Stop of the parent also interrupts each running child Turn (GEN-68). Its response is
+/// not the parent's control result.
+mod subagent_interrupt {
+    use super::TurnConnection;
+    use serde_json::json;
+
+    pub const PREFIX: &str = "sphyrna:interrupt-child:";
+
+    pub async fn send(runtime: &mut TurnConnection, thread: &str, turn: &str) {
+        let _ = runtime
+            .write(&json!({
+                "id": format!("{PREFIX}{thread}"),
+                "method": "turn/interrupt",
+                "params": {"threadId": thread, "turnId": turn},
+            }))
+            .await;
+    }
 }
 
 #[cfg(test)]

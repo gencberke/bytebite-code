@@ -119,6 +119,7 @@ pub(crate) async fn drive(
         control_error: None,
         stop_deadline: None,
         limit_message: None,
+        subagents: Default::default(),
     };
     let mut run = TurnLoop {
         runtime,
@@ -505,6 +506,9 @@ impl TurnLoop<'_> {
                 && message.get("method").is_some()
                 && message.get("id").is_some()
                 && message["params"]["turnId"] != self.state.turn_id
+                && !message["params"]["threadId"]
+                    .as_str()
+                    .is_some_and(|thread| self.state.subagents.owns(thread))
             {
                 // The shared reader refused this request when the native
                 // start response identified the Turn.
@@ -572,6 +576,9 @@ impl TurnLoop<'_> {
         });
         if let Err(error) = self.runtime.write(&interrupt).await {
             self.state.control_error = Some(error);
+        }
+        for (thread, turn) in self.state.subagents.running_turns() {
+            crate::subagent_interrupt::send(self.runtime, &thread, &turn).await;
         }
     }
 

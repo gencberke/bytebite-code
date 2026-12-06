@@ -692,3 +692,91 @@ async fn cleanup_or_wrong_identity_after_write_leaves_delivery_uncertain() {
         assert_eq!(h.journal("answer").len(), 1, "{scenario}");
     }
 }
+
+/// GEN-68: Codex's own subagents. A `spawnAgent` with two receivers makes two children; each
+/// child thread's Items are that child's activity, its approval is a Request of the parent
+/// answered on its own id, and its ends come from its own Turn and `agentsStates`.
+#[tokio::test]
+async fn linked_subagent_threads_become_children_of_the_parent_turn() {
+    use sphyrna_contracts::{ItemKind, SubagentState};
+
+    let h = Harness::new("subagents");
+    h.start().await;
+    let waiting = h.wait(|snapshot| request_count(snapshot, 1)).await;
+    let session = &waiting.sessions[0];
+    let child = |title: &str| {
+        session
+            .items
+            .iter()
+            .find(|item| {
+                item.subagent
+                    .as_ref()
+                    .is_some_and(|child| child.title == title)
+            })
+            .unwrap()
+            .clone()
+    };
+    let ping = child("Ping");
+    assert_eq!(
+        child("Pong Check").subagent.unwrap().brief.as_deref(),
+        Some("Find where the reader stops.")
+    );
+    let request = &session.requests[0];
+    assert_eq!(request.child_item_id.as_deref(), Some(ping.id.as_str()));
+    assert_eq!(session.turns[0].status, TurnStatus::Working);
+    let receipt = h.engine.dispatch(Command::AnswerRequest {
+        command_id: "allow-child".into(),
+        session_id: session.id.clone(),
+        request_id: request.id.clone(),
+        option_id: request.options[0].id.clone(),
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    let terminal = h.wait(ended).await;
+    let session = &terminal.sessions[0];
+    assert_eq!(session.turns[0].status, TurnStatus::Completed);
+    let children: Vec<_> = session
+        .items
+        .iter()
+        .filter_map(|item| item.subagent.as_ref().map(|child| (item, child)))
+        .collect();
+    assert_eq!(children.len(), 2, "one child per receiver");
+    let (_, ping_child) = children
+        .iter()
+        .find(|(item, _)| item.id == ping.id)
+        .unwrap();
+    assert_eq!(ping_child.state, SubagentState::Completed);
+    assert_eq!(ping_child.model.as_deref(), Some("gpt-6-luna"));
+    assert_eq!(
+        ping_child.result, None,
+        "a late duplicate state cannot change a settled child"
+    );
+    let (pong, pong_child) = children
+        .iter()
+        .find(|(item, _)| item.id != ping.id)
+        .unwrap();
+    assert_eq!(pong_child.state, SubagentState::Failed);
+    assert_eq!(pong_child.failure.as_deref(), Some("Pong crashed."));
+    let replies = |owner: Option<&str>| {
+        session
+            .items
+            .iter()
+            .filter(|item| {
+                item.kind == ItemKind::AssistantMessage && item.child_item_id.as_deref() == owner
+            })
+            .map(|item| item.text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(replies(Some(&ping.id)), ["A is reading."]);
+    assert_eq!(replies(Some(&pong.id)), ["B is reading."]);
+    assert!(!replies(None).iter().any(|text| text.contains("reading")));
+    assert!(
+        !session
+            .items
+            .iter()
+            .any(|item| item.text.starts_with("Codex activity")),
+        "collaboration Items are no unsupported-activity notices"
+    );
+    h.engine.shutdown().await;
+    assert_eq!(h.journal("answer").len(), 1);
+    assert!(h.journal("refusal").is_empty());
+}

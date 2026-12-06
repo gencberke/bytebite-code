@@ -1114,6 +1114,12 @@ async fn main() {
                             journal(&dir,"answer",message.clone());
                             continue;
                         }
+                        if scenario=="subagents" {
+                            assert_eq!(id, json!("child-approval"), "the child's approval is answered on its own id");
+                            thread_state.answered=Some((id.clone(),message["result"].clone()));
+                            journal(&dir,"answer",message["result"].clone());
+                            continue;
+                        }
                         if scenario=="correlation" {let key=serde_json::to_string(&id).unwrap();assert!(thread_state.correlated.insert(key,message["result"].clone()).is_none(),"duplicate approval response");}
                         else {assert_eq!(id,approval_id);assert!(thread_state.answered.is_none(),"duplicate approval response");thread_state.answered=Some((id.clone(),message["result"].clone()));}
                         if scenario=="correlation" {journal(&dir,"answer",json!({"id":id,"result":message["result"]}));} else {journal(&dir,"answer",message["result"].clone());}
@@ -1230,6 +1236,44 @@ async fn main() {
                         continue;
                     }
                     if scenario=="history-crash" || (scenario=="continuation-detached" && thread_state.resumed && dir.join("hold-resume").exists()) { continue; }
+                    // GEN-68: two linked subagent threads, a child approval, and the
+                    // children's ends reported by `agentsStates` and the child's own Turn.
+                    if scenario=="subagents" {
+                        let parent_item=|value: Value| json!({"threadId":thread,"turnId":turn,"item":value});
+                        if !thread_state.foreign_sent {
+                            let spawn=json!({"id":"spawn","type":"collabAgentToolCall","tool":"spawnAgent","status":"completed","senderThreadId":thread,
+                                "receiverThreadIds":["child-a","child-b"],"prompt":"Find where the reader stops.","model":"gpt-6-luna","reasoningEffort":null,
+                                "agentsStates":{"child-a":{"status":"pendingInit","message":null},"child-b":{"status":"pendingInit","message":null}}});
+                            notify("item/started",parent_item(spawn.clone())).await;
+                            notify("item/completed",parent_item(spawn)).await;
+                            for (child, path) in [("child-a","/root/ping"),("child-b","/root/pong_check")] {
+                                let activity=json!({"id":format!("started-{child}"),"type":"subAgentActivity","kind":"started","agentThreadId":child,"agentPath":path});
+                                notify("item/started",parent_item(activity.clone())).await;
+                                notify("item/completed",parent_item(activity)).await;
+                            }
+                            for (child, words) in [("child-a","A is reading."),("child-b","B is reading.")] {
+                                let child_turn=format!("turn-{child}");
+                                notify("item/started",json!({"threadId":child,"turnId":child_turn,"item":{"id":"child-message","type":"agentMessage","text":""}})).await;
+                                notify("item/agentMessage/delta",json!({"threadId":child,"turnId":child_turn,"itemId":"child-message","delta":words})).await;
+                                notify("item/completed",json!({"threadId":child,"turnId":child_turn,"item":{"id":"child-message","type":"agentMessage","text":words}})).await;
+                            }
+                            notify("item/started",json!({"threadId":"child-a","turnId":"turn-child-a","item":item("child-command","commandExecution",&thread_state.workspace,"inProgress")})).await;
+                            requests.send(thread, thread_state.namespace_requests, json!({"id":"child-approval","method":"item/commandExecution/requestApproval","params":{"threadId":"child-a","turnId":"turn-child-a","itemId":"child-command","startedAtMs":0,"command":"cargo test","cwd":thread_state.workspace}})).await;
+                            thread_state.foreign_sent=true;journal(&dir,"subagents-sent",json!({}));
+                        }
+                        if thread_state.answered.is_none() {continue;}
+                        FixtureRequests::resolve(thread, thread_state.namespace_requests,json!({"threadId":"child-a","requestId":"child-approval"})).await;
+                        notify("turn/completed",json!({"threadId":"child-a","turn":{"id":"turn-child-a","status":"completed","error":null,"items":[]}})).await;
+                        let done=json!({"id":"done-child-a","type":"subAgentActivity","kind":"completed","agentThreadId":"child-a","agentPath":"/root/ping"});
+                        notify("item/completed",parent_item(done)).await;
+                        let wait=json!({"id":"wait","type":"collabAgentToolCall","tool":"wait","status":"completed","senderThreadId":thread,"receiverThreadIds":[],
+                            "agentsStates":{"child-a":{"status":"completed","message":"late duplicate"},"child-b":{"status":"errored","message":"Pong crashed."}}});
+                        notify("item/completed",parent_item(wait)).await;
+                        notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&thread_state.workspace,"completed")})).await;
+                        notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
+                        thread_state.active=false;journal(&dir,"terminal",json!("completed"));
+                        continue;
+                    }
                     // Codex's own subagent runs in another thread of the same app-server.
                     if scenario=="other-thread" {
                         if !thread_state.foreign_sent {
