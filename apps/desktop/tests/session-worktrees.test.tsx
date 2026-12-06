@@ -448,3 +448,40 @@ test('Session details read the checkout of a new worktree once Git has made it',
     await screen.close()
   }
 })
+
+test('Session details say a worktree is being created or was not created, never "No Git"', async () => {
+  const creating = { ...worktree, state: 'provisioning' as const }
+  const screen = await mountScreen((engine) => {
+    engine.snapshot = { ...engine.snapshot, projects: [project] }
+    engine.addSession('wt', {
+      status: 'working',
+      summary: { title: 'Review payments', projectId: project.id, workspace: worktree.path, worktree: creating }
+    })
+    engine.handlers.set('read_settings', () => ({ sequence: engine.snapshot.sequence, settings: [] }))
+  })
+  const { app, engine, document } = screen
+  try {
+    await screen.act(() => void app.controller.select('wt'))
+    const details = async () => {
+      await screen.act(() => screen.button('Session details').click())
+      const dialog = document.querySelector<HTMLElement>('[aria-label="Session details"][role="dialog"]')
+      assert.ok(dialog, 'Session details open')
+      const text = dialog.textContent ?? ''
+      await screen.keydown(dialog, 'Escape')
+      return text
+    }
+    const whileCreating = await details()
+    assert.match(whileCreating, /Creating worktree…/)
+    assert.doesNotMatch(whileCreating, /No Git/)
+
+    // Creation failed: the binding is `notCreated` until the next message makes it again.
+    const failed = { ...engine.snapshot.sessions[0]!, worktree: { ...worktree, state: 'notCreated' as const } }
+    engine.snapshot = { ...engine.snapshot, sessions: [failed] }
+    await screen.act(() => engine.emit({ kind: 'sessionChanged', session: failed }))
+    const afterFailure = await details()
+    assert.match(afterFailure, /Worktree not created/)
+    assert.doesNotMatch(afterFailure, /No Git/)
+  } finally {
+    await screen.close()
+  }
+})

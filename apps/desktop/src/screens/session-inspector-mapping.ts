@@ -9,9 +9,17 @@ import type { ModelLabel } from './model-labels'
 import { providerMark } from './provider-mapping'
 import { workspaceChangesCounts } from './workspace-changes-mapping'
 
+/** Why a worktree row has no checkout to show, by the binding's state (GEN-74). */
+const worktreeWithoutCheckout = {
+  provisioning: 'Creating worktree…',
+  notCreated: 'Worktree not created',
+  ready: 'Worktree folder is unavailable'
+} as const
+
 /**
  * The Workspace row: a Session in a worktree shows the worktree's folder name with its mark
- * (GEN-74); a ready worktree whose checkout cannot be read is gone or unreadable, and says so.
+ * (GEN-74). Without a checkout it says why: the worktree is being made, was not made, or is gone
+ * or unreadable; never "No Git".
  */
 function workspaceView(
   summary: SessionSummary,
@@ -26,7 +34,7 @@ function workspaceView(
     path,
     git,
     worktree: true,
-    ...(worktree.state === 'ready' && !checkout ? { unavailable: 'Worktree folder is unavailable' } : {})
+    ...(checkout ? {} : { unavailable: worktreeWithoutCheckout[worktree.state] })
   }
 }
 
