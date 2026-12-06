@@ -67,7 +67,8 @@ Use the affected revision and its issue when comparing a changed surface.
   `latest.json`. See [testing](testing.md#command-routes) for the outcomes.
 - Use impact-based checks. Native runs open windows and follow D-48. Live
   runs with Claude Haiku 5.5 or GPT-6 Luna at medium effort follow
-  [D-63](decisions.md#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission).
+  [D-63](decisions.md#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission),
+  and Antigravity runs with Gemini 4 Hydrogen at medium follow D-73.
   Other models or efforts require the owner's word. Native tests script only
   the external provider. Record physical macOS picker cases as needing a
   person when they lack physical input.

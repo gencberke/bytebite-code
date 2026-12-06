@@ -1606,6 +1606,39 @@ Owner, 2026-12-06, while planning M2 with the agent. The
    personal app; it belongs to the later usage and Settings revision
    ([GEN-299](https://linear.app/gencberke/issue/GEN-299)).
 
-Still open: how an agent reaches the app. The owner dislikes MCP as an
-inefficient kind of tool, so the interface is chosen after its cost is measured
+Left open here and settled the same day by D-72: how an agent reaches the
+app. The owner disliked MCP as an inefficient kind of tool, so the interface
+was chosen after its cost was measured
 ([GEN-300](https://linear.app/gencberke/issue/GEN-300)).
+
+## D-72: Agents reach the app through one local endpoint for every provider
+
+Status: accepted
+
+Owner, 2026-12-06, after the measurements for
+[GEN-300](https://linear.app/gencberke/issue/GEN-300). The agent had proposed
+a different door per provider: Claude Code over its own stdio channel, Codex
+through dynamic tools, and a stdio bridge for the rest. The owner prefers one
+place to manage, as T3 Code has, over a mechanism per provider that could each
+break in its own way. This settles the open question D-71 left.
+
+The app serves one set of operations from one local MCP endpoint on the
+loopback interface. Every provider connects to that endpoint and presents a
+credential bound to its Session. The only per-provider part is how the address
+and credential are handed over when the conversation opens. The
+[findings](reference/m2-agent-interface-findings.md) show Claude Code, Codex,
+Antigravity and OpenCode all connecting to such an endpoint, and what each
+needs: Codex a pre-approval setting for the server's tools, Claude Code a
+raised tool timeout for calls longer than 60 seconds, and Antigravity calls
+shorter than three minutes. The channel-based routes stay recorded there as
+alternatives, not as the plan.
+
+## D-73: Live Antigravity runs use Gemini 4 Hydrogen at medium
+
+Status: accepted
+
+Owner, 2026-12-06, asked which model the M2 research may use on Antigravity.
+An agent may run real Antigravity Turns with Gemini 4 Hydrogen at medium for
+research and live checks, as [D-63](#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission)
+allows for Claude Haiku 5.5 and GPT-6 Luna. Any other Antigravity model or
+effort still needs the owner's word.

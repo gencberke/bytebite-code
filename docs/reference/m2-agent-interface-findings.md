@@ -1,8 +1,9 @@
 # How an agent can reach the app: findings
 
 Research for [GEN-300](https://linear.app/gencberke/issue/GEN-300), 2026-12-06.
-Observations, not acceptance and not a decision: the owner chooses the
-interface. Installed versions: codex-cli 0.172.0, Claude Code 2.1.330, agy
+Observations, not acceptance. The owner chose one local endpoint for every
+provider the same day (D-72); [that section](#one-endpoint-for-every-provider)
+holds what it needs. Installed versions: codex-cli 0.172.0, Claude Code 2.1.330, agy
 1.5.24, opencode 2.4.2. T3 Code at `bbdc7dca320ee4fbc7131498aaffef2fa1eb3d41`,
 `docs/orchestration-v2/orchestrator-mcp-server.md` and `apps/server/src/mcp/`.
 
@@ -88,14 +89,42 @@ the app over a local socket.
 - The caller's identity would have to be an environment variable, which
   anything the agent runs can read.
 
+## One endpoint for every provider
+
+The owner's choice (D-72). All verified on 2026-12-06 against one probe server
+speaking MCP over HTTP on `127.0.0.1`, offered to each provider with a
+different bearer token in an `Authorization` header.
+
+| Provider | How the address is handed over | Connected | What it needs |
+| --- | --- | --- | --- |
+| Claude Code | `--mcp-config` with `{"type": "http", "url", "headers"}` | Yes, sending the header | Calls over 60 s need `MCP_TOOL_TIMEOUT`. The model first looks the tool up, about one second. |
+| Codex | Per-thread `config.mcp_servers.<name>` with `url` and `http_headers` | Yes, in a live Turn | `default_tools_approval_mode = "approve"` for the server. Without it the call asks for approval, and fails outright when the policy is never. |
+| Antigravity | ACP `session/new.mcpServers` with `{"type": "http", "name", "url", "headers"}` | Yes, sending the header, although `initialize` advertises no HTTP capability | Each call asked for permission in the default mode. Calls must end within three minutes. |
+| OpenCode | The same ACP field | Yes, sending the header | Not tried in a Turn. |
+
+Every client sent `server/discover`, `initialize`, `notifications/initialized`
+and `tools/list`. Each presented only the token it was given, so the endpoint
+can tell the Sessions apart.
+
+Antigravity's context cost, measured on Gemini 4 Hydrogen at medium: 11,037
+input tokens for "Reply with the single word OK." without the tools and 11,916
+with them, so 879 added. Over HTTP, Claude Code counted the five tools at 501
+deferred tokens.
+
 ## Long waits
 
-Not verified by a probe. Reported from documentation: Codex MCP tool calls stop
-after 60 s unless `mcp_servers.<id>.tool_timeout_sec` raises it; Antigravity's
-default is 180 s per call (`timeoutSeconds`); Claude Code aborts an idle HTTP
-MCP call after 5 minutes and an idle stdio one after 30 unless the server sends
-progress. How long Codex waits for an `item/tool/call` answer, and how long
-Claude waits for an `mcp_message` answer, is unknown.
+Verified with a tool that sleeps for a given time, called in a live Turn:
+
+| Provider | Default | With a setting |
+| --- | --- | --- |
+| Claude Code, HTTP | "The operation timed out." after 60 s, for a 150 s and a 330 s call | With `MCP_TOOL_TIMEOUT=900000` in the environment, a 151 s call returned its result |
+| Codex, HTTP | A 100 s call returned its result | With `tool_timeout_sec = 900`, a 200 s call returned its result |
+| Antigravity, HTTP | "timed out after 3m0s" on a 240 s call | Not tried; reported: `timeoutSeconds` in agy's own configuration |
+
+So a wait that is the same on every provider has to return within about a
+minute and be asked again, or the result has to be delivered to the parent
+when it is ready. T3 Code does both: its command-line wait runs in 15 s slices
+and a finished child's result is delivered to the parent.
 
 T3 Code needed two workarounds for long waits (verified in its document): a
 second Codex registration that exposes only the wait tool as a direct call,
@@ -110,23 +139,23 @@ sends it as a bearer header on each call and revokes it when the provider
 session is released. On the two channel-based ways above no token is needed,
 because a call arrives on the Session's own channel and Codex names the thread.
 
-## What this leaves for the owner
+## The alternative that was not chosen
 
-Three ways would cover the three providers with no HTTP endpoint and no port:
-Claude Code over the channel it already has, Codex through dynamic tools, and
-ACP agents through a small stdio bridge that connects back to the app. The
-measured cost is at most 725 tokens against a baseline of about 18,000 to
-23,000. Risks: Codex's dynamic tools are experimental and Claude's control
-fields are partly internal; either could fall back to the same stdio bridge.
+Three provider-specific ways would have needed no HTTP endpoint, port or
+credential: Claude Code over the channel it already has, Codex through dynamic
+tools, and ACP agents through a small stdio bridge. The owner preferred one
+place to manage (D-72). They remain a fallback if a provider stops accepting
+the endpoint.
 
 ## Still to probe
 
-- Codex: dynamic tools after a restart of the Codex process; how long an
-  `item/tool/call` may stay unanswered. In the probe, `turn/completed` on the
-  persisted thread arrived about 30 s after the final message once and not
-  within 150 s twice, while ephemeral threads completed in 3 to 4 s. Unexplained.
-- Claude Code: how long an `mcp_message` call may stay unanswered; a real tool
-  call end to end. Blocked on 2026-12-06 by an expired CLI sign-in.
-- Antigravity: token cost of the tools and a real call, on a model the owner
-  allows.
-- OpenCode: whether it launches a stdio server passed over ACP.
+- How the app answers its own tools' approval on each provider without asking
+  the user: Claude Code through the permission channel the adapter already
+  handles, Antigravity through the permission request it sends.
+- Codex: whether the per-thread server must be passed again on
+  `thread/resume`. In an earlier probe, `turn/completed` on a persisted thread
+  arrived about 30 s after the final message once and not within 150 s twice,
+  while ephemeral threads completed in 3 to 4 s. Unexplained.
+- OpenCode: a real call in a Turn.
+- Whether a wait inside Codex's code mode blocks the model, the case T3 Code
+  worked around.
