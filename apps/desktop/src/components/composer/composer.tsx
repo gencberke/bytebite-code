@@ -1,5 +1,5 @@
 import { ArchiveIcon, ComposeEditSquareIcon, PencilIcon, PlusIcon } from '@/components/ui/icons'
-import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/class-names'
@@ -43,9 +43,15 @@ type ComposerProps = {
   onRemoveAttachment?: (id: string) => void
   onInspectAttachment?: (id: string) => void
   attachmentFeedback?: ReactNode
-  /** What `/` at the start of the draft offers. Without it, `/` is plain text. */
+  /**
+   * What a `/query` at the caret offers: commands and Skills at the draft start, Skills after
+   * whitespace elsewhere. Without it, `/` is plain text.
+   */
   slashMenu?: SlashMenuView
-  /** A command runs, a skill becomes a pill; the composer clears the `/query` itself. */
+  /**
+   * A chosen row. The composer edits the text itself: a command replaces the `/query` with
+   * `/name `; a Skill's `/query` is removed and the screen adds its pill.
+   */
   onChooseSlashItem?: (item: SlashItemView) => void
   skills?: SkillPillView[]
   onRemoveSkill?: (id: string) => void
@@ -145,18 +151,57 @@ export function Composer({
   // A read-only box says why in place of its placeholder; a draft kept in it hides that, so the reason shows here.
   const shownReason = hasDraft && (readOnly || heldReason === disabledReason) ? disabledReason : undefined
 
-  // The `/` menu is open while the whole draft is `/query`, until Esc dismisses it for this draft.
+  // The `/` menu is open while the caret ends a `/query` that starts the draft or follows
+  // whitespace, until Esc dismisses it for that text.
   const menuId = useId()
-  const [dismissedDraft, setDismissedDraft] = useState<string>()
+  const [dismissed, setDismissed] = useState<string>()
   const [activeIndex, setActiveIndex] = useState(0)
-  const slashQuery = slashMenu ? /^\/(\S*)$/.exec(draft)?.[1] : undefined
-  const menuOpen = slashMenu !== undefined && slashQuery !== undefined && dismissedDraft !== draft
-  const slashItems = menuOpen ? filterSlashItems(slashMenu, slashQuery) : []
-  const active = Math.min(activeIndex, Math.max(slashItems.length - 1, 0))
+  // The caret belongs to the text it was read from; a draft replaced from outside puts it at the end.
+  const [caret, setCaret] = useState<{ draft: string; at: number }>()
+  const position = caret?.draft === draft ? caret.at : draft.length
+  const token = slashMenu ? slashTokenAt(draft, position) : undefined
+  const tokenStart = token?.start
+  const tokenQuery = token?.query
+  const menuItems = slashMenu?.items
+  const slashItems = useMemo(
+    () => (menuItems && tokenQuery !== undefined ? filterSlashItems(menuItems, tokenQuery, tokenStart === 0) : []),
+    [menuItems, tokenQuery, tokenStart]
+  )
+  const menuKey = token ? `${token.start}:${draft}` : undefined
+  // Elsewhere in the text the menu offers only matching Skills; a path such as `/usr` stays quiet.
+  const menuOpen =
+    slashMenu !== undefined &&
+    token !== undefined &&
+    dismissed !== menuKey &&
+    (token.start === 0 || slashItems.length > 0)
+  const retry = menuOpen && slashMenu.onRetry !== undefined
+  const optionCount = slashItems.length + (retry ? 1 : 0)
+  const active = Math.min(activeIndex, Math.max(optionCount - 1, 0))
+  const menuStatus = slashMenu?.status ?? (slashItems.length ? undefined : 'No command or Skill matches.')
+  // A `/query` anywhere asks for the list once, also before it has a matching Skill to show.
+  const querying = slashMenu !== undefined && token !== undefined && dismissed !== menuKey
+  const onMenuOpen = useRef(slashMenu?.onOpen)
+  onMenuOpen.current = slashMenu?.onOpen
+  useEffect(() => {
+    if (querying) onMenuOpen.current?.()
+  }, [querying])
+  // Where the caret goes once a chosen row's text is in the box.
+  const nextCaret = useRef<number>(undefined)
 
   const chooseSlashItem = (item: SlashItemView) => {
+    if (!token) return
+    const before = draft.slice(0, token.start)
+    const after = draft.slice(position)
     onChooseSlashItem?.(item)
-    onDraftChange('')
+    if (item.kind === 'command') {
+      const inserted = `${item.token} `
+      nextCaret.current = inserted.length
+      onDraftChange(inserted + after.replace(/^\s+/, ''))
+    } else {
+      nextCaret.current = before.length
+      onDraftChange(before + (token.start === 0 ? after.replace(/^\s+/, '') : after))
+    }
+    setActiveIndex(0)
   }
 
   // Grow with the text up to the max height, then scroll. Measured in JS because
@@ -165,6 +210,11 @@ export function Composer({
     const element = textarea.current
     if (!element) return
     fitDraft(element)
+    const at = nextCaret.current
+    if (at === undefined) return
+    nextCaret.current = undefined
+    element.setSelectionRange(at, at)
+    setCaret({ draft: element.value, at })
   }, [draft])
 
   // A panel can change wrapping without changing the draft.
@@ -188,20 +238,21 @@ export function Composer({
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         const step = event.key === 'ArrowDown' ? 1 : -1
-        if (slashItems.length > 0) setActiveIndex((active + step + slashItems.length) % slashItems.length)
+        if (optionCount > 0) setActiveIndex((active + step + optionCount) % optionCount)
         return
       }
       if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
         const item = slashItems[active]
-        if (item) {
+        if (item || (retry && active === slashItems.length)) {
           event.preventDefault()
-          chooseSlashItem(item)
+          if (item) chooseSlashItem(item)
+          else slashMenu.onRetry?.()
           return
         }
       }
       if (event.key === 'Escape') {
         event.preventDefault()
-        setDismissedDraft(draft)
+        setDismissed(menuKey)
         return
       }
     }
@@ -303,10 +354,16 @@ export function Composer({
         aria-autocomplete={slashMenu ? 'list' : undefined}
         aria-expanded={slashMenu ? menuOpen : undefined}
         aria-controls={menuOpen ? menuId : undefined}
-        aria-activedescendant={menuOpen && slashItems.length > 0 ? optionId(menuId, active) : undefined}
+        aria-activedescendant={menuOpen && optionCount > 0 ? optionId(menuId, active) : undefined}
         onChange={(event) => {
           setActiveIndex(0)
+          setCaret({ draft: event.target.value, at: event.target.selectionStart })
           onDraftChange(event.target.value)
+        }}
+        onSelect={(event) => {
+          const element = event.currentTarget
+          if (element.selectionStart !== position || caret?.draft !== element.value)
+            setCaret({ draft: element.value, at: element.selectionStart })
         }}
         onKeyDown={handleKeyDown}
         // ui-check-ignore bare-outline-none: the message bar shows focus (focus-field-within)
@@ -389,10 +446,13 @@ export function Composer({
           <SlashMenu
             id={menuId}
             items={slashItems}
-            loadingSkills={slashMenu.loadingSkills}
+            status={menuStatus}
+            retry={retry}
             activeIndex={active}
             onActiveIndexChange={setActiveIndex}
             onChoose={chooseSlashItem}
+            onRetry={slashMenu.onRetry}
+            design={slashMenu.design}
           />
         ) : null}
         {controlsPlacement === 'foot' ? (
@@ -421,4 +481,16 @@ export function Composer({
 function fitDraft(element: HTMLTextAreaElement) {
   element.style.height = 'auto'
   if (element.value) element.style.height = `${element.scrollHeight}px`
+}
+
+/**
+ * The `/query` the caret ends, when its slash starts the draft or follows whitespace. Names may
+ * hold `:` but no further slash, so a path is not a query.
+ */
+export function slashTokenAt(draft: string, caret: number): { start: number; query: string } | undefined {
+  let start = caret
+  while (start > 0 && !/\s/.test(draft[start - 1]!)) start--
+  const word = draft.slice(start, caret)
+  if (!word.startsWith('/') || word.includes('/', 1)) return undefined
+  return { start, query: word.slice(1) }
 }

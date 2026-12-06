@@ -102,23 +102,44 @@ export type QueuedMessageView = {
   caption?: string
 }
 
-/** One entry of the composer's `/` menu (orca-screens.md, answer 14). */
+/** One entry of the composer's `/` menu: a provider's own command or Skill (GEN-75). */
 export type SlashItemView = {
   id: string
-  /** A provider skill (P18) or one of ByteBite Code's own commands. */
   kind: 'skill' | 'command'
   /** What the user types, with the slash: "/code-review". */
   token: string
   label: string
   description?: string
-  /** Where a skill comes from, e.g. "Project" or "User". */
+  /** Where it comes from, e.g. "Project", "User" or a plugin's name. */
   scope?: string
+  /** What follows the name, e.g. "<instructions>"; the highlighted row's hint shows in the footer. */
+  hint?: string
+}
+
+/**
+ * Design variants still waiting for the owner (GEN-75). Absent, the menu shows the recommended
+ * one: two-line rows with the source on the right, Commands and Skills headings, one muted line
+ * for a list that has no rows, and the highlighted row's hint in a footer.
+ */
+export type SlashMenuDesign = {
+  /** `b`: one-line rows with a source badge. `c`: the hint as the second line, the source as an icon. */
+  row?: 'b' | 'c'
+  /** `b`: Skills grouped by source. `c`: one flat list. */
+  sections?: 'b' | 'c'
+  /** `b`: placeholder rows while loading. `c`: an "Updating" marker while the earlier list stays. */
+  states?: 'b' | 'c'
 }
 
 export type SlashMenuView = {
   items: SlashItemView[]
-  /** The provider's skill list is still loading. */
-  loadingSkills?: boolean
+  /** One muted line under the rows: why there are none yet, or that more are loading. */
+  status?: string
+  /** Offered as a row under `status` when reading the list again may help. */
+  onRetry?: () => void
+  /** The menu opened: the screen may refresh a stale list, once per opening, never per key. */
+  onOpen?: () => void
+  /** A design variant still waiting for the owner; fixtures only. */
+  design?: SlashMenuDesign
 }
 
 /** A skill chosen from the `/` menu. It rides at the start of the next message. */

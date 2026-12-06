@@ -325,6 +325,7 @@ export const DOMAINS = [
     tags: ['core', 'daily-driver', 'composer'],
     appTests: [
       'tests/app/composer-flow.test.mjs',
+      'tests/app/composer-skills.test.mjs',
       'tests/app/composer-retry.test.mjs',
       'tests/app/composer-targets.test.mjs',
       'tests/app/composer-waits.test.mjs',
@@ -338,6 +339,7 @@ export const DOMAINS = [
       'apps/desktop/tests/composer-working.test.tsx',
       'apps/desktop/tests/queue-tray.test.tsx',
       'apps/desktop/tests/composer-caret-keys.test.tsx',
+      'apps/desktop/tests/slash-menu.test.tsx',
       'apps/desktop/tests/harness-rail.test.tsx',
       'apps/desktop/tests/activity-clock-cadence.test.tsx'
     ],

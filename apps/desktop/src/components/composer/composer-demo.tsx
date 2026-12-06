@@ -11,7 +11,8 @@ import type {
   ContextUsageView,
   QueuedMessageView,
   SessionOptionView,
-  SkillPillView
+  SkillPillView,
+  SlashMenuView
 } from './composer-view'
 import { ContextUsageRing } from './context-usage-ring'
 import { ModelOptionsPicker } from './model-options-picker'
@@ -38,6 +39,8 @@ export type ComposerDemoProps = {
   skills?: SkillPillView[]
   /** Skills still loading from the provider. */
   loadingSkills?: boolean
+  /** The `/` menu's rows and state, when not the samples. */
+  slashMenu?: SlashMenuView
 }
 
 export function ComposerDemo(props: ComposerDemoProps) {
@@ -86,8 +89,8 @@ export function ComposerDemo(props: ComposerDemoProps) {
         onRemoveAttachment={(id) => setAttachments((current) => current.filter((attachment) => attachment.id !== id))}
         slashMenu={
           props.loadingSkills
-            ? { items: slashMenu.items.filter((item) => item.kind === 'command'), loadingSkills: true }
-            : slashMenu
+            ? { items: slashMenu.items.filter((item) => item.kind === 'command'), status: 'Loading skills…' }
+            : (props.slashMenu ?? slashMenu)
         }
         onChooseSlashItem={(item) => {
           if (item.kind === 'skill')

@@ -1,7 +1,10 @@
-type Drafts = Record<string, { text: string }>
+import type { SkillSelection } from '../generated/contracts'
+
+type Drafts = Record<string, { text: string; skills?: SkillSelection[] }>
 const legacyKey = 'sphyrna.composerDrafts.v1'
 const prefix = 'sphyrna.composerDraft.v2:'
 const pendingPrefix = 'sphyrna.composerPending.v1:'
+const skillsPrefix = 'sphyrna.composerSkills.v1:'
 
 /** Each edit persists just its target. Existing drafts move out of the old shared value on first edit. */
 export class ComposerDraftStorage {
@@ -37,6 +40,20 @@ export class ComposerDraftStorage {
         const text = storage.getItem(key)
         if (text) drafts[key.slice(prefix.length)] = { text }
       }
+      // A draft's Skill pills, beside its text (GEN-75).
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index)
+        if (!key?.startsWith(skillsPrefix)) continue
+        let skills: unknown
+        try {
+          skills = JSON.parse(storage.getItem(key) ?? 'null')
+        } catch {
+          continue
+        }
+        if (!Array.isArray(skills) || !skills.length) continue
+        const target = key.slice(skillsPrefix.length)
+        drafts[target] = { text: drafts[target]?.text ?? '', skills: skills as SkillSelection[] }
+      }
     } catch {
       // Drafting still works when the webview restricts storage.
     }
@@ -63,6 +80,15 @@ export class ComposerDraftStorage {
       if (!text) storage.removeItem(item)
     } catch {
       // A quota failure must leave the in-memory draft usable.
+    }
+  }
+
+  writeSkills(key: string, skills: SkillSelection[] | undefined) {
+    try {
+      if (!skills?.length) this.storage?.removeItem(skillsPrefix + key)
+      else this.storage?.setItem(skillsPrefix + key, JSON.stringify(skills))
+    } catch {
+      // A quota failure keeps the in-memory pills.
     }
   }
 

@@ -9,7 +9,13 @@ import type {
 } from '../app-source/attachment-source'
 import { UnconfirmedCommand, type SessionSource } from '../app-source/session-source.ts'
 import type { SendBlock } from './send-block'
-import type { AttachedMessageTarget, Command, CommandReceipt, MessageAttachment } from '../generated/contracts'
+import type {
+  AttachedMessageTarget,
+  Command,
+  CommandReceipt,
+  MessageAttachment,
+  SkillSelection
+} from '../generated/contracts'
 import type { LaunchPreparation } from './branch-flow'
 
 export type ComposerSendMode = 'send' | 'queue' | 'steer'
@@ -33,8 +39,10 @@ export type QueuedMessageEdit = {
 }
 /** The engine's refusal of an edit whose message started or was removed. */
 export const noLongerQueued = 'Queued message is no longer queued'
+/** A draft's text and the Skills chosen for it in the `/` menu (GEN-75). */
+export type ComposerDraft = { text: string; skills?: SkillSelection[] }
 export type ComposerFlowState = {
-  drafts: Record<string, { text: string }>
+  drafts: Record<string, ComposerDraft>
   /** Queued message edits, keyed like the Session's draft; they last for the app run. */
   edits: Record<string, QueuedMessageEdit>
   /** The queue above the composer shows only its count and next message; one choice for the app run. */
@@ -76,6 +84,8 @@ type UnconfirmedSend = {
   mode: ComposerSendMode
   text: string
   attachmentIds: string[]
+  /** The Skills sent, by name; a changed selection is another message. */
+  skillNames?: string[]
   consumeIds?: string[]
   /** The Turn a steer was written for. */
   steerTurnId?: string
@@ -166,7 +176,43 @@ export class ComposerFlow {
     if (this.closed || (this.state.drafts[key]?.text ?? '') === value) return
     this.forgetAll(key)
     this.storage.write(key, value)
-    this.update({ drafts: { ...this.state.drafts, [key]: { text: value } } })
+    this.update({ drafts: { ...this.state.drafts, [key]: { ...this.state.drafts[key], text: value } } })
+  }
+
+  /** The Skills chosen for a draft, the composer in view by default. */
+  readSkills = (target = this.target): SkillSelection[] => this.state.drafts[attachmentTargetKey(target)]?.skills ?? []
+
+  private setSkills(key: string, skills: SkillSelection[]) {
+    this.forgetAll(key)
+    this.storage.writeSkills(key, skills)
+    const draft = { text: this.state.drafts[key]?.text ?? '', skills: skills.length ? skills : undefined }
+    this.update({ drafts: { ...this.state.drafts, [key]: draft } })
+  }
+
+  /** Adds a Skill pill after the others; one already chosen is not added twice. */
+  addSkill = (skill: SkillSelection) => {
+    const key = attachmentTargetKey(this.target)
+    const skills = this.readSkills()
+    if (this.closed || this.status().sending || skills.some((chosen) => sameSkill(chosen, skill))) return
+    this.setSkills(key, [...skills, skill])
+  }
+
+  removeSkill = (name: string) => {
+    const key = attachmentTargetKey(this.target)
+    const skills = this.readSkills()
+    if (this.closed || this.status().sending || !skills.some((skill) => skill.name === name)) return
+    this.setSkills(
+      key,
+      skills.filter((skill) => skill.name !== name)
+    )
+  }
+
+  /** New session moved to another instance or folder: pills chosen for the earlier one leave. */
+  keepSkillsOf(target: AttachmentTarget, providerInstance: string, workspace: string) {
+    const skills = this.readSkills(target)
+    const kept = skills.filter((skill) => skill.providerInstance === providerInstance && skill.workspace === workspace)
+    if (!this.closed && !this.status(target).sending && kept.length !== skills.length)
+      this.setSkills(attachmentTargetKey(target), kept)
   }
 
   removeSession(sessionId: string) {
@@ -182,6 +228,7 @@ export class ComposerFlow {
     delete targets[key]
     delete edits[key]
     this.storage.write(key, '')
+    this.storage.writeSkills(key, undefined)
     this.update({ drafts, targets, edits })
   }
 
@@ -429,7 +476,7 @@ export class ComposerFlow {
     const text = current.trim() ? `${current}\n\n${edit.text}` : edit.text
     this.forgetAll(key)
     this.storage.write(key, text)
-    this.update({ drafts: { ...this.state.drafts, [key]: { text } } })
+    this.update({ drafts: { ...this.state.drafts, [key]: { ...this.state.drafts[key], text } } })
     this.patch(key, { error: `${noLongerQueued}. The edited text is in the draft.` })
   }
 
@@ -478,11 +525,16 @@ export class ComposerFlow {
     const text = capturedText?.text ?? ''
     const native = this.native
     const attachments = native?.draft(target) ?? []
+    const skills = capturedText?.skills ?? []
     if (attachments.length && mode === 'steer') {
       fail('Messages with attachments can be queued but cannot steer a Turn.')
       return
     }
-    if (!text.trim() && !attachments.length) return
+    if (skills.length && mode === 'steer') {
+      fail('Messages with Skills can be queued but cannot steer a Turn.')
+      return
+    }
+    if (!text.trim() && !attachments.length && !skills.length) return
     beforeSend(mode)
     this.patch(key, { sending: true, error: undefined })
     let pending: UnconfirmedSend | undefined
@@ -510,13 +562,15 @@ export class ComposerFlow {
           mode,
           text,
           attachmentIds: attachments.map((item) => item.id),
+          skillNames: skills.length ? skills.map((skill) => skill.name) : undefined,
           consumeIds,
           steerTurnId: mode === 'steer' ? steerTurnId : undefined
         }
         this.rememberUnconfirmed(key, pending)
         return pending
       }
-      if (native && attachments.length) {
+      // Attachments and Skills ride beside the text through the same first, next and queued operations.
+      if ((native && attachments.length) || skills.length) {
         const modelSelection = selected ? work?.read().sessions[selected]?.next.selection : undefined
         const submission: AttachedMessageTarget =
           selected && mode === 'queue' && modelSelection
@@ -528,11 +582,15 @@ export class ComposerFlow {
           fail('The current model is unavailable for queued work.')
           return
         }
-        const launch = submission.kind === 'draft' ? this.source.captureAttachedDraft?.() : undefined
-        const prepared = await native.prepareSend(
-          target,
-          attachments.map((item) => item.id)
-        )
+        const launch =
+          submission.kind === 'draft' && attachments.length ? this.source.captureAttachedDraft?.() : undefined
+        const prepared =
+          native && attachments.length
+            ? await native.prepareSend(
+                target,
+                attachments.map((item) => item.id)
+              )
+            : { ready: true as const, attachmentIds: [] as string[], clientIds: [] as string[] }
         if (this.closed) return
         if (!prepared.ready) {
           fail(prepared.reason)
@@ -549,9 +607,10 @@ export class ComposerFlow {
           commandId,
           target: submission,
           text,
-          attachmentIds: prepared.attachmentIds
+          attachmentIds: prepared.attachmentIds,
+          ...(skills.length ? { skills } : {})
         } as const
-        pending = dispatching(command, prepared.clientIds)
+        pending = dispatching(command, attachments.length ? prepared.clientIds : undefined)
         receipt = await (launch ? launch(command, canSubmitDraft ?? (() => true)) : this.source.submit(command))
       } else if (selected && mode !== 'send' && work) {
         // Built before dispatch, so a resend repeats this command even when steering or
@@ -619,8 +678,12 @@ export class ComposerFlow {
 
   private unchanged(target: AttachmentTarget, unconfirmed: UnconfirmedSend) {
     const ids = this.source.attachments?.draft(target).map((item) => item.id) ?? []
+    const skills = this.readSkills(target).map((skill) => skill.name)
+    const sent = unconfirmed.skillNames ?? []
     return (
       (this.readDraft(target) ?? '') === unconfirmed.text &&
+      skills.length === sent.length &&
+      skills.every((name, index) => name === sent[index]) &&
       ids.length === unconfirmed.attachmentIds.length &&
       ids.every((id, index) => id === unconfirmed.attachmentIds[index])
     )
@@ -666,6 +729,7 @@ export class ComposerFlow {
       this.forgetAll(key)
       if (capturedText) {
         this.storage.write(key, '')
+        this.storage.writeSkills(key, undefined)
         this.update({ drafts: { ...current, [key]: { text: '' } } })
       }
     }
@@ -679,6 +743,9 @@ export class ComposerFlow {
     this.listeners.clear()
   }
 }
+
+const sameSkill = (a: SkillSelection, b: SkillSelection) =>
+  a.name === b.name && a.providerInstance === b.providerInstance && a.workspace === b.workspace
 
 const editAttachmentReason = 'Attachments cannot be added while editing a queued message.'
 

@@ -175,3 +175,50 @@ export const slashMenu: SlashMenuView = {
     }
   ]
 }
+
+/** A provider's own list as the `/` menu shows it (GEN-75): Claude Code's commands and Skills. */
+export const providerSlashMenu: SlashMenuView = {
+  items: [
+    {
+      id: 'command:compact',
+      kind: 'command',
+      token: '/compact',
+      label: 'compact',
+      description: 'Clear conversation history but keep a summary in context',
+      hint: '[instructions for summarization]'
+    },
+    { id: 'command:context', kind: 'command', token: '/context', label: 'context', description: 'Show current context usage' },
+    {
+      id: 'command:init',
+      kind: 'command',
+      token: '/init',
+      label: 'init',
+      description: 'Initialize a new CLAUDE.md file with codebase documentation'
+    },
+    {
+      id: 'skill:code-review',
+      kind: 'skill',
+      token: '/code-review',
+      label: 'code-review',
+      description: 'Review the current diff for correctness bugs',
+      scope: 'Project',
+      hint: '[focus]'
+    },
+    {
+      id: 'skill:write-tests',
+      kind: 'skill',
+      token: '/write-tests',
+      label: 'write-tests',
+      description: 'Add tests for the code you just changed',
+      scope: 'User'
+    },
+    {
+      id: 'skill:release-tools:release-notes',
+      kind: 'skill',
+      token: '/release-tools:release-notes',
+      label: 'release-tools:release-notes',
+      description: 'Draft release notes from the commits since the last tag',
+      scope: 'release-tools'
+    }
+  ]
+}

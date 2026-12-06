@@ -1,4 +1,5 @@
 import type {
+  CommandCatalog,
   CommandReceipt,
   ModelInfo,
   ModelSelection,
@@ -47,6 +48,8 @@ export type ProviderState = {
   updates?: ProviderUpdates
   /** Each signed-in account's plan limits, as the engine last read them (GEN-202). */
   usageLimits?: ProviderUsageLimits[]
+  /** Each provider instance and folder's own commands and Skills, as the engine last read them (GEN-75). */
+  commandCatalogs?: CommandCatalog[]
 }
 
 export interface ProviderSource {
@@ -73,4 +76,9 @@ export interface ProviderSource {
   refreshUsageLimits?(commandId: string): Promise<CommandReceipt>
   /** Something shows the plan limits, or nothing does any more: the engine refreshes them only meanwhile. */
   watchUsageLimits?(watching: boolean, commandId: string): Promise<CommandReceipt>
+  /**
+   * A composer shows this instance and folder: the engine reads its commands and Skills when it has
+   * none or they are old; `force` reads them now (Retry).
+   */
+  readCommandCatalog?(instanceId: string, workspace: string, force: boolean, commandId: string): Promise<CommandReceipt>
 }

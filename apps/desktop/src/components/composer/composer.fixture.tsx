@@ -13,12 +13,13 @@ import {
   imageDraft,
   mixedDraftAttachments,
   multilineDraft,
+  providerSlashMenu,
   queuedMessages
 } from './composer-samples'
 import { ModelOptionsPicker } from './model-options-picker'
 import { Composer } from './composer'
 import { ProviderUpdatingNotice, ProviderVersionNotice } from '@/components/session-timeline/state-notices'
-import { sessionOptionsFixedReason, type ComposerTurnState } from './composer-view'
+import { sessionOptionsFixedReason, type ComposerTurnState, type SlashMenuView } from './composer-view'
 
 /** Leaves room above the composer, where its menus open. */
 function ComposerFrame({ children, menuRoom }: { children: ReactNode; menuRoom?: boolean }) {
@@ -283,6 +284,78 @@ export const skillPills = defineFixture({
       />
     </ComposerFrame>
   )
+})
+
+// GEN-75: the provider's own commands and Skills. Wired and recommended: two-line rows with the
+// source on the right, Commands then Skills, the highlighted row's hint in a footer, one muted
+// line for a list without rows with Retry as an option, and a chosen command as plain text.
+const providerMenu = (draft: string, menu: SlashMenuView = providerSlashMenu) =>
+  defineFixture({
+    render: () => (
+      <ComposerFrame menuRoom>
+        <ComposerDemo draft={draft} slashMenu={menu} />
+      </ComposerFrame>
+    )
+  })
+
+export const providerMenuOpen = providerMenu('/')
+export const providerMenuSkillHint = providerMenu('/code')
+export const providerMenuSkillsInText = providerMenu('Check the parser change /re')
+export const providerMenuNoMatch = providerMenu('/deploy')
+export const providerMenuLoading = providerMenu('/', { items: [], status: 'Loading commands…' })
+export const providerMenuFailed = providerMenu('/', {
+  items: [],
+  status: 'Claude Code could not list its commands.',
+  onRetry: () => {}
+})
+export const providerMenuUnavailable = providerMenu('/', {
+  items: [],
+  status: 'Claude Code is not signed in; run claude /login in a terminal.'
+})
+export const providerMenuEmpty = providerMenu('/', {
+  items: [],
+  status: 'Codex lists no commands or Skills in this folder.'
+})
+export const providerCommandInserted = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <ComposerDemo draft="/compact keep the API decisions" slashMenu={providerSlashMenu} />
+    </ComposerFrame>
+  )
+})
+export const providerSkillPills = defineFixture({
+  render: () => (
+    <ComposerFrame>
+      <ComposerDemo
+        slashMenu={providerSlashMenu}
+        skills={[
+          { id: 'skill:code-review', label: 'code-review' },
+          { id: 'skill:write-tests', label: 'write-tests' }
+        ]}
+        draft="Focus on the backpressure change."
+      />
+    </ComposerFrame>
+  )
+})
+
+// Pending (GEN-75), for comparison: row B, one line with a source badge; row C, the hint as the
+// second line and the source as an icon.
+export const providerMenuRowB = providerMenu('/', { ...providerSlashMenu, design: { row: 'b' } })
+export const providerMenuRowC = providerMenu('/', { ...providerSlashMenu, design: { row: 'c' } })
+// Pending (GEN-75), for comparison: sections B, Skills grouped by source; sections C, one flat list.
+export const providerMenuSectionsB = providerMenu('/', { ...providerSlashMenu, design: { sections: 'b' } })
+export const providerMenuSectionsC = providerMenu('/', { ...providerSlashMenu, design: { sections: 'c' } })
+// Pending (GEN-75), for comparison: states B, placeholder rows while loading; states C, an
+// "Updating" marker while the earlier list stays.
+export const providerMenuStatesB = providerMenu('/', {
+  items: [],
+  status: 'Loading commands…',
+  design: { states: 'b' }
+})
+export const providerMenuStatesC = providerMenu('/', {
+  ...providerSlashMenu,
+  status: 'Updating…',
+  design: { states: 'c' }
 })
 
 /** The composer of a started Codex session today: no attachments, commands or queue yet. */

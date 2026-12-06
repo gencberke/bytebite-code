@@ -8,6 +8,7 @@ import type {
 } from '../app-source/provider-source'
 import type {
   Command,
+  CommandCatalog,
   CommandReceipt,
   ModelSelection,
   ProviderCheck,
@@ -168,7 +169,8 @@ export class RealProviders implements ProviderSource {
       snapshot.providerChecks === this.checks &&
       snapshot.providerProfiles === this.profiles &&
       snapshot.providerUpdates === this.state.updates &&
-      snapshot.usageLimits === this.state.usageLimits
+      snapshot.usageLimits === this.state.usageLimits &&
+      snapshot.commandCatalogs === this.state.commandCatalogs
     )
       return
     this.checks = snapshot.providerChecks
@@ -181,7 +183,13 @@ export class RealProviders implements ProviderSource {
       const row = instance(id, checks.get(id), profiles.get(id))
       return row ? [row] : []
     })
-    this.state = { selectedId, instances, updates: snapshot.providerUpdates, usageLimits: snapshot.usageLimits }
+    this.state = {
+      selectedId,
+      instances,
+      updates: snapshot.providerUpdates,
+      usageLimits: snapshot.usageLimits,
+      commandCatalogs: snapshot.commandCatalogs
+    }
     this.publish()
     if (snapshot.draft) this.fallBackFromUnusablePrimary()
   }
@@ -230,6 +238,19 @@ export class RealProviders implements ProviderSource {
   async watchUsageLimits(watching: boolean, commandId: string) {
     if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
     return this.submit({ kind: 'watchUsageLimits', commandId, watching })
+  }
+  /** A sequenced catalog update: one instance and folder's commands and Skills changed or went away. */
+  updateCommandCatalog(providerInstance: string, workspace: string, catalog: CommandCatalog | null) {
+    if (this.closed) return
+    const others = (this.state.commandCatalogs ?? []).filter(
+      (entry) => entry.providerInstance !== providerInstance || entry.workspace !== workspace
+    )
+    this.state = { ...this.state, commandCatalogs: catalog ? [...others, catalog] : others }
+    this.publish()
+  }
+  async readCommandCatalog(instanceId: string, workspace: string, force: boolean, commandId: string) {
+    if (this.closed) return this.refused(commandId, 'Provider connection is closed.')
+    return this.submit({ kind: 'readCommandCatalog', commandId, providerInstance: instanceId, workspace, force })
   }
   private publish() {
     for (const listener of this.listeners) listener()

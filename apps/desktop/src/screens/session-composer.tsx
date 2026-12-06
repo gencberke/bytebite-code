@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useMemo, useSyncExternalStore } from 'react'
 import type { AttachmentPreviewTarget } from '@/app-source/attachment-source'
 import type { ProviderState } from '@/app-source/provider-source'
 import type { FollowUpBehavior, SettingsSource } from '@/app-source/settings-source'
@@ -26,6 +26,7 @@ import { ComposerDropOwner } from './composer-drop-owner'
 import { composerBlock, composerTurn } from './composer-mapping'
 import { providerChoice, providerMark } from './provider-mapping'
 import { providerTarget } from './provider-target'
+import { skillPills, skillSelection, slashItems, slashMenuView } from './slash-menu-mapping'
 import { canSteerTurn, planEffectiveLabel, providerWorkModes } from './work-control-mapping'
 
 /**
@@ -105,9 +106,39 @@ export function ComposerPane({
   const queueMode = !!control && (workingTurn || control.queue.length > 0)
   const followUp = useFollowUpBehavior(controller.source.settings)
   const attached = controller.draftAttachments
+  // The provider's own commands and Skills for this instance and folder (GEN-75).
+  const providerSource = controller.source.providers
+  const workspace = selected ? session?.workspace : setup?.workspace
+  const commandCatalog = providers?.commandCatalogs?.find(
+    (entry) => entry.providerInstance === instanceId && entry.workspace === workspace
+  )
+  const readCatalog = useCallback(
+    (force: boolean) => {
+      if (!instanceId || !workspace || !providerSource?.readCommandCatalog) return
+      void providerSource
+        .readCommandCatalog(instanceId, workspace, force, controller.commandId())
+        .catch(() => undefined)
+    },
+    [controller, providerSource, instanceId, workspace]
+  )
+  const menuItems = useMemo(() => slashItems(commandCatalog), [commandCatalog])
+  const slashMenu =
+    providerSource?.readCommandCatalog && instanceId && workspace && !edit
+      ? slashMenuView(menuItems, commandCatalog, provider, {
+          // Read when the menu opens, never per key: showing a Session or New session starts no
+          // provider process, and the engine reads only a missing or old list.
+          onOpen: () => readCatalog(false),
+          onRetry: () => readCatalog(true)
+        })
+      : undefined
+  const draftSkills = edit ? [] : controller.composer.readSkills()
   const { sendMode, alternateMode } = edit
     ? { sendMode: 'save' as const, alternateMode: undefined }
-    : followUpModes(followUp, queueMode, !attached.length && !!workSource?.steerCommand && canSteerTurn(control, turn))
+    : followUpModes(
+        followUp,
+        queueMode,
+        !attached.length && !draftSkills.length && !!workSource?.steerCommand && canSteerTurn(control, turn)
+      )
   const block = shownBlock(view.block, !!control, queueMode)
   // An archived Session is read until restored: nothing can be attached and its mode and model stay as they are.
   const archived = restoreBeforeSending(block)
@@ -120,7 +151,6 @@ export function ComposerPane({
     effortLevels: model.efforts.map((id) => ({ id, label: effortLabel(id) }))
   }))
   // The harness is picked beside the models (GEN-192): any on New session, only its own once started (D-6).
-  const providerSource = controller.source.providers
   const harness =
     providers && providerSource && instanceId
       ? {
@@ -191,6 +221,13 @@ export function ComposerPane({
         ) : undefined
       }
       onDraftChange={edit ? controller.composer.setEditText : setDraft}
+      slashMenu={archived ? undefined : slashMenu}
+      onChooseSlashItem={(item) => {
+        const skill = item.kind === 'skill' && commandCatalog ? skillSelection(commandCatalog, item) : undefined
+        if (skill) controller.composer.addSkill(skill)
+      }}
+      skills={skillPills(draftSkills)}
+      onRemoveSkill={composerStatus.sending ? undefined : controller.composer.removeSkill}
       editing={
         edit
           ? {

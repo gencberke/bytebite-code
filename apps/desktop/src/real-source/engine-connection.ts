@@ -113,6 +113,20 @@ export function connectEngine(
           (limits) => limits.providerInstance !== update.providerInstance
         )
         summaryChanged = false
+      } else if (update.kind === 'commandCatalogChanged') {
+        const { providerInstance, workspace } = update.catalog
+        snapshot.commandCatalogs = [
+          ...snapshot.commandCatalogs.filter(
+            (catalog) => catalog.providerInstance !== providerInstance || catalog.workspace !== workspace
+          ),
+          update.catalog
+        ]
+        summaryChanged = false
+      } else if (update.kind === 'commandCatalogRemoved') {
+        snapshot.commandCatalogs = snapshot.commandCatalogs.filter(
+          (catalog) => catalog.providerInstance !== update.providerInstance || catalog.workspace !== update.workspace
+        )
+        summaryChanged = false
       } else if (update.kind === 'draftChanged') snapshot.draft = update.draft
       else if (update.kind === 'storageChanged') snapshot.storage = update.storage
       else if (update.kind === 'runtimeRecoveryChanged') snapshot.runtimeRecoveryError = update.error

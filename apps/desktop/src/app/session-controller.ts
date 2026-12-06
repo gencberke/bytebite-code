@@ -253,6 +253,13 @@ export class SessionController {
         const previousDraft = this.state.snapshot?.draft
         if (previousDraft && previousDraft.workModeRevision !== snapshot.draft?.workModeRevision)
           this.branches.draftTargetChanged()
+        // Skill pills belong to the instance and folder they were chosen for (GEN-75).
+        if (snapshot.draft)
+          this.composer.keepSkillsOf(
+            { kind: 'draft', id: 'new' },
+            snapshot.draft.providerInstance,
+            snapshot.draft.workspace
+          )
         this.update({
           snapshot,
           ...this.conversationUpdate(snapshot),

@@ -231,6 +231,14 @@ export function createRealSessionSource(): SessionSource & {
             providers.updateUsageLimits(event.update.limits.providerInstance, event.update.limits)
           if (event.update.kind === 'usageLimitsRemoved')
             providers.updateUsageLimits(event.update.providerInstance, null)
+          if (event.update.kind === 'commandCatalogChanged')
+            providers.updateCommandCatalog(
+              event.update.catalog.providerInstance,
+              event.update.catalog.workspace,
+              event.update.catalog
+            )
+          if (event.update.kind === 'commandCatalogRemoved')
+            providers.updateCommandCatalog(event.update.providerInstance, event.update.workspace, null)
           settingsStore.event(event)
           settingsStore.sidePanels.sessionEvent(event.update)
           conversation.event(event)

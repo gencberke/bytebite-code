@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { JSDOM } from 'jsdom'
+import type { SlashItemView, SlashMenuView } from '../src/components/composer/composer-view'
+
+// GEN-75: the `/` menu follows the caret. At the draft start it offers the provider's commands and
+// Skills; after whitespace only Skills. A command becomes the text `/name `, a Skill a pill.
+test('the slash menu inserts commands as text, turns Skills into pills and offers Retry by keyboard', async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost/' })
+  const window = dom.window
+  const globals = new Map<string, unknown>([
+    ['window', window],
+    ['document', window.document],
+    ['navigator', window.navigator],
+    ['HTMLElement', window.HTMLElement],
+    ['CustomEvent', window.CustomEvent],
+    ['getComputedStyle', window.getComputedStyle.bind(window)],
+    ['MutationObserver', window.MutationObserver],
+    ['Element', window.Element],
+    ['Node', window.Node],
+    ['DOMRect', window.DOMRect],
+    ['CSS', { escape: (value: string) => value.replace(/[^\w-]/g, (char) => `\\${char}`) }],
+    ['requestAnimationFrame', () => 0],
+    ['cancelAnimationFrame', () => {}],
+    [
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    ],
+    ['IS_REACT_ACT_ENVIRONMENT', true]
+  ])
+  const previous = new Map<string, PropertyDescriptor | undefined>()
+  for (const [name, value] of globals) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
+  }
+  window.HTMLElement.prototype.scrollIntoView = () => {}
+
+  try {
+    const React = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const { Composer } = await import('../src/components/composer/composer')
+    const { TooltipProvider } = await import('../src/components/ui/tooltip')
+
+    const items: SlashItemView[] = [
+      { id: 'command:compact', kind: 'command', token: '/compact', label: 'compact', hint: '<instructions>' },
+      { id: 'command:context', kind: 'command', token: '/context', label: 'context' },
+      { id: 'skill:code-review', kind: 'skill', token: '/code-review', label: 'code-review', scope: 'User' },
+      { id: 'skill:review', kind: 'skill', token: '/review', label: 'review', scope: 'Project' }
+    ]
+    let menu: SlashMenuView = { items }
+    const chosen: string[] = []
+    let opened = 0
+    let retried = 0
+    let setMenu: (next: SlashMenuView) => void = () => {}
+
+    function Harness() {
+      const [draft, setDraft] = React.useState('')
+      const [skills, setSkills] = React.useState<{ id: string; label: string }[]>([])
+      const [shown, setShown] = React.useState(menu)
+      setMenu = setShown
+      return (
+        <TooltipProvider>
+          <Composer
+            draft={draft}
+            onDraftChange={setDraft}
+            turn="idle"
+            sendMode="send"
+            slashMenu={{ ...shown, onOpen: () => opened++ }}
+            onChooseSlashItem={(item) => {
+              chosen.push(item.id)
+              if (item.kind === 'skill')
+                setSkills((current) =>
+                  current.some((pill) => pill.id === item.id) ? current : [...current, { id: item.id, label: item.label }]
+                )
+            }}
+            skills={skills}
+            onRemoveSkill={(id) => setSkills((current) => current.filter((pill) => pill.id !== id))}
+            onSend={() => {}}
+            onStop={() => {}}
+          />
+        </TooltipProvider>
+      )
+    }
+
+    const container = document.getElementById('root')!
+    const root = createRoot(container)
+    await React.act(async () => root.render(<Harness />))
+    const field = () => container.querySelector('textarea')!
+    const valueSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!
+    const type = (text: string, caret = text.length) =>
+      React.act(async () => {
+        valueSetter.call(field(), text)
+        field().setSelectionRange(caret, caret)
+        field().dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+    const press = (key: string) =>
+      React.act(async () => {
+        field().dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+      })
+    const options = () => [...container.querySelectorAll('[role="option"]')].map((row) => row.textContent ?? '')
+    const headings = () => [...container.querySelectorAll('.menu-label')].map((row) => row.textContent)
+    const hint = () => container.querySelector('[data-slot="slash-menu-hint"]')?.textContent
+    const pills = () => [...container.querySelectorAll('[aria-label="Skills"] li')].map((pill) => pill.textContent)
+
+    try {
+      await type('/')
+      assert.deepEqual(headings(), ['Commands', 'Skills'])
+      assert.equal(options().length, 4)
+      assert.equal(opened, 1, 'opening the menu asks once for a fresh list')
+      assert.equal(hint(), '/compact <instructions>', "the highlighted row's hint is in the footer")
+      assert.equal(field().getAttribute('aria-expanded'), 'true')
+
+      await type('/re')
+      assert.equal(opened, 1, 'typing a query asks no more')
+      assert.deepEqual(
+        options(),
+        ['/reviewProject', '/code-reviewUser'],
+        'names that start with the query come first'
+      )
+
+      // A command becomes plain text at the draft start, the caret after its space.
+      await type('/comp')
+      await press('Enter')
+      assert.equal(field().value, '/compact ')
+      assert.equal(field().selectionStart, '/compact '.length)
+      assert.equal(container.querySelector('[role="listbox"]'), null)
+
+      // After whitespace only Skills are offered; choosing one removes the query and adds its pill.
+      await type('/compact fix the parser /rev')
+      assert.deepEqual(headings(), ['Skills'])
+      await press('ArrowDown')
+      await press('Enter')
+      assert.equal(field().value, '/compact fix the parser ')
+      assert.deepEqual(pills(), ['code-review'])
+      assert.deepEqual(chosen, ['command:compact', 'skill:code-review'])
+
+      // A path elsewhere in the text stays quiet; Escape closes the menu for that text only.
+      await type('look in /usr/lib')
+      assert.equal(container.querySelector('[role="listbox"]'), null)
+      await type('/con')
+      await press('Escape')
+      assert.equal(container.querySelector('[role="listbox"]'), null)
+      assert.equal(field().value, '/con', 'Escape leaves the text')
+      await type('/cont')
+      assert.ok(container.querySelector('[role="listbox"]'), 'typing on reopens it')
+
+      // A list that could not be read says so in one line, and Retry is an option the keys reach.
+      await React.act(async () =>
+        setMenu({ items: [], status: 'Codex could not list its commands.', onRetry: () => retried++ })
+      )
+      await type('/')
+      assert.match(container.querySelector('[data-slot="slash-menu"]')!.textContent ?? '', /could not list/)
+      assert.deepEqual(options(), ['Retry'])
+      assert.equal(field().getAttribute('aria-activedescendant'), container.querySelector('[role="option"]')!.id)
+      await press('Enter')
+      assert.equal(retried, 1)
+      assert.equal(field().value, '/', 'Retry leaves the text')
+    } finally {
+      await React.act(async () => root.unmount())
+    }
+  } finally {
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else delete (globalThis as Record<string, unknown>)[name]
+    }
+  }
+})
