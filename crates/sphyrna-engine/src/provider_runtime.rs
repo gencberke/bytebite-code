@@ -26,6 +26,9 @@ use tokio::{
 };
 
 pub(super) const QUIET_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// Why an admitted Turn that had not started yet fails after a profile change.
+pub(super) const PROFILE_CHANGED_WHILE_WAITING: &str =
+    "The Session's provider profile changed while this Turn was waiting. Send the message again.";
 const QUIET_CAP: usize = 5;
 
 /// Everything the next generation needs if the attached runtime cannot take
@@ -820,6 +823,10 @@ impl Engine {
                 self.close_attachment(state, &id);
             }
         }
+        if invalidate_pending {
+            // A parked start has no attachment, so no launch identity yet.
+            state.invalidate_parked_launches(|instance| matches(instance, None));
+        }
     }
 
     pub(super) fn background_pin_changed(&self, state: &mut State, id: &str) {
@@ -980,14 +987,20 @@ impl Engine {
                 return;
             }
             let failure = runtime.turn.as_ref().and_then(|turn| {
-                let next = runtime.attachment.as_ref().and_then(|attachment| attachment.next.as_ref());
+                let next = runtime
+                    .attachment
+                    .as_ref()
+                    .and_then(|attachment| attachment.next.as_ref());
                 let reason = match next {
                     _ if error.is_some() => error.clone(),
                     None => Some("Provider ended without a terminal event".into()),
                     Some(next) if next.profile_changed => {
-                        Some("The Session's provider profile changed while this Turn was waiting. Send the message again.".into())
+                        Some(PROFILE_CHANGED_WHILE_WAITING.into())
                     }
-                    Some(_) => state.runtime_recovery_error.as_ref().map(ToString::to_string),
+                    Some(_) => state
+                        .runtime_recovery_error
+                        .as_ref()
+                        .map(ToString::to_string),
                 };
                 reason.map(|reason| (turn.id.clone(), reason))
             });

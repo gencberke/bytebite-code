@@ -1141,3 +1141,253 @@ async fn a_panicking_update_does_not_leave_the_provider_updating() {
     wait(|| (codex.installed.calls.load(SeqCst) == 2).then_some(())).await;
     engine.shutdown().await;
 }
+
+/// A Git project whose checkout waits until the test releases it, so a new
+/// worktree's Turn stays parked while `git worktree add` runs (GEN-74).
+#[cfg(unix)]
+struct HeldCheckout {
+    _root: tempfile::TempDir,
+    repo: PathBuf,
+    entered: PathBuf,
+    release: PathBuf,
+}
+
+#[cfg(unix)]
+impl HeldCheckout {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().canonicalize().unwrap();
+        let repo = base.join("project");
+        let entered = base.join("checkout-entered");
+        let release = base.join("checkout-release");
+        std::fs::create_dir(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .current_dir(&repo)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args([
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                ])
+                .args([
+                    "-c",
+                    "commit.gpgsign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                ])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {args:?}: {output:?}");
+        };
+        git(&["init", "--quiet", "--initial-branch=main"]);
+        std::fs::write(repo.join(".gitattributes"), "*.held filter=held\n").unwrap();
+        std::fs::write(repo.join("file.held"), "held\n").unwrap();
+        // The wait also ends once the test's folder is gone, so a failed test
+        // leaves no filter running.
+        let smudge = format!(
+            "touch '{}'; while [ -d '{}' ] && [ ! -e '{}' ]; do sleep 0.02; done; cat",
+            entered.display(),
+            base.display(),
+            release.display()
+        );
+        git(&["config", "filter.held.smudge", &smudge]);
+        git(&["config", "filter.held.clean", "cat"]);
+        git(&["add", "-A"]);
+        git(&["commit", "--quiet", "-m", "base"]);
+        Self {
+            _root: root,
+            repo,
+            entered,
+            release,
+        }
+    }
+
+    /// Starts a first message in a new worktree of the project on the draft's
+    /// provider and returns its Session once Git is inside the checkout.
+    async fn start(&self, engine: &Engine, provider_instance: &str, text: &str) -> String {
+        let project = engine.dispatch(Command::AddProject {
+            command_id: "add project".into(),
+            folder: self.repo.to_string_lossy().into(),
+        });
+        assert!(project.accepted, "{project:?}");
+        let configured = engine.dispatch(Command::Configure {
+            command_id: "configure".into(),
+            workspace: String::new(),
+            project_id: project.project_id,
+            model: None,
+            effort: None,
+        });
+        assert!(configured.accepted, "{configured:?}");
+        let selected = engine.dispatch(Command::SelectProvider {
+            command_id: "select".into(),
+            provider_instance: provider_instance.into(),
+        });
+        assert!(selected.accepted, "{selected:?}");
+        let draft = || engine.subscribe().snapshot.draft.unwrap();
+        wait(|| {
+            let draft = draft();
+            (draft.provider_instance == provider_instance
+                && draft.selection.is_some()
+                && !draft.checking)
+                .then_some(())
+        })
+        .await;
+        let chosen = engine.dispatch(Command::ChooseDraftWorkspace {
+            command_id: "choose".into(),
+            choice: sphyrna_contracts::WorkspaceChoice::NewWorktree {
+                base: "main".into(),
+            },
+            expected_draft_revision: draft().work_mode_revision,
+        });
+        assert!(chosen.accepted, "{chosen:?}");
+        let started = engine.dispatch(Command::StartSession {
+            command_id: "start".into(),
+            text: text.into(),
+            expected_draft_revision: Some(draft().work_mode_revision),
+        });
+        assert!(started.accepted, "{started:?}");
+        wait(|| self.entered.exists().then_some(())).await;
+        started.session_id.unwrap()
+    }
+
+    fn release(&self) {
+        std::fs::write(&self.release, "").unwrap();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for HeldCheckout {
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.release, "");
+    }
+}
+
+#[cfg(unix)]
+fn worktree_state(engine: &Engine, session: &str) -> sphyrna_contracts::SessionWorktreeState {
+    engine
+        .read_session_control(session)
+        .unwrap()
+        .summary
+        .worktree
+        .unwrap()
+        .state
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_update_waits_for_a_turn_parked_for_its_new_worktree() {
+    let store = tempfile::tempdir().unwrap();
+    let project = HeldCheckout::new();
+    let codex = Peer::new("Codex", false);
+    let engine = Engine::open_with_managed_workspaces(
+        PathBuf::new(),
+        ProviderRegistry::new("codex", Arc::new(codex.clone())).unwrap(),
+        store.path().into(),
+    );
+    engine.start_provider_checks();
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    let session = project.start(&engine, "codex", "parked Turn").await;
+    assert_eq!(
+        worktree_state(&engine, &session),
+        sphyrna_contracts::SessionWorktreeState::Provisioning
+    );
+
+    assert!(update(&engine, "update", None).accepted);
+    // The installer waits for the parked Turn, as for any Turn not yet started.
+    sleep(Duration::from_millis(400)).await;
+    assert_eq!(codex.installed.calls.load(SeqCst), 0);
+    assert!(codex.installed.runs.lock().unwrap().is_empty());
+
+    project.release();
+    wait(|| (codex.installed.calls.load(SeqCst) == 1).then_some(())).await;
+    // The Turn started on the version it was checked with, before the installer.
+    assert_eq!(&*codex.installed.runs.lock().unwrap(), &[1]);
+    codex.installed.hold.notify_one();
+    state(&engine, "codex", ProviderUpdateState::Updated).await;
+    engine.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_profile_change_fails_a_turn_parked_for_its_new_worktree() {
+    let store = tempfile::tempdir().unwrap();
+    let profile_home = tempfile::tempdir().unwrap();
+    let project = HeldCheckout::new();
+    let original = Peer::new("Codex", false);
+    let replacement = Peer::new("Codex", false);
+    let new_executable = store
+        .path()
+        .join("new-codex")
+        .to_string_lossy()
+        .into_owned();
+    let registry = ProviderRegistry::new("codex", Arc::new(original.clone()))
+        .unwrap()
+        .with_named_provider_factory({
+            let original = original.clone();
+            let replacement = replacement.clone();
+            let new_executable = new_executable.clone();
+            move |profile| {
+                if profile.executable_path.as_deref() == Some(new_executable.as_str()) {
+                    Arc::new(replacement.clone())
+                } else {
+                    Arc::new(original.clone())
+                }
+            }
+        });
+    let engine =
+        Engine::open_with_managed_workspaces(PathBuf::new(), registry, store.path().into());
+    engine.start_provider_checks();
+    let config = |path: String| ProviderProfileConfig {
+        driver: ProviderDriver::Codex,
+        display_name: "Named Codex".into(),
+        config_home: profile_home.path().to_string_lossy().into_owned(),
+        executable_path: Some(path),
+    };
+    let old_executable = store
+        .path()
+        .join("old-codex")
+        .to_string_lossy()
+        .into_owned();
+    let add = engine.dispatch(Command::AddProviderProfile {
+        command_id: "add".into(),
+        config: config(old_executable),
+    });
+    assert!(add.accepted, "{:?}", add.error);
+    let profile = engine.subscribe().snapshot.provider_profiles.remove(0);
+    let session = project
+        .start(&engine, &profile.provider_instance, "parked Turn")
+        .await;
+
+    let edit = engine.dispatch(Command::EditProviderProfile {
+        command_id: "edit".into(),
+        profile_id: profile.id.clone(),
+        expected_revision: profile.revision.clone(),
+        config: config(new_executable),
+    });
+    assert!(edit.accepted, "{:?}", edit.error);
+    project.release();
+    let turn = wait(|| {
+        let turn = engine.detail(&session).unwrap().session.turns.pop()?;
+        (!turn.status.is_active()).then_some(turn)
+    })
+    .await;
+    // As for a Turn waiting for its runtime: it fails, and nothing starts.
+    assert_eq!(turn.status, TurnStatus::Failed);
+    assert_eq!(
+        turn.error.as_deref(),
+        Some(
+            "The Session's provider profile changed while this Turn was waiting. Send the message again."
+        )
+    );
+    assert_eq!(
+        worktree_state(&engine, &session),
+        sphyrna_contracts::SessionWorktreeState::Ready
+    );
+    assert!(original.installed.runs.lock().unwrap().is_empty());
+    assert!(replacement.installed.runs.lock().unwrap().is_empty());
+    engine.shutdown().await;
+}

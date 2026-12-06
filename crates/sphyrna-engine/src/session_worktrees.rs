@@ -175,6 +175,38 @@ struct ParkedStart {
     launch: Box<RuntimeLaunch>,
     request: TurnRequest,
     prepared: PreparedVersion,
+    /// The provider profile's launch changed while Git ran, so this start,
+    /// prepared for the old one, must not run.
+    profile_changed: bool,
+}
+
+impl State {
+    /// Whether a Turn of this provider kind waits for its new worktree before
+    /// its provider starts. An update waits for it as for any Turn not yet
+    /// started, so it never launches on a provider being replaced.
+    pub(super) fn parked_launch_of_kind(&self, kind: &str) -> bool {
+        self.worktree_launches.iter().any(|(session_id, launch)| {
+            launch.parked.is_some()
+                && self
+                    .sessions
+                    .get(session_id)
+                    .is_some_and(|session| session.summary.provider == kind)
+        })
+    }
+
+    /// A profile change reaches a Turn parked for its worktree as it reaches
+    /// one waiting for its runtime: it fails instead of starting.
+    pub(super) fn invalidate_parked_launches(&mut self, matches: impl Fn(&str) -> bool) {
+        for parked in self
+            .worktree_launches
+            .values_mut()
+            .filter_map(|launch| launch.parked.as_mut())
+        {
+            if matches(&parked.launch.provider_instance) {
+                parked.profile_changed = true;
+            }
+        }
+    }
 }
 
 /// A reserved new worktree, decided under the lock with the command.
@@ -463,6 +495,7 @@ impl Engine {
                     launch,
                     request,
                     prepared,
+                    profile_changed: false,
                 }),
                 ended: ended_receiver,
             },
@@ -584,7 +617,20 @@ impl Engine {
                 mut launch,
                 request,
                 prepared,
+                profile_changed,
             } = launch.parked.take().expect("a launch parks its start");
+            if profile_changed {
+                if let Some(session) = state.sessions.get(session_id) {
+                    let summary = session.summary.clone();
+                    self.settle_unstarted_turn(&mut state, session_id, summary, |_| {
+                        (
+                            Some(super::provider_runtime::PROFILE_CHANGED_WHILE_WAITING.into()),
+                            None,
+                        )
+                    });
+                }
+                return;
+            }
             launch.workspace = workspace;
             self.admit_runtime_turn(
                 &mut state,
@@ -650,6 +696,40 @@ impl Engine {
         }
         // The next Send starts a new provider conversation in a new worktree.
         summary.continuation_unavailable_reason = None;
+        self.settle_unstarted_turn(state, session_id, summary, |stopped| {
+            // A plain sentence for the notice; Git's own words go behind its Details.
+            let reason = (!stopped).then(|| {
+                if error.is_none() {
+                    "The worktree could not be created: Git did not finish."
+                } else {
+                    "The worktree could not be created."
+                }
+            });
+            let message = match (reason, left) {
+                (Some(reason), Some(left)) => Some(format!("{reason} {left}")),
+                (reason, left) => reason.map(str::to_owned).or(left),
+            };
+            let detail = error
+                .filter(|_| !stopped)
+                .and_then(|error| git_detail(&error));
+            (message, detail)
+        });
+    }
+
+    /// Saves `summary` and settles the Session's active Turn, whose provider
+    /// never started: a stopped one as interrupted, otherwise as failed.
+    /// `failure` gives the Turn's error and its details, knowing whether the
+    /// Turn was stopped.
+    fn settle_unstarted_turn(
+        &self,
+        state: &mut State,
+        session_id: &str,
+        mut summary: SessionSummary,
+        failure: impl FnOnce(bool) -> (Option<String>, Option<String>),
+    ) {
+        let Some(session) = state.sessions.get(session_id) else {
+            return;
+        };
         let mut changes = Vec::new();
         if let Some(mut turn) = session
             .detail
@@ -665,21 +745,7 @@ impl Engine {
             } else {
                 TurnStatus::Failed
             };
-            // A plain sentence for the notice; Git's own words go behind its Details.
-            let reason = (!stopped).then(|| {
-                if error.is_none() {
-                    "The worktree could not be created: Git did not finish."
-                } else {
-                    "The worktree could not be created."
-                }
-            });
-            turn.error = match (reason, left) {
-                (Some(reason), Some(left)) => Some(format!("{reason} {left}")),
-                (reason, left) => reason.map(str::to_owned).or(left),
-            };
-            turn.failure_detail = error
-                .filter(|_| !stopped)
-                .and_then(|error| git_detail(&error));
+            (turn.error, turn.failure_detail) = failure(stopped);
             turn.settled_at_ms = Some(timestamp);
             summary.latest_turn_status = turn.status;
             summary.last_activity_at_ms = timestamp;

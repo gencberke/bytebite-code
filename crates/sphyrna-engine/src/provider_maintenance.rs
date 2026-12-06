@@ -250,13 +250,14 @@ impl State {
     }
 
     fn installer_turns_ready(&self, kind: &str) -> bool {
-        self.runtimes().all(|(session, runtime)| {
-            runtime.turn.as_ref().is_none_or(|turn| turn.started)
-                || self
-                    .sessions
-                    .get(session)
-                    .is_none_or(|state| state.summary.provider != kind)
-        })
+        !self.parked_launch_of_kind(kind)
+            && self.runtimes().all(|(session, runtime)| {
+                runtime.turn.as_ref().is_none_or(|turn| turn.started)
+                    || self
+                        .sessions
+                        .get(session)
+                        .is_none_or(|state| state.summary.provider != kind)
+            })
     }
 }
 
