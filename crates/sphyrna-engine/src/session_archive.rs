@@ -106,6 +106,12 @@ impl State {
                 "This Session has a working Turn. Stop it or wait for it to finish, then archive.",
             );
         }
+        // Archive would end the runtime a background subagent runs in.
+        if self.subagent_working(session_id) {
+            return Some(
+                "This Session has a subagent running. Wait for it to finish, then archive.",
+            );
+        }
         if self.task_pinned(session_id) {
             return Some(
                 "This Session has background tasks running. Stop them or wait for them to finish, then archive.",

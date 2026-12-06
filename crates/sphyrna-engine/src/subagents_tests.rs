@@ -1261,3 +1261,48 @@ fn a_childs_work_never_counts_as_its_parent_turns_own() {
     assert_eq!(overview.plan_count, 0);
     assert!(!overview.has_unfinished_message_content);
 }
+
+/// Archive applies only to a Session that is not working (owner, 2026-12-07): a
+/// child still running in the background refuses it, and the runtime it runs in
+/// is not ended.
+#[test]
+fn a_background_child_still_running_refuses_archive_until_it_ends() {
+    let (dir, engine, session, turn) = live_engine_fixture();
+    engine.ingest(
+        &session,
+        &turn,
+        update("bg", |event| {
+            event.title = Some("Explore".into());
+            event.background = Some(true);
+        }),
+    );
+    engine.ingest(
+        &session,
+        &turn,
+        ProviderEvent::Terminal {
+            outcome: Outcome::Completed,
+        },
+    );
+    let archive = |command_id: &str| {
+        engine.dispatch(sphyrna_contracts::Command::ArchiveSession {
+            command_id: command_id.into(),
+            session_id: session.clone(),
+        })
+    };
+    let refused = archive("archive-while-running");
+    assert!(!refused.accepted);
+    assert_eq!(
+        refused.error.as_deref(),
+        Some("This Session has a subagent running. Wait for it to finish, then archive.")
+    );
+    assert_eq!(subagents(&dir, &turn)[0].0["subagent"]["state"], "running");
+
+    engine.ingest_subagent(
+        &session,
+        None,
+        None,
+        update("bg", |event| event.state = Some(SubagentState::Completed)),
+    );
+    let archived = archive("archive-after-it-ended");
+    assert!(archived.accepted, "{archived:?}");
+}

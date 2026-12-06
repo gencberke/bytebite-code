@@ -294,6 +294,15 @@ fn merge(subagent: &mut Subagent, event: SubagentEvent) -> bool {
     *subagent != previous || event.reopen
 }
 
+impl State {
+    /// Whether one of the provider's own subagents in this Session still works.
+    /// Between Turns that is a child running in the background (D-64).
+    pub(super) fn subagent_working(&self, session_id: &str) -> bool {
+        self.live(session_id)
+            .is_some_and(|live| live.subagents.values().any(|child| !child.terminal))
+    }
+}
+
 impl Engine {
     /// Ingest a `Subagent` or `Child` event. `turn` is the runtime Turn that carried it, if any:
     /// a new child is recorded only under the active Turn, while a known child's later reports

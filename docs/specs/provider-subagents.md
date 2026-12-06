@@ -325,10 +325,19 @@ governs appearance; the owner settled the flow on 2026-12-06:
   after its Turn has no direct control: it runs until it ends, unless a queued
   message that waits for the runtime's background tasks is sent with "Stop
   tasks and send" (which stops every background task of the Session), or the
-  runtime ends (archive, delete, quit).
+  runtime ends (delete, quit). Archive does not end it: see below.
 - **Popover trigger:** a subagent still running after its Turn lights the
   Session popover trigger's working ring and count, named as a subagent, as
   background tasks do, without being listed as a background task.
+
+### Owner decision (2026-12-07, GEN-309)
+
+- **Archive waits for subagents:** archive applies only to a Session that is
+  not working. A Session with a subagent still running after its Turn is
+  refused for manual archive ("This Session has a subagent running. Wait for
+  it to finish, then archive.") and skipped by automatic archive; one waiting
+  on a Request is refused as a pending Request. Nothing about archive ends a
+  child ([archive](session-archive.md)).
 
 ## Differences from the reference
 
