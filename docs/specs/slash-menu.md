@@ -20,7 +20,9 @@ chosen follows T3 Code (D-50); appearance follows the approved composer design.
   engine. Fields: state (`loading`, `ready`, `failed`, `unsupported`),
   whether a refresh runs, checked time, entries, and the last failure. A refresh keeps
   the previous entries until the new list arrives. An instance keeps catalogs
-  for at most 16 folders; the least recently used is dropped first.
+  for at most 16 folders: the least recently shown is dropped first and its
+  read stopped, but never the one shown last or one a queued message waits
+  on. A list a Turn reports counts against the same limit.
 - **Entry.** Provider instance, kind (`command` or `skill`), name without the
   slash (it may contain `:` and, for MCP prompts, spaces), description,
   optional argument hint, source, and aliases (matched, never shown). A Skill
@@ -85,10 +87,10 @@ text.
 | Draft with Skills | Remove a pill | The Skill leaves the selection; the text is unchanged and focus returns to the text field. |
 | New session draft | Change provider instance or folder | The menu shows that instance and folder's catalog. Pills selected for another instance or folder are removed. A read's answer applies only while it is that catalog's latest read. |
 | A `/query` is typed for an instance and folder | The catalog is missing or older than 5 minutes | Refresh it, once per opening of the menu and never per key. A failed refresh is not retried within 10 seconds, and at most 3 times within 5 minutes. |
-| Catalog `ready` | The provider reports a change (table above) | Replace the entries. |
+| Catalog `ready` | The provider reports a change (table above) | Replace the entries. A list reported during a Turn or just after it ends is kept; of several in quick succession only the latest applies. |
 | Any catalog | The instance is checked again, signs in, updates or changes executable | A listed catalog goes stale and the next opening refreshes it. One without a list (loading, failed or blocked) is read again at once. A removed instance or changed profile drops its catalogs. |
 | Draft with Skills | Send | Resolve each Skill in the bound instance and folder's catalog, then dispatch as below. If one is missing, nothing is sent and the draft stays with "<Skill> is no longer available in <provider>." |
-| Draft with Skills, the catalog without a list (after a restart, or once the folder's catalog was let go) | Send | Start the catalog's read; nothing is sent and the draft stays with "Reading <provider>'s Skills. Send again in a moment." until it lists. A catalog that cannot be read refuses with its reason. |
+| Draft with Skills, the catalog without a list (after a restart, or once the folder's catalog was let go), or reading again after a reported change that the Skill is not yet listed in | Send | Start the catalog's read; nothing is sent and the draft stays with "Reading <provider>'s Skills. Send again in a moment." until it lists. A catalog that cannot be read refuses with its reason. |
 | New session draft with Skills, an existing worktree chosen | Send | Resolve each Skill by name in the worktree's folder, where the Turn runs, reading its catalog first as above. A new worktree does not exist before Send; its Skills resolve in the project folder it is made from. |
 | Draft with Skills or a command | Queue | The entry captures its text and Skill selection with its other settings. |
 | Queued entry with Skills | Dispatch | Resolve each Skill as on Send. If one is missing, pause the queue with the entry kept at the head and that sentence as the reason. Edit can remove the pill, and Delete removes the entry. Without a list the head starts the read and waits; a settled read, a list a Turn reports, or a catalog that cannot be read wakes it. |
@@ -108,6 +110,12 @@ text.
 - `read_command_catalog(instance, folder, force)` is a read, like the branch
   list, not a saved command: opening the menu writes nothing. It starts a
   refresh when the rules above call for one; `force` starts one now, for Retry.
+  It is refused while the app quits or after history storage failed.
+- A message refused for its own reason (an archived Session, a draft that
+  changed, a Turn that can no longer be steered, a queued entry that cannot
+  steer) gets that reason and starts no catalog read.
+- Quitting asks running catalog reads to stop and waits for them last, at most
+  2 seconds; Antigravity still closes its probe conversation.
 - `CommandCatalogChanged(catalog)` is published on every change of state or
   entries, and `CommandCatalogRemoved(instance, folder)` when one is let go.
 - Send, queue and `EditQueuedMessage` carry the Skill selection beside the text
@@ -181,9 +189,11 @@ text.
    because it offers its own. Recommend hiding names that duplicate a composer
    control (`model`, `effort`, `fast`, `config`, `output-style`), names that
    change the conversation behind the Session (`clear`, `rename`), terminal
-   screens (`color`, `focus`) and every name in `terminal_slash_commands`,
-   matched by name and alias. This keeps the Session's model, title and
-   continuation true to what the app shows.
+   screens (`color`, `focus`) and the names the probe saw in
+   `terminal_slash_commands` (`reload-plugins`, `doctor`), matched by name and
+   alias. The list is fixed: the app does not read `system/init` for it. This
+   keeps the Session's model, title and continuation true to what the app
+   shows.
    *Built as recommended overnight; owner review pending (GEN-75).*
 
 2. **What happens when a hidden name is typed by hand?** T3 Code sends it.
