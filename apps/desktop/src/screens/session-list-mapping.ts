@@ -3,7 +3,6 @@ import type { ProjectView, SessionRowView, SessionState } from '@/components/ses
 import { draftTab } from '@/components/session-tabs/session-tabs'
 import type { SessionTabView } from '@/components/session-tabs/session-tab-strip'
 import { draftTabTitle, unknownSessionTabTitle } from '@/components/session-tabs/session-tab-wording'
-import { limitResetLabel, limitTitle } from '@/components/session-timeline/limit-notice-wording'
 import { providerMark } from './provider-mapping'
 
 /**
@@ -33,16 +32,10 @@ export function sessionRow(
     unread: session.unread,
     state,
     lastActivityAtMs: session.lastActivityAtMs,
-    preview: state === 'limited' ? limitPreview(session) : (session.latestTurnPreview ?? undefined),
+    preview: session.latestTurnPreview ?? undefined,
     childCount: 0,
     provider: providerMark(session.provider)
   }
-}
-
-/** Why a limited Session waits: when it resumes by itself, else the limit. */
-function limitPreview(session: SessionSummary, nowMs = Date.now()) {
-  const at = session.limit?.autoResumeAtMs
-  return at === undefined ? `${limitTitle}.` : `${limitTitle}. Resumes at ${limitResetLabel(at, nowMs)}.`
 }
 
 export function projectViews(projects: Project[]): ProjectView[] {

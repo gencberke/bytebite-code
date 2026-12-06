@@ -76,7 +76,7 @@ export function ApplicationSettings({
         {view.autoResumeLimited !== undefined && onAutoResumeLimited ? (
           <SettingsRow
             label="Resume after usage limits"
-            description="When a provider's usage limit stops a turn, continue it once at the reported reset. You can cancel it in the session."
+            description="Continue a Session once when its usage limit resets. You can cancel it in each Session."
           >
             <Switch
               aria-label="Resume after usage limits"

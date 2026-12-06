@@ -133,7 +133,6 @@ test('a limited Turn offers Resume and Resume at reset, an armed one Resume now 
 
       const row = sessionRow(session({ turnId: 't1', resetsAtMs: reset, autoResumeAtMs: reset }))
       assert.equal(row.state, 'limited')
-      assert.match(row.preview!, /^Usage limit reached\. Resumes at /)
       assert.equal(sessionRow(session()).state, 'failed')
     } finally {
       await React.act(async () => root.unmount())
