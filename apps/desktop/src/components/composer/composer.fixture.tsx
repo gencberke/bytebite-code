@@ -20,6 +20,7 @@ import { ModelOptionsPicker } from './model-options-picker'
 import { Composer } from './composer'
 import { ProviderUpdatingNotice, ProviderVersionNotice } from '@/components/session-timeline/state-notices'
 import { sessionOptionsFixedReason, type ComposerTurnState, type SlashMenuView } from './composer-view'
+import { SlashMenuVariant, type SlashMenuDesign } from './slash-menu-variants-demo'
 
 /** Leaves room above the composer, where its menus open. */
 function ComposerFrame({ children, menuRoom }: { children: ReactNode; menuRoom?: boolean }) {
@@ -338,25 +339,31 @@ export const providerSkillPills = defineFixture({
   )
 })
 
-// Pending (GEN-75), for comparison: row B, one line with a source badge; row C, the hint as the
-// second line and the source as an icon.
-export const providerMenuRowB = providerMenu('/', { ...providerSlashMenu, design: { row: 'b' } })
-export const providerMenuRowC = providerMenu('/', { ...providerSlashMenu, design: { row: 'c' } })
+// Pending (GEN-75), for comparison, drawn by fixture support rather than the product menu: row
+// B, one line with a source badge; row C, the hint as the second line and the source as an icon.
+const providerMenuVariant = (
+  design: SlashMenuDesign,
+  menu: Pick<SlashMenuView, 'items' | 'status'> = providerSlashMenu
+) =>
+  defineFixture({
+    render: () => (
+      <ComposerFrame menuRoom>
+        <SlashMenuVariant items={menu.items} status={menu.status} design={design}>
+          {/* The caret after a space keeps the product menu closed under the variant. */}
+          <ComposerDemo draft="/ " />
+        </SlashMenuVariant>
+      </ComposerFrame>
+    )
+  })
+export const providerMenuRowB = providerMenuVariant({ row: 'b' })
+export const providerMenuRowC = providerMenuVariant({ row: 'c' })
 // Pending (GEN-75), for comparison: sections B, Skills grouped by source; sections C, one flat list.
-export const providerMenuSectionsB = providerMenu('/', { ...providerSlashMenu, design: { sections: 'b' } })
-export const providerMenuSectionsC = providerMenu('/', { ...providerSlashMenu, design: { sections: 'c' } })
+export const providerMenuSectionsB = providerMenuVariant({ sections: 'b' })
+export const providerMenuSectionsC = providerMenuVariant({ sections: 'c' })
 // Pending (GEN-75), for comparison: states B, placeholder rows while loading; states C, an
 // "Updating" marker while the earlier list stays.
-export const providerMenuStatesB = providerMenu('/', {
-  items: [],
-  status: 'Loading commands…',
-  design: { states: 'b' }
-})
-export const providerMenuStatesC = providerMenu('/', {
-  ...providerSlashMenu,
-  status: 'Updating…',
-  design: { states: 'c' }
-})
+export const providerMenuStatesB = providerMenuVariant({ states: 'b' }, { items: [], status: 'Loading commands…' })
+export const providerMenuStatesC = providerMenuVariant({ states: 'c' }, { ...providerSlashMenu, status: 'Updating…' })
 
 /** The composer of a started Codex session today: no attachments, commands or queue yet. */
 function CodexSessionComposer({

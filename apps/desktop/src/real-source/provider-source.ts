@@ -120,6 +120,8 @@ export class RealProviders implements ProviderSource {
   private checks?: Snapshot['providerChecks']
   private profiles?: Snapshot['providerProfiles']
   private listeners = new Set<() => void>()
+  private catalogs: CommandCatalog[] = []
+  private catalogListeners = new Set<() => void>()
   private closed = false
   private submit: Submit
   private readonly now: () => number
@@ -169,10 +171,11 @@ export class RealProviders implements ProviderSource {
       snapshot.providerChecks === this.checks &&
       snapshot.providerProfiles === this.profiles &&
       snapshot.providerUpdates === this.state.updates &&
-      snapshot.usageLimits === this.state.usageLimits &&
-      snapshot.commandCatalogs === this.state.commandCatalogs
-    )
+      snapshot.usageLimits === this.state.usageLimits
+    ) {
+      this.adoptCommandCatalogs(snapshot.commandCatalogs)
       return
+    }
     this.checks = snapshot.providerChecks
     this.profiles = snapshot.providerProfiles
     const profiles = new Map(this.profiles.map((profile) => [profile.providerInstance, profile]))
@@ -187,9 +190,9 @@ export class RealProviders implements ProviderSource {
       selectedId,
       instances,
       updates: snapshot.providerUpdates,
-      usageLimits: snapshot.usageLimits,
-      commandCatalogs: snapshot.commandCatalogs
+      usageLimits: snapshot.usageLimits
     }
+    this.adoptCommandCatalogs(snapshot.commandCatalogs)
     this.publish()
     if (snapshot.draft) this.fallBackFromUnusablePrimary()
   }
@@ -242,11 +245,32 @@ export class RealProviders implements ProviderSource {
   /** A sequenced catalog update: one instance and folder's commands and Skills changed or went away. */
   updateCommandCatalog(providerInstance: string, workspace: string, catalog: CommandCatalog | null) {
     if (this.closed) return
-    const others = (this.state.commandCatalogs ?? []).filter(
+    const others = this.catalogs.filter(
       (entry) => entry.providerInstance !== providerInstance || entry.workspace !== workspace
     )
-    this.state = { ...this.state, commandCatalogs: catalog ? [...others, catalog] : others }
-    this.publish()
+    this.catalogs = catalog ? [...others, catalog] : others
+    this.publishCommandCatalogs()
+  }
+  readCommandCatalogs = () => this.catalogs
+  subscribeCommandCatalogs = (listener: () => void) => {
+    this.catalogListeners.add(listener)
+    return () => {
+      this.catalogListeners.delete(listener)
+    }
+  }
+  /**
+   * A snapshot's catalogs. The connection rebuilds its array for each catalog event, which
+   * `updateCommandCatalog` has already applied: the same catalogs publish nothing.
+   */
+  private adoptCommandCatalogs(catalogs: CommandCatalog[] | undefined) {
+    const next = catalogs ?? []
+    if (next === this.catalogs) return
+    const same = next.length === this.catalogs.length && next.every((catalog) => this.catalogs.includes(catalog))
+    this.catalogs = next
+    if (!same) this.publishCommandCatalogs()
+  }
+  private publishCommandCatalogs() {
+    for (const listener of this.catalogListeners) listener()
   }
   async readCommandCatalog(instanceId: string, workspace: string, force: boolean, commandId: string) {
     if (this.closed) return this.refused(commandId, 'Provider connection is closed.')

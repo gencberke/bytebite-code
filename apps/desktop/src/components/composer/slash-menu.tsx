@@ -1,14 +1,7 @@
-import {
-  ArrowRotateCwIcon,
-  CodeSquareSlashIcon,
-  FolderIcon,
-  PluginIcon,
-  ToolsSkillsIcon,
-  UserIcon
-} from '@/components/ui/icons'
+import { ArrowRotateCwIcon, CodeSquareSlashIcon, ToolsSkillsIcon } from '@/components/ui/icons'
 import { Fragment, useEffect, useRef } from 'react'
 import { cn } from '@/lib/class-names'
-import type { SlashItemView, SlashMenuDesign } from './composer-view'
+import type { SlashItemView } from './composer-view'
 
 /**
  * The items a `/query` shows: commands first (only at the draft start), then Skills. In each,
@@ -39,7 +32,6 @@ type SlashMenuProps = {
   onActiveIndexChange: (index: number) => void
   onChoose: (item: SlashItemView) => void
   onRetry?: () => void
-  design?: SlashMenuDesign
 }
 
 /**
@@ -54,8 +46,7 @@ export function SlashMenu({
   activeIndex,
   onActiveIndexChange,
   onChoose,
-  onRetry,
-  design = {}
+  onRetry
 }: SlashMenuProps) {
   const list = useRef<HTMLDivElement>(null)
 
@@ -64,17 +55,6 @@ export function SlashMenu({
   }, [id, activeIndex])
 
   const hinted = items[activeIndex]
-  const loadingRows = design.states === 'b' && status !== undefined && items.length === 0 && !retry
-  const heading = (item: SlashItemView, index: number) => {
-    const previous = items[index - 1]
-    if (design.sections === 'c') return undefined
-    if (item.kind === 'command') return index === 0 ? 'Commands' : undefined
-    if (design.sections === 'b') {
-      const source = item.scope ?? 'Skills'
-      return previous?.kind === 'skill' && (previous.scope ?? 'Skills') === source ? undefined : source
-    }
-    return previous?.kind === 'skill' ? undefined : 'Skills'
-  }
 
   return (
     <div
@@ -83,19 +63,17 @@ export function SlashMenu({
     >
       <div ref={list} id={id} role="listbox" aria-label="Commands and skills" className="max-h-72 min-h-0 overflow-y-auto p-1">
         {items.map((item, index) => {
-          const title = heading(item, index)
+          const title = slashHeading(items, index)
           return (
             <Fragment key={item.id}>
               {title ? (
                 <p role="presentation" className="menu-label flex items-center justify-between gap-2">
                   {title}
-                  {design.states === 'c' && status && index === 0 ? <span className="font-normal">{status}</span> : null}
                 </p>
               ) : null}
               <SlashOption
                 id={optionId(id, index)}
                 item={item}
-                row={design.row}
                 active={index === activeIndex}
                 onHover={() => onActiveIndexChange(index)}
                 onChoose={() => onChoose(item)}
@@ -103,16 +81,7 @@ export function SlashMenu({
             </Fragment>
           )
         })}
-        {loadingRows ? (
-          <div role="presentation" aria-label={status} className="flex flex-col gap-1 p-1">
-            {[0, 1, 2].map((row) => (
-              <div key={row} className="flex min-h-control-lg flex-col justify-center gap-1.5 px-1">
-                <span className="h-2 w-24 rounded-xs bg-accent" />
-                <span className="h-2 w-48 rounded-xs bg-accent-pressed" />
-              </div>
-            ))}
-          </div>
-        ) : status && !(design.states === 'c' && items.length > 0) ? (
+        {status ? (
           <p role="presentation" className="px-2 py-1.5 text-xs text-muted-foreground">
             {status}
           </p>
@@ -133,7 +102,7 @@ export function SlashMenu({
           </div>
         ) : null}
       </div>
-      {hinted?.hint && design.row !== 'c' ? (
+      {hinted?.hint ? (
         <p
           data-slot="slash-menu-hint"
           className="truncate border-t border-border px-3 py-1.5 font-mono text-xs text-muted-foreground"
@@ -147,32 +116,29 @@ export function SlashMenu({
 
 export const optionId = (menuId: string, index: number) => `${menuId}-option-${index}`
 
-function SourceIcon({ scope }: { scope: string }) {
-  const Icon = scope === 'Project' ? FolderIcon : scope === 'User' ? UserIcon : PluginIcon
-  return (
-    <span title={scope} className="shrink-0 pt-0.5">
-      <Icon className="size-3.5 text-muted-foreground" aria-label={scope} />
-    </span>
-  )
+/** The heading a row starts: Commands before the first command, Skills before the first Skill. */
+export function slashHeading(items: SlashItemView[], index: number) {
+  const item = items[index]
+  const previous = items[index - 1]
+  if (!item) return undefined
+  if (item.kind === 'command') return index === 0 ? 'Commands' : undefined
+  return previous?.kind === 'skill' ? undefined : 'Skills'
 }
 
 function SlashOption({
   id,
   item,
-  row,
   active,
   onHover,
   onChoose
 }: {
   id: string
   item: SlashItemView
-  row?: 'b' | 'c'
   active: boolean
   onHover: () => void
   onChoose: () => void
 }) {
   const Icon = item.kind === 'skill' ? ToolsSkillsIcon : CodeSquareSlashIcon
-  const second = row === 'c' ? (item.hint ?? item.description) : item.description
   return (
     <div
       id={id}
@@ -183,33 +149,16 @@ function SlashOption({
       onMouseDown={(event) => event.preventDefault()}
       onMouseMove={active ? undefined : onHover}
       onClick={onChoose}
-      className={cn('menu-item', row === 'b' ? 'items-center' : 'items-start', row !== 'b' && second && 'py-1.5')}
+      className={cn('menu-item items-start', item.description && 'py-1.5')}
     >
-      <Icon className={cn('size-3.5 shrink-0 text-muted-foreground', row !== 'b' && 'mt-0.5')} aria-hidden="true" />
-      {row === 'b' ? (
-        <span className="flex min-w-0 flex-1 items-baseline gap-2">
-          <span className="shrink-0 font-mono text-chat-code font-medium">{item.token}</span>
-          {item.description ? (
-            <span className="min-w-0 truncate text-xs text-muted-foreground">{item.description}</span>
-          ) : null}
-        </span>
-      ) : (
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-mono text-chat-code font-medium">{item.token}</span>
-          {second ? (
-            <span className={cn('block truncate text-xs text-muted-foreground', row === 'c' && item.hint && 'font-mono')}>
-              {second}
-            </span>
-          ) : null}
-        </span>
-      )}
-      {item.scope && row === 'c' ? <SourceIcon scope={item.scope} /> : null}
-      {item.scope && row === 'b' ? (
-        <span className="shrink-0 rounded-xs bg-accent px-1.5 text-xs text-muted-foreground">
-          {item.scope}
-        </span>
-      ) : null}
-      {item.scope && !row ? <span className="shrink-0 pt-0.5 text-xs text-muted-foreground">{item.scope}</span> : null}
+      <Icon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-mono text-chat-code font-medium">{item.token}</span>
+        {item.description ? (
+          <span className="block truncate text-xs text-muted-foreground">{item.description}</span>
+        ) : null}
+      </span>
+      {item.scope ? <span className="shrink-0 pt-0.5 text-xs text-muted-foreground">{item.scope}</span> : null}
     </div>
   )
 }

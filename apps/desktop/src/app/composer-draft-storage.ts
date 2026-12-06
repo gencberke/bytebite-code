@@ -6,6 +6,23 @@ const prefix = 'sphyrna.composerDraft.v2:'
 const pendingPrefix = 'sphyrna.composerPending.v1:'
 const skillsPrefix = 'sphyrna.composerSkills.v1:'
 
+const sources: SkillSelection['source'][] = ['builtIn', 'project', 'user', 'plugin', 'system', 'provider']
+
+/** A saved pill the engine can read back; anything else from storage is dropped. */
+function storedSkill(value: unknown): value is SkillSelection {
+  if (!value || typeof value !== 'object') return false
+  const skill = value as Record<string, unknown>
+  const text = (field: unknown) => typeof field === 'string' && field.length > 0
+  return (
+    text(skill.providerInstance) &&
+    text(skill.workspace) &&
+    text(skill.name) &&
+    (skill.path === null || skill.path === undefined || text(skill.path)) &&
+    sources.includes(skill.source as SkillSelection['source']) &&
+    typeof skill.userInvocationOnly === 'boolean'
+  )
+}
+
 /** Each edit persists just its target. Existing drafts move out of the old shared value on first edit. */
 export class ComposerDraftStorage {
   private storage?: Storage
@@ -50,9 +67,11 @@ export class ComposerDraftStorage {
         } catch {
           continue
         }
-        if (!Array.isArray(skills) || !skills.length) continue
+        if (!Array.isArray(skills)) continue
+        const valid = skills.filter(storedSkill)
+        if (!valid.length) continue
         const target = key.slice(skillsPrefix.length)
-        drafts[target] = { text: drafts[target]?.text ?? '', skills: skills as SkillSelection[] }
+        drafts[target] = { text: drafts[target]?.text ?? '', skills: valid }
       }
     } catch {
       // Drafting still works when the webview restricts storage.

@@ -52,6 +52,8 @@ export function slashMenuView(
   catalog: CommandCatalog | undefined,
   provider: string,
   actions: { onOpen: () => void; onRetry: () => void },
+  /** The provider instance and folder whose list the menu shows. */
+  target: { instanceId: string; workspace: string },
   /** Why the instance cannot work now, when it cannot. */
   unavailable?: string
 ): SlashMenuView {
@@ -60,7 +62,8 @@ export function slashMenuView(
     items,
     status: slashMenuStatus(catalog, provider, unavailable),
     onRetry: failed && !catalog.refreshing ? actions.onRetry : undefined,
-    onOpen: actions.onOpen
+    onOpen: actions.onOpen,
+    target: JSON.stringify([target.instanceId, target.workspace])
   }
 }
 

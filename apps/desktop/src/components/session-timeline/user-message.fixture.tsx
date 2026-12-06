@@ -3,6 +3,7 @@ import { defineFixture } from '@/fixtures/define-fixture'
 import { SteerMessage } from './steer-message'
 import { longPrompt, prompt } from './timeline-samples'
 import { UserMessage } from './user-message'
+import { SentSkillsVariant } from './user-message-skills-demo'
 
 export const sentSendingFailed = defineFixture({
   render: () => (
@@ -36,20 +37,21 @@ export const sentWithSkills = defineFixture({
   )
 })
 
-// Pending (GEN-75), for comparison: B, a mono `/name` before the text; C, a caption under it.
+// Pending (GEN-75), for comparison, drawn by fixture support rather than the product message: B,
+// a mono `/name` before the text; C, a caption under it.
 export const sentWithSkillsB = defineFixture({
   render: () => (
     <ChatFrame>
-      <UserMessage message={{ ...prompt, text: 'Focus on the parser change.', skills: ['code-review'], skillsDesign: 'b' }} />
-      <UserMessage message={{ ...prompt, text: '', skills: ['write-tests'], skillsDesign: 'b' }} />
+      <SentSkillsVariant text="Focus on the parser change." skills={['code-review']} variant="b" />
+      <SentSkillsVariant text="" skills={['write-tests']} variant="b" />
     </ChatFrame>
   )
 })
 export const sentWithSkillsC = defineFixture({
   render: () => (
     <ChatFrame>
-      <UserMessage message={{ ...prompt, text: 'Focus on the parser change.', skills: ['code-review'], skillsDesign: 'c' }} />
-      <UserMessage message={{ ...prompt, text: '', skills: ['write-tests'], skillsDesign: 'c' }} />
+      <SentSkillsVariant text="Focus on the parser change." skills={['code-review']} variant="c" />
+      <SentSkillsVariant text="" skills={['write-tests']} variant="c" />
     </ChatFrame>
   )
 })

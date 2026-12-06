@@ -114,8 +114,21 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
       assert.equal(hint(), '/compact <instructions>', "the highlighted row's hint is in the footer")
       assert.equal(field().getAttribute('aria-expanded'), 'true')
 
+      // A list that changes under the highlight keeps it on its row.
+      const highlighted = () => document.getElementById(field().getAttribute('aria-activedescendant')!)?.textContent
+      await press('ArrowDown')
+      assert.match(highlighted() ?? '', /^\/context/)
+      await React.act(async () =>
+        setMenu({ items: [{ id: 'command:btw', kind: 'command', token: '/btw', label: 'btw' }, ...items] })
+      )
+      assert.match(highlighted() ?? '', /^\/context/, 'a row added above does not move the highlight')
+      // A menu that stays open while its list changes owner (provider, folder or Session) asks
+      // for the new list.
+      await React.act(async () => setMenu({ items, target: 'claude:/other' }))
+      assert.equal(opened, 2, 'the new target is read')
+
       await type('/re')
-      assert.equal(opened, 1, 'typing a query asks no more')
+      assert.equal(opened, 2, 'typing a query asks no more')
       assert.deepEqual(
         options(),
         ['/reviewProject', '/code-reviewUser'],
@@ -146,7 +159,10 @@ test('the slash menu inserts commands as text, turns Skills into pills and offer
       assert.equal(container.querySelector('[role="listbox"]'), null)
       assert.equal(field().value, '/con', 'Escape leaves the text')
       await type('/cont')
-      assert.ok(container.querySelector('[role="listbox"]'), 'typing on reopens it')
+      assert.equal(container.querySelector('[role="listbox"]'), null, 'typing on keeps it closed')
+      await type('')
+      await type('/')
+      assert.ok(container.querySelector('[role="listbox"]'), 'a new slash reopens it')
 
       // A list that could not be read says so in one line, and Retry is an option the keys reach.
       await React.act(async () =>

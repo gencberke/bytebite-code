@@ -24,21 +24,16 @@ export function UserMessage({ message, attachments }: { message: UserMessageView
 
   return (
     <div data-slot="user-message" className="group/user flex flex-col items-end gap-1">
-      {message.skills?.length && !message.skillsDesign ? (
+      {message.skills?.length ? (
         <SkillPills
           skills={message.skills.map((name) => ({ id: name, label: name }))}
           className="max-w-4/5 justify-end px-0 pt-0"
         />
       ) : null}
       {attachments}
-      {message.text || (!attachments && (!message.skills?.length || message.skillsDesign === 'b')) ? (
+      {message.text || (!attachments && !message.skills?.length) ? (
         <div className="max-w-4/5 rounded-xl bg-chat-user-surface px-3 py-2 text-reading text-chat-foreground-strong">
           <div ref={bodyRef} className={cn(!unfolded && 'max-h-44 overflow-hidden', folded && 'mask-b-from-70%')}>
-            {message.skillsDesign === 'b' && message.skills?.length ? (
-              <p className="font-mono text-chat-code text-chat-foreground-faint">
-                {message.skills.map((name) => `/${name}`).join(' ')}
-              </p>
-            ) : null}
             <ChatMarkdown text={message.text} />
           </div>
           {overflows && (
@@ -52,11 +47,6 @@ export function UserMessage({ message, attachments }: { message: UserMessageView
             </Button>
           )}
         </div>
-      ) : null}
-      {message.skillsDesign === 'c' && message.skills?.length ? (
-        <span className="max-w-4/5 text-right text-xs text-chat-foreground-faint">
-          Skills: {message.skills.join(', ')}
-        </span>
       ) : null}
       {message.delivery === 'failed' || message.delivery === 'uncertain' ? (
         <span

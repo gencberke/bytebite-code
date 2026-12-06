@@ -20,7 +20,7 @@ import { savingEditReason } from '@/components/composer/queue-wording'
 import { effortLabel } from '@/components/composer/effort-wording'
 import { ModelOptionsPicker } from '@/components/composer/model-options-picker'
 import { RuntimeModePicker } from '@/components/composer/runtime-mode-picker'
-import type { DraftState } from '@/generated/contracts'
+import type { CommandCatalog, DraftState } from '@/generated/contracts'
 import { attachmentChip, attachmentDetail, queuedAttachmentChip } from './attachment-mapping'
 import { ComposerDropOwner } from './composer-drop-owner'
 import { composerBlock, composerTurn } from './composer-mapping'
@@ -62,6 +62,10 @@ export function followUpModes(
     ? { sendMode: 'steer', alternateMode: 'queue' }
     : { sendMode: 'queue', alternateMode: 'steer' }
 }
+
+const noSubscription = () => () => {}
+const noCommandCatalogs: CommandCatalog[] = []
+const noCatalogs = () => noCommandCatalogs
 
 /** The composer of the target in view: its draft, attachments, work modes and model. */
 export function ComposerPane({
@@ -109,7 +113,11 @@ export function ComposerPane({
   // The provider's own commands and Skills for this instance and folder (GEN-75).
   const providerSource = controller.source.providers
   const workspace = selected ? session?.workspace : setup?.workspace
-  const commandCatalog = providers?.commandCatalogs?.find(
+  const commandCatalogs = useSyncExternalStore(
+    providerSource?.subscribeCommandCatalogs ?? noSubscription,
+    providerSource?.readCommandCatalogs ?? noCatalogs
+  )
+  const commandCatalog = commandCatalogs.find(
     (entry) => entry.providerInstance === instanceId && entry.workspace === workspace
   )
   const readCatalog = useCallback(
@@ -134,6 +142,7 @@ export function ComposerPane({
             onOpen: () => readCatalog(false),
             onRetry: () => readCatalog(true)
           },
+          { instanceId, workspace },
           providerSource.unavailableReason(instanceId)
         )
       : undefined

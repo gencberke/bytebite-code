@@ -48,8 +48,6 @@ export type ProviderState = {
   updates?: ProviderUpdates
   /** Each signed-in account's plan limits, as the engine last read them (GEN-202). */
   usageLimits?: ProviderUsageLimits[]
-  /** Each provider instance and folder's own commands and Skills, as the engine last read them (GEN-75). */
-  commandCatalogs?: CommandCatalog[]
 }
 
 export interface ProviderSource {
@@ -81,4 +79,10 @@ export interface ProviderSource {
    * none or they are old; `force` reads them now (Retry).
    */
   readCommandCatalog?(instanceId: string, workspace: string, force: boolean, commandId: string): Promise<CommandReceipt>
+  /**
+   * Each provider instance and folder's own commands and Skills, as the engine last read them
+   * (GEN-75). Apart from `read`, so that a list changing re-renders only the composer.
+   */
+  readCommandCatalogs?(): CommandCatalog[]
+  subscribeCommandCatalogs?(listener: () => void): () => void
 }

@@ -118,20 +118,6 @@ export type SlashItemView = {
   hint?: string
 }
 
-/**
- * Design variants still waiting for the owner (GEN-75). Absent, the menu shows the recommended
- * one: two-line rows with the source on the right, Commands and Skills headings, one muted line
- * for a list that has no rows, and the highlighted row's hint in a footer.
- */
-export type SlashMenuDesign = {
-  /** `b`: one-line rows with a source badge. `c`: the hint as the second line, the source as an icon. */
-  row?: 'b' | 'c'
-  /** `b`: Skills grouped by source. `c`: one flat list. */
-  sections?: 'b' | 'c'
-  /** `b`: placeholder rows while loading. `c`: an "Updating" marker while the earlier list stays. */
-  states?: 'b' | 'c'
-}
-
 export type SlashMenuView = {
   items: SlashItemView[]
   /** One muted line under the rows: why there are none yet, or that more are loading. */
@@ -140,8 +126,11 @@ export type SlashMenuView = {
   onRetry?: () => void
   /** The menu opened: the screen may refresh a stale list, once per opening, never per key. */
   onOpen?: () => void
-  /** A design variant still waiting for the owner; fixtures only. */
-  design?: SlashMenuDesign
+  /**
+   * Whose list this is, e.g. the provider instance and folder. A menu that stays open while it
+   * changes (another provider, folder or Session) asks for the new list as an opening does.
+   */
+  target?: string
 }
 
 /** A skill chosen from the `/` menu. It rides at the start of the next message. */

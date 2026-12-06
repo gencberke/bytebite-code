@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ComposerFlow } from '../../apps/desktop/src/app/composer-flow.ts'
-/** @import { SkillSelection } from '../../apps/desktop/src/generated/contracts.ts' */
+import { ComposerDraftStorage } from '../../apps/desktop/src/app/composer-draft-storage.ts'
+import { RealProviders } from '../../apps/desktop/src/real-source/provider-source.ts'
+import { partialWire } from './wire-fixture.ts'
+/** @import { CommandCatalog, SkillSelection, Snapshot } from '../../apps/desktop/src/generated/contracts.ts' */
 
-// GEN-75: Skills chosen in the `/` menu ride beside the text through the same first, next and
-// queued operations as attachments, and never steer.
+// GEN-75: Skills chosen in the `/` menu ride beside the text through the same first, next,
+// queued and steering operations as attachments.
 
 const receipt = (extra = {}) => ({
   commandId: 'id',
@@ -164,4 +167,65 @@ test('a menu without a list says why an instance cannot work instead of loading'
     slashMenuStatus(undefined, 'Codex', 'Provider instance is unavailable.'),
     'Provider instance is unavailable.'
   )
+})
+
+test('saved pills are read back only when the engine can read them', (t) => {
+  const values = new Map([
+    [
+      'sphyrna.composerSkills.v1:draft',
+      JSON.stringify([skill('review'), { name: 'broken' }, { ...skill('ship'), source: 'elsewhere' }, null])
+    ]
+  ])
+  const localStorage = {
+    get length() {
+      return values.size
+    },
+    key: (index) => [...values.keys()][index] ?? null,
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key)
+  }
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { localStorage } })
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'window', previous)
+    else delete globalThis.window
+  })
+  const drafts = new ComposerDraftStorage().read()
+  assert.deepEqual(
+    drafts.draft.skills.map((chosen) => chosen.name),
+    ['review']
+  )
+})
+
+test('a catalog changing publishes only to its own readers, once', () => {
+  const source = new RealProviders(async () => partialWire({ accepted: true }))
+  /** @type {CommandCatalog} */
+  const catalog = {
+    providerInstance: 'codex',
+    workspace: '/w',
+    generation: 1,
+    state: { kind: 'ready' },
+    refreshing: false,
+    checkedAtMs: 1,
+    entries: []
+  }
+  // The connection keeps a part's array until that part changes.
+  /** @type {Snapshot} */
+  const base = partialWire({ providerChecks: [], providerProfiles: [], restartContinuations: [], draft: null })
+  /** @type {(commandCatalogs: CommandCatalog[]) => Snapshot} */
+  const snapshot = (commandCatalogs) => ({ ...base, commandCatalogs })
+  source.update(snapshot([]))
+  const providers = source.read()
+  let providerUpdates = 0
+  let catalogUpdates = 0
+  source.subscribe(() => providerUpdates++)
+  source.subscribeCommandCatalogs(() => catalogUpdates++)
+  source.updateCommandCatalog('codex', '/w', catalog)
+  assert.deepEqual(source.readCommandCatalogs(), [catalog])
+  // The connection's own copy of the same list, in the next snapshot, changes nothing.
+  source.update(snapshot([catalog]))
+  assert.equal(catalogUpdates, 1)
+  assert.equal(providerUpdates, 0, 'the provider list, and the screens reading it, are untouched')
+  assert.equal(source.read(), providers)
 })
