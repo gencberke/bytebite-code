@@ -226,7 +226,8 @@ function Workspace({
       icon={workspace.worktree ? <FolderGit2Icon /> : git === 'none' || control ? <FolderIcon /> : <BranchIcon />}
       trailing={git === 'none' ? <span className="shrink-0 text-xs text-muted-foreground">No Git</span> : null}
     >
-      <span title={workspace.path} className="max-w-full shrink-0 truncate">
+      {/* A worktree's generated folder name is long; it gives way so its branch stays in view. */}
+      <span title={workspace.path} className={workspace.worktree ? 'min-w-0 truncate' : 'max-w-full shrink-0 truncate'}>
         {workspace.name}
       </span>
       {git === 'none'
