@@ -21,9 +21,11 @@ afterwards.
   reuses the Antigravity path), outside-agent access, worktree choice for a
   started Session, fork (no adapter sends one).
 - **Dependencies:** the owner's answers to the spec's two open questions. The
-  approvals answer gates only the approval part of slice 2; the connection
-  origin answer decides whether slice 1 includes the origin check. Rust
-  builds wait until the lead says the disk has room.
+  approvals answer gates only the approval part of slice 2. The connection
+  origin check waits for the owner's answer and was left out of slice 1; it
+  goes in `Engine::agent_call`, in front of the token lookup, using the
+  client address the listener already passes (lookup code in
+  `sphyrna-runtime`).
 - **Completion owner:** the implementer named on GEN-300 in Linear. One writer
   per path below; GEN-69 starts only after slice 3 lands, since it adds tools
   to the same modules.
@@ -79,16 +81,30 @@ Nothing here opens a window.
    Antigravity saving the token on disk. Still open for slice 2: Claude's
    allowed-tools rule in Plan, and Codex's approval mode in Read only and Full
    access.
-1. **Listener and credentials.** The endpoint crate with `capabilities`
-   answered through the handler; `agent_credentials` and `Engine::agent_call`;
-   host wiring; the origin check if the owner accepts it. Checks: endpoint
-   tests over a real loopback socket (wrong `Host`, any `Origin`, `GET`,
-   oversized body, missing/unknown/revoked token, method not found, protocol
-   version echo, two tokens resolving to two callers); engine tests that a
-   credential is gone after each way an attachment ends (release, replacement,
-   process loss while closing, deletion, shutdown) and that a shared Codex
-   runtime revokes per attachment; `pnpm check:rust-boundaries` with a
-   deliberate forbidden-edge probe.
+1. **Listener and credentials.** Built on 2026-12-06. The endpoint crate
+   with `capabilities` answered through the handler; `agent_credentials` and
+   `Engine::agent_call`; host wiring (`agent_endpoint.rs`, closed when Quit
+   begins, `host.agent_endpoint` in the local error log when binding fails);
+   `RuntimeLaunch::agent_endpoint` filled when an attachment opens, which no
+   adapter reads until slice 2. The origin check is not built (owner's
+   question). Checks, all passing:
+   - `sphyrna-agent-endpoint::endpoint` over a real loopback socket: wrong
+     `Host`, any `Origin`, wrong path, `GET` and `DELETE` refused before the
+     handler; missing, non-bearer and unknown credentials `401` with nothing
+     else; a declared and a chunked oversized body `413` without the handler;
+     two tokens answered as two callers; the protocol requests (version echo
+     and fallback, notification `202`, `tools/list`, `ping`, unknown method,
+     unknown tool, parse error); close drops a call in flight and refuses new
+     connections.
+   - `agent_credentials_tests` in the engine library: each attachment's own
+     credential, kept by a reused attachment; none without the endpoint;
+     revoked on process loss, on quiet release (with a new credential for the
+     next attachment), as Quit begins, and per attachment on a shared
+     process. Deletion is not a path: a Session holding a runtime cannot be
+     deleted. Replacement of a stale runtime ends the attachment the same way
+     as a quiet release and has no test of its own.
+   - `rust-boundaries`: the endpoint and the engine never depend on each
+     other, tested in the tooling suite and probed with a forbidden edge.
 2. **Injection and approvals, one adapter at a time** (Codex, Claude Code,
    Antigravity). Checks per adapter with its scripted peer: the peer receives
    the server entry in the spec's shape when an attachment opens and on a cold
@@ -182,7 +198,10 @@ Session, durable, with `replayed`.
 
 ## Implementation review
 
-- **State:** not applicable; no implementation yet.
+- **State:** review required (slice 1 on `gen-300-agent-endpoint`: the
+  endpoint crate, `agent_credentials`, `agent_calls`, the attachment hook in
+  `provider_runtime`, Quit revocation in `lib.rs`, the host's
+  `agent_endpoint.rs`).
 - **Last review:** advisor review of the spec and plan at `a938b44b`,
   reported through the lead on 2026-12-06: design sound, crate split right;
   its required changes are applied here and in the spec.
@@ -190,5 +209,5 @@ Session, durable, with `replayed`.
 
 ## Next step
 
-The owner answers the two open questions; when the lead says a Rust build
-fits, slice 1.
+Review of slice 1, then slice 2 starting with Codex. The owner's two open
+questions still stand.

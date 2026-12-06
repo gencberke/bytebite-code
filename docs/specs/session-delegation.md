@@ -90,13 +90,21 @@ the app's own data.
   where it opens the attachment (`open_attachment`), not per Turn, because a
   `RuntimeLaunch` is built for every Turn. The attachment record holds the
   credential's registration, so it ends on every path that ends the
-  attachment: release, replacement, process loss, deletion and shutdown.
+  attachment: quiet release, replacement, process loss and shutdown. A
+  Session cannot be deleted while it holds a runtime, so a deleted Session's
+  credential is already gone.
 - **Form.** `bbc_` followed by 43 base64url characters encoding 32 bytes from
   the operating system's secure random source. The fixed prefix lets the
   scrubbing and the no-token checks match by pattern. The engine keeps only
   the SHA-256 hash, in an index outside the engine lock, mapping to the scope:
   Session ID, provider instance and attachment generation. Lookup by the hash
   of a 256-bit secret needs no constant-time comparison.
+- **Acceptance in one place.** Every request, the protocol's own and tool
+  calls alike, is accepted by one engine entry (`Engine::agent_call`). It
+  receives the connection's client address with the token, so a check of which
+  process owns the connection can go in front of the token lookup without
+  changing the listener. It refuses a token whose Session no longer holds an
+  attachment of that generation, and everything once Quit has begun.
 - **Identity.** A call's caller is whatever its token's scope says. No tool
   input names the caller; any Session or Turn ID an agent passes is only a
   target. Each call checks that the Session still holds an attachment of that
@@ -225,7 +233,7 @@ get its own credential like any new attachment.
 
 | Failure | Behavior |
 | --- | --- |
-| Listener cannot bind | App runs without agent tools; local error log entry; attachments open without the endpoint. A later launch tries again. |
+| Listener cannot bind | App runs without agent tools; a local error log entry (`host.agent_endpoint`); attachments open without the endpoint. A later launch tries again. |
 | Unknown, revoked or missing token | `401`. No state is read or changed. |
 | Caller's attachment ended during a call | A read or wait ends; a mutation not yet committed is refused with `caller_not_active`. |
 | Caller's Turn stopped during a call | The provider drops the HTTP request. A wait ends. A mutation not yet committed fails the Turn fence; one already committed stands, since a started Session is independent of its creator. |

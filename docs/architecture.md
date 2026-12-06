@@ -354,11 +354,12 @@ Start with the fewest that keep the boundaries enforceable. Split further only w
 | `sphyrna-queue` | Input-only queue command and queued-head proposals; no engine, SQL or provider access. | contracts |
 | `sphyrna-checkpoint` | Git capture: the standalone capture foundation, per-Turn checkpoints and their comparison, branch list, switch and create, checkout inspection, and bounded read-only current-workspace and workspace-tree reads. | contracts |
 | `sphyrna-runtime` | macOS launchd jobs, private transport, coalition cleanup (async callers run it on a blocking thread) and probe exit status; the provider executable search, the bounded setup probe and the bounded JSONL line transport each adapter words in its own messages. | provider |
+| `sphyrna-agent-endpoint` | The agent endpoint (GEN-300): the loopback MCP listener, its request checks, the protocol and the tool definitions. It hands each credential and call to a handler the host connects to the engine, and knows nothing about Sessions. | contracts |
 | `sphyrna-acp` | Agent Client Protocol client: JSON-RPC over an owned agent process, sessions, settings, session updates, permission requests and form elicitations. It names no agent. | provider, runtime |
 | adapter crates | `sphyrna-codex`, `sphyrna-claude` and `sphyrna-antigravity`: provider protocol and policy translation. The Antigravity adapter also uses `sphyrna-acp`. | contracts, provider, runtime |
 | `apps/desktop/src-tauri` | The binary: wires adapters into the engine and exposes it to the web view.                | everything above         |
 
-Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, and adapters never depend on the engine. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host registers the built-in Codex, Claude and Antigravity adapters and supplies the
+Production dependencies preserve these boundaries: the engine never depends on an adapter crate or Tauri, adapters never depend on the engine, and the engine and the agent endpoint never depend on each other. A driver's headless integration tests may link the engine as a dev dependency; it is absent from the production dependency graph. Adapter protocol details are in each adapter crate's README. The production host registers the built-in Codex, Claude and Antigravity adapters and supplies the
 factory for named profiles, which exist for Codex and Claude. The engine owns profile revisions and binds each Session to
 its provider instance and native configuration directory. The runtime passes the selected
 profile's home to each child and uses the same resolved executable search path for
@@ -390,6 +391,8 @@ parent wholesale. "Reads" and "writes" name `State` fields used directly.
 | Module | Owns | Reads | Writes directly |
 | --- | --- | --- | --- |
 | `lib.rs` | `State`, the lock, the command function, running the version check and its fences, `transition`/`publish`, effects, shutdown and its ordering, stopping all live work | everything | everything |
+| `agent_credentials` | Agent endpoint credentials: issuing one when an attachment opens, the token-hash index behind its own lock, revocation when the attachment's registration drops and when Quit begins | nothing; its own index | its own index |
+| `agent_calls` | `Engine::agent_call`, the one place a credential is accepted (with the attachment-generation check) and a call answered, on a blocking thread | sessions, runtimes, provider checks, closing | nothing |
 | `admission` | Whether new work may start: each obstacle's words and what a first message, follow-up, restart continuation or queue head does with it (refuse, keep a failed Turn, pause or wait) | draft, fences, recovery state, the updating gate | nothing |
 | `session_state` | One Session's loaded detail and its Turn/Item/Request indexes | its own Session | its own Session |
 | `session_live` | A Session's live resources and stopping that Session's live work (`SessionLive::stop`), used by stop-all and shutdown | live handles | live handles |
@@ -447,6 +450,7 @@ its public entry and the modules listed after it.
 | Module | Owns |
 | --- | --- |
 | `lib.rs` | Ids, entities, commands, events, snapshots, the stored `Session` record and `SessionSummary`, `DraftState`; `typescript()` |
+| `agent_calls` | What an agent asks through the agent endpoint and its answers; sent to agents, not generated into TypeScript |
 | `appearance`, `session_view`, `editor` | Saved preference values and their settings keys |
 | `attachments` | Message attachment kinds, inputs and prepared content |
 | `background_task` | Background task records, their header and output reads |
@@ -466,7 +470,7 @@ its public entry and the modules listed after it.
 | Module | Owns |
 | --- | --- |
 | `lib.rs` | The `Provider` and `RuntimeRegistry` traits, controls and the usage-limits read |
-| `execution` | Runtime and attachment generations, shared-host contract, Turn execution, idle loss and independent close |
+| `execution` | Runtime and attachment generations, shared-host contract, Turn execution, idle loss and independent close; the agent endpoint grant a launch carries |
 | `protocol` | `ProviderEvent` and the outcomes a provider reports |
 | `background_task` | Background task controls (Stop, output reads), their channel and the events adapters report |
 | `sign_in` | Running a provider's own sign-in in an instance's configuration directory |
@@ -534,6 +538,15 @@ its public entry and the modules listed after it.
 | `usage_history` | Token use from Claude Code transcripts under `projects` |
 | `attached_input` | Claude's content blocks for attachments |
 
+**`sphyrna-agent-endpoint`** (the agent endpoint; no Sessions)
+
+| Module | Owns |
+| --- | --- |
+| `lib.rs` | `AgentCallHandler`, the one place each request's credential and call go |
+| `listener` | `AgentEndpoint`: binding `127.0.0.1` on an OS-chosen port, serving, and closing with every open connection |
+| `request_checks` | `Host`, `Origin`, path, method and body-size refusals, the bearer credential and the `401` |
+| `mcp_protocol` | JSON-RPC: `initialize`, `ping`, `tools/list`, `tools/call`, notifications, and the tool definitions |
+
 **`sphyrna-acp`** (the Agent Client Protocol client; no agent's names)
 
 | Module | Owns |
@@ -594,6 +607,7 @@ values; the engine owns observation, commit and execution.
 
 | Module | Owns |
 | --- | --- |
+| `agent_endpoint` | Binding the agent endpoint as the engine starts, answering it through `Engine::agent_call`, closing it when Quit begins |
 | `main.rs` | Starting the engine, the Tauri commands the renderer calls, and quit with its stop limit |
 | `named_provider` | Creating a Codex or Claude provider from a provider profile |
 | `background_worker` | Running blocking command work; a failed worker returns the command's fixed text, never panic or cancellation text |
@@ -636,7 +650,7 @@ T3 Code has three separate mechanisms. Switching providers inside a session is d
 
 1. **Switch with handoff**: changing providers inside a session and handing context to the new provider is deferred. Model and option changes within the same provider are kept when supported.
 2. **Fork**: start a new session from a point in another on the same provider, with the ability to transfer the result back.
-3. **Delegated tasks**: an agent uses an app-provided tool to start a child session with a selected provider and model and receive its result. The tool transport, including whether it uses MCP, remains to be specified.
+3. **Delegated tasks**: an agent uses an app-provided tool to start a child session with a selected provider and model and receive its result. The tools come from the agent endpoint, one local MCP server for every provider (D-72, [agent endpoint](specs/session-delegation.md#agent-endpoint)).
 
 ## Open questions
 
