@@ -45,7 +45,7 @@ Child states:
 | failed | The provider reported an error; the failure reason is kept when given. |
 | stopped | Interrupted, cancelled or shut down, by the user or the provider. |
 | ended | The provider gives no outcome and the child can no longer be working (Antigravity, after its Turn settles). The outcome is unavailable. |
-| unknown | Observation ended without an outcome: the runtime died, the app restarted or quit, or a stale generation was fenced. The last observation is kept. |
+| unknown | Observation ended without an outcome: the runtime died, the app restarted or quit, a stale generation was fenced, or the parent Turn settled while a child not running in the background never reported its end. The last observation is kept. |
 
 Completed, failed, stopped, ended and unknown are terminal.
 
@@ -221,6 +221,46 @@ What the build (GEN-68) does where the rules above leave a choice:
   (`rawInput.Subagents`); each is its own child. Prefixed calls are matched as
   [open question 4](#open-questions) recommends, and only in a Turn that
   launched a child.
+- A Turn that settles leaves its children that the provider runs in the
+  background (Claude `run_in_background` or `is_backgrounded`) running; any
+  other child still running becomes unknown, since no provider reports a
+  foreground child's end after its Turn.
+- Progress and usage ticks are live only and never written; the rest of a
+  child is history. A late report of the same end fills a result or failure
+  the end left out and gives the final usage (Claude reports `task_updated`
+  before the `task_notification` that carries the summary and usage; Codex's
+  `wait` reports a result after the child's own Turn ended). A different end
+  changes nothing, and an unknown child is never reopened.
+- A child reference from an earlier Turn that starts running again without
+  new work names another child in the active Turn (Antigravity prefixes can
+  repeat across Turns). New work on it (`reopen`) still reopens it in place.
+- A child's Items need their own references: unreferenced text from a child
+  is refused, and a provider reference containing the separator U+001F is
+  refused. Names, roles, models and progress are one plain line; briefs,
+  results and failures keep line breaks. Control and hidden format characters
+  (bidirectional controls, zero-width marks) are removed from both.
+- A child's Request still open when its parent's Turn ends is refused at the
+  provider: Claude denies it, Codex declines it, so a child never waits on a
+  Request no one can answer. A child's malformed message or unsupported
+  request is refused and noted on the child; the parent's Turn goes on.
+- Claude Code: a frame naming a launch this runtime never saw reaches no
+  child and no Turn. A background child's stream that started in an earlier
+  Turn is skipped until its next message starts. `--forward-subagent-text`
+  shipped in 2.1.211, below the supported floor 2.1.311, so it needs no gate.
+- Codex: a child's own Turn starting is followed, so Stop interrupts it and
+  new work (`sendInput`, `resumeAgent`, `followupTask`) reopens a settled
+  child. A child's own collaboration calls are its activity. On the shared
+  host, a child thread closing ends only its link, and a child is linked to
+  one attachment for one parent Turn.
+- Antigravity: a failed launch claims no prefix, a child's call does not end
+  the parent's streaming message, and a launch carrying a child's prefix is
+  that child's child.
+- History (schema 14): child activity names its `subagent` Item in an indexed
+  column, saved Requests keep the child's id and name, and a Session's
+  children read across all its Turns in launch order as one paged
+  collection. Large briefs and results stay inline in the child's header:
+  writes happen only on real changes, and paging their text is left to the
+  detail view if it is ever needed.
 
 ## Presentation
 
