@@ -237,6 +237,32 @@ mod mac {
             .replace('"', "&quot;")
             .replace('\'', "&apos;")
     }
+    /// Refuse environment values the launcher could not set as given, before
+    /// anything launches, and any value that would replace the provider
+    /// directory checked at launch.
+    fn check_launch_values(
+        home_environment: Option<(&str, &Path)>,
+        values: &[(&str, &str)],
+    ) -> Result<(), String> {
+        for (key, value) in values {
+            if key.is_empty() || key.contains(['=', '\0']) {
+                return Err(format!(
+                    "Provider launch environment name {key:?} is not usable"
+                ));
+            }
+            if value.contains('\0') {
+                return Err(format!(
+                    "Provider launch environment value for {key} contains a NUL byte"
+                ));
+            }
+            if home_environment.is_some_and(|(home, _)| home == *key) {
+                return Err(format!(
+                    "Provider launch environment {key} would replace the provider directory"
+                ));
+            }
+        }
+        Ok(())
+    }
     fn launchctl(arguments: &[&str]) -> Result<(), String> {
         let mut child = Command::new("/bin/launchctl")
             .args(arguments)
@@ -430,7 +456,9 @@ mod mac {
         /// Like `spawn`, and also set each of `values` in the child's environment,
         /// after the inherited environment, so a value replaces an inherited one
         /// of the same name. A value is a string, unlike `home_environment`'s
-        /// checked directory (GEN-302: `OPENCODE_CONFIG_CONTENT`).
+        /// checked directory (GEN-302: `OPENCODE_CONFIG_CONTENT`), and may not
+        /// replace it. A name or value the launcher cannot set is refused
+        /// before launch.
         pub async fn spawn_with_environment(
             executable: &Path,
             workspace: &Path,
@@ -518,6 +546,7 @@ mod mac {
             values: &[(&str, &str)],
             mode: JobMode,
         ) -> Result<(Self, Input, Output), String> {
+            check_launch_values(home_environment, values)?;
             let path_environment = provider_path().await;
             let own = identity(std::process::id())
                 .ok_or("Provider runtime ownership is unavailable on this macOS version")?;
@@ -1203,6 +1232,59 @@ mod mac {
             // Cancel on the async worker without taking the ready Job from its JoinHandle.
             drop(cleanup);
             assert_cleanup_retried_off_worker(&registry).await;
+        }
+
+        #[tokio::test]
+        async fn an_unusable_launch_value_is_refused_before_launch() {
+            let workspace = tempfile::tempdir().unwrap();
+            let marker = workspace.path().join("started");
+            let home = workspace.path().canonicalize().unwrap();
+            let args = [
+                "-c",
+                "printf ran > \"$1\"",
+                "fixture",
+                marker.to_str().unwrap(),
+            ];
+            for (home_environment, values) in [
+                (None, &[("", "x")][..]),
+                (None, &[("A=B", "x")]),
+                (None, &[("A\0B", "x")]),
+                (None, &[("A", "x\0y")]),
+                // A value must not replace the provider directory checked at launch.
+                (
+                    Some(("PROVIDER_HOME", home.as_path())),
+                    &[("PROVIDER_HOME", "/tmp")],
+                ),
+            ] {
+                let launch = Job::spawn_with_environment(
+                    Path::new("/bin/sh"),
+                    workspace.path(),
+                    &args,
+                    None,
+                    home_environment,
+                    values,
+                )
+                .await;
+                let refusal = match launch {
+                    Err(error) => error,
+                    Ok((mut job, input, mut output)) => {
+                        use tokio::io::AsyncReadExt;
+                        drop(input);
+                        let _ = time::timeout(
+                            Duration::from_secs(5),
+                            output.read_to_end(&mut Vec::new()),
+                        )
+                        .await;
+                        job.cleanup_async().await.unwrap();
+                        panic!("{values:?} was launched");
+                    }
+                };
+                assert!(
+                    refusal.starts_with("Provider launch environment"),
+                    "{values:?}: {refusal}"
+                );
+                assert!(!marker.exists());
+            }
         }
     }
 }
