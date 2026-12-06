@@ -608,18 +608,21 @@ impl Engine {
             } else {
                 TurnStatus::Failed
             };
-            let reason = if stopped {
-                None
-            } else {
-                Some(format!(
-                    "The worktree could not be created: {}",
-                    error.unwrap_or_else(|| "Git did not finish.".into())
-                ))
-            };
+            // A plain sentence for the notice; Git's own words go behind its Details.
+            let reason = (!stopped).then(|| {
+                if error.is_none() {
+                    "The worktree could not be created: Git did not finish."
+                } else {
+                    "The worktree could not be created."
+                }
+            });
             turn.error = match (reason, left) {
                 (Some(reason), Some(left)) => Some(format!("{reason} {left}")),
-                (reason, left) => reason.or(left),
+                (reason, left) => reason.map(str::to_owned).or(left),
             };
+            turn.failure_detail = error
+                .filter(|_| !stopped)
+                .and_then(|error| git_detail(&error));
             turn.settled_at_ms = Some(timestamp);
             summary.latest_turn_status = turn.status;
             summary.last_activity_at_ms = timestamp;
@@ -1023,4 +1026,22 @@ impl State {
     pub(super) fn draft_checkout_folder(&self) -> Option<String> {
         self.draft.as_ref().map(|draft| draft.workspace.clone())
     }
+}
+
+/// Git's message as a Turn's failure detail: on one line and within the detail's size limit.
+fn git_detail(error: &str) -> Option<String> {
+    let line = error
+        .split(char::is_control)
+        .filter(|part| !part.trim().is_empty())
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut end = line
+        .len()
+        .min(sphyrna_provider::protocol::MAX_FAILURE_DETAIL_BYTES);
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    let detail = line[..end].trim_end();
+    (!detail.is_empty()).then(|| detail.to_owned())
 }

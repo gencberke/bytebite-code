@@ -98,7 +98,8 @@ export const worktreeNotCreated = defineFixture({
         kept={
           <TurnOutcomeNotice
             status="failed"
-            error="The worktree could not be created: fatal: could not create leading directories of '/Users/example/Library/Application Support/dev.sphyrna.desktop/worktrees/ledger-api/bytebite-1a2b3c4d-9f2e41c07b6d5a83/.git': Permission denied"
+            error="The worktree could not be created."
+            failureDetail="fatal: could not create leading directories of '/Users/example/Library/Application Support/dev.sphyrna.desktop/worktrees/ledger-api/bytebite-1a2b3c4d-9f2e41c07b6d5a83/.git': Permission denied"
             unsavedContent={false}
           />
         }

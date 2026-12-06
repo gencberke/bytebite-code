@@ -463,6 +463,26 @@ async fn a_failed_creation_fails_the_turn_and_the_next_send_makes_it_again() {
     );
     complete(&fixture, &engine, &session_id, follow).await;
     engine.shutdown().await;
+    // The failed Turn says it plainly and keeps Git's words for its Details.
+    let store = rusqlite::Connection::open(fixture.store.join("history.sqlite3")).unwrap();
+    let header: String = store
+        .query_row(
+            "SELECT header FROM paging_turns WHERE session_id=?1 ORDER BY position ASC LIMIT 1",
+            [&session_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let header: serde_json::Value = serde_json::from_str(&header).unwrap();
+    assert_eq!(header["status"], "failed", "{header}");
+    assert!(
+        header["error"]
+            .to_string()
+            .contains("The worktree could not be created."),
+        "{header}"
+    );
+    let detail = header["failureDetail"].as_str().unwrap_or_default();
+    assert!(detail.contains("fatal"), "{header}");
+    assert!(!header["error"].to_string().contains("fatal"), "{header}");
 }
 
 #[tokio::test]
