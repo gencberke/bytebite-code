@@ -422,6 +422,30 @@ mod mac {
                 arguments,
                 registry,
                 home_environment,
+                &[],
+                JobMode::Protocol,
+            )
+            .await
+        }
+        /// Like `spawn`, and also set each of `values` in the child's environment,
+        /// after the inherited environment, so a value replaces an inherited one
+        /// of the same name. A value is a string, unlike `home_environment`'s
+        /// checked directory (GEN-302: `OPENCODE_CONFIG_CONTENT`).
+        pub async fn spawn_with_environment(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
+            values: &[(&str, &str)],
+        ) -> Result<(Self, Input, Output), String> {
+            Self::spawn_mode(
+                executable,
+                workspace,
+                arguments,
+                registry,
+                home_environment,
+                values,
                 JobMode::Protocol,
             )
             .await
@@ -440,6 +464,7 @@ mod mac {
                 arguments,
                 registry,
                 home_environment,
+                &[],
                 JobMode::Probe,
             )
             .await
@@ -459,6 +484,7 @@ mod mac {
                 arguments,
                 Some(registry),
                 home_environment,
+                &[],
                 JobMode::Request,
             )
             .await
@@ -477,6 +503,7 @@ mod mac {
                 arguments,
                 Some(registry),
                 None,
+                &[],
                 JobMode::Installer,
             )
             .await
@@ -488,6 +515,7 @@ mod mac {
             arguments: &[&str],
             registry: Option<Arc<dyn RuntimeRegistry>>,
             home_environment: Option<(&str, &Path)>,
+            values: &[(&str, &str)],
             mode: JobMode,
         ) -> Result<(Self, Input, Output), String> {
             let path_environment = provider_path().await;
@@ -642,6 +670,9 @@ mod mac {
                     return Err("The configured provider directory is missing or has changed. Restore it and retry.".into());
                 }
                 environment.insert(key.into(), home.as_os_str().to_owned());
+            }
+            for (key, value) in values {
+                environment.insert((*key).into(), (*value).into());
             }
             let bootstrap = Bootstrap {
                 executable: executable.as_os_str().as_bytes().to_vec(),
@@ -1195,6 +1226,16 @@ mod unsupported {
             _: &[&str],
             _: Option<Arc<dyn RuntimeRegistry>>,
             _: Option<(&str, &Path)>,
+        ) -> Result<(Self, Input, Output), String> {
+            Err("Provider runtime ownership is currently supported only on macOS".into())
+        }
+        pub async fn spawn_with_environment(
+            _: &Path,
+            _: &Path,
+            _: &[&str],
+            _: Option<Arc<dyn RuntimeRegistry>>,
+            _: Option<(&str, &Path)>,
+            _: &[(&str, &str)],
         ) -> Result<(Self, Input, Output), String> {
             Err("Provider runtime ownership is currently supported only on macOS".into())
         }

@@ -2,12 +2,14 @@
 //! stdio with an agent the app owns as a child process. It knows the protocol
 //! and no agent's names, so every ACP adapter can sit on it.
 
+mod cancel_request;
 mod connection;
 mod elicitation;
 mod permission;
 mod session;
 mod session_update;
 
+pub use cancel_request::withdrawn_request;
 pub use connection::{CallFailure, Connection, Incoming, RpcError};
 pub use elicitation::{
     FormChoice, FormElicitation, FormField, FormFieldKind, elicitation_accepted,

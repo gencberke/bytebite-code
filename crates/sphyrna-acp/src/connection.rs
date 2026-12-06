@@ -82,7 +82,28 @@ impl Connection {
     ) -> Result<Self, String> {
         let (job, input, output) =
             Job::spawn(executable, workspace, arguments, registry, home_environment).await?;
-        Ok(Self {
+        Ok(Self::attached(agent, job, input, output))
+    }
+
+    /// Like `spawn`, and also set each of `values` in the agent's environment,
+    /// replacing an inherited value of the same name. OpenCode takes its launch
+    /// configuration this way (GEN-302).
+    pub async fn spawn_with_environment(
+        agent: &str,
+        executable: &Path,
+        workspace: &Path,
+        arguments: &[&str],
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+        values: &[(&str, &str)],
+    ) -> Result<Self, String> {
+        let (job, input, output) =
+            Job::spawn_with_environment(executable, workspace, arguments, registry, None, values)
+                .await?;
+        Ok(Self::attached(agent, job, input, output))
+    }
+
+    fn attached(agent: &str, job: Job, input: Input, output: sphyrna_runtime::Output) -> Self {
+        Self {
             agent: agent.into(),
             job,
             input: Some(input),
@@ -90,7 +111,7 @@ impl Connection {
             next_request: 1,
             transport_failed: false,
             stdout_closed: false,
-        })
+        }
     }
 
     pub fn agent(&self) -> &str {
@@ -213,7 +234,7 @@ impl Connection {
         }
     }
 
-    fn refusal(&self, method: &str, error: RpcError) -> String {
+    pub(crate) fn refusal(&self, method: &str, error: RpcError) -> String {
         let detail = error.data.as_str().map(str::trim).unwrap_or("");
         match (error.message.trim(), detail) {
             ("", "") => format!("{} refused {method} (code {})", self.agent, error.code),
