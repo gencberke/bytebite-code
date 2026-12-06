@@ -175,7 +175,13 @@ impl TaskFrames {
                 frame["parent_tool_use_id"].is_null() && frame["event"]["type"] == "message_start"
             }
             Some("assistant" | "user") => frame["parent_tool_use_id"].is_null(),
-            Some("control_request") => true,
+            // A child's request names its launch or its task; only the agent's own wakes it.
+            Some("control_request") => {
+                frame["parent_tool_use_id"].is_null()
+                    && frame["request"]["agent_id"]
+                        .as_str()
+                        .is_none_or(str::is_empty)
+            }
             Some("result") if crate::prompt_result::task_notification(frame) => {
                 if frame["num_turns"].as_u64().unwrap_or_default() == 0 {
                     self.wake_task = None;
@@ -217,4 +223,44 @@ fn describe(frame: &Value, active: bool) -> Option<DescribedTask> {
         kind,
         output_while_running: true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Gemini round 3: a still-running child's request is not the wake of a child that ended.
+    #[test]
+    fn a_childs_request_is_not_another_childs_wake() {
+        let mut tasks = TaskFrames {
+            conversation: Some("conversation".into()),
+            wake_task: Some("task-a".into()),
+            ..TaskFrames::default()
+        };
+        let request = |extra: Value| {
+            let mut frame = json!({"type":"control_request","session_id":"conversation",
+                "request_id":"r","request":{"subtype":"can_use_tool","tool_name":"Bash"}});
+            for (key, value) in extra.as_object().into_iter().flatten() {
+                if key == "agent_id" {
+                    frame["request"][key] = value.clone();
+                } else {
+                    frame[key] = value.clone();
+                }
+            }
+            frame
+        };
+        assert_eq!(
+            tasks.take_wake(&request(json!({"parent_tool_use_id":"agent-b"}))),
+            None
+        );
+        assert_eq!(
+            tasks.take_wake(&request(json!({"agent_id":"task-b"}))),
+            None
+        );
+        assert_eq!(
+            tasks.take_wake(&request(json!({}))).as_deref(),
+            Some("task-a"),
+            "the agent's own request starts the wake"
+        );
+    }
 }

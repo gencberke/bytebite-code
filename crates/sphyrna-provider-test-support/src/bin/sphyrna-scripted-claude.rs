@@ -12,8 +12,9 @@
 //! `tool-error`, `interrupt-no-terminal`, `descendant`, `bad-auth`, and
 //! `catalog-failure`, `interleaved-streams`, `invalid-stream-order`,
 //! `early-permission`, `orphan-tool-result`, `child-plan` (a child proposes a
-//! plan before its sibling reports), and `child-malformed` (a child's reply
-//! arrives without content). Failure and interruption
+//! plan before its sibling reports), `child-malformed` (a child's reply
+//! arrives without content), and `child-requests` (a child's requests name
+//! only its task). Failure and interruption
 //! frames are synthetic fixtures. Result correlation: `result-only` answers
 //! with a result alone, `foreign-results` precedes this prompt's result with a
 //! task notification's and another prompt's, `foreign-session` reports another
@@ -101,6 +102,7 @@ enum Scenario {
     /// GEN-68: two `Agent` children, one backgrounded, with interleaved child streams, a
     /// child tool call and a child permission request; the backgrounded child ends after the Turn.
     Subagents,
+    ChildRequests,
 }
 
 impl Scenario {
@@ -153,6 +155,7 @@ impl Scenario {
             Ok("foreign-session") => Ok(Self::ForeignSession),
             Ok("stop-success") => Ok(Self::StopSuccess),
             Ok("subagents") => Ok(Self::Subagents),
+            Ok("child-requests") => Ok(Self::ChildRequests),
             _ => Err("set a supported SPHYRNA_CLAUDE_SCENARIO".into()),
         }
     }
@@ -712,6 +715,13 @@ impl Peer {
             self.finish_wake()?;
             self.finished = false;
         }
+        if self.scenario == Scenario::Subagents
+            && self.subagent_b_live
+            && self.directory.join("child-before-init").exists()
+        {
+            // The background child reports before the next Turn's own `init`.
+            self.child_frame("agent-b", json!({"type":"assistant","uuid":"early-b","message":{"id":"early-b-message","role":"assistant","model":self.options.model,"content":[{"type":"text","text":"B before init."}]}}))?;
+        }
         self.init()?;
         if self.directory.join("emit-stderr").exists() {
             if self.scenario == Scenario::MissingTerminal {
@@ -774,6 +784,10 @@ impl Peer {
                 finish_text(&self.session, &self.options.model)?;
                 self.finished = true;
             }
+            return Ok(true);
+        }
+        if self.scenario == Scenario::ChildRequests {
+            self.child_requests_turn()?;
             return Ok(true);
         }
         if self.scenario == Scenario::Subagents {
@@ -1194,7 +1208,9 @@ impl Peer {
                 finish_text(&self.session, &self.options.model)?;
                 self.finished = true;
             }
-            Scenario::Subagents => unreachable!("answered before this match"),
+            Scenario::Subagents | Scenario::ChildRequests => {
+                unreachable!("answered before this match")
+            }
             Scenario::InitializeError | Scenario::ModeMismatch => {
                 return Err("unexpected user after failed initialize".into());
             }
@@ -1224,6 +1240,9 @@ impl Peer {
         }
         if self.scenario == Scenario::Subagents {
             return self.answer_subagent(response);
+        }
+        if self.scenario == Scenario::ChildRequests {
+            return append_journal(&self.directory.join("child-responses.jsonl"), response);
         }
         if response["request_id"] != REQUEST {
             return Ok(());
@@ -1487,6 +1506,10 @@ impl Peer {
                     }
                     Some("interrupt") if self.active && !self.finished && !self.stopping => {
                         self.stopping = true;
+                        if self.scenario == Scenario::ChildRequests {
+                            // The child asks again while its parent stops.
+                            self.child_elicitation("late-elicitation")?;
+                        }
                         if self.scenario == Scenario::StopSuccess {
                             // The turn finished just as the interrupt arrived.
                             let mut frame = json!({"type":"result","subtype":"success",
@@ -1595,6 +1618,41 @@ impl Peer {
         self.child_frame("agent-b", json!({"type":"stream_event","uuid":"cross-block","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}))?;
         self.subagent_b_live = true;
         Ok(())
+    }
+
+    /// A child's requests that name it only by its task (`agent_id`): a refused plan change, a
+    /// malformed permission request and an MCP request, which waits.
+    fn child_requests_turn(&mut self) -> Result<(), String> {
+        send(
+            json!({"type":"assistant","uuid":MESSAGE,"session_id":self.session,"parent_tool_use_id":null,
+            "message":{"id":"launch-message","role":"assistant","model":self.options.model,"content":[
+                {"type":"tool_use","id":"agent-a","name":"Agent","input":{"description":"Ping","prompt":"Plan the reader fix."}},
+            ]}}),
+        )?;
+        self.task("task_started", json!({"task_id":"task-a","tool_use_id":"agent-a","task_type":"local_agent","description":"Ping"}))?;
+        send(
+            json!({"type":"control_request","session_id":self.session,"request_id":"child-plan","request":{
+            "subtype":"can_use_tool","tool_name":"ExitPlanMode","tool_use_id":"plan-tool","agent_id":"task-a",
+            "input":{"plan":"Child plan"},"permission_suggestions":[]}}),
+        )?;
+        send(
+            json!({"type":"control_request","session_id":self.session,"request_id":"child-malformed","request":{
+            "subtype":"can_use_tool","tool_name":"Bash","agent_id":"task-a","input":{"command":"ls"},
+            "permission_suggestions":[]}}),
+        )?;
+        self.child_elicitation("child-elicitation")
+    }
+
+    fn child_elicitation(&self, id: &str) -> Result<(), String> {
+        send(
+            json!({"type":"control_request","session_id":self.session,"request_id":id,"request":{
+            "subtype":"elicitation","mcp_server_name":"calendar-tools","agent_id":"task-a",
+            "display_name":"Calendar","message":"Allow Claude to use Calendar?",
+            "requested_schema":{"type":"object","required":["approval","persist"],
+            "properties":{"approval":{"type":"string","oneOf":[
+            {"const":"allow_once","title":"Allow once"}, {"const":"always_allow","title":"Always allow"}]},
+            "persist":{"type":"boolean","default":true}}}}}),
+        )
     }
 
     /// The next Turn: the background child reports while it runs, and ends.

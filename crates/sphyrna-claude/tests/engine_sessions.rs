@@ -2562,6 +2562,125 @@ async fn stop_denies_a_childs_open_request() {
     engine.shutdown().await;
 }
 
+/// Gemini round 3, 1.2: a background child of Turn 1 that reports after Turn 2's prompt and
+/// before Turn 2's `init` is that child's work, never a failure of Turn 2.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_background_childs_frame_before_the_next_turns_init_is_its_own() {
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("scenario"), "subagents").unwrap();
+    fs::write(fixture.control.join("child-before-init"), "").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session_id = start(&engine);
+    let control = || engine.read_session_control(&session_id).unwrap();
+    wait(|| control().pending_requests.len() == 1).await;
+    let request = control().pending_requests[0].clone();
+    let answer = engine.dispatch(Command::AnswerRequest {
+        command_id: "allow-child".into(),
+        session_id: session_id.clone(),
+        request_id: request.id.clone(),
+        option_id: "allow".into(),
+    });
+    assert!(answer.accepted, "{answer:?}");
+    wait_turn(&engine, &session_id, 1).await;
+    follow(&engine, &session_id, "next");
+    wait_turn(&engine, &session_id, 2).await;
+    let detail = engine.detail(&session_id).unwrap().session;
+    assert_eq!(
+        detail.turns[1].status,
+        TurnStatus::Completed,
+        "{:?}",
+        detail.turns[1]
+    );
+    let pong = detail
+        .items
+        .iter()
+        .find(|item| {
+            item.subagent
+                .as_ref()
+                .is_some_and(|child| child.title == "Pong")
+        })
+        .map(|item| item.id.clone())
+        .unwrap();
+    assert!(
+        detail.items.iter().any(|item| item.text == "B before init."
+            && item.child_item_id.as_deref() == Some(pong.as_str())),
+        "the early frame is the background child's"
+    );
+    engine.shutdown().await;
+}
+
+/// Gemini round 3, 1.1: a child's requests that name it only by its task are its own. A refused
+/// plan change is the child's plan, a malformed request is declined with a notice on the child
+/// and never fails the parent, an MCP request is the child's Request, and Stop declines it and
+/// one the child sends while its parent stops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_childs_requests_by_task_are_its_own_and_stop_declines_them() {
+    let fixture = Fixture::new();
+    fs::write(fixture.control.join("scenario"), "child-requests").unwrap();
+    let engine = fixture.open("claude");
+    ready(&engine, &fixture.workspace).await;
+    let session_id = start(&engine);
+    let control = || engine.read_session_control(&session_id).unwrap();
+    wait(|| control().pending_requests.len() == 1).await;
+    let items = || engine.detail(&session_id).unwrap().session.items;
+    let ping = items()
+        .into_iter()
+        .find(|item| {
+            item.subagent
+                .as_ref()
+                .is_some_and(|child| child.title == "Ping")
+        })
+        .map(|item| item.id)
+        .unwrap();
+    assert_eq!(
+        control().pending_requests[0].child_item_id.as_deref(),
+        Some(ping.as_str())
+    );
+    assert_eq!(control().latest_turn.unwrap().status, TurnStatus::Working);
+    let child_item = |kind: ItemKind| {
+        items()
+            .into_iter()
+            .find(|item| item.kind == kind && item.child_item_id.as_deref() == Some(ping.as_str()))
+    };
+    assert_eq!(
+        child_item(ItemKind::Plan).map(|item| item.text).as_deref(),
+        Some("Child plan")
+    );
+    assert!(
+        child_item(ItemKind::Notice).is_some(),
+        "the malformed request is noted on the child"
+    );
+    let responses = || -> Vec<serde_json::Value> {
+        fs::read_to_string(fixture.control.join("child-responses.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    };
+    let answered = |id: &str| {
+        responses()
+            .into_iter()
+            .find(|response| response["request_id"] == id)
+            .map(|response| response["response"].clone())
+    };
+    wait(|| answered("child-malformed").is_some()).await;
+    assert_eq!(answered("child-malformed").unwrap()["behavior"], "deny");
+    fs::write(fixture.control.join("terminal"), "").unwrap();
+    let receipt = engine.dispatch(Command::Interrupt {
+        command_id: "stop-child-requests".into(),
+        session_id: session_id.clone(),
+        turn_id: control().latest_turn.unwrap().id,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    wait(|| !control().latest_turn.unwrap().status.is_active()).await;
+    let decline = serde_json::json!({"action":"decline"});
+    wait(|| answered("late-elicitation").is_some()).await;
+    assert_eq!(answered("child-elicitation"), Some(decline.clone()));
+    assert_eq!(answered("late-elicitation"), Some(decline));
+    engine.shutdown().await;
+}
+
 fn invocations(control: &Path) -> String {
     fs::read_to_string(control.join("invocations")).unwrap_or_default()
 }

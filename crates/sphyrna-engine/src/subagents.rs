@@ -112,7 +112,10 @@ fn attributed(child: &str, event: ProviderEvent) -> Option<ProviderEvent> {
         ProviderEvent::ItemDelta { reference, .. }
         | ProviderEvent::OutputDelta { reference, .. }
         | ProviderEvent::ItemUpdated { reference, .. } => Some(reference),
-        ProviderEvent::Approval { item_reference, .. } => Some(item_reference),
+        // An MCP request has no Item of its own, so no reference to rename.
+        ProviderEvent::Approval { item_reference, .. } if !item_reference.is_empty() => {
+            Some(item_reference)
+        }
         _ => None,
     };
     if item_reference.is_some_and(|reference| !accepted_reference(reference)) {
@@ -162,7 +165,11 @@ fn attributed(child: &str, event: ProviderEvent) -> Option<ProviderEvent> {
             options,
         } => ProviderEvent::Approval {
             reference,
-            item_reference: activity_reference(child, &item_reference),
+            item_reference: if item_reference.is_empty() {
+                item_reference
+            } else {
+                activity_reference(child, &item_reference)
+            },
             title,
             subject,
             is_command,

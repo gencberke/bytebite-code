@@ -1374,23 +1374,35 @@ async fn read_turn(
                         retain_runtime: verified,
                     }));
                 }
+                let native = &frame["request"];
+                let is_elicitation =
+                    kind == "control_request" && native["subtype"] == mcp_approval::SUBTYPE;
+                // A child's frame names its launching call; a child's request may instead name
+                // the child's task in `agent_id` (GEN-68).
+                let child = rt.subagents.child_of(&frame).or_else(|| {
+                    (kind == "control_request")
+                        .then(|| rt.subagents.request_owner(native))
+                        .flatten()
+                });
                 if stopping {
-                    // A background child keeps running past Stop; its request is denied, not
+                    // A background child keeps running past Stop; its request is declined, not
                     // left waiting.
                     if kind == "control_request"
-                        && frame["request"]["subtype"] == "can_use_tool"
-                        && (rt.subagents.child_of(&frame).is_some()
-                            || rt.subagents.request_owner(&frame["request"]).is_some())
+                        && (native["subtype"] == "can_use_tool" || is_elicitation)
+                        && child.is_some()
                         && let Some(id) = frame["request_id"].as_str()
                     {
-                        let _ = rt.write(&request::response(id, child_denial())).await;
+                        let answer = if is_elicitation {
+                            json!({"action":"decline"})
+                        } else {
+                            child_denial()
+                        };
+                        let _ = rt.write(&request::response(id, answer)).await;
                         continue;
                     }
                     // A child's own work goes on through Stop's grace period; anything else of
                     // the Turn being stopped is not shown (Gemini round 2, 2.5).
-                    if !(matches!(kind, "assistant" | "user" | "stream_event")
-                        && rt.subagents.child_of(&frame).is_some())
-                    {
+                    if !(matches!(kind, "assistant" | "user" | "stream_event") && child.is_some()) {
                         continue;
                     }
                 }
@@ -1495,10 +1507,9 @@ async fn read_turn(
                     rt.refuse_idle_request(&frame).await?;
                     continue;
                 }
-                let native = &frame["request"];
-                let is_elicitation =
-                    kind == "control_request" && native["subtype"] == mcp_approval::SUBTYPE;
-                if !verified && !is_elicitation {
+                // A child's frame may come before this Turn's own `init`: a background child of
+                // an earlier Turn keeps working while the next prompt is read (GEN-68).
+                if !verified && !is_elicitation && child.is_none() {
                     if matches!(
                         kind,
                         "assistant" | "user" | "stream_event" | "control_request"
@@ -1510,7 +1521,6 @@ async fn read_turn(
                     }
                     continue;
                 }
-                let child = rt.subagents.child_of(&frame);
                 // A frame naming a launching call this runtime does not know is a child's
                 // work the parent cannot attribute: it never joins the parent's reply.
                 if child.is_none()
@@ -1590,20 +1600,7 @@ async fn read_turn(
                                 break 'request;
                             }
                             let (p, event) = request::normalize(&id, native)?;
-                            // A request on a child's frame is already that child's; otherwise its
-                            // `agent_id` may name the child it belongs to.
-                            let event = match child
-                                .is_none()
-                                .then(|| rt.subagents.request_owner(native))
-                                .flatten()
-                            {
-                                Some(owner) => ProviderEvent::Child {
-                                    child: owner,
-                                    event: Box::new(event),
-                                },
-                                None => event,
-                            };
-                            if child.is_some() || matches!(event, ProviderEvent::Child { .. }) {
+                            if child.is_some() {
                                 child_requests.insert(id.clone());
                             }
                             if let Some(tool_id) = p.tool_id() {
@@ -1825,10 +1822,30 @@ async fn read_turn(
                     Ok(())
                 }
                 .await;
-                if let Err(error) = handled
-                    && child.is_none()
-                {
-                    return Err(error);
+                if let Err(error) = handled {
+                    if child.is_none() {
+                        return Err(error);
+                    }
+                    // A child's request this Turn could not read is declined, so the child never
+                    // waits on it, and the child says why (provider-subagents.md, failure modes).
+                    if kind == "control_request"
+                        && let Some(id) = frame["request_id"].as_str().filter(|id| !id.is_empty())
+                        && !pending.contains_key(id)
+                    {
+                        let answer = if is_elicitation {
+                            json!({"action":"decline"})
+                        } else {
+                            json!({"behavior":"deny","message":"Sphyrna could not read this request."})
+                        };
+                        let _ = rt.write(&request::response(id, answer)).await;
+                        let _ = child_events.send(ProviderEvent::ItemUpdated {
+                            completed: true,
+                            reference: format!("declined-request:{id}"),
+                            item_kind: ItemKind::Notice,
+                            text: format!("Request declined. {error}"),
+                            work: None,
+                        });
+                    }
                 }
                 if let Some(child) = child {
                     while let Ok(event) = child_reader.try_recv() {
