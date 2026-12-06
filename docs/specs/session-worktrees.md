@@ -60,7 +60,8 @@ administration (see Differences).
   worktree's path and folder name, the titles of other Sessions (archived ones
   included) bound to the same worktree, and, when no other Session uses it, the
   number of changed tracked files and untracked files Git reports there and
-  whether the worktree is locked or its folder is missing.
+  whether the worktree is locked or its folder is missing. A missing folder
+  Git still registers keeps its branch and lock in the preview.
 
 ## States and transitions
 
@@ -72,10 +73,13 @@ administration (see Differences).
 | Draft, `newWorktree` | Picked | The headline shows the base. A branch picked earlier for the current checkout is forgotten: the current checkout keeps its branch. |
 | Draft, `checkout` or `existingWorktree` | First Send | As today: the Session is created in that workspace. An existing worktree is checked first: still registered in the same repository, folder present and not a link. Otherwise the first message is refused with the reason and the draft stays. The binding is saved `ready`, `reused`, with the Session. |
 | Draft, `newWorktree` | First Send | Check that the base still names a commit. Accept the Session, its first Turn and message durably with the binding `provisioning`, `created`, holding the reserved branch and folder, before Git runs. The Turn shows "Creating worktree". |
+| Provisioning or `notCreated` | Queue a message | Refused: "Wait until the worktree is created to queue a message". A message queued then could not start if creation failed or stopped. Send works again once the Turn has settled. |
 | Provisioning | Git creates the branch at the base commit and adds the worktree at the reserved folder | Verify the folder is a registered worktree of the repository with the reserved branch checked out at the base commit. Save the binding `ready` before the provider is dispatched. The provider runtime starts in the Session workspace. |
 | Provisioning | Git refuses or fails | Remove only what this launch created, with Git, never by deleting a folder directly: the reserved folder when it is a registered worktree on the reserved branch at the base commit (forced `git worktree remove`), then the reserved branch when it still points at the base commit and no worktree has it checked out. The Turn fails with "The worktree could not be created." and Git's message as its failure detail, behind Details. The binding becomes `notCreated`; history and the message stay. See Open questions 2 for the next Send. |
 | Provisioning | Stop | No provider Turn starts. A running `git worktree add` is asked to stop (SIGTERM to its process group), never killed. Once Git exits, clean up as on failure. The Turn settles as stopped. |
-| Provisioning | The app stops before the binding is `ready` | Startup recovery interrupts the Turn as for any active Turn. See Open questions 4 for the worktree left behind. |
+| Provisioning | Git runs for 10 minutes | Asked to stop as on Stop, then handled as a failure whose detail says Git did not finish in 10 minutes. |
+| Provisioning | The app quits | Git is asked to stop as on Stop, and quitting waits for it to exit (at most its grace period) so it writes nothing after the app is gone. The Turn is interrupted as for any active Turn. |
+| Provisioning | The app stops before the binding is `ready` | Startup recovery interrupts the Turn as for any active Turn. See Open questions 4 for the worktree left behind. Until that cleanup ends, a message to the Session is refused with "This Session is still working or cleaning up"; afterwards it makes a new worktree. |
 | Ready | Send, queue head, restart, reopen | Before each start, the follow-up admission check every Session has applies: the Session workspace is still present and is the same folder. If not, refuse to start with "The Session workspace no longer exists or has changed: <path>". History stays readable. Work never moves to the Project folder. Git registration is checked at removal, not on each Send. |
 | Ready | Branch switch in the Session | As [branch switching](branch-switching.md), keyed by the worktree's root. The binding keeps its path; the Session shows the new branch. |
 | Session with a binding, no active Turn or runtime | Delete | Show the deletion preview. Cancel changes nothing. |
@@ -85,6 +89,7 @@ administration (see Differences).
 | Removing | Recheck passes | Run forced `git worktree remove -- <path>` (once forced, so a locked worktree is refused) with untracked files counted regardless of `status.showUntrackedFiles`. Report removal. |
 | Removing | Recheck fails or Git refuses | The worktree stays. Report "Could not remove <folder name>." with the reason. The Session is already deleted. |
 | Removing | The folder is already missing and Git still registers it | Prune the registration (`git worktree prune`) and report removal. |
+| Preview, folder present but not the registered worktree (unregistered, or replaced by a link or another folder) | Delete | No removal is offered; the dialog is the plain one. |
 
 The recheck at removal requires: the path is a registered linked worktree of
 the recorded repository (never the main checkout), the folder is not a link,
@@ -167,8 +172,10 @@ keeps it.
   branches.
 - Open Session: the Session details' Workspace row shows the worktree mark, its
   folder name and its branch for a bound Session; the plain folder and branch
-  otherwise. A ready worktree whose checkout cannot be read shows "Worktree
-  folder is unavailable", with its path as the row's title.
+  otherwise. Without a checkout to read the row says why, with the path as its
+  title: "Creating worktree…" while it is made, "Worktree not created" after a
+  failed or stopped creation, "Worktree folder is unavailable" for a ready
+  worktree whose checkout cannot be read; never "No Git".
 - The first Turn of a new worktree shows "Creating worktree" until the provider
   starts, and Stop is available.
 - Delete dialog: as today, plus, for a Session with a binding, the checkbox
