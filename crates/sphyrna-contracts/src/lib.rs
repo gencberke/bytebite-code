@@ -568,6 +568,12 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub child_requests: Option<Vec<ChildRequests>>,
+    /// A request to archive this Session once its delegated tasks end, or
+    /// how the latest one ended without an archive (GEN-69). Live only,
+    /// never saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub archive_wait: Option<Box<ArchiveWait>>,
 }
 
 /// The open Requests of one delegated child, as its parent shows them
@@ -647,6 +653,7 @@ impl Session {
             created_by_session_id: None,
             delegated_by: None,
             child_requests: None,
+            archive_wait: None,
             latest_turn_status: turn.status,
             latest_turn_preview: None,
             latest_model_selection: turn.model_selection.clone(),
@@ -1174,6 +1181,13 @@ pub enum Command {
         session_id: String,
         tasks: ArchiveDelegatedTasks,
     },
+    /// Drop a request to archive the Session once its delegated tasks end
+    /// (GEN-69); the Session stays and their results are delivered as usual.
+    /// Without such a request it changes nothing.
+    CancelArchiveWait {
+        command_id: String,
+        session_id: String,
+    },
     /// Return an archived Session to active lists and restart its inactivity period.
     RestoreSession {
         command_id: String,
@@ -1332,6 +1346,7 @@ impl Command {
             | Self::ChooseDraftWorkspace { command_id, .. }
             | Self::ArchiveSession { command_id, .. }
             | Self::ArchiveWithDelegatedTasks { command_id, .. }
+            | Self::CancelArchiveWait { command_id, .. }
             | Self::RestoreSession { command_id, .. }
             | Self::SetInactivityArchive { command_id, .. }
             | Self::PromoteFolder { command_id, .. }
@@ -1383,6 +1398,7 @@ impl Command {
             | Self::DeleteSession { session_id, .. }
             | Self::ArchiveSession { session_id, .. }
             | Self::ArchiveWithDelegatedTasks { session_id, .. }
+            | Self::CancelArchiveWait { session_id, .. }
             | Self::RestoreSession { session_id, .. } => Some(session_id),
             Self::ConfigureWorkModes { session_id, .. }
             | Self::SelectSession { session_id, .. } => session_id.as_deref(),
@@ -1428,6 +1444,11 @@ pub struct CommandReceipt {
     pub session_id: Option<String>,
     pub turn_id: Option<String>,
     pub error: Option<String>,
+    /// A refused archive's blocker, typed where the refusal offers a way
+    /// past it (GEN-69); `error` words it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub archive_blocker: Option<ArchiveBlocker>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -1905,6 +1926,10 @@ pub fn typescript() -> String {
         ArchiveReason::decl(&config),
         SessionArchive::decl(&config),
         ArchiveDelegatedTasks::decl(&config),
+        RunningDelegatedTask::decl(&config),
+        ArchiveBlocker::decl(&config),
+        ArchiveWaitState::decl(&config),
+        ArchiveWait::decl(&config),
         TurnLimit::decl(&config),
         LimitContinuation::decl(&config),
         SessionLimit::decl(&config),

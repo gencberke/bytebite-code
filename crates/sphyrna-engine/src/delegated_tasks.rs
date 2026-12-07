@@ -21,7 +21,8 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 use sphyrna_contracts::agent_calls::{AgentIsolation, AgentTaskRole};
 use sphyrna_contracts::{
-    EntityUpdate, InteractionMode, Item, QueuedMessage, SubagentState, TurnStatus,
+    EntityUpdate, InteractionMode, Item, QueuedMessage, RunningDelegatedTask, SubagentState,
+    TurnStatus,
 };
 use std::collections::HashMap;
 
@@ -300,12 +301,12 @@ pub(super) fn running_in_tree(state: &State, root: &str) -> Result<u32, String> 
         .map_err(|error| error.to_string())
 }
 
-/// The titles of the tasks a Session delegated that still run, oldest
-/// first, read without their records.
-pub(super) fn running_titles(
+/// The tasks a Session delegated that still run, oldest first, as a refused
+/// archive names them, read without their whole records.
+pub(super) fn running_of_parent_named(
     state: &State,
     parent_session_id: &str,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<RunningDelegatedTask>, String> {
     if !state.running_tasks.of_parent(parent_session_id) {
         return Ok(vec![]);
     }
@@ -316,14 +317,23 @@ pub(super) fn running_titles(
         .connection;
     let mut statement = connection
         .prepare(
-            "SELECT json_extract(record,'$.title') FROM delegated_tasks
+            "SELECT id, json_extract(record,'$.title'), json_extract(record,'$.provider'),
+               json_extract(record,'$.startedAtMs')
+             FROM delegated_tasks
              WHERE parent_session_id=?1 AND state='running' ORDER BY rowid",
         )
         .map_err(|error| error.to_string())?;
     statement
-        .query_map([parent_session_id], |row| row.get::<_, String>(0))
+        .query_map([parent_session_id], |row| {
+            Ok(RunningDelegatedTask {
+                task_id: row.get(0)?,
+                title: row.get(1)?,
+                provider: row.get(2)?,
+                started_at_ms: row.get(3)?,
+            })
+        })
         .map_err(|error| error.to_string())?
-        .map(|title| title.map_err(|error| error.to_string()))
+        .map(|task| task.map_err(|error| error.to_string()))
         .collect()
 }
 

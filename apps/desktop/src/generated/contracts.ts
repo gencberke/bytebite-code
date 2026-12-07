@@ -433,19 +433,41 @@ skills?: Array<SkillSelection>, } | { "kind": "steerQueuedMessage", commandId: s
 /**
  * Also remove the Session's linked worktree, when no other Session uses it.
  */
-removeWorktree: boolean, } | { "kind": "chooseDraftWorkspace", commandId: string, choice: WorkspaceChoice, expectedDraftRevision: string, } | { "kind": "archiveSession", commandId: string, sessionId: string, } | { "kind": "archiveWithDelegatedTasks", commandId: string, sessionId: string, tasks: ArchiveDelegatedTasks, } | { "kind": "restoreSession", commandId: string, sessionId: string, } | { "kind": "setInactivityArchive", commandId: string, days: number | null, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "answerQuestion", commandId: string, sessionId: string, requestId: string, answers: Array<QuestionAnswer>, } | { "kind": "queueMessage", commandId: string, sessionId: string, text: string, modelSelection: ModelSelection, } | { "kind": "removeQueuedMessage", commandId: string, sessionId: string, messageId: string, } | { "kind": "editQueuedMessage", commandId: string, sessionId: string, messageId: string, text: string, attachmentIds: Array<string>, 
+removeWorktree: boolean, } | { "kind": "chooseDraftWorkspace", commandId: string, choice: WorkspaceChoice, expectedDraftRevision: string, } | { "kind": "archiveSession", commandId: string, sessionId: string, } | { "kind": "archiveWithDelegatedTasks", commandId: string, sessionId: string, tasks: ArchiveDelegatedTasks, } | { "kind": "cancelArchiveWait", commandId: string, sessionId: string, } | { "kind": "restoreSession", commandId: string, sessionId: string, } | { "kind": "setInactivityArchive", commandId: string, days: number | null, } | { "kind": "promoteFolder", commandId: string, folder: string, } | { "kind": "selectSession", commandId: string, sessionId: string | null, } | { "kind": "answerRequest", commandId: string, sessionId: string, requestId: string, optionId: string, } | { "kind": "answerQuestion", commandId: string, sessionId: string, requestId: string, answers: Array<QuestionAnswer>, } | { "kind": "queueMessage", commandId: string, sessionId: string, text: string, modelSelection: ModelSelection, } | { "kind": "removeQueuedMessage", commandId: string, sessionId: string, messageId: string, } | { "kind": "editQueuedMessage", commandId: string, sessionId: string, messageId: string, text: string, attachmentIds: Array<string>, 
 /**
  * The message's Skills after the edit; none keeps them.
  */
 skills?: Array<SkillSelection>, } | { "kind": "pauseQueue", commandId: string, sessionId: string, } | { "kind": "resumeQueue", commandId: string, sessionId: string, } | { "kind": "continueInterruptedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "cancelRestartContinuation", commandId: string, sessionId: string, turnId: string, } | { "kind": "resumeLimitedTurn", commandId: string, sessionId: string, turnId: string, } | { "kind": "setLimitAutoResume", commandId: string, sessionId: string, turnId: string, enabled: boolean, } | { "kind": "submitAttachedMessage", commandId: string, target: AttachedMessageTarget, text: string, attachmentIds: Array<string>, skills?: Array<SkillSelection>, } | { "kind": "sendMessage", commandId: string, sessionId: string, text: string, } | { "kind": "startSession", commandId: string, text: string, expectedDraftRevision: string | null, } | { "kind": "stopBackgroundTask", commandId: string, sessionId: string, taskId: string, } | { "kind": "stopAllBackgroundTasks", commandId: string, sessionId: string, } | { "kind": "interrupt", commandId: string, sessionId: string, turnId: string, };
 
-export type CommandReceipt = { providerProfileId?: string, projectId: string | null, commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null, };
+export type CommandReceipt = { providerProfileId?: string, projectId: string | null, commandId: string, accepted: boolean, sessionId: string | null, turnId: string | null, error: string | null, 
+/**
+ * A refused archive's blocker, typed where the refusal offers a way
+ * past it (GEN-69); `error` words it.
+ */
+archiveBlocker?: ArchiveBlocker, };
 
 export type ArchiveReason = "manual" | "inactivity";
 
 export type SessionArchive = { archivedAtMs: number, reason: ArchiveReason, };
 
 export type ArchiveDelegatedTasks = "afterTheyEnd" | "stopThem";
+
+export type RunningDelegatedTask = { taskId: string, title: string, 
+/**
+ * The child Session's provider, which may differ from the parent's.
+ */
+provider: string, startedAtMs: number, };
+
+export type ArchiveBlocker = { "kind": "delegatedTasks", tasks: Array<RunningDelegatedTask>, };
+
+export type ArchiveWaitState = { "kind": "waiting" } | { "kind": "newWork" } | { "kind": "blocked", reason: string, };
+
+export type ArchiveWait = { 
+/**
+ * The Session's latest Turn when the archive was asked for: the
+ * conversation shows the request after it, and its end stays there.
+ */
+turnId: string | null, state: ArchiveWaitState, };
 
 export type TurnLimit = { resetsAtMs?: number, };
 
@@ -532,7 +554,13 @@ delegatedBy?: DelegatedBy,
  * them in its chat and counts as waiting for the user. Live only, never
  * saved: a restart expires every Request.
  */
-childRequests?: Array<ChildRequests>, };
+childRequests?: Array<ChildRequests>, 
+/**
+ * A request to archive this Session once its delegated tasks end, or
+ * how the latest one ended without an archive (GEN-69). Live only,
+ * never saved.
+ */
+archiveWait?: ArchiveWait, };
 
 export type EngineUpdate = { "kind": "providerUpdatesChanged", updates: ProviderUpdates, } | { "kind": "usageLimitsChanged", limits: ProviderUsageLimits, } | { "kind": "usageLimitsRemoved", providerInstance: string, } | { "kind": "commandCatalogChanged", catalog: CommandCatalog, } | { "kind": "commandCatalogRemoved", providerInstance: string, workspace: string, } | { "kind": "providerProfilesChanged", profiles: Array<ProviderProfile>, } | { "kind": "providerCheckRemoved", providerInstance: string, } | { "kind": "providerCheckChanged", check: ProviderCheck, } | { "kind": "settingChanged", setting: Setting, } | { "kind": "settingRemoved", key: string, } | { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "sessionArchived", sessionId: string, } | { "kind": "turnChanged", sessionId: string, turn: TurnOverview, } | { "kind": "itemChanged", sessionId: string, item: HistoryItem, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest | null, history: HistoryRequest, } | { "kind": "backgroundTaskChanged", sessionId: string, task: BackgroundTask, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, previousRevision: string, value: HistoryTextValue, fragment: string, trimStartBytes: number, outputDroppedBytes: number | null, } | { "kind": "restartContinuationChanged", sessionId: string, continuation: RestartContinuation | null, } | { "kind": "sessionControlChanged", sessionId: string, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, } | { "kind": "draftChanged", draft: DraftState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, } | { "kind": "checkoutSwitched", sessionIds: Array<string>, } | { "kind": "worktreeRemoval", outcome: WorktreeRemovalOutcome, };
 

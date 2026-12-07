@@ -8,10 +8,10 @@ use super::delegated_tasks::{self, DelegatedTask, DeliveryState};
 use super::history_store::AgentRecords;
 use super::{Engine, State, now};
 use sphyrna_contracts::{
-    ArchiveDelegatedTasks, ArchiveReason, ArchivedSession, ArchivedSessionPage,
-    ArchivedSessionQuery, Command, CommandReceipt, EngineUpdate, EntityUpdate,
-    INACTIVITY_ARCHIVE_MAX_DAYS, INACTIVITY_ARCHIVE_MIN_DAYS, INACTIVITY_ARCHIVE_SETTING_KEY,
-    SessionArchive, SessionSummary, Setting,
+    ArchiveBlocker, ArchiveDelegatedTasks, ArchiveReason, ArchiveWait, ArchiveWaitState,
+    ArchivedSession, ArchivedSessionPage, ArchivedSessionQuery, Command, CommandReceipt,
+    EngineUpdate, EntityUpdate, INACTIVITY_ARCHIVE_MAX_DAYS, INACTIVITY_ARCHIVE_MIN_DAYS,
+    INACTIVITY_ARCHIVE_SETTING_KEY, SessionArchive, SessionSummary, Setting,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
@@ -143,7 +143,7 @@ impl State {
     /// the spec's order. Archive never interrupts work, so every kind of pending
     /// work refuses it.
     pub(super) fn archive_blocker(&self, session_id: &str) -> Option<String> {
-        self.archive_blocker_with(session_id, true)
+        self.archive_refusal(session_id, true).map(|(text, _)| text)
     }
 
     /// The blocker, with or without the delegated tasks the Session still runs:
@@ -153,8 +153,19 @@ impl State {
         session_id: &str,
         delegated_tasks: bool,
     ) -> Option<String> {
+        self.archive_refusal(session_id, delegated_tasks)
+            .map(|(text, _)| text)
+    }
+
+    /// The blocker worded for the user and, where the refusal offers a way
+    /// past it, typed (GEN-69).
+    fn archive_refusal(
+        &self,
+        session_id: &str,
+        delegated_tasks: bool,
+    ) -> Option<(String, Option<ArchiveBlocker>)> {
         let session = self.sessions.get(session_id)?;
-        let blocker = |text: &str| Some(text.to_string());
+        let blocker = |text: &str| Some((text.to_string(), None));
         if session.summary.pending_requests != 0 {
             return blocker("This Session is waiting for your answer. Answer it, then archive.");
         }
@@ -213,23 +224,43 @@ impl State {
 
     /// The delegated tasks this Session runs, named, as the blocker the
     /// archive dialog offers its two ways past (GEN-69).
-    fn delegated_tasks_blocker(&self, session_id: &str) -> Option<String> {
-        let titles = match delegated_tasks::running_titles(self, session_id) {
-            Ok(titles) => titles,
-            Err(_) => return Some(TASKS_UNREADABLE.into()),
+    fn delegated_tasks_blocker(
+        &self,
+        session_id: &str,
+    ) -> Option<(String, Option<ArchiveBlocker>)> {
+        let tasks = match delegated_tasks::running_of_parent_named(self, session_id) {
+            Ok(tasks) => tasks,
+            Err(_) => return Some((TASKS_UNREADABLE.into(), None)),
         };
-        match titles.as_slice() {
-            [] => None,
-            [title] => Some(format!(
-                "This Session has a delegated task running: {title}. Archive it when the task \
-                 ends, or stop it and archive."
-            )),
-            _ => Some(format!(
+        let text = match tasks.as_slice() {
+            [] => return None,
+            [task] => format!(
+                "This Session has a delegated task running: {}. Archive it when the task \
+                 ends, or stop it and archive.",
+                task.title
+            ),
+            _ => format!(
                 "This Session has delegated tasks running: {}. Archive it when they end, or \
                  stop them and archive.",
-                titles.join(", ")
-            )),
-        }
+                tasks
+                    .iter()
+                    .map(|task| task.title.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
+        Some((text, Some(ArchiveBlocker::DelegatedTasks { tasks })))
+    }
+
+    /// The Session's latest Turn, which a request to archive it once its
+    /// delegated tasks end is shown after.
+    fn latest_turn_id(&self, session_id: &str) -> Option<String> {
+        self.sessions
+            .get(session_id)?
+            .detail
+            .turns
+            .last()
+            .map(|turn| turn.id.clone())
     }
 
     /// The refusal for a command naming an archived Session. Reading, selecting,
@@ -244,6 +275,7 @@ impl State {
             | Command::DeleteSession { .. }
             | Command::ArchiveSession { .. }
             | Command::ArchiveWithDelegatedTasks { .. }
+            | Command::CancelArchiveWait { .. }
             | Command::RestoreSession { .. } => None,
             Command::SendMessage { .. }
             | Command::QueueMessage { .. }
@@ -342,8 +374,9 @@ impl Engine {
             return;
         };
         if session.summary.archive.is_none() {
-            if let Some(blocker) = state.archive_blocker(session_id) {
-                receipt.error = Some(blocker);
+            if let Some((text, blocker)) = state.archive_refusal(session_id, true) {
+                receipt.error = Some(text);
+                receipt.archive_blocker = blocker;
                 return;
             }
             let mut summary = session.summary.clone();
@@ -351,6 +384,7 @@ impl Engine {
                 archived_at_ms: state.archive_now(),
                 reason,
             });
+            summary.archive_wait = None;
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
         receipt.accepted = true;
@@ -411,7 +445,15 @@ impl Engine {
             }
         };
         if matches!(tasks, ArchiveDelegatedTasks::AfterTheyEnd) && !running.is_empty() {
-            state.archive_after_tasks.insert(session_id.into());
+            // Asking again while it waits changes nothing.
+            if state.archive_after_tasks.insert(session_id.into()) {
+                let mut summary = state.sessions[session_id].summary.clone();
+                summary.archive_wait = Some(Box::new(ArchiveWait {
+                    turn_id: state.latest_turn_id(session_id),
+                    state: ArchiveWaitState::Waiting,
+                }));
+                changes.push(EntityUpdate::SessionChanged { session: summary });
+            }
             receipt.accepted = true;
             return;
         }
@@ -442,6 +484,7 @@ impl Engine {
             archived_at_ms: state.archive_now(),
             reason: ArchiveReason::Manual,
         });
+        summary.archive_wait = None;
         changes.extend(entries);
         changes.push(EntityUpdate::SessionChanged { session: summary });
         *archived_tasks = cancelled;
@@ -469,6 +512,7 @@ impl Engine {
             session_id: None,
             turn_id: None,
             error: None,
+            archive_blocker: None,
         };
         let mut changes = Vec::new();
         self.archive_session(
@@ -479,6 +523,9 @@ impl Engine {
             ArchiveReason::Manual,
         );
         if !receipt.accepted {
+            if let Some(reason) = receipt.error {
+                self.show_archive_wait_end(state, session_id, ArchiveWaitState::Blocked { reason });
+            }
             self.queue_owed_deliveries(state, session_id);
             return;
         }
@@ -514,12 +561,66 @@ impl Engine {
     }
 
     /// New work in a Session, its user's message or its deletion ends a
-    /// request to archive it once its delegated tasks end; the results its
-    /// tasks settled with meanwhile are then queued as usual.
+    /// request to archive it once its delegated tasks end; the Session says
+    /// so, and the results its tasks settled with meanwhile are then queued
+    /// as usual.
     pub(super) fn end_archive_request(&self, state: &mut State, session_id: &str) {
         if state.archive_after_tasks.remove(session_id) && !state.closing {
+            self.show_archive_wait_end(state, session_id, ArchiveWaitState::NewWork);
             self.queue_owed_deliveries(state, session_id);
         }
+    }
+
+    /// `CancelArchiveWait` (GEN-69): the user drops the request, so the
+    /// Session shows nothing of it. Without a request it changes nothing.
+    /// The caller queues the owed results once this has committed.
+    pub(super) fn cancel_archive_wait(
+        &self,
+        state: &mut State,
+        receipt: &mut CommandReceipt,
+        changes: &mut Vec<EntityUpdate>,
+        session_id: &str,
+    ) -> bool {
+        receipt.session_id = Some(session_id.into());
+        let Some(session) = state.sessions.get(session_id) else {
+            receipt.error = Some("Session not found".into());
+            return false;
+        };
+        receipt.accepted = true;
+        if !state.archive_after_tasks.contains(session_id) {
+            return false;
+        }
+        let mut summary = session.summary.clone();
+        summary.archive_wait = None;
+        changes.push(EntityUpdate::SessionChanged { session: summary });
+        state.archive_after_tasks.remove(session_id);
+        true
+    }
+
+    /// A request that ended without an archive stays after the Turn it was
+    /// asked at, saying why. Live only: nothing of it is saved.
+    fn show_archive_wait_end(&self, state: &mut State, session_id: &str, ended: ArchiveWaitState) {
+        let Some(session) = state.sessions.get(session_id) else {
+            return;
+        };
+        if state.deleting_sessions.contains(session_id) || session.summary.archive.is_some() {
+            return;
+        }
+        let mut summary = session.summary.clone();
+        let turn_id = summary
+            .archive_wait
+            .take()
+            .map_or_else(|| state.latest_turn_id(session_id), |wait| wait.turn_id);
+        summary.archive_wait = Some(Box::new(ArchiveWait {
+            turn_id,
+            state: ended,
+        }));
+        self.transition(
+            state,
+            vec![EntityUpdate::SessionChanged { session: summary }],
+            None,
+            false,
+        );
     }
 
     /// Return the Session to the active lists and restart its inactivity period.
@@ -635,6 +736,7 @@ impl Engine {
                 session_id: None,
                 turn_id: None,
                 error: None,
+                archive_blocker: None,
             };
             let mut changes = Vec::new();
             self.archive_session(

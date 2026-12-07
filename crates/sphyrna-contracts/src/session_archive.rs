@@ -36,6 +36,59 @@ pub enum ArchiveDelegatedTasks {
     StopThem,
 }
 
+/// A delegated task that still runs, as a refused archive names it (GEN-69).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningDelegatedTask {
+    pub task_id: String,
+    pub title: String,
+    /// The child Session's provider, which may differ from the parent's.
+    pub provider: String,
+    pub started_at_ms: f64,
+}
+
+/// Why an archive was refused, where the refusal offers a way past it. The
+/// receipt's error still words it for the reader.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ArchiveBlocker {
+    /// The Session runs these delegated tasks, oldest first:
+    /// `ArchiveWithDelegatedTasks` archives once they end, or stops them.
+    DelegatedTasks { tasks: Vec<RunningDelegatedTask> },
+}
+
+/// A request to archive a Session once its delegated tasks end, and how it
+/// ended when it did not archive (GEN-69). Live only, never saved: a restart
+/// drops the request and says nothing.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveWait {
+    /// The Session's latest Turn when the archive was asked for: the
+    /// conversation shows the request after it, and its end stays there.
+    pub turn_id: Option<String>,
+    pub state: ArchiveWaitState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ArchiveWaitState {
+    /// Waiting for the last delegated task to end.
+    Waiting,
+    /// Ended without an archive: work started or was queued in the Session.
+    NewWork,
+    /// Ended without an archive: when the last task ended, another blocker
+    /// refused it, worded as the archive's refusal.
+    Blocked { reason: String },
+}
+
 /// One row of the archived Session list.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

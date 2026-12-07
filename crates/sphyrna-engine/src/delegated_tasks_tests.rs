@@ -8,7 +8,10 @@ use super::agent_messages_tests::send_call;
 use super::*;
 use crate::delegated_tasks::{DelegatedTask, DeliveryState, TaskState};
 use sphyrna_contracts::agent_calls::{AgentDelegate, AgentDelivery, DelegateCall};
-use sphyrna_contracts::{ArchiveDelegatedTasks, ItemKind, MessageQueue, SubagentState};
+use sphyrna_contracts::{
+    ArchiveBlocker, ArchiveDelegatedTasks, ArchiveWait, ArchiveWaitState, ItemKind, MessageQueue,
+    RunningDelegatedTask, SubagentState,
+};
 
 fn titled(brief: &str, title: &str) -> DelegateCall {
     DelegateCall {
@@ -733,6 +736,24 @@ impl Fixture {
             .is_some()
     }
 
+    /// The request to archive once the tasks end, as the Session publishes it.
+    fn archive_wait(&self, session: &str) -> Option<ArchiveWait> {
+        self.engine
+            .read_session_control(session)
+            .unwrap()
+            .summary
+            .archive_wait
+            .map(|wait| *wait)
+    }
+
+    fn latest_turn_id(&self, session: &str) -> Option<String> {
+        self.engine
+            .read_session_control(session)
+            .unwrap()
+            .latest_turn
+            .map(|turn| turn.id)
+    }
+
     /// A parent whose Turn has settled while its children, held working,
     /// run on: the parent and the tasks.
     async fn idle_parent_with(
@@ -773,6 +794,23 @@ async fn archiving_a_parent_whose_tasks_run_is_refused_naming_them() {
             "This Session has delegated tasks running: Review the diff, Run the tests. \
              Archive it when they end, or stop them and archive."
         )
+    );
+    // The refusal also names them typed, for the choice the archive offers.
+    let named = tasks
+        .iter()
+        .map(|task| {
+            let record = fixture.task(&parent, &task.task_id);
+            RunningDelegatedTask {
+                task_id: record.id,
+                title: record.title,
+                provider: record.provider,
+                started_at_ms: record.started_at_ms,
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        refused.archive_blocker,
+        Some(ArchiveBlocker::DelegatedTasks { tasks: named })
     );
     assert!(!fixture.archived(&parent));
     fixture.script.release("hold:a");
@@ -838,9 +876,21 @@ async fn archiving_after_the_tasks_end_waits_for_the_last_and_delivers_nothing()
     let (parent, tasks) = fixture
         .idle_parent_with("hold:parent", &[("hold:a", "A"), ("hold:b", "B")])
         .await;
+    let asked_at = fixture.latest_turn_id(&parent);
     let asked = fixture.archive_with_tasks(&parent, ArchiveDelegatedTasks::AfterTheyEnd);
     assert!(asked.accepted, "{asked:?}");
     assert!(!fixture.archived(&parent));
+    let waiting = Some(ArchiveWait {
+        turn_id: asked_at,
+        state: ArchiveWaitState::Waiting,
+    });
+    assert_eq!(
+        fixture.archive_wait(&parent),
+        waiting,
+        "the Session says it waits"
+    );
+    // The plain archive is still refused, naming what it waits for.
+    assert!(fixture.archive(&parent).archive_blocker.is_some());
 
     fixture.script.release("hold:a");
     until(|| fixture.task(&parent, &tasks[0].task_id).state == TaskState::Completed).await;
@@ -852,8 +902,17 @@ async fn archiving_after_the_tasks_end_waits_for_the_last_and_delivers_nothing()
     assert!(fixture.queue_of(&parent).entries.is_empty());
     assert!(!fixture.archived(&parent));
 
+    assert_eq!(fixture.archive_wait(&parent), waiting);
+
     fixture.script.release("hold:b");
     until(|| fixture.archived(&parent)).await;
+    assert_eq!(
+        fixture.engine.0.lock_state().unwrap().sessions[&parent]
+            .summary
+            .archive_wait,
+        None,
+        "an archived Session waits for nothing"
+    );
     for task in &tasks {
         assert_eq!(
             fixture.task(&parent, &task.task_id).delivery,
@@ -872,6 +931,7 @@ async fn a_message_after_one_task_ended_ends_the_request_and_delivers_its_result
     let (parent, tasks) = fixture
         .idle_parent_with("hold:parent", &[("hold:a", "A"), ("hold:b", "B")])
         .await;
+    let asked_at = fixture.latest_turn_id(&parent);
     assert!(
         fixture
             .archive_with_tasks(&parent, ArchiveDelegatedTasks::AfterTheyEnd)
@@ -880,6 +940,14 @@ async fn a_message_after_one_task_ended_ends_the_request_and_delivers_its_result
     fixture.script.release("hold:a");
     until(|| fixture.task(&parent, &tasks[0].task_id).state == TaskState::Completed).await;
     fixture.follow(&parent, "more work");
+    // The request ended without an archive, and the Session says why where it was asked.
+    assert_eq!(
+        fixture.archive_wait(&parent),
+        Some(ArchiveWait {
+            turn_id: asked_at,
+            state: ArchiveWaitState::NewWork,
+        })
+    );
     fixture.settled(&parent, 1).await;
     fixture
         .until_delivery(&parent, &tasks[0].task_id, DeliveryState::Delivered)
@@ -920,6 +988,132 @@ async fn an_agents_message_ends_a_request_to_archive_after_the_tasks_end() {
     fixture.settled(&parent, 2).await;
     assert!(!fixture.archived(&parent));
     fixture.script.release("hold:sender");
+}
+
+/// The user cancels a waiting archive: the Session no longer shows it,
+/// a result owed meanwhile is delivered as usual, and the last task's end
+/// archives nothing.
+#[tokio::test]
+async fn cancelling_a_waiting_archive_delivers_the_results_and_keeps_the_session() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, tasks) = fixture
+        .idle_parent_with("hold:parent", &[("hold:a", "A"), ("hold:b", "B")])
+        .await;
+    assert!(
+        fixture
+            .archive_with_tasks(&parent, ArchiveDelegatedTasks::AfterTheyEnd)
+            .accepted
+    );
+    fixture.script.release("hold:a");
+    until(|| fixture.task(&parent, &tasks[0].task_id).state == TaskState::Completed).await;
+    assert_eq!(
+        fixture.task(&parent, &tasks[0].task_id).delivery,
+        DeliveryState::Pending
+    );
+
+    fixture.accept(Command::CancelArchiveWait {
+        command_id: id(),
+        session_id: parent.clone(),
+    });
+    assert_eq!(fixture.archive_wait(&parent), None);
+    fixture
+        .until_delivery(&parent, &tasks[0].task_id, DeliveryState::Delivered)
+        .await;
+    fixture.settled(&parent, 1).await;
+    fixture.script.release("hold:b");
+    fixture
+        .until_delivery(&parent, &tasks[1].task_id, DeliveryState::Delivered)
+        .await;
+    fixture.settled(&parent, 2).await;
+    assert!(!fixture.archived(&parent));
+    assert_eq!(fixture.archive_wait(&parent), None);
+    // Without a request, Cancel changes nothing.
+    fixture.accept(Command::CancelArchiveWait {
+        command_id: id(),
+        session_id: parent.clone(),
+    });
+}
+
+/// When the last task ends and something else blocks the archive, the
+/// request ends, the Session says why, and the owed result is queued as
+/// usual.
+#[tokio::test]
+async fn a_waiting_archive_another_blocker_refuses_says_why() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, tasks) = fixture
+        .idle_parent_with("hold:parent", &[("hold:child", "Child")])
+        .await;
+    let asked_at = fixture.latest_turn_id(&parent);
+    assert!(
+        fixture
+            .archive_with_tasks(&parent, ArchiveDelegatedTasks::AfterTheyEnd)
+            .accepted
+    );
+    // A worktree cleanup cut off by a restart blocks every archive meanwhile.
+    fixture
+        .engine
+        .0
+        .lock_state()
+        .unwrap()
+        .recovering_worktrees
+        .insert(parent.clone());
+    fixture.script.release("hold:child");
+    until(|| {
+        fixture
+            .archive_wait(&parent)
+            .is_some_and(|wait| wait.state != ArchiveWaitState::Waiting)
+    })
+    .await;
+    assert_eq!(
+        fixture.archive_wait(&parent),
+        Some(ArchiveWait {
+            turn_id: asked_at,
+            state: ArchiveWaitState::Blocked {
+                reason: crate::session_worktrees::CLEANING_UP_WORKTREE.into(),
+            },
+        })
+    );
+    assert!(!fixture.archived(&parent));
+    assert_ne!(
+        fixture.task(&parent, &tasks[0].task_id).delivery,
+        DeliveryState::Pending,
+        "the result is queued as usual"
+    );
+    fixture
+        .engine
+        .0
+        .lock_state()
+        .unwrap()
+        .recovering_worktrees
+        .remove(&parent);
+}
+
+/// A restart drops a waiting archive and says nothing (owner, 2026-12-07):
+/// the Session stays, shows no wait, and its tasks recover as after Quit.
+#[tokio::test]
+async fn a_restart_drops_a_waiting_archive_silently() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    fixture.checked().await;
+    let (parent, tasks) = fixture
+        .idle_parent_with("hold:parent", &[("hold:child", "Child")])
+        .await;
+    assert!(
+        fixture
+            .archive_with_tasks(&parent, ArchiveDelegatedTasks::AfterTheyEnd)
+            .accepted
+    );
+    assert!(fixture.archive_wait(&parent).is_some());
+
+    let fixture = relaunch(fixture, workspace.path(), store.path(), &RELAUNCHED).await;
+    assert_eq!(fixture.archive_wait(&parent), None);
+    assert!(!fixture.archived(&parent));
+    let settled = fixture.task(&parent, &tasks[0].task_id);
+    assert_eq!(
+        (settled.state, settled.delivery),
+        (TaskState::Interrupted, DeliveryState::Queued)
+    );
 }
 
 /// Stopping the tasks and archiving is all or nothing: when the archive

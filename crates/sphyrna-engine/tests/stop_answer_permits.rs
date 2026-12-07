@@ -269,6 +269,7 @@ impl Fixture {
                 session_id: Some(self.session.clone()),
                 turn_id: Some(self.turn.clone()),
                 error: None,
+                archive_blocker: None,
             }
         );
         assert_eq!(self.engine.dispatch(command), receipt);

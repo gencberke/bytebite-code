@@ -22,13 +22,15 @@ pub(super) struct SavedHistory {
 // Completed bodies are already durable as supplied. For unfinished Items, build
 // the saved form without copying the transient text, output or diffs.
 /// A Session's summary as saved: its delegated children's open Requests are
-/// live only, since a restart expires every Request (GEN-69).
+/// live only, since a restart expires every Request, and so is a request to
+/// archive it once its delegated tasks end, which a restart drops (GEN-69).
 fn saved_summary(summary: &SessionSummary) -> Cow<'_, SessionSummary> {
-    if summary.child_requests.is_none() {
+    if summary.child_requests.is_none() && summary.archive_wait.is_none() {
         return Cow::Borrowed(summary);
     }
     Cow::Owned(SessionSummary {
         child_requests: None,
+        archive_wait: None,
         ..summary.clone()
     })
 }
@@ -1501,6 +1503,7 @@ mod tests {
             session_id: Some("session".into()),
             turn_id: Some("turn".into()),
             error: None,
+            archive_blocker: None,
         };
         store.commit(1, &updates, Some(&receipt)).unwrap();
         store

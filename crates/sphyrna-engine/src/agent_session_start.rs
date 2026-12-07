@@ -333,6 +333,7 @@ impl Engine {
             created_by_session_id: Some(scope.session_id.clone()),
             delegated_by: None,
             child_requests: None,
+            archive_wait: None,
         };
         let mut changes = vec![];
         let mut tasks = vec![];

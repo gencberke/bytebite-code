@@ -866,6 +866,7 @@ fn command_receipt(session_id: &str) -> CommandReceipt {
         session_id: Some(session_id.to_string()),
         turn_id: None,
         error: None,
+        archive_blocker: None,
     }
 }
 

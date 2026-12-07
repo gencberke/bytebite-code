@@ -732,6 +732,7 @@ fn receipt_lookup_and_deletion_keep_the_deletion_receipt() {
         turn_id: None,
         error: None,
         project_id: None,
+        archive_blocker: None,
     };
     store.commit(2, &[], Some(&first)).unwrap();
     assert_eq!(store.receipt("prior").unwrap(), Some(first));
@@ -744,6 +745,7 @@ fn receipt_lookup_and_deletion_keep_the_deletion_receipt() {
         turn_id: None,
         error: None,
         project_id: None,
+        archive_blocker: None,
     };
     store
         .commit(
@@ -3764,6 +3766,7 @@ fn b2_cold_positions_continue_after_restart_without_hydrating_items() {
             session_id: None,
             turn_id: None,
             error: None,
+            archive_blocker: None,
         };
         let mut changes = Vec::new();
         let effect = engine.send_message(

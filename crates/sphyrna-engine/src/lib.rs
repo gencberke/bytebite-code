@@ -1949,6 +1949,7 @@ impl Engine {
             session_id: None,
             turn_id: None,
             error: Some(error.into()),
+            archive_blocker: None,
         }
     }
     /// Reads the command's folders with the lock released, then runs it under the
@@ -2085,6 +2086,7 @@ impl Engine {
             session_id: None,
             turn_id: None,
             error: None,
+            archive_blocker: None,
         };
         // Work modes name their Session only in an accepted receipt.
         receipt.session_id = match operation.as_ref() {
@@ -2146,6 +2148,8 @@ impl Engine {
         let mut stopped_parent: Option<String> = None;
         // The delegated tasks an archive commits with it (GEN-69).
         let mut archived_tasks = session_archive::ArchivedTasks::default();
+        // A request to archive once the tasks end that this command dropped.
+        let mut archive_wait_cancelled = false;
         let was_auto_continue = state.auto_continue();
         let were_update_checks_enabled = state.update_checks_enabled();
         let prepared_attachments = if state.closing {
@@ -2588,6 +2592,14 @@ impl Engine {
                     &session_id,
                     tasks,
                 ),
+                Command::CancelArchiveWait { session_id, .. } => {
+                    archive_wait_cancelled = self.cancel_archive_wait(
+                        &mut state,
+                        &mut receipt,
+                        &mut changes,
+                        &session_id,
+                    );
+                }
                 Command::RestoreSession { session_id, .. } => {
                     self.restore_session(&state, &mut receipt, &mut changes, &session_id)
                 }
@@ -3051,6 +3063,7 @@ impl Engine {
                                 created_by_session_id: None,
                                 delegated_by: None,
                                 child_requests: None,
+                                archive_wait: None,
                             };
                             let turn_id = turn.id.clone();
                             changes.extend([
@@ -3432,11 +3445,14 @@ impl Engine {
                 effect = Some(Effect::HoldQueueForTasks { session_id });
             }
         }
-        // Archiving an archived Session is accepted without a change and keeps its selection.
+        // Archiving an archived Session is accepted without a change and keeps its selection;
+        // a request to archive once the tasks end changes the Session without archiving it.
         let archive_changed = matches!(
             operation.as_ref(),
             Command::ArchiveSession { .. } | Command::ArchiveWithDelegatedTasks { .. }
-        ) && !changes.is_empty();
+        ) && changes.iter().any(|change| {
+            matches!(change, EntityUpdate::SessionChanged { session } if session.archive.is_some())
+        });
         let records = (!archived_tasks.records.is_empty()).then(|| history_store::AgentRecords {
             request: None,
             tasks: std::mem::take(&mut archived_tasks.records),
@@ -3446,6 +3462,7 @@ impl Engine {
             receipt.provider_profile_id = None;
             receipt.session_id = None;
             receipt.turn_id = None;
+            receipt.archive_blocker = None;
             receipt.error = Some("History write failed; command was not accepted".into());
             return receipt;
         }
@@ -3485,6 +3502,12 @@ impl Engine {
                 self.stop_child(&mut state, &child);
             }
             self.after_archive(&mut state, session_id);
+        }
+        if archive_wait_cancelled
+            && receipt.accepted
+            && let Some(session_id) = operation.session_id()
+        {
+            self.queue_owed_deliveries(&mut state, session_id);
         }
         if state.inactivity_archive_days() != was_inactivity_archive
             || (receipt.accepted && matches!(operation.as_ref(), Command::RestoreSession { .. }))
