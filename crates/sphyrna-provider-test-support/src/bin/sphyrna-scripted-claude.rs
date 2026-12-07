@@ -1555,6 +1555,10 @@ impl Peer {
                             &json!({"pid": std::process::id(), "servers": servers}),
                         )?;
                         self.agent_server = servers.get("bytebite-code").cloned();
+                        // A Claude that never answers the handover.
+                        if self.directory.join("hold-agent-server").exists() {
+                            return Ok(true);
+                        }
                         let added: Vec<_> = servers
                             .as_object()
                             .into_iter()

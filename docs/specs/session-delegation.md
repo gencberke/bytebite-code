@@ -297,7 +297,8 @@ reach it (from the adapters as built in slice 2):
   after an error it works without the tools and the user sees nothing. No
   reply within 15 s, or Claude Code ending first, fails the attachment and the
   Turn fails with "Claude did not answer the app's agent tools in time" or
-  "Claude ended while receiving the app's agent tools".
+  "Claude ended while receiving the app's agent tools". Stop and Quit end the
+  wait at once, as they end the wait for `initialize`.
 - **Antigravity.** The entry is part of `session/new` or `session/load`,
   waited on for up to 60 s. A refusal fails the attachment and the Turn fails
   with "Antigravity could not start a conversation" or "could not reopen this

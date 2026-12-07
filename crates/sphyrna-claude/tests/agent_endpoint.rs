@@ -448,6 +448,38 @@ async fn a_credential_claude_echoes_never_reaches_history_or_failure_detail() {
     fixture.finish().await;
 }
 
+/// Stop right after the first message does not wait for Claude to answer the
+/// handover of the app's agent tools (GEN-300, outside review item 2).
+#[tokio::test]
+async fn stop_does_not_wait_for_claude_to_answer_the_agent_tools() {
+    let fixture = Fixture::scripted("agent-endpoint");
+    std::fs::write(fixture.control.join("hold-agent-server"), "").unwrap();
+    fixture.ready("haiku").await;
+    let session = fixture.start("first").await;
+    wait(SCRIPTED, || {
+        !fixture.journal("agent-servers.jsonl").is_empty()
+    })
+    .await;
+    let turn = fixture.engine.detail(&session).unwrap().session.turns[0]
+        .id
+        .clone();
+    let stopped = std::time::Instant::now();
+    let receipt = fixture.engine.dispatch(Command::Interrupt {
+        command_id: "stop-during-handover".into(),
+        session_id: session.clone(),
+        turn_id: turn,
+    });
+    assert!(receipt.accepted, "{receipt:?}");
+    let status = fixture.settled(&session, 0, SCRIPTED).await;
+    assert_eq!(status, TurnStatus::Interrupted);
+    assert!(
+        stopped.elapsed() < Duration::from_secs(5),
+        "Stop waited {:?}",
+        stopped.elapsed()
+    );
+    fixture.finish().await;
+}
+
 /// Live evidence (GEN-300 slice 2), run explicitly with the installed Claude
 /// Code from staged binaries: Claude Haiku 5.5 at medium (D-63), one short
 /// Turn in Plan, the one mode slice 0 did not probe, asked to call

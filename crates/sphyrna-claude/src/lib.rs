@@ -768,11 +768,17 @@ impl ProviderRuntime for AttachedRuntime {
         self.catalog = init["models"].take();
         turn_settings::resolve(&self.catalog, &self.launch.model_selection)?;
         if let Some(grant) = &self.launch.agent_endpoint {
-            // The first prompt waits for Claude's reply.
-            self.runtime
-                .set_agent_server(&grant.url, &grant.authorization)
-                .await
-                .map_err(|e| format!("Claude {}: {e}", self.version))?;
+            // The first prompt waits for Claude's reply; Stop and Quit do not.
+            tokio::select! {
+                result = self.runtime.set_agent_server(&grant.url, &grant.authorization) => {
+                    result.map_err(|e| format!("Claude {}: {e}", self.version))?;
+                }
+                control = controls.recv() => {
+                    let terminal = matches!(control, Some(ProviderControl::Interrupt))
+                        .then(|| Outcome::Interrupted.into());
+                    return Ok(AttachmentStatus::Ended(terminal));
+                }
+            }
         }
         self.runtime.idle_without_task_owner().await;
         Ok(AttachmentStatus::Ready)
