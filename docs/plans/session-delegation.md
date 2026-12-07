@@ -219,8 +219,10 @@ Haiku 5.5 at medium, GPT-6 Luna at medium (D-63), Gemini 4 Hydrogen at medium
    worktree at the parent's commit, uncommitted edits absent; refusals commit
    nothing.
 9. **Answered rules, one part each.** State: question 2 (`3e5df74d`, depth 1
-   and eight running per tree), question 4's engine part (`87bea41d`; the
-   dialog waits for design), question 5 (`bdf81a82`) and question 6 (the
+   and eight running per tree), question 4's engine part (`87bea41d`) and
+   its dialog A, the owner's choice (engine `a7a96c05`, UI `e64b4543`,
+   app test `cfc763b5`), question 5 (`bdf81a82`, widened by `d8c47cad` and
+   `339894cf`) and question 6 (the
    built recovery, held by `6d9a46cc`; the armed-continuation exception is
    not built) are on `main`. Question 3 needs no slice-9 part; slice 7
    keeps a child off the sidebar while its parent is active.
@@ -359,14 +361,14 @@ the narrowest level), and GEN-309's archive rule for provider children.
   running tasks kept in memory (`80f95efd`); a failure stays in a delivery
   whose result is cut, a refused `task_cancel` write is an endpoint error,
   and the scripted Claude peer asks for all nine tools (finding 5).
-- **Open findings:** a delegated child never notifies its end, also once
-  its parent is deleted or when the user works in it after its task
-  settled (notifications spec); whether those cases should notify is the
-  owner's choice. The tool definitions number nine since slice 6; probe P3
-  re-measures their cost.
+- **Open findings:** the tool definitions number nine since slice 6; probe
+  P3 re-measures their cost. The lead decided on 2026-12-07 that a child
+  whose parent is gone, and a Turn the user's own message started in a
+  child, notify like any Session (notifications spec).
 
 ## Next step
 
-The owner chooses between the archive dialog's variants (answer 4) and
-reviews slice 7's pairs. Run probes P1 to P4; slice 6's steered delivery
+The owner reviews slice 7's pairs and the wired archive dialog A
+(pictures in `artifacts/night-shift/design/gen-69-archive-wired/`, scripted,
+not native). Run probes P1 to P4; slice 6's steered delivery
 waits for P2, slice 8 for P1. Slice 10's design comes next.

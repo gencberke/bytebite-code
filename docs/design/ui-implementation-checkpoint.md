@@ -269,17 +269,14 @@ Chrome, not native, waiting for the owner on
 **Archive with delegated tasks running (2026-12-07).** The choice D-77
 offers when Archive meets running delegated tasks (archive when they end,
 stop and archive, or cancel), the waiting archive and its end have no
-approved reference. They are pending composites at `34673976`, two variants
-for owner review on [GEN-69](https://linear.app/gencberke/issue/GEN-69), in
-`session-list/delegated-archive`; nothing is wired, and B's Session menu is
-drawn by fixture support, not by `SessionMenu`. Recommended (A): a dialog
-naming the tasks, Cancel focused (`dialogOneTaskA`, `dialogSeveralTasksA`,
-`dialogRefusedA`), and the wait as a faint line with Cancel at the end of the
-conversation (`waitingA`, `notArchivedA`). For comparison (B): the Archive
-row's submenu (`menuOneTaskB`, `menuSeveralTasksB`, `menuWaitingB`), the wait
-as a tray on the composer (`waitingB`, `notArchivedB`) and the refusal as
-archive's notice (`refusedB`). Both need engine work before wiring: Cancel for
-a waiting archive, a published waiting state, and why a wait ended.
+approved reference. The owner chose variant A on 2026-12-07; variant B
+(the Session menu's submenu and the composer tray) was removed. A's states
+in `session-list/delegated-archive` are the pending surface for the
+owner's look: the dialog (`dialogOneTaskA`, `dialogSeveralTasksA`,
+`dialogRefusedA`, and `dialogWaitingA` for Archive again while an archive
+waits) and the line after the Turn it was asked at (`waitingA`,
+`notArchivedA`). They are wired on GEN-69; the comparison so far is
+scripted DOM against fixtures in Chrome, not native.
 
 **Window close confirmation (2026-11-29).** Closing the last window with the
 close preference off and work still running asks in the window

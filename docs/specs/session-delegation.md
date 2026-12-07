@@ -97,7 +97,10 @@ Built:
   Request ([notifications](notifications.md)), except where no parent hears
   of the result: a child whose parent was archived or deleted, and a Turn
   the user's own message started in a child; a child cut by an unexpected
-  restart settling interrupted, as after Quit.
+  restart settling interrupted, as after Quit. The archive dialog A, the
+  owner's choice, with the waiting archive's line and its Cancel
+  ([as built](#stop-quit-restart-archive-and-delete)); the UI waits for the
+  owner's look.
 - Store schema 14 (GEN-68): a child is a `subagent` Item under the Turn that
   launched it; its own activity Items carry `child_item_id`; a child's Request
   carries `child_item_id` and `child_title`; the reads
@@ -117,8 +120,7 @@ Built:
   its parent is active (D-77). See the [as-built notes](#how-a-child-appears-in-the-parent-chat).
 
 Missing: the steered delivery to a working Codex parent (plan slice 6,
-after probe P2); the archive dialog (its variants wait for the owner); a
-task held open for a child's armed automatic continuation
+after probe P2); a task held open for a child's armed automatic continuation
 ([answer 6](#open-questions)); a tool for the parent's agent to answer a
 child's question; and the presentation of a message's sender and of a
 child Session's parent in its own view (slice 10).
@@ -741,15 +743,17 @@ GEN-301's rules are those of `send_message` above. In addition:
 | Delete of a child | Refused while active (built); afterwards the entry keeps brief and result. | Later messages to it are `session_not_found`. |
 
 Archive of a parent with running tasks, as built (GEN-69 slice 9;
-`crates/sphyrna-engine/src/session_archive.rs`), the engine part of
-[answer 4](#open-questions); the dialog that offers the choice is new design
-and not built:
+`crates/sphyrna-engine/src/session_archive.rs`, and the desktop's
+`archive-choice.ts` and archive screens), [answer 4](#open-questions):
 
 - **Blocker.** `ArchiveSession` on a Session that runs delegated tasks is
   refused with a blocker of its own that names them: "This Session has
   delegated tasks running: `<title>`, `<title>`. Archive it when they end,
   or stop them and archive." (one task: "a delegated task running:
-  `<title>`. Archive it when the task ends, or stop it and archive."). It is
+  `<title>`. Archive it when the task ends, or stop it and archive."). The
+  receipt also carries it typed, `archiveBlocker` of kind `delegatedTasks`
+  with each running task's id, title, child provider and start time,
+  oldest first; no other refusal carries one. It is
   checked after a running provider subagent and before background tasks,
   so a pending answer or a working Turn is named first. The inactivity
   sweep skips such a Session.
@@ -773,14 +777,38 @@ and not built:
     a continued interrupted or limited Turn, a background task's
     continuation (fifth outside review); its deletion ends it too, its
     results disposed with it. The request lives in engine memory: a
-    restart drops it, the Session stays, and recovery queues the owed
-    results held.
+    restart drops it with no message (owner, 2026-12-07), the Session
+    stays, and recovery queues the owed results held.
+  - **The waiting state** is the Session summary's `archiveWait`, live
+    only and never saved: the Session's latest Turn when it was asked
+    (`turnId`) and `waiting`; when it ends without an archive, `newWork` or
+    `blocked` with the archive's refusal, kept after that Turn until the
+    next request, an archive or a restart. An archive clears it.
+  - **`CancelArchiveWait`** drops a waiting request: the Session shows
+    nothing of it and the owed results are queued as usual. Without a
+    request, or on an archived Session, it is accepted and changes
+    nothing.
   - **Both requests.** `stopThem` while `afterTheyEnd` waits replaces it:
     the tasks are cancelled and the Session archived at once, and the
     earlier request ends with the archive. `afterTheyEnd` again while one
     waits changes nothing; on an archived Session either is accepted and
     changes nothing.
 - **Cancel** is the dialog's own: nothing is sent.
+- **The dialog (A).** Archive from any Session menu meets the typed
+  refusal and opens the dialog instead of an error: the title, the count,
+  that results are not sent either way, the tasks with their provider
+  mark and time running, then Cancel (focused; Escape is Cancel), Stop and
+  archive, and Archive when it (they) end(s). An accepted choice closes it;
+  a refusal by another blocker stays in it. Closing gives focus back to
+  the control that opened the menu, or after Stop and archive, to a
+  neighbouring row. Archive again while a request waits opens the same
+  choice and says the archive already waits: Archive when they end keeps
+  the request, Stop and archive replaces it (decided by the implementing
+  session, as the brief asked, 2026-12-07).
+- **The line.** A waiting request shows one faint line after the Turn it
+  was asked at, "Archives when its delegated task(s) end(s). New work here
+  cancels it." with Cancel; its end shows "Not archived." and why ("New
+  work started in this session." or the blocker), after the same Turn.
 
 ## What each provider can and cannot do
 
@@ -1337,7 +1365,7 @@ Code or covered a case it has no answer for. The owner answered them on
    finishes, stop and archive, or cancel." Built in the engine: the
    blocker naming the running tasks and `ArchiveWithDelegatedTasks` with
    `afterTheyEnd` and `stopThem` ([as built](#stop-quit-restart-archive-and-delete)).
-   The dialog is new design, prepared by the lead as variants.
+   The owner chose dialog A on 2026-12-07; it is built as described there.
 5. **Notifications for a child.** "No notification when a child finishes
    or fails (the parent's delivery Turn comes anyway); a notification when
    a child waits for my approval or answer, which opens the parent." Built

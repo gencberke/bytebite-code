@@ -104,9 +104,13 @@ Use the affected revision and its issue when comparing a changed surface.
   child in its parent's chat: its line with its own provider's mark and
   live progress, its Requests answered from the parent, its own history in
   the Subagents tab, Open Session, and a delivery Turn naming each child; a
-  child is off the sidebar while its parent is active (D-77). It waits for
-  the owner In Review, compared only on scripted captures, not native. The
-  next steps are GEN-300 slices 4 to 6 and the archive dialog's choice. The other M2 specs are still drafts in the
+  child is off the sidebar while its parent is active (D-77). Archiving a
+  parent whose tasks run offers dialog A, the owner's choice: archive when
+  they end (a waiting line with Cancel, and why a wait ended), stop them
+  and archive, or cancel; a child whose parent is gone, or the user's own
+  work in a child, notifies like any Session. Both wait for the owner In
+  Review, compared only on scripted captures, not native. The next steps
+  are GEN-300 slices 4 to 6. The other M2 specs are still drafts in the
   [spec index](specs/README.md), revised when their issue starts.
 - The [roadmap](roadmap.md#later-milestone-work-in-linear) links the M2 and M3
   package inventories. Use the [issue policy](workflows/linear.md) to add work.

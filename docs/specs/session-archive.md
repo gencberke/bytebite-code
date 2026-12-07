@@ -40,6 +40,7 @@ Blockers, in the order they are checked, with the refusal the user reads:
 | Pending Request | This Session is waiting for your answer. Answer it, then archive. |
 | Working or stopping Turn | This Session has a working Turn. Stop it or wait for it to finish, then archive. |
 | A provider's own subagent still running after its Turn ([provider subagents](provider-subagents.md)); one waiting on a Request is refused as a pending Request | This Session has a subagent running. Wait for it to finish, then archive. |
+| Delegated tasks running ([session delegation](session-delegation.md#stop-quit-restart-archive-and-delete)) | This Session has a delegated task running: `<title>`. Archive it when the task ends, or stop it and archive. (several: "delegated tasks running", named) |
 | Live background task (or one whose result is still being delivered) | This Session has background tasks running. Stop them or wait for them to finish, then archive. |
 | Queued messages, paused or not | This Session has queued messages. Send or remove them, then archive. |
 | Automatic continuation counting down or being prepared | This Session is about to continue its interrupted Turn. Cancel the continuation, then archive. |
@@ -51,7 +52,11 @@ Blockers, in the order they are checked, with the refusal the user reads:
 
 Commands (through `dispatch`, each with a command id and a saved receipt):
 `ArchiveSession(session)`, `RestoreSession(session)` and
-`SetInactivityArchive(days or none)`. A generic `SaveSetting` of the
+`SetInactivityArchive(days or none)`. A Session that runs delegated tasks
+has its own blocker, typed on the receipt as `archiveBlocker`, and its own
+commands, `ArchiveWithDelegatedTasks` and `CancelArchiveWait`, with a
+dialog in place of the refusal notice
+([session delegation](session-delegation.md#stop-quit-restart-archive-and-delete)). A generic `SaveSetting` of the
 inactivity key gets the same 1-to-90 validation. Archiving an archived Session
 and restoring an active one are accepted without a change.
 
