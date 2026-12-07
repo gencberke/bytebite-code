@@ -506,6 +506,30 @@ test('a delegated child notifies only when it waits for the user, naming the chi
         host.calls('deliver_notification').map((call) => call.args.notification),
         [{ sessionId: 'parent', kind: 'approval', title: 'Approval needed', body: 'Review the diff' }]
       )
+
+      // Another Session's agent messages the child: that Turn's result reaches that agent, not the
+      // parent, so its end notifies like any Session's (sixth outside review).
+      const message = historyItem('child', 'child-t3', 'child-t3-user', 0, {
+        kind: 'userMessage',
+        senderSessionId: 'other'
+      })
+      engine.emit({
+        kind: 'turnChanged',
+        sessionId: 'child',
+        turn: turnOverview('child', 'child-t3', 3, 'completed', { settledAtMs: 900, userMessage: message })
+      })
+      engine.emit({
+        kind: 'sessionChanged',
+        session: sessionSummary('child', { title: 'Review the diff', latestTurnStatus: 'completed', delegatedBy })
+      })
+      for (let round = 0; round < 5; round++) await setImmediate()
+      assert.deepEqual(
+        host
+          .calls('deliver_notification')
+          .map((call) => call.args.notification)
+          .slice(1),
+        [{ sessionId: 'child', kind: 'completion', title: 'Session completed', body: 'Review the diff' }]
+      )
     } finally {
       app.close()
     }

@@ -22,6 +22,8 @@ type LatestTurn = {
   limited: boolean
   /** The user's own message started it; an agent's message, such as a task's brief, names its sender. */
   userStarted: boolean
+  /** The Session whose agent's message started it. */
+  sender?: string
 }
 
 const settled = (status: TurnStatus) => status !== 'working' && status !== 'stopping'
@@ -162,7 +164,8 @@ export class SessionNotifications {
       settledAtMs: turn.settledAtMs,
       stopping: turn.status === 'stopping' || stoppedUnseen || (same && current?.stopping === true),
       limited: Boolean(turn.limit),
-      userStarted: turn.origin === 'user' && !!turn.userMessage && !turn.userMessage.senderSessionId
+      userStarted: turn.origin === 'user' && !!turn.userMessage && !turn.userMessage.senderSessionId,
+      sender: turn.origin === 'user' ? (turn.userMessage?.senderSessionId ?? undefined) : undefined
     }
     return true
   }
@@ -173,8 +176,8 @@ export class SessionNotifications {
    * never completion; a stopped or interrupted one notifies nothing. Each settlement is handled
    * once; a Turn resumed after a limit or restart settles again. A delegated child's task work
    * notifies nothing, since its result reaches the parent, whose own Turn then notifies; a Turn the
-   * user's own message started there (its task had settled) or any Turn of a child whose parent no
-   * longer exists notifies like any Session's (GEN-69).
+   * user's own message or another Session's agent started there, or any Turn of a child whose
+   * parent no longer exists, notifies like any Session's (GEN-69).
    */
   private settle(sessionId: string, session: Observed) {
     const turn = session.turn
@@ -188,10 +191,19 @@ export class SessionNotifications {
     else if (turn.status === 'completed' && !turn.stopping) this.deliver(sessionId, session, 'completion')
   }
 
-  /** A delegated child's settlement whose result reaches its parent, which still exists. */
+  /**
+   * A delegated child's settlement whose result reaches its parent, which still exists. A Turn
+   * another Session's agent started by its message reaches that agent, not the parent, and
+   * notifies like any Session's (sixth outside review).
+   */
   private silentChild(session: Observed, turn: LatestTurn) {
     const parent = session.parentSessionId
-    return parent !== undefined && this.sessions.has(parent) && !turn.userStarted
+    return (
+      parent !== undefined &&
+      this.sessions.has(parent) &&
+      !turn.userStarted &&
+      (turn.sender === undefined || turn.sender === parent)
+    )
   }
 
   private notify(sessionId: string, session: Observed, key: string, kind: NotificationKind) {
