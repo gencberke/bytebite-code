@@ -1940,11 +1940,14 @@ async fn an_unanswered_stop_ends_a_working_claude_as_promptly_as_before() {
     // later, not after the idle exit grace, so a follow-up waits no longer.
     let f = Fixture::new("interrupt-no-terminal");
     let pids = f.root.join("pids");
+    // The wrapper's pid is written before Claude starts: under a loaded
+    // suite the kill can come before the wrapper resumes after Claude
+    // exits, and then there is no `sleep` to look for.
     after_input_closes(
         &f,
         "--session-id",
-        "trap '' TERM",
-        &format!("/bin/sleep 60 & echo $$ $! > '{}'; wait", pids.display()),
+        &format!("trap '' TERM; echo $$ > '{}'", pids.display()),
+        &format!("/bin/sleep 60 & echo $! >> '{}'; wait", pids.display()),
     );
     let (controls, mut events, task) = f.start();
     loop {
