@@ -1,7 +1,6 @@
 // Pending (GEN-73): the composer's choice to compact a stale Session before sending, in the two
 // variants the owner compares (docs/specs/idle-compaction.md, "What is visible"). Nothing here is
 // wired; the engine decides staleness and the Session summary carries the token count.
-import { ChevronDownUpIcon } from '@/components/ui/icons'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -12,6 +11,7 @@ import {
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 export type CompactChoice = 'compact' | 'keep'
 
@@ -41,8 +41,9 @@ type CompactChoiceProps = {
 
 /**
  * Variant A (recommended): a chip on the foot's track, "Compact 245k" or "Keep 245k", that opens
- * the choice as the work mode and model chips open theirs. When the track runs out of room the
- * chip drops to its glyph, as every chip does; its name stays.
+ * the choice as the work mode and model chips open theirs. It has no glyph, so when the track runs
+ * out of room and the other chips drop to theirs, its label stays: what Send will do stays
+ * visible. It sits last on the track, in a slot of its own.
  */
 export function CompactChoiceChip({
   view,
@@ -56,8 +57,8 @@ export function CompactChoiceChip({
   return (
     <DropdownMenu modal={false} defaultOpen={defaultOpen}>
       <DropdownMenuTrigger asChild>
+        {/* No icon: the label is the chip's first child, so a narrow track keeps it (main.css). */}
         <Button variant="ghost" size="xs" aria-label={`History before sending: ${label}`}>
-          <ChevronDownUpIcon />
           <span>{label}</span>
         </Button>
       </DropdownMenuTrigger>
@@ -87,16 +88,14 @@ const stayOpen = (event: Event) => event.preventDefault()
 
 /**
  * Variant B: a line opening the draft's column that says how much history there is and shows
- * both choices as a segmented control (arrow keys move between them), so the choice is visible
+ * both choices as a segmented control (arrow keys move between them, and focus shows each one's
+ * tooltip), so the choice is visible
  * before Send without opening anything. It wraps on a narrow composer.
  */
 export function CompactChoiceLine({ view, onChoiceChange }: CompactChoiceProps) {
   return (
     <div data-slot="compact-choice" className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-1.5 text-xs">
-      <span className="flex items-center gap-1 text-chat-foreground-faint">
-        <ChevronDownUpIcon aria-hidden="true" className="size-3.5" />
-        {view.tokensLabel} tokens of history
-      </span>
+      <span className="text-chat-foreground-faint">{view.tokensLabel} tokens of history</span>
       <ToggleGroup
         type="single"
         size="sm"
@@ -107,9 +106,12 @@ export function CompactChoiceLine({ view, onChoiceChange }: CompactChoiceProps) 
         }}
       >
         {options(view).map((option) => (
-          <ToggleGroupItem key={option.value} value={option.value} title={option.description}>
-            {option.label}
-          </ToggleGroupItem>
+          <Tooltip key={option.value}>
+            <TooltipTrigger asChild>
+              <ToggleGroupItem value={option.value}>{option.label}</ToggleGroupItem>
+            </TooltipTrigger>
+            <TooltipContent side="top">{option.description}</TooltipContent>
+          </Tooltip>
         ))}
       </ToggleGroup>
     </div>

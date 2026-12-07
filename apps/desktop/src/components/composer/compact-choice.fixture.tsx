@@ -38,7 +38,7 @@ function StaleComposer({
     <ComposerDemo
       draft={draft}
       sendLabel={compactSendLabel(view)}
-      place={<CompactChoiceChip view={view} onChoiceChange={setChoice} defaultOpen={menuOpen} />}
+      beforeSend={<CompactChoiceChip view={view} onChoiceChange={setChoice} defaultOpen={menuOpen} />}
     />
   ) : (
     <ComposerDemo
@@ -77,7 +77,7 @@ function QueuedBehindCompaction() {
 /**
  * Variant A (recommended): a chip on the foot's track, "Compact 245k" or "Keep 245k", that opens
  * the choice like the work mode and model chips. Send's tooltip and name read "Compact and send"
- * while Compact is chosen. Narrow, the chip drops to its glyph with the other chips.
+ * while Compact is chosen. Narrow, the other chips drop to their glyphs and this label stays.
  */
 export const chipA = defineFixture({
   render: () => (
@@ -108,7 +108,7 @@ export const chipAOpen = defineFixture({
   )
 })
 
-/** Variant A in a narrow composer: the chip keeps its glyph and its name. */
+/** Variant A in a narrow composer: the other chips drop to their glyphs; the choice keeps its label. */
 export const chipANarrow = defineFixture({
   render: () => (
     <Narrow>

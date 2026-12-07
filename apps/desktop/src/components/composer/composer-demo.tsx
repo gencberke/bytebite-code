@@ -39,8 +39,10 @@ export type ComposerDemoProps = {
   open?: 'modes' | 'models' | 'effort'
   /** The `/` menu's rows and state, when not the samples. */
   slashMenu?: SlashMenuView
-  /** Pending (GEN-74, variant C): the workspace picker in the foot. Pending (GEN-73): the compaction chip. */
+  /** Pending (GEN-74, variant C): the workspace picker in the foot. */
   place?: ReactNode
+  /** Pending (GEN-73): the compaction chip, last on the foot's track (`CardComposer`'s `beforeSend`). */
+  beforeSend?: ReactNode
   /** Pending (GEN-73): Send's name and tooltip (`Composer`'s `sendLabel`). */
   sendLabel?: { name: string; hint: string }
   /** Pending (GEN-67, GEN-73): what opens the draft's column (`Composer`'s `draftLead`). */
@@ -113,6 +115,7 @@ export function ComposerDemo(props: ComposerDemoProps) {
         }}
         onStop={() => setTurn('stopping')}
         place={props.place}
+        beforeSend={props.beforeSend}
         model={
           <ModelOptionsPicker
             provider={choice.provider}
