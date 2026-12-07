@@ -6,9 +6,10 @@
 //! and as soon as a report arrives. A model the check no longer lists loses
 //! what was learned about it.
 use super::{Engine, State, draft, model_memory};
+use serde::Deserialize;
 use sphyrna_contracts::{EntityUpdate, ModelInfo, Setting};
 use sphyrna_provider::RuntimeGeneration;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub(super) const SETTING_KEY: &str = "bytebite-code.reportedModelOptions";
 
@@ -48,8 +49,19 @@ fn read(state: &State) -> Reports {
     state
         .settings
         .get(SETTING_KEY)
-        .and_then(|setting| serde_json::from_value(setting.value.clone()).ok())
+        .and_then(|setting| Reports::deserialize(&setting.value).ok())
         .unwrap_or_default()
+}
+
+/// What is saved for `instance`, as stored, without reading the rest.
+fn saved<'a>(state: &'a State, instance: &str) -> Option<&'a serde_json::Value> {
+    state.settings.get(SETTING_KEY)?.value.get(instance)
+}
+
+/// The ids `listed` holds, for lookups that stay linear with thousands of
+/// models (a user with many providers, GEN-302).
+fn ids(listed: &[ModelInfo]) -> HashSet<&str> {
+    listed.iter().map(|model| model.id.as_str()).collect()
 }
 
 fn change(reports: &Reports) -> Option<EntityUpdate> {
@@ -66,71 +78,138 @@ fn valid_text(text: &str) -> bool {
     !text.trim().is_empty() && text.len() <= MAX_TEXT && !text.chars().any(char::is_control)
 }
 
+/// What `report` says of its model's efforts: `Some(Some(_))` to record,
+/// `Some(None)` to forget (the model reported none), `None` for nothing.
+fn reported_efforts(report: &Report) -> Option<Option<LearnedEfforts>> {
+    if !valid_text(&report.model) {
+        return None;
+    }
+    let mut efforts: Vec<String> = Vec::new();
+    for effort in &report.efforts {
+        if valid_text(effort) && !efforts.contains(effort) && efforts.len() < MAX_EFFORTS {
+            efforts.push(effort.clone());
+        }
+    }
+    match report
+        .default_effort
+        .as_ref()
+        .filter(|default| efforts.contains(default))
+    {
+        Some(default_effort) => Some(Some(LearnedEfforts {
+            default_effort: default_effort.clone(),
+            efforts,
+        })),
+        // The model reported no effort: it offers none, whatever was learned
+        // before. An effort list without a usable default is not recorded.
+        None if report.efforts.is_empty() => Some(None),
+        None => None,
+    }
+}
+
 /// The setting change that records `report`, or `None` when it adds nothing.
 /// With `listed`, only models the instance's check lists are recorded.
+///
+/// A Session reports on every model it sets, usually what is saved already,
+/// so the report is first compared with the saved value as stored; the
+/// setting is read and written only when something may change.
 fn record(
     state: &State,
     instance: &str,
     report: &Report,
     listed: Option<&[ModelInfo]>,
 ) -> Option<EntityUpdate> {
-    let is_listed =
-        |id: &str| listed.is_none_or(|models| models.iter().any(|model| model.id == id));
+    let saved = saved(state, instance);
+    let efforts = reported_efforts(report).filter(|efforts| {
+        let known = saved.and_then(|saved| saved["efforts"].get(&report.model));
+        match efforts {
+            Some(efforts) => {
+                known
+                    .and_then(|known| LearnedEfforts::deserialize(known).ok())
+                    .as_ref()
+                    != Some(efforts)
+            }
+            None => known.is_some(),
+        }
+    });
+    let saved_labels = saved.and_then(|saved| saved["labels"].as_object());
+    let full = saved_labels.is_some_and(|labels| labels.len() >= MAX_LABELS);
+    let mut labels: Vec<(&String, &str)> = report
+        .labels
+        .iter()
+        .map(|(id, label)| (id, label.trim()))
+        .filter(|(id, label)| {
+            let known = saved_labels.and_then(|labels| labels.get(id.as_str()));
+            known.and_then(|known| known.as_str()) != Some(*label)
+                // Past the bound only a known model's label can change.
+                && (known.is_some() || !full)
+                && *label != id.as_str()
+                && valid_text(id)
+                && valid_text(label)
+        })
+        .collect();
+    if efforts.is_none() && labels.is_empty() {
+        return None;
+    }
+    if let Some(listed) = listed {
+        let listed = ids(listed);
+        labels.retain(|(id, _)| listed.contains(id.as_str()));
+        if efforts.is_some() && !listed.contains(report.model.as_str()) {
+            return record_labels(state, instance, labels);
+        }
+    }
     let mut reports = read(state);
     let entry = reports.entry(instance.to_owned()).or_default();
-    let before = entry.clone();
-    if valid_text(&report.model) && is_listed(&report.model) {
-        let mut efforts: Vec<String> = Vec::new();
-        for effort in &report.efforts {
-            if valid_text(effort) && !efforts.contains(effort) && efforts.len() < MAX_EFFORTS {
-                efforts.push(effort.clone());
-            }
+    let mut changed = match efforts {
+        Some(Some(efforts)) => {
+            entry.efforts.insert(report.model.clone(), efforts.clone()) != Some(efforts)
         }
-        match report
-            .default_effort
-            .as_ref()
-            .filter(|default| efforts.contains(default))
-        {
-            Some(default_effort) => {
-                entry.efforts.insert(
-                    report.model.clone(),
-                    LearnedEfforts {
-                        default_effort: default_effort.clone(),
-                        efforts,
-                    },
-                );
-            }
-            // The model reported no effort: it offers none, whatever was
-            // learned before. An effort list without a usable default is not
-            // recorded.
-            None if report.efforts.is_empty() => {
-                entry.efforts.remove(&report.model);
-            }
-            None => {}
-        }
-    }
-    for (id, label) in &report.labels {
-        let label = label.trim();
-        if valid_text(id)
-            && valid_text(label)
-            && label != id
-            && is_listed(id)
-            && (entry.labels.contains_key(id) || entry.labels.len() < MAX_LABELS)
-        {
-            entry.labels.insert(id.clone(), label.to_owned());
-        }
-    }
-    if *entry == before {
+        Some(None) => entry.efforts.remove(&report.model).is_some(),
+        None => false,
+    };
+    changed |= add_labels(entry, labels);
+    if !changed {
         return None;
     }
     change(&reports)
 }
 
+/// `record` for a report whose model is not listed: its labels alone.
+fn record_labels(
+    state: &State,
+    instance: &str,
+    labels: Vec<(&String, &str)>,
+) -> Option<EntityUpdate> {
+    if labels.is_empty() {
+        return None;
+    }
+    let mut reports = read(state);
+    if !add_labels(reports.entry(instance.to_owned()).or_default(), labels) {
+        return None;
+    }
+    change(&reports)
+}
+
+/// Add `labels` within the bound; whether any changed.
+fn add_labels(entry: &mut InstanceReports, labels: Vec<(&String, &str)>) -> bool {
+    let mut changed = false;
+    for (id, label) in labels {
+        if entry.labels.get(id).map(String::as_str) == Some(label) {
+            continue;
+        }
+        if entry.labels.contains_key(id) || entry.labels.len() < MAX_LABELS {
+            entry.labels.insert(id.clone(), label.to_owned());
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// `listed` with what Sessions reported: efforts for a model that lists none,
 /// a label for a model labelled with its bare id.
 pub(super) fn merged(state: &State, instance: &str, listed: &[ModelInfo]) -> Vec<ModelInfo> {
-    let reports = read(state);
-    let Some(learned) = reports.get(instance) else {
+    let Some(learned) =
+        saved(state, instance).and_then(|saved| InstanceReports::deserialize(saved).ok())
+    else {
         return listed.to_vec();
     };
     listed
@@ -156,15 +235,20 @@ pub(super) fn merged(state: &State, instance: &str, listed: &[ModelInfo]) -> Vec
 /// The setting change that forgets what was learned about models `listed` no
 /// longer holds, or `None` when nothing is forgotten.
 pub(super) fn prune(state: &State, instance: &str, listed: &[ModelInfo]) -> Option<EntityUpdate> {
-    let mut reports = read(state);
-    let entry = reports.get_mut(instance)?;
-    let before = entry.clone();
-    let is_listed = |id: &String| listed.iter().any(|model| &model.id == id);
-    entry.efforts.retain(|id, _| is_listed(id));
-    entry.labels.retain(|id, _| is_listed(id));
-    if *entry == before {
+    let saved = saved(state, instance)?;
+    let listed = ids(listed);
+    let stale = |field: &str| {
+        saved[field]
+            .as_object()
+            .is_some_and(|known| known.keys().any(|id| !listed.contains(id.as_str())))
+    };
+    if !stale("efforts") && !stale("labels") {
         return None;
     }
+    let mut reports = read(state);
+    let entry = reports.get_mut(instance)?;
+    entry.efforts.retain(|id, _| listed.contains(id.as_str()));
+    entry.labels.retain(|id, _| listed.contains(id.as_str()));
     if entry.efforts.is_empty() && entry.labels.is_empty() {
         reports.remove(instance);
     }
@@ -201,8 +285,8 @@ impl Engine {
         else {
             return;
         };
-        let listed = state.listed_models.get(&instance).cloned();
-        let Some(update) = record(&state, &instance, &report, listed.as_deref()) else {
+        let listed = state.listed_models.get(&instance).map(Vec::as_slice);
+        let Some(update) = record(&state, &instance, &report, listed) else {
             return;
         };
         if !self.transition(&mut state, vec![update], None, true) {
@@ -214,10 +298,10 @@ impl Engine {
     /// Merge the recorded reports into the instance's settled check and the
     /// draft that shows it, without a new check.
     fn show_learned_models(&self, state: &mut State, instance: &str) {
-        let Some(listed) = state.listed_models.get(instance).cloned() else {
+        let Some(listed) = state.listed_models.get(instance) else {
             return;
         };
-        let models = merged(state, instance, &listed);
+        let models = merged(state, instance, listed);
         let Some(mut check) = state.provider_checks.get(instance).cloned() else {
             return;
         };

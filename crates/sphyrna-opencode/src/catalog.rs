@@ -1,4 +1,5 @@
 use sphyrna_contracts::ModelInfo;
+use std::collections::HashSet;
 
 /// Read the `opencode --standalone models` listing: one `provider/model` id
 /// per line. The listing gives no effort values and no display names, so a
@@ -6,6 +7,8 @@ use sphyrna_contracts::ModelInfo;
 /// more. It marks no default either; the CLI's first model leads.
 pub(crate) fn models(listing: &str) -> Result<Vec<ModelInfo>, String> {
     let mut models: Vec<ModelInfo> = vec![];
+    // A user with many providers lists thousands of models (GEN-302).
+    let mut seen = HashSet::new();
     for line in listing.lines() {
         let id = line.trim();
         let Some((provider, model)) = id.split_once('/') else {
@@ -14,7 +17,7 @@ pub(crate) fn models(listing: &str) -> Result<Vec<ModelInfo>, String> {
         if provider.is_empty()
             || model.is_empty()
             || id.chars().any(char::is_whitespace)
-            || models.iter().any(|known| known.id == id)
+            || !seen.insert(id)
         {
             continue;
         }
