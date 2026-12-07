@@ -305,7 +305,18 @@ export type QueuedMessage = {
 /**
  * The Skills chosen for this message, resolved again at dispatch (GEN-75).
  */
-skills?: Array<SkillSelection>, backgroundTaskId?: string, attachments?: Array<MessageAttachment>, workModes: WorkModes | null, id: string, text: string, modelSelection: ModelSelection, runtimeMode: string, };
+skills?: Array<SkillSelection>, backgroundTaskId?: string, 
+/**
+ * The Session whose agent sent this message (GEN-301); absent for the
+ * user's own.
+ */
+senderSessionId?: string, 
+/**
+ * The delegated tasks whose results this entry delivers (GEN-69). As
+ * with a background task, the text is a notice and the provider input
+ * is built from the task records at dispatch.
+ */
+delegatedTaskIds?: Array<string>, attachments?: Array<MessageAttachment>, workModes: WorkModes | null, id: string, text: string, modelSelection: ModelSelection, runtimeMode: string, };
 
 export type TaskStatus = "pending" | "inProgress" | "completed";
 
@@ -355,7 +366,25 @@ export type SubagentFact = "brief" | "messages" | "outcome";
 
 export type SubagentLoss = "restart" | "process" | "turn";
 
-export type Subagent = { state: SubagentState, title: string, role?: string, brief?: string, model?: string, progress?: string, result?: string, failure?: string, totalTokens?: number, 
+export type SubagentOrigin = "provider" | "delegated";
+
+export type Subagent = { 
+/**
+ * `delegated` on a delegated task's child entry; absent on a provider's own child.
+ */
+origin?: SubagentOrigin, 
+/**
+ * The delegated task this entry shows.
+ */
+taskId?: string, 
+/**
+ * The delegated task's child Session.
+ */
+childSessionId?: string, 
+/**
+ * The child Session's provider instance and provider, which may differ from the parent's.
+ */
+providerInstance?: string, provider?: string, state: SubagentState, title: string, role?: string, brief?: string, model?: string, progress?: string, result?: string, failure?: string, totalTokens?: number, 
 /**
  * It outlived the Turn that launched it, or the provider launched it in the background.
  */
@@ -373,7 +402,11 @@ subagent?: Subagent,
 /**
  * The `subagent` Item this Item is the child's own activity of.
  */
-childItemId?: string, };
+childItemId?: string, 
+/**
+ * The Session whose agent sent this message (GEN-301); absent for the user's own.
+ */
+senderSessionId?: string, };
 
 export type Session = { providerConfigHome?: string, nextModelSelection?: ModelSelection, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, id: string, title: string, workspace: string, provider: string, turns: Array<Turn>, items: Array<Item>, requests: Array<ApprovalRequest>, };
 
@@ -443,6 +476,8 @@ export type ArchivedSessionPage = { sessions: Array<ArchivedSession>,
  */
 nextCursor: string | null, };
 
+export type DelegatedBy = { parentSessionId: string, taskId: string, };
+
 export type SessionSummary = { providerConfigHome?: string, nextModelSelection?: ModelSelection, steerableTurnId?: string, latestSteer?: SteerReceipt, nextWorkModes: WorkModes | null, queue: MessageQueue, projectId: string | null, pinned: boolean, unread: boolean, id: string, title: string, workspace: string, provider: string, providerInstance: string, providerConversationReference: string | null, createdAtMs: number, lastActivityAtMs: number, continuationUnavailableReason: string | null, latestTurnStatus: TurnStatus, latestTurnPreview: string | null, latestModelSelection: ModelSelection, pendingRequests: number, pendingQuestions: number, 
 /**
  * Present while the Session is archived; active lists never carry it.
@@ -464,7 +499,12 @@ worktree?: SessionWorktree,
  * The Session whose agent started this one (GEN-300); absent when the
  * user did.
  */
-createdBySessionId?: string, };
+createdBySessionId?: string, 
+/**
+ * The delegated task this Session was started for, and its parent
+ * Session (GEN-69); absent for any other Session.
+ */
+delegatedBy?: DelegatedBy, };
 
 export type EngineUpdate = { "kind": "providerUpdatesChanged", updates: ProviderUpdates, } | { "kind": "usageLimitsChanged", limits: ProviderUsageLimits, } | { "kind": "usageLimitsRemoved", providerInstance: string, } | { "kind": "commandCatalogChanged", catalog: CommandCatalog, } | { "kind": "commandCatalogRemoved", providerInstance: string, workspace: string, } | { "kind": "providerProfilesChanged", profiles: Array<ProviderProfile>, } | { "kind": "providerCheckRemoved", providerInstance: string, } | { "kind": "providerCheckChanged", check: ProviderCheck, } | { "kind": "settingChanged", setting: Setting, } | { "kind": "settingRemoved", key: string, } | { "kind": "projectChanged", project: Project, } | { "kind": "projectRemoved", projectId: string, } | { "kind": "sessionRemoved", sessionId: string, } | { "kind": "sessionChanged", session: SessionSummary, } | { "kind": "sessionArchived", sessionId: string, } | { "kind": "turnChanged", sessionId: string, turn: TurnOverview, } | { "kind": "itemChanged", sessionId: string, item: HistoryItem, } | { "kind": "requestChanged", sessionId: string, request: ApprovalRequest | null, history: HistoryRequest, } | { "kind": "backgroundTaskChanged", sessionId: string, task: BackgroundTask, } | { "kind": "contentAppended", sessionId: string, itemId: string, field: ContentField, previousRevision: string, value: HistoryTextValue, fragment: string, trimStartBytes: number, outputDroppedBytes: number | null, } | { "kind": "restartContinuationChanged", sessionId: string, continuation: RestartContinuation | null, } | { "kind": "sessionControlChanged", sessionId: string, runtimePresent: boolean, hasBackgroundTasks?: boolean, waitingForBackgroundTasks?: boolean, } | { "kind": "draftChanged", draft: DraftState | null, } | { "kind": "storageChanged", storage: StorageState, } | { "kind": "runtimeRecoveryChanged", error: string | null, } | { "kind": "checkoutSwitched", sessionIds: Array<string>, } | { "kind": "worktreeRemoval", outcome: WorktreeRemovalOutcome, };
 
@@ -486,7 +526,11 @@ export type HistoryTextChunk = { epoch: string, sequence: number, sessionId: str
 
 export type HistoryWorkItem = { title: HistoryTextValue, status: WorkStatus, output: HistoryTextValue, outputDroppedBytes: number, changeCount: number, action?: ToolAction, };
 
-export type HistoryItem = { attachments?: Array<MessageAttachment>, skills?: Array<SkillSelection>, id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, subagent?: Subagent, childItemId?: string, };
+export type HistoryItem = { attachments?: Array<MessageAttachment>, skills?: Array<SkillSelection>, id: string, sessionId: string, turnId: string, position: number, kind: ItemKind, completed: boolean, createdAtMs: number, text: HistoryTextValue, work: HistoryWorkItem | null, subagent?: Subagent, childItemId?: string, 
+/**
+ * The Session whose agent sent this message (GEN-301).
+ */
+senderSessionId?: string, };
 
 export type TurnOverview = { changes?: TurnChanges, backgroundTaskId?: string, origin: TurnOrigin, progress?: TurnProgress, id: string, sessionId: string, position: number, status: TurnStatus, startedAtMs: number, settledAtMs: number | null, modelProvider: HistoryTextValue, modelId: HistoryTextValue, modelEffort: HistoryTextValue | null, resolvedModel?: string | null, runtimeMode: HistoryTextValue, 
 /**

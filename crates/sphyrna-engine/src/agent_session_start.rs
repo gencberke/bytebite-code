@@ -286,6 +286,7 @@ impl Engine {
             limit: None,
             worktree: plan.worktree.clone(),
             created_by_session_id: Some(scope.session_id.clone()),
+            delegated_by: None,
         };
         let payload = serde_json::to_string(&reply).map_err(|_| endpoint_error())?;
         let record =

@@ -224,6 +224,7 @@ fn child_item(session: &SessionState, saved: Option<HistoryItem>, item_id: &str)
         work: None,
         subagent: saved.subagent,
         child_item_id: saved.child_item_id,
+        sender_session_id: None,
     })
 }
 
@@ -477,6 +478,11 @@ impl Engine {
                 provider_reference: Some(reference.clone()),
                 work: None,
                 subagent: Some(Subagent {
+                    origin: None,
+                    task_id: None,
+                    child_session_id: None,
+                    provider_instance: None,
+                    provider: None,
                     state: SubagentState::Running,
                     title: "Subagent".into(),
                     role: None,
@@ -493,6 +499,7 @@ impl Engine {
                     lost_at: None,
                 }),
                 child_item_id: parent.map(|parent| parent.item_id),
+                sender_session_id: None,
             };
             (turn_id, item)
         };

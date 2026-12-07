@@ -44,6 +44,7 @@ fn item(session: &str, turn_id: &str, position: u32, kind: ItemKind, text: Strin
         work: None,
         subagent: None,
         child_item_id: None,
+        sender_session_id: None,
     }
 }
 fn populated(store: &mut HistoryStore) -> (String, Item, String) {
@@ -901,7 +902,7 @@ fn current_v6_fixture_migrates_atomically_and_preserves_original_records() {
                 .connection
                 .pragma_query_value(None, "user_version", |r| r.get(0))
                 .unwrap();
-            assert_eq!(version, 15);
+            assert_eq!(version, 16);
             for (id, payload) in payloads {
                 let original: Item = serde_json::from_str(&payload).unwrap();
                 assert_eq!(
@@ -1481,7 +1482,7 @@ fn genuine_runtime_v6_fixtures_preserve_records_and_question_receipts() {
                 .connection
                 .pragma_query_value(None, "user_version", |row| row.get(0))
                 .unwrap();
-            assert_eq!(actual_version, 15);
+            assert_eq!(actual_version, 16);
             let stored_summary: SessionSummary = serde_json::from_str(
                 &store
                     .connection
@@ -1668,6 +1669,7 @@ fn normalized_item(store: &HistoryStore, session: &str, turn: &str, id: &str) ->
         work,
         subagent: None,
         child_item_id: None,
+        sender_session_id: None,
     }
 }
 
@@ -1925,7 +1927,7 @@ fn v8_canonical_migration_preserves_genuine_v6_records_and_request_foreign_key()
             .connection
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 15);
+        assert_eq!(version, 16);
         for table in ["turns", "items"] {
             let exists: bool = store
                 .connection
@@ -2509,6 +2511,8 @@ fn indexed_recovery_pauses_settled_queues_and_preserves_empty_answer_uncertainty
     summary.queue.entries.push(QueuedMessage {
         skills: None,
         background_task_id: None,
+        sender_session_id: None,
+        delegated_task_ids: None,
         attachments: None,
         work_modes: None,
         id: "queued".into(),
@@ -2591,6 +2595,8 @@ fn indexed_recovery_does_not_publish_summary_on_late_storage_failure() {
     summary.queue.entries.push(QueuedMessage {
         skills: None,
         background_task_id: None,
+        sender_session_id: None,
+        delegated_task_ids: None,
         attachments: None,
         work_modes: None,
         id: "queued".into(),
@@ -2649,7 +2655,7 @@ fn r5_j06_r3_existing_v8_recovery_refuses_corrupt_active_headers_atomically() {
             .connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 15);
+        assert_eq!(version, 16);
         let command: String = store
             .connection
             .query_row(
@@ -6206,6 +6212,8 @@ fn steering_stop_before_write_and_crash_after_write_preserve_delivery_truth() {
             summary.queue.entries.push(QueuedMessage {
                 skills: None,
                 background_task_id: None,
+                sender_session_id: None,
+                delegated_task_ids: None,
                 id: "queued-guidance".into(),
                 attachments: None,
                 text: "Keep original wording".into(),
@@ -6587,7 +6595,7 @@ fn v10_history_migrates_with_implicit_user_origin_and_preserves_missing_message_
         .connection
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 15);
+    assert_eq!(version, 16);
     let migrated: String = store
         .connection
         .query_row(

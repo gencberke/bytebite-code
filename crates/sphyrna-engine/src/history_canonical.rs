@@ -196,6 +196,7 @@ pub(super) fn item(db: &Connection, id: &str) -> Result<Item, String> {
         work,
         subagent: header.subagent,
         child_item_id: header.child_item_id,
+        sender_session_id: header.sender_session_id,
     })
 }
 

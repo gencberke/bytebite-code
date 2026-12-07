@@ -1,7 +1,7 @@
 //! What an agent asks the app through the agent endpoint and what it gets
-//! back (GEN-300). These travel to agents as MCP tool results, never to the
-//! UI, so they are not generated into TypeScript.
-use crate::{InteractionMode, TurnStatus};
+//! back (GEN-300, GEN-69, GEN-301). These travel to agents as MCP tool
+//! results, never to the UI, so they are not generated into TypeScript.
+use crate::{InteractionMode, SteerStatus, TurnStatus};
 use serde::{Deserialize, Serialize};
 
 /// The longest a `wait` call holds before returning, so it ends inside Claude
@@ -78,6 +78,85 @@ pub struct StartSessionCall {
     pub permission_level: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
+    #[serde(default)]
+    pub request_id: Option<String>,
+}
+
+/// The most characters of a `delegate` brief or a `send_message` message
+/// (T3 Code's prompt bound).
+pub const AGENT_MESSAGE_CHARACTERS: usize = 120_000;
+
+/// The most characters of a delegated task's title.
+pub const AGENT_TITLE_CHARACTERS: usize = 512;
+
+/// How `send_message` hands its message to the target Session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentSendMode {
+    /// Steer a working Turn that accepts guidance, start a Turn on an idle
+    /// Session with nothing queued, otherwise join the queue.
+    #[default]
+    Auto,
+    Queue,
+    Steer,
+}
+
+/// A message to any Session, exactly as given (GEN-301).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendMessageCall {
+    pub session_id: String,
+    pub message: String,
+    #[serde(default)]
+    pub mode: Option<AgentSendMode>,
+    #[serde(default)]
+    pub request_id: Option<String>,
+}
+
+/// The work a delegated child is asked to take on; any but `general` opens
+/// its brief with a role line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentTaskRole {
+    Implementation,
+    Research,
+    Review,
+    Design,
+    Test,
+    General,
+}
+
+/// Where a delegated child works.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentIsolation {
+    /// The parent's folder, or its ready linked worktree.
+    #[default]
+    Shared,
+    /// A new linked worktree from the parent checkout's current commit.
+    Worktree,
+}
+
+/// A brief handed to a child Session (GEN-69). Settings default to the
+/// caller's and never widen past them, as for `start_session`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DelegateCall {
+    pub brief: String,
+    #[serde(default)]
+    pub provider_instance: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub permission_level: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub role: Option<AgentTaskRole>,
+    #[serde(default)]
+    pub isolation: Option<AgentIsolation>,
     #[serde(default)]
     pub request_id: Option<String>,
 }
@@ -256,6 +335,62 @@ pub struct AgentStart {
     pub replayed: bool,
 }
 
+/// What became of a `send_message`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentDelivery {
+    /// It started a Turn in the target Session.
+    Started,
+    /// It was steered into the target's working Turn.
+    Steered,
+    /// It waits in the target's queue.
+    Queued,
+}
+
+/// The receipt of a `send_message`. `steer` is the steer's status when the
+/// call returned, and `held` the reason the target's queue is held when the
+/// message waits behind it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentSend {
+    pub session_id: String,
+    pub message_id: String,
+    pub delivery: AgentDelivery,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer: Option<SteerStatus>,
+    /// The provider's reason for a rejected or uncertain steer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steer_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
+    /// The delegated task a message to one's own settled child started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    pub replayed: bool,
+}
+
+/// The receipt of a `delegate`: the task, its child Session and first Turn,
+/// and the settings they took.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AgentDelegate {
+    pub task_id: String,
+    pub session_id: String,
+    pub turn_id: String,
+    pub provider_instance: String,
+    pub provider: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interaction_mode: Option<InteractionMode>,
+    pub replayed: bool,
+    /// What the agent does next.
+    pub next: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentErrorCode {
@@ -270,6 +405,10 @@ pub enum AgentErrorCode {
     RequestConflict,
     NoActiveTurn,
     EndpointError,
+    /// The target Session is archived and takes no messages.
+    SessionArchived,
+    /// `steer` named a Session whose Turn does not accept guidance.
+    NotSteerable,
 }
 
 /// Why `start_session` was `not_admitted`: an obstacle the user's own first

@@ -700,6 +700,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
             subagent
         }),
         child_item_id: item.child_item_id.clone(),
+        sender_session_id: item.sender_session_id.clone(),
     };
     let kind = json(&item.kind)?;
     tx.execute(

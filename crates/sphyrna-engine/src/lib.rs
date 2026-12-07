@@ -2947,6 +2947,7 @@ impl Engine {
                                 limit: None,
                                 worktree: target.binding.map(Box::new),
                                 created_by_session_id: None,
+                                delegated_by: None,
                             };
                             let turn_id = turn.id.clone();
                             changes.extend([

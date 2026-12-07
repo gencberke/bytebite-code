@@ -86,6 +86,8 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
             queue.entries.push(QueuedMessage {
                 skills: (!skills.is_empty()).then_some(skills),
                 background_task_id: None,
+                sender_session_id: None,
+                delegated_task_ids: None,
                 attachments,
                 work_modes: input.work_modes.cloned(),
                 id: entry_id,

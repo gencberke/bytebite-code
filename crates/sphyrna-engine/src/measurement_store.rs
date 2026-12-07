@@ -157,6 +157,7 @@ pub fn generate_store(directory: &Path, spec: &StoreSpec) -> Result<StoreSummary
                     work: None,
                     subagent: None,
                     child_item_id: None,
+                    sender_session_id: None,
                 });
                 position += 1;
             }

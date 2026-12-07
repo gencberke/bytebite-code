@@ -127,6 +127,17 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub background_task_id: Option<String>,
+    /// The Session whose agent sent this message (GEN-301); absent for the
+    /// user's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sender_session_id: Option<String>,
+    /// The delegated tasks whose results this entry delivers (GEN-69). As
+    /// with a background task, the text is a notice and the provider input
+    /// is built from the task records at dispatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delegated_task_ids: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub attachments: Option<Vec<MessageAttachment>>,
@@ -313,11 +324,40 @@ pub enum SubagentLoss {
     Turn,
 }
 
+/// Where a child comes from (session delegation spec). A saved child without one is a provider's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SubagentOrigin {
+    /// The provider's own subagent.
+    Provider,
+    /// A delegated task's child Session, on any provider (GEN-69).
+    Delegated,
+}
+
 /// A subagent as its parent Session records it. Every optional field is present only when the
 /// provider reported it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Subagent {
+    /// `delegated` on a delegated task's child entry; absent on a provider's own child.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub origin: Option<SubagentOrigin>,
+    /// The delegated task this entry shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub task_id: Option<String>,
+    /// The delegated task's child Session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub child_session_id: Option<String>,
+    /// The child Session's provider instance and provider, which may differ from the parent's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider_instance: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub provider: Option<String>,
     pub state: SubagentState,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -385,6 +425,10 @@ pub struct Item {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub child_item_id: Option<String>,
+    /// The Session whose agent sent this message (GEN-301); absent for the user's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub sender_session_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -507,6 +551,20 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub created_by_session_id: Option<String>,
+    /// The delegated task this Session was started for, and its parent
+    /// Session (GEN-69); absent for any other Session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub delegated_by: Option<DelegatedBy>,
+}
+
+/// A child Session's lineage: the parent Session that delegated it and the
+/// task it was started for. The parent may since have been deleted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DelegatedBy {
+    pub parent_session_id: String,
+    pub task_id: String,
 }
 
 impl ModelSelection {
@@ -560,6 +618,7 @@ impl Session {
                 }),
             worktree: None,
             created_by_session_id: None,
+            delegated_by: None,
             latest_turn_status: turn.status,
             latest_turn_preview: None,
             latest_model_selection: turn.model_selection.clone(),
@@ -1794,6 +1853,7 @@ pub fn typescript() -> String {
         SubagentState::decl(&config),
         SubagentFact::decl(&config),
         SubagentLoss::decl(&config),
+        SubagentOrigin::decl(&config),
         Subagent::decl(&config),
         Item::decl(&config),
         Session::decl(&config),
@@ -1812,6 +1872,7 @@ pub fn typescript() -> String {
         ArchivedSession::decl(&config),
         ArchivedSessionQuery::decl(&config),
         ArchivedSessionPage::decl(&config),
+        DelegatedBy::decl(&config),
         SessionSummary::decl(&config),
         EngineUpdate::decl(&config),
         ContentField::decl(&config),

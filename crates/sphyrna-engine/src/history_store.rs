@@ -39,6 +39,7 @@ pub(super) fn saved_item(item: &Item) -> Cow<'_, Item> {
         provider_reference: item.provider_reference.clone(),
         subagent: item.subagent.clone(),
         child_item_id: item.child_item_id.clone(),
+        sender_session_id: item.sender_session_id.clone(),
         work: item.work.as_ref().map(|work| WorkItem {
             title: work.title.clone(),
             status: work.status,
@@ -86,7 +87,7 @@ impl From<String> for CommitError {
     }
 }
 
-const CURRENT_SCHEMA: u32 = 15;
+const CURRENT_SCHEMA: u32 = 16;
 
 /// A Session's own completed user and assistant messages, the Items an
 /// agent's `read_session` pages through (GEN-300). A query must repeat this
@@ -188,6 +189,39 @@ fn migrate_agent_requests(tx: &Transaction<'_>) -> Result<(), String> {
            input_digest TEXT NOT NULL, payload TEXT NOT NULL,
            PRIMARY KEY(caller_session_id,request_id)
          );",
+    )
+    .map_err(|error| error.to_string())?;
+    tx.pragma_update(None, "user_version", 15)
+        .map_err(|error| error.to_string())?;
+    migrate_delegated_tasks(tx)
+}
+
+fn migrate_delegated_tasks(tx: &Transaction<'_>) -> Result<(), String> {
+    // GEN-69 and GEN-301: one row per delegated task, read by its parent
+    // Session (its children, owed deliveries, the parent's Stop) and by its
+    // child Session (settling it when the child's Turn ends). Neither
+    // Session's deletion removes the row: a child outlives a deleted parent,
+    // and a parent's child entry keeps a deleted child's brief and result.
+    // `record` holds the task's fixed fields and outcome as JSON. Saved
+    // Sessions, Items and queued entries without lineage, sender or
+    // deliveries read as before. Publishing schema 16 prevents an older
+    // reader from rewriting a Session or queue without them, which would
+    // dispatch a result delivery as an ordinary message.
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS delegated_tasks (
+           id TEXT PRIMARY KEY,
+           parent_session_id TEXT NOT NULL,
+           child_session_id TEXT NOT NULL,
+           parent_task_id TEXT,
+           state TEXT NOT NULL,
+           delivery TEXT NOT NULL,
+           delivery_entry_id TEXT,
+           record TEXT NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS delegated_tasks_parent
+           ON delegated_tasks(parent_session_id);
+         CREATE INDEX IF NOT EXISTS delegated_tasks_child
+           ON delegated_tasks(child_session_id);",
     )
     .map_err(|error| error.to_string())?;
     tx.pragma_update(None, "user_version", CURRENT_SCHEMA)
@@ -457,6 +491,10 @@ impl HistoryStore {
         } else if version == 14 {
             let tx = connection.transaction().map_err(|e| e.to_string())?;
             migrate_agent_requests(&tx)?;
+            tx.commit().map_err(|e| e.to_string())?;
+        } else if version == 15 {
+            let tx = connection.transaction().map_err(|e| e.to_string())?;
+            migrate_delegated_tasks(&tx)?;
             tx.commit().map_err(|e| e.to_string())?;
         }
         // Existing stores have no changes field. Index only pending measurements
@@ -1307,6 +1345,200 @@ mod tests {
         // Opening again runs no step twice.
         let store = HistoryStore::open(dir.path()).unwrap();
         assert!(store.agent_request(&caller, "request").unwrap().is_some());
+    }
+
+    /// GEN-69: a store written at schema 15, with a Session, a provider's
+    /// subagent Item, a command receipt and an agent request receipt, gains
+    /// the delegated task table in one step and keeps every row; the version
+    /// it then publishes is one an older reader refuses, as this build
+    /// refuses a newer one, leaving the file as it was.
+    #[test]
+    fn schema_15_stores_gain_delegated_tasks_and_keep_their_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.sqlite3");
+        let mut store = HistoryStore::open(dir.path()).unwrap();
+        let turn = sphyrna_contracts::Turn {
+            changes: None,
+            background_task_id: None,
+            origin: Default::default(),
+            automatic_restart_chain: None,
+            progress: None,
+            work_modes: None,
+            position: 0,
+            id: "turn".into(),
+            session_id: "session".into(),
+            model_selection: sphyrna_contracts::ModelSelection {
+                provider: "Provider".into(),
+                model: "model".into(),
+                effort: None,
+            },
+            resolved_model: None,
+            runtime_mode: "mode".into(),
+            status: TurnStatus::Completed,
+            error: None,
+            failure_detail: None,
+            limit: None,
+            limit_continuation: None,
+            started_at_ms: 1.0,
+            settled_at_ms: Some(2.0),
+        };
+        let item = |position: u32, kind: ItemKind, text: &str| Item {
+            attachments: None,
+            skills: None,
+            position,
+            completed: true,
+            id: format!("item-{position}"),
+            session_id: "session".into(),
+            turn_id: "turn".into(),
+            kind,
+            text: text.into(),
+            created_at_ms: 1.0,
+            provider_reference: None,
+            work: None,
+            subagent: None,
+            child_item_id: None,
+            sender_session_id: None,
+        };
+        let child = Item {
+            subagent: Some(sphyrna_contracts::Subagent {
+                origin: None,
+                task_id: None,
+                child_session_id: None,
+                provider_instance: None,
+                provider: None,
+                state: sphyrna_contracts::SubagentState::Completed,
+                title: "Child".into(),
+                role: None,
+                brief: Some("Look around".into()),
+                model: None,
+                progress: None,
+                result: Some("Found it".into()),
+                failure: None,
+                total_tokens: None,
+                background: false,
+                started_at_ms: 1.0,
+                ended_at_ms: Some(2.0),
+                unreported: vec![],
+                lost_at: None,
+            }),
+            ..item(1, ItemKind::Subagent, "")
+        };
+        let session = Session {
+            provider_config_home: None,
+            next_model_selection: None,
+            next_work_modes: None,
+            queue: Default::default(),
+            project_id: None,
+            pinned: false,
+            unread: false,
+            provider_instance: "default".into(),
+            provider_conversation_reference: Some("native".into()),
+            created_at_ms: 1.0,
+            last_activity_at_ms: 2.0,
+            id: "session".into(),
+            title: "Saved".into(),
+            workspace: "/workspace".into(),
+            provider: "Provider".into(),
+            turns: vec![turn.clone()],
+            items: vec![item(0, ItemKind::UserMessage, "Ping"), child.clone()],
+            requests: vec![],
+        };
+        let mut updates = vec![
+            EntityUpdate::SessionChanged {
+                session: session.summary(),
+            },
+            EntityUpdate::TurnChanged {
+                session_id: "session".into(),
+                turn,
+            },
+        ];
+        updates.extend(session.items.iter().map(|item| EntityUpdate::ItemChanged {
+            session_id: "session".into(),
+            item: item.clone(),
+        }));
+        let receipt = CommandReceipt {
+            provider_profile_id: None,
+            project_id: None,
+            command_id: "command".into(),
+            accepted: true,
+            session_id: Some("session".into()),
+            turn_id: Some("turn".into()),
+            error: None,
+        };
+        store.commit(1, &updates, Some(&receipt)).unwrap();
+        store
+            .commit_with(
+                2,
+                vec![],
+                None,
+                Some(&AgentRequestRecord {
+                    caller_session_id: "session",
+                    request_id: "request",
+                    input_digest: "digest",
+                    payload: "{}",
+                }),
+                |_, _| Ok(()),
+            )
+            .map_err(|_| "commit failed")
+            .unwrap();
+        drop(store);
+        // As schema 15 left it: no delegated task table.
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch("DROP TABLE delegated_tasks; PRAGMA user_version=15;")
+            .unwrap();
+        let tables = ["sessions", "turns", "items", "requests", "receipts"];
+        let payloads: Vec<_> = tables
+            .iter()
+            .map(|table| raw_payloads(&db, table))
+            .collect();
+        drop(db);
+
+        let store = HistoryStore::open(dir.path()).unwrap();
+        let version: u32 = store
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, 16);
+        for (table, before) in tables.iter().zip(payloads) {
+            assert_eq!(raw_payloads(&store.connection, table), before, "{table}");
+        }
+        let (history, receipts) = store.load().unwrap();
+        assert_eq!(history.sessions[0].items[1], child);
+        assert_eq!(receipts["command"], receipt);
+        assert_eq!(
+            store.agent_request("session", "request").unwrap(),
+            Some(("digest".into(), "{}".into()))
+        );
+        let summary = &store.summaries().unwrap()[0];
+        assert_eq!(summary.delegated_by, None);
+        let indexes: Vec<String> = store
+            .connection
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type='index'
+                   AND tbl_name='delegated_tasks' AND name LIKE 'delegated_tasks_%' ORDER BY name",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(indexes, ["delegated_tasks_child", "delegated_tasks_parent"]);
+        let tasks: i64 = store
+            .connection
+            .query_row("SELECT count(*) FROM delegated_tasks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(tasks, 0);
+        drop(store);
+
+        // A reader one schema behind refuses this store and leaves it as it was.
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", CURRENT_SCHEMA + 1)
+            .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let refused = HistoryStore::open(dir.path()).err().unwrap();
+        assert!(refused.contains("newer than supported"), "{refused}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
     #[test]
     fn real_v3_migrates_without_rewriting_history_and_rolls_back_on_failure() {

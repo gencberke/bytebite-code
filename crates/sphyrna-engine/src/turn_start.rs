@@ -107,6 +107,7 @@ impl Engine {
             work: None,
             subagent: None,
             child_item_id: None,
+            sender_session_id: None,
         };
         let effect = Effect::Start {
             session_id: new.session_id,

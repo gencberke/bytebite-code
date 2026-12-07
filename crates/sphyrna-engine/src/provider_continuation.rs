@@ -39,6 +39,8 @@ pub(super) fn enqueue(
         skills: None,
         id: id(),
         background_task_id: Some(record.task.id.clone()),
+        sender_session_id: None,
+        delegated_task_ids: None,
         text: notice(&record.task),
         attachments: None,
         work_modes: latest.work_modes.clone(),
@@ -192,6 +194,7 @@ impl Engine {
             work: None,
             subagent: None,
             child_item_id: None,
+            sender_session_id: None,
         };
         let mut summary = session.summary.clone();
         summary.latest_turn_status = TurnStatus::Working;

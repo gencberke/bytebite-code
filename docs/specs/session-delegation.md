@@ -64,6 +64,13 @@ Built:
   input digest, first receipt), written in the transaction that creates the
   started Session and deleted with the calling Session; and
   `SessionSummary.created_by_session_id`, generated into TypeScript.
+- Store schema 16 (GEN-69 slice 1): the table `delegated_tasks` (task ID,
+  parent and child Session, each indexed, parent task, state, delivery
+  state, the ID of the queued entry a delivery rides in, and the rest of the
+  record as JSON), with no foreign key to either Session so that a deletion
+  of either leaves it; and the contract fields of the
+  [store section](#state-the-store-holds), generated into TypeScript. The
+  UI reads none of them yet.
 - Store schema 14 (GEN-68): a child is a `subagent` Item under the Turn that
   launched it; its own activity Items carry `child_item_id`; a child's Request
   carries `child_item_id` and `child_title`; the reads

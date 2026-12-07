@@ -951,6 +951,7 @@ fn referenced_item(
             },
             subagent: item.subagent.clone(),
             child_item_id: item.child_item_id.clone(),
+            sender_session_id: item.sender_session_id.clone(),
         }));
     }
     let Some(saved) = saved else { return Ok(None) };
@@ -975,6 +976,7 @@ fn referenced_item(
         work: None,
         subagent: saved.subagent.clone(),
         child_item_id: saved.child_item_id.clone(),
+        sender_session_id: saved.sender_session_id.clone(),
     }))
 }
 /// The most of an Item's live content a credential completed by the next
@@ -1179,5 +1181,6 @@ fn new_item(
         work: None,
         subagent: None,
         child_item_id: None,
+        sender_session_id: None,
     })
 }

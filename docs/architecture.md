@@ -188,7 +188,7 @@ The paging engine and the shared history interface are assembled in this
 checkout. Schema v8 made normalized Turn/Item headers and text parts canonical
 and removed duplicate legacy payload tables transactionally. Schema v9 added
 stored message attachments. Schema v10 adds Session-owned background tasks,
-their lifecycle and bounded output. Schema v11 records the Turn origin and keeps older Turns user-origin. Schema v12 adds the Session archive state; older Sessions read as unarchived. Sessions, original Requests, command receipts, settings,
+their lifecycle and bounded output. Schema v11 records the Turn origin and keeps older Turns user-origin. Schema v12 adds the Session archive state; older Sessions read as unarchived. Schemas v13 to v15 add worktree bindings, a child's link to its subagent Item and agent request receipts; v16 adds delegated tasks, indexed by parent and child Session ([session delegation](specs/session-delegation.md#state-the-store-holds)). Sessions, original Requests, command receipts, settings,
 Projects and owned-runtime records remain durable. The owning
 [paging specification](specs/paged-history.md) describes the accepted baseline
 and its verification limits. Selected first-flow evidence is on the
