@@ -277,3 +277,50 @@ impl Pending {
     }
 }
 pub type Requests = HashMap<String, Pending>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(event: ProviderEvent) -> Vec<(String, Option<ApprovalOptionKind>)> {
+        let ProviderEvent::Approval { options, .. } = event else {
+            panic!("an approval");
+        };
+        options
+            .into_iter()
+            .map(|option| (option.id, option.kind))
+            .collect()
+    }
+
+    /// Only a plain refusal names a kind an agent answering for its child
+    /// may choose; allowing, and an MCP server's cancel, stay the user's
+    /// (GEN-69, sixth outside review).
+    #[test]
+    fn only_a_refusal_names_a_kind() {
+        use ApprovalOptionKind::Deny;
+        let (_, tool) = normalize(
+            "r1",
+            &json!({"tool_name": "Bash", "tool_use_id": "t1",
+                    "input": {"command": "cargo test"}}),
+        )
+        .unwrap();
+        assert_eq!(
+            kinds(tool),
+            [("allow".to_owned(), None), ("deny".to_owned(), Some(Deny))]
+        );
+        let (_, consent) = crate::mcp_approval::normalize(
+            "r2",
+            &json!({"mcp_server_name": "docs", "message": "Allow docs?",
+                    "requested_schema": {"type": "object", "properties": {}}}),
+        )
+        .unwrap();
+        assert_eq!(
+            kinds(consent),
+            [
+                ("once".to_owned(), None),
+                ("decline".to_owned(), Some(Deny)),
+                ("cancel".to_owned(), None),
+            ]
+        );
+    }
+}

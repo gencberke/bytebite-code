@@ -337,6 +337,24 @@ impl Pending {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only the plain refusal names a kind an agent answering for its
+    /// child may choose; allowing stays the user's (GEN-69, sixth outside
+    /// review).
+    #[test]
+    fn only_the_refusal_names_a_kind() {
+        let kinds: Vec<_> = approval_options(Some("allow-once"), Some("reject-once"))
+            .into_iter()
+            .map(|option| (option.id, option.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("allow".to_owned(), None),
+                ("deny".to_owned(), Some(ApprovalOptionKind::Deny))
+            ]
+        );
+    }
     use crate::form_elicitation;
 
     /// The form OpenCode 2.4.2 sent for one question (GEN-288, observed):

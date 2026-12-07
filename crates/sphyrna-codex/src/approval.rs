@@ -349,5 +349,33 @@ mod tests {
                 ("Deny".into(), Some(Deny)),
             ]
         );
+        let files = kinds(
+            "item/fileChange/requestApproval",
+            json!({"grantRoot": "/w", "reason": "edit"}),
+        );
+        assert_eq!(
+            files,
+            [
+                ("Allow once".into(), None),
+                ("Allow for this turn".into(), None),
+                ("Deny".into(), Some(Deny)),
+                ("Cancel turn".into(), None),
+            ]
+        );
+        let consent = kinds(
+            crate::mcp_approval::METHOD,
+            json!({"mode": "form", "serverName": "docs", "message": "Allow docs?",
+                   "requestedSchema": {"type": "object", "properties": {}},
+                   "_meta": {"persist": "session"}}),
+        );
+        assert_eq!(
+            consent,
+            [
+                ("Allow once".into(), None),
+                ("Allow for this session".into(), None),
+                ("Decline".into(), Some(Deny)),
+                ("Cancel".into(), None),
+            ]
+        );
     }
 }
