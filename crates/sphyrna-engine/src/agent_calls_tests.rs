@@ -18,6 +18,8 @@ use std::time::Duration;
 use tokio::sync::Notify;
 
 static ENDPOINT: std::sync::LazyLock<TestEndpoint> = std::sync::LazyLock::new(TestEndpoint::bind);
+/// The listener a relaunched app binds, on another port.
+static RELAUNCHED: std::sync::LazyLock<TestEndpoint> = std::sync::LazyLock::new(TestEndpoint::bind);
 
 /// A prompt starting with this is held working until released or stopped.
 const HOLD: &str = "hold:";
@@ -272,6 +274,8 @@ impl ProviderRuntime for Connection {
 struct Fixture {
     engine: Engine,
     script: Arc<Script>,
+    /// The listener this app instance bound.
+    endpoint: &'static TestEndpoint,
     _workspace: Option<tempfile::TempDir>,
 }
 
@@ -292,6 +296,15 @@ async fn checked_fixture() -> (Fixture, tempfile::TempDir) {
 
 /// Two instances of the scripted peer, with history in `store` when given.
 fn fixture_in(workspace: &std::path::Path, store: Option<&std::path::Path>) -> Fixture {
+    fixture_on(workspace, store, &ENDPOINT)
+}
+
+/// As `fixture_in`, with the agent endpoint listening on `endpoint`.
+fn fixture_on(
+    workspace: &std::path::Path,
+    store: Option<&std::path::Path>,
+    endpoint: &'static TestEndpoint,
+) -> Fixture {
     let script = Arc::new(Script {
         checked: store.is_some(),
         ..Script::default()
@@ -306,10 +319,11 @@ fn fixture_in(workspace: &std::path::Path, store: Option<&std::path::Path>) -> F
         Some(store) => Engine::open_with_registry(path, providers, store.to_path_buf()),
         None => Engine::new_with_registry(path, providers),
     };
-    engine.set_agent_endpoint(ENDPOINT.url.clone());
+    engine.set_agent_endpoint(endpoint.url.clone());
     Fixture {
         engine,
         script,
+        endpoint,
         _workspace: None,
     }
 }
@@ -465,7 +479,7 @@ impl Fixture {
     ) -> Result<Option<AgentReply>, AgentCallFailure> {
         let accepted = self
             .engine
-            .accept_agent_credential(token, ENDPOINT.connect())
+            .accept_agent_credential(token, self.endpoint.connect())
             .await
             .ok_or(AgentCallFailure::InvalidCredential)?;
         self.engine.agent_call(&accepted, Some(call)).await
@@ -767,6 +781,80 @@ async fn a_dropped_wait_holds_nothing() {
     assert_eq!(fixture.latest_status(&target), TurnStatus::Working);
     fixture.script.release("hold:target");
     fixture.settled(&target, 0).await;
+}
+
+/// Quit while a wait is in flight (GEN-300 slice 4). The host's listener
+/// drops the call as it closes; without that, the engine ends it too: the
+/// shutdown settles the target's Turn, and the wait's read then finds Quit
+/// begun and refuses, letting go of everything it held.
+#[tokio::test]
+async fn a_wait_in_flight_when_quit_begins_ends_at_once_and_holds_nothing() {
+    let fixture = fixture();
+    let (_, token) = fixture.session("caller").await;
+    let (target, _) = fixture.session("hold:target").await;
+    let subscribers = fixture.engine.0.updates.receiver_count();
+    let mut wait = Box::pin(fixture.wait(&token, wait_call(&target, None, Some(50))));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut wait)
+            .await
+            .is_err()
+    );
+    assert_eq!(fixture.engine.0.updates.receiver_count(), subscribers + 1);
+    let quit = tokio::spawn(fixture.engine.shutdown_within(Duration::from_secs(10)));
+    let ended = tokio::time::timeout(Duration::from_secs(2), wait)
+        .await
+        .expect("the wait ended when Quit began");
+    assert!(
+        matches!(ended, Err(AgentCallFailure::InvalidCredential)),
+        "{ended:?}"
+    );
+    assert_eq!(fixture.engine.0.updates.receiver_count(), subscribers);
+    assert!(quit.await.unwrap());
+}
+
+/// A `start_session` whose version check is running when Quit begins
+/// commits nothing: no Session, no Turn and no receipt (GEN-300 slice 4).
+/// One committed before Quit stays whole across the relaunch
+/// (`a_request_id_returns_the_first_receipt_also_after_a_restart`).
+#[tokio::test]
+async fn a_start_session_racing_quit_commits_nothing() {
+    let (fixture, _store) = checked_fixture().await;
+    let fixture = Arc::new(fixture);
+    let (_, token) = fixture.session("hold:caller").await;
+    let sessions = fixture.session_count();
+    fixture
+        .script
+        .hold_probe
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let start = tokio::spawn({
+        let fixture = fixture.clone();
+        async move {
+            fixture
+                .start_session(
+                    &token,
+                    StartSessionCall {
+                        request_id: Some("request-1".into()),
+                        ..start_call("during quit")
+                    },
+                )
+                .await
+        }
+    });
+    fixture.script.probe_entered.notified().await;
+    let quit = tokio::spawn(fixture.engine.shutdown_within(Duration::from_secs(10)));
+    fixture.script.probe_release.notify_one();
+    assert_eq!(code(start.await.unwrap()), AgentErrorCode::CallerNotActive);
+    assert!(quit.await.unwrap());
+    assert_eq!(fixture.session_count(), sessions);
+    let state = fixture.engine.0.lock_state().unwrap();
+    let receipts: i64 = state
+        .store
+        .as_ref()
+        .unwrap()
+        .connection
+        .query_row("SELECT COUNT(*) FROM agent_requests", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(receipts, 0);
 }
 
 #[tokio::test]
@@ -1092,6 +1180,10 @@ async fn start_session_ignores_the_draft_and_keeps_its_turn_fence() {
     fixture.script.release("hold:first caller");
 }
 
+/// Quit and relaunch (GEN-300 slice 4): a start committed before Quit stays
+/// whole, with its Session, creator, Turn and receipt; the relaunched app
+/// listens on another port, refuses every credential from before and gives
+/// the resumed caller a new one there; the receipt still replays.
 #[tokio::test]
 async fn a_request_id_returns_the_first_receipt_also_after_a_restart() {
     let store = tempfile::tempdir().unwrap();
@@ -1101,7 +1193,7 @@ async fn a_request_id_returns_the_first_receipt_also_after_a_restart() {
     let (caller, token) = fixture.session("hold:caller").await;
     let call = StartSessionCall {
         request_id: Some("request-1".into()),
-        ..start_call("child")
+        ..start_call("hold:child")
     };
     let first = fixture.start_session(&token, call.clone()).await.unwrap();
     assert!(!first.replayed);
@@ -1128,12 +1220,28 @@ async fn a_request_id_returns_the_first_receipt_also_after_a_restart() {
         AgentErrorCode::RequestConflict
     );
     let sessions = fixture.session_count();
+    // Quit while the started Session still works.
     fixture.engine.shutdown().await;
     drop(fixture);
 
-    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    let fixture = fixture_on(workspace.path(), Some(store.path()), &RELAUNCHED);
     fixture.checked().await;
     assert_eq!(fixture.session_count(), sessions);
+    let child = fixture.engine.0.lock_state().unwrap().sessions[&first.session_id]
+        .summary
+        .clone();
+    assert_eq!(
+        child.created_by_session_id.as_deref(),
+        Some(caller.as_str())
+    );
+    assert_eq!(
+        fixture.latest_status(&first.session_id),
+        TurnStatus::Interrupted
+    );
+    assert!(matches!(
+        fixture.call(&token, AgentCall::Capabilities).await,
+        Err(AgentCallFailure::InvalidCredential)
+    ));
     fixture.follow(&caller, "hold:caller again");
     until(|| {
         fixture
@@ -1145,7 +1253,22 @@ async fn a_request_id_returns_the_first_receipt_also_after_a_restart() {
             .any(|(_, prompt)| prompt == "hold:caller again")
     })
     .await;
+    let before = token;
     let token = fixture.script.token("hold:caller again");
+    assert_ne!(token, before);
+    assert!(
+        fixture
+            .script
+            .grants
+            .lock()
+            .unwrap()
+            .values()
+            .all(|grant| grant.url == RELAUNCHED.url && grant.url != ENDPOINT.url)
+    );
+    assert!(matches!(
+        fixture.call(&before, AgentCall::Capabilities).await,
+        Err(AgentCallFailure::InvalidCredential)
+    ));
     let replayed = fixture.start_session(&token, call).await.unwrap();
     assert_eq!(
         replayed,

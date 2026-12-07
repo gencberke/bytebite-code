@@ -709,7 +709,11 @@ async fn close_drops_calls_in_flight_and_refuses_new_connections() {
         .expect("serving ended after close")
         .unwrap()
         .unwrap();
-    // The held call was dropped: the connection ends with no response.
+    // The held call was dropped, holding nothing: the connection ends with
+    // no response.
+    tokio::time::timeout(Duration::from_secs(5), running.handler.dropped.notified())
+        .await
+        .expect("the call in flight was dropped when the endpoint closed");
     let mut response = Vec::new();
     let read = tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut response))
         .await

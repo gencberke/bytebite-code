@@ -212,6 +212,30 @@ Nothing here opens a window.
 4. **Quit and restart.** Engine and host tests: Quit revokes every credential,
    drops open calls and closes the listener; a relaunch issues new tokens on a
    new port and the old ones fail.
+   Done on 2026-12-07, tests only: no defect was found, so no code changed.
+   Already covered: Quit revoking every credential and issuing no more
+   (`agent_credentials_tests::quit_revokes_every_credential_and_issues_no_more`),
+   the listener closing and dropping its calls
+   (`sphyrna-agent-endpoint::endpoint`
+   `close_drops_calls_in_flight_and_refuses_new_connections`, which now also
+   waits for the held call's future to be dropped and fails when the
+   listener detaches its connections instead of shutting them down), and
+   receipts replaying after a restart. The host calls `close` before the
+   engine's `shutdown_within` (`main.rs`, read; no host test, since the
+   window-event path needs a running app). New in `agent_calls_tests`:
+   `a_wait_in_flight_when_quit_begins_ends_at_once_and_holds_nothing` (the
+   engine ends the wait itself even if the listener did not drop it: the
+   shutdown settles the target's Turn and the re-read refuses; it fails when
+   the wait ignores settlement events), `a_start_session_racing_quit_commits_nothing`
+   (Quit during the version check leaves no Session and no receipt; it
+   fails, committing a Session, without the commit's fence), and
+   `a_request_id_returns_the_first_receipt_also_after_a_restart` extended:
+   the started Session is held working across Quit and comes back whole
+   (creator, an interrupted Turn, its receipt), and the relaunched engine,
+   on a second listener, refuses the old credential and gives the resumed
+   caller a new one on the new address. That last part holds by
+   construction (credentials and the address live only in memory), so there
+   is no code to remove to see it fail.
 5. **Live evidence** through the headless engine driver, run explicitly and
    one at a time: Claude Haiku 5.5, GPT-6 Luna at medium (with two Sessions on
    one Codex process, each calling `capabilities` and seeing itself) and Gemini
@@ -454,4 +478,4 @@ Session, durable, with `replayed`.
 
 ## Next step
 
-Slice 4, Quit and restart.
+Slice 5, live evidence through the headless engine driver.
