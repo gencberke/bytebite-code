@@ -1488,12 +1488,24 @@ impl Provider for ReportingPeer {
     ) -> Result<Box<dyn sphyrna_provider::ProviderRuntime + '_>, String> {
         Ok(sphyrna_provider_test_support::execution::scripted_runtime(
             launch,
-            move |_, _, events| async move {
+            move |request, _, events| async move {
+                // A later Turn can report fewer efforts, or none.
+                let (efforts, default_effort) = match request.text.as_str() {
+                    "narrow" => (
+                        vec!["high".into(), "default".into()],
+                        Some("default".into()),
+                    ),
+                    "forget" => (vec![], None),
+                    _ => (
+                        vec!["low".into(), "high".into(), "default".into()],
+                        Some("default".into()),
+                    ),
+                };
                 events
                     .send(ProviderEvent::ModelOptionsReported {
                         model: "plain".into(),
-                        efforts: vec!["low".into(), "high".into(), "default".into()],
-                        default_effort: Some("default".into()),
+                        efforts,
+                        default_effort,
                         labels: [
                             ("plain".to_owned(), "Plain Model".to_owned()),
                             ("other".to_owned(), "Other Model".to_owned()),
@@ -1641,5 +1653,74 @@ async fn efforts_a_session_reports_join_the_catalog_survive_restart_and_drop_wit
         learned(&engine, "plain"),
         Some((vec![], String::new(), "plain".into()))
     );
+    engine.shutdown().await;
+}
+
+/// A report that takes away the effort the open draft holds leaves the draft
+/// its model, at the model's default effort or with none, instead of
+/// clearing the selection with an error (GEN-302, fourth outside review).
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_report_taking_away_the_drafts_effort_keeps_its_model() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = root.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let engine = reporting_engine(&root.path().join("store"), &workspace, true);
+    engine.start_provider_checks();
+    wait(|| {
+        engine
+            .snapshot()
+            .draft
+            .is_some_and(|setup| !setup.checking && setup.selection.is_some())
+    })
+    .await;
+    let session = engine
+        .dispatch(Command::StartSession {
+            command_id: "first".into(),
+            text: "first".into(),
+            expected_draft_revision: None,
+        })
+        .session_id
+        .unwrap();
+    let efforts = |engine: &Engine| learned(engine, "plain").map(|(efforts, _, _)| efforts);
+    wait(|| efforts(&engine).is_some_and(|efforts| efforts.len() == 3)).await;
+    let draft = || {
+        let setup = engine.snapshot().draft.unwrap();
+        let selection = setup
+            .selection
+            .map(|selection| (selection.model, selection.effort));
+        (selection, setup.error)
+    };
+    let mut turns = 1;
+    for (chosen, report, left, kept) in [
+        ("low", "narrow", 2, Some("default")),
+        ("high", "forget", 0, None),
+    ] {
+        let configured = engine.dispatch(Command::Configure {
+            command_id: format!("choose-{chosen}"),
+            workspace: workspace.to_string_lossy().into_owned(),
+            model: Some("plain".into()),
+            effort: Some(chosen.into()),
+            project_id: None,
+        });
+        assert!(configured.accepted, "{configured:?}");
+        assert_eq!(draft(), (Some(("plain".into(), Some(chosen.into()))), None));
+        let sent = engine.dispatch(Command::SendMessage {
+            command_id: report.into(),
+            session_id: session.clone(),
+            text: report.into(),
+        });
+        assert!(sent.accepted, "{sent:?}");
+        turns += 1;
+        wait(|| {
+            engine.detail(&session).unwrap().session.turns.len() == turns
+                && efforts(&engine).is_some_and(|efforts| efforts.len() == left)
+        })
+        .await;
+        assert_eq!(
+            draft(),
+            (Some(("plain".into(), kept.map(str::to_owned))), None),
+            "after {report}"
+        );
+    }
     engine.shutdown().await;
 }

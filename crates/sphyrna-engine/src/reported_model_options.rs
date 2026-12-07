@@ -333,6 +333,16 @@ impl Engine {
             None => (None, None),
         };
         let (model, effort) = model_memory::recall(state, instance, &availability, model, effort);
+        // A report can take away the effort the draft holds; the draft then
+        // runs at the model's default effort, or none, rather than losing
+        // its selection (GEN-302, fourth outside review).
+        let effort = effort.filter(|effort| {
+            availability
+                .models
+                .iter()
+                .find(|choice| model.as_ref() == Some(&choice.id))
+                .is_none_or(|choice| choice.efforts.contains(effort))
+        });
         match draft::select(&availability, &setup.provider, model, effort) {
             Ok(selection) => {
                 state.draft_model = Some(selection.model.clone());

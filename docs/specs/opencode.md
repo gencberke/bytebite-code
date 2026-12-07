@@ -305,7 +305,10 @@ model with no listed efforts takes the learned ones, and a model labelled
 with its bare id takes the reported name. A check that no longer lists a
 model forgets what was learned about it. Learned values survive a restart.
 The effort control is absent for a model until then, with no notice
-(plan, Design).
+(plan, Design). A report that takes away the effort the open New Session
+draft holds keeps the draft's model, at the model's default effort or with
+none, rather than clearing its choice (GEN-302, outside review 4). A report
+that changes nothing writes nothing.
 
 ## States and transitions
 
