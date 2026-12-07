@@ -723,3 +723,59 @@ async fn archiving_after_the_tasks_end_waits_for_the_last_and_delivers_nothing()
     until(|| fixture.task(&other, &tasks[0].task_id).delivery == DeliveryState::Delivered).await;
     assert!(!fixture.archived(&other));
 }
+
+/// An unexpected restart (no Quit) cuts a running child: the next launch
+/// settles its task interrupted, its child entry shows it stopped, and one
+/// delivery waits in the parent's queue, held, as after Quit; nothing else
+/// alerts (the owner's answer of 2026-12-07 to question 6).
+#[tokio::test]
+async fn a_child_cut_by_an_unexpected_restart_settles_interrupted_and_waits_held() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let fixture = fixture_in(workspace.path(), Some(store.path()));
+    fixture.checked().await;
+    let (parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("hold:child", "Child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:child"]).await;
+    fixture.script.release("hold:parent");
+    fixture.settled(&parent, 0).await;
+    // No shutdown: the child's Turn is still saved working.
+    drop(fixture);
+
+    let fixture = fixture_on(workspace.path(), Some(store.path()), &RELAUNCHED);
+    fixture.checked().await;
+    assert_eq!(
+        fixture.latest_status(&task.session_id),
+        TurnStatus::Interrupted
+    );
+    let settled = fixture.task(&parent, &task.task_id);
+    assert_eq!(
+        (settled.state, settled.delivery),
+        (TaskState::Interrupted, DeliveryState::Queued)
+    );
+    let queue = fixture.queue_of(&parent);
+    assert_eq!(queue.entries.len(), 1);
+    assert!(queue.paused);
+    assert_eq!(
+        queue.pause_reason.as_deref(),
+        Some("Application restarted or closed")
+    );
+    assert_eq!(
+        fixture.entries(&parent).pop().unwrap().1.state,
+        SubagentState::Stopped
+    );
+    fixture.resume(&parent);
+    fixture.settled(&parent, 1).await;
+    let prompts = fixture.delivery_prompts();
+    assert_eq!(prompts.len(), 1);
+    assert!(
+        prompts[0].starts_with(&format!(
+            "Delegated task {} (Child) [interrupted]",
+            task.task_id
+        )),
+        "{prompts:?}"
+    );
+}
